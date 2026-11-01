@@ -1,0 +1,15 @@
+# runtime data, secrets, logs, archives, deps
+data/
+secrets/
+archive/
+node_modules/
+*.log
+*.bak
+*.key
+*.png
+*.jpg
+*.pdf
+.env
+
+hub/tray/bin/
+hub/tray/obj/

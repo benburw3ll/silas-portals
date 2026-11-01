@@ -1,0 +1,33 @@
+﻿# WidgetHub
+
+All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and shared libraries in one repo.
+
+| Widget | Folder | Startup shortcut | What it shows | Data |
+|---|---|---|---|---|
+| Usage | `widgets/usage` | UsageWidget.lnk | Grok weekly limit, xAI API spend, Codex limits | `data/grok.json`, `data/xai-usage.jsonl`, `data/xai-config.json` |
+| Gratitude | `widgets/gratitude` | GratitudeWidget.lnk | Daily gratitude prompts + AI reflection | `Documents/Gratitude`, `data/gratitude-prompts.json`, `data/reflection-cache.json` |
+| Physique | `widgets/physique` | PhysiqueWidget.lnk | Photo check-ins, AI "Judge me", inspiration | `Documents/Physique` |
+| Hue | `widgets/hue` | HueWidget.lnk | Rooms, colour picker, AI mood, on-for time | Hue bridge, `secrets/hue.json`, `data/hub/hue-onsince.json` |
+| Meal plan & split | `widgets/meal` | MealWidget.lnk | Meals/supplements/pins, split, End day, AI edit/ask | `data/meal-plan.json`, `data/meal-tracker.json` |
+| Weight | `widgets/weight` | WeightWidget.lnk | Daily weigh-in, 4 Grafana-style panels | `Documents/Weight/weight-log.csv` |
+| Ring | `widgets/ring` | RingWidget.lnk + RingServer.lnk | Doorbell snapshot, events, live view (local server on 127.0.0.1:8765) | `secrets/ring-token.json`, `data/ring/` |
+| WHOOP | `widgets/whoop` | WhoopWidget.lnk | Recovery, strain, sleep, stress dials + 7-day chart | `secrets/whoop-*.json`, `data/whoop/latest.json` |
+| Hub / Telegram bot | `hub` | WidgetHubBot.lnk | /status /restart /hue /ring /usage /meal /ask, alerts on 127.0.0.1:8766 | `data/hub/`, `secrets/telegram.json` |
+
+## Layout
+- `widgets/<name>/` - each widget's PowerShell UI and its AI helper scripts
+- `hub/` - Node hub (`bot.mjs`), started hidden by `start-bot.vbs`
+- `shared/` - `paths.ps1` / `paths.mjs` (all locations), `layout-lib.ps1`, `lock-lib.ps1`, `xai-usage-lib.ps1`
+- `data/` - runtime JSON/CSV/jsonl and logs (git-ignored)
+- `secrets/` - API keys and tokens, locked to Ben's account (git-ignored)
+- `archive/` - old `.bak` versions and preview images (git-ignored)
+- `docs/ARCHITECTURE.md` - where this is heading
+
+All paths come from `shared/paths.ps1` (PowerShell) and `shared/paths.mjs` (Node). Change locations there.
+
+## WidgetHub runtime (Phase 1-2)
+- Startup: one shortcut `Startup\WidgetHub.lnk` -> `hub\start-hub.vbs` -> `node hub\hub.mjs` (hidden). Old per-widget shortcuts are in `archive\startup\` and renamed `*.lnk.disabled` in the Startup folder (rollback: delete WidgetHub.lnk, remove `.disabled`).
+- `hub\hub.mjs`: hosts the Telegram bot, supervisor (auto-restart with backoff), local API on 127.0.0.1:8766 (Bearer tokens per caller in `secrets\hub-tokens.json`), control panel at http://127.0.0.1:8766/.
+- Widgets expose a named pipe `\\.\pipe\widgethub-<name>` (`shared\widget-ipc.ps1`): show/hide/toggle/reload/ping. Hidden = transparent + click-through; still running.
+- AI: all xAI calls go through `POST /ai/chat` (`hub\ai\gateway.mjs`, config `hub\ai-config.json`: $1/day, $5/month, $5 total, warn at 80%). PowerShell helpers use `Invoke-XaiChat` (`shared\hub-client.ps1`) with direct fallback only if the hub is down.
+- Tray: `hub\tray` (C# WinForms). Build: `dotnet publish hub\tray -c Release -o hub\tray\bin`. Win+Shift+W toggles all widgets.

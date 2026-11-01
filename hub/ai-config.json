@@ -1,0 +1,41 @@
+{
+    "default_model":  "grok-4.20-0309-non-reasoning",
+    "models":  {
+                   "chat":  "grok-4.20-0309-non-reasoning",
+                   "json":  "grok-4.20-0309-non-reasoning",
+                   "vision":  "grok-4.20-0309-non-reasoning"
+               },
+    "tasks":  {
+                  "chat":  {
+                               "temperature":  0.3
+                           },
+                  "json":  {
+                               "temperature":  0.1
+                           },
+                  "vision":  {
+                                 "temperature":  0.2
+                             }
+              },
+    "caps":  {
+                 "daily_usd":  1,
+                 "monthly_usd":  5,
+                 "total_usd":  5,
+                 "warn_pct":  80
+             },
+    "per_caller_daily_usd":  {
+                                 "telegram":  0.5
+                             },
+    "max_concurrent":  2,
+    "timeout_s":  120,
+    "cache_tasks":  [
+                        "json"
+                    ],
+    "cache_ttl_s":  600,
+    "prices_per_million_usd":  {
+                                   "grok-4.20-0309-non-reasoning":  {
+                                                                        "input":  1.25,
+                                                                        "cached_input":  0.2,
+                                                                        "output":  2.5
+                                                                    }
+                               }
+}
