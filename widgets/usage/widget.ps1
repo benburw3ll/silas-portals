@@ -56,7 +56,7 @@ function Tick1($b){ if(-not $b.target){return}; $s=($b.target-[DateTimeOffset]::
 $cx=Section 'Codex' '#FF10A37F'; $b5=Bar $cx '5-hour window'; $bw=Bar $cx 'Weekly'
 $xx=Section 'Claude API' '#FFD97757'; $bx=Bar $xx 'AI budget (daily / monthly / total caps)'
 $root.Children[$root.Children.Count-1].Margin='0'
-function Get-Ai { $t=(Get-Content "$WH_SECRETShub-tokens.json" -Raw|ConvertFrom-Json).usage
+function Get-Ai { $t=(Get-Content (Join-Path $WH_SECRETS 'hub-tokens.json') -Raw|ConvertFrom-Json).usage
   $s=Invoke-RestMethod 'http://127.0.0.1:8766/ai/usage' -Headers @{Authorization="Bearer $t"} -TimeoutSec 5; $k=$s.caps
   $pct={ param($spent,$cap) 100*([double]$cap-[double]$spent)/[double]$cap }
   $left=[math]::Round([math]::Max(0,[math]::Min((& $pct $s.today $k.daily_usd),[math]::Min((& $pct $s.month $k.monthly_usd),(& $pct $s.total $k.total_usd)))),1)
@@ -66,7 +66,7 @@ function SetAi { $x=Get-Ai; $s=$x.s; $bx.v.Text="$($x.left)% left"; $cs=Col $x.l
   $bx.fill.Background=New-Object Windows.Media.LinearGradientBrush ([Windows.Media.ColorConverter]::ConvertFromString($cs[0])),([Windows.Media.ColorConverter]::ConvertFromString($cs[1])),0
   $bx.fill.BeginAnimation([Windows.FrameworkElement]::WidthProperty,(New-Object Windows.Media.Animation.DoubleAnimation ([double](308*$x.left/100)),([TimeSpan]::FromMilliseconds(450))))
   $bx.r.Text=('${0:N3} today of ${1}  {4}  ${2:N2} month of ${3}  {4}  {5} calls today' -f [double]$s.today,$s.caps.daily_usd,[double]$s.month,$s.caps.monthly_usd,[char]0xB7,$s.todayCalls)
-  if($x.left -lt 1){ $bx.r.Visibility='Collapsed'; $bx.cd.Visibility='Visible'; $bx.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) $($x.why)"; $bx.ck.Text= if($x.why -like 'Daily*'){'resets at midnight'}else{'see hubai-config.json'} } else { $bx.r.Visibility='Visible'; $bx.cd.Visibility='Collapsed' } }
+  if($x.left -lt 1){ $bx.r.Visibility='Collapsed'; $bx.cd.Visibility='Visible'; $bx.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) $($x.why)"; $bx.ck.Text= if($x.why -like 'Daily*'){'resets at midnight'}else{'see ai-config.json'} } else { $bx.r.Visibility='Visible'; $bx.cd.Visibility='Collapsed' } }
 function Upd { $c=Get-Codex
   if($c['primary']){SetBar $b5 $c['primary'].left $c['primary'].reset}else{SetBar $b5 $null $null}
   if($c['secondary']){SetBar $bw $c['secondary'].left $c['secondary'].reset}else{SetBar $bw $null $null}
