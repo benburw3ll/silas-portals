@@ -213,7 +213,7 @@ $script:tb.Add_GotFocus({ $pb.BorderBrush=Hex '#90FFFFFF' }); $script:tb.Add_Los
 $script:aiMsg=New-Object Windows.Controls.TextBlock -Property @{Foreground=(Hex '#CCFFFFFF');FontSize=11;TextWrapping='Wrap';Margin='6,0,6,10';Visibility='Collapsed'}
 function Ask { $q=$script:tb.Text.Trim(); if(-not $q -or $script:asking){return}; $script:asking=$true; $spin.Visibility='Visible'; $go.IsEnabled=$false
   $script:aiMsg.Visibility='Visible'; $script:aiMsg.Text="Setting the mood$([char]0x2026)"
-  Run $script:aiSb @($q,"$WH_SECRETS\xai.key",$null) { param($r) $script:asking=$false; $spin.Visibility='Collapsed'; $go.IsEnabled=$true
+  Run $script:aiSb @($q,$null,$null) { param($r) $script:asking=$false; $spin.Visibility='Collapsed'; $go.IsEnabled=$true
     $o= if($r){$r[0]}; if($o -and $o.ok){ $script:aiMsg.Text="$([char]0x2728) $($o.summary)  ($($o.n) lights)"; $script:tb.Text='' }
     else { $e= if($o){$o.err}else{'no response'}; $script:aiMsg.Text="Couldn't set that vibe: $e"; Add-Content $log "$(Get-Date -f s) ai: $e" }
     Load } }

@@ -221,7 +221,7 @@ function Fold($key,$title,$build){ $h=New-Object Windows.Controls.DockPanel -Pro
 function StartJudge { if($script:job){return}; $list=@(LoadData); $e=$list[$script:sel]; if(-not $e){return}
   $files=@($e.photos|?{$_}|%{Join-Path $PH $_}|?{Test-Path $_}); if(-not $files.Count){ $script:status='This check-in has no photos to judge. Add a check-in with photos first.'; $script:statusCol='#FFFFB86B'; Render; return }
   $refs=@(); if(GetCompare){ $refs=@(LoadInspo|sort added_at -Descending|%{ $pth=Join-Path $INS $_.file; if(Test-Path $pth){ @{path=$pth;label=$_.label;note=$_.note} } }|select -First 3) }
-  $script:status="Sending $($files.Count) photo(s)"+$(if($refs.Count){" + $($refs.Count) inspiration reference(s)"}else{''})+" to Grok for judging..."; $script:statusCol='#99FFFFFF'
+  $script:status="Sending $($files.Count) photo(s)"+$(if($refs.Count){" + $($refs.Count) inspiration reference(s)"}else{''})+" to Claude for judging..."; $script:statusCol='#99FFFFFF'
   $ps=[powershell]::Create(); [void]$ps.AddScript((Get-Content "$WH_WIDGETS\physique\physique-ai.ps1" -Raw)).AddArgument($U).AddArgument($files).AddArgument([IO.File]::ReadAllText($promptFile,$utf8)).AddArgument($refs)
   $script:job=@{ps=$ps;h=$ps.BeginInvoke();i=$script:sel;key="$($e.date)|$($e.saved_at)"}; Render }
 function FinishJudge { $j=$script:job; $script:job=$null; $r=$null; try{ $r=@($j.ps.EndInvoke($j.h))|select -Last 1 }catch{ $r=@{ok=$false;err=$_.Exception.Message} }; $j.ps.Dispose()

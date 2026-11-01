@@ -83,14 +83,10 @@ export async function hRingEvents() {
 }
 export async function hUsage() {
   const out = ['<b>Usage</b>']
-  try { const gf = [`${UW}\\grok.json`, `${process.env.USERPROFILE}\\.usage-widgets\\grok.json`].filter(f => fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]; const g = JSON.parse(fs.readFileSync(gf, 'utf8').replace(/^\uFEFF/, '')); out.push(`Grok: ${(100 - Number(g.used_percent)).toFixed(1)}% left · resets ${new Date(g.resets_at).toLocaleString('en-US', { timeZone: 'America/Chicago' })}`) } catch { out.push('Grok: no data') }
-  try {
-    const cfgx = JSON.parse(fs.readFileSync(`${UW}\\xai-config.json`, 'utf8').replace(/^\uFEFF/, '')); let spent = 0, n = 0, today = 0; const d0 = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const bySrc = {}
-    for (const l of fs.readFileSync(`${UW}\\xai-usage.jsonl`, 'utf8').split(/\r?\n/)) { if (!l.trim()) continue; try { const o = JSON.parse(l.replace(/^\uFEFF/, '')); const p = cfgx.prices_per_million_usd[o.model] || cfgx.prices_per_million_usd[cfgx.model]
-      const cached = o.cached_tokens || 0; const c = ((o.prompt_tokens - cached) * p.input + cached * p.cached_input + (o.completion_tokens + (o.reasoning_tokens || 0)) * p.output) / 1e6
-      spent += c; n++; bySrc[o.source] = (bySrc[o.source] || 0) + c; if (new Date(o.time).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) === d0) today += c } catch {} }
-    out.push(`xAI API: $${spent.toFixed(4)} over ${n} calls (today $${today.toFixed(4)}) · est. left $${(cfgx.starting_credit_usd - spent).toFixed(2)} of $${cfgx.starting_credit_usd}`, 'By widget: ' + Object.entries(bySrc).map(([k, v]) => `${k} $${v.toFixed(4)}`).join(', '))
-  } catch (e) { out.push('xAI: no data') }
+  try { const s = gw.spend(), k = s.caps, usd = v => '$' + v.toFixed(v < 1 ? 4 : 2)
+    out.push(`Claude API (${esc(s.model)}): today ${usd(s.today)} of $${k.daily_usd} · month ${usd(s.month)} of $${k.monthly_usd} · total ${usd(s.total)} of $${k.total_usd}`)
+    if (Object.keys(s.byCaller).length) out.push('Today by widget: ' + Object.entries(s.byCaller).map(([n, v]) => `${n} ${usd(v)}`).join(', '))
+  } catch (e) { out.push('AI spend: no data') }
   return { text: out.join('\n') }
 }
 export async function hMeal() {
@@ -217,7 +213,7 @@ export async function hAsk(q, chat = cfg.chatId) {
     const u0 = jr.usage || {}; tot.prompt_tokens += u0.prompt_tokens | 0; tot.completion_tokens += u0.completion_tokens | 0; tot.prompt_tokens_details.cached_tokens += u0.prompt_tokens_details?.cached_tokens | 0; tot.completion_tokens_details.reasoning_tokens += u0.completion_tokens_details?.reasoning_tokens | 0
     const msg = jr.choices?.[0]?.message || {}
     if (!msg.tool_calls?.length) { a = msg.content?.trim() || '(no answer)'; break }
-    messages.push({ role: 'assistant', content: msg.content || '', tool_calls: msg.tool_calls })
+    messages.push({ role: 'assistant', content: msg.content || '', tool_calls: msg.tool_calls, _claude: msg._claude })
     for (const tc of msg.tool_calls) { let res; const t = AI_TOOLS.find(x => x.def.name === tc.function.name)
       try { res = t ? await t.run(JSON.parse(tc.function.arguments || '{}'), chat) : { ok: false, error: 'unknown tool' } } catch (e) { res = { ok: false, error: e.message } }
       log('tool', tc.function.name, tc.function.arguments, '->', JSON.stringify(res).slice(0, 300))

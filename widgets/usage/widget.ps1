@@ -13,7 +13,6 @@ function Get-Codex {
         $r[$k]=@{left=[math]::Round(100-$used);reset=$ra;min=$rw.window_minutes} } }
       return $r }catch{} } }
   $r }
-function Get-Grok { try{ $gf=@("$WH_DATA\grok.json","$env:USERPROFILE\.usage-widgets\grok.json")|?{Test-Path $_}|%{Get-Item $_}|sort LastWriteTime -Desc|select -First 1; $g=Get-Content $gf.FullName -Raw|ConvertFrom-Json; @{left=[math]::Round(100-[double]$g.used_percent,1);reset=[DateTimeOffset]::Parse($g.resets_at);upd=[DateTimeOffset]::Parse($g.updated_at)} }catch{$null} }
 $w=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;Topmost=$false;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';Left=([Windows.SystemParameters]::WorkArea.Right-300);Top=40}
 $wa=[Windows.SystemParameters]::WorkArea
 function Hex($s){ New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($s)) }
@@ -55,27 +54,23 @@ function Tick1($b){ if(-not $b.target){return}; $s=($b.target-[DateTimeOffset]::
   $txt= if($t.TotalDays -ge 1){'{0}d {1}h {2:00}m' -f [int][math]::Floor($t.TotalDays),$t.Hours,$t.Minutes}else{'{0}h {1:00}m {2:00}s' -f [int][math]::Floor($t.TotalHours),$t.Minutes,$t.Seconds}
   $b.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) Unlocks in $txt" }
 $cx=Section 'Codex' '#FF10A37F'; $b5=Bar $cx '5-hour window'; $bw=Bar $cx 'Weekly'
-$gx=Section 'Grok Bot' '#FFB18CFF'; $bg=Bar $gx 'Weekly'
-$xx=Section 'xAI API' '#FFE8E8EE'; $bx=Bar $xx 'Prepaid credit (estimated)'
+$xx=Section 'Claude API' '#FFD97757'; $bx=Bar $xx 'AI budget (daily / monthly / total caps)'
 $root.Children[$root.Children.Count-1].Margin='0'
-$script:keyChk=[datetime]::MinValue; $script:keyState='checking'
-function Get-Xai { $dir="$WH_DATA"; $cfg=Get-Content "$dir\xai-config.json" -Raw|ConvertFrom-Json; $spent=0.0; $n=0
-  if(Test-Path "$dir\xai-usage.jsonl"){ foreach($l in Get-Content "$dir\xai-usage.jsonl"){ try{ $o=$l|ConvertFrom-Json; $p=$cfg.prices_per_million_usd.($o.model); if(-not $p){$p=$cfg.prices_per_million_usd.($cfg.model)}
-    $spent+=(([double]$o.prompt_tokens-[double]$o.cached_tokens)*$p.input + [double]$o.cached_tokens*$p.cached_input + ([double]$o.completion_tokens+[double]$o.reasoning_tokens)*$p.output)/1e6; $n++ }catch{} } }
-  if(((Get-Date)-$script:keyChk).TotalMinutes -ge 10){ $script:keyChk=Get-Date
-    try{ $k=(Get-Content "$WH_SECRETS\xai.key" -Raw).Trim(); $i=Invoke-RestMethod https://api.x.ai/v1/api-key -Headers @{Authorization="Bearer $k"} -TimeoutSec 5; $k=$null
-      $script:keyState= if($i.team_blocked -or $i.api_key_blocked -or $i.api_key_disabled){'key blocked'}else{'key active'} }catch{ $script:keyState='key check failed' } }
-  $credit=[double]$cfg.starting_credit_usd; @{spent=$spent;credit=$credit;n=$n;left=[math]::Round([math]::Max(0,100*($credit-$spent)/$credit),1)} }
-function SetXai { $x=Get-Xai; $bx.v.Text="$($x.left)% left"; $cs=Col $x.left
+function Get-Ai { $t=(Get-Content "$WH_SECRETShub-tokens.json" -Raw|ConvertFrom-Json).usage
+  $s=Invoke-RestMethod 'http://127.0.0.1:8766/ai/usage' -Headers @{Authorization="Bearer $t"} -TimeoutSec 5; $k=$s.caps
+  $pct={ param($spent,$cap) 100*([double]$cap-[double]$spent)/[double]$cap }
+  $left=[math]::Round([math]::Max(0,[math]::Min((& $pct $s.today $k.daily_usd),[math]::Min((& $pct $s.month $k.monthly_usd),(& $pct $s.total $k.total_usd)))),1)
+  $why= if([double]$s.total -ge [double]$k.total_usd){'Total AI cap reached'}elseif([double]$s.month -ge [double]$k.monthly_usd){'Monthly AI cap reached'}else{'Daily AI cap reached'}
+  @{s=$s;left=$left;why=$why} }
+function SetAi { $x=Get-Ai; $s=$x.s; $bx.v.Text="$($x.left)% left"; $cs=Col $x.left
   $bx.fill.Background=New-Object Windows.Media.LinearGradientBrush ([Windows.Media.ColorConverter]::ConvertFromString($cs[0])),([Windows.Media.ColorConverter]::ConvertFromString($cs[1])),0
   $bx.fill.BeginAnimation([Windows.FrameworkElement]::WidthProperty,(New-Object Windows.Media.Animation.DoubleAnimation ([double](308*$x.left/100)),([TimeSpan]::FromMilliseconds(450))))
-  $bx.r.Text=('? ${0:N3} spent of ${1:N2}  �  {2} calls  �  {3}' -f $x.spent,$x.credit,$x.n,$script:keyState)
-  if($x.left -lt 1){ $bx.r.Visibility='Collapsed'; $bx.cd.Visibility='Visible'; $bx.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) Credit used up"; $bx.ck.Text='top up at console.x.ai' } else { $bx.r.Visibility='Visible'; $bx.cd.Visibility='Collapsed' } }
+  $bx.r.Text=('${0:N3} today of ${1}  {4}  ${2:N2} month of ${3}  {4}  {5} calls today' -f [double]$s.today,$s.caps.daily_usd,[double]$s.month,$s.caps.monthly_usd,[char]0xB7,$s.todayCalls)
+  if($x.left -lt 1){ $bx.r.Visibility='Collapsed'; $bx.cd.Visibility='Visible'; $bx.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) $($x.why)"; $bx.ck.Text= if($x.why -like 'Daily*'){'resets at midnight'}else{'see hubai-config.json'} } else { $bx.r.Visibility='Visible'; $bx.cd.Visibility='Collapsed' } }
 function Upd { $c=Get-Codex
   if($c['primary']){SetBar $b5 $c['primary'].left $c['primary'].reset}else{SetBar $b5 $null $null}
   if($c['secondary']){SetBar $bw $c['secondary'].left $c['secondary'].reset}else{SetBar $bw $null $null}
-  $g=Get-Grok; if($g){ $s= if(([DateTimeOffset]::Now-$g.upd).TotalHours -gt 6){'  �  stale'}else{''}; SetBar $bg $g.left $g.reset $s }else{SetBar $bg $null $null}
-  try{SetXai}catch{$bx.v.Text='n/a'}; $script:sub.Text="Updated $((Get-Date).ToString('h:mm tt'))" }
+  try{SetAi}catch{$bx.v.Text='n/a'}; $script:sub.Text="Updated $((Get-Date).ToString('h:mm tt'))" }
 Add-Type -Namespace W -Name Z -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h,System.IntPtr a,int x,int y,int cx,int cy,uint f);'
 function Bot { if($script:locked -eq $false){return}; $h=(New-Object Windows.Interop.WindowInteropHelper $w).Handle; if($h -ne [IntPtr]::Zero){[W.Z]::SetWindowPos($h,[IntPtr]1,0,0,0,0,0x0013)|Out-Null} }
 $w.Add_SourceInitialized({Bot}); $w.Add_Activated({Bot})
@@ -84,9 +79,9 @@ $outer.Add_MouseLeftButtonDown({ if($script:locked -ne $false){return}; try{$w.D
 $cm=New-Object Windows.Controls.ContextMenu; $mi=New-Object Windows.Controls.MenuItem -Property @{Header='Refresh'}; $mi.Add_Click({Upd}); $cm.Items.Add($mi)|Out-Null
 $mc=New-Object Windows.Controls.MenuItem -Property @{Header='Close'}; $mc.Add_Click({$w.Close()}); $cm.Items.Add($mc)|Out-Null; $outer.ContextMenu=$cm
 $tm=New-Object Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromSeconds(60); $tm.Add_Tick({Upd;Bot}); $tm.Start()
-$tk=New-Object Windows.Threading.DispatcherTimer; $tk.Interval=[TimeSpan]::FromSeconds(1); $tk.Add_Tick({ foreach($x in $b5,$bw,$bg){Tick1 $x}; if($script:needUpd){ $script:needUpd=$false; $tk2=New-Object Windows.Threading.DispatcherTimer; $tk2.Interval=[TimeSpan]::FromSeconds(3); $tk2.Add_Tick({ param($o) $o.Stop(); Upd }); $tk2.Start() } }); $tk.Start()
+$tk=New-Object Windows.Threading.DispatcherTimer; $tk.Interval=[TimeSpan]::FromSeconds(1); $tk.Add_Tick({ foreach($x in $b5,$bw){Tick1 $x}; if($script:needUpd){ $script:needUpd=$false; $tk2=New-Object Windows.Threading.DispatcherTimer; $tk2.Interval=[TimeSpan]::FromSeconds(3); $tk2.Add_Tick({ param($o) $o.Stop(); Upd }); $tk2.Start() } }); $tk.Start()
 Upd
-if($test){ "CD5h=[$($b5.ct.Text) @ $($b5.ck.Text) vis=$($b5.cd.Visibility)] $($b5.v.Text) $($b5.r.Text) | $($bw.v.Text) $($bw.r.Text) | $($bg.v.Text) $($bg.r.Text) | XAI $($bx.v.Text) $($bx.r.Text)"; return }
+if($test){ "CD5h=[$($b5.ct.Text) @ $($b5.ck.Text) vis=$($b5.cd.Visibility)] $($b5.v.Text) $($b5.r.Text) | $($bw.v.Text) $($bw.r.Text) | AI $($bx.v.Text) $($bx.r.Text)"; return }
 . "$WH_SHARED\lock-lib.ps1"; AttachLock 'usage' {SavePos 'usage'}
 if($preview){ $pv=New-Object Windows.Threading.DispatcherTimer; $pv.Interval=[TimeSpan]::FromMilliseconds(900); $pv.Add_Tick({ $pv.Stop(); $w.UpdateLayout(); $el=$w.Content; $W2=$w.ActualWidth; $H2=$w.ActualHeight
   $rt=New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$W2),([int]$H2),96,96,([Windows.Media.PixelFormats]::Pbgra32); $dv=New-Object Windows.Media.DrawingVisual; $dc=$dv.RenderOpen()

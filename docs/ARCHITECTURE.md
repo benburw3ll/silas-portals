@@ -1,6 +1,6 @@
 ﻿# WidgetHub target architecture
 
-Full page: https://cursor.com/canvas/store-86dcb67b-a813-4acc-bcf6-89b2ff678c36/33c4d25a-9faa-4ed9-a2f2-2f59f006cb54
+Maintained with Claude (Claude Code); agent instructions are in `AGENTS.md`.
 
 ## Goal
 One local hub runs all widgets, owns all their data, holds the single AI gateway and makes the whole history searchable. The Telegram bot and every widget become clients of the hub.
@@ -9,7 +9,7 @@ One local hub runs all widgets, owns all their data, holds the single AI gateway
 flowchart LR
   Tray & Telegram & Widgets --> Hub
   Hub --> Supervisor --> Widgets
-  Hub --> AIGateway --> xAI
+  Hub --> AIGateway --> Claude[Claude API]
   Hub --> Importers --> SQLite[(life.db)]
   AIGateway --> ContextBuilder --> SQLite
 ```
@@ -21,7 +21,7 @@ flowchart LR
 - **Local API**: 127.0.0.1 only, token from `secrets/hub-token`; `/widgets`, `/data/<domain>`, `/ai/chat`, `/search`, `/alert`.
 - **Data store**: SQLite `data/life.db` (WAL): `events` (domain, ts, kind, value, text, json), `timeseries`, `docs_fts` (FTS5), later `embeddings` (sqlite-vec).
 - **Importers**: one per widget, read existing JSON/CSV read-only so widgets keep working.
-- **AI gateway**: single `/ai/chat` with the xAI key, model config, cost log and daily caps; replaces the `*-ai.ps1` helpers.
+- **AI gateway**: single `/ai/chat` with the Claude API key, model config, cost log and daily caps (done in Phase 2; moved from xAI to Claude on 2026-11-01). The `*-ai.ps1` helpers still build prompts but only call the gateway.
 - **Context builder**: live snapshot + relevant history (FTS now, semantic later) within a token budget.
 - **Secrets**: `secrets/`, ACL-locked, only the hub reads them.
 
@@ -44,4 +44,3 @@ flowchart LR
 - Which data domains the AI may see by default.
 - One daily AI budget across everything.
 - Retention for Ring/Hue events.
-- Which bot owns this repo from now on.

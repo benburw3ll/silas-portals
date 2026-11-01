@@ -20,14 +20,11 @@ You convert a bodybuilding coach's plan into JSON for a daily checklist widget. 
 {"split":["Back & Traps",...],"groups":[{"name":"Meal 1","items":["..."]},...,{"name":"Training","items":[...]}],"pins":[{"name":"Test C/E 150mg","days":["Mon","Wed","Fri"]},{"name":"Anastrozole 0.25mg","everyDays":3,"start":"YYYY-MM-DD"}]}
 Rules: split = training split day names in the order given, including Rest. groups = one group per meal in order ("Meal N", add " - post workout" if the plan says so), each food as a short item with its amount in parentheses; put supplements with the meal they go with (e.g. multivitamin with breakfast). The user ONLY eats jasmine rice for carbs: whenever a meal offers a carb choice (rice OR potato OR beans), list only "Jasmine rice (amount)". Where veggies are a choice, join them with "/" in one item. Last group "Training" holds preworkout/intra supplements, cardio, and water goals. pins = injectable/oral meds and dosage. For "Nx/week" use Mon/Wed/Fri for 3x, Mon/Thu for 2x, Mon-Sun list for daily, and so on spread evenly. For "every N days" use everyDays N and start = the plan's med start date (YYYY-MM-DD) or today. Skip meds marked hold off. Skip workouts/exercise lists, macro lines, and phone numbers. Days use Mon Tue Wed Thu Fri Sat Sun.
 '@
- $cfg=Get-Content (Join-Path $dir 'xai-config.json') -Raw|ConvertFrom-Json; $model=$cfg.model
- $key=(Get-Content (Join-Path $WH_SECRETS 'xai.key') -Raw).Trim()
- $body=@{model=$model;temperature=0.1;response_format=@{type='json_object'};messages=@(@{role='system';content=$sys},@{role='user';content=$content})}|ConvertTo-Json -Depth 8
- $r=Invoke-XaiChat 'meal' $body $key 120
- $key=$null; try{ . (Join-Path $WH_SHARED 'xai-usage-lib.ps1'); Write-XaiUsage $dir 'meal' $model $r }catch{}
+ $body=@{response_format=@{type='json_object'};messages=@(@{role='system';content=$sys},@{role='user';content=$content})}|ConvertTo-Json -Depth 8
+ $r=Invoke-AiChat 'meal' $body 180
  $txt=$r.choices[0].message.content; $j=$txt|ConvertFrom-Json
  if(-not $j.split -or -not $j.groups){ throw 'AI reply missing split or meals' }
  $pf=Join-Path $dir 'meal-plan.json'; if(Test-Path $pf){ Copy-Item $pf "$pf.$(Get-Date -f yyyyMMdd-HHmmss).bak" -Force }
  [IO.File]::WriteAllText($pf,($j|ConvertTo-Json -Depth 6),(New-Object Text.UTF8Encoding $false))
  @{ok=$true}
-}catch{ @{ok=$false;err=($_.Exception.Message -replace 'xai-[A-Za-z0-9]+','***')} }
+}catch{ @{ok=$false;err=($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')} }

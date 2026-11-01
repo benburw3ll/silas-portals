@@ -6,7 +6,6 @@ try{
  $csv=Join-Path $primary 'gratitude-all.csv'; $map=[ordered]@{}
  if(Test-Path $csv){ foreach($r in (Import-Csv $csv -Encoding UTF8)){ $t=($r.text -replace '^\(correction\) ','').Trim(); if($t){ $map["$($r.date)|$($r.number)"]=$t } } }
  $entries=@($map.Keys|sort|%{ $p=$_.Split('|'); "$($p[0]) #$($p[1]): $($map[$_])" })
- $cfg=Get-Content (Join-Path $dir 'xai-config.json') -Raw|ConvertFrom-Json; $model=$cfg.model
  $sys=@"
 You help a man reflect on his own gratitude journal. He is rebuilding his self-worth after abandonment, humiliation and life struggles. Read ALL his entries and reply with STRICT JSON only:
 {"headline":"one warm sentence","going_for_you":["..."],"patterns_to_be_proud_of":["..."],"suggestions":["..."],"note":"optional"}
@@ -17,10 +16,9 @@ Each list has 3-5 short items (one or two sentences each).
 Tone: warm, honest, plain everyday language, speak to him as "you". Not clinical: no diagnosing, no therapy jargon. No guilt or "should". Never invent facts beyond the entries. Never bring up or speculate about people who hurt him or past painful events. If there are fewer than about 5 entries, set "note" to a kind line saying this will get richer as he keeps writing, and still reflect honestly on what is there without overstating patterns.
 "@
  $usr="My gratitude entries ($($entries.Count) total):`n" + ($entries -join "`n")
- $key=(Get-Content (Join-Path $WH_SECRETS 'xai.key') -Raw).Trim()
- $body=@{model=$model;temperature=0.5;response_format=@{type='json_object'};messages=@(@{role='system';content=$sys},@{role='user';content=$usr})}|ConvertTo-Json -Depth 5
- $resp=Invoke-XaiChat 'reflection' $body $key 60
- $key=$null; . (Join-Path $WH_SHARED 'xai-usage-lib.ps1'); Write-XaiUsage $dir 'reflection' $model $resp
+ $body=@{response_format=@{type='json_object'};messages=@(@{role='system';content=$sys},@{role='user';content=$usr})}|ConvertTo-Json -Depth 5
+ $resp=Invoke-AiChat 'reflection' $body 120
+ $model=$resp.model
  $j=(FixUtf8 $resp.choices[0].message.content)|ConvertFrom-Json
  $now=Get-Date; $day=$now.ToString('yyyy-MM-dd')
  $md="# Reflection $day`n`n_Saved $($now.ToString('yyyy-MM-dd h:mm tt')) · based on $($entries.Count) entries · ${model}_`n`n**$($j.headline)**`n"
@@ -32,5 +30,5 @@ Tone: warm, honest, plain everyday language, speak to him as "you". Not clinical
  foreach($m in $mirrors){ try{ $mr=Join-Path $m 'reflections'; if(-not (Test-Path $mr)){New-Item -ItemType Directory -Force $mr|Out-Null}; Copy-Item $file (Join-Path $mr (Split-Path $file -Leaf)) -Force }catch{} }
  $cache=[ordered]@{date=$day;saved_at=$now.ToString('o');count=$entries.Count;reflection=$j}; $cache|ConvertTo-Json -Depth 5|Set-Content (Join-Path $dir 'reflection-cache.json') -Encoding UTF8
  @{ok=$true;data=$cache;file=$file}
-}catch{ @{ok=$false;err=($_.Exception.Message -replace 'xai-[A-Za-z0-9]+','***')} }
+}catch{ @{ok=$false;err=($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')} }
 

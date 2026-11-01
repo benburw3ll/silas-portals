@@ -46,7 +46,7 @@ function Import-Pdf { if($script:job){return}
   $ps=[powershell]::Create(); [void]$ps.AddScript((Get-Content "$WH_WIDGETS\meal\meal-ai.ps1" -Raw)).AddArgument($U).AddArgument($dlg.FileName); $script:job=@{ps=$ps;h=$ps.BeginInvoke()} }
 $jt=New-Object Windows.Threading.DispatcherTimer; $jt.Interval=[TimeSpan]::FromMilliseconds(500)
 $jt.Add_Tick({ $j=$script:job; if($j -and $j.h.IsCompleted){ $script:job=$null; try{ $o=@($j.ps.EndInvoke($j.h))[-1]
-  if($o.ok){ Load-Plan; $script:st.split=@{}; $script:st.checks=@{}; Save-State; $script:impText='New plan loaded '+[char]0x2714 } else { Add-Content $log "$(Get-Date -f s) import: $($o.err)"; $script:impText="Import failed, tap to retry" } }catch{ Add-Content $log "$(Get-Date -f s) import: $($_.Exception.Message -replace 'xai-[A-Za-z0-9]+','***')"; $script:impText='Import failed, tap to retry' }; $j.ps.Dispose(); Render } }); $jt.Start()
+  if($o.ok){ Load-Plan; $script:st.split=@{}; $script:st.checks=@{}; Save-State; $script:impText='New plan loaded '+[char]0x2714 } else { Add-Content $log "$(Get-Date -f s) import: $($o.err)"; $script:impText="Import failed, tap to retry" } }catch{ Add-Content $log "$(Get-Date -f s) import: $($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')"; $script:impText='Import failed, tap to retry' }; $j.ps.Dispose(); Render } }); $jt.Start()
 $script:day=$DAYS[((([int](Get-Date).DayOfWeek)+6)%7)]
 
 $w=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';Title='Meal Plan';FontFamily='Segoe UI';Topmost=$false}

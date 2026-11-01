@@ -151,7 +151,7 @@ function Prompts { $d=DayKey (Today); if($script:aiDay -eq $d){return}; $script:
   if($dataRoot){return}
   $ps=[powershell]::Create(); [void]$ps.AddScript((Get-Content "$WH_WIDGETS\gratitude\gratitude-ai.ps1" -Raw)).AddArgument($U).AddArgument($d); $script:aiJob=@{ps=$ps;h=$ps.BeginInvoke()} }
 $aiT=New-Object Windows.Threading.DispatcherTimer; $aiT.Interval=[TimeSpan]::FromMilliseconds(300)
-$aiT.Add_Tick({ $j=$script:aiJob; if($j -and $j.h.IsCompleted){ $script:aiJob=$null; try{ $r=$j.ps.EndInvoke($j.h); $o=$r[0]; if($o.ok){ ApplyPrompts @($o.prompts) } else { Add-Content $log "$(Get-Date -f s) prompts: $($o.err)" } }catch{ Add-Content $log "$(Get-Date -f s) prompts: $($_.Exception.Message -replace 'xai-[A-Za-z0-9]+','***')" }; $j.ps.Dispose() } }); $aiT.Start()
+$aiT.Add_Tick({ $j=$script:aiJob; if($j -and $j.h.IsCompleted){ $script:aiJob=$null; try{ $r=$j.ps.EndInvoke($j.h); $o=$r[0]; if($o.ok){ ApplyPrompts @($o.prompts) } else { Add-Content $log "$(Get-Date -f s) prompts: $($o.err)" } }catch{ Add-Content $log "$(Get-Date -f s) prompts: $($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')" }; $j.ps.Dispose() } }); $aiT.Start()
 function MidTarget { $n=Today; $nd=$n.Date.AddDays(1); $script:mid=New-Object DateTimeOffset $nd,($tz.GetUtcOffset($nd)) }
 function Countdown { if(-not $script:mid){MidTarget}; $left=$script:mid-(Today); if($left.TotalSeconds -lt 0){$left=[TimeSpan]::Zero}
   $t= if($left.TotalHours -ge 1){ "{0}h {1:D2}m" -f [int][math]::Floor($left.TotalHours),$left.Minutes } else { "{0}m {1:D2}s" -f $left.Minutes,$left.Seconds }
@@ -168,7 +168,7 @@ function StartReflect($show){ if($script:rfJob){ $script:rfShow=$script:rfShow -
   $ps=[powershell]::Create(); [void]$ps.AddScript((Get-Content "$WH_WIDGETS\gratitude\reflection-ai.ps1" -Raw)).AddArgument($U).AddArgument($script:primary).AddArgument($script:mirrors); $script:rfJob=@{ps=$ps;h=$ps.BeginInvoke()} }
 $rfT=New-Object Windows.Threading.DispatcherTimer; $rfT.Interval=[TimeSpan]::FromMilliseconds(300)
 $rfT.Add_Tick({ $j=$script:rfJob; if($j -and $j.h.IsCompleted){ $script:rfJob=$null; $script:rfTxt.Text="$(Emo 0x2728)  Reflect on my journey"
-  try{ $r=$j.ps.EndInvoke($j.h); $o=$r[0]; if($o.ok){ $script:rfTxt.Text="$(Emo 0x2728)  Your reflection is ready"; if($script:rfShow){ ShowReflection (RfCache) } } else { Add-Content $log "$(Get-Date -f s) reflect: $($o.err)"; $script:rfTxt.Text="Couldn't reflect right now, tap to retry" } }catch{ Add-Content $log "$(Get-Date -f s) reflect: $($_.Exception.Message -replace 'xai-[A-Za-z0-9]+','***')" }; $j.ps.Dispose() } }); $rfT.Start()
+  try{ $r=$j.ps.EndInvoke($j.h); $o=$r[0]; if($o.ok){ $script:rfTxt.Text="$(Emo 0x2728)  Your reflection is ready"; if($script:rfShow){ ShowReflection (RfCache) } } else { Add-Content $log "$(Get-Date -f s) reflect: $($o.err)"; $script:rfTxt.Text="Couldn't reflect right now, tap to retry" } }catch{ Add-Content $log "$(Get-Date -f s) reflect: $($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')" }; $j.ps.Dispose() } }); $rfT.Start()
 function ShowReflection($cc){ if(-not $cc){return}; $rf=$cc.reflection
   $pw=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';FontFamily=$w.FontFamily;Title='Reflection'}
   $pw.Resources=$res; $pw.Left=[math]::Max(0,$w.Left-500); $pw.Top=[math]::Max(0,$w.Top-200)
