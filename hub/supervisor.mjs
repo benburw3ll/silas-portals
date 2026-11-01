@@ -38,7 +38,9 @@ async function applyHidden(k) {
   for (let i = 0; i < 30; i++) { const r = await pipe(k, 'hide', 1500); if (r) return; await new Promise(z => setTimeout(z, 1500)) }
 }
 export function launch(k) { const w = WIDGETS[k]
-  const c = spawn(w.exe, w.args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.dirname(w.script) }); c.unref(); log('supervisor launched', k); applyHidden(k) }
+  // Launch via the archived Startup shortcut through explorer (same as a login start). A detached node spawn gives PowerShell no console and some widgets exit at once.
+  const lnk = path.join(P.ROOT, 'archive', 'startup', w.lnk)
+  const c = fs.existsSync(lnk) ? spawn('C:\\Windows\\explorer.exe', [lnk], { detached: true, stdio: 'ignore' }) : spawn(w.exe, w.args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.dirname(w.script) }); c.unref(); log('supervisor launched', k); applyHidden(k) }
 export async function start(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; delete state.stopped[k]; saveState()
   if ((await widgetStates())[k].length) return { ok: true, already: true }; launch(k); await new Promise(z => setTimeout(z, 5000)); return { ok: (await widgetStates())[k].length > 0 } }
 export async function stop(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; state.stopped[k] = true; saveState()

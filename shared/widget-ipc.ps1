@@ -4,6 +4,7 @@
 function Start-WidgetIpc([string]$name, $win, [scriptblock]$onReload) {
   $sync = [hashtable]::Synchronized(@{ name = $name; visible = $true; q = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'; done = 0; posted = 0; pid = $PID })
   $script:ipcSync = $sync; $script:ipcWin = $win; $script:ipcReload = $onReload
+  $script:crashLog = Join-Path $WH_DATA "$name-crash.log"; try { $win.Dispatcher.add_UnhandledException({ param($s,$e) try { Add-Content $script:crashLog ("{0} {1}`r`n{2}" -f (Get-Date -f o), $e.Exception.Message, $e.Exception.StackTrace) -Encoding UTF8 } catch {}; $e.Handled = $true }) } catch {}
   $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(150)
   $t.Add_Tick({ $s = $script:ipcSync; $c = $null
     while ($s.q.TryDequeue([ref]$c)) { try {
