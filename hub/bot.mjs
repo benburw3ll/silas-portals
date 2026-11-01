@@ -89,37 +89,43 @@ export async function hUsage() {
   } catch (e) { out.push('AI spend: no data') }
   return { text: out.join('\n') }
 }
+// The meal day in progress is tracker.cur (it only moves on "end day"), not the calendar weekday. Mirrors PinsFor/ItemsFor in meal-widget.ps1.
+const MEAL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+export function mealDay() {
+  const t = JSON.parse(fs.readFileSync(`${UW}\\meal-tracker.json`, 'utf8').replace(/^﻿/, '')), plan = JSON.parse(fs.readFileSync(`${UW}\\meal-plan.json`, 'utf8').replace(/^﻿/, ''))
+  const day = t.cur || new Date().toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/Chicago' }), date = new Date(Date.parse(t.week) + MEAL_DAYS.indexOf(day) * 864e5)
+  const pins = (plan.pins || []).filter(p => p.days ? p.days.includes(day) : p.everyDays ? (n => n >= 0 && n % p.everyDays === 0)(Math.round((date - Date.parse(p.start)) / 864e5)) : false).map(p => p.name)
+  const groups = [...(plan.groups || []).map(g => [g.name, g.items || []]), ['Pins', pins]].filter(([, items]) => items.length)
+  return { day, date: date.toISOString().slice(0, 10), groups: groups.map(([g, items]) => ({ group: g, items: items.map(i => ({ item: i, done: !!t.checks?.[`${day}|${g}|${i}`] })) })) }
+}
 export async function hMeal() {
-  const t = JSON.parse(fs.readFileSync(`${UW}\\meal-tracker.json`, 'utf8').replace(/^\uFEFF/, ''))
-  let plan = null; try { plan = JSON.parse(fs.readFileSync(`${UW}\\meal-plan.json`, 'utf8').replace(/^\uFEFF/, '')) } catch {}
-  const day = new Date().toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/Chicago' })
-  const done = Object.keys(t.checks || {}).filter(k => k.startsWith(day + '|') && t.checks[k]).map(k => k.split('|'))
-  const by = {}; for (const [, m, i] of done) (by[m] ||= []).push(i)
-  const out = [`<b>Meals — ${day}</b> (tracker week ${t.week})`]
-  if (!done.length) out.push('Nothing checked off yet today.')
-  for (const m of Object.keys(by).sort()) out.push(`<b>${esc(m)}</b>`, ...by[m].map(i => '✅ ' + esc(i)))
+  const m = mealDay(), all = m.groups.flatMap(g => g.items), done = all.filter(i => i.done).length
+  const out = [`<b>Meals — ${m.day}</b> (${m.date}) · ${done}/${all.length} checked`]
+  for (const g of m.groups) out.push(`<b>${esc(g.group)}</b>`, ...g.items.map(i => `${i.done ? '✅' : '⬜'} ${esc(i.item)}`))
   return { text: out.join('\n') }
 }
 export async function mealCmd(cmd, text = '') {
   const dir = `${UW}\\meal-cmds`; fs.mkdirSync(dir, { recursive: true })
   const id = 'tg' + Date.now(); fs.writeFileSync(`${dir}\\${id}.cmd.json`, JSON.stringify({ cmd, text }))
   const rf = `${dir}\\${id}.result.json`, end = Date.now() + 90000
-  while (Date.now() < end) { await new Promise(r => setTimeout(r, 700)); if (fs.existsSync(rf)) { try { const o = JSON.parse(fs.readFileSync(rf, 'utf8').replace(/^\uFEFF/, '')); fs.unlinkSync(rf); return { text: o.ok ? '\u2705 ' + esc(o.summary || 'Done') : '\u26a0\ufe0f ' + esc(o.err || 'Failed') } } catch {} } }
+  while (Date.now() < end) { await new Promise(r => setTimeout(r, 700)); if (fs.existsSync(rf)) { try { const o = JSON.parse(fs.readFileSync(rf, 'utf8').replace(/^﻿/, '')); fs.unlinkSync(rf); return { ok: !!o.ok, text: o.ok ? '✅ ' + esc(o.summary || 'Done') : '⚠️ ' + esc(o.err || 'Failed') } } catch {} } }
   try { fs.unlinkSync(`${dir}\\${id}.cmd.json`) } catch {}
-  return { text: 'Meal widget did not answer. Is it running? Try /restart meal' }
+  return { ok: false, text: 'Meal widget did not answer. Is it running? Try /restart meal' }
 }
 const HELP = `<b>WidgetHub bot</b>
+Just type what you want; I'll work out which widget it's for. For example:
+• turn off the lights · make the living room cozy
+• how much has my weight changed this month · log 181.4
+• what's left to eat today · I had the chicken
+• how did I sleep · grateful for a slow morning · did anyone come to the door
+Commands:
 /status — which widgets are running
 /restart &lt;widget&gt; — ${Object.keys(WIDGETS).join(', ')}
 /hue on|off|&lt;scene&gt; — Hue lights
-/ring snap — latest doorbell snapshot
-/ring events — recent Ring events
+/ring snap — latest doorbell snapshot · /ring events — recent Ring events
 /usage — AI usage summary
-/meal — today's checked meals
-/plan &lt;change&gt; — edit meal plan with AI (e.g. /plan put all the rice together)
-/endday — end the current meal day and log it
-/check &lt;item&gt; — check off an item for the current day
-/ask &lt;question&gt; — AI answer from your widget data (or just type)
+/meal — today's meal checklist · /check &lt;item&gt; · /endday · /plan &lt;change&gt;
+/ask &lt;question&gt; — same as just typing
 /reset — clear AI conversation memory
 /show [widget|all], /hide [widget|all] — show or hide widgets
 /help — this list
@@ -144,13 +150,48 @@ export async function dispatch(text, chat = cfg.chatId) {
     default: return { text: 'Unknown command. /help' }
   }
 }
-// ---------- AI tools ----------
+// ---------- AI assistant: each widget gets its own tools, and Claude routes a plain-language message to the right one ----------
+const DOCS = P.DOCS, ASK_CAP = 50, MEM_TURNS = 6, CT = 'America/Chicago'
+const rd = f => { try { return fs.readFileSync(f, 'utf8').replace(/^﻿/, '') } catch { return null } }
+const scrub = s => s == null ? null : String(s).replace(/("?(username|key|token|secret|password|api_key)"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"').replace(/https?:\/\/\S+/g, '[url]')
+const cut = (s, n) => s == null ? null : (s.length > n ? s.slice(0, n) + '…[trimmed]' : s)
+const strip = s => String(s).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+// Local time with offset, like PowerShell (Get-Date).ToString('o'); widgets store their timestamps this way.
+export const isoLocal = (d = new Date()) => { const o = -d.getTimezoneOffset(), p = n => String(Math.floor(Math.abs(n))).padStart(2, '0'); return new Date(d.getTime() + o * 60000).toISOString().replace('Z', '') + (o < 0 ? '-' : '+') + p(o / 60) + ':' + p(o % 60) }
+const dayCT = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: CT }), dayLocal = () => isoLocal().slice(0, 10)
+const addDays = (k, n) => new Date(Date.parse(k) + n * 864e5).toISOString().slice(0, 10)
+const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '')
+const oneDrive = sub => { const o = process.env.OneDrive; return o && fs.existsSync(o) && !DOCS.toLowerCase().startsWith(o.toLowerCase()) ? [path.join(o, sub)] : [] }
+// Same files and mirrors the Weight and Gratitude widgets write (see their storage sections); tests point these elsewhere.
+export const PATHS = { weight: `${DOCS}\\Weight\\weight-log.csv`, weightMirrors: [`${UW}\\weight-backup`, ...oneDrive('Weight')], gratitude: `${DOCS}\\Gratitude`, gratitudeMirrors: [`${UW}\\gratitude-backup`, ...oneDrive('Gratitude')], reflection: `${UW}\\reflection-cache.json` }
+function atomicWrite(f, data, bak) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', data); if (bak && fs.existsSync(f)) fs.copyFileSync(f, f + '.bak'); fs.renameSync(f + '.tmp', f) }
+function csvRows(s) { const out = []; let row = [], f = '', q = false
+  for (let i = 0; i < s.length; i++) { const c = s[i]
+    if (q) { if (c === '"') { if (s[i + 1] === '"') { f += '"'; i++ } else q = false } else f += c }
+    else if (c === '"') q = true; else if (c === ',') { row.push(f); f = '' }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(f); out.push(row); row = []; f = '' } else f += c }
+  if (f || row.length) { row.push(f); out.push(row) }; return out }
+// Runs a widget's own PowerShell AI script (hue-ai.ps1, meal-ask.ps1) and returns its result hashtable as JSON. Arguments go through env vars, not the command line.
+function runPs(script, args, ms = 150000) {
+  const env = { ...process.env }; args.forEach((a, i) => { env['WH_A' + i] = String(a ?? '') })
+  const cmd = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $r = & '${script}' ${args.map((_, i) => '$env:WH_A' + i).join(' ')}; @($r)[-1] | ConvertTo-Json -Compress -Depth 6`
+  return new Promise(res => execFile(PS, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd], { env, windowsHide: true, timeout: ms, maxBuffer: 1 << 22 }, (e, o) => {
+    try { res(JSON.parse(String(o || '').trim().split(/\r?\n/).pop())) } catch { res({ ok: false, err: e ? String(e.message).slice(0, 200) : 'no result' }) } }))
+}
+// ---------- Hue ----------
 const norm = s => String(s || '').toLowerCase().replace(/\b(the|lights?|lamps?)\b/g, '').replace(/\s+/g, ' ').trim()
+async function hueStatus() {
+  const [groups, lights, scenes] = await Promise.all([hue('/groups'), hue('/lights'), hue('/scenes')]), pct = b => b == null ? undefined : Math.round(b / 2.54)
+  const roomOf = id => Object.values(groups).find(g => g.type === 'Room' && g.lights?.includes(id))?.name
+  return { ok: true, rooms: Object.values(groups).filter(g => g.type === 'Room' || g.type === 'Zone').map(g => ({ name: g.name, type: g.type, on: g.state?.all_on ? 'all' : g.state?.any_on ? 'some' : 'off', bri_pct: pct(g.action?.bri) })),
+    lights: Object.entries(lights).map(([id, l]) => ({ name: l.name, room: roomOf(id), on: !!l.state.on, bri_pct: pct(l.state.bri), reachable: l.state.reachable !== false })),
+    scenes: [...new Set(Object.values(scenes).map(s => s.name + (s.group && groups[s.group] ? ` (${groups[s.group].name})` : '')))].slice(0, 60) }
+}
 async function hueSet({ target, power, brightness, scene }) {
   const [groups, lights] = await Promise.all([hue('/groups'), hue('/lights')]); const n = norm(target)
-  const pick = (obj, pred) => Object.entries(obj).find(([, x]) => pred(norm(x.name)))
+  const pick = (obj, pred) => Object.entries(obj).find(([, x]) => { const k = norm(x.name); return k && pred(k) })
   let kind = 'group', hit = /^(all|everything|house|home)?$/.test(n) ? ['0', { name: 'All lights' }] : null
-  hit ||= pick(groups, x => x === n) || pick(groups, x => x.includes(n) || (n && n.includes(x)))
+  hit ||= pick(groups, x => x === n) || pick(groups, x => x.includes(n) || n.includes(x))
   if (!hit) { hit = pick(lights, x => x === n) || pick(lights, x => x.includes(n)); kind = 'light' }
   if (!hit) return { ok: false, error: `No room or light named "${target}". Rooms: ${Object.values(groups).filter(g => g.type === 'Room').map(g => g.name).join(', ')}` }
   const [id, obj] = hit; const body = {}
@@ -164,68 +205,146 @@ async function hueSet({ target, power, brightness, scene }) {
   if (err) return { ok: false, error: err.error.description }
   await new Promise(r => setTimeout(r, 1500))
   const v = await hue(kind === 'group' ? `/groups/${id}` : `/lights/${id}`)
-  const isOn = kind === 'group' ? (id === '0' ? !!v.state?.any_on : !!v.state?.any_on) : !!v.state?.on
+  const isOn = kind === 'group' ? !!v.state?.any_on : !!v.state?.on
   const verified = body.on === undefined ? true : isOn === body.on
   return { ok: verified, target: obj.name, type: kind, requested: { ...body, scene: scene || undefined }, verified_state: kind === 'group' ? { any_on: v.state?.any_on, all_on: v.state?.all_on, bri: v.action?.bri } : { on: v.state?.on, bri: v.state?.bri }, ...(verified ? {} : { error: 'Bridge accepted the command but state did not change' }) }
 }
-export const AI_TOOLS = [
-  { def: { name: 'hue_set', description: 'Control Philips Hue: turn a room/zone or single light on/off, set brightness percent, or apply a scene. Result includes the verified state re-read from the bridge.', parameters: { type: 'object', properties: { target: { type: 'string', description: 'Room, zone or light name (e.g. "Living room", "Office", "all")' }, power: { type: 'string', enum: ['on', 'off'] }, brightness: { type: 'number', description: 'Brightness 1-100 percent' }, scene: { type: 'string', description: 'Scene name' } }, required: ['target'] } }, run: a => hueSet(a) },
-  { def: { name: 'restart_widget', description: 'Restart a desktop widget process. Names: ' + Object.keys(WIDGETS).join(', '), parameters: { type: 'object', properties: { name: { type: 'string', enum: Object.keys(WIDGETS) } }, required: ['name'] } }, run: async a => { const t = (await hRestart(a.name)).text; return { ok: t.startsWith('✅'), result: t } } },
-  { def: { name: 'ring_snapshot', description: 'Take a fresh Ring doorbell snapshot and send the photo to the user in Telegram.', parameters: { type: 'object', properties: {} } }, run: async (a, chat) => { const s = await hRingSnap(true); if (!s.photo) return { ok: false, error: s.text }; await send(s, chat); return { ok: true, result: 'Photo sent to chat: ' + s.text } } },
-  { def: { name: 'get_status', description: 'Get live running/not-running status of every widget process and the Ring server.', parameters: { type: 'object', properties: {} } }, run: async () => ({ ok: true, result: (await hStatus()).text.replace(/<[^>]+>/g, '') }) },
-]// ---------- AI Q&A ----------
-const DOCS = P.DOCS, ASK_CAP = 50, MEM_TURNS = 6
-const rd = f => { try { return fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '') } catch { return null } }
-const scrub = s => s == null ? null : String(s).replace(/("?(username|key|token|secret|password|api_key)"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"').replace(/https?:\/\/\S+/g, '[url]')
-const cut = (s, n) => s == null ? null : (s.length > n ? s.slice(0, n) + '…[trimmed]' : s)
-const jsonTrim = (s, n) => { if (!s) return null; try { const o = JSON.parse(s); const strip = v => Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !/photo|image|thumb|left|top|base64/i.test(k)).map(([k, x]) => [k, strip(x)])) : v; return cut(scrub(JSON.stringify(strip(o))), n) } catch { return cut(scrub(s), n) } }
-const tail = (s, lines, n) => s == null ? null : cut(scrub(s.trim().split(/\r?\n/).slice(-lines).join('\n')), n)
-export async function buildContext() {
-  const ctx = { now: new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'full', timeStyle: 'short' }) }
-  try { const st = await widgetStates(); ctx.widgets = Object.fromEntries(Object.entries(WIDGETS).map(([k, w]) => [w.name, st[k].length ? 'running' : 'NOT running'])) } catch {}
-  try { ctx.usage = (await hUsage()).text.replace(/<[^>]+>/g, '') } catch {}
-  ctx.mealPlan = jsonTrim(rd(`${UW}\\meal-plan.json`), 3000); ctx.mealTracker = jsonTrim(rd(`${UW}\\meal-tracker.json`), 1200)
-  ctx.weightLog = tail(rd(`${DOCS}\\Weight\\weight-log.csv`), 40, 1500) || 'no weight log yet'
-  ctx.physiqueCheckins = jsonTrim(rd(`${DOCS}\\Physique\\checkins.json`), 1500); ctx.physiqueSettings = jsonTrim(rd(`${DOCS}\\Physique\\settings.json`), 600)
-  ctx.gratitude = tail(rd(`${DOCS}\\Gratitude\\gratitude-all.csv`), 30, 1500); ctx.reflection = jsonTrim(rd(`${UW}\\reflection-cache.json`), 1500)
-  ctx.hueLastAI = jsonTrim(rd(`${UW}\\hue-ai-last.json`), 800)
-  ctx.whoop = jsonTrim(rd(`${P.DATA}\\whoop\\latest.json`), 1500)
-  try { const [lights, groups] = await Promise.all([hue('/lights'), hue('/groups')]); ctx.hue = { lights: Object.values(lights).map(l => `${l.name}: ${l.state.on ? 'on ' + Math.round(l.state.bri / 2.54) + '%' : 'off'}`), rooms: Object.values(groups).map(g => `${g.name}: ${g.state?.any_on ? 'some on' : 'off'}`) } } catch { ctx.hue = 'bridge unreachable' }
-  try { const cams = await ringJson('/api/cameras'); ctx.ring = []; for (const cm of cams) ctx.ring.push({ camera: cm.name, battery: cm.battery, events: (await ringJson(`/api/history/${cm.id}?limit=10`)).map(e => `${e.local} ${e.kind}${e.cv ? ' ' + e.cv : ''}`) }) } catch { ctx.ring = 'ring server unreachable' }
-  for (const k of Object.keys(ctx)) if (ctx[k] == null) delete ctx[k]
-  return cut(JSON.stringify(ctx), 14000)
+async function hueMood({ description }) {
+  const c = hueCfg(), r = await runPs(`${WROOT}\\hue\\hue-ai.ps1`, [`http://${c.bridge}/api/${c.username}`, description])
+  return r.ok ? { ok: r.n > 0, result: r.summary, lights_changed: r.n, skipped_unreachable: r.skipped, ...(r.n > 0 ? {} : { error: 'No reachable lights were changed' }) } : { ok: false, error: scrub(r.err) }
 }
-const SYS = "You are Benny's concise personal assistant. You analyze the data from Benny's desktop widgets (usage, meals, weight, physique check-ins, gratitude/reflection, WHOOP recovery/strain/sleep, Hue lights, Ring doorbell, widget process status), given as a JSON snapshot. Answer plainly and briefly for a Telegram chat: a few short sentences or a short bullet list, no markdown headers, no tables. Base answers on the data; say so if the data doesn't cover it. Times are US Central. You can take real actions only through the provided tools (hue_set, restart_widget, ring_snapshot, get_status, widget_visibility, widget_power). Never claim an action happened unless a tool returned ok:true; report the verified result. If a tool fails, say so honestly with the error. If no tool fits a request, say you can't do that."
+// ---------- Weight ----------
+export function weightRows() { const m = new Map()
+  for (const [d, v, at] of csvRows(rd(PATHS.weight) || '').slice(1)) { const x = parseFloat(v); if (isDay(d) && isFinite(x)) m.set(d, { date: d, lbs: x, at: at || '' }) }
+  return [...m.values()].sort((a, b) => a.date.localeCompare(b.date)) }
+const r1 = v => Math.round(v * 10) / 10, wPick = r => ({ date: r.date, lbs: r.lbs })
+export function weightHistory({ from, to } = {}) {
+  const all = weightRows(); if (!all.length) return { ok: true, result: 'No weigh-ins logged yet.' }
+  const t = isDay(to) ? to : dayLocal(), f = isDay(from) ? from : addDays(t, -30), sel = all.filter(r => r.date >= f && r.date <= t), before = all.filter(r => r.date < f).pop()
+  const out = { ok: true, range: { from: f, to: t }, count: sel.length, whole_log: { entries: all.length, first: wPick(all[0]), latest: wPick(all.at(-1)) } }
+  if (sel.length) { const v = sel.map(r => r.lbs); Object.assign(out, { start: wPick(sel[0]), end: wPick(sel.at(-1)), change_lbs: r1(sel.at(-1).lbs - sel[0].lbs), min_lbs: Math.min(...v), max_lbs: Math.max(...v), avg_lbs: r1(v.reduce((a, b) => a + b, 0) / v.length) }) }
+  if (before) out.last_before_range = wPick(before)
+  if (sel.length <= 90) out.entries = sel.map(wPick)
+  else { const wk = {}; for (const r of sel) (wk[addDays(r.date, -((new Date(r.date).getUTCDay() + 6) % 7))] ||= []).push(r.lbs)
+    out.weekly_avg = Object.entries(wk).map(([w, v]) => ({ week_of: w, avg_lbs: r1(v.reduce((a, b) => a + b, 0) / v.length), n: v.length })) }
+  return out
+}
+export async function weightLog({ lbs, date }) {
+  const v = r1(Number(lbs)), d = date || dayLocal()
+  if (!(v >= 50 && v <= 700)) return { ok: false, error: 'Weight must be between 50 and 700 lbs' }
+  if (!isDay(d) || d > dayLocal()) return { ok: false, error: 'Date must be YYYY-MM-DD and not in the future' }
+  const rows = weightRows(), prev = rows.find(r => r.date === d)
+  const next = rows.filter(r => r.date !== d).concat({ date: d, lbs: v, at: isoLocal() }).sort((a, b) => a.date.localeCompare(b.date))
+  const txt = 'date,weight_lbs,logged_at\n' + next.map(r => `${r.date},${r.lbs.toFixed(1)},${r.at}\n`).join('')
+  atomicWrite(PATHS.weight, txt, true)
+  for (const m of PATHS.weightMirrors) { try { atomicWrite(path.join(m, 'weight-log.csv'), txt, true) } catch (e) { log('weight mirror', m, e.message) } }
+  await hooks.reload?.('weight')
+  return { ok: true, saved: { date: d, lbs: v }, ...(prev ? { replaced_lbs: prev.lbs } : {}) }
+}
+// ---------- Gratitude (same markdown + CSV format as SaveEntry in gratitude-widget.ps1) ----------
+const grDay = (txt, key) => { const r = {}; let inn = false
+  for (const l of (txt || '').split(/\r?\n/)) { if (l.startsWith('## ')) { inn = l.startsWith('## ' + key); continue }; const m = inn && /^([123])\. (\(correction\) )?(.*)$/.exec(l); if (m) r[m[1]] = m[3] }
+  return r }
+export async function gratitudeAdd({ text, number }) {
+  text = String(text || '').replace(/[\r\n]+/g, ' ').trim(); if (!text) return { ok: false, error: 'Empty entry' }
+  const now = new Date(), key = dayCT(now), yr = key.slice(0, 4), dow = now.toLocaleDateString('en-US', { timeZone: CT, weekday: 'short' })
+  const md = path.join(PATHS.gratitude, `gratitude-${yr}.md`), csv = path.join(PATHS.gratitude, 'gratitude-all.csv'), old = rd(md), have = grDay(old, key)
+  const n = number != null ? Number(number) : [1, 2, 3].find(i => !have[i])
+  if (!n) return { ok: false, error: 'Today already has all 3 gratitude entries. Pass number 1-3 to replace one.', today: have }
+  if (![1, 2, 3].includes(n)) return { ok: false, error: 'number must be 1, 2 or 3' }
+  const corr = have[n] ? '(correction) ' : '', hdr = `## ${key} ${dow}`, lastHdr = (old || '').split(/\r?\n/).filter(l => l.startsWith('## ')).pop()
+  let body = old == null ? `# Gratitude ${yr}\n` : ''; if (lastHdr !== hdr) body += `\n${hdr}\n\n`
+  atomicWrite(md, (old || '') + body + `${n}. ${corr}${text}\n`)
+  atomicWrite(csv, (rd(csv) ?? 'date,number,text,saved_at\n') + `${key},${n},"${(corr + text).replace(/"/g, '""')}",${isoLocal(now)}\n`)
+  for (const m of PATHS.gratitudeMirrors) for (const f of [md, csv]) { try { atomicWrite(path.join(m, path.basename(f)), fs.readFileSync(f)) } catch (e) { log('gratitude mirror', m, e.message) } }
+  await hooks.reload?.('gratitude')
+  return { ok: true, saved: { date: key, number: n, text }, ...(corr ? { replaced: have[n] } : {}) }
+}
+export function gratitudeEntries({ from, to } = {}) {
+  const t = isDay(to) ? to : dayCT(), f = isDay(from) ? from : addDays(t, -14), by = new Map()
+  for (const [d, n, txt] of csvRows(rd(path.join(PATHS.gratitude, 'gratitude-all.csv')) || '').slice(1)) if (isDay(d) && d >= f && d <= t) by.set(d + '|' + n, { date: d, number: +n, text: String(txt).replace(/^\(correction\) /, '') })
+  let refl = null; try { const r = JSON.parse(rd(PATHS.reflection)); refl = { date: r.date, ...r.reflection } } catch {}
+  return { ok: true, range: { from: f, to: t }, entries: [...by.values()].sort((a, b) => a.date.localeCompare(b.date) || a.number - b.number), latest_reflection: refl }
+}
+// ---------- other widgets ----------
+const readJson = f => { const s = rd(f); if (s == null) throw new Error('No data yet (' + path.basename(f) + ' missing)'); return JSON.parse(s) }
+function physiqueCheckins({ limit } = {}) {
+  const c = readJson(`${DOCS}\\Physique\\checkins.json`); const n = Math.max(1, Math.min(20, Number(limit) || 5))
+  return { ok: true, total: c.length, checkins: [...c].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-n).map(({ photos, ...x }) => ({ ...x, photos: photos?.length || 0 })) }
+}
+const tool = (name, description, properties, run, required = []) => ({ def: { name, description, parameters: { type: 'object', properties, required } }, run })
+const DAY = d => ({ type: 'string', description: d + ' (YYYY-MM-DD)' }), STR = d => ({ type: 'string', description: d })
+const mealRes = r => ({ ok: r.ok, result: strip(r.text) })
+export const AI_TOOLS = [
+  tool('hue_status', 'Hue widget (smart lights): which rooms and lights are on, brightness, reachability, and scene names. Use it for questions about the lights.', {}, hueStatus),
+  tool('hue_set', 'Hue widget (smart lights): turn a room, zone or single light on/off, set brightness in percent, or apply a named scene. Use for "turn off the lights", "bedroom to 30%", "kitchen on". Use target "all" when no room is named. Returns the state re-read from the bridge.', { target: STR('Room, zone or light name (e.g. "Living room", "Office"), or "all"'), power: { type: 'string', enum: ['on', 'off'] }, brightness: { type: 'number', description: 'Brightness 1-100 percent' }, scene: STR('Scene name') }, hueSet, ['target']),
+  tool('hue_mood', 'Hue widget AI (smart lights): set colors or a vibe from a free description, e.g. "cozy movie night", "make the living room blue", "sunset colors". Use hue_set instead for plain on/off, brightness or a named scene.', { description: STR('What the lights should look like, including the room if one was named') }, hueMood, ['description']),
+  tool('weight_history', 'Weight widget (daily scale weigh-ins, lbs): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Use for any question about body weight, trend or progress.', { from: DAY('First day, inclusive'), to: DAY('Last day, inclusive; default today') }, weightHistory),
+  tool('weight_log', 'Weight widget: record a weigh-in in lbs ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned.', { lbs: { type: 'number' }, date: DAY('Day of the weigh-in, default today') }, weightLog, ['lbs']),
+  tool('meal_today', "Meal widget (coach's meal plan): the checklist for the meal day in progress, every food, supplement and medication item with done or not done. Use for \"what have I eaten\", \"what's left today\", \"did I take my meds\".", {}, async () => ({ ok: true, ...mealDay() })),
+  tool('meal_plan', 'Meal widget: the whole meal plan (meal groups with foods and amounts, training split, pinned items such as supplements and medication with their schedule).', {}, async () => ({ ok: true, plan: readJson(`${UW}\\meal-plan.json`) })),
+  tool('meal_check', 'Meal widget: tick off an item on the meal day in progress ("ate my rice", "had the chicken"). Pass a distinctive part of the item name as it appears in meal_today.', { item: STR('Part of the item name') }, async a => mealRes(await mealCmd('check', a.item)), ['item']),
+  tool('meal_edit_plan', 'Meal widget: change the meal plan itself with a plain-language edit ("swap chicken for turkey in meal 3"). Uses AI.', { change: STR('The change to make') }, async a => mealRes(await mealCmd('edit', a.change)), ['change']),
+  tool('meal_end_day', 'Meal widget: end the meal day in progress and log it, moving to the next day. Only when Benny asks to end or close out the day.', {}, async () => mealRes(await mealCmd('endday'))),
+  tool('meal_ask', "Meal widget AI: analysis of diet adherence over past days (streaks, what gets missed, consistency, trends). Uses AI. For today's checklist use meal_today instead.", { question: STR('The question, in full') }, async a => { const r = await runPs(`${WROOT}\\meal\\meal-ask.ps1`, [UW, a.question]); return r.ok ? { ok: true, answer: r.text } : { ok: false, error: scrub(r.err) } }, ['question']),
+  tool('whoop_data', 'WHOOP widget: latest recovery %, HRV, resting heart rate, day strain, sleep (hours, performance, efficiency) and the last 7 days. Use for recovery, strain, sleep or HRV questions.', {}, async () => ({ ok: true, ...readJson(`${UW}\\whoop\\latest.json`) })),
+  tool('physique_checkins', 'Physique widget: progress check-ins (date, weight, notes, status, scores). Use for physique, body composition or check-in questions.', { limit: { type: 'number', description: 'How many recent check-ins, default 5' } }, physiqueCheckins),
+  tool('gratitude_entries', 'Gratitude widget (journal): gratitude entries for a date range (default the last 14 days) plus the latest AI reflection.', { from: DAY('First day'), to: DAY('Last day') }, gratitudeEntries),
+  tool('gratitude_add', "Gratitude widget: save a gratitude journal entry for today (\"grateful for ...\", \"add to my gratitude ...\"). Up to 3 per day; it fills the next free slot. Pass number 1-3 only to replace that slot. Save his words as he said them, lightly cleaned up.", { text: STR('The entry'), number: { type: 'number', enum: [1, 2, 3] } }, gratitudeAdd, ['text']),
+  tool('ring_events', 'Ring widget (doorbell camera): recent doorbell rings and motion events with times. Use for "did anyone come by", "any motion at the door".', {}, async () => ({ ok: true, result: strip((await hRingEvents()).text) })),
+  tool('ring_snapshot', 'Ring widget: take a fresh doorbell camera snapshot and send the photo to this chat ("show me the front door").', {}, async (a, chat) => { const s = await hRingSnap(true); if (!s.photo) return { ok: false, error: strip(s.text) }; await send(s, chat); return { ok: true, result: 'Photo sent to chat: ' + strip(s.text) } }),
+  tool('ai_usage', 'Usage widget: AI spend today, this month and in total against the caps.', {}, async () => ({ ok: true, result: strip((await hUsage()).text) })),
+  tool('get_status', 'Live running / not-running status of every widget process and the Ring server.', {}, async () => ({ ok: true, result: strip((await hStatus()).text) })),
+  tool('restart_widget', 'Restart a desktop widget process. Names: ' + Object.keys(WIDGETS).join(', '), { name: { type: 'string', enum: Object.keys(WIDGETS) } }, async a => { const t = (await hRestart(a.name)).text; return { ok: t.startsWith('✅'), result: t } }, ['name']),
+]
+const SYS = `You are Benny's personal assistant in WidgetHub, reached over Telegram. Each of Benny's desktop widgets owns one area of his life, and you reach a widget only through its tools:
+- Hue: smart lights (rooms, lamps, brightness, scenes, colors, moods): hue_status, hue_set, hue_mood
+- Weight: daily scale weigh-ins in lbs: weight_history, weight_log
+- Meal: his coach's meal plan, the daily food checklist, supplement and medication pins, adherence: meal_today, meal_plan, meal_check, meal_edit_plan, meal_end_day, meal_ask
+- WHOOP: recovery, HRV, resting heart rate, strain, sleep: whoop_data
+- Physique: progress check-ins: physique_checkins
+- Gratitude: gratitude journal and reflections: gratitude_entries, gratitude_add
+- Ring: doorbell camera, visitors, motion: ring_events, ring_snapshot
+- Usage: AI spend: ai_usage
+- The widget programs themselves (running, show/hide, start/stop, restart): get_status, widget_visibility, widget_power, restart_widget
+
+How to work:
+- Benny won't name the widget. Tell from the meaning of his message which widget it is about, reading through typos and shorthand ("ligfhts" is lights, "wieght" is weight), and call that widget's tools right away. Don't ask him which widget he means.
+- One message can touch several widgets ("lights off and log 181.2"): call the tools for each.
+- For questions about his data, call the widget's read tool for fresh data instead of answering from memory or earlier turns. Each message starts with the current date and time; work out date ranges from it ("this month" is the 1st of this month through today).
+- Ask a short clarifying question only when the request is truly ambiguous or a write would be a guess, such as a weigh-in with no number.
+- Never claim an action happened unless its tool returned ok:true, and report the verified result. If a tool fails, say so with its error. If no widget covers the request, say you can't do that.
+- Write for a Telegram chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly. Weights in lbs with one decimal. Times are US Central.`
 const memory = new Map()
+const md2html = s => esc(s).replace(/^\s*[-*] /gm, '• ').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
+async function runTool(tc, chat) {
+  const t = AI_TOOLS.find(x => x.def.name === tc.function.name); let res
+  try { res = t ? await t.run(JSON.parse(tc.function.arguments || '{}'), chat) : { ok: false, error: 'unknown tool' } } catch (e) { res = { ok: false, error: e.message } }
+  log('tool', tc.function.name, tc.function.arguments, '->', JSON.stringify(res).slice(0, 300))
+  return cut(JSON.stringify(res), 8000)
+}
 export async function hAsk(q, chat = cfg.chatId) {
   q = (q || '').trim(); if (!q) return { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })
+  const day = dayCT()
   if (cfg.asks?.date !== day) cfg.asks = { date: day, n: 0 }
   if (cfg.asks.n >= ASK_CAP) return { text: `Daily limit of ${ASK_CAP} questions reached. Resets at midnight.` }
-  const xcfg = gw.cfgAI(); const model = xcfg.models?.chat || xcfg.default_model
-  const hist = memory.get(chat) || []
-  const messages = [{ role: 'system', content: SYS }, ...hist, { role: 'user', content: `Widget data snapshot:\n${await buildContext()}\n\nQuestion: ${q}` }]
+  const hist = memory.get(chat) || [], now = new Date().toLocaleString('en-US', { timeZone: CT, dateStyle: 'full', timeStyle: 'short' })
+  // The system prompt and tool list never change, so they are cached (cache: true); the time goes in the user turn to keep that prefix stable.
+  const messages = [{ role: 'system', content: SYS }, ...hist, { role: 'user', content: `[${now}]\n${q}` }]
   const tools = AI_TOOLS.map(t => ({ type: 'function', function: t.def }))
-  const tot = { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } }
-  let a = '(no answer)'
-  for (let round = 0; round < 5; round++) {
-    let jr; try { jr = await gw.chat('telegram', { temperature: 0.2, max_tokens: 600, messages, tools, tool_choice: 'auto' }, { task: 'chat' }) } catch (e) { if (e instanceof gw.BudgetError) return { text: '⛔ ' + esc(e.message) }; throw e }
-    const u0 = jr.usage || {}; tot.prompt_tokens += u0.prompt_tokens | 0; tot.completion_tokens += u0.completion_tokens | 0; tot.prompt_tokens_details.cached_tokens += u0.prompt_tokens_details?.cached_tokens | 0; tot.completion_tokens_details.reasoning_tokens += u0.completion_tokens_details?.reasoning_tokens | 0
-    const msg = jr.choices?.[0]?.message || {}
-    if (!msg.tool_calls?.length) { a = msg.content?.trim() || '(no answer)'; break }
+  let a = null, cost = 0; const used = []
+  for (let round = 0; a == null; round++) {
+    let jr; try { jr = await gw.chat('telegram', { messages, tools, cache: true, ...(round >= 6 ? { tool_choice: 'none' } : {}) }, { task: 'chat' }) } catch (e) { if (e instanceof gw.BudgetError) return { text: '⛔ ' + esc(e.message) }; throw e }
+    cost += jr._cost || 0; const msg = jr.choices?.[0]?.message || {}
+    if (!msg.tool_calls?.length || round >= 6) { a = msg.content?.trim() || (msg.refusal ? `I can't help with that one (${msg.refusal}).` : '(no answer)'); break }
     messages.push({ role: 'assistant', content: msg.content || '', tool_calls: msg.tool_calls, _claude: msg._claude })
-    for (const tc of msg.tool_calls) { let res; const t = AI_TOOLS.find(x => x.def.name === tc.function.name)
-      try { res = t ? await t.run(JSON.parse(tc.function.arguments || '{}'), chat) : { ok: false, error: 'unknown tool' } } catch (e) { res = { ok: false, error: e.message } }
-      log('tool', tc.function.name, tc.function.arguments, '->', JSON.stringify(res).slice(0, 300))
-      messages.push({ role: 'tool', tool_call_id: tc.id, content: JSON.stringify(res) }) }
+    const res = await Promise.all(msg.tool_calls.map(tc => runTool(tc, chat)))   // parallel calls; their results go back together
+    msg.tool_calls.forEach((tc, i) => { used.push(tc.function.name); messages.push({ role: 'tool', tool_call_id: tc.id, content: res[i] }) })
   }
-  const j = { usage: tot }
   cfg.asks.n++; saveCfg()
   hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); while (hist.length > MEM_TURNS * 2) hist.shift(); memory.set(chat, hist)
-  const u = j.usage || {}; const line = { time: new Date().toISOString(), source: 'telegram', model, prompt_tokens: u.prompt_tokens | 0, cached_tokens: u.prompt_tokens_details?.cached_tokens | 0, completion_tokens: u.completion_tokens | 0, reasoning_tokens: u.completion_tokens_details?.reasoning_tokens | 0 }
-  const p = xcfg.prices_per_million_usd[model]; const cost = p ? ((line.prompt_tokens - line.cached_tokens) * p.input + line.cached_tokens * p.cached_input + (line.completion_tokens + line.reasoning_tokens) * p.output) / 1e6 : 0
-  log('ask', `tokens ${line.prompt_tokens}/${line.completion_tokens} cost $${cost.toFixed(5)}`)
-  return { text: esc(a), cost, usage: line }
+  log('ask', `tools [${used.join(',')}] cost $${cost.toFixed(5)}`)
+  return { text: md2html(a), cost, tools: used }
 }
 export function hReset(chat = cfg.chatId) { memory.delete(chat); return { text: '🧹 Conversation memory cleared.' } }
 // ---------- Telegram ----------
@@ -237,10 +356,23 @@ export async function tg(method, body, form) {
 export async function send(res, chat = cfg.chatId) {
   const kb = res.buttons?.length ? { inline_keyboard: res.buttons } : undefined
   if (res.photo) { const f = new FormData(); f.append('chat_id', String(chat)); f.append('caption', res.text || ''); f.append('parse_mode', 'HTML'); if (kb) f.append('reply_markup', JSON.stringify(kb)); f.append('photo', new Blob([res.photo], { type: 'image/jpeg' }), 'snap.jpg'); return tg('sendPhoto', null, f) }
-  return tg('sendMessage', { chat_id: chat, text: res.text, parse_mode: 'HTML', reply_markup: kb, disable_web_page_preview: true })
+  // Telegram caps a message at 4096 chars: split on line breaks (buttons go on the last part). If the HTML is rejected, resend as plain text.
+  const parts = ['']; for (const l of String(res.text || '…').split('\n').flatMap(x => x.match(/[\s\S]{1,3900}/g) || [''])) { const c = parts.length - 1; if (parts[c] && parts[c].length + l.length > 3900) parts.push(l); else parts[c] = parts[c] ? parts[c] + '\n' + l : l }
+  let r; for (let i = 0; i < parts.length; i++) { const body = { chat_id: chat, text: parts[i] || '…', parse_mode: 'HTML', reply_markup: i === parts.length - 1 ? kb : undefined, disable_web_page_preview: true }
+    try { r = await tg('sendMessage', body) } catch (e) { if (!/parse entities/i.test(e.message)) throw e; r = await tg('sendMessage', { ...body, parse_mode: undefined, text: body.text.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') }) } }
+  return r
 }
 export const alert = t => cfg.chatId ? send({ text: '🔔 ' + t }).catch(e => log('alert send err', e.message)) : log('alert dropped (no chat)', t)
-async function run(text, chat) { try { if (!text.startsWith('/')) tg('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {}); await send(await dispatch(text, chat), chat) } catch (e) { log('cmd err', text, e.message); await send({ text: '⚠️ ' + esc(e.message) }, chat).catch(() => {}) } }
+async function run(text, chat) {
+  let iv
+  try { if (!text.startsWith('/')) { const typing = () => tg('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {}); typing(); iv = setInterval(typing, 4500) }
+    await send(await dispatch(text, chat), chat) }
+  catch (e) { log('cmd err', text, e.message); await send({ text: '⚠️ ' + esc(e.message) }, chat).catch(() => {}) }
+  finally { clearInterval(iv) }
+}
+// Updates run one at a time in arrival order, but off the polling loop, so a slow AI answer never stalls getUpdates or button presses.
+let queue = Promise.resolve()
+const enqueue = f => { queue = queue.then(f).catch(e => log('queue err', e.message)) }
 async function poll() {
   let off = cfg.offset || 0
   for (;;) {
@@ -251,10 +383,10 @@ async function poll() {
         const m = u.message, q = u.callback_query; const chat = m?.chat?.id ?? q?.message?.chat?.id
         if (!cfg.chatId && m?.chat?.type === 'private' && /^\/start/.test(m.text || '')) { cfg.chatId = chat; cfg.chatUser = m.from?.username || m.from?.first_name; saveCfg(); log('chat captured', chat); await send({ text: 'WidgetHub bot is online ✅ This chat is now the only one allowed to control it.' }) }
         if (chat !== cfg.chatId) { log('ignored chat', chat); continue }
-        if (m?.text) await run(m.text, chat)
-        if (q) { await tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = q.data.split(/:(.*)/s)
-          if (k === 'hoff' || k === 'hsnz') { await hueCallback(k, v, q).catch(e => log('huecb', e.message)); continue }
-          await run(k === 'cmd' ? v : k === 'restart' ? '/restart ' + v : k === 'hue' ? '/hue ' + v : v === 'snapf' ? '/ring snap force' : '/ring ' + v, chat) }
+        if (m?.text) enqueue(() => run(m.text, chat))
+        if (q) { tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = q.data.split(/:(.*)/s)
+          if (k === 'hoff' || k === 'hsnz') { enqueue(() => hueCallback(k, v, q).catch(e => log('huecb', e.message))); continue }
+          enqueue(() => run(k === 'cmd' ? v : k === 'restart' ? '/restart ' + v : k === 'hue' ? '/hue ' + v : v === 'snapf' ? '/ring snap force' : '/ring ' + v, chat)) }
       }
       saveCfg()
     } catch (e) { log('poll err', e.message); await new Promise(r => setTimeout(r, 5000)) }
@@ -316,7 +448,7 @@ function alertServer(api) {
       try { await send({ text: '🔔 ' + esc(t) }); res.writeHead(200); res.end('ok') } catch (e) { res.writeHead(502); res.end('send failed') } })
   }).listen(8766, '127.0.0.1', () => log('alert endpoint 127.0.0.1:8766'))
 }
-if (process.argv[2] === 'test') { const r = await dispatch(process.argv.slice(3).join(' ')); console.log(r.text, r.photo ? `[photo ${r.photo.length} bytes]` : '', r.buttons ? `[${r.buttons.length} button rows]` : '') }
+if (process.argv[2] === 'test') import('./actions.mjs').then(async () => { const r = await dispatch(process.argv.slice(3).join(' ')); console.log(r.text, r.photo ? `[photo ${r.photo.length} bytes]` : '', r.buttons ? `[${r.buttons.length} button rows]` : '', r.tools ? `[tools: ${r.tools.join(', ') || 'none'}]` : '') })
 else if (process.argv[1]?.endsWith('bot.mjs')) startBot()
 export function startBot(api) {
   log('starting'); alertServer(api); poll()

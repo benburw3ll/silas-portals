@@ -12,7 +12,7 @@ All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and sha
 | Weight | `widgets/weight` | WeightWidget.lnk | Daily weigh-in, 4 Grafana-style panels | `Documents/Weight/weight-log.csv` |
 | Ring | `widgets/ring` | RingWidget.lnk + RingServer.lnk | Doorbell snapshot, events, live view (local server on 127.0.0.1:8765) | `secrets/ring-token.json`, `data/ring/` |
 | WHOOP | `widgets/whoop` | WhoopWidget.lnk | Recovery, strain, sleep, stress dials + 7-day chart | `secrets/whoop-*.json`, `data/whoop/latest.json` |
-| Hub / Telegram bot | `hub` | WidgetHub.lnk | /status /restart /hue /ring /usage /meal /ask, alerts on 127.0.0.1:8766 | `data/hub/`, `secrets/telegram.json` |
+| Hub / Telegram bot | `hub` | WidgetHub.lnk | Plain-language messages routed by Claude to the right widget's tools (lights, weight, meals, WHOOP, gratitude, Ring...), /status /restart /hue /ring /usage /meal, alerts on 127.0.0.1:8766 | `data/hub/`, `secrets/telegram.json` |
 
 ## Layout
 - `widgets/<name>/` - each widget's PowerShell UI and its AI helper scripts

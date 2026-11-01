@@ -7,7 +7,7 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
   - `widgets\ring\server.mjs` - Ring server (Node) on **127.0.0.1:8765**; the Ring widget talks to it.
   - `widgets\whoop\whoop-login.cmd` - one-time WHOOP OAuth login. Its callback port comes from `redirect_uri` (or `callback_port`) in `secrets\whoop-config.json`. Do not use 8765 (Ring); the planned callback is `http://localhost:8767/callback`.
 - `hub\` - `hub.mjs` (main program on **127.0.0.1:8766**: Telegram bot, supervisor, show/hide API, AI gateway, control panel),
-  `bot.mjs` (Telegram commands + widget table `WIDGETS`), `supervisor.mjs` (launch/restart, named-pipe show/hide),
+  `bot.mjs` (Telegram commands, widget table `WIDGETS`, and the per-widget AI tools `AI_TOOLS` that route plain-language messages), `supervisor.mjs` (launch/restart, named-pipe show/hide),
   `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `ai\` (gateway, cost caps), `ai-config.json`, `panel\`, `tray\` (C# .NET 8 tray app).
 - `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgethub-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
 - `docs\ARCHITECTURE.md`, `README.md`.

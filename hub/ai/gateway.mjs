@@ -95,6 +95,8 @@ export async function chat(caller, body, opts = {}) {
   const model = c.models?.[task] || c.default_model, t = c.tasks?.[task] || {}
   const req = { model, max_tokens: Math.max(body.max_tokens || 0, t.max_tokens || 4096), ...toClaude(body, json) }
   if (t.effort) req.output_config = { effort: t.effort }
+  // body.cache: cache the stable system prompt + tools, and let the growing conversation tail cache automatically.
+  if (body.cache) { req.cache_control = { type: 'ephemeral' }; if (typeof req.system === 'string') req.system = [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }] }
   if (c.fallbacks) { req.betas = [c.fallbacks_beta || 'server-side-fallback-2026-07-01']; req.fallbacks = c.fallbacks }
   const ck = (c.cache_tasks || []).includes(task) && !body.tools ? caller + JSON.stringify(req) : null
   if (ck) { const hit = cache.get(ck); if (hit && Date.now() - hit.t < (c.cache_ttl_s || 600) * 1000) return { ...hit.j, _cached: true, _cost: 0 } }

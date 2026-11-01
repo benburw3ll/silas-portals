@@ -157,5 +157,5 @@ if($preview){ $w.Left=-5000; $w.ShowActivated=$false; $pv=New-Object Windows.Thr
     $dv=New-Object Windows.Media.DrawingVisual; $dc=$dv.RenderOpen(); $dc.DrawRectangle((Hex '#FF3A4A6A'),$null,(New-Object Windows.Rect 0,0,$pwd,$pht)); $dc.DrawRectangle((New-Object Windows.Media.VisualBrush $el),$null,(New-Object Windows.Rect 0,0,$pwd,$pht)); $dc.Close(); $rt.Render($dv)
     $en=New-Object Windows.Media.Imaging.PngBitmapEncoder; $en.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rt)); $fs=[IO.File]::Create("$U\weight-preview.png"); $en.Save($fs); $fs.Close(); "preview saved $pwd x $pht rows=$($script:rows.Count)"|Out-Host; $w.Close() }); $pv.Start() }
 elseif(-not $hadPos){ $w.Add_ContentRendered({ SavePos 'weight' }) }
-if(-not $preview){ try{ . "$WH_SHARED\widget-ipc.ps1"; Start-WidgetIpc 'weight' $w }catch{} }
+if(-not $preview){ try{ . "$WH_SHARED\widget-ipc.ps1"; Start-WidgetIpc 'weight' $w {Refresh} }catch{} }
 $w.ShowDialog()|Out-Null
