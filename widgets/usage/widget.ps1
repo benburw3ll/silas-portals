@@ -13,7 +13,7 @@ function Get-Codex {
         $r[$k]=@{left=[math]::Round(100-$used);reset=$ra;min=$rw.window_minutes} } }
       return $r }catch{} } }
   $r }
-function Get-Grok { try{ $g=Get-Content "$WH_DATA\grok.json" -Raw|ConvertFrom-Json; @{left=[math]::Round(100-[double]$g.used_percent,1);reset=[DateTimeOffset]::Parse($g.resets_at);upd=[DateTimeOffset]::Parse($g.updated_at)} }catch{$null} }
+function Get-Grok { try{ $gf=@("$WH_DATA\grok.json","$env:USERPROFILE\.usage-widgets\grok.json")|?{Test-Path $_}|%{Get-Item $_}|sort LastWriteTime -Desc|select -First 1; $g=Get-Content $gf.FullName -Raw|ConvertFrom-Json; @{left=[math]::Round(100-[double]$g.used_percent,1);reset=[DateTimeOffset]::Parse($g.resets_at);upd=[DateTimeOffset]::Parse($g.updated_at)} }catch{$null} }
 $w=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;Topmost=$false;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';Left=([Windows.SystemParameters]::WorkArea.Right-300);Top=40}
 $wa=[Windows.SystemParameters]::WorkArea
 function Hex($s){ New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($s)) }
@@ -69,12 +69,12 @@ function Get-Xai { $dir="$WH_DATA"; $cfg=Get-Content "$dir\xai-config.json" -Raw
 function SetXai { $x=Get-Xai; $bx.v.Text="$($x.left)% left"; $cs=Col $x.left
   $bx.fill.Background=New-Object Windows.Media.LinearGradientBrush ([Windows.Media.ColorConverter]::ConvertFromString($cs[0])),([Windows.Media.ColorConverter]::ConvertFromString($cs[1])),0
   $bx.fill.BeginAnimation([Windows.FrameworkElement]::WidthProperty,(New-Object Windows.Media.Animation.DoubleAnimation ([double](308*$x.left/100)),([TimeSpan]::FromMilliseconds(450))))
-  $bx.r.Text=('? ${0:N3} spent of ${1:N2}  ·  {2} calls  ·  {3}' -f $x.spent,$x.credit,$x.n,$script:keyState)
+  $bx.r.Text=('? ${0:N3} spent of ${1:N2}  ï¿½  {2} calls  ï¿½  {3}' -f $x.spent,$x.credit,$x.n,$script:keyState)
   if($x.left -lt 1){ $bx.r.Visibility='Collapsed'; $bx.cd.Visibility='Visible'; $bx.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) Credit used up"; $bx.ck.Text='top up at console.x.ai' } else { $bx.r.Visibility='Visible'; $bx.cd.Visibility='Collapsed' } }
 function Upd { $c=Get-Codex
   if($c['primary']){SetBar $b5 $c['primary'].left $c['primary'].reset}else{SetBar $b5 $null $null}
   if($c['secondary']){SetBar $bw $c['secondary'].left $c['secondary'].reset}else{SetBar $bw $null $null}
-  $g=Get-Grok; if($g){ $s= if(([DateTimeOffset]::Now-$g.upd).TotalHours -gt 6){'  ·  stale'}else{''}; SetBar $bg $g.left $g.reset $s }else{SetBar $bg $null $null}
+  $g=Get-Grok; if($g){ $s= if(([DateTimeOffset]::Now-$g.upd).TotalHours -gt 6){'  ï¿½  stale'}else{''}; SetBar $bg $g.left $g.reset $s }else{SetBar $bg $null $null}
   try{SetXai}catch{$bx.v.Text='n/a'}; $script:sub.Text="Updated $((Get-Date).ToString('h:mm tt'))" }
 Add-Type -Namespace W -Name Z -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h,System.IntPtr a,int x,int y,int cx,int cy,uint f);'
 function Bot { if($script:locked -eq $false){return}; $h=(New-Object Windows.Interop.WindowInteropHelper $w).Handle; if($h -ne [IntPtr]::Zero){[W.Z]::SetWindowPos($h,[IntPtr]1,0,0,0,0,0x0013)|Out-Null} }

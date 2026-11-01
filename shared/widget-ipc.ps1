@@ -1,4 +1,4 @@
-﻿# ---------- WidgetHub IPC: named pipe \\.\pipe\widgethub-<name> ----------
+# ---------- WidgetHub IPC: named pipe \\.\pipe\widgethub-<name> ----------
 # Commands (one line): ping | show | hide | toggle | reload. Reply: one JSON line.
 # Hide keeps the widget running and refreshing: window goes fully transparent and click-through.
 function Start-WidgetIpc([string]$name, $win, [scriptblock]$onReload) {
@@ -29,7 +29,7 @@ function Start-WidgetIpc([string]$name, $win, [scriptblock]$onReload) {
         $cmd = ("" + $r.ReadLine()).Trim().ToLower()
         if ($cmd -in 'show', 'hide', 'toggle', 'reload') {
           $sync.posted++; $want = $sync.posted; $sync.q.Enqueue($cmd)
-          $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sync.done -lt $want -and $sw.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 50 }
+          $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sync.done -lt $want -and $sw.ElapsedMilliseconds -lt 8000) { Start-Sleep -Milliseconds 50 }
           $ok = $sync.done -ge $want
         } elseif ($cmd -eq 'ping') { $ok = $true } else { $ok = $false }
         $w.WriteLine((@{ ok = $ok; name = $sync.name; visible = $sync.visible; pid = $sync.pid; cmd = $cmd } | ConvertTo-Json -Compress))

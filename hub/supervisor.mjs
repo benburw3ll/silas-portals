@@ -7,12 +7,17 @@ export const state = (() => { try { return JSON.parse(fs.readFileSync(STATE, 'ut
 state.hidden ||= {}; state.stopped ||= {}
 export const saveState = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2))
 export const hasIpc = k => k !== 'ringserver'
+// The widget pipe serves one client at a time; a busy pipe (another ping/command in flight) is retried until the deadline
+// instead of failing at once, so a command is sent exactly once.
 export function pipe(name, cmd, timeout = 3500) {
   return new Promise(res => {
-    let buf = '', done = false; const fin = v => { if (!done) { done = true; try { s.destroy() } catch {}; res(v) } }
-    const s = net.connect('\\\\.\\pipe\\widgethub-' + name, () => s.write(cmd + '\n'))
-    s.on('data', d => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { try { fin(JSON.parse(buf.slice(0, i))) } catch { fin(null) } } })
-    s.on('error', () => fin(null)); setTimeout(() => fin(null), timeout)
+    let done = false, s = null; const deadline = Date.now() + timeout
+    const fin = v => { if (!done) { done = true; try { s && s.destroy() } catch {}; res(v) } }
+    const attempt = () => { if (done) return; let buf = '', sent = false
+      s = net.connect('\\\\.\\pipe\\widgethub-' + name, () => { sent = true; s.write(cmd + '\n') })
+      s.on('data', d => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { try { fin(JSON.parse(buf.slice(0, i))) } catch { fin(null) } } })
+      s.on('error', () => { if (!sent && Date.now() + 200 < deadline) setTimeout(attempt, 200); else fin(null) }) }
+    attempt(); setTimeout(() => fin(null), timeout)
   })
 }
 export async function list() {
@@ -28,9 +33,11 @@ export async function setVisible(key, cmd) {
   if (!keys.every(k => WIDGETS[k] && hasIpc(k))) return { ok: false, error: `Unknown or non-visual widget "${key}"` }
   if (key === 'all' && cmd === 'toggle') { const l = await list(); cmd = l.some(x => x.ipc && x.running && x.visible) ? 'hide' : 'show' }
   const out = {}
-  for (const k of keys) { const c = cmd
-    const r = await pipe(k, c); out[k] = r ? r.visible : 'no response'
-    if (r && c !== 'reload') state.hidden[k] = !r.visible }
+  // Parallel, with a long timeout: a widget whose UI thread is busy (e.g. usage refresh) still applies the queued command.
+  await Promise.all(keys.map(async k => { const c = cmd
+    const r = await pipe(k, c, 10000)
+    out[k] = r ? r.visible : 'no response'
+    if (r && c !== 'reload') state.hidden[k] = c === 'hide' ? true : c === 'show' ? false : !r.visible }))
   saveState(); return { ok: Object.values(out).every(v => v !== 'no response'), visible: out }
 }
 async function applyHidden(k) {

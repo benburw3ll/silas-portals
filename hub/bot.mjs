@@ -83,7 +83,7 @@ export async function hRingEvents() {
 }
 export async function hUsage() {
   const out = ['<b>Usage</b>']
-  try { const g = JSON.parse(fs.readFileSync(`${UW}\\grok.json`, 'utf8').replace(/^\uFEFF/, '')); out.push(`Grok: ${(100 - Number(g.used_percent)).toFixed(1)}% left · resets ${new Date(g.resets_at).toLocaleString('en-US', { timeZone: 'America/Chicago' })}`) } catch { out.push('Grok: no data') }
+  try { const gf = [`${UW}\\grok.json`, `${process.env.USERPROFILE}\\.usage-widgets\\grok.json`].filter(f => fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]; const g = JSON.parse(fs.readFileSync(gf, 'utf8').replace(/^\uFEFF/, '')); out.push(`Grok: ${(100 - Number(g.used_percent)).toFixed(1)}% left · resets ${new Date(g.resets_at).toLocaleString('en-US', { timeZone: 'America/Chicago' })}`) } catch { out.push('Grok: no data') }
   try {
     const cfgx = JSON.parse(fs.readFileSync(`${UW}\\xai-config.json`, 'utf8').replace(/^\uFEFF/, '')); let spent = 0, n = 0, today = 0; const d0 = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); const bySrc = {}
     for (const l of fs.readFileSync(`${UW}\\xai-usage.jsonl`, 'utf8').split(/\r?\n/)) { if (!l.trim()) continue; try { const o = JSON.parse(l.replace(/^\uFEFF/, '')); const p = cfgx.prices_per_million_usd[o.model] || cfgx.prices_per_million_usd[cfgx.model]
@@ -104,7 +104,7 @@ export async function hMeal() {
   for (const m of Object.keys(by).sort()) out.push(`<b>${esc(m)}</b>`, ...by[m].map(i => '✅ ' + esc(i)))
   return { text: out.join('\n') }
 }
-async function mealCmd(cmd, text = '') {
+export async function mealCmd(cmd, text = '') {
   const dir = `${UW}\\meal-cmds`; fs.mkdirSync(dir, { recursive: true })
   const id = 'tg' + Date.now(); fs.writeFileSync(`${dir}\\${id}.cmd.json`, JSON.stringify({ cmd, text }))
   const rf = `${dir}\\${id}.result.json`, end = Date.now() + 90000

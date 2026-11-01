@@ -1,4 +1,5 @@
-# One-time WHOOP OAuth login. Listens on [::1]:8765 (127.0.0.1:8765 is used by the Ring server), opens browser, saves tokens.
+# One-time WHOOP OAuth login. Listens on the port in whoop-config.json redirect_uri (or callback_port), opens browser, saves tokens.
+# Port 8765 is the Ring server (127.0.0.1); WHOOP should move to http://localhost:8767/callback once that URI is registered in the WHOOP developer dashboard.
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 . "C:\Users\Ben\widgethub\widgets\whoop\whoop-lib.ps1"
 $c=WReadJson $script:WCfg
@@ -11,7 +12,8 @@ function Exchange($q){ $p=@{}; foreach($kv in ($q.TrimStart('?') -split '&')){ $
   if(-not $p.code){ return 'No code found in that URL.' }; if($p.state -ne $state){ return 'State mismatch - please try again.' }
   try{ $r=Invoke-RestMethod -Method Post -Uri $script:WTokUrl -ContentType 'application/x-www-form-urlencoded' -Body @{grant_type='authorization_code';code=$p.code;redirect_uri=$c.redirect_uri;client_id=$c.client_id;client_secret=$c.client_secret} -TimeoutSec 30
     WSaveTokens $r; WLog 'login ok'; $script:done=$true; try{ WFetch|Out-Null }catch{}; return 'OK' } catch { WLog "exchange error: $($_.Exception.Message)"; return "Token exchange failed: $($_.Exception.Message)" } }
-$ls=$null; foreach($ip in @([Net.IPAddress]::IPv6Loopback,[Net.IPAddress]::Loopback)){ try{ $l=New-Object Net.Sockets.TcpListener($ip,8765); $l.Start(); $ls=$l; break }catch{} }
+$cbPort= if($c.callback_port){ [int]$c.callback_port } else { try{ ([uri]$c.redirect_uri).Port }catch{ 8767 } }
+$ls=$null; foreach($ip in @([Net.IPAddress]::IPv6Loopback,[Net.IPAddress]::Loopback)){ try{ $l=New-Object Net.Sockets.TcpListener($ip,$cbPort); $l.Start(); $ls=$l; break }catch{} }
 $f=New-Object Windows.Forms.Form -Property @{Text='Connect WHOOP';Width=520;Height=210;StartPosition='CenterScreen';BackColor=[Drawing.Color]::FromArgb(17,18,23);ForeColor=[Drawing.Color]::FromArgb(204,204,220);TopMost=$true;FormBorderStyle='FixedDialog';MaximizeBox=$false}
 $lb=New-Object Windows.Forms.Label -Property @{Left=14;Top=12;Width=480;Height=56;Text="Log in to WHOOP in the browser window that just opened and click Allow.`nIf the browser ends on an error page, copy its full address and paste it below."}
 $tb=New-Object Windows.Forms.TextBox -Property @{Left=14;Top=74;Width=390}
