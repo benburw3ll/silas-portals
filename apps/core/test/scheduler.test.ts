@@ -25,7 +25,7 @@ async function freshDb(): Promise<Db> {
 }
 
 function scheduler(db: Db, scrubber = new Scrubber()): Scheduler {
-  return new Scheduler({ db, log: silentLogger(), scrubber, now: () => now, timezone: 'UTC' })
+  return new Scheduler({ db, log: silentLogger(), scrubber, now: () => now, timeZone: () => 'UTC' })
 }
 
 /** An hourly job that records the scheduled time of each run. */

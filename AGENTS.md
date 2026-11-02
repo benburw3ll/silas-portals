@@ -12,7 +12,7 @@ WidgetButler is being rebuilt from v0.1 into a product platform: a Tauri 2 shell
 ## Hard rules
 
 1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
-2. **No user-specific values in new code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007). Legacy has some of them; don't add more.
+2. **No user-specific values in new code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007): plugins use `ctx.owner()` and `ctx.dayOf()`. Legacy has some of them; don't add more. `pnpm check` refuses user folders, hard-coded time zones outside tests, and the owner's name in new-platform code.
 3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through a gateway that counts it: legacy `hub/ai/gateway.mjs`, or core's AI service (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key `secrets\anthropic-dev.key`.
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
@@ -35,7 +35,7 @@ WidgetButler is being rebuilt from v0.1 into a product platform: a Tauri 2 shell
 It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 - **Setup:** Node 26 LTS (`.node-version`) and pnpm 12 (`npm i -g pnpm@12`; Node no longer ships Corepack). Then run `pnpm install` at the repo root. Dependency install scripts are blocked, and versions published less than 3 days ago are refused (`minimumReleaseAge` in `pnpm-workspace.yaml`). Don't add exceptions without saying why in the PR.
-- **Gate:** `pnpm check` checks the generated plugin list, then runs format check, lint (type-aware; floating promises are errors), typecheck and tests. It must pass before every PR. `pnpm format` fixes formatting.
+- **Gate:** `pnpm check` checks the generated plugin list and for personal values in code (`scripts/check-personal.ts`), then runs format check, lint (type-aware; floating promises are errors), typecheck and tests. It must pass before every PR. `pnpm format` fixes formatting.
 - **Plugins:** `plugins/<id>/` with `manifest.ts`, `contract.ts` and `server/index.ts`; copy the shape of `plugins/example`. Run `pnpm gen:plugins` after adding or removing one. Action, event and job names are `<id>.<name>` and are public contracts: renaming one needs an alias. Plugins call Claude only through `ctx.ai`, never the Anthropic SDK directly, so every call is capped and counted. More in `apps/core/README.md` ("Plugins", "AI").
 - **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):
   - pre-commit: `scripts/guard-staged.ts` refuses anything under `data/`, `secrets/` or `archive/`, `*.key`, `.env*` and `profile.local.json`, plus secret-shaped strings in added lines. It also runs gitleaks when installed (`winget install Gitleaks.Gitleaks`).

@@ -40,6 +40,8 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/jobs`               | admin                        | Scheduled jobs with their last and next runs.                                                |
 | `POST /v1/jobs/<name>/run`   | admin                        | Runs a job now (202), unless it is already running (409).                                    |
 | `GET /v1/ai/usage`           | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.   |
+| `GET /v1/profile`            | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                  |
+| `PATCH /v1/profile`          | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                  |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
 
@@ -51,8 +53,23 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
 - **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
 - **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
-- **Jobs:** cron schedules in the system timezone for now (the owner's timezone comes with the profile in M1.7). Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own job `core.backup` runs at 03:30.
-- **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
+- **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own job `core.backup` runs at 03:30.
+- **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
+- **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache, aboutOwner })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
+
+## Owner profile
+
+- Name, time zone, units (weight, length, temperature) and an "about me" text for the AI, stored in `settings` (ADR-0007). Nothing personal lives in code: `pnpm check` refuses Windows user folders, hard-coded time zones outside tests, and the owner's name (read from `profile.local.json` in the checkout, when there is one).
+- **Until it is saved,** neutral defaults apply and the time zone follows the machine's.
+- **The time zone** sets the owner's days everywhere: `ctx.dayOf()`, the daily and monthly AI caps, and job schedules.
+- **"About me"** goes only to admins and to AI requests that set `aboutOwner: true`; plugins never see it.
+- **First setup:** write `profile.local.json` in the v0.1 checkout (it is gitignored), with any of the fields:
+
+  ```json
+  { "name": "…", "timeZone": "Area/City", "units": { "weight": "kg" }, "aboutMe": "…" }
+  ```
+
+  The first time core starts with `WIDGETBUTLER_LEGACY_ROOT` set and no saved profile, it imports the file. After that the database is the source of truth: change it with `PATCH /v1/profile`.
 
 ## AI
 
@@ -81,7 +98,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `WIDGETBUTLER_LOG_LEVEL`       | `info`                        | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. Logs go to `<home>\logs\core.log` and stdout.                                                                                   |
 | `WIDGETBUTLER_LIFELINE`        | `none`                        | `stdin`: exit when stdin closes. The shell sets it, so core dies with the shell.                                                                                                      |
 | `WIDGETBUTLER_DEV_ORIGINS`     | none                          | Extra allowed browser origins, comma-separated, loopback only (for example the Vite dev server).                                                                                      |
-| `WIDGETBUTLER_LEGACY_ROOT`     | none                          | The v0.1 checkout. Without it, importers, the forward bridge and the shared AI ledger are off.                                                                                        |
+| `WIDGETBUTLER_LEGACY_ROOT`     | none                          | The v0.1 checkout. Without it, importers (including `profile.local.json`), the forward bridge and the shared AI ledger are off.                                                       |
 | `WIDGETBUTLER_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
 | `WIDGETBUTLER_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
 | `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
@@ -100,38 +117,40 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 ## Layout
 
-| Path                                   | What                                                                     |
-| -------------------------------------- | ------------------------------------------------------------------------ |
-| `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                    |
-| `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too |
-| `src/config.ts`                        | Environment parsing (zod)                                                |
-| `src/paths.ts`                         | Every location, derived from the data home                               |
-| `src/log.ts`                           | pino logger with redaction, startup log rotation                         |
-| `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                |
-| `src/http/app.ts`                      | The Hono app and its routes                                              |
-| `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                |
-| `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes         |
-| `src/http/routes/`                     | `/v1/auth`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`            |
-| `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                     |
-| `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost              |
-| `src/ai/ledger.ts`, `legacy-ledger.ts` | Where spend is recorded: `ai_usage`, and v0.1's shared jsonl files       |
-| `src/ai/pricing.ts`                    | Per-token prices and the worst case                                      |
-| `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev   |
-| `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                    |
-| `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                               |
-| `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts       |
-| `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts               |
-| `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                               |
-| `src/events/bus.ts`                    | In-process events, with the last value kept per retained topic           |
-| `src/jobs/scheduler.ts`                | Cron jobs: no overlap, one catch-up run after missed times               |
-| `src/jobs/core-jobs.ts`                | Core's own jobs (the nightly backup)                                     |
-| `src/auth/`, `src/secrets/`            | Token registry and scopes; encrypted secret store                        |
-| `src/db/client.ts`                     | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                    |
-| `src/db/migrate.ts`                    | Applies migrations per owner, refuses newer or edited ones               |
-| `src/db/backup.ts`                     | Online backups and retention                                             |
-| `src/db/schema/core.ts`                | Core's own tables                                                        |
-| `migrations/core/`                     | Generated SQL migrations (never edit a merged one)                       |
-| `test/`                                | Vitest: unit tests, `app.request()` tests, and real-process tests        |
+| Path                                   | What                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                        |
+| `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too     |
+| `src/config.ts`                        | Environment parsing (zod)                                                    |
+| `src/paths.ts`                         | Every location, derived from the data home                                   |
+| `src/log.ts`                           | pino logger with redaction, startup log rotation                             |
+| `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                    |
+| `src/http/app.ts`                      | The Hono app and its routes                                                  |
+| `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                    |
+| `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes             |
+| `src/http/routes/`                     | `/v1/auth`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile` |
+| `src/profile/`                         | The owner profile store, and the one-time import of `profile.local.json`     |
+| `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)            |
+| `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                         |
+| `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                  |
+| `src/ai/ledger.ts`, `legacy-ledger.ts` | Where spend is recorded: `ai_usage`, and v0.1's shared jsonl files           |
+| `src/ai/pricing.ts`                    | Per-token prices and the worst case                                          |
+| `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev       |
+| `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                        |
+| `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                   |
+| `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts           |
+| `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                   |
+| `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                   |
+| `src/events/bus.ts`                    | In-process events, with the last value kept per retained topic               |
+| `src/jobs/scheduler.ts`                | Cron jobs: no overlap, one catch-up run after missed times                   |
+| `src/jobs/core-jobs.ts`                | Core's own jobs (the nightly backup)                                         |
+| `src/auth/`, `src/secrets/`            | Token registry and scopes; encrypted secret store                            |
+| `src/db/client.ts`                     | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                        |
+| `src/db/migrate.ts`                    | Applies migrations per owner, refuses newer or edited ones                   |
+| `src/db/backup.ts`                     | Online backups and retention                                                 |
+| `src/db/schema/core.ts`                | Core's own tables                                                            |
+| `migrations/core/`                     | Generated SQL migrations (never edit a merged one)                           |
+| `test/`                                | Vitest: unit tests, `app.request()` tests, and real-process tests            |
 
 ## Database
 

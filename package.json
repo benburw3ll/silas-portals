@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "vitest run",
     "gen:plugins": "node scripts/gen-plugins.ts",
-    "check": "node scripts/gen-plugins.ts --check && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    "check": "node scripts/gen-plugins.ts --check && node scripts/check-personal.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "catalog:",

@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { EventContract } from './event.ts'
+import type { OwnerInfo } from './profile.ts'
 
 /**
  * Structured logging. Log ids, counts and durations, never user content: no journal text,
@@ -21,6 +22,10 @@ export interface PluginContext {
   readonly signal: AbortSignal
   /** The current time. Use it instead of new Date() so tests can fake the clock. */
   now(): Date
+  /** The owner's name, time zone and units, as they are now (they can change at any time). */
+  owner(): OwnerInfo
+  /** The owner's calendar day (YYYY-MM-DD) at `at`, now by default: the key for daily records. */
+  dayOf(at?: Date): string
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
   /** Claude, priced and capped. Calls are aborted along with `signal`. */

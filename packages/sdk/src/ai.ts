@@ -34,6 +34,8 @@ export interface AiRequest {
   effort?: AiEffort
   /** Cache the system prompt for 5 minutes, for prompts reused across calls. */
   cache?: boolean
+  /** Add the owner's name and "about me" text from their profile to the system prompt. */
+  aboutOwner?: boolean
 }
 
 export interface AiUsage {

@@ -1,13 +1,21 @@
-// Runs plugin code. Builds each plugin's context (logger, clock, emit, AI), calls actions with
-// checked input and output under a time limit, and turns plugin jobs into scheduler jobs.
-// The HTTP route, and later the assistant and Telegram, all call actions through here.
-import { ActionError, ownerOf, type EventContract, type PluginContext } from '@widgetbutler/sdk'
+// Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI), calls
+// actions with checked input and output under a time limit, and turns plugin jobs into
+// scheduler jobs. The HTTP route, and later the assistant and Telegram, all call actions
+// through here.
+import {
+  ActionError,
+  ownerOf,
+  type EventContract,
+  type OwnerProfile,
+  type PluginContext,
+} from '@widgetbutler/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
+import { dayKey } from '../time.ts'
 import type { PluginRegistry } from './registry.ts'
 
 export type ActionOutcome =
@@ -26,17 +34,25 @@ export class PluginHost {
   readonly #bus: EventBus
   readonly #log: Logger
   readonly #ai: AiService
+  readonly #profile: () => OwnerProfile
   readonly #now: () => Date
   readonly #stopping = new AbortController()
 
   constructor(
     registry: PluginRegistry,
-    deps: { bus: EventBus; log: Logger; ai: AiService; now?: () => Date },
+    deps: {
+      bus: EventBus
+      log: Logger
+      ai: AiService
+      profile: () => OwnerProfile
+      now?: () => Date
+    },
   ) {
     this.registry = registry
     this.#bus = deps.bus
     this.#log = deps.log
     this.#ai = deps.ai
+    this.#profile = deps.profile
     this.#now = deps.now ?? (() => new Date())
   }
 
@@ -46,6 +62,11 @@ export class PluginHost {
       log: this.#log.child({ plugin: pluginId }),
       signal,
       now: this.#now,
+      owner: () => {
+        const { name, timeZone, units } = this.#profile()
+        return { name, timeZone, units }
+      },
+      dayOf: (at = this.#now()) => dayKey(at, this.#profile().timeZone),
       emit: <P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>) => {
         if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
           throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)

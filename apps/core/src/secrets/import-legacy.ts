@@ -3,11 +3,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { stripBom } from '../legacy/text.ts'
 import type { SecretStore } from './store.ts'
-
-/** v0.1's PowerShell wrote some files with a UTF-8 byte order mark. */
-const BOM = 0xfeff
-const stripBom = (raw: string): string => (raw.charCodeAt(0) === BOM ? raw.slice(1) : raw)
 
 const text = (raw: string): string => {
   const value = stripBom(raw).trim()

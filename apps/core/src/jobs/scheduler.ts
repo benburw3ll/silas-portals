@@ -9,6 +9,7 @@ import type { Db } from '../db/client.ts'
 import { jobs, type JOB_STATUSES } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
+import { systemTimeZone } from '../time.ts'
 
 export interface ScheduledJob {
   name: string
@@ -45,6 +46,8 @@ const MAX_ERROR_LENGTH = 500
 interface Entry {
   job: ScheduledJob
   cron: Cron
+  /** The time zone `cron` reads its pattern in. */
+  timeZone: string
   coveredUntil: Date
   running: Promise<JobStatus> | null
   controller: AbortController | null
@@ -55,8 +58,11 @@ export interface SchedulerDeps {
   log: Logger
   scrubber: Scrubber
   now?: () => Date
-  /** IANA timezone for cron patterns; the system's when unset. */
-  timezone?: string
+  /**
+   * The IANA time zone cron patterns are read in, asked for each time so a change to the
+   * owner's applies at once. The system's when unset.
+   */
+  timeZone?: () => string
 }
 
 export class Scheduler {
@@ -64,7 +70,7 @@ export class Scheduler {
   readonly #log: Logger
   readonly #scrubber: Scrubber
   readonly #now: () => Date
-  readonly #timezone: string | undefined
+  readonly #timeZone: () => string
   readonly #entries = new Map<string, Entry>()
   #timer: NodeJS.Timeout | undefined
   #started = false
@@ -74,24 +80,40 @@ export class Scheduler {
     this.#log = deps.log
     this.#scrubber = deps.scrubber
     this.#now = deps.now ?? (() => new Date())
-    this.#timezone = deps.timezone
+    this.#timeZone = deps.timeZone ?? systemTimeZone
   }
 
   /** Registers a job. A job seen for the first time waits for its next scheduled time. */
   async add(job: ScheduledJob): Promise<void> {
     if (this.#entries.has(job.name)) throw new Error(`Job "${job.name}" is registered twice.`)
     // Throws on an invalid pattern, so a typo stops startup instead of silently never running.
-    const cron = new Cron(job.schedule, {
-      paused: true,
-      ...(this.#timezone === undefined ? {} : { timezone: this.#timezone }),
-    })
+    const timeZone = this.#timeZone()
+    const cron = new Cron(job.schedule, { paused: true, timezone: timeZone })
     await this.#db.orm
       .insert(jobs)
       .values({ name: job.name, coveredUntil: this.#now().toISOString() })
       .onConflictDoNothing()
     const [row] = await this.#db.orm.select().from(jobs).where(eq(jobs.name, job.name))
     const coveredUntil = new Date(row?.coveredUntil ?? this.#now())
-    this.#entries.set(job.name, { job, cron, coveredUntil, running: null, controller: null })
+    this.#entries.set(job.name, {
+      job,
+      cron,
+      timeZone,
+      coveredUntil,
+      running: null,
+      controller: null,
+    })
+  }
+
+  /** The entry's next scheduled time after what it has covered, in the current time zone. */
+  #next(entry: Entry): Date | null {
+    const timeZone = this.#timeZone()
+    if (entry.timeZone !== timeZone) {
+      // Covered times are instants, so nothing already run or skipped comes round again.
+      entry.cron = new Cron(entry.job.schedule, { paused: true, timezone: timeZone })
+      entry.timeZone = timeZone
+    }
+    return entry.cron.nextRun(entry.coveredUntil)
   }
 
   /** Checks the clock now, then again at each job's next time and at least once a minute. */
@@ -106,7 +128,7 @@ export class Scheduler {
     const now = this.#now().getTime()
     let wait = MAX_SLEEP_MS
     for (const entry of this.#entries.values()) {
-      const next = entry.cron.nextRun(entry.coveredUntil)
+      const next = this.#next(entry)
       if (next !== null) wait = Math.min(wait, Math.max(next.getTime() - now, 0) + 50)
     }
     this.#timer = setTimeout(() => {
@@ -121,7 +143,7 @@ export class Scheduler {
     for (const entry of this.#entries.values()) {
       // The clock went back (or was wrong): count from now instead of waiting for the old time.
       if (entry.coveredUntil.getTime() > now.getTime() + MAX_SLEEP_MS) this.#cover(entry, now)
-      const due = entry.cron.nextRun(entry.coveredUntil)
+      const due = this.#next(entry)
       if (due === null || due > now) continue
       this.#cover(entry, now)
       const { name, catchUp } = entry.job
@@ -151,14 +173,15 @@ export class Scheduler {
 
   async list(): Promise<JobState[]> {
     const rows = new Map((await this.#db.orm.select().from(jobs)).map((r) => [r.name, r]))
-    return [...this.#entries.values()].map(({ job, cron, coveredUntil, running }) => {
+    return [...this.#entries.values()].map((entry) => {
+      const { job, running } = entry
       const row = rows.get(job.name)
       return {
         name: job.name,
         description: job.description,
         schedule: job.schedule,
         running: running !== null,
-        nextRunAt: cron.nextRun(coveredUntil)?.toISOString() ?? null,
+        nextRunAt: this.#next(entry)?.toISOString() ?? null,
         lastStartedAt: row?.lastStartedAt ?? null,
         lastFinishedAt: row?.lastFinishedAt ?? null,
         lastStatus: row?.lastStatus ?? null,

@@ -5,15 +5,13 @@
 import { appendFile, open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { parseJsonOrUndefined, stripBom } from '../legacy/text.ts'
 import type { Logger } from '../log.ts'
 import { Semaphore } from '../semaphore.ts'
 import { dayKey } from '../time.ts'
 import type { Caps } from './budget.ts'
 import { promptTokens } from './pricing.ts'
 import type { Ledger, Spend, UsageEntry } from './ledger.ts'
-
-/** v0.1's PowerShell wrote some files with a UTF-8 byte order mark. */
-const stripBom = (s: string): string => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s)
 
 const LegacyPrice = z.object({
   input: z.number(),
@@ -181,7 +179,7 @@ export class LegacyLedger implements Ledger {
       for (const raw of buf.subarray(0, end).toString('utf8').split('\n')) {
         const text = stripBom(raw).trim()
         if (text === '') continue
-        const parsed = LegacyLine.safeParse(parseJson(text))
+        const parsed = LegacyLine.safeParse(parseJsonOrUndefined(text))
         if (parsed.success) f.lines.push({ at: new Date(parsed.data.time), line: parsed.data })
         else skipped++
       }
@@ -191,13 +189,5 @@ export class LegacyLedger implements Ledger {
     } finally {
       await handle.close()
     }
-  }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
   }
 }
