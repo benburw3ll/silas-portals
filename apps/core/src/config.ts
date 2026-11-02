@@ -21,6 +21,8 @@ export interface Config {
   allowedOrigins: readonly string[]
   /** The v0.1 checkout, for importers and the forward bridge; null turns them off. */
   legacyRoot: string | null
+  /** Where the master key lives: Credential Manager, or a file in the home (dev and tests only). */
+  keyProvider: 'keyring' | 'file'
 }
 
 export class ConfigError extends Error {
@@ -58,6 +60,7 @@ const Env = z.object({
     )
     .pipe(z.array(DevOrigin)),
   WIDGETBUTLER_LEGACY_ROOT: z.string().trim().min(1).optional(),
+  WIDGETBUTLER_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
 })
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
@@ -88,5 +91,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     lifeline: e.WIDGETBUTLER_LIFELINE,
     allowedOrigins: [...APP_ORIGINS, ...e.WIDGETBUTLER_DEV_ORIGINS],
     legacyRoot: e.WIDGETBUTLER_LEGACY_ROOT ?? null,
+    keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
   }
 }

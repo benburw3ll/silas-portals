@@ -17,7 +17,17 @@ describe('loadConfig', () => {
       lifeline: 'none',
       allowedOrigins: APP_ORIGINS,
       legacyRoot: null,
+      keyProvider: 'keyring',
     })
+  })
+
+  it('lets dev and tests keep the master key in a file', () => {
+    expect(
+      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_KEY_PROVIDER: 'file' }).keyProvider,
+    ).toBe('file')
+    expect(() =>
+      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_KEY_PROVIDER: 'vault' }),
+    ).toThrow(/WIDGETBUTLER_KEY_PROVIDER/)
   })
 
   it('falls back to LOCALAPPDATA\\WidgetButler', () => {

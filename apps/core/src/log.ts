@@ -1,8 +1,10 @@
 // Structured JSON logs. Log ids, counts and durations, never message, journal or health text,
 // and never secret values (AGENTS.md hard rule 1).
+import { once } from 'node:events'
 import { rename, rm, stat } from 'node:fs/promises'
 import { pino, type Logger } from 'pino'
 import type { LogLevel } from './config.ts'
+import type { Scrubber } from './secrets/scrubber.ts'
 
 export type { Logger }
 
@@ -28,15 +30,38 @@ export interface LoggerOptions {
   file?: string
   /** Also write to stdout (dev runs and the shell's capture). */
   stdout: boolean
+  /** Known secret values are masked in every line before it is written. */
+  scrubber?: Scrubber
 }
 
-export function createLogger(opts: LoggerOptions): Logger {
-  const streams: pino.StreamEntry[] = []
-  if (opts.file !== undefined) {
-    streams.push({ stream: pino.destination({ dest: opts.file, mkdir: true, sync: false }) })
+interface Sink {
+  write: (line: string) => unknown
+  flush?: (cb?: (err?: Error | null) => void) => void
+  flushSync?: () => void
+}
+
+/** Wraps a destination so each serialized line is scrubbed before it reaches it. */
+function scrubbing(target: Sink, scrubber: Scrubber | undefined): Sink {
+  if (scrubber === undefined) return target
+  return {
+    write: (line) => target.write(scrubber.scrubText(line)),
+    ...(target.flush && { flush: target.flush.bind(target) }),
+    ...(target.flushSync && { flushSync: target.flushSync.bind(target) }),
   }
-  if (opts.stdout) streams.push({ stream: process.stdout })
-  return pino(
+}
+
+type FileSink = ReturnType<typeof pino.destination>
+/** Each logger's file destinations, so flushLogger can wait for them. */
+const fileSinks = new WeakMap<Logger, FileSink[]>()
+
+export function createLogger(opts: LoggerOptions): Logger {
+  const files: FileSink[] = []
+  if (opts.file !== undefined) {
+    files.push(pino.destination({ dest: opts.file, mkdir: true, sync: false }))
+  }
+  const sinks: Sink[] = [...files, ...(opts.stdout ? [process.stdout] : [])]
+  const streams = sinks.map((s) => ({ stream: scrubbing(s, opts.scrubber) }))
+  const log = pino(
     {
       level: opts.level,
       base: { pid: process.pid },
@@ -45,6 +70,21 @@ export function createLogger(opts: LoggerOptions): Logger {
     },
     pino.multistream(streams),
   )
+  fileSinks.set(log, files)
+  return log
+}
+
+/** Waits until everything logged so far is in the log file (the file opens asynchronously). */
+export async function flushLogger(log: Logger): Promise<void> {
+  for (const file of fileSinks.get(log) ?? []) {
+    if ((file as unknown as { fd: number }).fd < 0) await once(file, 'ready')
+    await new Promise<void>((resolve, reject) => {
+      file.flush((err) => {
+        if (err) reject(err)
+        else resolve()
+      })
+    })
+  }
 }
 
 export interface RotateOptions {

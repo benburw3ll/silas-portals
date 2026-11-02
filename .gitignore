@@ -1,7 +1,7 @@
-# Runtime data, secrets, logs and archives: never commit (see AGENTS.md)
-data/
-secrets/
-archive/
+# Runtime data, secrets, logs and archives at the repo root: never commit (see AGENTS.md)
+/data/
+/secrets/
+/archive/
 .env
 .env.*
 !.env.example

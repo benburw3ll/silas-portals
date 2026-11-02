@@ -11,6 +11,8 @@ export interface Paths {
   backups: string
   /** Written once core listens: port, pid and API version, for the shell and dev tools. */
   coreFile: string
+  /** Master key for WIDGETBUTLER_KEY_PROVIDER=file (dev and tests only). */
+  devMasterKey: string
 }
 
 export function resolvePaths(home: string): Paths {
@@ -23,6 +25,7 @@ export function resolvePaths(home: string): Paths {
     blobs: join(home, 'blobs'),
     backups: join(home, 'backups'),
     coreFile: join(home, 'core.json'),
+    devMasterKey: join(home, 'dev-master.key'),
   }
 }
 

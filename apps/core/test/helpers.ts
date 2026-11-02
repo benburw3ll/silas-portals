@@ -19,6 +19,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     lifeline: 'none',
     allowedOrigins: APP_ORIGINS,
     legacyRoot: null,
+    keyProvider: 'file',
     ...overrides,
   }
 }
