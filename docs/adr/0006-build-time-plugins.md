@@ -5,9 +5,11 @@
 - Deciders: Benny
 
 ## Context
+
 In v0.1 a widget's code is spread across `widgets\<key>\` (UI and helpers), `tools.mjs` (bot tools), the panel and the hub. The manifests added on 2026-11-01 (`widget.json` + `hub/registry.mjs`) started gathering it together. The product needs a unit that adds a widget, its data, its integrations and its assistant tools in one place, and that a user can turn on or off.
 
 ## Decision
+
 - **The plugin is the product unit.** Each one is a workspace package, `plugins/<id>/`, containing:
   - `manifest.ts`: id, name, version, `apiVersion`, widgets (UI entry, default size, design family `glass` or `panel`), connections it needs, permissions, settings schema, jobs.
   - `contract.ts`: zod schemas for its actions, events and settings (ADR-0005).
@@ -22,9 +24,11 @@ In v0.1 a widget's code is spread across `widgets\<key>\` (UI and helpers), `too
 - **AI-made and third-party plugins** come later and will not use this path. They will run in a sandboxed iframe with a postMessage bridge and a permission manifest, under their own ADR.
 
 ## Consequences
+
 - Full type checking across plugins, one bundle, and no code-loading attack surface.
 - Adding a plugin means rebuilding the app, which is fine while the owner is the only one building it.
 
 ## Alternatives considered
+
 - **Runtime plugin loading:** dynamic `import()` of plugin folders. It's flexible, but untyped across boundaries, harder to package, and a security risk before a sandbox exists.
 - **Keeping PowerShell widgets as plugins:** no path to sandboxing or a shared design system.

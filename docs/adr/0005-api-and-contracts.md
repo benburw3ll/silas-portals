@@ -5,15 +5,18 @@
 - Deciders: Benny
 
 ## Context
+
 In v0.1, one behaviour (for example "set the lights") is written several times: a Telegram command, a bot AI tool, an action in `hub/actions.mjs`, a panel button and the widget's own PowerShell. The copies drift apart. The API has no schemas.
 
 The audit found these security holes:
+
 - `POST /alert` is unauthenticated.
 - `Bearer constructor` counts as a valid token, because tokens are looked up in a plain object.
 - The admin token is served at `GET /`.
 - The Ring server checks neither auth nor Host.
 
 ## Decision
+
 - **HTTP:**
   - Hono on `@hono/node-server`, version 2.0.10 or later. WebSocket support is built into it; `@hono/node-ws` is deprecated.
   - Bound to `127.0.0.1` only.
@@ -32,11 +35,13 @@ The audit found these security holes:
   - Nothing is unauthenticated except `/v1/health`.
 
 ## Consequences
+
 - One definition per behaviour, so the bot, the UI and the API can't drift apart.
 - Schema snapshot tests catch accidental API changes.
 - Contract types are maintained by hand next to the routes; check-plugins verifies that each declared action is registered.
 
 ## Alternatives considered
+
 - **Fastify:** a mature JSON-schema ecosystem, but it is tied to Node. Hono's standard Request/Response lets `app.request()` tests run without ports and can move to a hosted proxy later.
 - **tRPC:** strong typing, but it doesn't map cleanly onto Claude tools or Telegram commands.
 - **Inferred Hono RPC types:** don't scale to many plugins.

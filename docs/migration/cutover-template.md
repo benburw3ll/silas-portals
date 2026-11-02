@@ -3,6 +3,7 @@
 Copy this into the cutover PR description and tick every box. The rules are in [ADR-0002](../adr/0002-strangler-migration.md).
 
 ## Before
+
 - [ ] `node scripts/check-plugins.mjs` and `pnpm check` are green.
 - [ ] The importer is idempotent: running it twice on the same legacy files changes nothing (a test proves it).
 - [ ] Shadow mode has run for 3+ days, and the parity report shows no differences (or each one is explained and accepted).
@@ -12,6 +13,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 - [ ] `docs/migration/status.md` says **Shadow**.
 
 ## Switch
+
 1. [ ] Stop the legacy widget so it stays stopped (`POST /api/widgets/<key>/stop` on the legacy hub, which persists the choice).
 2. [ ] Run the final import. Record the counts per table and compare them with the legacy files.
 3. [ ] Set the plugin's mode to `write`.
@@ -20,6 +22,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 6. [ ] Replace the plugin's `legacy.*` proxy actions with its native actions.
 
 ## Verify
+
 - [ ] The widget is in the right place on the right monitor. It's not in Alt+Tab, Task View or the taskbar, and it stays below other windows.
 - [ ] Every action works over HTTP, and over Telegram once M3 is done. Each one checked: …
 - [ ] Alerts fire, if the plugin has any.
@@ -27,12 +30,14 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 - [ ] Memory measured against the last figure in ADR-0010.
 
 ## Rollback (allowed for 7 days after the switch)
+
 1. Set the plugin back to read-only.
 2. Export the core data back into the legacy file format.
 3. Restore the `*.migrated` token file.
 4. Start the legacy widget (`POST /api/widgets/<key>/start`).
 
 ## After
+
 - [ ] `docs/migration/status.md` says **Cut over**, with the date and the date rollback ends.
 - [ ] AGENTS.md and the plugin's skill are updated, and the legacy `<key>-widget` skill is marked retired.
 - [ ] Once rollback has ended, a follow-up PR deletes the legacy widget folder (status **Retired**).

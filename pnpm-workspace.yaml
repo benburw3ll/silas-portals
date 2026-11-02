@@ -1,0 +1,23 @@
+# The new platform's packages. Legacy v0.1 (hub/, widgets/ring/) keeps its own npm installs.
+packages:
+  - apps/*
+  - packages/*
+  - plugins/*
+
+# One version of each shared dependency, pinned exactly; Dependabot proposes upgrades.
+catalog:
+  '@eslint/js': 10.0.1
+  '@types/node': 26.6.6
+  eslint: 10.13.0
+  globals: 17.13.0
+  prettier: 3.9.10
+  # typescript-eslint supports TypeScript < 6.1, so stay on 6.0 until it supports 7.
+  typescript: 6.0.3
+  typescript-eslint: 8.72.1
+  vite: 8.3.5
+  vitest: 5.0.5
+
+engineStrict: true
+savePrefix: ''
+# Supply-chain guard: refuse any package version published less than 3 days ago.
+minimumReleaseAge: 4320
