@@ -76,4 +76,4 @@ The hub restarts `hub\tray\bin\WidgetButlerTray.exe` within a minute (or start i
 3. `GET /api/health` is ok, `GET /api/widgets` shows every widget in `widgets\` + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
 4. Show/hide each widget through `/api/widgets/<name>/hide` then `/show` and confirm `visible` flips; check `data\<widget>-crash.log` and `data\hub\*.log`.
 5. Before commit: `git status`; `git diff --cached --name-only` must not list anything under `data/`, `secrets/`, `archive/`, and grep the staged diff for tokens/keys.
-6. Commit and push normally. No force push.
+6. Never commit straight to `main`. Work on a branch (create one if you're on `main`), push it, open a PR (`gh pr create`), merge it (`gh pr merge --merge --delete-branch`), then `git switch main; git pull`. No force push.
