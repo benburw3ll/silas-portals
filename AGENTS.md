@@ -41,7 +41,7 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All A
 Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (`monthly_usd`) and **$5 total** (`total_usd`), plus per-caller daily caps. Do not raise them or route around the gateway without Benny's explicit OK. Check spend with `GET /ai/usage`, Telegram `/usage`, or the Usage widget.
 
 ## Start / restart
-- Login start: Startup shortcut `WidgetHub.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut; the old per-widget `.lnk.disabled` files are only templates the supervisor launches through.
+- Login start: Startup shortcut `WidgetHub.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget` in `bot.mjs`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
 - Restart the hub (widgets keep running):
   ```powershell
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? CommandLine -match 'hub\.mjs' | % { Stop-Process -Id $_.ProcessId -Force }

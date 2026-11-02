@@ -1,7 +1,7 @@
 // WidgetHub supervisor: launches widgets hidden, restarts crashed ones with backoff, show/hide over named pipes.
-import fs from 'node:fs'; import path from 'node:path'; import net from 'node:net'; import { spawn } from 'node:child_process'
+import fs from 'node:fs'; import net from 'node:net'
 import * as P from '../shared/paths.mjs'
-import { WIDGETS, widgetStates, restarting, alert, log } from './bot.mjs'
+import { WIDGETS, widgetStates, restarting, alert, log, spawnWidget } from './bot.mjs'
 const STATE = P.DATA + '\\hub-state.json'
 export const state = (() => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return {} } })()
 state.hidden ||= {}; state.stopped ||= {}
@@ -44,10 +44,7 @@ async function applyHidden(k) {
   if (!state.hidden[k] || !hasIpc(k)) return
   for (let i = 0; i < 30; i++) { const r = await pipe(k, 'hide', 1500); if (r) return; await new Promise(z => setTimeout(z, 1500)) }
 }
-export function launch(k) { const w = WIDGETS[k]
-  // Launch via the archived Startup shortcut through explorer (same as a login start). A detached node spawn gives PowerShell no console and some widgets exit at once.
-  const lnk = path.join(P.ROOT, 'archive', 'startup', w.lnk)
-  const c = fs.existsSync(lnk) ? spawn('C:\\Windows\\explorer.exe', [lnk], { detached: true, stdio: 'ignore' }) : spawn(w.exe, w.args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.dirname(w.script) }); c.unref(); log('supervisor launched', k); applyHidden(k) }
+export function launch(k) { spawnWidget(k); log('supervisor launched', k); applyHidden(k) }
 export async function start(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; delete state.stopped[k]; saveState()
   if ((await widgetStates())[k].length) return { ok: true, already: true }; launch(k); await new Promise(z => setTimeout(z, 5000)); return { ok: (await widgetStates())[k].length > 0 } }
 export async function stop(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; state.stopped[k] = true; saveState()

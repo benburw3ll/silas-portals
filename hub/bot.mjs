@@ -14,15 +14,15 @@ const RING = 'http://127.0.0.1:8765', PS = 'C:\\Windows\\System32\\WindowsPowerS
 const STARTUP = 'C:\\Users\\Ben\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup'
 const psArgs = f => ['-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', f]
 export const WIDGETS = {
-  usage: { lnk: 'UsageWidget.lnk', name: 'Usage', script: `${WROOT}\\usage\\widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\usage\\widget.ps1`), match: 'widgets\\usage\\widget.ps1' },
-  gratitude: { lnk: 'GratitudeWidget.lnk', name: 'Gratitude', script: `${WROOT}\\gratitude\\gratitude-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\gratitude\\gratitude-widget.ps1`), match: 'gratitude-widget.ps1' },
-  physique: { lnk: 'PhysiqueWidget.lnk', name: 'Physique', script: `${WROOT}\\physique\\physique-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\physique\\physique-widget.ps1`), match: 'physique-widget.ps1' },
-  hue: { lnk: 'HueWidget.lnk', name: 'Hue', script: `${WROOT}\\hue\\hue-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\hue\\hue-widget.ps1`), match: 'hue-widget.ps1' },
-  meal: { lnk: 'MealWidget.lnk', name: 'Meal', script: `${WROOT}\\meal\\meal-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\meal\\meal-widget.ps1`), match: 'meal-widget.ps1' },
-  weight: { lnk: 'WeightWidget.lnk', name: 'Weight', script: `${WROOT}\\weight\\weight-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\weight\\weight-widget.ps1`), match: 'weight-widget.ps1' },
-  ring: { lnk: 'RingWidget.lnk', name: 'Ring', script: `${RW}\\ring-widget.ps1`, exe: PS, args: psArgs(`${RW}\\ring-widget.ps1`), match: 'ring-widget.ps1' },
-  whoop: { lnk: 'WhoopWidget.lnk', name: 'WHOOP', script: `${WROOT}\\whoop\\whoop-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\whoop\\whoop-widget.ps1`), match: 'whoop-widget.ps1' },
-  ringserver: { lnk: 'RingServer.lnk', name: 'Ring server', script: `${RW}\\server.mjs`, exe: NODE, args: [`${RW}\\server.mjs`], match: 'widgets\\ring\\server.mjs', node: true },
+  usage: { name: 'Usage', script: `${WROOT}\\usage\\widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\usage\\widget.ps1`), match: 'widgets\\usage\\widget.ps1' },
+  gratitude: { name: 'Gratitude', script: `${WROOT}\\gratitude\\gratitude-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\gratitude\\gratitude-widget.ps1`), match: 'gratitude-widget.ps1' },
+  physique: { name: 'Physique', script: `${WROOT}\\physique\\physique-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\physique\\physique-widget.ps1`), match: 'physique-widget.ps1' },
+  hue: { name: 'Hue', script: `${WROOT}\\hue\\hue-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\hue\\hue-widget.ps1`), match: 'hue-widget.ps1' },
+  meal: { name: 'Meal', script: `${WROOT}\\meal\\meal-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\meal\\meal-widget.ps1`), match: 'meal-widget.ps1' },
+  weight: { name: 'Weight', script: `${WROOT}\\weight\\weight-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\weight\\weight-widget.ps1`), match: 'weight-widget.ps1' },
+  ring: { name: 'Ring', script: `${RW}\\ring-widget.ps1`, exe: PS, args: psArgs(`${RW}\\ring-widget.ps1`), match: 'ring-widget.ps1' },
+  whoop: { name: 'WHOOP', script: `${WROOT}\\whoop\\whoop-widget.ps1`, exe: PS, args: psArgs(`${WROOT}\\whoop\\whoop-widget.ps1`), match: 'whoop-widget.ps1' },
+  ringserver: { name: 'Ring server', script: `${RW}\\server.mjs`, exe: NODE, args: [`${RW}\\server.mjs`], match: 'widgets\\ring\\server.mjs', node: true },
 }
 const sh = (exe, args) => new Promise((res, rej) => execFile(exe, args, { windowsHide: true, maxBuffer: 1 << 24 }, (e, o) => e ? rej(e) : res(o)))
 async function procs() {
@@ -42,6 +42,10 @@ export async function hStatus() {
   const lines = Object.entries(WIDGETS).map(([k, w]) => `${st[k].length ? '🟢' : '🔴'} <b>${w.name}</b> (${k})${st[k].length ? ' pid ' + st[k].join(',') : ' not running'}`)
   return { text: `<b>Widget status</b>\n${lines.join('\n')}\nRing API: ${ring}`, buttons: Object.keys(WIDGETS).filter(k => !st[k].length).map(k => [{ text: `Restart ${WIDGETS[k].name}`, callback_data: 'restart:' + k }]) }
 }
+// Widgets start through run-hidden.vbs (wscript, window style 0), the way start-hub.vbs starts the hub: PowerShell gets a console
+// (with none, some widgets exit at once), and a console that starts hidden is never opened in Windows Terminal, so it stays out of Alt+Tab.
+export function spawnWidget(k) { const w = WIDGETS[k]
+  spawn('C:\\Windows\\System32\\wscript.exe', [P.HUB + '\\run-hidden.vbs', w.exe, ...w.args], { detached: true, stdio: 'ignore', cwd: path.dirname(w.script) }).unref() }
 export const restarting = new Set()
 export async function hRestart(arg) {
   const k = (arg || '').toLowerCase().replace(/[\s-]/g, ''); const w = WIDGETS[k]
@@ -51,7 +55,7 @@ export async function hRestart(arg) {
     const pids = (await widgetStates())[k]
     for (const p of pids) { try { process.kill(p) } catch {} }
     await new Promise(r => setTimeout(r, 1500))
-    const lnk = path.join(P.ROOT, 'archive', 'startup', w.lnk); const c = fs.existsSync(lnk) ? spawn('C:\\Windows\\explorer.exe', [lnk], { detached: true, stdio: 'ignore' }) : spawn(w.exe, w.args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.dirname(w.script) }); c.unref()
+    spawnWidget(k)
     await new Promise(r => setTimeout(r, 4000))
     const now = (await widgetStates())[k]
     hooks.afterRestart?.(k)
