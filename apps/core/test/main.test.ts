@@ -27,7 +27,12 @@ async function waitForCoreFile(path: string, timeoutMs: number): Promise<CoreFil
 describe('core process', () => {
   it('starts, serves health, and exits cleanly when its stdin lifeline closes', async () => {
     const child = spawn(process.execPath, [MAIN], {
-      env: { ...process.env, WIDGETBUTLER_HOME: home, WIDGETBUTLER_LIFELINE: 'stdin' },
+      env: {
+        ...process.env,
+        WIDGETBUTLER_HOME: home,
+        WIDGETBUTLER_LIFELINE: 'stdin',
+        WIDGETBUTLER_KEY_PROVIDER: 'file',
+      },
       stdio: ['pipe', 'ignore', 'pipe'],
     })
     let stderr = ''

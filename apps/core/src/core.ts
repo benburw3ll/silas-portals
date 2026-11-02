@@ -8,8 +8,11 @@ import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
 import { CORE_MIGRATIONS } from './db/sources.ts'
 import { createApp } from './http/app.ts'
-import { createLogger, rotateLog, type Logger } from './log.ts'
+import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
+import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
+import { Scrubber } from './secrets/scrubber.ts'
+import { SecretStore } from './secrets/store.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
 
 export interface RunningCore {
@@ -17,6 +20,7 @@ export interface RunningCore {
   paths: Paths
   log: Logger
   db: Db
+  secrets: SecretStore
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -30,13 +34,16 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   const paths = resolvePaths(config.home)
   await ensureDirs(paths)
   await rotateLog(paths.logFile)
+  const scrubber = new Scrubber()
   const log = createLogger({
     level: config.logLevel,
     file: paths.logFile,
     stdout: opts.stdout ?? true,
+    scrubber,
   })
 
   const db = openDatabase(paths.db)
+  let secrets: SecretStore
   try {
     const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS], {
       beforeApply: async () => {
@@ -46,6 +53,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       },
     })
     if (applied.length > 0) log.info({ applied }, 'database migrated')
+
+    const keys =
+      config.keyProvider === 'file'
+        ? fileProvider(paths.devMasterKey)
+        : keyringProvider(config.home)
+    secrets = await SecretStore.open(db, await keys.loadOrCreateKey(), scrubber)
+    log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
   } catch (err) {
     db.close()
     throw err
@@ -80,11 +94,11 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       })
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
-      log.flush()
+      await flushLogger(log)
     })()
     return stopping
   }
-  return { port, paths, log, db, stop }
+  return { port, paths, log, db, secrets, stop }
 }
 
 function listen(fetch: Parameters<typeof serve>[0]['fetch'], port: number): Promise<ServerType> {
