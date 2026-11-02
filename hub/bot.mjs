@@ -394,7 +394,7 @@ async function poll() {
         if (chat !== cfg.chatId) { log('ignored chat', chat); continue }
         if (m?.text) enqueue(() => run(m.text, chat))
         if (q) { tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = q.data.split(/:(.*)/s)
-          if (k === 'hoff' || k === 'hsnz') { enqueue(() => hueCallback(k, v, q).catch(e => log('huecb', e.message))); continue }
+          if (k === 'hoff' || k === 'hsnz' || k === 'hkeep') { enqueue(() => hueCallback(k, v, q).catch(e => log('huecb', e.message))); continue }
           enqueue(() => run(k === 'cmd' ? v : k === 'restart' ? '/restart ' + v : k === 'hue' ? '/hue ' + v : v === 'snapf' ? '/ring snap force' : '/ring ' + v, chat)) }
       }
       saveCfg()
@@ -437,9 +437,9 @@ export async function hueTick(o = {}) {
     if (!g.state?.any_on) { delete st.groups[id]; continue }
     const e = st.groups[id] ||= { name: g.name, since: new Date(now).toISOString() }; e.name = g.name
     const age = now - Date.parse(e.since)
-    if (limit > 0 && g.type === 'Room' && age > limit && !e.alerted && !(e.snoozeUntil > now)) {
+    if (limit > 0 && g.type === 'Room' && age > limit && !e.alerted && !e.keep && !(e.snoozeUntil > now)) {
       e.alerted = true
-      try { const m = await sendFn({ text: `💡 <b>${esc(g.name)}</b> has been on for ${dur(age)}. Turn it off?`, buttons: [[{ text: 'Turn off', callback_data: 'hoff:' + id }, { text: `Keep on (snooze ${mins(snooze)})`, callback_data: 'hsnz:' + id }]] }); e.msgId = m?.message_id; sent.push(g.name) } catch (err) { e.alerted = false; log('hue alert err', err.message) }
+      try { const m = await sendFn({ text: `💡 <b>${esc(g.name)}</b> has been on for ${dur(age)}. Turn it off?`, buttons: [[{ text: 'Turn off', callback_data: 'hoff:' + id }, { text: `Snooze ${mins(snooze)}`, callback_data: 'hsnz:' + id }], [{ text: 'Keep on until I turn it off', callback_data: 'hkeep:' + id }]] }); e.msgId = m?.message_id; sent.push(g.name) } catch (err) { e.alerted = false; log('hue alert err', err.message) }
     } }
   st.updated = new Date(now).toISOString(); fs.writeFileSync(file, JSON.stringify(st, null, 2)); return { st, sent }
 }
@@ -449,6 +449,8 @@ export async function hueCallback(kind, id, q, o = {}) {
   let text; const snooze = o.snoozeMin ?? R.get().alerts.hue_snooze_min
   if (kind === 'hoff') { const r = await put(`/groups/${id}/action`, { on: false }); const err = Array.isArray(r) && r.find(x => x.error)
     if (err) text = `⚠️ Couldn't turn off ${name}: ${esc(err.error.description)}`; else { delete st.groups[id]; text = `✅ ${name} turned off.` } }
+  // keep lasts until the room is seen fully off: hueTick then drops its entry, and the next time it's on the timer starts fresh.
+  else if (kind === 'hkeep') { if (e) { e.alerted = false; e.keep = true }; text = `💡 Keeping ${name} on. I won't ask again until it's been turned off.` }
   else { if (e) { e.alerted = false; e.snoozeUntil = Date.now() + snooze * 60000 }; text = `⏰ Keeping ${name} on. I'll ask again in ${mins(snooze)} if it's still on.` }
   fs.writeFileSync(file, JSON.stringify(st, null, 2))
   if (q?.message) await edit({ chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML' }).catch(x => log('edit err', x.message))
