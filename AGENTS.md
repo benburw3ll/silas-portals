@@ -63,7 +63,7 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
   `registry.mjs` (reads every `widgets\*\widget.json` and `tools.mjs`: builds `WIDGETS`, the widget tools and prompt `GROUPS`, Bot-tab labels and AI `CALLERS`; read once at hub start), `lib.mjs` (helpers shared by the hub and the widgets' `tools.mjs`: `log`, `tool()`, file/date helpers, `runPs`, `hooks`), `check-widgets.mjs` (checks every widget is wired in everywhere),
   `bot.mjs` (Telegram commands and alerts, the hub's own AI tools, and the AI loop that routes plain-language messages to the widgets' tools), `supervisor.mjs` (launch/restart, named-pipe show/hide),
   `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `rules.mjs` (bot settings, see below), `ai\` (gateway, cost caps), `ai-config.json`,
-  `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
+  `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it. The page carries no token: only the tray's hub window works, because the tray injects the `panel` token as `window.__HUB_TOKEN__`. In a normal browser the page says to open the hub from the tray), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
 - `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every legacy path), `widget-ipc.ps1` (pipe `\\.\pipe\widgetbutler-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
 - `.claude\skills\` - `create-widget` (legacy widget conventions; frozen, so no new widgets) and one `<key>-widget` skill per widget (files, data formats, hub side, gotchas, how to check it). Other agents: read these as plain docs.
 - The folder `C:\Users\Ben\widgetbutler` is a junction to `C:\Users\Ben\widgethub` until Benny runs `C:\Users\Ben\finish-widgetbutler-rename.ps1` (it needs every session closed). After that the folder is really `widgetbutler`; run `git worktree repair` in any worktree made before the rename.
@@ -98,7 +98,9 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All l
 - `GET /api/bot` returns the settings, core rules, groups and the exact prompt; `PUT /api/bot` (partial settings) is allowed only for the `panel`, `cli` and `tray` tokens, and so is `POST /api/actions/bot_rules`.
 - The bot adds rules itself through the `bot_rules` tool when told "from now on ..."; `/rules` lists them.
 - Tool switches only limit the bot; `POST /api/actions/<name>` ignores them.
-- The hub API rejects any `Host` header other than `127.0.0.1:8766` / `localhost:8766`.
+- The hub API rejects any `Host` header other than `127.0.0.1:8766` / `localhost:8766`. Every route except `GET /` and `/api/health` needs a Bearer token from `secrets\hub-tokens.json`, including `POST /alert`. Tokens and widget keys are looked up as own entries only, so `constructor` or `__proto__` never match.
+- The Ring server (127.0.0.1:8765) answers only to the Host `127.0.0.1:8765` / `localhost:8765`.
+- `data\hub\bot.log` records only metadata (command and tool names, ok/error, timings, lengths), never message text or tool arguments. Keep it that way.
 
 ### Start / restart
 
