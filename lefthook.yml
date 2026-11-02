@@ -1,0 +1,17 @@
+# Git hooks, installed by `pnpm install` (the root "prepare" script runs `lefthook install`).
+# They are shared by every worktree of this repo. Never skip them with --no-verify.
+pre-commit:
+  commands:
+    guard-staged:
+      run: node scripts/guard-staged.ts
+
+commit-msg:
+  commands:
+    conventional-commits:
+      run: node scripts/check-commit-msg.ts {1}
+
+pre-push:
+  commands:
+    no-push-to-main:
+      run: node scripts/guard-push.ts
+      use_stdin: true
