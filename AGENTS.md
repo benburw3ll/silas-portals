@@ -2,7 +2,40 @@
 
 Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` points here.
 
-## Layout
+## Where things stand
+WidgetButler is being rebuilt from v0.1 into a product platform: a Tauri 2 shell, a TypeScript core service and web-UI plugins. v0.1 is the PowerShell widgets plus the Node hub, tagged `v0.1.0`. Both systems run side by side until every widget is ported.
+- **New platform:** `apps/`, `packages/`, `plugins/`. **All new features go here.** Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. What's ported so far: `docs/migration/status.md`.
+- **Legacy v0.1:** `hub/`, `widgets/`, `shared/`. This is what runs Benny's desktop today. **Frozen:** bug fixes, security fixes and migration switches only. No new features or widgets. Retired in M8. Details are in "Legacy v0.1" below.
+
+## Hard rules
+1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
+2. **No user-specific values in new code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007). Legacy has some of them; don't add more.
+3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through a gateway that counts it: legacy `hub/ai/gateway.mjs`, or core's AI service (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key `secrets\anthropic-dev.key`.
+4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
+
+## Workflow
+- **One branch per task.** When other sessions may be active, work in your own git worktree (in Claude Code: `EnterWorktree`, under `.claude/worktrees/`). Never switch branches in the main checkout `C:\Users\Ben\widgethub` while another session may be using it.
+- **Verify legacy changes from the main checkout.** `shared/paths.*` hard-code `C:\Users\Ben\widgetbutler`, which is currently a junction to the main checkout, so legacy code started from a worktree still loads main's files. Edit and commit wherever you like, but verify live from the main checkout (see "Verify a legacy change").
+- **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
+  - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `perf`.
+  - Scope: the plugin, app or package, or `v0.1` for legacy.
+- **Merging:** squash-merge once the checks pass (`gh pr merge --squash --delete-branch`). If you're in the main checkout, then run `git switch main; git pull --ff-only`. Benny reviews at the end of each milestone.
+- **Before opening a PR:**
+  1. Run the checks for what you touched: `pnpm check` for the new platform (from M0.4), and "Verify a legacy change" for v0.1.
+  2. Run `git status`, and make sure `git diff --cached --name-only` lists nothing under `data/`, `secrets/` or `archive/`.
+- **Significant decisions get an ADR** in `docs/adr/` (copy `0000-template.md`). To change an accepted decision, write a new ADR that supersedes it.
+- **When a plugin's migration status changes,** update `docs/migration/status.md` in the same PR. Cutovers follow `docs/migration/cutover-template.md`.
+
+## New platform
+It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
+- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`.
+- **Legacy files:** core reads them only when `WIDGETBUTLER_LEGACY_ROOT` is set. It never writes them, except the shared AI ledger and cutover steps (ADR-0007).
+- **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port.
+- **Ports already taken:** 8765 (Ring server), 8766 (legacy hub), 8767 (WHOOP OAuth callback).
+
+## Legacy v0.1 (`hub/`, `widgets/`, `shared/`)
+
+### Layout
 - `widgets\<key>\` - one folder per desktop widget (PowerShell/WPF): `usage`, `gratitude`, `physique`, `hue`, `meal`, `weight`, `ring`, `whoop`. Each has:
   - `widget.json` - manifest: `name`, `order`, `entry` (`<key>-widget.ps1`), `about` (for the bot's prompt), `callers` (hub token names its scripts use), optional `daemons`. The hub only knows a widget through this file.
   - `<key>-widget.ps1` - the window; `<key>-ai.ps1` etc. - helpers; `tools.mjs` - the hub side: the bot's AI tools for this widget, their Bot-tab `labels`, and any Telegram handlers (`hHue`, `mealCmd`...).
@@ -13,30 +46,29 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
   `bot.mjs` (Telegram commands and alerts, the hub's own AI tools, and the AI loop that routes plain-language messages to the widgets' tools), `supervisor.mjs` (launch/restart, named-pipe show/hide),
   `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `rules.mjs` (bot settings, see below), `ai\` (gateway, cost caps), `ai-config.json`,
   `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
-- `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgetbutler-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
-- `.claude\skills\` - `create-widget` (how to add a widget, its templates, and the widget conventions) and one `<key>-widget` skill per widget (files, data formats, hub side, gotchas, how to check it). Other agents: read these as plain docs.
-- `docs\ARCHITECTURE.md`, `README.md`.
+- `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every legacy path), `widget-ipc.ps1` (pipe `\\.\pipe\widgetbutler-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
+- `.claude\skills\` - `create-widget` (legacy widget conventions; frozen, so no new widgets) and one `<key>-widget` skill per widget (files, data formats, hub side, gotchas, how to check it). Other agents: read these as plain docs.
+- The folder `C:\Users\Ben\widgetbutler` is a junction to `C:\Users\Ben\widgethub` until Benny runs `C:\Users\Ben\finish-widgetbutler-rename.ps1` (it needs every session closed). After that the folder is really `widgetbutler`; run `git worktree repair` in any worktree made before the rename.
 
-## Adding or changing a widget
-Follow `.claude\skills\create-widget\SKILL.md`. Never add a widget by editing `WIDGETS`, `AI_TOOLS`, `GROUPS`, `CALLERS` or the panel; add the folder with its `widget.json`. After any widget change run `node hub\check-widgets.mjs` (must report 0 errors), and update that widget's skill when its files, data formats or tools change.
+### Fixing a legacy widget
+No new legacy widgets. New ones are plugins on the new platform. To fix an existing widget, follow the conventions in `.claude\skills\create-widget\SKILL.md`. Never edit `WIDGETS`, `AI_TOOLS`, `GROUPS`, `CALLERS` or the panel by hand; the hub builds them from each folder's `widget.json`. After any widget change run `node hub\check-widgets.mjs` (must report 0 errors), and update that widget's skill when its files, data formats or tools change.
 
-Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget` folders (or the old hub dot-folder in `~\`), Desktop script paths, or `*.old-2026-11-01` folders.
+Always build legacy paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget` folders (or the old hub dot-folder in `~\`), Desktop script paths, or `*.old-2026-11-01` folders.
 
-## Data and secrets (gitignored - NEVER commit)
-- `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
-- `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`.
-- `archive\` - old stuff.
+### Data and secrets (gitignored - NEVER commit)
+- `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log, shared with the new core during the migration; ADR-0008), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
+- `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `anthropic-dev.key` (dev key for test calls, once created), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`. Optional hardening, so that only your Windows account can read the folder: `icacls secrets /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"` (PowerShell, from the repo root).
+- `archive\` - old stuff, and cutover zips.
 - Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`).
 
-**Hard rule:** never commit `data\`, `secrets\`, `archive\`, or any personal content (journal entries, weights, meal logs, photos, tokens, keys, chat IDs). Never print secret values in logs or output. Before committing, run `git status` and check the staged diff (see "Verify").
-
-## AI (Claude)
-The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All AI calls go through `hub\ai\gateway.mjs` (`POST /ai/chat`), which uses the `@anthropic-ai/sdk` package (`hub\node_modules`, run `npm install` in `hub\` after a fresh clone).
+### AI (Claude)
+The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All legacy AI calls go through `hub\ai\gateway.mjs` (`POST /ai/chat`), which uses the `@anthropic-ai/sdk` package (`hub\node_modules`, run `npm install` in `hub\` after a fresh clone).
 - Callers send an OpenAI-style chat body (`messages`, `response_format`, `image_url` parts, `tools`) and get `choices[0].message` back; the gateway translates to and from the Claude Messages API. PowerShell widgets call it with `Invoke-AiChat <caller> <jsonBody> <timeoutSec>` from `shared\hub-client.ps1`. There is no direct-to-API fallback.
 - Model, effort and token limits per task (`chat`, `json`, `vision`) live in `hub\ai-config.json`; the model is `claude-sonnet-5-5`. Do not send `temperature`/`top_p`/`top_k` (the API rejects them). Refusal fallbacks are on (`"fallbacks": "default"`).
 - The key is read from `secrets\anthropic.key` (falls back to the `ANTHROPIC_API_KEY` env var).
+- Caps: `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (`monthly_usd`) and **$5 total** (`total_usd`), plus per-caller daily caps (hard rule 3). Check spend with `GET /ai/usage`, Telegram `/usage`, or the Usage widget.
 
-## Bot settings (Bot tab)
+### Bot settings (Bot tab)
 `hub\rules.mjs` owns `data\hub\bot.json`: owner name, the owner's rules (on/off, from `default` / `panel` / `telegram`), tools switched off, alerts (`hue_on_hours`, `hue_snooze_min`, Ring ding/person/motion, widget down, Ring server down) and limits (`asks_per_day`, `memory_turns`). It is re-read whenever the file changes, and every value is clamped on load and save.
 - The Telegram system prompt is built by `buildSystem()`: a widget list generated from `GROUPS` in `bot.mjs` (only switched-on tools), the fixed `CORE_RULES`, then the owner's rules. A widget's tools form its group automatically (from its `tools.mjs`, with `about` from its `widget.json`); a new hub-level tool must be added to a group in `GROUPS` in `bot.mjs`, or the prompt won't list it.
 - `GET /api/bot` returns the settings, core rules, groups and the exact prompt; `PUT /api/bot` (partial settings) is allowed only for the `panel`, `cli` and `tray` tokens, and so is `POST /api/actions/bot_rules`.
@@ -44,11 +76,8 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All A
 - Tool switches only limit the bot; `POST /api/actions/<name>` ignores them.
 - The hub API rejects any `Host` header other than `127.0.0.1:8766` / `localhost:8766`.
 
-## AI cost caps
-Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (`monthly_usd`) and **$5 total** (`total_usd`), plus per-caller daily caps. Do not raise them or route around the gateway without Benny's explicit OK. Check spend with `GET /ai/usage`, Telegram `/usage`, or the Usage widget.
-
-## Start / restart
-- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget` in `bot.mjs`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
+### Start / restart
+- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
 - Restart the hub (widgets keep running):
   ```powershell
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? CommandLine -match 'hub\.mjs' | % { Stop-Process -Id $_.ProcessId -Force }
@@ -63,17 +92,17 @@ Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (
   ```
   Telegram: `/restart <name>`, `/show [name]`, `/hide [name]`, `/status`. Tray: left-click opens the hub window; **Win+Shift+W** or the menu's "Toggle all" toggles all widgets.
 
-## Rebuild the tray app
+### Rebuild the tray app
 ```powershell
 Get-Process WidgetButlerTray -EA 0 | Stop-Process
 dotnet publish hub\tray -c Release -o hub\tray\bin
 ```
 The hub restarts `hub\tray\bin\WidgetButlerTray.exe` within a minute (or start it yourself; `--open` opens the hub window at start). The hub window uses the `Microsoft.Web.WebView2` package (the runtime ships with Windows 11; without it the tray opens the panel in the browser). The build prints an MSB3277 `WindowsBase` warning from that package's WPF assembly; it is harmless.
 
-## Verify a change
+### Verify a legacy change
+Run these from the main checkout (see "Workflow").
 1. Syntax: `gci hub\*.mjs, widgets\*\*.mjs | % { node --check $_.FullName }` (one file per `node --check`; with several it only checks the first), and `node hub\check-widgets.mjs` (0 errors); for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.
 2. Restart the hub and/or the affected widget (above).
 3. `GET /api/health` is ok, `GET /api/widgets` shows every widget in `widgets\` + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
 4. Show/hide each widget through `/api/widgets/<name>/hide` then `/show` and confirm `visible` flips; check `data\<widget>-crash.log` and `data\hub\*.log`.
-5. Before commit: `git status`; `git diff --cached --name-only` must not list anything under `data/`, `secrets/`, `archive/`, and grep the staged diff for tokens/keys.
-6. Never commit straight to `main`. Work on a branch (create one if you're on `main`), push it, open a PR (`gh pr create`), merge it (`gh pr merge --merge --delete-branch`), then `git switch main; git pull`. No force push.
+5. Ship it through a branch and PR (see "Workflow").
