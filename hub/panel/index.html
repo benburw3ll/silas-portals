@@ -74,7 +74,8 @@ details.card summary{cursor:pointer;font-weight:600}
 </div>
 <div id="savebar" hidden><div><span class="grow">Unsaved changes</span><span class="err" id="saveErr"></span><button id="discard">Discard</button><button class="primary" id="save">Save</button></div></div>
 <script>
-const T='__TOKEN__',H={Authorization:'Bearer '+T},$=id=>document.getElementById(id);
+// The tray's hub window injects the panel token; the hub never puts it in this page, so a normal browser has none.
+const T=typeof window.__HUB_TOKEN__==='string'?window.__HUB_TOKEN__:'',H={Authorization:'Bearer '+T},$=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(p,o={}){const r=await fetch(p,{...o,headers:{...H,...(o.body?{'content-type':'application/json'}:{})}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error?.message||j.error||('HTTP '+r.status));return j}
 const stamp=(t,e)=>{$('up').textContent=e?'Hub not reachable: '+e:'Updated '+new Date().toLocaleTimeString();$('up').className=e?'m err':'m'};
@@ -132,4 +133,5 @@ $('save').onclick=async()=>{$('save').disabled=true;$('saveErr').textContent='';
 window.addEventListener('focus',()=>{if(tab==='bot'&&!dirty())loadBot()});
 // A rule is one line: Enter in a rule box doesn't add a line break. Ctrl+S saves.
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset?.ruleText!=null)e.preventDefault();if((e.ctrlKey||e.metaKey)&&e.key==='s'&&dirty()){e.preventDefault();$('save').click()}});
-show(location.hash.slice(1));loadUsage();setInterval(()=>{if(tab!=='bot')refresh()},10000)</script></body></html>
+if(!T)document.querySelector('.w').innerHTML='<header><h1>WidgetButler</h1></header><div class="card"><h2>Open the hub from the tray icon</h2><p class="m">This page only works in the WidgetButler hub window. Left-click the WidgetButler icon in the taskbar tray to open it.</p></div>';
+else{show(location.hash.slice(1));loadUsage();setInterval(()=>{if(tab!=='bot')refresh()},10000)}</script></body></html>

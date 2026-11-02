@@ -17,7 +17,8 @@ const HOSTS = ['127.0.0.1:8766', 'localhost:8766']
 let tokens = {}; try { tokens = JSON.parse(fs.readFileSync(TOK_FILE, 'utf8')) } catch {}
 let changed = false; for (const c of CALLERS) if (!tokens[c]) { tokens[c] = crypto.randomBytes(24).toString('hex'); changed = true }
 if (changed) fs.writeFileSync(TOK_FILE, JSON.stringify(tokens, null, 2))
-const byToken = Object.fromEntries(Object.entries(tokens).map(([k, v]) => [v, k]))
+// A Map, not an object: "constructor" or "__proto__" as a token must not find a caller.
+const byToken = new Map(Object.entries(tokens).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => [v, k]))
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
 const readBody = (req, max = 40e6) => new Promise((ok, no) => { const ch = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) { no(new Error('too big')); req.destroy() } else ch.push(d) }); req.on('end', () => ok(Buffer.concat(ch).toString('utf8'))); req.on('error', no) })
 const PANEL = fs.readFileSync(P.HUB + '\\panel\\index.html', 'utf8')
@@ -29,13 +30,18 @@ function api(req, res) {
   (async () => {
     const u = new URL(req.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
     if (!HOSTS.includes(String(req.headers.host || '').toLowerCase())) return json(res, 403, { error: 'bad host' })
-    if (req.method === 'GET' && u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PANEL.replace('__TOKEN__', tokens.panel)) }
+    // The panel carries no token: the tray's hub window injects it (window.__HUB_TOKEN__), so this page is safe to serve without auth.
+    if (req.method === 'GET' && u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PANEL) }
     if (u.pathname === '/api/health') return json(res, 200, { ok: true, pid: process.pid, uptime: process.uptime() })
-    const caller = byToken[(req.headers.authorization || '').replace(/^Bearer\s+/i, '')]
+    const caller = byToken.get((req.headers.authorization || '').replace(/^Bearer\s+/i, ''))
     if (!caller) return json(res, 401, { error: 'bad token' })
+    if (req.method === 'POST' && u.pathname.startsWith('/alert')) {
+      let b; try { b = await readBody(req, 8000) } catch { return }
+      bot.log('alert from', caller, 'len', b.length); const [code, text] = await bot.postAlert(b); res.writeHead(code); return res.end(text) }
     if (req.method === 'GET' && u.pathname === '/api/widgets') return json(res, 200, await sup.list())
     if (req.method === 'POST' && seg[0] === 'api' && seg[1] === 'widgets' && seg[2] && seg[3]) {
       const k = seg[2], a = seg[3]
+      if (k !== 'all' && !bot.isWidget(k)) return json(res, 404, { error: 'unknown widget' })
       if (['show', 'hide', 'toggle', 'reload'].includes(a)) return json(res, 200, await sup.setVisible(k, a))
       if (a === 'start') return json(res, 200, await sup.start(k))
       if (a === 'stop') return json(res, 200, await sup.stop(k))

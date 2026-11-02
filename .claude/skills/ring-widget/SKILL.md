@@ -27,6 +27,7 @@ General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 ## Gotchas
 - `server.mjs` still hard-codes `C:\Users\Ben\widgetbutler\data\ring` instead of using `shared/paths.mjs`. That's a known gap; fix it with `P.DATA` if you touch that file.
 - Port 8765 is the Ring server. Nothing else may use it (the WHOOP OAuth callback moved off it).
+- The server answers 403 unless the `Host` header is `127.0.0.1:8765` or `localhost:8765` (a DNS-rebinding guard; it has no tokens). Call it by one of those names.
 - If the server is down, the widget, `/ring`, both tools and the alerts all fail together. Check `/api/health` first.
 - Restart the server alone with `/api/widgets/ringserver/restart`.
 
