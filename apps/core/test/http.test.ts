@@ -4,7 +4,7 @@ import { TEST_PORT, testApp, type TestApp } from './helpers.ts'
 
 let t: TestApp
 beforeAll(async () => {
-  t = await testApp(['http://localhost:5173'])
+  t = await testApp({ extraOrigins: ['http://localhost:5173'] })
 })
 const port = String(TEST_PORT)
 

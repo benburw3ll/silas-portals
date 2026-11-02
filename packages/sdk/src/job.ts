@@ -1,0 +1,39 @@
+import type { JobContext } from './context.ts'
+import { assertQualifiedName } from './names.ts'
+
+export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60_000
+
+export interface JobDef {
+  /** "<plugin>.<name>", like "weight.export". */
+  readonly name: string
+  readonly description: string
+  /** A cron pattern in the owner's timezone: "30 3 * * *" is 03:30 every day. */
+  readonly schedule: string
+  /**
+   * When runs were missed (the PC slept or was off), run once as soon as possible instead of
+   * waiting for the next scheduled time. Several missed runs still mean one catch-up run.
+   */
+  readonly catchUp: boolean
+  readonly timeoutMs: number
+  run(ctx: JobContext): Promise<void>
+}
+
+export function defineJob(def: {
+  name: string
+  description: string
+  schedule: string
+  catchUp?: boolean
+  timeoutMs?: number
+  run: (ctx: JobContext) => void | Promise<void>
+}): JobDef {
+  assertQualifiedName('Job', def.name)
+  const { run, ...rest } = def
+  return {
+    ...rest,
+    catchUp: def.catchUp ?? true,
+    timeoutMs: def.timeoutMs ?? DEFAULT_JOB_TIMEOUT_MS,
+    run: async (ctx) => {
+      await run(ctx)
+    },
+  }
+}

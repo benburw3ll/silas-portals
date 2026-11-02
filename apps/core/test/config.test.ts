@@ -19,7 +19,18 @@ describe('loadConfig', () => {
       legacyRoot: null,
       keyProvider: 'keyring',
       bootstrapToken: null,
+      devPlugins: false,
     })
+  })
+
+  it('loads dev-only plugins only when asked', () => {
+    const dev = (v: string) => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_DEV_PLUGINS: v })
+    expect([dev('1').devPlugins, dev('true').devPlugins, dev('0').devPlugins]).toEqual([
+      true,
+      true,
+      false,
+    ])
+    expect(() => dev('yes')).toThrow(/WIDGETBUTLER_DEV_PLUGINS/)
   })
 
   it('accepts a bootstrap token only if it is long enough', () => {

@@ -1,21 +1,33 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
-import { serve, type ServerType } from '@hono/node-server'
+import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
+import type { PluginDef } from '@widgetbutler/sdk'
 import type { AddressInfo } from 'node:net'
+import { WebSocketServer } from 'ws'
+import { ADMIN } from './auth/scopes.ts'
+import { TokenRegistry } from './auth/tokens.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
 import { CORE_MIGRATIONS } from './db/sources.ts'
+import { EventBus } from './events/bus.ts'
 import { createApp } from './http/app.ts'
+import { EVENTS_PROTOCOL } from './http/routes/events.ts'
+import { coreJobs } from './jobs/core-jobs.ts'
+import { Scheduler } from './jobs/scheduler.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
+import { PluginHost } from './plugins/host.ts'
+import { PLUGINS } from './plugins/plugins.gen.ts'
+import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
-import { ADMIN } from './auth/scopes.ts'
-import { TokenRegistry } from './auth/tokens.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
+
+/** Incoming event-socket messages are small subscribe/unsubscribe requests. */
+const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
 
 export interface RunningCore {
   port: number
@@ -24,6 +36,9 @@ export interface RunningCore {
   db: Db
   secrets: SecretStore
   tokens: TokenRegistry
+  plugins: PluginHost
+  bus: EventBus
+  scheduler: Scheduler
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -31,6 +46,8 @@ export interface RunningCore {
 export interface StartOptions {
   /** Also log to stdout (default true). */
   stdout?: boolean
+  /** The compiled-in plugins (plugins.gen.ts) unless a test passes its own. */
+  plugins?: readonly PluginDef[]
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
@@ -45,17 +62,29 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     scrubber,
   })
 
+  // Checked before anything opens: a broken plugin stops startup with a clear error.
+  const registry = new PluginRegistry(
+    (opts.plugins ?? PLUGINS).filter((p) => config.devPlugins || p.manifest.devOnly !== true),
+  )
+  const bus = new EventBus(log)
+  const plugins = new PluginHost(registry, { bus, log })
+
   const db = openDatabase(paths.db)
+  const scheduler = new Scheduler({ db, log, scrubber })
   let secrets: SecretStore
   let tokens: TokenRegistry
   try {
-    const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS], {
-      beforeApply: async () => {
-        const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
-        await pruneBackups(paths.backups)
-        log.info({ file }, 'backed up the database before migrating')
+    const { applied } = await migrate(
+      db.sqlite,
+      [CORE_MIGRATIONS, ...registry.migrationSources()],
+      {
+        beforeApply: async () => {
+          const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
+          await pruneBackups(paths.backups)
+          log.info({ file }, 'backed up the database before migrating')
+        },
       },
-    })
+    )
     if (applied.length > 0) log.info({ applied }, 'database migrated')
 
     const keys =
@@ -67,25 +96,47 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
 
     tokens = await TokenRegistry.open(db, scrubber)
     if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
+
+    for (const job of [...coreJobs({ db, backups: paths.backups, log }), ...plugins.jobs()]) {
+      await scheduler.add(job)
+    }
   } catch (err) {
     db.close()
     throw err
   }
+  log.info(
+    {
+      plugins: registry.plugins.map((p) => p.manifest.id),
+      actions: registry.actions.length,
+      jobs: registry.jobs.length,
+    },
+    'plugins loaded',
+  )
 
   let port = 0
   const startedAt = Date.now()
   const app = createApp({
     log,
     tokens,
+    host: plugins,
+    bus,
+    scheduler,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
   })
-  const server = await listen(app.fetch, config.port).catch((err: unknown) => {
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_SOCKET_MESSAGE_BYTES,
+    // Echo only our protocol back, never the "bearer.<token>" one.
+    handleProtocols: (offered) => (offered.has(EVENTS_PROTOCOL) ? EVENTS_PROTOCOL : false),
+  })
+  const server = await listen(app.fetch, config.port, wss).catch((err: unknown) => {
     db.close()
     throw err
   })
   port = (server.address() as AddressInfo).port
+  scheduler.start()
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -100,6 +151,9 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
+      await scheduler.stop()
+      plugins.stop()
+      await closeSockets(wss)
       await new Promise<void>((resolve) => {
         server.close(() => {
           resolve()
@@ -111,15 +165,37 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     })()
     return stopping
   }
-  return { port, paths, log, db, secrets, tokens, stop }
+  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, stop }
 }
 
-function listen(fetch: Parameters<typeof serve>[0]['fetch'], port: number): Promise<ServerType> {
+function listen(
+  fetch: Parameters<typeof serve>[0]['fetch'],
+  port: number,
+  wss: WebSocketServer,
+): Promise<ServerType> {
+  // ws types `options.noServer` as `boolean | undefined`, which exactOptionalPropertyTypes treats
+  // as different from node-server's `noServer?: boolean`; at runtime they are the same thing.
+  const websocket = { server: wss as WebSocketServerLike }
   return new Promise((resolve, reject) => {
-    const server = serve({ fetch, hostname: '127.0.0.1', port }, () => {
+    const server = serve({ fetch, hostname: '127.0.0.1', port, websocket }, () => {
       server.off('error', reject)
       resolve(server)
     })
     server.once('error', reject)
   })
+}
+
+/** Asks every event socket to close, then cuts off any still open after a second. */
+async function closeSockets(wss: WebSocketServer): Promise<void> {
+  const open = [...wss.clients]
+  for (const ws of open) ws.close(1001, 'core stopping')
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([
+    Promise.all(open.map((ws) => new Promise((resolve) => ws.once('close', resolve)))),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, 1_000)
+    }),
+  ])
+  clearTimeout(timer)
+  for (const ws of wss.clients) ws.terminate()
 }

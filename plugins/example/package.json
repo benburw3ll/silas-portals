@@ -1,0 +1,20 @@
+{
+  "name": "@widgetbutler/plugin-example",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A fixture plugin that exercises the SDK: actions, an expected error, events and a job. Dev and tests only.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@widgetbutler/sdk": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@widgetbutler/tsconfig": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

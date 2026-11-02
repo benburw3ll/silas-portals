@@ -35,7 +35,8 @@ WidgetButler is being rebuilt from v0.1 into a product platform: a Tauri 2 shell
 It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 - **Setup:** Node 26 LTS (`.node-version`) and pnpm 12 (`npm i -g pnpm@12`; Node no longer ships Corepack). Then run `pnpm install` at the repo root. Dependency install scripts are blocked, and versions published less than 3 days ago are refused (`minimumReleaseAge` in `pnpm-workspace.yaml`). Don't add exceptions without saying why in the PR.
-- **Gate:** `pnpm check` runs format check, lint (type-aware; floating promises are errors), typecheck and tests. It must pass before every PR. `pnpm format` fixes formatting.
+- **Gate:** `pnpm check` checks the generated plugin list, then runs format check, lint (type-aware; floating promises are errors), typecheck and tests. It must pass before every PR. `pnpm format` fixes formatting.
+- **Plugins:** `plugins/<id>/` with `manifest.ts`, `contract.ts` and `server/index.ts`; copy the shape of `plugins/example`. Run `pnpm gen:plugins` after adding or removing one. Action, event and job names are `<id>.<name>` and are public contracts: renaming one needs an alias. More in `apps/core/README.md` ("Plugins").
 - **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):
   - pre-commit: `scripts/guard-staged.ts` refuses anything under `data/`, `secrets/` or `archive/`, `*.key`, `.env*` and `profile.local.json`, plus secret-shaped strings in added lines. It also runs gitleaks when installed (`winget install Gitleaks.Gitleaks`).
   - commit-msg: the first line must be a Conventional Commits header.

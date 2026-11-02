@@ -1,0 +1,74 @@
+import type { z } from 'zod'
+import type { ActionContext } from './context.ts'
+import { assertQualifiedName } from './names.ts'
+
+export const DEFAULT_ACTION_TIMEOUT_MS = 30_000
+
+/**
+ * One action, many surfaces: the same contract becomes POST /v1/actions/<name>, a Claude tool,
+ * a Telegram command and a UI hook. Contracts hold no code, so widget UIs can import them.
+ */
+export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
+  /** "<plugin>.<name>", like "weight.log". */
+  readonly name: string
+  /** What it does and when to use it. Claude reads this to choose tools, so be specific. */
+  readonly description: string
+  /** Must be a z.object(): it is the HTTP body and the tool's input. */
+  readonly input: I
+  readonly output: O
+  /** Changes something (writes, sends, switches). Read-only actions are safe to retry. */
+  readonly mutates: boolean
+  /** Offered to the assistant as a tool. */
+  readonly tool: boolean
+  /** Longest a call may run before it is aborted. */
+  readonly timeoutMs: number
+}
+
+export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
+  name: string
+  description: string
+  input: I
+  output: O
+  mutates?: boolean
+  tool?: boolean
+  timeoutMs?: number
+}): ActionContract<I, O> {
+  assertQualifiedName('Action', def.name)
+  return {
+    ...def,
+    mutates: def.mutates ?? false,
+    tool: def.tool ?? true,
+    timeoutMs: def.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
+  }
+}
+
+/** A contract plus the server code that runs it. */
+export interface ActionImpl<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
+  readonly contract: ActionContract<I, O>
+  /** Gets input that already passed the contract's schema; its result is checked too. */
+  run(input: z.output<I>, ctx: ActionContext): Promise<z.input<O>>
+}
+
+export function implement<I extends z.ZodType, O extends z.ZodType>(
+  contract: ActionContract<I, O>,
+  run: (input: z.output<I>, ctx: ActionContext) => z.input<O> | Promise<z.input<O>>,
+): ActionImpl<I, O> {
+  return { contract, run: async (input, ctx) => run(input, ctx) }
+}
+
+/**
+ * An expected failure the caller should see: bad state, a missing device, a rejected value.
+ * The code and message reach the HTTP caller and the assistant, so keep personal data out of
+ * the message. Anything else a handler throws is logged and answered with a generic 500.
+ */
+export class ActionError extends Error {
+  override name = 'ActionError'
+  readonly code: string
+  readonly status: 400 | 404 | 409 | 422 | 429 | 503
+
+  constructor(code: string, message: string, status: ActionError['status'] = 422) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}

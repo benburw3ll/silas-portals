@@ -1,0 +1,22 @@
+// The plugin SDK. Contracts (manifest, actions, events) are plain data with zod schemas and no
+// Node imports, so widget UIs import the same contracts the server implements.
+export {
+  ActionError,
+  DEFAULT_ACTION_TIMEOUT_MS,
+  defineAction,
+  implement,
+  type ActionContract,
+  type ActionImpl,
+} from './action.ts'
+export type { ActionContext, JobContext, PluginContext, PluginLogger } from './context.ts'
+export { defineEvent, type EventContract } from './event.ts'
+export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
+export { defineManifest, SDK_API_VERSION, type PluginManifest } from './manifest.ts'
+export {
+  assertQualifiedName,
+  MAX_NAME_LENGTH,
+  ownerOf,
+  PLUGIN_ID,
+  QUALIFIED_NAME,
+} from './names.ts'
+export { definePlugin, type PluginDef } from './plugin.ts'

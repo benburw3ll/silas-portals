@@ -25,6 +25,8 @@ export interface Config {
   keyProvider: 'keyring' | 'file'
   /** An admin token the shell passes at spawn; kept in memory only, never stored. */
   bootstrapToken: string | null
+  /** Also load dev-only plugins (examples and fixtures). */
+  devPlugins: boolean
 }
 
 export class ConfigError extends Error {
@@ -64,6 +66,10 @@ const Env = z.object({
   WIDGETBUTLER_LEGACY_ROOT: z.string().trim().min(1).optional(),
   WIDGETBUTLER_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
   WIDGETBUTLER_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
+  WIDGETBUTLER_DEV_PLUGINS: z
+    .enum(['0', '1', 'false', 'true'])
+    .default('0')
+    .transform((v) => v === '1' || v === 'true'),
 })
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
@@ -96,6 +102,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     legacyRoot: e.WIDGETBUTLER_LEGACY_ROOT ?? null,
     keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
     bootstrapToken: e.WIDGETBUTLER_BOOTSTRAP_TOKEN ?? null,
+    devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,
   }
 }
 

@@ -8,6 +8,9 @@ export const Scope = z
   .string()
   .regex(/^(admin|[a-z][a-z0-9-]*(:([a-z0-9][a-z0-9.-]*|\*))*)$/, 'invalid scope')
 
+/** The scope for one plugin's actions and events; widget windows get only their own. */
+export const pluginScope = (pluginId: string): string => `plugin:${pluginId}`
+
 export function hasScope(granted: readonly string[], required: string): boolean {
   return granted.some(
     (g) =>
