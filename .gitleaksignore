@@ -1,0 +1,6 @@
+# Reviewed gitleaks false positives, one exact fingerprint each (commit:file:rule:line).
+# Only add a line after confirming by hand that the match is not a secret, and say why here.
+
+# The whoop-widget skill's description reads "WHOOP login/tokens, whoop-fetch.ps1"; the
+# generic-api-key rule takes the file name after "tokens" for a key. Checked 2026-11-02.
+af13dd69e0481b602751b7b716d75282586fbf34:.claude/skills/whoop-widget/SKILL.md:generic-api-key:3
