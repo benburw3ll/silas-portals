@@ -21,6 +21,8 @@ import { Scheduler } from './jobs/scheduler.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { PluginHost } from './plugins/host.ts'
+import { importProfile } from './profile/import.ts'
+import { ProfileStore } from './profile/store.ts'
 import { PLUGINS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
@@ -42,6 +44,7 @@ export interface RunningCore {
   bus: EventBus
   scheduler: Scheduler
   ai: AiService
+  profile: ProfileStore
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -72,7 +75,8 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   const bus = new EventBus(log)
 
   const db = openDatabase(paths.db)
-  const scheduler = new Scheduler({ db, log, scrubber })
+  let profile: ProfileStore
+  let scheduler: Scheduler
   let secrets: SecretStore
   let tokens: TokenRegistry
   let ai: AiService
@@ -91,6 +95,12 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     )
     if (applied.length > 0) log.info({ applied }, 'database migrated')
 
+    profile = await ProfileStore.open(db, log)
+    if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
+    log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
+    const timeZone = () => profile.timeZone()
+    scheduler = new Scheduler({ db, log, scrubber, timeZone })
+
     const keys =
       config.keyProvider === 'file'
         ? fileProvider(paths.devMasterKey)
@@ -101,12 +111,12 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     tokens = await TokenRegistry.open(db, scrubber)
     if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
 
-    ai = createAiService({ config, db, secrets, log })
+    ai = createAiService({ config, db, secrets, profile, log })
     log.info(
       { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
       'AI ready',
     )
-    plugins = new PluginHost(registry, { bus, log, ai })
+    plugins = new PluginHost(registry, { bus, log, ai, profile: () => profile.get() })
 
     for (const job of [...coreJobs({ db, backups: paths.backups, log }), ...plugins.jobs()]) {
       await scheduler.add(job)
@@ -133,6 +143,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     bus,
     scheduler,
     budget: ai.budget,
+    profile,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -177,7 +188,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     })()
     return stopping
   }
-  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, ai, stop }
+  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, ai, profile, stop }
 }
 
 function listen(

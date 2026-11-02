@@ -35,3 +35,10 @@ export {
   QUALIFIED_NAME,
 } from './names.ts'
 export { definePlugin, type PluginDef } from './plugin.ts'
+export {
+  canonicalTimeZone,
+  OwnerProfile,
+  OwnerProfilePatch,
+  Units,
+  type OwnerInfo,
+} from './profile.ts'

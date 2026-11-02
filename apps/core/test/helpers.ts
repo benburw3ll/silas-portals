@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { PluginDef } from '@widgetbutler/sdk'
+import type { OwnerProfile, PluginDef } from '@widgetbutler/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
@@ -10,6 +10,7 @@ import { Budget, type Caps } from '../src/ai/budget.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
+import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
@@ -84,9 +85,24 @@ export class MemoryLedger implements Ledger {
   }
 }
 
+/** A synthetic owner in UTC, for tests. */
+export const testProfile = (overrides: Partial<OwnerProfile> = {}): OwnerProfile => ({
+  name: 'Sam',
+  timeZone: 'UTC',
+  units: { weight: 'kg', length: 'cm', temperature: 'c' },
+  aboutMe: 'Likes short answers.',
+  ...overrides,
+})
+
 /** The AI service over the fake client and a memory ledger, in UTC. */
 export function fakeAi(
-  opts: { respond?: FakeResponder; ledger?: Ledger; caps?: Caps; now?: () => Date } = {},
+  opts: {
+    respond?: FakeResponder
+    ledger?: Ledger
+    caps?: Caps
+    now?: () => Date
+    owner?: () => OwnerProfile
+  } = {},
 ) {
   const log = silentLogger()
   const ledger = opts.ledger ?? new MemoryLedger()
@@ -103,6 +119,7 @@ export function fakeAi(
     budget,
     log,
     ...(opts.now === undefined ? {} : { now: opts.now }),
+    ...(opts.owner === undefined ? {} : { owner: opts.owner }),
   })
   return { ai, fake, budget, ledger }
 }
@@ -122,6 +139,8 @@ export interface TestApp {
   scheduler: Scheduler
   ai: AiService
   fakeAi: FakeAiClient
+  /** Saved with the time zone set to UTC. */
+  profile: ProfileStore
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -152,12 +171,15 @@ export async function testApp(
   const admin = randomToken()
   tokens.addEphemeral(admin, 'shell', [ADMIN])
   const bus = new EventBus(log)
+  const profile = await ProfileStore.open(db, log)
+  await profile.update({ timeZone: 'UTC' })
+  const timeZone = () => profile.timeZone()
   const fakeAi = new FakeAiClient(opts.respond)
-  const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone: () => 'UTC' })
-  const ai = new AiService({ client: fakeAi, budget, log })
+  const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
+  const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
-  const host = new PluginHost(registry, { bus, log, ai })
-  const scheduler = new Scheduler({ db, log, scrubber })
+  const host = new PluginHost(registry, { bus, log, ai, profile: () => profile.get() })
+  const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
   const app = createApp({
     log,
@@ -166,6 +188,7 @@ export async function testApp(
     bus,
     scheduler,
     budget,
+    profile,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -180,5 +203,5 @@ export async function testApp(
       },
       ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
     })
-  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, admin, call }
+  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, profile, admin, call }
 }

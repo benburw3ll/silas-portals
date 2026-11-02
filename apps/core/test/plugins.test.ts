@@ -20,7 +20,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { strictSchema, toClaudeTool, toolName } from '../src/plugins/tools.ts'
-import { examplePlugin, fakeAi, silentLogger } from './helpers.ts'
+import { examplePlugin, fakeAi, silentLogger, testProfile } from './helpers.ts'
 
 const manifest = (id: string) =>
   defineManifest({
@@ -42,7 +42,12 @@ function hostFor(plugins: readonly PluginDef[]) {
   const { ai } = fakeAi()
   return {
     bus,
-    host: new PluginHost(new PluginRegistry(plugins), { bus, log: silentLogger(), ai }),
+    host: new PluginHost(new PluginRegistry(plugins), {
+      bus,
+      log: silentLogger(),
+      ai,
+      profile: () => testProfile(),
+    }),
   }
 }
 

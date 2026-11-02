@@ -12,6 +12,7 @@ import {
   type AiReply,
   type AiRequest,
   type AiUsage,
+  type OwnerProfile,
   type PluginAi,
 } from '@widgetbutler/sdk'
 import { z } from 'zod'
@@ -53,15 +54,23 @@ const Request = z
     maxTokens: z.int().min(1).max(MAX_OUTPUT_TOKENS),
     effort: z.enum(AI_EFFORTS).optional(),
     cache: z.boolean().optional(),
+    aboutOwner: z.boolean().optional(),
   })
-  .refine((r) => r.cache !== true || r.system !== undefined, 'cache needs a system prompt')
+  .refine(
+    (r) => r.cache !== true || r.system !== undefined || r.aboutOwner === true,
+    'cache needs a system prompt',
+  )
 
 type Format = Anthropic.JSONOutputFormat
+
+type Owner = Pick<OwnerProfile, 'name' | 'aboutMe'>
 
 export interface AiServiceOptions {
   client: AiClient
   budget: Budget
   log: Logger
+  /** The owner's profile, for requests with `aboutOwner`. */
+  owner?: () => Owner
   defaultModel?: AiModel
   now?: () => Date
 }
@@ -70,6 +79,7 @@ export class AiService {
   readonly #client: AiClient
   readonly #budget: Budget
   readonly #log: Logger
+  readonly #owner: () => Owner
   readonly #defaultModel: AiModel
   readonly #now: () => Date
   readonly #slots = new Semaphore(MAX_CONCURRENT)
@@ -78,6 +88,7 @@ export class AiService {
     this.#client = opts.client
     this.#budget = opts.budget
     this.#log = opts.log
+    this.#owner = opts.owner ?? (() => ({ name: '', aboutMe: '' }))
     this.#defaultModel = opts.defaultModel ?? DEFAULT_MODEL
     this.#now = opts.now ?? (() => new Date())
   }
@@ -138,7 +149,9 @@ export class AiService {
     const req = checked.data
     const model = req.model ?? this.#defaultModel
     const source = coreSource(pluginId)
-    const params = toParams(model, req, format)
+    const owner = req.aboutOwner === true ? ownerSection(this.#owner()) : null
+    const system = [req.system, owner].filter((s) => s != null).join('\n\n') || undefined
+    const params = toParams(model, req, system, format)
     const started = performance.now()
 
     let prompt: number
@@ -193,9 +206,20 @@ export class AiService {
   }
 }
 
+/** The owner's profile as a system prompt section, or null when it says nothing. */
+function ownerSection({ name, aboutMe }: Owner): string | null {
+  const lines = [
+    ...(name === '' ? [] : [`Name: ${name}`]),
+    ...(aboutMe === '' ? [] : [`About them, in their own words: ${aboutMe}`]),
+  ]
+  if (lines.length === 0) return null
+  return `The person you are helping, from their profile:\n<owner_profile>\n${lines.join('\n')}\n</owner_profile>`
+}
+
 function toParams(
   model: AiModel,
   req: z.output<typeof Request>,
+  system: string | undefined,
   format: Format | null,
 ): Anthropic.MessageCreateParamsNonStreaming {
   const outputConfig: Anthropic.OutputConfig = {
@@ -219,12 +243,12 @@ function toParams(
                   },
             ),
     })),
-    ...(req.system === undefined
+    ...(system === undefined
       ? {}
       : {
           system: req.cache
-            ? [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }]
-            : req.system,
+            ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
+            : system,
         }),
     ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
   }

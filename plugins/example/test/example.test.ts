@@ -13,6 +13,12 @@ function fakeContext() {
     log: { debug: noop, info: noop, warn: noop, error: noop },
     signal: new AbortController().signal,
     now: () => NOW,
+    owner: () => ({
+      name: 'Sam',
+      timeZone: 'UTC',
+      units: { weight: 'kg', length: 'cm', temperature: 'c' },
+    }),
+    dayOf: (at = NOW) => at.toISOString().slice(0, 10),
     emit: (event, payload) => {
       emitted.push({ topic: event.topic, payload })
     },
