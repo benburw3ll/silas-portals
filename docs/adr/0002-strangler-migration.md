@@ -44,3 +44,13 @@ Benny uses v0.1 every day for meals and medications, weight, the journal, lights
 - **A fresh repository:** a clean start, but two histories, and the old code isn't at hand for importers and parity checks.
 - **A big-bang rewrite on a branch:** nothing usable until everything is done, and the riskiest cutover possible.
 - **A reverse bridge,** where legacy tools call core: it would mean editing legacy code for every port, which breaks the freeze.
+
+## Implementation notes (M1.8, 2026-11-02)
+
+- **Token:** the bridge uses v0.1's existing `cli` token from `secrets\hub-tokens.json`, read on each call, so v0.1 needs no new caller. The token is masked in core's logs.
+- **Listing:** the hub's list is read at start and every 5 minutes (the `core.legacyActions` job). While the hub is down, the last list is kept, so calls get a clear 503 instead of "unknown action".
+- **Not bridged:** `bot_rules`, which v0.1 keeps to its own admin callers.
+- **Access:** legacy actions need the `plugin:legacy` scope, which for now only admin tokens hold.
+- **Checks:** each action's JSON Schema is converted to zod (`z.fromJSONSchema`), so input is checked before it is forwarded and the actions work as strict Claude tools.
+- **Errors:** v0.1's `{ ok: false, error }` answers become 422 `legacy_error`.
+- **Verified** against the running hub: 22 of its 23 actions bridged, and `legacy.get_status` through core returned exactly what the hub returns directly.

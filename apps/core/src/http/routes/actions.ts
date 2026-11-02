@@ -23,7 +23,10 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
 
   r.get('/', (c) =>
     c.json({
-      actions: host.registry.actions.filter((a) => allowed(c, a.contract.name)).map(describe),
+      actions: host
+        .actions()
+        .filter((a) => allowed(c, a.contract.name))
+        .map(describe),
     }),
   )
 

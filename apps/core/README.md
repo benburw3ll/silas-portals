@@ -53,9 +53,21 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
 - **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
 - **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
-- **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own job `core.backup` runs at 03:30.
+- **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own jobs are `core.backup` (03:30) and, with a legacy root, `core.legacyActions` (every 5 minutes).
 - **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
 - **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache, aboutOwner })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
+
+## v0.1 actions (the forward bridge)
+
+- With `WIDGETBUTLER_LEGACY_ROOT` set, core offers each action of the running v0.1 hub as `legacy.<name>`, such as `legacy.hue_set` (ADR-0002). They are listed and called like any action, with the scope `plugin:legacy` (admins only for now), and work as Claude tools.
+- **How:** core reads the hub's `GET /api/actions` at start and every 5 minutes, and forwards calls to `POST /api/actions/<name>` with the hub's existing `cli` token from `secrets\hub-tokens.json`. v0.1 isn't changed.
+- **Checks:** input is checked against the hub's own JSON Schema before it is forwarded. Every legacy action is treated as one that changes things, and has a 2-minute limit.
+- **Errors:**
+  - v0.1's `{ ok: false, error }` answers become a 422 `legacy_error` with v0.1's message;
+  - a hub that is down, refuses the token, or whose token can't be read gives a 503 `legacy_unavailable`;
+  - if the hub is down, core keeps the last list.
+- **Not bridged:** `bot_rules`, which v0.1 keeps to its own admin callers.
+- **Porting a plugin** replaces its `legacy.*` actions with native ones, under an alias if callers already use the old names.
 
 ## Owner profile
 
@@ -99,6 +111,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `WIDGETBUTLER_LIFELINE`        | `none`                        | `stdin`: exit when stdin closes. The shell sets it, so core dies with the shell.                                                                                                      |
 | `WIDGETBUTLER_DEV_ORIGINS`     | none                          | Extra allowed browser origins, comma-separated, loopback only (for example the Vite dev server).                                                                                      |
 | `WIDGETBUTLER_LEGACY_ROOT`     | none                          | The v0.1 checkout. Without it, importers (including `profile.local.json`), the forward bridge and the shared AI ledger are off.                                                       |
+| `WIDGETBUTLER_LEGACY_HUB`      | `http://127.0.0.1:8766`       | The v0.1 hub the forward bridge calls (loopback only; tests point it at a fake hub).                                                                                                  |
 | `WIDGETBUTLER_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
 | `WIDGETBUTLER_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
 | `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
@@ -130,6 +143,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes             |
 | `src/http/routes/`                     | `/v1/auth`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile` |
 | `src/profile/`                         | The owner profile store, and the one-time import of `profile.local.json`     |
+| `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`                        |
 | `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)            |
 | `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                         |
 | `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                  |

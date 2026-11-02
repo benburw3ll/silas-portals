@@ -5,6 +5,7 @@
 import {
   ActionError,
   ownerOf,
+  type ActionImpl,
   type EventContract,
   type OwnerProfile,
   type PluginContext,
@@ -17,6 +18,12 @@ import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
 import type { PluginRegistry } from './registry.ts'
+
+/** Actions that aren't a compiled-in plugin's, such as v0.1's through the bridge. */
+export interface ActionSource {
+  readonly actions: readonly ActionImpl[]
+  action(name: string): ActionImpl | undefined
+}
 
 export type ActionOutcome =
   | { ok: true; output: unknown }
@@ -35,6 +42,7 @@ export class PluginHost {
   readonly #log: Logger
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
+  readonly #extra: ActionSource | null
   readonly #now: () => Date
   readonly #stopping = new AbortController()
 
@@ -45,6 +53,8 @@ export class PluginHost {
       log: Logger
       ai: AiService
       profile: () => OwnerProfile
+      /** Actions from outside the compiled-in plugins: the v0.1 bridge. */
+      extraActions?: ActionSource
       now?: () => Date
     },
   ) {
@@ -53,7 +63,17 @@ export class PluginHost {
     this.#log = deps.log
     this.#ai = deps.ai
     this.#profile = deps.profile
+    this.#extra = deps.extraActions ?? null
     this.#now = deps.now ?? (() => new Date())
+  }
+
+  /** Every action: the plugins', then the bridged ones. */
+  actions(): readonly ActionImpl[] {
+    return [...this.registry.actions, ...(this.#extra?.actions ?? [])]
+  }
+
+  action(name: string): ActionImpl | undefined {
+    return this.registry.action(name) ?? this.#extra?.action(name)
   }
 
   /** The context one plugin's code runs with. */
@@ -83,7 +103,7 @@ export class PluginHost {
     input: unknown,
     opts: { signal?: AbortSignal } = {},
   ): Promise<ActionOutcome> {
-    const action = this.registry.action(name)
+    const action = this.action(name)
     if (action === undefined) return { ok: false, status: 404, error: 'unknown_action' }
     const { contract } = action
     const parsed = contract.input.safeParse(input)

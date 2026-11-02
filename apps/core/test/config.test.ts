@@ -17,6 +17,7 @@ describe('loadConfig', () => {
       lifeline: 'none',
       allowedOrigins: APP_ORIGINS,
       legacyRoot: null,
+      legacyHubUrl: 'http://127.0.0.1:8766',
       keyProvider: 'keyring',
       bootstrapToken: null,
       devPlugins: false,
