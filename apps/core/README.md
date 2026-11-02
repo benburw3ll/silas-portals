@@ -41,4 +41,23 @@ irm "http://127.0.0.1:$port/v1/health"
 | `src/core-file.ts`                   | Atomic `core.json` write, read and remove                                |
 | `src/http/app.ts`                    | The Hono app and its routes                                              |
 | `src/http/middleware/host-origin.ts` | Only our own Host and Origins get through                                |
+| `src/db/client.ts`                   | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                    |
+| `src/db/migrate.ts`                  | Applies migrations per owner, refuses newer or edited ones               |
+| `src/db/backup.ts`                   | Online backups and retention                                             |
+| `src/db/schema/core.ts`              | Core's own tables                                                        |
+| `migrations/core/`                   | Generated SQL migrations (never edit a merged one)                       |
 | `test/`                              | Vitest: unit tests, `app.request()` tests, and real-process tests        |
+
+## Database
+
+- One SQLite file, `<home>\widgetbutler.db`, in WAL mode. It is the source of truth (ADR-0003).
+- **Changing the schema:**
+  1. Edit `src/db/schema/core.ts`.
+  2. Run `pnpm --filter @widgetbutler/core db:generate --name <what-changed>`.
+  3. Commit the new folder under `migrations/core/`.
+- **Applying migrations:** at startup, core applies pending migrations, each in its own transaction, and records it with a checksum in `_migrations`.
+- **What core refuses:** a database that has migrations this version doesn't know (it was written by a newer app), and a merged migration that was edited afterwards.
+- **Backups:**
+  - core backs up an existing database before migrating it;
+  - `runScheduledBackup()` keeps 7 daily, 4 weekly and 5 pre-migration copies in `<home>\backups\`, and never prunes manual backups;
+  - the nightly schedule arrives with the job scheduler.

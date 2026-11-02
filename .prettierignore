@@ -16,3 +16,5 @@ coverage/
 target/
 pnpm-lock.yaml
 **/*.gen.ts
+# drizzle-kit output; merged migrations are never edited (their checksums are recorded)
+**/migrations/

@@ -3,6 +3,10 @@ import { serve, type ServerType } from '@hono/node-server'
 import type { AddressInfo } from 'node:net'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
+import { backupDatabase, pruneBackups } from './db/backup.ts'
+import { openDatabase, type Db } from './db/client.ts'
+import { migrate } from './db/migrate.ts'
+import { CORE_MIGRATIONS } from './db/sources.ts'
 import { createApp } from './http/app.ts'
 import { createLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
@@ -12,7 +16,8 @@ export interface RunningCore {
   port: number
   paths: Paths
   log: Logger
-  /** Stops listening and removes core.json. Safe to call more than once. */
+  db: Db
+  /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
 
@@ -31,10 +36,28 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     stdout: opts.stdout ?? true,
   })
 
+  const db = openDatabase(paths.db)
+  try {
+    const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS], {
+      beforeApply: async () => {
+        const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
+        await pruneBackups(paths.backups)
+        log.info({ file }, 'backed up the database before migrating')
+      },
+    })
+    if (applied.length > 0) log.info({ applied }, 'database migrated')
+  } catch (err) {
+    db.close()
+    throw err
+  }
+
   let port = 0
   const startedAt = Date.now()
   const app = createApp({ log, allowedOrigins: config.allowedOrigins, port: () => port, startedAt })
-  const server = await listen(app.fetch, config.port)
+  const server = await listen(app.fetch, config.port).catch((err: unknown) => {
+    db.close()
+    throw err
+  })
   port = (server.address() as AddressInfo).port
 
   await writeCoreFile(paths.coreFile, {
@@ -55,12 +78,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
           resolve()
         })
       })
+      db.close()
       await removeCoreFile(paths.coreFile, process.pid)
       log.flush()
     })()
     return stopping
   }
-  return { port, paths, log, stop }
+  return { port, paths, log, db, stop }
 }
 
 function listen(fetch: Parameters<typeof serve>[0]['fetch'], port: number): Promise<ServerType> {
