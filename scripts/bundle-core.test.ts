@@ -1,0 +1,70 @@
+// Builds the core bundle outside the repo and runs it, so a change that breaks bundling (a file
+// found at runtime, a module that can't be bundled) fails here rather than at packaging time.
+import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+const run = promisify(execFile)
+const script = fileURLToPath(new URL('./bundle-core.ts', import.meta.url))
+let tmp: string
+
+beforeAll(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'wb-bundle-'))
+  await run(process.execPath, [script, join(tmp, 'app')])
+}, 120_000)
+afterAll(async () => {
+  await rm(tmp, { recursive: true, force: true })
+})
+
+describe('the core bundle', () => {
+  it('runs on plain Node from outside the repo, and its doctor is green', async () => {
+    const token = randomBytes(32).toString('base64url')
+    const home = join(tmp, 'home')
+    const env = {
+      ...process.env,
+      WIDGETBUTLER_HOME: home,
+      WIDGETBUTLER_KEY_PROVIDER: 'file',
+      WIDGETBUTLER_AI_CLIENT: 'fake',
+      WIDGETBUTLER_DEV_PLUGINS: '1',
+      WIDGETBUTLER_LIFELINE: 'stdin',
+      WIDGETBUTLER_LOG_LEVEL: 'warn',
+      WIDGETBUTLER_BOOTSTRAP_TOKEN: token,
+    }
+    const core = spawn(process.execPath, [join(tmp, 'app', 'core.mjs')], { env, cwd: tmp })
+    const exited = new Promise<number | null>((resolve) => core.once('exit', resolve))
+    try {
+      let port: number | undefined
+      for (let i = 0; i < 100 && port === undefined; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        port = await readFile(join(home, 'core.json'), 'utf8').then(
+          (s) => (JSON.parse(s) as { port: number }).port,
+          () => undefined,
+        )
+      }
+      const base = `http://127.0.0.1:${String(port)}/v1`
+      const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+      expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true })
+      const echo = await fetch(`${base}/actions/example.echo`, {
+        method: 'POST',
+        headers,
+        body: '{"text":"dist","times":2}',
+      })
+      expect(await echo.json()).toEqual({ output: { text: 'dist dist' } })
+      await fetch(`${base}/profile`, { method: 'PATCH', headers, body: '{"timeZone":"UTC"}' })
+
+      const { stdout } = await run(process.execPath, [join(tmp, 'app', 'cli.mjs'), 'doctor'], {
+        env,
+        cwd: tmp,
+      })
+      expect(stdout).toMatch(/All good\./)
+    } finally {
+      core.stdin.end()
+      expect(await exited).toBe(0)
+    }
+  }, 60_000)
+})
