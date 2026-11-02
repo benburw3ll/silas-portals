@@ -124,7 +124,7 @@ function PkOpen($kind,$id){ try{ if($script:pk -and $script:pk.win){ $script:pk.
   $mode= if($hasCol -and -not ($stt -and $stt.colormode -eq 'ct')){'color'}else{'white'}
   $k=@{path=$path;want=$null;final=$null;init=$true;cur=$cur;hasCol=$hasCol;hasCt=$hasCt;mode=$mode}; $script:pk=$k
   $pw=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';FontFamily=$font;Title="Color - $nmTxt";Topmost=$false}
-  $pw.Resources=$res; $k.win=$pw
+  $pw.Resources=$res; $k.win=$pw; if(Get-Command Hide-FromAltTab -EA SilentlyContinue){Hide-FromAltTab $pw}
   $ob=New-Object Windows.Controls.Border -Property @{Margin='14';CornerRadius=20;Padding='16,14,16,12';Background=(Br ([Windows.Media.Color]::FromArgb(240,22,22,26)));BorderBrush=(Hex '#22FFFFFF');BorderThickness=1}
   $ob.Effect=New-Object Windows.Media.Effects.DropShadowEffect -Property @{BlurRadius=24;ShadowDepth=4;Opacity=0.55;Direction=270}
   $sp=New-Object Windows.Controls.StackPanel -Property @{Width=300}; $ob.Child=$sp; $pw.Content=$ob

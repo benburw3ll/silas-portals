@@ -1,7 +1,12 @@
 # ---------- WidgetHub IPC: named pipe \\.\pipe\widgethub-<name> ----------
 # Commands (one line): ping | show | hide | toggle | reload. Reply: one JSON line.
 # Hide keeps the widget running and refreshing: window goes fully transparent and click-through.
+# Widgets are tool windows, so Alt+Tab / Task View skip them (ShowInTaskbar=$false already keeps them off the taskbar).
+if (-not ('WhIpc.Win' -as [type])) { Add-Type -Namespace WhIpc -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern int GetWindowLong(System.IntPtr h,int i); [DllImport("user32.dll")] public static extern int SetWindowLong(System.IntPtr h,int i,int v);' }
+function Set-ToolWindowStyle($win) { $h = (New-Object Windows.Interop.WindowInteropHelper $win).Handle; if ($h -ne [IntPtr]::Zero) { [void][WhIpc.Win]::SetWindowLong($h, -20, (([WhIpc.Win]::GetWindowLong($h, -20) -bor 0x80) -band (-bnot 0x40000))) } }
+function Hide-FromAltTab($win) { if ((New-Object Windows.Interop.WindowInteropHelper $win).Handle -ne [IntPtr]::Zero) { Set-ToolWindowStyle $win } else { $win.Add_SourceInitialized({ param($s) Set-ToolWindowStyle $s }) } }
 function Start-WidgetIpc([string]$name, $win, [scriptblock]$onReload) {
+  Hide-FromAltTab $win
   $sync = [hashtable]::Synchronized(@{ name = $name; visible = $true; q = New-Object 'System.Collections.Concurrent.ConcurrentQueue[string]'; done = 0; posted = 0; pid = $PID })
   $script:ipcSync = $sync; $script:ipcWin = $win; $script:ipcReload = $onReload
   $script:crashLog = Join-Path $WH_DATA "$name-crash.log"; try { $win.Dispatcher.add_UnhandledException({ param($s,$e) try { Add-Content $script:crashLog ("{0} {1}`r`n{2}" -f (Get-Date -f o), $e.Exception.Message, $e.Exception.StackTrace) -Encoding UTF8 } catch {}; $e.Handled = $true }) } catch {}

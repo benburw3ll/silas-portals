@@ -171,7 +171,7 @@ $rfT.Add_Tick({ $j=$script:rfJob; if($j -and $j.h.IsCompleted){ $script:rfJob=$n
   try{ $r=$j.ps.EndInvoke($j.h); $o=$r[0]; if($o.ok){ $script:rfTxt.Text="$(Emo 0x2728)  Your reflection is ready"; if($script:rfShow){ ShowReflection (RfCache) } } else { Add-Content $log "$(Get-Date -f s) reflect: $($o.err)"; $script:rfTxt.Text="Couldn't reflect right now, tap to retry" } }catch{ Add-Content $log "$(Get-Date -f s) reflect: $($_.Exception.Message -replace 'sk-ant-[A-Za-z0-9_-]+','***')" }; $j.ps.Dispose() } }); $rfT.Start()
 function ShowReflection($cc){ if(-not $cc){return}; $rf=$cc.reflection
   $pw=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';FontFamily=$w.FontFamily;Title='Reflection'}
-  $pw.Resources=$res; $pw.Left=[math]::Max(0,$w.Left-500); $pw.Top=[math]::Max(0,$w.Top-200)
+  $pw.Resources=$res; if(Get-Command Hide-FromAltTab -EA SilentlyContinue){Hide-FromAltTab $pw}; $pw.Left=[math]::Max(0,$w.Left-500); $pw.Top=[math]::Max(0,$w.Top-200)
   $ob=New-Object Windows.Controls.Border -Property @{Margin='14';CornerRadius=20;Padding='20,16,20,18';Background=(New-Object Windows.Media.SolidColorBrush ([Windows.Media.Color]::FromArgb(240,22,22,26)));BorderBrush=(Hex '#22FFFFFF');BorderThickness=1}
   $ob.Effect=New-Object Windows.Media.Effects.DropShadowEffect -Property @{BlurRadius=28;ShadowDepth=4;Opacity=0.6;Direction=270}
   $rs=New-Object Windows.Controls.StackPanel -Property @{Width=440}; $ob.Child=$rs; $pw.Content=$ob
