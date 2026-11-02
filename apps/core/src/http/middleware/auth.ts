@@ -7,15 +7,27 @@ export interface AuthVariables {
   auth: TokenInfo
 }
 
-/** 401 unless the request carries `Authorization: Bearer <a known token>`. */
+/** Browsers can't set headers on a WebSocket, so /v1/events takes the token as a subprotocol. */
+export const BEARER_PROTOCOL_PREFIX = 'bearer.'
+
+/** The token from `Authorization: Bearer`, or on a WebSocket upgrade from a "bearer." subprotocol. */
+export function bearerToken(header: (name: string) => string | undefined): string | undefined {
+  const auth = header('authorization')
+  if (auth?.startsWith('Bearer ') === true) return auth.slice('Bearer '.length).trim()
+  if (header('upgrade')?.toLowerCase() !== 'websocket') return undefined
+  return header('sec-websocket-protocol')
+    ?.split(',')
+    .map((p) => p.trim())
+    .find((p) => p.startsWith(BEARER_PROTOCOL_PREFIX))
+    ?.slice(BEARER_PROTOCOL_PREFIX.length)
+}
+
+/** 401 unless the request carries a known token (see bearerToken). */
 export function requireToken(
   registry: TokenRegistry,
 ): MiddlewareHandler<{ Variables: AuthVariables }> {
   return async (c, next) => {
-    const header = c.req.header('authorization')
-    const token =
-      header?.startsWith('Bearer ') === true ? header.slice('Bearer '.length).trim() : undefined
-    const info = registry.verify(token)
+    const info = registry.verify(bearerToken((name) => c.req.header(name)))
     if (info === null) return c.json({ error: 'unauthorized' }, 401)
     c.set('auth', info)
     await next()

@@ -1,14 +1,23 @@
 import { Hono } from 'hono'
 import type { TokenRegistry } from '../auth/tokens.ts'
+import type { EventBus } from '../events/bus.ts'
+import type { Scheduler } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
 import { API_VERSION, APP_VERSION } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
+import { actionRoutes } from './routes/actions.ts'
 import { authRoutes } from './routes/auth.ts'
+import { eventRoutes } from './routes/events.ts'
+import { jobRoutes } from './routes/jobs.ts'
 
 export interface AppDeps {
   log: Logger
   tokens: TokenRegistry
+  host: PluginHost
+  bus: EventBus
+  scheduler: Scheduler
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -47,6 +56,9 @@ export function createApp(deps: AppDeps): Hono {
   const v1 = new Hono<{ Variables: AuthVariables }>()
   v1.use(requireToken(deps.tokens))
   v1.route('/auth', authRoutes(deps.tokens))
+  v1.route('/actions', actionRoutes(deps.host))
+  v1.route('/events', eventRoutes(deps.bus, deps.log))
+  v1.route('/jobs', jobRoutes(deps.scheduler))
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

@@ -1,0 +1,32 @@
+import type { z } from 'zod'
+import type { EventContract } from './event.ts'
+
+/**
+ * Structured logging. Log ids, counts and durations, never user content: no journal text,
+ * messages, meal names, weights or other personal values.
+ */
+export interface PluginLogger {
+  debug(obj: object, msg?: string): void
+  info(obj: object, msg?: string): void
+  warn(obj: object, msg?: string): void
+  error(obj: object, msg?: string): void
+}
+
+/** What core hands a plugin's actions and jobs. */
+export interface PluginContext {
+  /** Already tagged with the plugin id. */
+  readonly log: PluginLogger
+  /** Aborted when the call times out or core stops; pass it on to fetch() and the like. */
+  readonly signal: AbortSignal
+  /** The current time. Use it instead of new Date() so tests can fake the clock. */
+  now(): Date
+  /** Publishes one of this plugin's own events. The payload is checked against its schema. */
+  emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
+}
+
+export type ActionContext = PluginContext
+
+export interface JobContext extends PluginContext {
+  /** The scheduled time this run is for; earlier than now() when it is catching up. */
+  readonly scheduledFor: Date
+}

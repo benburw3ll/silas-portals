@@ -1,0 +1,121 @@
+// Runs plugin code. Builds each plugin's context (logger, clock, emit), calls actions with
+// checked input and output under a time limit, and turns plugin jobs into scheduler jobs.
+// The HTTP route, and later the assistant and Telegram, all call actions through here.
+import { ActionError, ownerOf, type EventContract, type PluginContext } from '@widgetbutler/sdk'
+import type { z } from 'zod'
+import { abortable, timedOut } from '../abort.ts'
+import type { EventBus } from '../events/bus.ts'
+import type { ScheduledJob } from '../jobs/scheduler.ts'
+import type { Logger } from '../log.ts'
+import type { PluginRegistry } from './registry.ts'
+
+export type ActionOutcome =
+  | { ok: true; output: unknown }
+  | {
+      ok: false
+      status: 400 | 404 | 409 | 422 | 429 | 500 | 503 | 504
+      error: string
+      /** Only for ActionErrors and bad input: written for the caller. */
+      message?: string
+      issues?: z.core.$ZodIssue[]
+    }
+
+export class PluginHost {
+  readonly registry: PluginRegistry
+  readonly #bus: EventBus
+  readonly #log: Logger
+  readonly #now: () => Date
+  readonly #stopping = new AbortController()
+
+  constructor(registry: PluginRegistry, deps: { bus: EventBus; log: Logger; now?: () => Date }) {
+    this.registry = registry
+    this.#bus = deps.bus
+    this.#log = deps.log
+    this.#now = deps.now ?? (() => new Date())
+  }
+
+  /** The context one plugin's code runs with. */
+  context(pluginId: string, signal: AbortSignal): PluginContext {
+    return {
+      log: this.#log.child({ plugin: pluginId }),
+      signal,
+      now: this.#now,
+      emit: <P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>) => {
+        if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
+          throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)
+        }
+        this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
+      },
+    }
+  }
+
+  /** Validates the input, runs the action under its time limit and validates its result. */
+  async call(
+    name: string,
+    input: unknown,
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<ActionOutcome> {
+    const action = this.registry.action(name)
+    if (action === undefined) return { ok: false, status: 404, error: 'unknown_action' }
+    const { contract } = action
+    const parsed = contract.input.safeParse(input)
+    if (!parsed.success) {
+      return { ok: false, status: 400, error: 'invalid_input', issues: parsed.error.issues }
+    }
+
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(contract.timeoutMs),
+      this.#stopping.signal,
+      ...(opts.signal === undefined ? [] : [opts.signal]),
+    ])
+    const t0 = performance.now()
+    const ms = () => Math.round(performance.now() - t0)
+    try {
+      const result = await abortable(
+        action.run(parsed.data, this.context(ownerOf(name), signal)),
+        signal,
+      )
+      const output = contract.output.safeParse(result)
+      if (!output.success) {
+        // Paths and codes only: the values could be personal.
+        const issues = output.error.issues.map(({ path, code }) => ({ path, code }))
+        this.#log.error({ action: name, issues }, 'action result does not match its contract')
+        return { ok: false, status: 500, error: 'invalid_output' }
+      }
+      this.#log.debug({ action: name, ms: ms() }, 'action done')
+      return { ok: true, output: output.data }
+    } catch (err) {
+      if (err instanceof ActionError) {
+        this.#log.info({ action: name, code: err.code, ms: ms() }, 'action refused')
+        return { ok: false, status: err.status, error: err.code, message: err.message }
+      }
+      if (signal.aborted) {
+        const timeout = timedOut(signal)
+        this.#log.warn({ action: name, ms: ms(), timeout }, 'action aborted')
+        return timeout
+          ? { ok: false, status: 504, error: 'timeout' }
+          : { ok: false, status: 503, error: 'aborted' }
+      }
+      this.#log.error({ err, action: name, ms: ms() }, 'action failed')
+      return { ok: false, status: 500, error: 'action_failed' }
+    }
+  }
+
+  /** The plugins' jobs, ready for the scheduler. */
+  jobs(): ScheduledJob[] {
+    return this.registry.jobs.map((job) => ({
+      name: job.name,
+      description: job.description,
+      schedule: job.schedule,
+      catchUp: job.catchUp,
+      timeoutMs: job.timeoutMs,
+      run: (signal, scheduledFor) =>
+        job.run({ ...this.context(ownerOf(job.name), signal), scheduledFor }),
+    }))
+  }
+
+  /** Aborts every running action; core is shutting down. */
+  stop(): void {
+    this.#stopping.abort(new Error('core is stopping'))
+  }
+}

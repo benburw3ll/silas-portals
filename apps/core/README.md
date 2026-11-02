@@ -10,6 +10,7 @@ From the repo root, in PowerShell:
 $env:WIDGETBUTLER_HOME = "$PWD\.dev-home"   # never your real data home
 $env:WIDGETBUTLER_KEY_PROVIDER = 'file'     # dev master key in .dev-home, not Credential Manager
 $env:WIDGETBUTLER_BOOTSTRAP_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:WIDGETBUTLER_DEV_PLUGINS = '1'         # also load plugins/example
 pnpm --filter @widgetbutler/core dev        # node --watch src/main.ts
 ```
 
@@ -17,9 +18,36 @@ Core binds a free port on `127.0.0.1` and writes it to `<home>\core.json`. Only 
 
 ```powershell
 $port = (Get-Content .dev-home\core.json | ConvertFrom-Json).port
+$auth = @{ Authorization = "Bearer $env:WIDGETBUTLER_BOOTSTRAP_TOKEN" }
 irm "http://127.0.0.1:$port/v1/health"
-irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers @{ Authorization = "Bearer $env:WIDGETBUTLER_BOOTSTRAP_TOKEN" }
+irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers $auth
+irm "http://127.0.0.1:$port/v1/actions/example.echo" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"text":"hi","times":2}'
 ```
+
+## API
+
+| Route                        | Who                          | What                                                                                         |
+| ---------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /v1/health`             | anyone                       | Version and API version; the shell polls it while core starts.                               |
+| `GET /v1/auth/whoami`        | any token                    | The token's name and scopes.                                                                 |
+| `/v1/auth/tokens`            | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                     |
+| `GET /v1/actions`            | any token                    | The actions its scopes cover, with input and output JSON Schemas.                            |
+| `POST /v1/actions/<name>`    | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx. |
+| `GET /v1/events` (WebSocket) | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                     |
+| `GET /v1/jobs`               | admin                        | Scheduled jobs with their last and next runs.                                                |
+| `POST /v1/jobs/<name>/run`   | admin                        | Runs a job now (202), unless it is already running (409).                                    |
+
+Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
+
+## Plugins
+
+- A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `WIDGETBUTLER_DEV_PLUGINS=1`.
+- Plugins are compiled in (ADR-0006). After adding or removing one, run `pnpm gen:plugins` to rewrite `src/plugins/plugins.gen.ts`; `pnpm check` fails while it is stale.
+- At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, or a schema JSON Schema can't express.
+- **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
+- **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
+- **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
+- **Jobs:** cron schedules in the system timezone for now (the owner's timezone comes with the profile in M1.7). Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own job `core.backup` runs at 03:30.
 
 ## Environment
 
@@ -33,6 +61,7 @@ irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers @{ Authorization = "Bearer 
 | `WIDGETBUTLER_LEGACY_ROOT`     | none                          | The v0.1 checkout. Without it, importers and the forward bridge are off.                                                                                                              |
 | `WIDGETBUTLER_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
 | `WIDGETBUTLER_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
+| `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
 
 ## Secrets and tokens
 
@@ -56,6 +85,16 @@ irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers @{ Authorization = "Bearer 
 | `src/core-file.ts`                   | Atomic `core.json` write, read and remove                                |
 | `src/http/app.ts`                    | The Hono app and its routes                                              |
 | `src/http/middleware/host-origin.ts` | Only our own Host and Origins get through                                |
+| `src/http/middleware/auth.ts`        | Bearer tokens (header, or subprotocol for WebSockets) and scopes         |
+| `src/http/routes/`                   | `/v1/auth`, `/v1/actions`, `/v1/events`, `/v1/jobs`                      |
+| `src/plugins/registry.ts`            | Checks and indexes the compiled-in plugins                               |
+| `src/plugins/host.ts`                | Runs actions (validation, time limits, errors) and plugin contexts       |
+| `src/plugins/tools.ts`               | JSON Schemas and strict Claude tools from action contracts               |
+| `src/plugins/plugins.gen.ts`         | Generated plugin list (`pnpm gen:plugins`)                               |
+| `src/events/bus.ts`                  | In-process events, with the last value kept per retained topic           |
+| `src/jobs/scheduler.ts`              | Cron jobs: no overlap, one catch-up run after missed times               |
+| `src/jobs/core-jobs.ts`              | Core's own jobs (the nightly backup)                                     |
+| `src/auth/`, `src/secrets/`          | Token registry and scopes; encrypted secret store                        |
 | `src/db/client.ts`                   | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                    |
 | `src/db/migrate.ts`                  | Applies migrations per owner, refuses newer or edited ones               |
 | `src/db/backup.ts`                   | Online backups and retention                                             |
@@ -74,5 +113,5 @@ irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers @{ Authorization = "Bearer 
 - **What core refuses:** a database that has migrations this version doesn't know (it was written by a newer app), and a merged migration that was edited afterwards.
 - **Backups:**
   - core backs up an existing database before migrating it;
-  - `runScheduledBackup()` keeps 7 daily, 4 weekly and 5 pre-migration copies in `<home>\backups\`, and never prunes manual backups;
-  - the nightly schedule arrives with the job scheduler.
+  - the `core.backup` job runs `runScheduledBackup()` nightly at 03:30 (or once at the next start, if the PC was off), keeping 7 daily, 4 weekly and 5 pre-migration copies in `<home>\backups\`; manual backups are never pruned.
+- **Plugin tables** are named `<id>_...`, and their migrations sit in the plugin (`definePlugin({ migrations: new URL('../migrations/', import.meta.url) })`). They are applied after core's.

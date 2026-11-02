@@ -1,7 +1,7 @@
 // Core's own tables. Plugins keep theirs in plugins/<id>/ with a "<plugin>_" prefix (ADR-0003).
 // After changing this file run `pnpm --filter @widgetbutler/core db:generate` and commit the
 // new folder under migrations/core/. Never edit a migration that has been merged.
-import { blob, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /** Small JSON settings, namespaced by owner ("core" or a plugin id). */
 export const settings = sqliteTable(
@@ -35,4 +35,20 @@ export const tokens = sqliteTable('tokens', {
   hash: text('hash').notNull().unique(),
   scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull(),
   createdAt: text('created_at').notNull(),
+})
+
+export const JOB_STATUSES = ['ok', 'error', 'timeout', 'aborted'] as const
+
+/** Scheduler state, kept so a run missed while the PC slept or was off is caught up once. */
+export const jobs = sqliteTable('jobs', {
+  /** "core.backup" or "<plugin>.<job>". */
+  name: text('name').primaryKey(),
+  /** Every scheduled time up to here has been run or skipped; the next run comes after it. */
+  coveredUntil: text('covered_until').notNull(),
+  lastStartedAt: text('last_started_at'),
+  lastFinishedAt: text('last_finished_at'),
+  lastStatus: text('last_status', { enum: JOB_STATUSES }),
+  lastDurationMs: integer('last_duration_ms'),
+  /** The error message with known secrets masked. */
+  lastError: text('last_error'),
 })
