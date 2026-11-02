@@ -1,0 +1,28 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{ps1,psm1,cmd,bat,vbs}]
+end_of_line = crlf
+
+[*.{rs,cs}]
+indent_size = 4
+
+# Legacy v0.1 keeps its existing bytes (some files are Windows-1252 or have mixed line endings)
+# until it is retired in M8, so editors must not re-encode or reformat it.
+[{hub,widgets,shared}/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

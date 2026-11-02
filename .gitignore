@@ -1,15 +1,30 @@
-# runtime data, secrets, logs, archives, deps
+# Runtime data, secrets, logs and archives: never commit (see AGENTS.md)
 data/
 secrets/
 archive/
-node_modules/
+.env
+.env.*
+!.env.example
+*.key
 *.log
 *.bak
-*.key
+profile.local.json
+
+# Personal images and documents
 *.png
 *.jpg
 *.pdf
-.env
 
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+target/
+*.tsbuildinfo
 hub/tray/bin/
 hub/tray/obj/
+
+# Dev data homes, local worktrees and local agent settings
+.dev-home/
+.claude/worktrees/
+.claude/settings.local.json

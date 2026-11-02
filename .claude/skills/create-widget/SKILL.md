@@ -1,7 +1,9 @@
 ---
 name: create-widget
-description: Add a new desktop widget to WidgetButler and wire it into every place it needs to be (manifest, PowerShell UI, hub tools for the Telegram bot, AI caller, docs, its own skill), then check it with hub\check-widgets.mjs. Use when asked to create, add, scaffold or build a new widget. Also the reference for widget conventions when changing an existing one.
+description: Conventions for the legacy v0.1 PowerShell widgets (manifest, PowerShell UI, hub tools, AI caller, docs, per-widget skill, hub\check-widgets.mjs). v0.1 is frozen, so use this only as the reference when fixing an existing legacy widget. Do NOT use it to create a new widget; new widgets are plugins on the new platform (see docs/ARCHITECTURE.md).
 ---
+
+> **Frozen (2026-11-01).** v0.1 takes bug fixes, security fixes and migration switches only (`docs/adr/0002-strangler-migration.md`). New widgets are built as plugins under `plugins/<id>/` on the new platform; a `create-plugin` skill replaces this one in M2. Keep using this file as the reference for how existing legacy widgets are wired, when fixing them.
 
 # Create a widget
 

@@ -1,55 +1,163 @@
-﻿# WidgetButler target architecture
+# WidgetButler architecture (v2)
 
-Maintained with Claude (Claude Code); agent instructions are in `AGENTS.md`.
+WidgetButler is a desktop companion for Windows. It puts small always-on widgets on the desktop, and an assistant (Telegram today) can read and act on everything those widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform being built to replace v0.1. Why each choice was made is in [adr/](adr/README.md). What has been ported so far is in [migration/status.md](migration/status.md). The v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md).
 
-## Goal
-One local hub runs all widgets, owns all their data, holds the single AI gateway and makes the whole history searchable. The Telegram bot and every widget become clients of the hub.
+## Big picture
 
 ```mermaid
 flowchart LR
-  Tray & Telegram & Widgets --> Hub
-  Hub --> Supervisor --> Widgets
-  Hub --> AIGateway --> Claude[Claude API]
-  Hub --> Importers --> SQLite[(life.db)]
-  AIGateway --> ContextBuilder --> SQLite
+  subgraph Shell["apps/desktop (Tauri 2, Rust)"]
+    Tray[Tray + hotkey]
+    WM[Window manager]
+  end
+  subgraph UI["apps/ui (React, in WebView2)"]
+    Hub[hub.html]
+    W[widget.html#/plugin]
+  end
+  subgraph Core["apps/core (Node 26, TypeScript, headless)"]
+    API[HTTP /v1 + WS /v1/events]
+    Plugins[plugins: actions, jobs, importers]
+    AI[AI service + caps ledger]
+    Asst[Assistant + Telegram]
+    DB[(SQLite)]
+    Sec[Secrets]
+  end
+  Shell -- spawns, Job Object, stdin lifeline --> Core
+  WM --> Hub & W
+  Hub & W -- HTTP/WS, scoped token --> API
+  API --> Plugins --> DB
+  Plugins --> AI --> Claude[(Claude API)]
+  Asst --> AI
+  Asst <--> Telegram[(Telegram)]
+  Plugins <--> Ext[(Hue, WHOOP, Ring...)]
+  Core -. forward bridge, during migration .-> Legacy[v0.1 hub :8766]
 ```
 
-## Components
-- **Hub service** (Node, `hub/`): one process started by one Startup shortcut.
-- **Supervisor**: launches widgets hidden, restarts on crash, keeps a pid table (replaces the per-widget Startup shortcuts).
-- **Tray icon**: left-click opens the hub window; menu: show/hide, start/stop/restart per widget, hide all, today's AI spend.
-- **Local API**: 127.0.0.1 only, token from `secrets/hub-token`; `/widgets`, `/data/<domain>`, `/ai/chat`, `/search`, `/alert`.
-- **Data store**: SQLite `data/life.db` (WAL): `events` (domain, ts, kind, value, text, json), `timeseries`, `docs_fts` (FTS5), later `embeddings` (sqlite-vec).
-- **Importers**: one per widget, read existing JSON/CSV read-only so widgets keep working.
-- **AI gateway**: single `/ai/chat` with the Claude API key, model config, cost log and daily caps (done in Phase 2; moved from xAI to Claude on 2026-11-01). The `*-ai.ps1` helpers still build prompts but only call the gateway.
-- **Context builder**: live snapshot + relevant history (FTS now, semantic later) within a token budget.
-- **Secrets**: `secrets/`, ACL-locked, only the hub reads them.
+- **Core** is the product. It's a headless TypeScript service that owns all behaviour and data. It never depends on the shell, so the same code can later run as a hosted backend.
+- **Shell** is thin. It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime. It contains no business logic.
+- **UI** is one React app. It renders the hub window and every widget window, and talks only to core.
 
-## How widgets talk to the hub
-1. Keep the PowerShell UIs at first.
-2. Show/hide via named pipe `\\.\pipe\widgetbutler-<name>` (or HTTP poll) using a small shared `hub-lib.ps1`.
-3. AI calls go to `POST /ai/chat`.
-4. Data moves to the hub API gradually; local files stay as fallback.
+## Repository layout
 
-## Phases
-1. Hub + tray + supervisor (low risk)
-2. AI gateway (low)
-3. Data store + importers (low)
-4. Search + /ask over history (medium)
-5. Optional single UI app - Tauri/WebView2 or Electron (high)
+| Path | What |
+|---|---|
+| `apps/core/` | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `legacy/` (forward bridge, importers' helpers), `profile/`, `layout/`, `cli.ts` |
+| `apps/desktop/` | The Tauri 2 shell: `src-tauri/src/{main,core_proc,windows,tray,shortcuts,layout}.rs`, `src-tauri/src/win/{subclass,job}.rs`, `capabilities/` |
+| `apps/ui/` | The Vite + React app with `hub.html` and `widget.html` |
+| `packages/sdk/` | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost` |
+| `packages/ui/` | Design tokens and components (below) |
+| `packages/tsconfig/` | Shared strict TypeScript configs |
+| `plugins/<id>/` | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/` |
+| `scripts/` | `gen-plugins`, `check-plugins`, `bundle-core`, `guard-paths` |
+| `docs/` | This file, ADRs, migration status and checklists, testing checklists |
+| `hub/`, `widgets/`, `shared/` | **Legacy v0.1.** Frozen: bug and security fixes only. Retired in M8. |
 
-## Product roadmap
-The goal is to grow WidgetButler into an app other people download, then possibly a SaaS. It ships one feature at a time.
-1. **Hub window + Bot tab** (done 2026-11-01): the tray opens a window (WebView2) with Widgets / Bot / Usage. The Bot tab shows every rule the bot follows, lets you edit your own rules, switch its tools per widget, and set alerts and limits. "From now on ..." in Telegram teaches it a rule.
-2. **Connections + onboarding**: a Connections tab with status and guided setup for each account: Telegram wizard (paste the BotFather token, check it with `getMe`, "send /start", linked), Claude key paste + test, Hue link-button pairing, Ring 2FA form, WHOOP OAuth. Make it run for someone who isn't Benny: `paths.*` under `%LOCALAPPDATA%\WidgetButler` instead of `C:\Users\Ben`, owner and timezone settings, secrets in DPAPI / Credential Manager.
-3. **Widget manifests** (first part done 2026-11-01): each widget has `widgets/<key>/widget.json` (name, order, entry, about, AI callers, daemons) and `widgets/<key>/tools.mjs` (its bot tools and labels). `hub/registry.mjs` builds `WIDGETS`, `GROUPS`, the widget tools, the Bot-tab labels and the caller tokens from them; `hub/check-widgets.mjs` checks the wiring, and the `create-widget` skill scaffolds a new one. Still to do: connections it needs and data files in the manifest, and a per-user on/off for each widget.
-4. **Create a widget from a prompt**: new widgets are HTML/JS shown in WebView2, not PowerShell. Claude writes them more reliably, they are easier to sandbox (only the hub API, with a scoped token and the connections they declare), and the user previews before installing. Existing widgets keep running.
-5. **Packaging**: installer (Inno Setup or MSIX), bundled Node (or a Node single-file executable), code signing so SmartScreen doesn't block it, auto-update.
-6. **SaaS**: a hosted AI proxy, so users don't need their own Claude key; the gateway's caps and cost log become per-user metering on the server. OAuth apps (WHOOP etc.) registered under one account with server-side token exchange, since client secrets can't ship inside a desktop app. Messaging: one shared Telegram bot with deep-link account linking (free), or SMS via Twilio (needs A2P 10DLC registration and costs per message, so a paid tier). Free tier = own key or a small allowance; paid = hosted AI + SMS.
+## Core
 
-## Open decisions
-- Keep PowerShell UIs long-term or move to one app?
-- Show/hide from Telegram too?
-- Which data domains the AI may see by default.
-- One daily AI budget across everything.
-- Retention for Ring/Hue events.
+**Process**
+- Core binds `127.0.0.1` on a free port and writes `{port, pid, apiVersion}` atomically to `<data home>\core.json`.
+- It exits when its stdin closes. The shell holds the other end, so core dies with the shell.
+- Data home: `%LOCALAPPDATA%\WidgetButler`, or `WIDGETBUTLER_HOME` in dev and tests (ADR-0007).
+
+**API** (ADR-0005)
+- Hono on `@hono/node-server`, versioned under `/v1`.
+- Only `/v1/health` is open. Everything else needs a bearer token: tokens are stored hashed, looked up in a `Map` and carry scopes.
+- Core accepts only the Host `127.0.0.1:<port>` and the app's own Origins.
+
+**Actions**
+- Every behaviour is an action, defined once with zod input and output schemas.
+- An action is exposed as `POST /v1/actions/<plugin>.<name>`, as a Claude tool for the assistant, as a Telegram command where useful, and as a UI hook.
+
+**Events**
+- Typed topics on the `/v1/events` WebSocket. Core keeps the last value per topic, so a widget gets the current state when it subscribes and never polls.
+
+**Jobs**
+- A croner scheduler that skips overlapping runs and catches up once after sleep.
+- Jobs declare whether they need the network. Widgets show a stale badge when their data is old.
+
+**Storage** (ADR-0003)
+- SQLite through `node:sqlite` with Drizzle and per-owner SQL migrations.
+- Plugin tables are prefixed `<plugin>_`.
+- A backup runs before every migration and nightly. Times are stored in UTC, plus a `day` key in the owner's timezone.
+- The database is the source of truth. Plugins export readable copies to Documents/OneDrive.
+
+**Secrets** (ADR-0004)
+- An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
+- Token rotation happens in a transaction. The API never returns secret values.
+
+**AI** (ADR-0008)
+- `@anthropic-ai/sdk` on the native Messages API, with task profiles (model, effort, max tokens) and prompt caching.
+- Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
+- During the migration, the ledger is shared with v0.1's `ai-usage.jsonl`.
+
+**Owner profile**
+- Name, timezone, units, export folders, and an "about me" the AI may use.
+- Nothing personal lives in code or prompts.
+
+**Logs**
+- pino JSON logs, rotated. They record ids, counts and durations, never message, journal or health text. Secrets are redacted.
+
+## Plugins (ADR-0006)
+A plugin is the product unit: the widget(s), data, integrations and assistant tools for one area, such as Hue or Weight. Plugins are workspace packages compiled in at build time through generated `plugins.gen.ts` files; turning one on or off is a setting. A plugin declares:
+- **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, permissions, settings schema;
+- **contract:** zod schemas for actions, events and settings;
+- **server:** actions, jobs, migrations, and an idempotent importer from v0.1 files;
+- **ui:** React components rendered in a widget window;
+- **tests:** with synthetic fixtures only.
+
+`scripts/check-plugins.mjs` verifies the wiring. The `create-plugin` skill (M2) scaffolds a new plugin.
+
+## Shell and windows (ADR-0001)
+- **Widget windows** are transparent and undecorated, with no shadow.
+  - They are kept out of the taskbar, Alt+Tab and Task View with `WS_EX_TOOLWINDOW`.
+  - They are kept at the bottom of the z-order. A Win32 subclass enforces both, because Tauri's own flags don't stick on Windows.
+  - "Hidden" means really hidden, not transparent: widgets refetch when shown again.
+- **Layout:** positions are stored in logical pixels relative to a monitor's work area, keyed by which monitors are connected. Widgets that end up off-screen after a monitor change are pulled back. There is a global edit mode and a per-widget lock.
+- **Window security:**
+  - Each window type has a capability file; widget windows get no file or shell access.
+  - The CSP allows `connect-src` to core only.
+  - Each window's scoped token is injected by an init script.
+- **Hotkey:** Ctrl+Alt+Shift+W toggles all widgets while v0.1's tray still holds Win+Shift+W (until M8).
+
+## Design system (`packages/ui`)
+The look is kept from v0.1 and turned into tokens, so every widget matches and theming is possible later. It's dark only for now. There are two families:
+- **Glass** (most widgets):
+  - Card fill `rgb(22 22 26 / .87)`, radius 20, a 1px `#ffffff22` border and a soft drop shadow.
+  - Inner cards radius 16.
+  - Segoe UI Variable. iOS-style accents: green `#34C759`, orange `#FF9F0A`, red `#FF453A`, gold `#FFD27A`, blue `#8FB8FF`.
+  - Pill toggles, white-fill sliders, 350 ms fade-in.
+- **Panel** (data-dense dashboards such as weight and WHOOP), in the Grafana style:
+  - Background `#111217`, panels `#181B1F` with `#2A2D35` borders, radius 3–6.
+  - Text `#CCCCDC`, numbers in Cascadia Mono.
+  - Series green `#73BF69`, yellow `#FADE2A`, blue `#5794F2`, orange `#FF9830`.
+
+Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider, Button, LockPin, StaleBadge. A `/gallery` route in the UI shows them all.
+
+## Security and privacy model
+- **Network:** everything is local. Core listens on loopback only, with Host/Origin checks and scoped tokens. Personal data leaves the machine only to Claude (for AI features) and Telegram (for the assistant).
+- **Secrets:** they never touch disk unencrypted and never reach the UI or the logs.
+- **Repository:** no personal data ever. Tests use synthetic fixtures, and hooks plus CI block `data/`, `secrets/`, `archive/` and secret-shaped strings.
+- **Consent:** body photos and health data go to the AI only after an explicit consent screen (M6).
+- **Plugin code:** AI-generated or third-party plugins will run sandboxed (iframe + postMessage + permission manifest) under a future ADR. Built-in plugins are trusted code.
+
+## Migration (ADR-0002)
+v0.1 keeps running beside the new platform.
+- **Forward bridge:** core exposes each legacy action as `legacy.<name>`. Porting a plugin replaces those proxies with native actions.
+- **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram move to core in M3.
+- **Each port** follows [migration/cutover-template.md](migration/cutover-template.md): shadow mode, then cutover, with a 7-day rollback.
+- **Single-owner resources** are handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and Win+Shift+W.
+
+## Roadmap
+| Milestone | Outcome |
+|---|---|
+| M0 Foundations | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0` |
+| M1 Core | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle |
+| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill |
+| M3 Assistant | Telegram and the tool loop move to core |
+| M4 | Weight, Gratitude (Documents export) |
+| M5 | Hue, Meal, alerts framework |
+| M6 | WHOOP, Physique |
+| M7 | Ring (WebRTC live view) |
+| M8 | Retire v0.1 |
+| M9 Productize | Onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0` |
+| Later | Sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS |
