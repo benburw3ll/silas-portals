@@ -1,20 +1,138 @@
-<!doctype html><html><head><meta charset="utf-8"><title>WidgetHub</title><style>
-body{margin:0;background:#141418;color:#eee;font:14px 'Segoe UI Variable Text','Segoe UI',sans-serif}
-.w{max-width:760px;margin:28px auto;padding:0 18px}h1{font-size:22px;font-weight:600;margin:0 0 4px}.m{opacity:.6;font-size:12px}
-.card{background:#1d1d23;border:1px solid #2c2c35;border-radius:14px;padding:14px 16px;margin-top:16px}
-table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-top:1px solid #2a2a31}tr:first-child td{border-top:0}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px}.on{background:#3ecf6e}.off{background:#e05555}
-button{background:#2b2b34;color:#eee;border:1px solid #3a3a45;border-radius:8px;padding:5px 10px;margin-left:4px;cursor:pointer}button:hover{background:#36363f}
-.bar{height:8px;background:#2a2a31;border-radius:5px;overflow:hidden;margin:6px 0 2px}.bar i{display:block;height:100%;background:#5b8cff}</style></head>
-<body><div class="w"><h1>WidgetHub</h1><div class="m" id="up"></div>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WidgetHub</title><style>
+:root{--bg:#141418;--card:#1d1d23;--line:#2c2c35;--line2:#2a2a31;--text:#eee;--muted:#9a9aa8;--btn:#2b2b34;--btn2:#36363f;--accent:#5b8cff;--green:#3ecf6e;--red:#e05555}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px 'Segoe UI Variable Text','Segoe UI',sans-serif}
+.w{max-width:860px;margin:0 auto;padding:22px 18px 90px}
+header{display:flex;align-items:center;gap:18px;flex-wrap:wrap}h1{font-size:22px;font-weight:600;margin:0}
+nav{display:flex;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px}
+nav button{margin:0;border:0;background:none;padding:6px 14px;border-radius:7px;color:var(--muted);font-weight:500}
+nav button:hover{background:var(--btn);color:var(--text)}nav button[aria-selected=true]{background:var(--btn2);color:var(--text)}
+.m{color:var(--muted);font-size:12px}.err{color:#ff8a8a}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-top:16px}
+.card>h2{font-size:15px;font-weight:600;margin:0 0 2px}.card>p.m{margin:0 0 10px}
+table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-top:1px solid var(--line2)}tr:first-child td{border-top:0}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px}.on{background:var(--green)}.off{background:var(--red)}
+button{background:var(--btn);color:var(--text);border:1px solid #3a3a45;border-radius:8px;padding:5px 10px;margin-left:4px;cursor:pointer;font:inherit}button:hover{background:var(--btn2)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{background:#4a7cf0}
+input[type=text],input[type=number]{background:#15151a;color:var(--text);border:1px solid #3a3a45;border-radius:8px;padding:6px 9px;font:inherit}
+input:focus-visible,button:focus-visible{outline:2px solid #9bb6ff;outline-offset:1px}
+input[type=number]{width:72px}
+.bar{height:8px;background:var(--line2);border-radius:5px;overflow:hidden;margin:6px 0 2px}.bar i{display:block;height:100%;background:var(--accent)}
+.row{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line2)}.row:first-child{border-top:0}
+.row .grow{flex:1;min-width:0}
+textarea{display:block;width:100%;resize:none;field-sizing:content;min-height:32px;background:#15151a;color:var(--text);border:1px solid #3a3a45;border-radius:8px;padding:6px 9px;font:inherit;line-height:1.4}
+textarea:focus-visible{outline:2px solid #9bb6ff;outline-offset:1px}
+.badge{font-size:11px;padding:2px 7px;border-radius:10px;background:#2a2a35;color:var(--muted);white-space:nowrap}.badge.telegram{background:#1f3550;color:#8cc4ff}.badge.panel{background:#2c2a45;color:#b9a8ff}
+.x{border:0;background:none;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px}.x:hover{color:#ff8a8a;background:none}
+.sw{position:relative;display:inline-block;width:36px;height:20px;flex:none}
+.sw input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
+.sw span{position:absolute;inset:0;background:#3a3a45;border-radius:20px;transition:.15s}
+.sw span:before{content:'';position:absolute;width:14px;height:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+span{background:var(--accent)}.sw input:checked+span:before{transform:translateX(16px)}
+.sw input:focus-visible+span{outline:2px solid #9bb6ff;outline-offset:1px}
+.off-text{opacity:.5}
+ul.core{margin:0;padding-left:18px;color:#cfcfd8}ul.core li{margin:5px 0}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.group{border:1px solid var(--line2);border-radius:10px;padding:10px 12px}.group b{display:block}.group .m{margin-bottom:4px}
+.tool{display:flex;align-items:center;gap:10px;padding:5px 0}.tool code{font-size:12px}
+.add{display:flex;gap:6px;margin-top:10px}.add input{flex:1}
+label.line{display:flex;align-items:center;gap:10px;padding:6px 0;flex-wrap:wrap}
+pre{white-space:pre-wrap;font:12px/1.5 'Cascadia Mono',Consolas,monospace;color:#cfcfd8;margin:10px 0 0}
+details.card summary{cursor:pointer;font-weight:600}
+#savebar{position:fixed;left:0;right:0;bottom:0;background:#23232c;border-top:1px solid #3a3a45;padding:10px 18px;display:flex;justify-content:center}
+#savebar>div{max-width:824px;width:100%;display:flex;align-items:center;gap:6px}#savebar .grow{flex:1}
+#savebar[hidden]{display:none}
+@media (max-width:560px){td:nth-child(2){display:none}.groups{grid-template-columns:1fr}}
+</style></head>
+<body><div class="w">
+<header><h1>WidgetHub</h1><nav role="tablist"><button role="tab" data-tab="widgets">Widgets</button><button role="tab" data-tab="bot">Bot</button><button role="tab" data-tab="usage">Usage</button></nav><span class="m" id="up"></span></header>
+
+<section id="tab-widgets" hidden>
 <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><b>Widgets</b><span><button onclick="act('all','show')">Show all</button><button onclick="act('all','hide')">Hide all</button></span></div><table id="t"></table></div>
-<div class="card"><b>AI usage</b><div id="ai"></div></div></div>
+</section>
+
+<section id="tab-bot" hidden>
+<div class="card"><h2>Who it works for</h2><p class="m">The bot knows you by this name.</p><input type="text" id="owner" maxlength="40" aria-label="Your name"></div>
+<div class="card"><h2>Your rules</h2><p class="m">Standing instructions it follows on every message. In Telegram, say “from now on …” to teach it a new one; it shows up here.</p>
+<div id="rules"></div><form class="add" id="addRule"><input type="text" id="newRule" maxlength="300" placeholder="Add a rule, e.g. Keep answers to one sentence unless I ask for more" aria-label="New rule"><button class="primary">Add</button></form></div>
+<div class="card"><h2>Always follows</h2><p class="m">Built in so it stays reliable. These can’t be switched off.</p><ul class="core" id="core"></ul></div>
+<div class="card"><h2>What it can do</h2><p class="m">Switch off anything you don’t want the bot to do from Telegram. The widgets themselves keep working.</p><div class="groups" id="groups"></div></div>
+<div class="card"><h2>Alerts</h2><p class="m">What it messages you about in Telegram.</p>
+<label class="line">Ask to turn a room off after it has been on for <input type="number" id="hue_on_hours" min="0" max="24" step="0.5"> hours <span class="m">(0 = never)</span></label>
+<label class="line">If you keep it on, ask again after <input type="number" id="hue_snooze_min" min="5" max="720" step="5"> minutes</label>
+<div id="alertSw"></div></div>
+<div class="card"><h2>Limits</h2>
+<label class="line">Questions per day <input type="number" id="asks_per_day" min="1" max="500"></label>
+<label class="line">Remember the last <input type="number" id="memory_turns" min="0" max="20"> back-and-forths in a chat <span class="m">(/reset clears it)</span></label>
+<p class="m" id="caps"></p></div>
+<details class="card"><summary>See the full prompt</summary><p class="m" id="sysNote"></p><pre id="sys"></pre></details>
+</section>
+
+<section id="tab-usage" hidden>
+<div class="card"><b>AI usage</b><div id="ai"></div></div>
+</section>
+</div>
+<div id="savebar" hidden><div><span class="grow">Unsaved changes</span><span class="err" id="saveErr"></span><button id="discard">Discard</button><button class="primary" id="save">Save</button></div></div>
 <script>
-const T='__TOKEN__',H={Authorization:'Bearer '+T};
-async function act(k,a){await fetch('/api/widgets/'+k+'/'+a,{method:'POST',headers:H});load()}
-async function load(){const w=await (await fetch('/api/widgets',{headers:H})).json();
- document.getElementById('t').innerHTML=w.map(x=>`<tr><td><span class="dot ${x.running?'on':'off'}"></span>${x.name}</td><td class="m">${x.running?('pid '+x.pids.join(',')):(x.stopped?'stopped':'not running')}${x.ipc&&x.running?(' · '+(x.visible?'visible':'hidden')):''}</td><td style="text-align:right">${x.ipc?`<button onclick="act('${x.key}','${x.visible?'hide':'show'}')">${x.visible?'Hide':'Show'}</button>`:''}<button onclick="act('${x.key}','restart')">Restart</button>${x.running?`<button onclick="act('${x.key}','stop')">Stop</button>`:`<button onclick="act('${x.key}','start')">Start</button>`}</td></tr>`).join('');
- const s=await (await fetch('/ai/usage',{headers:H})).json(),c=s.caps,p=Math.min(100,s.today/c.daily_usd*100);
- document.getElementById('ai').innerHTML=`<div class="bar"><i style="width:${p}%"></i></div><div>Today $${s.today.toFixed(3)} of $${c.daily_usd} · ${s.todayCalls} calls</div><div class="m">Month $${s.month.toFixed(3)} of $${c.monthly_usd} · total $${s.total.toFixed(3)} of $${c.total_usd} credit · model ${s.model}</div><div class="m">${Object.entries(s.byCaller).map(([k,v])=>k+' $'+v.toFixed(3)).join(' · ')}</div>`;
- document.getElementById('up').textContent='Updated '+new Date().toLocaleTimeString()}
-load();setInterval(load,10000)</script></body></html>
+const T='__TOKEN__',H={Authorization:'Bearer '+T},$=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(p,o={}){const r=await fetch(p,{...o,headers:{...H,...(o.body?{'content-type':'application/json'}:{})}});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error?.message||j.error||('HTTP '+r.status));return j}
+const stamp=(t,e)=>{$('up').textContent=e?'Hub not reachable: '+e:'Updated '+new Date().toLocaleTimeString();$('up').className=e?'m err':'m'};
+// ---------- tabs ----------
+let tab='widgets';
+function show(t){if(!['widgets','bot','usage'].includes(t))t='widgets';tab=t;
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));
+ document.querySelectorAll('section').forEach(s=>s.hidden=s.id!=='tab-'+t);
+ if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);refresh()}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
+function refresh(){if(tab==='widgets')loadWidgets();else if(tab==='usage')loadUsage();else if(!dirty())loadBot()}
+// ---------- widgets + usage (same as the old panel) ----------
+async function act(k,a){try{await api('/api/widgets/'+k+'/'+a,{method:'POST'})}catch(e){stamp(0,e.message)};loadWidgets()}
+async function loadWidgets(){try{const w=await api('/api/widgets');
+ $('t').innerHTML=w.map(x=>`<tr><td><span class="dot ${x.running?'on':'off'}"></span>${esc(x.name)}</td><td class="m">${x.running?('pid '+x.pids.join(',')):(x.stopped?'stopped':'not running')}${x.ipc&&x.running?(' · '+(x.visible?'visible':'hidden')):''}</td><td style="text-align:right">${x.ipc?`<button onclick="act('${x.key}','${x.visible?'hide':'show'}')">${x.visible?'Hide':'Show'}</button>`:''}<button onclick="act('${x.key}','restart')">Restart</button>${x.running?`<button onclick="act('${x.key}','stop')">Stop</button>`:`<button onclick="act('${x.key}','start')">Start</button>`}</td></tr>`).join('');stamp()}catch(e){stamp(0,e.message)}}
+let usage=null;
+async function loadUsage(){try{const s=usage=await api('/ai/usage'),c=s.caps,p=Math.min(100,s.today/c.daily_usd*100);
+ $('ai').innerHTML=`<div class="bar"><i style="width:${p}%"></i></div><div>Today $${s.today.toFixed(3)} of $${c.daily_usd} · ${s.todayCalls} calls</div><div class="m">Month $${s.month.toFixed(3)} of $${c.monthly_usd} · total $${s.total.toFixed(3)} of $${c.total_usd} credit · model ${esc(s.model)}</div><div class="m">${Object.entries(s.byCaller).map(([k,v])=>esc(k)+' $'+v.toFixed(3)).join(' · ')}</div>`;stamp()}catch(e){stamp(0,e.message)}}
+// ---------- bot ----------
+// view = what the hub returned (saved state); draft = the settings being edited. Save sends the whole draft.
+let view=null,draft=null;
+const clone=o=>JSON.parse(JSON.stringify(o)),dirty=()=>!!view&&JSON.stringify(draft)!==JSON.stringify(view.settings);
+const ALERTS=[['ring_ding','Doorbell rings'],['ring_person','Ring sees a person'],['ring_motion','Other Ring motion'],['widget_down','A widget stops running'],['ring_server_down','The Ring server goes down or comes back']];
+const FROM={default:'built-in default',panel:'you',telegram:'taught in Telegram'};
+const sw=(on,attrs,label)=>`<span class="sw"><input type="checkbox" ${on?'checked':''} ${attrs} aria-label="${esc(label)}"><span></span></span>`;
+async function loadBot(){try{if(!usage)await loadUsage();view=await api('/api/bot');draft=clone(view.settings);renderBot();stamp()}catch(e){stamp(0,e.message)}}
+function renderBot(){const d=draft;
+ if(document.activeElement!==$('owner'))$('owner').value=d.owner;
+ $('rules').innerHTML=d.rules.length?d.rules.map((r,i)=>`<div class="row">${sw(r.on,`data-rule-on="${i}"`,'Rule on')}<div class="grow ${r.on?'':'off-text'}"><textarea rows="1" maxlength="300" data-rule-text="${i}" aria-label="Rule ${i+1}">${esc(r.text)}</textarea></div><span class="badge ${esc(r.from)}" title="Added ${esc(r.added)}">${esc(FROM[r.from]||r.from)}</span><button class="x" data-rule-del="${i}" title="Delete rule" aria-label="Delete rule ${i+1}">×</button></div>`).join(''):'<p class="m">No rules yet.</p>';
+ $('core').innerHTML=view.core.map(r=>`<li>${esc(r.replace(/^Save a rule with bot_rules/,'Save a new rule'))}</li>`).join('');
+ $('groups').innerHTML=view.groups.map(g=>`<div class="group"><b>${esc(g.name)}</b><div class="m">${esc(g.about)}</div>${g.tools.map(t=>`<div class="tool" title="${esc(t.description)}">${sw(d.tools[t.name]!==false,`data-tool="${esc(t.name)}"`,t.name)}<span class="${d.tools[t.name]===false?'off-text':''}">${esc(nice(t.name))}</span></div>`).join('')}</div>`).join('');
+ for(const k of ['hue_on_hours','hue_snooze_min'])if(document.activeElement!==$(k))$(k).value=d.alerts[k];
+ for(const k of ['asks_per_day','memory_turns'])if(document.activeElement!==$(k))$(k).value=d.limits[k];
+ $('alertSw').innerHTML=ALERTS.map(([k,l])=>`<label class="line">${sw(d.alerts[k],`data-alert="${k}"`,l)}${esc(l)}</label>`).join('');
+ const c=usage?.caps;$('caps').textContent=c?`AI spend caps: $${c.daily_usd} a day, $${c.monthly_usd} a month, $${c.total_usd} in total (hub\\ai-config.json). Telegram questions stop when a cap is reached.`:'';
+ $('sys').textContent=view.system;$('sysNote').textContent=dirty()?'This is the saved version. Save to see your changes here.':'Exactly what the bot is told before every message, built from the settings above.';
+ $('savebar').hidden=!dirty()}
+// Friendly names for the tool switches; the raw tool name is in the tooltip with its description.
+const NICE={hue_status:'See lights and scenes',hue_set:'Turn lights on/off, dim, scenes',hue_mood:'Set colors from a description',weight_history:'Read weigh-ins',weight_log:'Log a weigh-in',meal_today:"Read today's checklist",meal_plan:'Read the meal plan',meal_check:'Check off items',meal_edit_plan:'Edit the meal plan',meal_end_day:'End the meal day',meal_ask:'Analyse adherence',whoop_data:'Read recovery, strain, sleep',physique_checkins:'Read check-ins',gratitude_entries:'Read entries',gratitude_add:'Add an entry',ring_events:'Read doorbell events',ring_snapshot:'Take a snapshot',ai_usage:'Read AI spend',get_status:'See which widgets run',widget_visibility:'Show/hide widgets',widget_power:'Start/stop widgets',restart_widget:'Restart widgets',bot_rules:'Learn rules from Telegram'};
+const nice=n=>NICE[n]||n.replace(/_/g,' ');
+document.addEventListener('input',e=>{const t=e.target,d=draft;if(!d||!t.closest('#tab-bot'))return;
+ if(t.id==='owner')d.owner=t.value;
+ else if(t.dataset.ruleText!=null)d.rules[+t.dataset.ruleText].text=t.value;
+ else if(t.dataset.ruleOn!=null)d.rules[+t.dataset.ruleOn].on=t.checked;
+ else if(t.dataset.tool){if(t.checked)delete d.tools[t.dataset.tool];else d.tools[t.dataset.tool]=false}
+ else if(t.dataset.alert)d.alerts[t.dataset.alert]=t.checked;
+ // A number box being cleared or mid-typing keeps the last valid value; the hub clamps it to its range on save.
+ else if(t.type==='number'){if(t.value===''||!isFinite(t.value))return;(t.id in d.alerts?d.alerts:d.limits)[t.id]=Number(t.value)}
+ else return;
+ // Re-render only for switches; re-rendering while typing in a text box would lose the cursor.
+ if(t.type==='checkbox')renderBot();else $('savebar').hidden=!dirty()});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rule-del]');if(!b||!draft)return;draft.rules.splice(+b.dataset.ruleDel,1);renderBot()});
+$('addRule').onsubmit=e=>{e.preventDefault();const v=$('newRule').value.trim();if(!v)return;draft.rules.push({text:v,on:true,from:'panel'});$('newRule').value='';renderBot()};
+$('discard').onclick=()=>{draft=clone(view.settings);$('saveErr').textContent='';renderBot()};
+$('save').onclick=async()=>{$('save').disabled=true;$('saveErr').textContent='';
+ try{view=await api('/api/bot',{method:'PUT',body:JSON.stringify(draft)});draft=clone(view.settings);renderBot();stamp()}catch(e){$('saveErr').textContent='Not saved: '+e.message}finally{$('save').disabled=false}};
+// Rules taught over Telegram show up when you come back to the window (unless you're mid-edit).
+window.addEventListener('focus',()=>{if(tab==='bot'&&!dirty())loadBot()});
+// A rule is one line: Enter in a rule box doesn't add a line break. Ctrl+S saves.
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset?.ruleText!=null)e.preventDefault();if((e.ctrlKey||e.metaKey)&&e.key==='s'&&dirty()){e.preventDefault();$('save').click()}});
+show(location.hash.slice(1));loadUsage();setInterval(()=>{if(tab!=='bot')refresh()},10000)</script></body></html>

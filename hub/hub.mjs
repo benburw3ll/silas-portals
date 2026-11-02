@@ -4,9 +4,14 @@ import * as P from '../shared/paths.mjs'
 import * as bot from './bot.mjs'
 import * as sup from './supervisor.mjs'
 import * as gw from './ai/gateway.mjs'
-import { describe, runAction } from './actions.mjs'
+import { describe, runAction, ACTIONS } from './actions.mjs'
+import * as R from './rules.mjs'
 const TOK_FILE = P.SECRETS + '\\hub-tokens.json'
 const CALLERS = ['tray', 'panel', 'cli', 'telegram', 'meal', 'hue', 'gratitude', 'reflection', 'physique', 'usage', 'whoop']
+// Only these callers may change the bot's settings (its rules are instructions to the AI); widget tokens can read them.
+const ADMIN = ['panel', 'cli', 'tray']
+// Requests must name the hub by its local address, so a web page that rebinds its DNS name to 127.0.0.1 can't read the panel (and its token).
+const HOSTS = ['127.0.0.1:8766', 'localhost:8766']
 let tokens = {}; try { tokens = JSON.parse(fs.readFileSync(TOK_FILE, 'utf8')) } catch {}
 let changed = false; for (const c of CALLERS) if (!tokens[c]) { tokens[c] = crypto.randomBytes(24).toString('hex'); changed = true }
 if (changed) fs.writeFileSync(TOK_FILE, JSON.stringify(tokens, null, 2))
@@ -14,9 +19,14 @@ const byToken = Object.fromEntries(Object.entries(tokens).map(([k, v]) => [v, k]
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
 const readBody = (req, max = 40e6) => new Promise((ok, no) => { const ch = []; let n = 0; req.on('data', d => { n += d.length; if (n > max) { no(new Error('too big')); req.destroy() } else ch.push(d) }); req.on('end', () => ok(Buffer.concat(ch).toString('utf8'))); req.on('error', no) })
 const PANEL = fs.readFileSync(P.HUB + '\\panel\\index.html', 'utf8')
+// What the Bot tab shows: the settings, the built-in rules, each widget's tools with on/off, and the exact system prompt.
+function botView() { const s = R.get()
+  return { settings: s, core: R.coreRules(s), system: R.buildSystem(bot.GROUPS, s),
+    groups: bot.GROUPS.map(g => ({ key: g.key, name: g.name, about: g.about, tools: g.tools.map(n => ({ name: n, description: ACTIONS[n]?.def.description || '', on: R.toolOn(n, s) })) })) } }
 function api(req, res) {
   (async () => {
     const u = new URL(req.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)
+    if (!HOSTS.includes(String(req.headers.host || '').toLowerCase())) return json(res, 403, { error: 'bad host' })
     if (req.method === 'GET' && u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PANEL.replace('__TOKEN__', tokens.panel)) }
     if (u.pathname === '/api/health') return json(res, 200, { ok: true, pid: process.pid, uptime: process.uptime() })
     const caller = byToken[(req.headers.authorization || '').replace(/^Bearer\s+/i, '')]
@@ -37,8 +47,17 @@ function api(req, res) {
       catch (e) { return json(res, e instanceof gw.BudgetError ? 429 : 502, { error: { message: e.message, budget: e instanceof gw.BudgetError } }) }
     }
     if (req.method === 'GET' && u.pathname === '/ai/usage') { const s = gw.spend(); return json(res, 200, s) }
+    if (req.method === 'GET' && u.pathname === '/api/bot') return json(res, 200, botView())
+    if (req.method === 'PUT' && u.pathname === '/api/bot') {
+      if (!ADMIN.includes(caller)) return json(res, 403, { error: 'not allowed' })
+      let b; try { b = JSON.parse(await readBody(req, 2e5)) } catch { return json(res, 400, { error: 'bad json' }) }
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return json(res, 400, { error: 'expected an object' })
+      R.save(b); bot.log('bot settings saved by', caller); return json(res, 200, botView())
+    }
     if (req.method === 'GET' && u.pathname === '/api/actions') return json(res, 200, describe())
-    if (req.method === 'POST' && seg[0] === 'api' && seg[1] === 'actions' && seg[2]) { let a = {}; try { a = JSON.parse((await readBody(req, 1e5)) || '{}') } catch {}; return json(res, 200, await runAction(seg[2], a)) }
+    if (req.method === 'POST' && seg[0] === 'api' && seg[1] === 'actions' && seg[2]) {
+      if (seg[2] === 'bot_rules' && !ADMIN.includes(caller)) return json(res, 403, { error: 'not allowed' })
+      let a = {}; try { a = JSON.parse((await readBody(req, 1e5)) || '{}') } catch {}; return json(res, 200, await runAction(seg[2], a)) }
     json(res, 404, { error: 'not found' })
   })().catch(e => { bot.log('api err', e.message); try { json(res, 500, { error: e.message }) } catch {} })
   return true

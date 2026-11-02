@@ -2,6 +2,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import { execFile, spawn } from 'node:child_process'
 import * as P from '../shared/paths.mjs'
 import * as gw from './ai/gateway.mjs'
+import * as R from './rules.mjs'
 export const hooks = {}
 const H = P.DATA + '\\hub', UW = P.DATA, RW = P.WIDGETS + '\\ring', WROOT = P.WIDGETS
 const TOKEN = JSON.parse(fs.readFileSync(path.join(P.SECRETS, 'telegram.json'), 'utf8').replace(/^\uFEFF/, '')).token
@@ -126,6 +127,7 @@ Commands:
 /usage — AI usage summary
 /meal — today's meal checklist · /check &lt;item&gt; · /endday · /plan &lt;change&gt;
 /ask &lt;question&gt; — same as just typing
+/rules — the rules I follow. Say "from now on …" to teach me a new one
 /reset — clear AI conversation memory
 /show [widget|all], /hide [widget|all] — show or hide widgets
 /help — this list
@@ -141,6 +143,7 @@ export async function dispatch(text, chat = cfg.chatId) {
     case '/ring': return /^ev/i.test(arg) ? hRingEvents() : /^snap/i.test(arg) ? hRingSnap(/force|new/i.test(arg)) : { text: 'Usage: /ring snap | /ring events', buttons: [[{ text: '📷 Snap', callback_data: 'ring:snap' }, { text: '📋 Events', callback_data: 'ring:events' }]] }
     case '/ask': return hAsk(arg, chat)
     case '/reset': return hReset(chat)
+    case '/rules': return hRules()
     case '/show': case '/hide': return hooks.vis ? hooks.vis(cmd.slice(1), arg) : { text: 'Show/hide needs the WidgetHub main program.' }
     case '/usage': return hUsage()
     case '/meal': case '/meals': return hMeal()
@@ -151,7 +154,7 @@ export async function dispatch(text, chat = cfg.chatId) {
   }
 }
 // ---------- AI assistant: each widget gets its own tools, and Claude routes a plain-language message to the right one ----------
-const DOCS = P.DOCS, ASK_CAP = 50, MEM_TURNS = 6, CT = 'America/Chicago'
+const DOCS = P.DOCS, CT = 'America/Chicago'
 const rd = f => { try { return fs.readFileSync(f, 'utf8').replace(/^﻿/, '') } catch { return null } }
 const scrub = s => s == null ? null : String(s).replace(/("?(username|key|token|secret|password|api_key)"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"').replace(/https?:\/\/\S+/g, '[url]')
 const cut = (s, n) => s == null ? null : (s.length > n ? s.slice(0, n) + '…[trimmed]' : s)
@@ -296,42 +299,39 @@ export const AI_TOOLS = [
   tool('ai_usage', 'Usage widget: AI spend today, this month and in total against the caps.', {}, async () => ({ ok: true, result: strip((await hUsage()).text) })),
   tool('get_status', 'Live running / not-running status of every widget process and the Ring server.', {}, async () => ({ ok: true, result: strip((await hStatus()).text) })),
   tool('restart_widget', 'Restart a desktop widget process. Names: ' + Object.keys(WIDGETS).join(', '), { name: { type: 'string', enum: Object.keys(WIDGETS) } }, async a => { const t = (await hRestart(a.name)).text; return { ok: t.startsWith('✅'), result: t } }, ['name']),
+  tool('bot_rules', `Bot rules: list the owner's standing rules for you, add one, or switch one on or off. Add only when the owner explicitly asks you to remember something or to behave differently from now on ("from now on ...", "always ...", "stop ..."), written as one short instruction in their words. For on/off pass the rule's number or id from list.`, { action: { type: 'string', enum: ['list', 'add', 'on', 'off'] }, text: STR('The rule, for add'), id: STR('Rule number or id, for on/off') },
+    async a => a.action === 'add' ? R.addRule(a.text, 'telegram') : a.action === 'on' || a.action === 'off' ? R.setRule(a.id, a.action === 'on') : { ok: true, rules: R.get().rules.map((r, i) => ({ n: i + 1, id: r.id, text: r.text, on: r.on })) }, ['action']),
 ]
-const SYS = `You are Benny's personal assistant in WidgetHub, reached over Telegram. Each of Benny's desktop widgets owns one area of his life, and you reach a widget only through its tools:
-- Hue: smart lights (rooms, lamps, brightness, scenes, colors, moods): hue_status, hue_set, hue_mood
-- Weight: daily scale weigh-ins in lbs: weight_history, weight_log
-- Meal: his coach's meal plan, the daily food checklist, supplement and medication pins, adherence: meal_today, meal_plan, meal_check, meal_edit_plan, meal_end_day, meal_ask
-- WHOOP: recovery, HRV, resting heart rate, strain, sleep: whoop_data
-- Physique: progress check-ins: physique_checkins
-- Gratitude: gratitude journal and reflections: gratitude_entries, gratitude_add
-- Ring: doorbell camera, visitors, motion: ring_events, ring_snapshot
-- Usage: AI spend: ai_usage
-- The widget programs themselves (running, show/hide, start/stop, restart): get_status, widget_visibility, widget_power, restart_widget
-
-How to work:
-- Benny won't name the widget. Tell from the meaning of his message which widget it is about, reading through typos and shorthand ("ligfhts" is lights, "wieght" is weight), and call that widget's tools right away. Don't ask him which widget he means.
-- One message can touch several widgets ("lights off and log 181.2"): call the tools for each.
-- For questions about his data, call the widget's read tool for fresh data instead of answering from memory or earlier turns. Each message starts with the current date and time; work out date ranges from it ("this month" is the 1st of this month through today).
-- Ask a short clarifying question only when the request is truly ambiguous or a write would be a guess, such as a weigh-in with no number.
-- Never claim an action happened unless its tool returned ok:true, and report the verified result. If a tool fails, say so with its error. If no widget covers the request, say you can't do that.
-- Write for a Telegram chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly. Weights in lbs with one decimal. Times are US Central.`
+// Which tools belong to which widget: builds the widget list in the system prompt and the switches in the hub window's Bot tab.
+export const GROUPS = [
+  { key: 'hue', name: 'Hue', about: 'smart lights (rooms, lamps, brightness, scenes, colors, moods)', tools: ['hue_status', 'hue_set', 'hue_mood'] },
+  { key: 'weight', name: 'Weight', about: 'daily scale weigh-ins in lbs', tools: ['weight_history', 'weight_log'] },
+  { key: 'meal', name: 'Meal', about: "the coach's meal plan, the daily food checklist, supplement and medication pins, adherence", tools: ['meal_today', 'meal_plan', 'meal_check', 'meal_edit_plan', 'meal_end_day', 'meal_ask'] },
+  { key: 'whoop', name: 'WHOOP', about: 'recovery, HRV, resting heart rate, strain, sleep', tools: ['whoop_data'] },
+  { key: 'physique', name: 'Physique', about: 'progress check-ins', tools: ['physique_checkins'] },
+  { key: 'gratitude', name: 'Gratitude', about: 'gratitude journal and reflections', tools: ['gratitude_entries', 'gratitude_add'] },
+  { key: 'ring', name: 'Ring', about: 'doorbell camera, visitors, motion', tools: ['ring_events', 'ring_snapshot'] },
+  { key: 'usage', name: 'Usage', about: 'AI spend', tools: ['ai_usage'] },
+  { key: 'programs', name: 'Widget programs', about: 'the widgets themselves (running, show/hide, start/stop, restart)', tools: ['get_status', 'widget_visibility', 'widget_power', 'restart_widget'] },
+  { key: 'bot', name: 'Bot rules', about: 'the standing rules you follow, which the owner can teach you', tools: ['bot_rules'] },
+]
 const memory = new Map()
 const md2html = s => esc(s).replace(/^\s*[-*] /gm, '• ').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
 async function runTool(tc, chat) {
   const t = AI_TOOLS.find(x => x.def.name === tc.function.name); let res
-  try { res = t ? await t.run(JSON.parse(tc.function.arguments || '{}'), chat) : { ok: false, error: 'unknown tool' } } catch (e) { res = { ok: false, error: e.message } }
+  try { res = !t ? { ok: false, error: 'unknown tool' } : !R.toolOn(t.def.name) ? { ok: false, error: 'This tool is switched off in the Bot settings.' } : await t.run(JSON.parse(tc.function.arguments || '{}'), chat) } catch (e) { res = { ok: false, error: e.message } }
   log('tool', tc.function.name, tc.function.arguments, '->', JSON.stringify(res).slice(0, 300))
   return cut(JSON.stringify(res), 8000)
 }
 export async function hAsk(q, chat = cfg.chatId) {
   q = (q || '').trim(); if (!q) return { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
-  const day = dayCT()
+  const s = R.get(), day = dayCT(), cap = s.limits.asks_per_day
   if (cfg.asks?.date !== day) cfg.asks = { date: day, n: 0 }
-  if (cfg.asks.n >= ASK_CAP) return { text: `Daily limit of ${ASK_CAP} questions reached. Resets at midnight.` }
+  if (cfg.asks.n >= cap) return { text: `Daily limit of ${cap} questions reached. Resets at midnight.` }
   const hist = memory.get(chat) || [], now = new Date().toLocaleString('en-US', { timeZone: CT, dateStyle: 'full', timeStyle: 'short' })
-  // The system prompt and tool list never change, so they are cached (cache: true); the time goes in the user turn to keep that prefix stable.
-  const messages = [{ role: 'system', content: SYS }, ...hist, { role: 'user', content: `[${now}]\n${q}` }]
-  const tools = AI_TOOLS.map(t => ({ type: 'function', function: t.def }))
+  // The system prompt and tool list only change when the bot settings do, so they are cached (cache: true); the time goes in the user turn to keep that prefix stable.
+  const messages = [{ role: 'system', content: R.buildSystem(GROUPS, s) }, ...hist, { role: 'user', content: `[${now}]\n${q}` }]
+  const tools = AI_TOOLS.filter(t => R.toolOn(t.def.name, s)).map(t => ({ type: 'function', function: t.def }))
   let a = null, cost = 0; const used = []
   for (let round = 0; a == null; round++) {
     let jr; try { jr = await gw.chat('telegram', { messages, tools, cache: true, ...(round >= 6 ? { tool_choice: 'none' } : {}) }, { task: 'chat' }) } catch (e) { if (e instanceof gw.BudgetError) return { text: '⛔ ' + esc(e.message) }; throw e }
@@ -342,11 +342,16 @@ export async function hAsk(q, chat = cfg.chatId) {
     msg.tool_calls.forEach((tc, i) => { used.push(tc.function.name); messages.push({ role: 'tool', tool_call_id: tc.id, content: res[i] }) })
   }
   cfg.asks.n++; saveCfg()
-  hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); while (hist.length > MEM_TURNS * 2) hist.shift(); memory.set(chat, hist)
+  hist.push({ role: 'user', content: q }, { role: 'assistant', content: a }); while (hist.length > s.limits.memory_turns * 2) hist.shift(); memory.set(chat, hist)
   log('ask', `tools [${used.join(',')}] cost $${cost.toFixed(5)}`)
   return { text: md2html(a), cost, tools: used }
 }
 export function hReset(chat = cfg.chatId) { memory.delete(chat); return { text: '🧹 Conversation memory cleared.' } }
+export function hRules() {
+  const rs = R.get().rules, where = 'Edit them in the WidgetHub window (click the tray icon, then Bot).'
+  if (!rs.length) return { text: `No rules yet. Say "from now on …" to teach me one. ${where}` }
+  return { text: `<b>Your rules</b>\n${rs.map((r, i) => `${r.on ? '✅' : '⏸'} ${i + 1}. ${esc(r.text)}`).join('\n')}\nSay "from now on …" to teach me a new one. ${where}` }
+}
 // ---------- Telegram ----------
 const API = `https://api.telegram.org/bot${TOKEN}`
 export async function tg(method, body, form) {
@@ -395,24 +400,30 @@ async function poll() {
 // ---------- watchers ----------
 let lastStates = null, ringDown = false, seen = null
 async function watchProcs() { try { const s = await widgetStates()
-  if (lastStates) for (const k of Object.keys(WIDGETS)) if (lastStates[k].length && !s[k].length && !restarting.has(k) && !hooks.isStopped?.(k)) alert(`${WIDGETS[k].name} widget stopped running.`) ; lastStates = s } catch (e) { log('watchProcs', e.message) } }
+  if (lastStates && R.get().alerts.widget_down) for (const k of Object.keys(WIDGETS)) if (lastStates[k].length && !s[k].length && !restarting.has(k) && !hooks.isStopped?.(k)) alert(`${WIDGETS[k].name} widget stopped running.`) ; lastStates = s } catch (e) { log('watchProcs', e.message) } }
 async function watchRing() {
+  const al = R.get().alerts
   try { const r = await fetch(RING + '/api/health', { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error('HTTP ' + r.status)
-    if (ringDown) { ringDown = false; alert('Ring server is reachable again.') } } catch (e) { if (!ringDown) { ringDown = true; alert('Ring server (127.0.0.1:8765) unreachable: ' + esc(e.message)) } return }
+    if (ringDown) { ringDown = false; if (al.ring_server_down) alert('Ring server is reachable again.') } } catch (e) { if (!ringDown) { ringDown = true; if (al.ring_server_down) alert('Ring server (127.0.0.1:8765) unreachable: ' + esc(e.message)) } return }
   try { const cams = await ringJson('/api/cameras'); const first = !seen; seen ||= new Set(cfg.seenRing || [])
     for (const c of cams) for (const e of await ringJson(`/api/history/${c.id}?limit=10`)) {
       if (seen.has(e.id)) continue; seen.add(e.id)
-      if (!first || cfg.seenRing) if (['ding', 'motion', 'on_demand_link'].includes(e.kind) && e.kind !== 'on_demand_link') {
-        const what = e.kind === 'ding' ? '🛎️ Doorbell ring' : e.cv === 'human' || e.cv === 'person' ? '🚶 Person detected' : '👀 Motion'
+      if (!first || cfg.seenRing) if (e.kind === 'ding' || e.kind === 'motion') {
+        const person = e.cv === 'human' || e.cv === 'person'
+        if (!(e.kind === 'ding' ? al.ring_ding : person ? al.ring_person : al.ring_motion)) continue
+        const what = e.kind === 'ding' ? '🛎️ Doorbell ring' : person ? '🚶 Person detected' : '👀 Motion'
         if (cfg.chatId) { try { const s = await hRingSnap(true); s.text = `${what} — ${esc(c.name)} at ${e.local || e.time}`; await send(s) } catch { alert(`${what} — ${esc(c.name)} at ${e.local || e.time}`) } }
       } }
     cfg.seenRing = [...seen].slice(-200); saveCfg() } catch (e) { log('watchRing', e.message) }
 }
 // ---------- Hue on-duration watcher ----------
-export const HUE_STATE = path.join(H, 'hue-onsince.json'); const HUE_LIMIT_MS = 3 * 3600e3, SNOOZE_MS = 3600e3
+// The on-for limit and snooze length come from the Bot settings (alerts.hue_on_hours, 0 = never ask; alerts.hue_snooze_min); tests pass o.limitMs / o.snoozeMin.
+export const HUE_STATE = path.join(H, 'hue-onsince.json')
 const dur = ms => { const m = Math.floor(ms / 60000); return `${Math.floor(m / 60)}h ${m % 60}m` }
+const mins = m => m % 60 ? `${m} min` : `${m / 60}h`
 export async function hueTick(o = {}) {
-  const file = o.file || HUE_STATE, now = o.now || Date.now(), sendFn = o.send || send
+  const file = o.file || HUE_STATE, now = o.now || Date.now(), sendFn = o.send || send, al = R.get().alerts
+  const limit = o.limitMs ?? al.hue_on_hours * 3600e3, snooze = o.snoozeMin ?? al.hue_snooze_min
   const [groups, lights] = o.data || await Promise.all([hue('/groups'), hue('/lights')])
   let st = {}; try { st = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {}; st.groups ||= {}; st.lights ||= {}
   for (const [id, l] of Object.entries(lights)) { const on = l.state.on && l.state.reachable !== false
@@ -422,19 +433,19 @@ export async function hueTick(o = {}) {
     if (!g.state?.any_on) { delete st.groups[id]; continue }
     const e = st.groups[id] ||= { name: g.name, since: new Date(now).toISOString() }; e.name = g.name
     const age = now - Date.parse(e.since)
-    if (g.type === 'Room' && age > HUE_LIMIT_MS && !e.alerted && !(e.snoozeUntil > now)) {
+    if (limit > 0 && g.type === 'Room' && age > limit && !e.alerted && !(e.snoozeUntil > now)) {
       e.alerted = true
-      try { const m = await sendFn({ text: `💡 <b>${esc(g.name)}</b> has been on for ${dur(age)}. Turn it off?`, buttons: [[{ text: 'Turn off', callback_data: 'hoff:' + id }, { text: 'Keep on (snooze 1h)', callback_data: 'hsnz:' + id }]] }); e.msgId = m?.message_id; sent.push(g.name) } catch (err) { e.alerted = false; log('hue alert err', err.message) }
+      try { const m = await sendFn({ text: `💡 <b>${esc(g.name)}</b> has been on for ${dur(age)}. Turn it off?`, buttons: [[{ text: 'Turn off', callback_data: 'hoff:' + id }, { text: `Keep on (snooze ${mins(snooze)})`, callback_data: 'hsnz:' + id }]] }); e.msgId = m?.message_id; sent.push(g.name) } catch (err) { e.alerted = false; log('hue alert err', err.message) }
     } }
   st.updated = new Date(now).toISOString(); fs.writeFileSync(file, JSON.stringify(st, null, 2)); return { st, sent }
 }
 export async function hueCallback(kind, id, q, o = {}) {
   const file = o.file || HUE_STATE, put = o.put || ((p, b) => hue(p, 'PUT', b)), edit = o.edit || (b => tg('editMessageText', b))
   let st = {}; try { st = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {}; st.groups ||= {}; const e = st.groups[id]; const name = esc(e?.name || 'Room ' + id)
-  let text
+  let text; const snooze = o.snoozeMin ?? R.get().alerts.hue_snooze_min
   if (kind === 'hoff') { const r = await put(`/groups/${id}/action`, { on: false }); const err = Array.isArray(r) && r.find(x => x.error)
     if (err) text = `⚠️ Couldn't turn off ${name}: ${esc(err.error.description)}`; else { delete st.groups[id]; text = `✅ ${name} turned off.` } }
-  else { if (e) { e.alerted = false; e.snoozeUntil = Date.now() + SNOOZE_MS }; text = `⏰ Keeping ${name} on. I'll ask again in 1h if it's still on.` }
+  else { if (e) { e.alerted = false; e.snoozeUntil = Date.now() + snooze * 60000 }; text = `⏰ Keeping ${name} on. I'll ask again in ${mins(snooze)} if it's still on.` }
   fs.writeFileSync(file, JSON.stringify(st, null, 2))
   if (q?.message) await edit({ chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML' }).catch(x => log('edit err', x.message))
   return text

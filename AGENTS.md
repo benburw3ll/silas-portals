@@ -8,14 +8,15 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
   - `widgets\whoop\whoop-login.cmd` - one-time WHOOP OAuth login. Its callback port comes from `redirect_uri` (or `callback_port`) in `secrets\whoop-config.json`. Do not use 8765 (Ring); the planned callback is `http://localhost:8767/callback`.
 - `hub\` - `hub.mjs` (main program on **127.0.0.1:8766**: Telegram bot, supervisor, show/hide API, AI gateway, control panel),
   `bot.mjs` (Telegram commands, widget table `WIDGETS`, and the per-widget AI tools `AI_TOOLS` that route plain-language messages), `supervisor.mjs` (launch/restart, named-pipe show/hide),
-  `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `ai\` (gateway, cost caps), `ai-config.json`, `panel\`, `tray\` (C# .NET 8 tray app).
+  `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `rules.mjs` (bot settings, see below), `ai\` (gateway, cost caps), `ai-config.json`,
+  `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
 - `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgethub-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
 - `docs\ARCHITECTURE.md`, `README.md`.
 
 Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget`, `~\.widgethub` folders, Desktop script paths, or `*.old-2026-11-01` folders.
 
 ## Data and secrets (gitignored - NEVER commit)
-- `data\` - runtime state, logs, caches: `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
+- `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
 - `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`.
 - `archive\` - old stuff.
 - Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`).
@@ -27,6 +28,14 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All A
 - Callers send an OpenAI-style chat body (`messages`, `response_format`, `image_url` parts, `tools`) and get `choices[0].message` back; the gateway translates to and from the Claude Messages API. PowerShell widgets call it with `Invoke-AiChat <caller> <jsonBody> <timeoutSec>` from `shared\hub-client.ps1`. There is no direct-to-API fallback.
 - Model, effort and token limits per task (`chat`, `json`, `vision`) live in `hub\ai-config.json`; the model is `claude-sonnet-5-5`. Do not send `temperature`/`top_p`/`top_k` (the API rejects them). Refusal fallbacks are on (`"fallbacks": "default"`).
 - The key is read from `secrets\anthropic.key` (falls back to the `ANTHROPIC_API_KEY` env var).
+
+## Bot settings (Bot tab)
+`hub\rules.mjs` owns `data\hub\bot.json`: owner name, the owner's rules (on/off, from `default` / `panel` / `telegram`), tools switched off, alerts (`hue_on_hours`, `hue_snooze_min`, Ring ding/person/motion, widget down, Ring server down) and limits (`asks_per_day`, `memory_turns`). It is re-read whenever the file changes, and every value is clamped on load and save.
+- The Telegram system prompt is built by `buildSystem()`: a widget list generated from `GROUPS` in `bot.mjs` (only switched-on tools), the fixed `CORE_RULES`, then the owner's rules. A new AI tool must be added to a group in `GROUPS`, or the prompt won't list it.
+- `GET /api/bot` returns the settings, core rules, groups and the exact prompt; `PUT /api/bot` (partial settings) is allowed only for the `panel`, `cli` and `tray` tokens, and so is `POST /api/actions/bot_rules`.
+- The bot adds rules itself through the `bot_rules` tool when told "from now on ..."; `/rules` lists them.
+- Tool switches only limit the bot; `POST /api/actions/<name>` ignores them.
+- The hub API rejects any `Host` header other than `127.0.0.1:8766` / `localhost:8766`.
 
 ## AI cost caps
 Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (`monthly_usd`) and **$5 total** (`total_usd`), plus per-caller daily caps. Do not raise them or route around the gateway without Benny's explicit OK. Check spend with `GET /ai/usage`, Telegram `/usage`, or the Usage widget.
@@ -45,17 +54,17 @@ Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (
   irm http://127.0.0.1:8766/api/widgets/<name>/restart -Method Post -Headers $H       # name or 'all'; 'ringserver' = Ring server
   irm http://127.0.0.1:8766/api/widgets/<name>/show|hide|toggle -Method Post -Headers $H
   ```
-  Telegram: `/restart <name>`, `/show [name]`, `/hide [name]`, `/status`. Tray: left-click or **Win+Shift+W** toggles all.
+  Telegram: `/restart <name>`, `/show [name]`, `/hide [name]`, `/status`. Tray: left-click opens the hub window; **Win+Shift+W** or the menu's "Toggle all" toggles all widgets.
 
 ## Rebuild the tray app
 ```powershell
 Get-Process WidgetHubTray -EA 0 | Stop-Process
 dotnet publish hub\tray -c Release -o hub\tray\bin
 ```
-The hub restarts `hub\tray\bin\WidgetHubTray.exe` within a minute (or start it yourself).
+The hub restarts `hub\tray\bin\WidgetHubTray.exe` within a minute (or start it yourself; `--open` opens the hub window at start). The hub window uses the `Microsoft.Web.WebView2` package (the runtime ships with Windows 11; without it the tray opens the panel in the browser). The build prints an MSB3277 `WindowsBase` warning from that package's WPF assembly; it is harmless.
 
 ## Verify a change
-1. Syntax: `node --check hub\*.mjs widgets\ring\server.mjs`; for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`.
+1. Syntax: `node --check hub\*.mjs widgets\ring\server.mjs`; for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.
 2. Restart the hub and/or the affected widget (above).
 3. `GET /api/health` is ok, `GET /api/widgets` shows all 8 widgets + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
 4. Show/hide each widget through `/api/widgets/<name>/hide` then `/show` and confirm `visible` flips; check `data\<widget>-crash.log` and `data\hub\*.log`.

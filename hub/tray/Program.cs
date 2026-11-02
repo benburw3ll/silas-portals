@@ -3,6 +3,8 @@ using System.Drawing.Drawing2D;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 
 static class Program {
   [STAThread] static void Main(string[] args) {
@@ -19,7 +21,7 @@ class TrayCtx : ApplicationContext {
   static readonly string StartupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "WidgetHub.lnk");
   static readonly string DisabledLnk = StartupLnk + ".disabled";
   readonly NotifyIcon ni; readonly ContextMenuStrip menu; readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
-  readonly HotkeyWindow hk; readonly Font bold;
+  readonly HotkeyWindow hk; readonly Font bold; HubWindow hub;
 
   public TrayCtx(string[] args) {
     string tok = "";
@@ -29,18 +31,22 @@ class TrayCtx : ApplicationContext {
     bold = new Font(menu.Font, FontStyle.Bold);
     menu.Opening += (s, e) => { e.Cancel = false; Build(); };
     ni = new NotifyIcon { Icon = MakeIcon(), Text = "WidgetHub", ContextMenuStrip = menu, Visible = true };
-    ni.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Post("/api/widgets/all/toggle"); };
+    ni.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowHub(); };
     hk = new HotkeyWindow(() => Post("/api/widgets/all/toggle"));
+    if (args.Contains("--open")) ShowHub();
     int i = Array.IndexOf(args, "--screenshot");
     if (i >= 0 && i + 1 < args.Length) Screenshot(args[i + 1]);
   }
 
   JsonElement? Get(string p) { try { return JsonDocument.Parse(http.GetStringAsync(Base + p).Result).RootElement; } catch { return null; } }
   void Post(string p) { Task.Run(() => { try { http.PostAsync(Base + p, null).Wait(); } catch { } }); }
+  // The hub window is created on first use and only hidden on close, so it reopens instantly.
+  void ShowHub() { if (hub == null || hub.IsDisposed) hub = new HubWindow(Base + "/", Path.Combine(Root, "data", "hub", "webview2"), MakeIcon()); hub.ShowHub(); }
 
   void Build() {
     menu.Items.Clear();
-    var title = new ToolStripMenuItem("WidgetHub") { Enabled = false, Font = bold, Image = MakeIcon().ToBitmap() };
+    var title = new ToolStripMenuItem("Open WidgetHub") { Font = bold, Image = MakeIcon().ToBitmap() };
+    title.Click += (s, e) => ShowHub();
     menu.Items.Add(title); menu.Items.Add(new ToolStripSeparator());
     var w = Get("/api/widgets");
     if (w == null) menu.Items.Add(new ToolStripMenuItem("Hub not reachable") { Enabled = false });
@@ -74,7 +80,6 @@ class TrayCtx : ApplicationContext {
     var sl = new ToolStripMenuItem("Start at login") { Checked = File.Exists(StartupLnk) };
     sl.Click += (s, e) => { try { if (File.Exists(StartupLnk)) File.Move(StartupLnk, DisabledLnk, true); else if (File.Exists(DisabledLnk)) File.Move(DisabledLnk, StartupLnk, true); } catch { } };
     menu.Items.Add(sl);
-    Add("Open control panel", () => Process.Start(new ProcessStartInfo(Base + "/") { UseShellExecute = true }));
     Add("Open repo folder", () => Process.Start(new ProcessStartInfo("explorer.exe", Root) { UseShellExecute = true }));
     menu.Items.Add(new ToolStripSeparator());
     Add("Exit tray", () => { ni.Visible = false; Application.Exit(); });
@@ -120,6 +125,42 @@ class HotkeyWindow : NativeWindow {
   readonly Action act;
   public HotkeyWindow(Action a) { act = a; CreateHandle(new CreateParams()); RegisterHotKey(Handle, 1, 0x8 | 0x4 | 0x4000, (uint)Keys.W); }
   protected override void WndProc(ref Message m) { if (m.Msg == 0x0312) act(); base.WndProc(ref m); }
+}
+
+// The hub window: the control panel (hub\panel\index.html, served by the hub) in a WebView2. Close hides it; the tray reopens it.
+class HubWindow : Form {
+  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+  static readonly Color Bg = Color.FromArgb(20, 20, 24);
+  const string Starting = "<html><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#141418;color:#9a9aa8;font:14px 'Segoe UI'\">WidgetHub is starting&hellip;</body></html>";
+  readonly string url, dataDir; readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+  readonly System.Windows.Forms.Timer retry = new() { Interval = 3000 }; bool started;
+
+  public HubWindow(string url, string dataDir, Icon icon) {
+    this.url = url; this.dataDir = dataDir;
+    Text = "WidgetHub"; Icon = icon; BackColor = Bg; StartPosition = FormStartPosition.CenterScreen;
+    Size = new Size(1000, 720); MinimumSize = new Size(520, 420);
+    Controls.Add(web);
+    retry.Tick += (s, e) => { retry.Stop(); web.CoreWebView2?.Navigate(url); };
+    Shown += async (s, e) => { if (started) return; started = true; await Init(); };
+  }
+
+  async Task Init() {
+    try { Directory.CreateDirectory(dataDir); await web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, dataDir)); }
+    catch { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); Hide(); started = false; return; }   // no WebView2 runtime: use the browser
+    var c = web.CoreWebView2;
+    c.Settings.IsStatusBarEnabled = false;
+    // Only the hub loads inside the window; any other link opens in the default browser.
+    c.NewWindowRequested += (s, e) => { e.Handled = true; OpenExternal(e.Uri); };
+    c.NavigationStarting += (s, e) => { if (e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith(url, StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; OpenExternal(e.Uri); } };
+    // Hub not up yet (login start, restart): show a placeholder and retry every 3 s.
+    c.NavigationCompleted += (s, e) => { if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) { c.NavigateToString(Starting); retry.Start(); } };
+    c.Navigate(url);
+  }
+
+  static void OpenExternal(string u) { if (Uri.TryCreate(u, UriKind.Absolute, out var x) && (x.Scheme == Uri.UriSchemeHttps || x.Scheme == Uri.UriSchemeHttp)) Process.Start(new ProcessStartInfo(x.AbsoluteUri) { UseShellExecute = true }); }
+  public void ShowHub() { if (!Visible) Show(); if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); web.Focus(); }
+  protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)); }   // dark title bar
+  protected override void OnFormClosing(FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } base.OnFormClosing(e); }
 }
 
 class DarkRenderer : ToolStripProfessionalRenderer {

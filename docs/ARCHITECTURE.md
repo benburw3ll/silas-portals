@@ -17,7 +17,7 @@ flowchart LR
 ## Components
 - **Hub service** (Node, `hub/`): one process started by one Startup shortcut.
 - **Supervisor**: launches widgets hidden, restarts on crash, keeps a pid table (replaces the per-widget Startup shortcuts).
-- **Tray icon**: show/hide, start/stop/restart per widget, hide all, today's AI spend.
+- **Tray icon**: left-click opens the hub window; menu: show/hide, start/stop/restart per widget, hide all, today's AI spend.
 - **Local API**: 127.0.0.1 only, token from `secrets/hub-token`; `/widgets`, `/data/<domain>`, `/ai/chat`, `/search`, `/alert`.
 - **Data store**: SQLite `data/life.db` (WAL): `events` (domain, ts, kind, value, text, json), `timeseries`, `docs_fts` (FTS5), later `embeddings` (sqlite-vec).
 - **Importers**: one per widget, read existing JSON/CSV read-only so widgets keep working.
@@ -37,6 +37,15 @@ flowchart LR
 3. Data store + importers (low)
 4. Search + /ask over history (medium)
 5. Optional single UI app - Tauri/WebView2 or Electron (high)
+
+## Product roadmap
+The goal is to grow WidgetHub into an app other people download, then possibly a SaaS. It ships one feature at a time.
+1. **Hub window + Bot tab** (done 2026-11-01): the tray opens a window (WebView2) with Widgets / Bot / Usage. The Bot tab shows every rule the bot follows, lets you edit your own rules, switch its tools per widget, and set alerts and limits. "From now on ..." in Telegram teaches it a rule.
+2. **Connections + onboarding**: a Connections tab with status and guided setup for each account: Telegram wizard (paste the BotFather token, check it with `getMe`, "send /start", linked), Claude key paste + test, Hue link-button pairing, Ring 2FA form, WHOOP OAuth. Make it run for someone who isn't Benny: `paths.*` under `%LOCALAPPDATA%\WidgetHub` instead of `C:\Users\Ben`, owner and timezone settings, secrets in DPAPI / Credential Manager.
+3. **Widget manifests**: `widgets/<key>/widget.json` (name, entry, tools, connections it needs, data files). The hub builds `WIDGETS`, `GROUPS` and `AI_TOOLS` from manifests, so each user turns on only the widgets they want.
+4. **Create a widget from a prompt**: new widgets are HTML/JS shown in WebView2, not PowerShell. Claude writes them more reliably, they are easier to sandbox (only the hub API, with a scoped token and the connections they declare), and the user previews before installing. Existing widgets keep running.
+5. **Packaging**: installer (Inno Setup or MSIX), bundled Node (or a Node single-file executable), code signing so SmartScreen doesn't block it, auto-update.
+6. **SaaS**: a hosted AI proxy, so users don't need their own Claude key; the gateway's caps and cost log become per-user metering on the server. OAuth apps (WHOOP etc.) registered under one account with server-side token exchange, since client secrets can't ship inside a desktop app. Messaging: one shared Telegram bot with deep-link account linking (free), or SMS via Twilio (needs A2P 10DLC registration and costs per message, so a paid tier). Free tier = own key or a small allowance; paid = hosted AI + SMS.
 
 ## Open decisions
 - Keep PowerShell UIs long-term or move to one app?

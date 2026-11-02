@@ -7,4 +7,7 @@
     <AssemblyName>WidgetHubTray</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
 </Project>
