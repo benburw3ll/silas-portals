@@ -3,6 +3,7 @@
 Maintained with Claude (Claude Code); agent instructions are in `AGENTS.md`.
 
 ## Goal
+
 One local hub runs all widgets, owns all their data, holds the single AI gateway and makes the whole history searchable. The Telegram bot and every widget become clients of the hub.
 
 ```mermaid
@@ -15,6 +16,7 @@ flowchart LR
 ```
 
 ## Components
+
 - **Hub service** (Node, `hub/`): one process started by one Startup shortcut.
 - **Supervisor**: launches widgets hidden, restarts on crash, keeps a pid table (replaces the per-widget Startup shortcuts).
 - **Tray icon**: left-click opens the hub window; menu: show/hide, start/stop/restart per widget, hide all, today's AI spend.
@@ -26,12 +28,14 @@ flowchart LR
 - **Secrets**: `secrets/`, ACL-locked, only the hub reads them.
 
 ## How widgets talk to the hub
+
 1. Keep the PowerShell UIs at first.
 2. Show/hide via named pipe `\\.\pipe\widgetbutler-<name>` (or HTTP poll) using a small shared `hub-lib.ps1`.
 3. AI calls go to `POST /ai/chat`.
 4. Data moves to the hub API gradually; local files stay as fallback.
 
 ## Phases
+
 1. Hub + tray + supervisor (low risk)
 2. AI gateway (low)
 3. Data store + importers (low)
@@ -39,7 +43,9 @@ flowchart LR
 5. Optional single UI app - Tauri/WebView2 or Electron (high)
 
 ## Product roadmap
+
 The goal is to grow WidgetButler into an app other people download, then possibly a SaaS. It ships one feature at a time.
+
 1. **Hub window + Bot tab** (done 2026-11-01): the tray opens a window (WebView2) with Widgets / Bot / Usage. The Bot tab shows every rule the bot follows, lets you edit your own rules, switch its tools per widget, and set alerts and limits. "From now on ..." in Telegram teaches it a rule.
 2. **Connections + onboarding**: a Connections tab with status and guided setup for each account: Telegram wizard (paste the BotFather token, check it with `getMe`, "send /start", linked), Claude key paste + test, Hue link-button pairing, Ring 2FA form, WHOOP OAuth. Make it run for someone who isn't Benny: `paths.*` under `%LOCALAPPDATA%\WidgetButler` instead of `C:\Users\Ben`, owner and timezone settings, secrets in DPAPI / Credential Manager.
 3. **Widget manifests** (first part done 2026-11-01): each widget has `widgets/<key>/widget.json` (name, order, entry, about, AI callers, daemons) and `widgets/<key>/tools.mjs` (its bot tools and labels). `hub/registry.mjs` builds `WIDGETS`, `GROUPS`, the widget tools, the Bot-tab labels and the caller tokens from them; `hub/check-widgets.mjs` checks the wiring, and the `create-widget` skill scaffolds a new one. Still to do: connections it needs and data files in the manifest, and a per-user on/off for each widget.
@@ -48,6 +54,7 @@ The goal is to grow WidgetButler into an app other people download, then possibl
 6. **SaaS**: a hosted AI proxy, so users don't need their own Claude key; the gateway's caps and cost log become per-user metering on the server. OAuth apps (WHOOP etc.) registered under one account with server-side token exchange, since client secrets can't ship inside a desktop app. Messaging: one shared Telegram bot with deep-link account linking (free), or SMS via Twilio (needs A2P 10DLC registration and costs per message, so a paid tier). Free tier = own key or a small allowance; paid = hosted AI + SMS.
 
 ## Open decisions
+
 - Keep PowerShell UIs long-term or move to one app?
 - Show/hide from Telegram too?
 - Which data domains the AI may see by default.

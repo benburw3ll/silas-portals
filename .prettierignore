@@ -1,0 +1,18 @@
+# Legacy v0.1 keeps its own formatting until it is retired (M8)
+hub/
+widgets/
+shared/
+
+# Agent skills are hand-maintained prose
+.claude/
+
+# Runtime data and generated files
+data/
+secrets/
+archive/
+.dev-home/
+dist/
+coverage/
+target/
+pnpm-lock.yaml
+**/*.gen.ts

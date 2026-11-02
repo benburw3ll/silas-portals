@@ -39,66 +39,78 @@ flowchart LR
 
 ## Repository layout
 
-| Path | What |
-|---|---|
-| `apps/core/` | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `legacy/` (forward bridge, importers' helpers), `profile/`, `layout/`, `cli.ts` |
-| `apps/desktop/` | The Tauri 2 shell: `src-tauri/src/{main,core_proc,windows,tray,shortcuts,layout}.rs`, `src-tauri/src/win/{subclass,job}.rs`, `capabilities/` |
-| `apps/ui/` | The Vite + React app with `hub.html` and `widget.html` |
-| `packages/sdk/` | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost` |
-| `packages/ui/` | Design tokens and components (below) |
-| `packages/tsconfig/` | Shared strict TypeScript configs |
-| `plugins/<id>/` | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/` |
-| `scripts/` | `gen-plugins`, `check-plugins`, `bundle-core`, `guard-paths` |
-| `docs/` | This file, ADRs, migration status and checklists, testing checklists |
-| `hub/`, `widgets/`, `shared/` | **Legacy v0.1.** Frozen: bug and security fixes only. Retired in M8. |
+| Path                          | What                                                                                                                                                                          |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/core/`                  | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `legacy/` (forward bridge, importers' helpers), `profile/`, `layout/`, `cli.ts` |
+| `apps/desktop/`               | The Tauri 2 shell: `src-tauri/src/{main,core_proc,windows,tray,shortcuts,layout}.rs`, `src-tauri/src/win/{subclass,job}.rs`, `capabilities/`                                  |
+| `apps/ui/`                    | The Vite + React app with `hub.html` and `widget.html`                                                                                                                        |
+| `packages/sdk/`               | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost`        |
+| `packages/ui/`                | Design tokens and components (below)                                                                                                                                          |
+| `packages/tsconfig/`          | Shared strict TypeScript configs                                                                                                                                              |
+| `plugins/<id>/`               | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/`                                                                               |
+| `scripts/`                    | `gen-plugins`, `check-plugins`, `bundle-core`, `guard-paths`                                                                                                                  |
+| `docs/`                       | This file, ADRs, migration status and checklists, testing checklists                                                                                                          |
+| `hub/`, `widgets/`, `shared/` | **Legacy v0.1.** Frozen: bug and security fixes only. Retired in M8.                                                                                                          |
 
 ## Core
 
 **Process**
+
 - Core binds `127.0.0.1` on a free port and writes `{port, pid, apiVersion}` atomically to `<data home>\core.json`.
 - It exits when its stdin closes. The shell holds the other end, so core dies with the shell.
 - Data home: `%LOCALAPPDATA%\WidgetButler`, or `WIDGETBUTLER_HOME` in dev and tests (ADR-0007).
 
 **API** (ADR-0005)
+
 - Hono on `@hono/node-server`, versioned under `/v1`.
 - Only `/v1/health` is open. Everything else needs a bearer token: tokens are stored hashed, looked up in a `Map` and carry scopes.
 - Core accepts only the Host `127.0.0.1:<port>` and the app's own Origins.
 
 **Actions**
+
 - Every behaviour is an action, defined once with zod input and output schemas.
 - An action is exposed as `POST /v1/actions/<plugin>.<name>`, as a Claude tool for the assistant, as a Telegram command where useful, and as a UI hook.
 
 **Events**
+
 - Typed topics on the `/v1/events` WebSocket. Core keeps the last value per topic, so a widget gets the current state when it subscribes and never polls.
 
 **Jobs**
+
 - A croner scheduler that skips overlapping runs and catches up once after sleep.
 - Jobs declare whether they need the network. Widgets show a stale badge when their data is old.
 
 **Storage** (ADR-0003)
+
 - SQLite through `node:sqlite` with Drizzle and per-owner SQL migrations.
 - Plugin tables are prefixed `<plugin>_`.
 - A backup runs before every migration and nightly. Times are stored in UTC, plus a `day` key in the owner's timezone.
 - The database is the source of truth. Plugins export readable copies to Documents/OneDrive.
 
 **Secrets** (ADR-0004)
+
 - An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
 - Token rotation happens in a transaction. The API never returns secret values.
 
 **AI** (ADR-0008)
+
 - `@anthropic-ai/sdk` on the native Messages API, with task profiles (model, effort, max tokens) and prompt caching.
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
 - During the migration, the ledger is shared with v0.1's `ai-usage.jsonl`.
 
 **Owner profile**
+
 - Name, timezone, units, export folders, and an "about me" the AI may use.
 - Nothing personal lives in code or prompts.
 
 **Logs**
+
 - pino JSON logs, rotated. They record ids, counts and durations, never message, journal or health text. Secrets are redacted.
 
 ## Plugins (ADR-0006)
+
 A plugin is the product unit: the widget(s), data, integrations and assistant tools for one area, such as Hue or Weight. Plugins are workspace packages compiled in at build time through generated `plugins.gen.ts` files; turning one on or off is a setting. A plugin declares:
+
 - **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, permissions, settings schema;
 - **contract:** zod schemas for actions, events and settings;
 - **server:** actions, jobs, migrations, and an idempotent importer from v0.1 files;
@@ -108,6 +120,7 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 `scripts/check-plugins.mjs` verifies the wiring. The `create-plugin` skill (M2) scaffolds a new plugin.
 
 ## Shell and windows (ADR-0001)
+
 - **Widget windows** are transparent and undecorated, with no shadow.
   - They are kept out of the taskbar, Alt+Tab and Task View with `WS_EX_TOOLWINDOW`.
   - They are kept at the bottom of the z-order. A Win32 subclass enforces both, because Tauri's own flags don't stick on Windows.
@@ -120,7 +133,9 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 - **Hotkey:** Ctrl+Alt+Shift+W toggles all widgets while v0.1's tray still holds Win+Shift+W (until M8).
 
 ## Design system (`packages/ui`)
+
 The look is kept from v0.1 and turned into tokens, so every widget matches and theming is possible later. It's dark only for now. There are two families:
+
 - **Glass** (most widgets):
   - Card fill `rgb(22 22 26 / .87)`, radius 20, a 1px `#ffffff22` border and a soft drop shadow.
   - Inner cards radius 16.
@@ -134,6 +149,7 @@ The look is kept from v0.1 and turned into tokens, so every widget matches and t
 Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider, Button, LockPin, StaleBadge. A `/gallery` route in the UI shows them all.
 
 ## Security and privacy model
+
 - **Network:** everything is local. Core listens on loopback only, with Host/Origin checks and scoped tokens. Personal data leaves the machine only to Claude (for AI features) and Telegram (for the assistant).
 - **Secrets:** they never touch disk unencrypted and never reach the UI or the logs.
 - **Repository:** no personal data ever. Tests use synthetic fixtures, and hooks plus CI block `data/`, `secrets/`, `archive/` and secret-shaped strings.
@@ -141,23 +157,26 @@ Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider
 - **Plugin code:** AI-generated or third-party plugins will run sandboxed (iframe + postMessage + permission manifest) under a future ADR. Built-in plugins are trusted code.
 
 ## Migration (ADR-0002)
+
 v0.1 keeps running beside the new platform.
+
 - **Forward bridge:** core exposes each legacy action as `legacy.<name>`. Porting a plugin replaces those proxies with native actions.
 - **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram move to core in M3.
 - **Each port** follows [migration/cutover-template.md](migration/cutover-template.md): shadow mode, then cutover, with a 7-day rollback.
 - **Single-owner resources** are handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and Win+Shift+W.
 
 ## Roadmap
-| Milestone | Outcome |
-|---|---|
-| M0 Foundations | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0` |
-| M1 Core | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle |
-| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill |
-| M3 Assistant | Telegram and the tool loop move to core |
-| M4 | Weight, Gratitude (Documents export) |
-| M5 | Hue, Meal, alerts framework |
-| M6 | WHOOP, Physique |
-| M7 | Ring (WebRTC live view) |
-| M8 | Retire v0.1 |
-| M9 Productize | Onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0` |
-| Later | Sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS |
+
+| Milestone               | Outcome                                                                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| M0 Foundations          | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0`                                                             |
+| M1 Core                 | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle |
+| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill                                           |
+| M3 Assistant            | Telegram and the tool loop move to core                                                                                                  |
+| M4                      | Weight, Gratitude (Documents export)                                                                                                     |
+| M5                      | Hue, Meal, alerts framework                                                                                                              |
+| M6                      | WHOOP, Physique                                                                                                                          |
+| M7                      | Ring (WebRTC live view)                                                                                                                  |
+| M8                      | Retire v0.1                                                                                                                              |
+| M9 Productize           | Onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`                                                           |
+| Later                   | Sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                                                 |

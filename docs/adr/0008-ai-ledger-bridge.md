@@ -5,11 +5,13 @@
 - Deciders: Benny
 
 ## Context
+
 Benny's AI spending caps are **$1/day, $5/month and $5 total**, plus caps per caller. They must not be raised or bypassed without his OK.
 
 The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-usage.jsonl`. Each line records tokens only. `spend()` re-reads that file and the Grok-era `data/xai-usage.jsonl` on every call and prices them from `hub/ai-config.json`. Legacy widgets will keep calling that gateway until each is ported, so for months two systems will be spending against the same caps.
 
 ## Decision
+
 - **A `Ledger` interface** in core, with two implementations.
 - **LegacyJsonlLedger** (during the migration):
   - It counts both legacy jsonl files at legacy prices.
@@ -25,6 +27,7 @@ The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-
   3. After the call, settle with the real cost.
 
   Across the two processes, the overshoot is bounded by legacy's limit of 2 concurrent calls; this is documented, not hidden.
+
 - **SqliteLedger** (once the last legacy widget that calls AI is retired, at M8 at the latest):
   - Both jsonl files are imported.
   - Cost is stored in USD at call time, so a later price change never rewrites history (legacy reprices on every read).
@@ -34,9 +37,11 @@ The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-
   - Only the explicit bridge check writes to the legacy ledger.
 
 ## Consequences
+
 - The caps stay honest across both systems for the whole migration.
 - The legacy line format becomes a contract until M8, with a test that pins it.
 
 ## Alternatives considered
+
 - **Route core's AI calls through the legacy gateway:** that couples core to legacy and to its OpenAI-shaped API.
 - **Separate caps per system:** effectively doubles Benny's budget without his OK.

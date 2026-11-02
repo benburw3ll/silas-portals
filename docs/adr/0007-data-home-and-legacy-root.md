@@ -5,9 +5,11 @@
 - Deciders: Benny
 
 ## Context
+
 v0.1 hard-codes `C:\Users\Ben\widgetbutler`, `C:\Users\Ben\Documents` and `America/Chicago` in many places. The repo checkout doubles as the install folder, and `data\` and `secrets\` live inside it. Parallel Claude sessions in separate worktrees need data that is isolated from Benny's real data. The app identifier and data folder are effectively permanent once an installed build exists: autostart, updater, signing and Credential Manager entries all key off them.
 
 ## Decision
+
 - **Identity:**
   - Product name **WidgetButler**.
   - App identifier `com.widgetbutler.app`. It can be changed until the M2 shell work starts, and never after the first install.
@@ -24,9 +26,11 @@ v0.1 hard-codes `C:\Users\Ben\widgetbutler`, `C:\Users\Ben\Documents` and `Ameri
   - the plugin's Documents export after cutover (ADR-0003).
 
 ## Consequences
+
 - The same build works for any Windows user, and worktrees can't damage real data.
 - Benny's environment needs `WIDGETBUTLER_LEGACY_ROOT=C:\Users\Ben\widgetbutler` until M8.
 
 ## Alternatives considered
+
 - **Keep data inside the checkout:** couples the install to the source tree, breaks for anyone else, and is unsafe with worktrees.
 - **`%APPDATA%` (roaming):** a database and logs shouldn't roam between machines.
