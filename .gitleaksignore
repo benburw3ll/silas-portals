@@ -1,6 +1,10 @@
 # Reviewed gitleaks false positives, one exact fingerprint each (commit:file:rule:line).
 # Only add a line after confirming by hand that the match is not a secret, and say why here.
+# Don't quote the matched text in these comments: the rule would match the quote too.
 
-# The whoop-widget skill's description reads "WHOOP login/tokens, whoop-fetch.ps1"; the
-# generic-api-key rule takes the file name after "tokens" for a key. Checked 2026-11-02.
+# The whoop-widget skill description names the WHOOP login token files right before a script
+# name, which the generic-api-key rule reads as a key value. Checked 2026-11-02: no secret.
 af13dd69e0481b602751b7b716d75282586fbf34:.claude/skills/whoop-widget/SKILL.md:generic-api-key:3
+
+# The first version of this file (PR #7, branch only) quoted that same description text.
+497a0565eba7e5b86637e8e03a08c8c7a3cb87b6:.gitleaksignore:generic-api-key:4
