@@ -22,7 +22,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { createApp } from '../src/http/app.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
-import { PluginHost } from '../src/plugins/host.ts'
+import { PluginHost, type ActionSource } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 
@@ -42,6 +42,8 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     lifeline: 'none',
     allowedOrigins: APP_ORIGINS,
     legacyRoot: null,
+    // A port nothing listens on, so no test can reach a real v0.1 hub by accident.
+    legacyHubUrl: 'http://127.0.0.1:9',
     keyProvider: 'file',
     bootstrapToken: null,
     devPlugins: false,
@@ -161,6 +163,8 @@ export async function testApp(
     plugins?: readonly PluginDef[]
     /** How the fake Claude answers. */
     respond?: FakeResponder
+    /** Actions beyond the plugins', such as a bridge to a fake v0.1 hub. */
+    extraActions?: ActionSource
   } = {},
 ): Promise<TestApp> {
   const log = silentLogger()
@@ -178,7 +182,13 @@ export async function testApp(
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
-  const host = new PluginHost(registry, { bus, log, ai, profile: () => profile.get() })
+  const host = new PluginHost(registry, {
+    bus,
+    log,
+    ai,
+    profile: () => profile.get(),
+    ...(opts.extraActions === undefined ? {} : { extraActions: opts.extraActions }),
+  })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
   const app = createApp({

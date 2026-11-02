@@ -18,6 +18,7 @@ import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
+import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { PluginHost } from './plugins/host.ts'
@@ -45,6 +46,8 @@ export interface RunningCore {
   scheduler: Scheduler
   ai: AiService
   profile: ProfileStore
+  /** The v0.1 bridge, when a legacy root is set. */
+  bridge: LegacyBridge | null
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -80,6 +83,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   let secrets: SecretStore
   let tokens: TokenRegistry
   let ai: AiService
+  let bridge: LegacyBridge | null
   let plugins: PluginHost
   try {
     const { applied } = await migrate(
@@ -116,11 +120,25 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
       'AI ready',
     )
-    plugins = new PluginHost(registry, { bus, log, ai, profile: () => profile.get() })
+    bridge =
+      config.legacyRoot === null
+        ? null
+        : new LegacyBridge({
+            legacyRoot: config.legacyRoot,
+            hubUrl: config.legacyHubUrl,
+            log,
+            scrubber,
+          })
+    plugins = new PluginHost(registry, {
+      bus,
+      log,
+      ai,
+      profile: () => profile.get(),
+      ...(bridge === null ? {} : { extraActions: bridge }),
+    })
 
-    for (const job of [...coreJobs({ db, backups: paths.backups, log }), ...plugins.jobs()]) {
-      await scheduler.add(job)
-    }
+    const own = coreJobs({ db, backups: paths.backups, log, bridge })
+    for (const job of [...own, ...plugins.jobs()]) await scheduler.add(job)
   } catch (err) {
     db.close()
     throw err
@@ -160,6 +178,8 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   })
   port = (server.address() as AddressInfo).port
   scheduler.start()
+  // In the background: v0.1's hub may be down, and the bridge job retries every 5 minutes.
+  void bridge?.refresh()
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -188,7 +208,21 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     })()
     return stopping
   }
-  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, ai, profile, stop }
+  return {
+    port,
+    paths,
+    log,
+    db,
+    secrets,
+    tokens,
+    plugins,
+    bus,
+    scheduler,
+    ai,
+    profile,
+    bridge,
+    stop,
+  }
 }
 
 function listen(
