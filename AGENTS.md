@@ -36,6 +36,13 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 - **Setup:** Node 26 LTS (`.node-version`) and pnpm 12 (`npm i -g pnpm@12`; Node no longer ships Corepack). Then run `pnpm install` at the repo root. Dependency install scripts are blocked, and versions published less than 3 days ago are refused (`minimumReleaseAge` in `pnpm-workspace.yaml`). Don't add exceptions without saying why in the PR.
 - **Gate:** `pnpm check` runs format check, lint (type-aware; floating promises are errors), typecheck and tests. It must pass before every PR. `pnpm format` fixes formatting.
+- **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):
+  - pre-commit: `scripts/guard-staged.ts` refuses anything under `data/`, `secrets/` or `archive/`, `*.key`, `.env*` and `profile.local.json`, plus secret-shaped strings in added lines. It also runs gitleaks when installed (`winget install Gitleaks.Gitleaks`).
+  - commit-msg: the first line must be a Conventional Commits header.
+  - pre-push: refuses pushes to `main`.
+
+  If a hook blocks you, fix the cause. A deliberately fake secret in a test needs `guard:allow-secret` on its line, or better, assemble it at runtime.
+
 - **Dependencies:** add shared ones to the `catalog:` in `pnpm-workspace.yaml` with an exact version, and reference them as `"catalog:"`. Only add a dependency when it clearly earns its place.
 - **TypeScript:** stays on 6.0 until typescript-eslint supports 7. Code runs directly as `.ts` under Node (type stripping), so use only erasable syntax: no `enum`, no `namespace`, no parameter properties. Import local files with their `.ts` extension.
 - **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`.
