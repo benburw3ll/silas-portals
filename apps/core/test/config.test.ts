@@ -1,8 +1,11 @@
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { APP_ORIGINS, ConfigError, loadConfig } from '../src/config.ts'
 
-const HOME = join('C:', 'wb-test-home')
+// Built from the temp folder so they are absolute on every OS (CI runs on Linux).
+const BASE = tmpdir()
+const HOME = join(BASE, 'wb-test-home')
 
 describe('loadConfig', () => {
   it('uses WIDGETBUTLER_HOME and safe defaults', () => {
@@ -18,8 +21,8 @@ describe('loadConfig', () => {
   })
 
   it('falls back to LOCALAPPDATA\\WidgetButler', () => {
-    expect(loadConfig({ LOCALAPPDATA: join('C:', 'AppData') }).home).toBe(
-      join('C:', 'AppData', 'WidgetButler'),
+    expect(loadConfig({ LOCALAPPDATA: join(BASE, 'AppData') }).home).toBe(
+      join(BASE, 'AppData', 'WidgetButler'),
     )
   })
 
@@ -40,10 +43,10 @@ describe('loadConfig', () => {
       WIDGETBUTLER_PORT: '43210',
       WIDGETBUTLER_LOG_LEVEL: 'debug',
       WIDGETBUTLER_LIFELINE: 'stdin',
-      WIDGETBUTLER_LEGACY_ROOT: join('C:', 'legacy'),
+      WIDGETBUTLER_LEGACY_ROOT: join(BASE, 'legacy'),
     })
     expect(c).toMatchObject({ port: 43210, logLevel: 'debug', lifeline: 'stdin' })
-    expect(c.legacyRoot).toBe(join('C:', 'legacy'))
+    expect(c.legacyRoot).toBe(join(BASE, 'legacy'))
   })
 
   it('rejects bad values with a readable message', () => {
