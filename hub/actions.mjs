@@ -10,4 +10,4 @@ bot.AI_TOOLS.push(
 )
 export const ACTIONS = Object.fromEntries(bot.AI_TOOLS.map(t => [t.def.name, t]))
 export const describe = () => bot.AI_TOOLS.map(t => t.def)
-export async function runAction(name, args = {}) { const t = ACTIONS[name]; if (!t) return { ok: false, error: 'unknown action' }; try { return await t.run(args, bot.cfg.chatId) } catch (e) { return { ok: false, error: e.message } } }
+export async function runAction(name, args = {}) { const t = Object.hasOwn(ACTIONS, name) ? ACTIONS[name] : null; if (!t) return { ok: false, error: 'unknown action' }; try { return await t.run(args, bot.cfg.chatId) } catch (e) { return { ok: false, error: e.message } } }

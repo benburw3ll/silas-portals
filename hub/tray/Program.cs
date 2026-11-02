@@ -23,10 +23,13 @@ class TrayCtx : ApplicationContext {
   readonly NotifyIcon ni; readonly ContextMenuStrip menu; readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
   readonly HotkeyWindow hk; readonly Font bold; HubWindow hub;
 
+  // A caller's token from secrets\hub-tokens.json ("" if missing).
+  static string Token(string name) {
+    try { return JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "secrets", "hub-tokens.json"))).RootElement.GetProperty(name).GetString() ?? ""; } catch { return ""; }
+  }
+
   public TrayCtx(string[] args) {
-    string tok = "";
-    try { tok = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "secrets", "hub-tokens.json"))).RootElement.GetProperty("tray").GetString(); } catch { }
-    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("tray"));
     menu = new ContextMenuStrip { Renderer = new DarkRenderer(), ShowImageMargin = true, Font = new Font("Segoe UI", 9.5f) };
     bold = new Font(menu.Font, FontStyle.Bold);
     menu.Opening += (s, e) => { e.Cancel = false; Build(); };
@@ -41,7 +44,7 @@ class TrayCtx : ApplicationContext {
   JsonElement? Get(string p) { try { return JsonDocument.Parse(http.GetStringAsync(Base + p).Result).RootElement; } catch { return null; } }
   void Post(string p) { Task.Run(() => { try { http.PostAsync(Base + p, null).Wait(); } catch { } }); }
   // The hub window is created on first use and only hidden on close, so it reopens instantly.
-  void ShowHub() { if (hub == null || hub.IsDisposed) hub = new HubWindow(Base + "/", Path.Combine(Root, "data", "hub", "webview2"), MakeIcon()); hub.ShowHub(); }
+  void ShowHub() { if (hub == null || hub.IsDisposed) hub = new HubWindow(Base, Token("panel"), Path.Combine(Root, "data", "hub", "webview2"), MakeIcon()); hub.ShowHub(); }
 
   void Build() {
     menu.Items.Clear();
@@ -132,11 +135,11 @@ class HubWindow : Form {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
   static readonly Color Bg = Color.FromArgb(20, 20, 24);
   const string Starting = "<html><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#141418;color:#9a9aa8;font:14px 'Segoe UI'\">WidgetButler is starting&hellip;</body></html>";
-  readonly string url, dataDir; readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
+  readonly string origin, url, token, dataDir; readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
   readonly System.Windows.Forms.Timer retry = new() { Interval = 3000 }; bool started;
 
-  public HubWindow(string url, string dataDir, Icon icon) {
-    this.url = url; this.dataDir = dataDir;
+  public HubWindow(string origin, string token, string dataDir, Icon icon) {
+    this.origin = origin; url = origin + "/"; this.token = token; this.dataDir = dataDir;
     Text = "WidgetButler"; Icon = icon; BackColor = Bg; StartPosition = FormStartPosition.CenterScreen;
     Size = new Size(1000, 720); MinimumSize = new Size(520, 420);
     Controls.Add(web);
@@ -154,6 +157,8 @@ class HubWindow : Form {
     c.NavigationStarting += (s, e) => { if (e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith(url, StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; OpenExternal(e.Uri); } };
     // Hub not up yet (login start, restart): show a placeholder and retry every 3 s.
     c.NavigationCompleted += (s, e) => { if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) { c.NavigateToString(Starting); retry.Start(); } };
+    // The panel's token: the hub doesn't serve it, so it is set here, before the page's scripts run, and only for pages from the hub itself.
+    await c.AddScriptToExecuteOnDocumentCreatedAsync($"if (location.origin === {JsonSerializer.Serialize(origin)}) window.__HUB_TOKEN__ = {JsonSerializer.Serialize(token)};");
     c.Navigate(url);
   }
 

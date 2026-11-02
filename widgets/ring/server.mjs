@@ -8,6 +8,8 @@ import { setFfmpegPath } from 'ring-client-api/ffmpeg'
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 8765
+// Requests must name the server by its local address, so a web page that rebinds its DNS name to 127.0.0.1 can't read the camera.
+const HOSTS = ['127.0.0.1:8765', 'localhost:8765']
 const DATA_DIR = 'C:\\Users\\Ben\\widgetbutler\\data\\ring'
 const logf = path.join(DATA_DIR, 'server.log')
 const log = (...a) => fs.appendFileSync(logf, new Date().toISOString() + ' ' + a.join(' ').replace(/[A-Za-z0-9_\-\.]{60,}/g, '***') + '\n')
@@ -47,6 +49,7 @@ body{margin:0;background:#16161a;color:#fff;font-family:'Segoe UI Variable Displ
 .t{opacity:.7;font-size:13px;margin-top:12px}.live{color:#ff4d4d;font-weight:600}</style></head><body>${body}</body></html>`
 
 http.createServer(async (req, res) => {
+  if (!HOSTS.includes(String(req.headers.host || '').toLowerCase())) return json(res, 403, { error: 'bad host' })
   const u = new URL(req.url, 'http://x'); const p = u.pathname.split('/').filter(Boolean)
   try {
     if (u.pathname === '/api/cameras') {

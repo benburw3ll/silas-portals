@@ -17,7 +17,7 @@ const CFG = path.join(H, 'config.json'); export let cfg = {}; try { cfg = JSON.p
 const saveCfg = () => fs.writeFileSync(CFG, JSON.stringify(cfg, null, 2))
 hooks.send = (res, chat) => send(res, chat)
 // One entry per widget folder with a widget.json, plus their daemons (see registry.mjs): name, script, exe, args, match, daemon.
-export const WIDGETS = reg.WIDGETS
+export const WIDGETS = reg.WIDGETS, isWidget = reg.isWidget
 const sh = (exe, args) => new Promise((res, rej) => execFile(exe, args, { windowsHide: true, maxBuffer: 1 << 24 }, (e, o) => e ? rej(e) : res(o)))
 async function procs() {
   const o = await sh(PS, ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe' or Name='node.exe'\" | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"])
@@ -41,7 +41,7 @@ export function spawnWidget(k) { const w = WIDGETS[k]
   spawn('C:\\Windows\\System32\\wscript.exe', [P.HUB + '\\run-hidden.vbs', w.exe, ...w.args], { detached: true, stdio: 'ignore', cwd: path.dirname(w.script) }).unref() }
 export const restarting = new Set()
 export async function hRestart(arg) {
-  const k = (arg || '').toLowerCase().replace(/[\s-]/g, ''); const w = WIDGETS[k]
+  const k = (arg || '').toLowerCase().replace(/[\s-]/g, ''); const w = isWidget(k) ? WIDGETS[k] : null
   if (!w) return { text: 'Usage: /restart &lt;widget&gt;\nWidgets: ' + Object.keys(WIDGETS).join(', '), buttons: Object.keys(WIDGETS).map(x => [{ text: WIDGETS[x].name, callback_data: 'restart:' + x }]) }
   restarting.add(k)
   try {
@@ -73,7 +73,7 @@ Commands:
 /reset — clear AI conversation memory
 /show [widget|all], /hide [widget|all] — show or hide widgets
 /help — this list
-Alerts: Ring motion/ding, widget crashes, Ring server down, and POST http://127.0.0.1:8766/alert`
+Alerts: Ring motion/ding, widget crashes, Ring server down, and POST http://127.0.0.1:8766/alert (with a hub token)`
 export async function dispatch(text, chat = cfg.chatId) {
   if (!text.trim().startsWith('/')) return hAsk(text, chat)
   const [cmd0, ...rest] = text.trim().split(/\s+/); const cmd = cmd0.toLowerCase().replace(/@.*$/, ''); const arg = rest.join(' ')
@@ -115,10 +115,12 @@ export const LABELS = { ...reg.LABELS, get_status: 'See which widgets run', widg
 const memory = new Map()
 const md2html = s => esc(s).replace(/^\s*[-*] /gm, '• ').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
 async function runTool(tc, chat) {
-  const t = AI_TOOLS.find(x => x.def.name === tc.function.name); let res
+  const t = AI_TOOLS.find(x => x.def.name === tc.function.name), t0 = Date.now(); let res
   try { res = !t ? { ok: false, error: 'unknown tool' } : !R.toolOn(t.def.name) ? { ok: false, error: 'This tool is switched off in the Bot settings.' } : await t.run(JSON.parse(tc.function.arguments || '{}'), chat) } catch (e) { res = { ok: false, error: e.message } }
-  log('tool', tc.function.name, tc.function.arguments, '->', JSON.stringify(res).slice(0, 300))
-  return cut(JSON.stringify(res), 8000)
+  // Metadata only: the arguments and results are the owner's data (weights, journal entries, meals).
+  const out = JSON.stringify(res)
+  log('tool', t ? t.def.name : 'unknown', res?.ok === false ? 'error' : 'ok', `${Date.now() - t0}ms`, `args ${(tc.function.arguments || '').length}`, `result ${out?.length ?? 0}`)
+  return cut(out, 8000)
 }
 export async function hAsk(q, chat = cfg.chatId) {
   q = (q || '').trim(); if (!q) return { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
@@ -164,12 +166,15 @@ export async function send(res, chat = cfg.chatId) {
     try { r = await tg('sendMessage', body) } catch (e) { if (!/parse entities/i.test(e.message)) throw e; r = await tg('sendMessage', { ...body, parse_mode: undefined, text: body.text.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') }) } }
   return r
 }
-export const alert = t => cfg.chatId ? send({ text: '🔔 ' + t }).catch(e => log('alert send err', e.message)) : log('alert dropped (no chat)', t)
+export const alert = t => cfg.chatId ? send({ text: '🔔 ' + t }).catch(e => log('alert send err', e.message)) : log('alert dropped (no chat)', 'len', String(t).length)
+// The log gets the command name, never the message: "/plan <change>" -> "/plan", plain text -> "ask".
+const cmdName = text => !text.startsWith('/') ? 'ask' : '/' + (/^\/([a-z_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() || '?')
 async function run(text, chat) {
-  let iv
+  let iv; const t0 = Date.now()
   try { if (!text.startsWith('/')) { const typing = () => tg('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {}); typing(); iv = setInterval(typing, 4500) }
-    await send(await dispatch(text, chat), chat) }
-  catch (e) { log('cmd err', text, e.message); await send({ text: '⚠️ ' + esc(e.message) }, chat).catch(() => {}) }
+    const r = await dispatch(text, chat); await send(r, chat)
+    log('cmd', cmdName(text), 'ok', `${Date.now() - t0}ms`, `in ${text.length}`, `out ${String(r.text || '').length}`) }
+  catch (e) { log('cmd', cmdName(text), 'error', `${Date.now() - t0}ms`, `in ${text.length}`, cut(String(e.message), 200)); await send({ text: '⚠️ ' + esc(e.message) }, chat).catch(() => {}) }
   finally { clearInterval(iv) }
 }
 // Updates run one at a time in arrival order, but off the polling loop, so a slow AI answer never stalls getUpdates or button presses.
@@ -249,14 +254,16 @@ export async function hueCallback(kind, id, q, o = {}) {
   if (q?.message) await edit({ chat_id: q.message.chat.id, message_id: q.message.message_id, text, parse_mode: 'HTML' }).catch(x => log('edit err', x.message))
   return text
 }// ---------- local alert endpoint ----------
+// POST /alert body: JSON { text } or { message }, or plain text. Returns [status, body]. hub.mjs's api() routes it after its Host and token checks.
+export async function postAlert(b) {
+  let t = b; try { const j = JSON.parse(b); t = j.text || j.message || b } catch {}
+  if (!cfg.chatId) return [503, 'no chat']
+  try { await send({ text: '🔔 ' + esc(t) }); return [200, 'ok'] } catch { return [502, 'send failed'] }
+}
+// Every request, /alert included, goes through api(); without the hub (node bot.mjs) there is no API, so nothing is served.
 function alertServer(api) {
-  http.createServer((req, res) => {
-    if (!(req.method === 'POST' && req.url.startsWith('/alert'))) { if (api) return api(req, res); res.writeHead(404); return res.end() }
-    let b = ''; req.on('data', d => { b += d; if (b.length > 8000) req.destroy() })
-    req.on('end', async () => { let t = b; try { const j = JSON.parse(b); t = j.text || j.message || b } catch {}
-      if (!cfg.chatId) { res.writeHead(503); return res.end('no chat') }
-      try { await send({ text: '🔔 ' + esc(t) }); res.writeHead(200); res.end('ok') } catch (e) { res.writeHead(502); res.end('send failed') } })
-  }).listen(8766, '127.0.0.1', () => log('alert endpoint 127.0.0.1:8766'))
+  http.createServer((req, res) => { if (api) return api(req, res); res.writeHead(404); res.end() })
+    .listen(8766, '127.0.0.1', () => log('alert endpoint 127.0.0.1:8766'))
 }
 if (process.argv[2] === 'test') import('./actions.mjs').then(async () => { const r = await dispatch(process.argv.slice(3).join(' ')); console.log(r.text, r.photo ? `[photo ${r.photo.length} bytes]` : '', r.buttons ? `[${r.buttons.length} button rows]` : '', r.tools ? `[tools: ${r.tools.join(', ') || 'none'}]` : '') })
 else if (process.argv[1]?.endsWith('bot.mjs')) startBot()

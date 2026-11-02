@@ -17,6 +17,8 @@ export const WIDGETS = Object.fromEntries([
   ...MANIFESTS.map(m => [m.key, proc(m.key, m.name, m.entry)]),
   ...MANIFESTS.flatMap(m => (m.daemons || []).map(d => [d.key, proc(m.key, d.name, d.entry, { daemon: true })])),
 ])
+// Widget keys come from URLs, Telegram and AI tool calls: only WIDGETS' own keys count, so "constructor" or "__proto__" is no widget.
+export const isWidget = k => typeof k === 'string' && Object.hasOwn(WIDGETS, k)
 // Imported relative to this file (not P.WIDGETS), so bot.mjs's own imports of a widget's tools.mjs get the same module.
 const mods = Object.fromEntries(await Promise.all(MANIFESTS.map(async m =>
   [m.key, fs.existsSync(path.join(P.WIDGETS, m.key, 'tools.mjs')) ? await import(new URL(`../widgets/${m.key}/tools.mjs`, import.meta.url)) : {}])))

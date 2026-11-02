@@ -1,13 +1,13 @@
 // WidgetButler supervisor: launches widgets hidden, restarts crashed ones with backoff, show/hide over named pipes.
 import fs from 'node:fs'; import net from 'node:net'
 import * as P from '../shared/paths.mjs'
-import { WIDGETS, widgetStates, restarting, alert, log, spawnWidget } from './bot.mjs'
+import { WIDGETS, isWidget, widgetStates, restarting, alert, log, spawnWidget } from './bot.mjs'
 const STATE = P.DATA + '\\hub-state.json'
 export const state = (() => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return {} } })()
 state.hidden ||= {}; state.stopped ||= {}
 export const saveState = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2))
 // Daemons (such as the Ring server) have no window, so no pipe to show or hide.
-export const hasIpc = k => !WIDGETS[k]?.daemon
+export const hasIpc = k => isWidget(k) && !WIDGETS[k].daemon
 // The widget pipe serves one client at a time; a busy pipe (another ping/command in flight) is retried until the deadline
 // instead of failing at once, so a command is sent exactly once.
 export function pipe(name, cmd, timeout = 3500) {
@@ -31,7 +31,7 @@ export async function list() {
 }
 export async function setVisible(key, cmd) {
   const keys = key === 'all' ? Object.keys(WIDGETS).filter(hasIpc) : [key]
-  if (!keys.every(k => WIDGETS[k] && hasIpc(k))) return { ok: false, error: `Unknown or non-visual widget "${key}"` }
+  if (!keys.every(k => isWidget(k) && hasIpc(k))) return { ok: false, error: `Unknown or non-visual widget "${key}"` }
   if (key === 'all' && cmd === 'toggle') { const l = await list(); cmd = l.some(x => x.ipc && x.running && x.visible) ? 'hide' : 'show' }
   const out = {}
   // Parallel, with a long timeout: a widget whose UI thread is busy (e.g. usage refresh) still applies the queued command.
@@ -46,9 +46,9 @@ async function applyHidden(k) {
   for (let i = 0; i < 30; i++) { const r = await pipe(k, 'hide', 1500); if (r) return; await new Promise(z => setTimeout(z, 1500)) }
 }
 export function launch(k) { spawnWidget(k); log('supervisor launched', k); applyHidden(k) }
-export async function start(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; delete state.stopped[k]; saveState()
+export async function start(k) { if (!isWidget(k)) return { ok: false, error: 'unknown widget' }; delete state.stopped[k]; saveState()
   if ((await widgetStates())[k].length) return { ok: true, already: true }; launch(k); await new Promise(z => setTimeout(z, 5000)); return { ok: (await widgetStates())[k].length > 0 } }
-export async function stop(k) { if (!WIDGETS[k]) return { ok: false, error: 'unknown widget' }; state.stopped[k] = true; saveState()
+export async function stop(k) { if (!isWidget(k)) return { ok: false, error: 'unknown widget' }; state.stopped[k] = true; saveState()
   for (const p of (await widgetStates())[k]) { try { process.kill(p) } catch {} }; await new Promise(z => setTimeout(z, 1500)); return { ok: (await widgetStates())[k].length === 0 } }
 export const afterRestart = k => applyHidden(k)
 const crashes = {}, nextTry = {}
