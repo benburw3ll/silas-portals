@@ -18,7 +18,18 @@ describe('loadConfig', () => {
       allowedOrigins: APP_ORIGINS,
       legacyRoot: null,
       keyProvider: 'keyring',
+      bootstrapToken: null,
     })
+  })
+
+  it('accepts a bootstrap token only if it is long enough', () => {
+    const token = 'b'.repeat(43)
+    expect(
+      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_BOOTSTRAP_TOKEN: token }).bootstrapToken,
+    ).toBe(token)
+    expect(() =>
+      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_BOOTSTRAP_TOKEN: 'short' }),
+    ).toThrow(/WIDGETBUTLER_BOOTSTRAP_TOKEN/)
   })
 
   it('lets dev and tests keep the master key in a file', () => {

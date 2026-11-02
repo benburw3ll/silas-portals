@@ -1,9 +1,11 @@
 // The core process: read config, start, and stop cleanly on signals or when the shell goes away.
-import { ConfigError, loadConfig } from './config.ts'
+import { ConfigError, loadConfig, SENSITIVE_ENV } from './config.ts'
 import { startCore } from './core.ts'
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env)
+  // Read once, then gone: nothing core spawns later inherits the bootstrap token.
+  for (const name of SENSITIVE_ENV) Reflect.deleteProperty(process.env, name)
   const core = await startCore(config)
 
   const shutdown = (reason: string) => {

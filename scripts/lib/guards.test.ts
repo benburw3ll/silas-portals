@@ -12,6 +12,7 @@ const fake = {
   anthropic: 'sk-' + 'ant-' + 'a'.repeat(40),
   telegram: '123456789' + ':AA' + 'b'.repeat(33),
   privateKey: '-----BEGIN ' + 'PRIVATE KEY-----',
+  widgetButler: 'wb' + '_' + 'c'.repeat(43),
 }
 
 const diffAdding = (file: string, lines: string[], start = 1) =>
@@ -56,11 +57,11 @@ describe('scanAddedLines', () => {
     expect(JSON.stringify(findings)).not.toContain(fake.anthropic)
   })
 
-  it('recognises Telegram tokens and private keys', () => {
-    const kinds = scanAddedLines(diffAdding('x.txt', [fake.telegram, fake.privateKey])).map(
-      (f) => f.kind,
-    )
-    expect(kinds).toEqual(['Telegram bot token', 'private key'])
+  it('recognises Telegram tokens, private keys and our own API tokens', () => {
+    const kinds = scanAddedLines(
+      diffAdding('x.txt', [fake.telegram, fake.privateKey, fake.widgetButler]),
+    ).map((f) => f.kind)
+    expect(kinds).toEqual(['Telegram bot token', 'private key', 'WidgetButler API token'])
   })
 
   it('ignores removed and context lines, and lines with the allow marker', () => {

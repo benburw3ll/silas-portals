@@ -36,6 +36,7 @@ const SECRET_PATTERNS: readonly { kind: string; pattern: RegExp }[] = [
   { kind: 'GitHub token', pattern: /\bgh[pousr]_[A-Za-z0-9]{36,}/ },
   { kind: 'private key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { kind: 'JSON web token', pattern: /\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/ },
+  { kind: 'WidgetButler API token', pattern: /\bwb_[A-Za-z0-9_-]{40,}/ },
 ]
 
 /** A line containing this marker is not scanned; use it only for deliberate fake values. */
