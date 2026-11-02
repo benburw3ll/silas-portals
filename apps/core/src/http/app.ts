@@ -1,10 +1,14 @@
 import { Hono } from 'hono'
+import type { TokenRegistry } from '../auth/tokens.ts'
 import type { Logger } from '../log.ts'
 import { API_VERSION, APP_VERSION } from '../version.ts'
+import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
+import { authRoutes } from './routes/auth.ts'
 
 export interface AppDeps {
   log: Logger
+  tokens: TokenRegistry
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -30,6 +34,7 @@ export function createApp(deps: AppDeps): Hono {
   })
   app.use(hostOriginGuard({ port: deps.port, allowedOrigins: deps.allowedOrigins }))
 
+  // The only route without a token: the shell polls it while core starts.
   app.get('/v1/health', (c) =>
     c.json({
       ok: true,
@@ -38,6 +43,11 @@ export function createApp(deps: AppDeps): Hono {
       uptimeMs: Date.now() - deps.startedAt,
     }),
   )
+
+  const v1 = new Hono<{ Variables: AuthVariables }>()
+  v1.use(requireToken(deps.tokens))
+  v1.route('/auth', authRoutes(deps.tokens))
+  app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))
   app.onError((err, c) => {

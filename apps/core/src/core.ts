@@ -11,6 +11,8 @@ import { createApp } from './http/app.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
+import { ADMIN } from './auth/scopes.ts'
+import { TokenRegistry } from './auth/tokens.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
@@ -21,6 +23,7 @@ export interface RunningCore {
   log: Logger
   db: Db
   secrets: SecretStore
+  tokens: TokenRegistry
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -44,6 +47,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
 
   const db = openDatabase(paths.db)
   let secrets: SecretStore
+  let tokens: TokenRegistry
   try {
     const { applied } = await migrate(db.sqlite, [CORE_MIGRATIONS], {
       beforeApply: async () => {
@@ -60,6 +64,9 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
         : keyringProvider(config.home)
     secrets = await SecretStore.open(db, await keys.loadOrCreateKey(), scrubber)
     log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
+
+    tokens = await TokenRegistry.open(db, scrubber)
+    if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
   } catch (err) {
     db.close()
     throw err
@@ -67,7 +74,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
 
   let port = 0
   const startedAt = Date.now()
-  const app = createApp({ log, allowedOrigins: config.allowedOrigins, port: () => port, startedAt })
+  const app = createApp({
+    log,
+    tokens,
+    allowedOrigins: config.allowedOrigins,
+    port: () => port,
+    startedAt,
+  })
   const server = await listen(app.fetch, config.port).catch((err: unknown) => {
     db.close()
     throw err
@@ -98,7 +111,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     })()
     return stopping
   }
-  return { port, paths, log, db, secrets, stop }
+  return { port, paths, log, db, secrets, tokens, stop }
 }
 
 function listen(fetch: Parameters<typeof serve>[0]['fetch'], port: number): Promise<ServerType> {

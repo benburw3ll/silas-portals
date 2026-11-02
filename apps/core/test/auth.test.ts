@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { hasScope } from '../src/auth/scopes.ts'
+import { TokenRegistry, TOKEN_PREFIX } from '../src/auth/tokens.ts'
+import { Scrubber } from '../src/secrets/scrubber.ts'
+import { randomToken, testApp, type TestApp } from './helpers.ts'
+
+let t: TestApp
+beforeEach(async () => {
+  t = await testApp()
+})
+
+describe('hasScope', () => {
+  it('lets admin do anything, and matches exact scopes and prefix wildcards', () => {
+    expect(hasScope(['admin'], 'plugin:usage')).toBe(true)
+    expect(hasScope(['plugin:usage'], 'plugin:usage')).toBe(true)
+    expect(hasScope(['plugin:*'], 'plugin:usage')).toBe(true)
+    expect(hasScope(['plugin:usage'], 'plugin:hue')).toBe(false)
+    expect(hasScope(['plugin:usage'], 'admin')).toBe(false)
+    expect(hasScope([], 'plugin:usage')).toBe(false)
+  })
+})
+
+describe('TokenRegistry', () => {
+  it('stores only a hash, and finds the token again after a restart', async () => {
+    const created = await t.tokens.create('cli', ['admin'])
+    expect(created.token.startsWith(TOKEN_PREFIX)).toBe(true)
+    const stored = JSON.stringify(t.db.sqlite.prepare('SELECT * FROM tokens').all())
+    expect(stored).not.toContain(created.token)
+
+    const reopened = await TokenRegistry.open(t.db, new Scrubber())
+    expect(reopened.verify(created.token)?.name).toBe('cli')
+  })
+
+  it.each([undefined, '', 'constructor', '__proto__', 'toString', 'x'.repeat(64)])(
+    'finds nothing for %j',
+    (candidate) => {
+      expect(t.tokens.verify(candidate)).toBeNull()
+    },
+  )
+
+  it('keeps ephemeral tokens out of the database', () => {
+    t.tokens.addEphemeral(randomToken(), 'shell', ['admin'])
+    expect(t.db.sqlite.prepare('SELECT count(*) AS n FROM tokens').get()).toEqual({ n: 0 })
+    expect(() => t.tokens.addEphemeral('short', 'x', ['admin'])).toThrow(/at least/)
+  })
+})
+
+describe('/v1/auth', () => {
+  it('needs a bearer token', async () => {
+    expect((await t.call('GET', '/v1/auth/whoami')).status).toBe(401)
+    for (const token of ['constructor', '__proto__', randomToken()]) {
+      expect((await t.call('GET', '/v1/auth/whoami', { token })).status).toBe(401)
+    }
+    const res = await t.call('GET', '/v1/auth/whoami', {
+      headers: { authorization: `Basic ${t.admin}` },
+    })
+    expect(res.status).toBe(401)
+  })
+
+  it('tells a token who it is', async () => {
+    const res = await t.call('GET', '/v1/auth/whoami', { token: t.admin })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ name: 'shell', scopes: ['admin'], ephemeral: true })
+  })
+
+  it('lets admin create, list and revoke tokens; the token shows only once', async () => {
+    const created = await t.call('POST', '/v1/auth/tokens', {
+      token: t.admin,
+      body: { name: 'widget:usage', scopes: ['plugin:usage'] },
+    })
+    expect(created.status).toBe(201)
+    const { id, token } = (await created.json()) as { id: string; token: string }
+
+    expect((await t.call('GET', '/v1/auth/whoami', { token })).status).toBe(200)
+    const listed = await (await t.call('GET', '/v1/auth/tokens', { token: t.admin })).text()
+    expect(listed).toContain(id)
+    expect(listed).not.toContain(token)
+
+    expect((await t.call('DELETE', `/v1/auth/tokens/${id}`, { token: t.admin })).status).toBe(204)
+    expect((await t.call('GET', '/v1/auth/whoami', { token })).status).toBe(401)
+    expect((await t.call('DELETE', `/v1/auth/tokens/${id}`, { token: t.admin })).status).toBe(404)
+  })
+
+  it('refuses token management to non-admin tokens', async () => {
+    const { token } = await t.tokens.create('widget:usage', ['plugin:usage'])
+    for (const [method, path] of [
+      ['GET', '/v1/auth/tokens'],
+      ['POST', '/v1/auth/tokens'],
+      ['DELETE', '/v1/auth/tokens/tok_x'],
+    ] as const) {
+      const body = method === 'POST' ? { name: 'x', scopes: ['admin'] } : undefined
+      const res = await t.call(method, path, { token, body })
+      expect(res.status).toBe(403)
+    }
+  })
+
+  it('validates new tokens', async () => {
+    for (const body of [
+      { name: '', scopes: ['admin'] },
+      { name: 'x', scopes: [] },
+      { name: 'x', scopes: ['Bad Scope'] },
+      null,
+    ]) {
+      expect((await t.call('POST', '/v1/auth/tokens', { token: t.admin, body })).status).toBe(400)
+    }
+  })
+})

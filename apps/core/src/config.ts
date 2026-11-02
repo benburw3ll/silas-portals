@@ -23,6 +23,8 @@ export interface Config {
   legacyRoot: string | null
   /** Where the master key lives: Credential Manager, or a file in the home (dev and tests only). */
   keyProvider: 'keyring' | 'file'
+  /** An admin token the shell passes at spawn; kept in memory only, never stored. */
+  bootstrapToken: string | null
 }
 
 export class ConfigError extends Error {
@@ -61,6 +63,7 @@ const Env = z.object({
     .pipe(z.array(DevOrigin)),
   WIDGETBUTLER_LEGACY_ROOT: z.string().trim().min(1).optional(),
   WIDGETBUTLER_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
+  WIDGETBUTLER_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
 })
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
@@ -92,5 +95,9 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     allowedOrigins: [...APP_ORIGINS, ...e.WIDGETBUTLER_DEV_ORIGINS],
     legacyRoot: e.WIDGETBUTLER_LEGACY_ROOT ?? null,
     keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
+    bootstrapToken: e.WIDGETBUTLER_BOOTSTRAP_TOKEN ?? null,
   }
 }
+
+/** Environment variables core reads but must not pass on to anything it spawns. */
+export const SENSITIVE_ENV = ['WIDGETBUTLER_BOOTSTRAP_TOKEN'] as const

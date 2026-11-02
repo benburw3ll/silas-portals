@@ -26,3 +26,13 @@ export const secrets = sqliteTable('secrets', {
   ciphertext: blob('ciphertext', { mode: 'buffer' }).notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/** API tokens. Only a SHA-256 hash is stored; the token itself is shown once, at creation. */
+export const tokens = sqliteTable('tokens', {
+  id: text('id').primaryKey(),
+  /** Who holds it, e.g. "cli" or "widget:usage". */
+  name: text('name').notNull(),
+  hash: text('hash').notNull().unique(),
+  scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull(),
+  createdAt: text('created_at').notNull(),
+})
