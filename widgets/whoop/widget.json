@@ -1,0 +1,9 @@
+{
+  "name": "WHOOP",
+  "order": 8,
+  "entry": "whoop-widget.ps1",
+  "about": "recovery, HRV, resting heart rate, strain, sleep",
+  "callers": [
+    "whoop"
+  ]
+}

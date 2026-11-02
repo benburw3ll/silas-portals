@@ -1,0 +1,9 @@
+{
+  "name": "Meal",
+  "order": 5,
+  "entry": "meal-widget.ps1",
+  "about": "the coach's meal plan, the daily food checklist, supplement and medication pins, adherence",
+  "callers": [
+    "meal"
+  ]
+}

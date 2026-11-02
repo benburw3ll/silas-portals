@@ -6,7 +6,8 @@ const STATE = P.DATA + '\\hub-state.json'
 export const state = (() => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')) } catch { return {} } })()
 state.hidden ||= {}; state.stopped ||= {}
 export const saveState = () => fs.writeFileSync(STATE, JSON.stringify(state, null, 2))
-export const hasIpc = k => k !== 'ringserver'
+// Daemons (such as the Ring server) have no window, so no pipe to show or hide.
+export const hasIpc = k => !WIDGETS[k]?.daemon
 // The widget pipe serves one client at a time; a busy pipe (another ping/command in flight) is retried until the deadline
 // instead of failing at once, so a command is sent exactly once.
 export function pipe(name, cmd, timeout = 3500) {

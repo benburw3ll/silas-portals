@@ -1,0 +1,14 @@
+{
+  "name": "Ring",
+  "order": 7,
+  "entry": "ring-widget.ps1",
+  "about": "doorbell camera, visitors, motion",
+  "callers": [],
+  "daemons": [
+    {
+      "key": "ringserver",
+      "name": "Ring server",
+      "entry": "server.mjs"
+    }
+  ]
+}

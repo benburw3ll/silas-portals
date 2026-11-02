@@ -6,8 +6,10 @@ import * as sup from './supervisor.mjs'
 import * as gw from './ai/gateway.mjs'
 import { describe, runAction, ACTIONS } from './actions.mjs'
 import * as R from './rules.mjs'
+import * as reg from './registry.mjs'
 const TOK_FILE = P.SECRETS + '\\hub-tokens.json'
-const CALLERS = ['tray', 'panel', 'cli', 'telegram', 'meal', 'hue', 'gratitude', 'reflection', 'physique', 'usage', 'whoop']
+// The hub's own callers, then each widget's (the "callers" in its widget.json). A new one gets a token on the next hub start.
+const CALLERS = ['tray', 'panel', 'cli', 'telegram', ...reg.CALLERS]
 // Only these callers may change the bot's settings (its rules are instructions to the AI); widget tokens can read them.
 const ADMIN = ['panel', 'cli', 'tray']
 // Requests must name the hub by its local address, so a web page that rebinds its DNS name to 127.0.0.1 can't read the panel (and its token).
@@ -22,7 +24,7 @@ const PANEL = fs.readFileSync(P.HUB + '\\panel\\index.html', 'utf8')
 // What the Bot tab shows: the settings, the built-in rules, each widget's tools with on/off, and the exact system prompt.
 function botView() { const s = R.get()
   return { settings: s, core: R.coreRules(s), system: R.buildSystem(bot.GROUPS, s),
-    groups: bot.GROUPS.map(g => ({ key: g.key, name: g.name, about: g.about, tools: g.tools.map(n => ({ name: n, description: ACTIONS[n]?.def.description || '', on: R.toolOn(n, s) })) })) } }
+    groups: bot.GROUPS.map(g => ({ key: g.key, name: g.name, about: g.about, tools: g.tools.map(n => ({ name: n, label: bot.LABELS[n] || n.replace(/_/g, ' '), description: ACTIONS[n]?.def.description || '', on: R.toolOn(n, s) })) })) } }
 function api(req, res) {
   (async () => {
     const u = new URL(req.url, 'http://x'), seg = u.pathname.split('/').filter(Boolean)

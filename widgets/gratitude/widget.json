@@ -1,0 +1,10 @@
+{
+  "name": "Gratitude",
+  "order": 2,
+  "entry": "gratitude-widget.ps1",
+  "about": "gratitude journal and reflections",
+  "callers": [
+    "gratitude",
+    "reflection"
+  ]
+}

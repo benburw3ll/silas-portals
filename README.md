@@ -15,8 +15,9 @@ All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and sha
 | Hub / Telegram bot | `hub` | WidgetButler.lnk | Plain-language messages routed by Claude to the right widget's tools (lights, weight, meals, WHOOP, gratitude, Ring...), /status /restart /hue /ring /usage /meal /rules, alerts on 127.0.0.1:8766, hub window from the tray | `data/hub/` (`bot.json` = bot settings), `secrets/telegram.json` |
 
 ## Layout
-- `widgets/<name>/` - each widget's PowerShell UI and its AI helper scripts
-- `hub/` - Node hub (`hub.mjs`, `bot.mjs`, AI gateway), started hidden by `start-hub.vbs`
+- `widgets/<key>/` - one folder per widget: `widget.json` (manifest the hub reads), the PowerShell UI `<key>-widget.ps1`, its AI helper scripts, and `tools.mjs` (what the Telegram bot can do with it)
+- `hub/` - Node hub (`hub.mjs`, `bot.mjs`, `registry.mjs` that loads the widgets, AI gateway), started hidden by `start-hub.vbs`. `node hub/check-widgets.mjs` checks every widget is wired in
+- `.claude/skills/` - `create-widget` (add a widget) and a `<key>-widget` skill per widget
 - `shared/` - `paths.ps1` / `paths.mjs` (all locations), `hub-client.ps1`, `layout-lib.ps1`, `lock-lib.ps1`
 - `data/` - runtime JSON/CSV/jsonl and logs (git-ignored)
 - `secrets/` - API keys and tokens, locked to Ben's account (git-ignored)

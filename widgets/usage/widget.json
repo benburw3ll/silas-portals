@@ -1,0 +1,9 @@
+{
+  "name": "Usage",
+  "order": 1,
+  "entry": "usage-widget.ps1",
+  "about": "AI spend",
+  "callers": [
+    "usage"
+  ]
+}

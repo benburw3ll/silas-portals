@@ -105,16 +105,13 @@ function renderBot(){const d=draft;
  if(document.activeElement!==$('owner'))$('owner').value=d.owner;
  $('rules').innerHTML=d.rules.length?d.rules.map((r,i)=>`<div class="row">${sw(r.on,`data-rule-on="${i}"`,'Rule on')}<div class="grow ${r.on?'':'off-text'}"><textarea rows="1" maxlength="300" data-rule-text="${i}" aria-label="Rule ${i+1}">${esc(r.text)}</textarea></div><span class="badge ${esc(r.from)}" title="Added ${esc(r.added)}">${esc(FROM[r.from]||r.from)}</span><button class="x" data-rule-del="${i}" title="Delete rule" aria-label="Delete rule ${i+1}">×</button></div>`).join(''):'<p class="m">No rules yet.</p>';
  $('core').innerHTML=view.core.map(r=>`<li>${esc(r.replace(/^Save a rule with bot_rules/,'Save a new rule'))}</li>`).join('');
- $('groups').innerHTML=view.groups.map(g=>`<div class="group"><b>${esc(g.name)}</b><div class="m">${esc(g.about)}</div>${g.tools.map(t=>`<div class="tool" title="${esc(t.description)}">${sw(d.tools[t.name]!==false,`data-tool="${esc(t.name)}"`,t.name)}<span class="${d.tools[t.name]===false?'off-text':''}">${esc(nice(t.name))}</span></div>`).join('')}</div>`).join('');
+ $('groups').innerHTML=view.groups.map(g=>`<div class="group"><b>${esc(g.name)}</b><div class="m">${esc(g.about)}</div>${g.tools.map(t=>`<div class="tool" title="${esc(t.description)}">${sw(d.tools[t.name]!==false,`data-tool="${esc(t.name)}"`,t.name)}<span class="${d.tools[t.name]===false?'off-text':''}">${esc(t.label)}</span></div>`).join('')}</div>`).join('');
  for(const k of ['hue_on_hours','hue_snooze_min'])if(document.activeElement!==$(k))$(k).value=d.alerts[k];
  for(const k of ['asks_per_day','memory_turns'])if(document.activeElement!==$(k))$(k).value=d.limits[k];
  $('alertSw').innerHTML=ALERTS.map(([k,l])=>`<label class="line">${sw(d.alerts[k],`data-alert="${k}"`,l)}${esc(l)}</label>`).join('');
  const c=usage?.caps;$('caps').textContent=c?`AI spend caps: $${c.daily_usd} a day, $${c.monthly_usd} a month, $${c.total_usd} in total (hub\\ai-config.json). Telegram questions stop when a cap is reached.`:'';
  $('sys').textContent=view.system;$('sysNote').textContent=dirty()?'This is the saved version. Save to see your changes here.':'Exactly what the bot is told before every message, built from the settings above.';
  $('savebar').hidden=!dirty()}
-// Friendly names for the tool switches; the raw tool name is in the tooltip with its description.
-const NICE={hue_status:'See lights and scenes',hue_set:'Turn lights on/off, dim, scenes',hue_mood:'Set colors from a description',weight_history:'Read weigh-ins',weight_log:'Log a weigh-in',meal_today:"Read today's checklist",meal_plan:'Read the meal plan',meal_check:'Check off items',meal_edit_plan:'Edit the meal plan',meal_end_day:'End the meal day',meal_ask:'Analyse adherence',whoop_data:'Read recovery, strain, sleep',physique_checkins:'Read check-ins',gratitude_entries:'Read entries',gratitude_add:'Add an entry',ring_events:'Read doorbell events',ring_snapshot:'Take a snapshot',ai_usage:'Read AI spend',get_status:'See which widgets run',widget_visibility:'Show/hide widgets',widget_power:'Start/stop widgets',restart_widget:'Restart widgets',bot_rules:'Learn rules from Telegram'};
-const nice=n=>NICE[n]||n.replace(/_/g,' ');
 document.addEventListener('input',e=>{const t=e.target,d=draft;if(!d||!t.closest('#tab-bot'))return;
  if(t.id==='owner')d.owner=t.value;
  else if(t.dataset.ruleText!=null)d.rules[+t.dataset.ruleText].text=t.value;

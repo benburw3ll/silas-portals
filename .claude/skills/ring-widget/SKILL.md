@@ -1,0 +1,37 @@
+---
+name: ring-widget
+description: The Ring doorbell desktop widget in WidgetButler and its local Ring server (Node, 127.0.0.1:8765, ring-client-api) - snapshots, event history, live view, clips - plus the hub's Ring code (ring_events / ring_snapshot bot tools, /ring command, doorbell/person/motion and server-down Telegram alerts). Use when changing, debugging or answering questions about the Ring widget, the Ring server, Ring login/tokens or Ring alerts.
+---
+
+# Ring widget
+
+The only widget with a daemon. `ring-widget.ps1` is the window (latest snapshot, recent events, opens live view). `server.mjs` is a small local server that holds the Ring session and serves cameras, history, snapshots, live video and clips on 127.0.0.1:8765. The widget, the hub's tools and the hub's doorbell alerts all go through that server.
+
+General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
+
+## Files
+- `widgets/ring/widget.json`: no callers. `daemons: [{ key: "ringserver", name: "Ring server", entry: "server.mjs" }]`, so the supervisor runs it with Node and gives it no show/hide.
+- `widgets/ring/ring-widget.ps1`: the window. A runspace pool (`Run`) runs the HTTP calls. `Refresh`, `SetSnap` and `Hist` render. `OpenApp` opens live view in an Edge app window with its own profile in `data\ring\edge-profile`.
+- `widgets/ring/server.mjs`: the endpoints are `/api/health`, `/api/cameras`, `/api/history/:id?limit=`, `/api/snapshot/:id[?force=1]` (with an `x-snapshot-time` header), `/api/live/...` and `/api/clip/...`. It caches snapshots and shares one live session per camera.
+- `widgets/ring/token-store.mjs`: `getApi()`, which saves rotated refresh tokens. `login.mjs` and `ring-login.cmd` do the one-time sign-in (2FA prompt in a console).
+- `widgets/ring/package.json` and its own `node_modules` (`ring-client-api`): run `npm install` in `widgets\ring` after a fresh clone.
+- `widgets/ring/tools.mjs`: `RING`, `ringJson`, `hRingSnap`, `hRingEvents` (also used by `/ring` and the alerts) and the tools `ring_events` and `ring_snapshot` (the latter sends the photo with `hooks.send`).
+- In `hub/bot.mjs`: `watchRing` (every minute) handles "server down/up" alerts and new ding/motion events, sending a fresh snapshot with each. Seen event ids are kept in `data\hub\config.json` → `seenRing`.
+
+## Data
+- `secrets\ring-token.json`: the refresh token. It rotates automatically; never print it (the server log masks long tokens).
+- `data\ring\config.json`: `{ ffmpeg: <path> }`, needed for live view and clips.
+- `data\ring\server.log`, `data\ring\widget.log`.
+- Alert switches are in the Bot tab: `ring_ding`, `ring_person`, `ring_motion`, `ring_server_down`.
+
+## Gotchas
+- `server.mjs` still hard-codes `C:\Users\Ben\widgetbutler\data\ring` instead of using `shared/paths.mjs`. That's a known gap; fix it with `P.DATA` if you touch that file.
+- Port 8765 is the Ring server. Nothing else may use it (the WHOOP OAuth callback moved off it).
+- If the server is down, the widget, `/ring`, both tools and the alerts all fail together. Check `/api/health` first.
+- Restart the server alone with `/api/widgets/ringserver/restart`.
+
+## Check it
+1. `node hub\check-widgets.mjs`
+2. `irm http://127.0.0.1:8765/api/health`, then `irm http://127.0.0.1:8765/api/cameras`.
+3. `powershell -NoProfile -STA -ExecutionPolicy Bypass -File widgets\ring\ring-widget.ps1 -preview`, then look at `data\ring-preview.png`.
+4. Restart: `/api/widgets/ring/restart`, `/api/widgets/ringserver/restart`. Logs: `data\ring\*.log`, `data\ring-crash.log`.

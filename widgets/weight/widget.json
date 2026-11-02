@@ -1,0 +1,7 @@
+{
+  "name": "Weight",
+  "order": 6,
+  "entry": "weight-widget.ps1",
+  "about": "daily scale weigh-ins in lbs",
+  "callers": []
+}

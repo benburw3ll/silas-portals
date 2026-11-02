@@ -3,15 +3,22 @@
 Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` points here.
 
 ## Layout
-- `widgets\<name>\` - one folder per desktop widget (PowerShell/WPF): `usage`, `gratitude`, `physique`, `hue`, `meal`, `weight`, `ring`, `whoop`.
-  - `widgets\ring\server.mjs` - Ring server (Node) on **127.0.0.1:8765**; the Ring widget talks to it.
+- `widgets\<key>\` - one folder per desktop widget (PowerShell/WPF): `usage`, `gratitude`, `physique`, `hue`, `meal`, `weight`, `ring`, `whoop`. Each has:
+  - `widget.json` - manifest: `name`, `order`, `entry` (`<key>-widget.ps1`), `about` (for the bot's prompt), `callers` (hub token names its scripts use), optional `daemons`. The hub only knows a widget through this file.
+  - `<key>-widget.ps1` - the window; `<key>-ai.ps1` etc. - helpers; `tools.mjs` - the hub side: the bot's AI tools for this widget, their Bot-tab `labels`, and any Telegram handlers (`hHue`, `mealCmd`...).
+  - `widgets\ring\server.mjs` - Ring server (Node) on **127.0.0.1:8765**, declared as the Ring widget's daemon `ringserver`; the Ring widget talks to it.
   - `widgets\whoop\whoop-login.cmd` - one-time WHOOP OAuth login. Its callback port comes from `redirect_uri` (or `callback_port`) in `secrets\whoop-config.json`. Do not use 8765 (Ring); the planned callback is `http://localhost:8767/callback`.
 - `hub\` - `hub.mjs` (main program on **127.0.0.1:8766**: Telegram bot, supervisor, show/hide API, AI gateway, control panel),
-  `bot.mjs` (Telegram commands, widget table `WIDGETS`, and the per-widget AI tools `AI_TOOLS` that route plain-language messages), `supervisor.mjs` (launch/restart, named-pipe show/hide),
+  `registry.mjs` (reads every `widgets\*\widget.json` and `tools.mjs`: builds `WIDGETS`, the widget tools and prompt `GROUPS`, Bot-tab labels and AI `CALLERS`; read once at hub start), `lib.mjs` (helpers shared by the hub and the widgets' `tools.mjs`: `log`, `tool()`, file/date helpers, `runPs`, `hooks`), `check-widgets.mjs` (checks every widget is wired in everywhere),
+  `bot.mjs` (Telegram commands and alerts, the hub's own AI tools, and the AI loop that routes plain-language messages to the widgets' tools), `supervisor.mjs` (launch/restart, named-pipe show/hide),
   `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `rules.mjs` (bot settings, see below), `ai\` (gateway, cost caps), `ai-config.json`,
   `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
 - `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgetbutler-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
+- `.claude\skills\` - `create-widget` (how to add a widget, its templates, and the widget conventions) and one `<key>-widget` skill per widget (files, data formats, hub side, gotchas, how to check it). Other agents: read these as plain docs.
 - `docs\ARCHITECTURE.md`, `README.md`.
+
+## Adding or changing a widget
+Follow `.claude\skills\create-widget\SKILL.md`. Never add a widget by editing `WIDGETS`, `AI_TOOLS`, `GROUPS`, `CALLERS` or the panel; add the folder with its `widget.json`. After any widget change run `node hub\check-widgets.mjs` (must report 0 errors), and update that widget's skill when its files, data formats or tools change.
 
 Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget` folders (or the old hub dot-folder in `~\`), Desktop script paths, or `*.old-2026-11-01` folders.
 
@@ -31,7 +38,7 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All A
 
 ## Bot settings (Bot tab)
 `hub\rules.mjs` owns `data\hub\bot.json`: owner name, the owner's rules (on/off, from `default` / `panel` / `telegram`), tools switched off, alerts (`hue_on_hours`, `hue_snooze_min`, Ring ding/person/motion, widget down, Ring server down) and limits (`asks_per_day`, `memory_turns`). It is re-read whenever the file changes, and every value is clamped on load and save.
-- The Telegram system prompt is built by `buildSystem()`: a widget list generated from `GROUPS` in `bot.mjs` (only switched-on tools), the fixed `CORE_RULES`, then the owner's rules. A new AI tool must be added to a group in `GROUPS`, or the prompt won't list it.
+- The Telegram system prompt is built by `buildSystem()`: a widget list generated from `GROUPS` in `bot.mjs` (only switched-on tools), the fixed `CORE_RULES`, then the owner's rules. A widget's tools form its group automatically (from its `tools.mjs`, with `about` from its `widget.json`); a new hub-level tool must be added to a group in `GROUPS` in `bot.mjs`, or the prompt won't list it.
 - `GET /api/bot` returns the settings, core rules, groups and the exact prompt; `PUT /api/bot` (partial settings) is allowed only for the `panel`, `cli` and `tray` tokens, and so is `POST /api/actions/bot_rules`.
 - The bot adds rules itself through the `bot_rules` tool when told "from now on ..."; `/rules` lists them.
 - Tool switches only limit the bot; `POST /api/actions/<name>` ignores them.
@@ -64,9 +71,9 @@ dotnet publish hub\tray -c Release -o hub\tray\bin
 The hub restarts `hub\tray\bin\WidgetButlerTray.exe` within a minute (or start it yourself; `--open` opens the hub window at start). The hub window uses the `Microsoft.Web.WebView2` package (the runtime ships with Windows 11; without it the tray opens the panel in the browser). The build prints an MSB3277 `WindowsBase` warning from that package's WPF assembly; it is harmless.
 
 ## Verify a change
-1. Syntax: `node --check hub\*.mjs widgets\ring\server.mjs`; for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.
+1. Syntax: `gci hub\*.mjs, widgets\*\*.mjs | % { node --check $_.FullName }` (one file per `node --check`; with several it only checks the first), and `node hub\check-widgets.mjs` (0 errors); for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.
 2. Restart the hub and/or the affected widget (above).
-3. `GET /api/health` is ok, `GET /api/widgets` shows all 8 widgets + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
+3. `GET /api/health` is ok, `GET /api/widgets` shows every widget in `widgets\` + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
 4. Show/hide each widget through `/api/widgets/<name>/hide` then `/show` and confirm `visible` flips; check `data\<widget>-crash.log` and `data\hub\*.log`.
 5. Before commit: `git status`; `git diff --cached --name-only` must not list anything under `data/`, `secrets/`, `archive/`, and grep the staged diff for tokens/keys.
 6. Commit and push normally. No force push.
