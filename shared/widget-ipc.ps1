@@ -1,4 +1,4 @@
-# ---------- WidgetHub IPC: named pipe \\.\pipe\widgethub-<name> ----------
+# ---------- WidgetButler IPC: named pipe \\.\pipe\widgetbutler-<name> ----------
 # Commands (one line): ping | show | hide | toggle | reload. Reply: one JSON line.
 # Hide keeps the widget running and refreshing: window goes fully transparent and click-through.
 # Widgets are tool windows, so Alt+Tab / Task View skip them (ShowInTaskbar=$false already keeps them off the taskbar).
@@ -28,7 +28,7 @@ function Start-WidgetIpc([string]$name, $win, [scriptblock]$onReload) {
       try {
         $sec = New-Object IO.Pipes.PipeSecurity
         $sec.AddAccessRule((New-Object IO.Pipes.PipeAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User, 'ReadWrite', 'Allow')))
-        $p = New-Object IO.Pipes.NamedPipeServerStream("widgethub-$($sync.name)", 'InOut', 1, 'Byte', 'None', 4096, 4096, $sec)
+        $p = New-Object IO.Pipes.NamedPipeServerStream("widgetbutler-$($sync.name)", 'InOut', 1, 'Byte', 'None', 4096, 4096, $sec)
         $p.WaitForConnection()
         $r = New-Object IO.StreamReader($p); $w = New-Object IO.StreamWriter($p); $w.AutoFlush = $true
         $cmd = ("" + $r.ReadLine()).Trim().ToLower()

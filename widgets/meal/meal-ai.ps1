@@ -1,5 +1,5 @@
 param($dir,$pdf)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 try{
  Add-Type -AssemblyName System.Runtime.WindowsRuntime
  $asTask=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]

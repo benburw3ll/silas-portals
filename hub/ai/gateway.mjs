@@ -1,4 +1,4 @@
-// WidgetHub AI gateway: one place for the Claude key, models, caps, retries, cache and cost logging.
+// WidgetButler AI gateway: one place for the Claude key, models, caps, retries, cache and cost logging.
 // Callers still send an OpenAI-style chat body (messages / tools / response_format / image_url parts) and get the same
 // shape back (choices[0].message), so the widgets did not need rewriting when the hub moved from xAI to Claude.
 import fs from 'node:fs'

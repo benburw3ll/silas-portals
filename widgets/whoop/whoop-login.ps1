@@ -1,7 +1,7 @@
 # One-time WHOOP OAuth login. Listens on the port in whoop-config.json redirect_uri (or callback_port), opens browser, saves tokens.
 # Port 8765 is the Ring server (127.0.0.1); WHOOP should move to http://localhost:8767/callback once that URI is registered in the WHOOP developer dashboard.
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-. "C:\Users\Ben\widgethub\widgets\whoop\whoop-lib.ps1"
+. "C:\Users\Ben\widgetbutler\widgets\whoop\whoop-lib.ps1"
 $c=WReadJson $script:WCfg
 $state=-join ((48..57)+(97..122)|Get-Random -Count 24|%{[char]$_})
 $scope='read:recovery read:cycles read:sleep read:workout read:profile read:body_measurement offline'

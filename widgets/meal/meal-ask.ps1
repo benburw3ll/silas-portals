@@ -1,5 +1,5 @@
 param($dir,$q)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 try{
  $hist=@(); $hf=Join-Path $dir 'meal-history.jsonl'
  if(Test-Path $hf){ $hist=@(Get-Content $hf -Encoding UTF8 | ?{$_.Trim()} | Select -Last 120) }

@@ -1,5 +1,5 @@
 param([switch]$preview)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $dir="$WH_DATA\ring"; $log="$dir\widget.log"; $S='http://127.0.0.1:8765'
 Add-Type -Namespace W -Name Z -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h,System.IntPtr a,int x,int y,int cx,int cy,uint f);'

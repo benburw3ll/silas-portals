@@ -8,7 +8,7 @@ import { setFfmpegPath } from 'ring-client-api/ffmpeg'
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 8765
-const DATA_DIR = 'C:\\Users\\Ben\\widgethub\\data\\ring'
+const DATA_DIR = 'C:\\Users\\Ben\\widgetbutler\\data\\ring'
 const logf = path.join(DATA_DIR, 'server.log')
 const log = (...a) => fs.appendFileSync(logf, new Date().toISOString() + ' ' + a.join(' ').replace(/[A-Za-z0-9_\-\.]{60,}/g, '***') + '\n')
 const cfg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'))

@@ -1,2 +1,2 @@
 @echo off
-powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "%USERPROFILE%\widgethub\widgets\whoop\whoop-login.ps1"
+powershell -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "%USERPROFILE%\widgetbutler\widgets\whoop\whoop-login.ps1"

@@ -1,5 +1,5 @@
 ﻿param($dir,$day)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 function FixUtf8($s){ try{ $b=[Text.Encoding]::GetEncoding(28591).GetBytes($s); $t=[Text.Encoding]::UTF8.GetString($b); if($t -notmatch [char]0xFFFD){$t}else{$s} }catch{$s} }
 try{
  $hp=Join-Path $dir 'gratitude-prompts.json'; $h= if(Test-Path $hp){Get-Content $hp -Raw -Encoding UTF8|ConvertFrom-Json}else{$null}

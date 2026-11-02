@@ -4,7 +4,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 const dir = path.dirname(fileURLToPath(import.meta.url))
-export const tokenPath = 'C:\\Users\\Ben\\widgethub\\secrets\\ring-token.json'
+export const tokenPath = 'C:\\Users\\Ben\\widgetbutler\\secrets\\ring-token.json'
 export function saveToken(refreshToken) {
   const tmp = tokenPath + '.tmp'
   fs.writeFileSync(tmp, JSON.stringify({ refreshToken, updatedAt: new Date().toISOString() }))

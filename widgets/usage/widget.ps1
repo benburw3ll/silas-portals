@@ -1,5 +1,5 @@
 param([switch]$preview,[switch]$test)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $tz=[TimeZoneInfo]::FindSystemTimeZoneById('Central Standard Time')
 function Fmt($dto){ $t=[TimeZoneInfo]::ConvertTime($dto,$tz); $n=[TimeZoneInfo]::ConvertTime([DateTimeOffset]::Now,$tz); if($t.Date -eq $n.Date){$t.ToString('h:mm tt')}else{$t.ToString('ddd h:mm tt')} }

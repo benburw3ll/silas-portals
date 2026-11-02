@@ -1,4 +1,4 @@
-﻿# WidgetHub
+﻿# WidgetButler
 
 All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and shared libraries in one repo.
 
@@ -12,7 +12,7 @@ All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and sha
 | Weight | `widgets/weight` | WeightWidget.lnk | Daily weigh-in, 4 Grafana-style panels | `Documents/Weight/weight-log.csv` |
 | Ring | `widgets/ring` | RingWidget.lnk + RingServer.lnk | Doorbell snapshot, events, live view (local server on 127.0.0.1:8765) | `secrets/ring-token.json`, `data/ring/` |
 | WHOOP | `widgets/whoop` | WhoopWidget.lnk | Recovery, strain, sleep, stress dials + 7-day chart | `secrets/whoop-*.json`, `data/whoop/latest.json` |
-| Hub / Telegram bot | `hub` | WidgetHub.lnk | Plain-language messages routed by Claude to the right widget's tools (lights, weight, meals, WHOOP, gratitude, Ring...), /status /restart /hue /ring /usage /meal /rules, alerts on 127.0.0.1:8766, hub window from the tray | `data/hub/` (`bot.json` = bot settings), `secrets/telegram.json` |
+| Hub / Telegram bot | `hub` | WidgetButler.lnk | Plain-language messages routed by Claude to the right widget's tools (lights, weight, meals, WHOOP, gratitude, Ring...), /status /restart /hue /ring /usage /meal /rules, alerts on 127.0.0.1:8766, hub window from the tray | `data/hub/` (`bot.json` = bot settings), `secrets/telegram.json` |
 
 ## Layout
 - `widgets/<name>/` - each widget's PowerShell UI and its AI helper scripts
@@ -25,10 +25,10 @@ All of Benny's desktop widgets, the hub (Telegram bot + alerts + AI Q&A) and sha
 
 All paths come from `shared/paths.ps1` (PowerShell) and `shared/paths.mjs` (Node). Change locations there.
 
-## WidgetHub runtime (Phase 1-2)
-- Startup: one shortcut `Startup\WidgetHub.lnk` -> `hub\start-hub.vbs` -> `node hub\hub.mjs` (hidden). Old per-widget shortcuts are in `archive\startup\` and renamed `*.lnk.disabled` in the Startup folder (rollback: delete WidgetHub.lnk, remove `.disabled`).
+## WidgetButler runtime (Phase 1-2)
+- Startup: one shortcut `Startup\WidgetButler.lnk` -> `hub\start-hub.vbs` -> `node hub\hub.mjs` (hidden). Old per-widget shortcuts are in `archive\startup\` and renamed `*.lnk.disabled` in the Startup folder (rollback: delete WidgetButler.lnk, remove `.disabled`).
 - `hub\hub.mjs`: hosts the Telegram bot, supervisor (auto-restart with backoff), local API on 127.0.0.1:8766 (Bearer tokens per caller in `secrets\hub-tokens.json`), and the hub UI at http://127.0.0.1:8766/.
 - Hub window: left-click the tray icon. Tabs: **Widgets** (run/show/hide), **Bot** (who it works for, your rules, the built-in rules, which tools it may use per widget, alerts, limits, and the full system prompt), **Usage** (AI spend). Bot settings live in `data\hub\bot.json` (`hub\rules.mjs`). In Telegram, "from now on ..." teaches the bot a rule and `/rules` lists them.
-- Widgets expose a named pipe `\\.\pipe\widgethub-<name>` (`shared\widget-ipc.ps1`): show/hide/toggle/reload/ping. Hidden = transparent + click-through; still running.
+- Widgets expose a named pipe `\\.\pipe\widgetbutler-<name>` (`shared\widget-ipc.ps1`): show/hide/toggle/reload/ping. Hidden = transparent + click-through; still running.
 - AI: Claude (`claude-sonnet-5-5`, Anthropic API). All calls go through `POST /ai/chat` (`hub\ai\gateway.mjs`, config `hub\ai-config.json`: $1/day, $5/month, $5 total, warn at 80%). Key in `secrets\anthropic.key`. PowerShell helpers use `Invoke-AiChat` (`shared\hub-client.ps1`); if the hub is down, AI features are unavailable. After a fresh clone run `npm install` in `hub\`.
 - Tray: `hub\tray` (C# WinForms + WebView2 for the hub window). Build: `dotnet publish hub\tray -c Release -o hub\tray\bin`. Left-click opens the hub window; Win+Shift+W toggles all widgets.

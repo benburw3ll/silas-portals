@@ -1,4 +1,4 @@
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 # ---------- WHOOP shared helpers (config, tokens, fetch, snapshot) ----------
 $script:WD="$WH_DATA\whoop"; $script:WCfg="$WH_SECRETS\whoop-config.json"; $script:WTok="$WH_SECRETS\whoop-tokens.json"; $script:WSnap="$script:WD\latest.json"; $script:WLog="$script:WD\whoop.log"
 $script:WApi='https://api.prod.whoop.com/developer'; $script:WTokUrl='https://api.prod.whoop.com/oauth/oauth2/token'

@@ -1,4 +1,4 @@
-// WidgetHub Telegram bot - outbound long-polling only; local alert endpoint on 127.0.0.1:8766
+// WidgetButler Telegram bot - outbound long-polling only; local alert endpoint on 127.0.0.1:8766
 import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http'; import { execFile, spawn } from 'node:child_process'
 import * as P from '../shared/paths.mjs'
 import * as gw from './ai/gateway.mjs'
@@ -117,7 +117,7 @@ export async function mealCmd(cmd, text = '') {
   try { fs.unlinkSync(`${dir}\\${id}.cmd.json`) } catch {}
   return { ok: false, text: 'Meal widget did not answer. Is it running? Try /restart meal' }
 }
-const HELP = `<b>WidgetHub bot</b>
+const HELP = `<b>WidgetButler bot</b>
 Just type what you want; I'll work out which widget it's for. For example:
 • turn off the lights · make the living room cozy
 • how much has my weight changed this month · log 181.4
@@ -148,7 +148,7 @@ export async function dispatch(text, chat = cfg.chatId) {
     case '/ask': return hAsk(arg, chat)
     case '/reset': return hReset(chat)
     case '/rules': return hRules()
-    case '/show': case '/hide': return hooks.vis ? hooks.vis(cmd.slice(1), arg) : { text: 'Show/hide needs the WidgetHub main program.' }
+    case '/show': case '/hide': return hooks.vis ? hooks.vis(cmd.slice(1), arg) : { text: 'Show/hide needs the WidgetButler main program.' }
     case '/usage': return hUsage()
     case '/meal': case '/meals': return hMeal()
     case '/plan': case '/mealedit': return arg ? mealCmd('edit', arg) : { text: 'Usage: /plan &lt;change&gt;' }
@@ -352,7 +352,7 @@ export async function hAsk(q, chat = cfg.chatId) {
 }
 export function hReset(chat = cfg.chatId) { memory.delete(chat); return { text: '🧹 Conversation memory cleared.' } }
 export function hRules() {
-  const rs = R.get().rules, where = 'Edit them in the WidgetHub window (click the tray icon, then Bot).'
+  const rs = R.get().rules, where = 'Edit them in the WidgetButler window (click the tray icon, then Bot).'
   if (!rs.length) return { text: `No rules yet. Say "from now on …" to teach me one. ${where}` }
   return { text: `<b>Your rules</b>\n${rs.map((r, i) => `${r.on ? '✅' : '⏸'} ${i + 1}. ${esc(r.text)}`).join('\n')}\nSay "from now on …" to teach me a new one. ${where}` }
 }
@@ -390,7 +390,7 @@ async function poll() {
       for (const u of ups) {
         off = u.update_id + 1; cfg.offset = off
         const m = u.message, q = u.callback_query; const chat = m?.chat?.id ?? q?.message?.chat?.id
-        if (!cfg.chatId && m?.chat?.type === 'private' && /^\/start/.test(m.text || '')) { cfg.chatId = chat; cfg.chatUser = m.from?.username || m.from?.first_name; saveCfg(); log('chat captured', chat); await send({ text: 'WidgetHub bot is online ✅ This chat is now the only one allowed to control it.' }) }
+        if (!cfg.chatId && m?.chat?.type === 'private' && /^\/start/.test(m.text || '')) { cfg.chatId = chat; cfg.chatUser = m.from?.username || m.from?.first_name; saveCfg(); log('chat captured', chat); await send({ text: 'WidgetButler bot is online ✅ This chat is now the only one allowed to control it.' }) }
         if (chat !== cfg.chatId) { log('ignored chat', chat); continue }
         if (m?.text) enqueue(() => run(m.text, chat))
         if (q) { tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = q.data.split(/:(.*)/s)

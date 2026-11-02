@@ -1,4 +1,4 @@
-// WidgetHub main program: Telegram bot + supervisor + show/hide + AI gateway + actions + control panel, all on 127.0.0.1.
+// WidgetButler main program: Telegram bot + supervisor + show/hide + AI gateway + actions + control panel, all on 127.0.0.1.
 import fs from 'node:fs'; import crypto from 'node:crypto'; import { spawn, execFile } from 'node:child_process'
 import * as P from '../shared/paths.mjs'
 import * as bot from './bot.mjs'
@@ -69,7 +69,7 @@ bot.hooks.isStopped = k => !!sup.state.stopped[k]
 gw.setAlert(t => bot.alert(t))
 bot.log('hub starting'); bot.startBot(api); sup.startSupervisor()
 // tray app (C#) - start it if built and not running
-const TRAY = P.HUB + '\\tray\\bin\\WidgetHubTray.exe'
+const TRAY = P.HUB + '\\tray\\bin\\WidgetButlerTray.exe'
 function ensureTray() { if (!fs.existsSync(TRAY)) return
-  execFile('tasklist', ['/FI', 'IMAGENAME eq WidgetHubTray.exe', '/NH'], { windowsHide: true }, (e, o) => { if (!/WidgetHubTray\.exe/i.test(o || '')) { const c = spawn(TRAY, [], { detached: true, stdio: 'ignore' }); c.unref(); bot.log('tray launched') } }) }
+  execFile('tasklist', ['/FI', 'IMAGENAME eq WidgetButlerTray.exe', '/NH'], { windowsHide: true }, (e, o) => { if (!/WidgetButlerTray\.exe/i.test(o || '')) { const c = spawn(TRAY, [], { detached: true, stdio: 'ignore' }); c.unref(); bot.log('tray launched') } }) }
 setTimeout(ensureTray, 2000); setInterval(ensureTray, 60000)

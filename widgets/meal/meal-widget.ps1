@@ -1,5 +1,5 @@
 param([switch]$preview)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $ErrorActionPreference='Continue'
 $U="$WH_DATA"; $data="$U\meal-tracker.json"; $log="$U\meal.log"

@@ -1,4 +1,4 @@
-// WidgetHub supervisor: launches widgets hidden, restarts crashed ones with backoff, show/hide over named pipes.
+// WidgetButler supervisor: launches widgets hidden, restarts crashed ones with backoff, show/hide over named pipes.
 import fs from 'node:fs'; import net from 'node:net'
 import * as P from '../shared/paths.mjs'
 import { WIDGETS, widgetStates, restarting, alert, log, spawnWidget } from './bot.mjs'
@@ -14,7 +14,7 @@ export function pipe(name, cmd, timeout = 3500) {
     let done = false, s = null; const deadline = Date.now() + timeout
     const fin = v => { if (!done) { done = true; try { s && s.destroy() } catch {}; res(v) } }
     const attempt = () => { if (done) return; let buf = '', sent = false
-      s = net.connect('\\\\.\\pipe\\widgethub-' + name, () => { sent = true; s.write(cmd + '\n') })
+      s = net.connect('\\\\.\\pipe\\widgetbutler-' + name, () => { sent = true; s.write(cmd + '\n') })
       s.on('data', d => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) { try { fin(JSON.parse(buf.slice(0, i))) } catch { fin(null) } } })
       s.on('error', () => { if (!sent && Date.now() + 200 < deadline) setTimeout(attempt, 200); else fin(null) }) }
     attempt(); setTimeout(() => fin(null), timeout)

@@ -1,5 +1,5 @@
 param($dir,$photos,$prompt,$refs)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 function FixUtf8($s){ try{ $b=[Text.Encoding]::GetEncoding(28591).GetBytes($s); $t=[Text.Encoding]::UTF8.GetString($b); if($t -notmatch [char]0xFFFD){$t}else{$s} }catch{$s} }
 function Img64($f){ Add-Type -AssemblyName System.Drawing; $src=[Drawing.Image]::FromFile($f); try{ $s=[math]::Min(1.0,1024/[math]::Max($src.Width,$src.Height)); $bm=New-Object Drawing.Bitmap ([int]($src.Width*$s)),([int]($src.Height*$s)); $g=[Drawing.Graphics]::FromImage($bm); $g.InterpolationMode='HighQualityBicubic'; $g.DrawImage($src,0,0,$bm.Width,$bm.Height); $g.Dispose()
   $ms=New-Object IO.MemoryStream; $bm.Save($ms,[Drawing.Imaging.ImageFormat]::Jpeg); $bm.Dispose(); 'data:image/jpeg;base64,'+[Convert]::ToBase64String($ms.ToArray()) } finally { $src.Dispose() } }

@@ -1,5 +1,5 @@
-﻿# WidgetHub central paths - dot-source this from every widget/helper script
-$WH_ROOT    = 'C:\Users\Ben\widgethub'
+﻿# WidgetButler central paths - dot-source this from every widget/helper script
+$WH_ROOT    = 'C:\Users\Ben\widgetbutler'
 $WH_WIDGETS = "$WH_ROOT\widgets"
 $WH_SHARED  = "$WH_ROOT\shared"
 $WH_HUB     = "$WH_ROOT\hub"

@@ -1,5 +1,5 @@
 param([switch]$preview,[switch]$pickerPreview)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $ErrorActionPreference='Continue'
 $dir="$WH_DATA"; $log="$dir\hue-widget.log"

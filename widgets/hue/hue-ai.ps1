@@ -1,5 +1,5 @@
 ﻿param($B,$prompt,$unused,$allowed)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 try{
  $AllL=Invoke-RestMethod "$B/lights" -TimeoutSec 5; $G=Invoke-RestMethod "$B/groups" -TimeoutSec 5
  $info=@{}; $desc=foreach($p in $AllL.PSObject.Properties){ $l=$p.Value; if($allowed -and $p.Name -notin $allowed){continue}

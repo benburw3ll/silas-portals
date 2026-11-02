@@ -1,5 +1,5 @@
 param($dir,$req)
-. 'C:\Users\Ben\widgethub\shared\paths.ps1'
+. 'C:\Users\Ben\widgetbutler\shared\paths.ps1'
 try{
  $planPath=Join-Path $dir 'meal-plan.json'; $plan=Get-Content $planPath -Raw -Encoding UTF8
  $sys=@'

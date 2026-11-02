@@ -1,5 +1,5 @@
 # ---------- shared pin/lock toggle ----------
-$script:lockFile="C:\Users\Ben\widgethub\data\layout.json"
+$script:lockFile="C:\Users\Ben\widgetbutler\data\layout.json"
 function LockBrush($s){ New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($s)) }
 function LockRead($k){ try{ $j=Get-Content $script:lockFile -Raw|ConvertFrom-Json; if($j.locks -and $j.locks.PSObject.Properties[$k]){ return [bool]$j.locks.$k } }catch{}; $true }
 function LockWrite($k,$v){ try{ $j= if(Test-Path $script:lockFile){Get-Content $script:lockFile -Raw|ConvertFrom-Json}else{New-Object psobject}; $l=$j.locks; if(-not $l){$l=New-Object psobject}; $l|Add-Member -Force -NotePropertyName $k -NotePropertyValue ([bool]$v); $j|Add-Member -Force -NotePropertyName locks -NotePropertyValue $l; $j|ConvertTo-Json -Depth 5|Set-Content $script:lockFile -Encoding UTF8 }catch{} }

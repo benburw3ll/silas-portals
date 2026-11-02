@@ -1,4 +1,4 @@
-# AGENTS.md - WidgetHub
+# AGENTS.md - WidgetButler
 
 Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` points here.
 
@@ -10,10 +10,10 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
   `bot.mjs` (Telegram commands, widget table `WIDGETS`, and the per-widget AI tools `AI_TOOLS` that route plain-language messages), `supervisor.mjs` (launch/restart, named-pipe show/hide),
   `actions.mjs` (shared action registry used by the AI tools, Telegram, tray and panel), `rules.mjs` (bot settings, see below), `ai\` (gateway, cost caps), `ai-config.json`,
   `panel\index.html` (the hub UI: Widgets / Bot / Usage tabs, served at http://127.0.0.1:8766/, read once at hub start, so restart the hub after editing it), `tray\` (C# .NET 8 tray app; left-click opens the hub window, a WebView2 showing the panel).
-- `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgethub-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
+- `shared\` - `paths.ps1` / `paths.mjs` (the single source of truth for every path), `widget-ipc.ps1` (pipe `\\.\pipe\widgetbutler-<name>`), `hub-client.ps1` (`Invoke-AiChat`), `layout-lib.ps1`, `lock-lib.ps1`.
 - `docs\ARCHITECTURE.md`, `README.md`.
 
-Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget`, `~\.widgethub` folders, Desktop script paths, or `*.old-2026-11-01` folders.
+Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget` folders (or the old hub dot-folder in `~\`), Desktop script paths, or `*.old-2026-11-01` folders.
 
 ## Data and secrets (gitignored - NEVER commit)
 - `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
@@ -41,11 +41,11 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All A
 Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (`monthly_usd`) and **$5 total** (`total_usd`), plus per-caller daily caps. Do not raise them or route around the gateway without Benny's explicit OK. Check spend with `GET /ai/usage`, Telegram `/usage`, or the Usage widget.
 
 ## Start / restart
-- Login start: Startup shortcut `WidgetHub.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget` in `bot.mjs`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
+- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget` in `bot.mjs`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
 - Restart the hub (widgets keep running):
   ```powershell
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? CommandLine -match 'hub\.mjs' | % { Stop-Process -Id $_.ProcessId -Force }
-  Start-Process wscript.exe '"C:\Users\Ben\widgethub\hub\start-hub.vbs"'
+  Start-Process wscript.exe '"C:\Users\Ben\widgetbutler\hub\start-hub.vbs"'
   ```
 - Widgets and Ring server (via the hub API; token = `cli` entry in `secrets\hub-tokens.json`):
   ```powershell
@@ -58,10 +58,10 @@ Caps in `hub\ai-config.json` -> `caps`: **$1/day** (`daily_usd`), **$5/month** (
 
 ## Rebuild the tray app
 ```powershell
-Get-Process WidgetHubTray -EA 0 | Stop-Process
+Get-Process WidgetButlerTray -EA 0 | Stop-Process
 dotnet publish hub\tray -c Release -o hub\tray\bin
 ```
-The hub restarts `hub\tray\bin\WidgetHubTray.exe` within a minute (or start it yourself; `--open` opens the hub window at start). The hub window uses the `Microsoft.Web.WebView2` package (the runtime ships with Windows 11; without it the tray opens the panel in the browser). The build prints an MSB3277 `WindowsBase` warning from that package's WPF assembly; it is harmless.
+The hub restarts `hub\tray\bin\WidgetButlerTray.exe` within a minute (or start it yourself; `--open` opens the hub window at start). The hub window uses the `Microsoft.Web.WebView2` package (the runtime ships with Windows 11; without it the tray opens the panel in the browser). The build prints an MSB3277 `WindowsBase` warning from that package's WPF assembly; it is harmless.
 
 ## Verify a change
 1. Syntax: `node --check hub\*.mjs widgets\ring\server.mjs`; for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.

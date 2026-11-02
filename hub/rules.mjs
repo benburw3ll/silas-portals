@@ -64,7 +64,7 @@ export function addRule(text, from = 'panel') {
   const s = get(), t = oneLine(text).slice(0, MAX_RULE_LEN); if (!t) return { ok: false, error: 'Empty rule' }
   const same = s.rules.find(r => r.text.toLowerCase() === t.toLowerCase())
   if (same) { save({ rules: s.rules.map(r => r === same ? { ...r, on: true } : r) }); return { ok: true, rule: { ...same, on: true }, note: 'That rule already existed; it is switched on.' } }
-  if (s.rules.length >= MAX_RULES) return { ok: false, error: `There are already ${MAX_RULES} rules. Remove one in the WidgetHub window first.` }
+  if (s.rules.length >= MAX_RULES) return { ok: false, error: `There are already ${MAX_RULES} rules. Remove one in the WidgetButler window first.` }
   const rule = { id: newId(), text: t, on: true, from, added: today() }; save({ rules: [...s.rules, rule] }); return { ok: true, rule }
 }
 // ref = a rule id, or its 1-based number as listed by /rules.
@@ -79,7 +79,7 @@ export function buildSystem(groups, s = get()) {
   const o = s.owner, on = n => toolOn(n, s)
   const widgets = groups.map(g => [g, g.tools.filter(on)]).filter(([, t]) => t.length).map(([g, t]) => `- ${g.name}: ${g.about}: ${t.join(', ')}`)
   const core = coreRules(s).filter(r => !r.includes('bot_rules') || on('bot_rules')), mine = s.rules.filter(r => r.on).map(r => r.text)
-  return `You are ${o}'s personal assistant in WidgetHub, reached over Telegram. Each of ${o}'s desktop widgets owns one area of their life, and you reach a widget only through its tools:
+  return `You are ${o}'s personal assistant in WidgetButler, reached over Telegram. Each of ${o}'s desktop widgets owns one area of their life, and you reach a widget only through its tools:
 ${widgets.join('\n')}
 
 How to work:

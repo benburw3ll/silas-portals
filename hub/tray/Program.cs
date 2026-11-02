@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 static class Program {
   [STAThread] static void Main(string[] args) {
-    using var mx = new Mutex(true, "WidgetHubTray.Single", out bool first);
+    using var mx = new Mutex(true, "WidgetButlerTray.Single", out bool first);
     if (!first && !args.Contains("--screenshot")) return;
     ApplicationConfiguration.Initialize();
     Application.Run(new TrayCtx(args));
@@ -18,7 +18,7 @@ static class Program {
 class TrayCtx : ApplicationContext {
   const string Base = "http://127.0.0.1:8766";
   static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\.."));
-  static readonly string StartupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "WidgetHub.lnk");
+  static readonly string StartupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "WidgetButler.lnk");
   static readonly string DisabledLnk = StartupLnk + ".disabled";
   readonly NotifyIcon ni; readonly ContextMenuStrip menu; readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
   readonly HotkeyWindow hk; readonly Font bold; HubWindow hub;
@@ -30,7 +30,7 @@ class TrayCtx : ApplicationContext {
     menu = new ContextMenuStrip { Renderer = new DarkRenderer(), ShowImageMargin = true, Font = new Font("Segoe UI", 9.5f) };
     bold = new Font(menu.Font, FontStyle.Bold);
     menu.Opening += (s, e) => { e.Cancel = false; Build(); };
-    ni = new NotifyIcon { Icon = MakeIcon(), Text = "WidgetHub", ContextMenuStrip = menu, Visible = true };
+    ni = new NotifyIcon { Icon = MakeIcon(), Text = "WidgetButler", ContextMenuStrip = menu, Visible = true };
     ni.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowHub(); };
     hk = new HotkeyWindow(() => Post("/api/widgets/all/toggle"));
     if (args.Contains("--open")) ShowHub();
@@ -45,7 +45,7 @@ class TrayCtx : ApplicationContext {
 
   void Build() {
     menu.Items.Clear();
-    var title = new ToolStripMenuItem("Open WidgetHub") { Font = bold, Image = MakeIcon().ToBitmap() };
+    var title = new ToolStripMenuItem("Open WidgetButler") { Font = bold, Image = MakeIcon().ToBitmap() };
     title.Click += (s, e) => ShowHub();
     menu.Items.Add(title); menu.Items.Add(new ToolStripSeparator());
     var w = Get("/api/widgets");
@@ -131,13 +131,13 @@ class HotkeyWindow : NativeWindow {
 class HubWindow : Form {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
   static readonly Color Bg = Color.FromArgb(20, 20, 24);
-  const string Starting = "<html><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#141418;color:#9a9aa8;font:14px 'Segoe UI'\">WidgetHub is starting&hellip;</body></html>";
+  const string Starting = "<html><body style=\"margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#141418;color:#9a9aa8;font:14px 'Segoe UI'\">WidgetButler is starting&hellip;</body></html>";
   readonly string url, dataDir; readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Bg };
   readonly System.Windows.Forms.Timer retry = new() { Interval = 3000 }; bool started;
 
   public HubWindow(string url, string dataDir, Icon icon) {
     this.url = url; this.dataDir = dataDir;
-    Text = "WidgetHub"; Icon = icon; BackColor = Bg; StartPosition = FormStartPosition.CenterScreen;
+    Text = "WidgetButler"; Icon = icon; BackColor = Bg; StartPosition = FormStartPosition.CenterScreen;
     Size = new Size(1000, 720); MinimumSize = new Size(520, 420);
     Controls.Add(web);
     retry.Tick += (s, e) => { retry.Stop(); web.CoreWebView2?.Navigate(url); };
