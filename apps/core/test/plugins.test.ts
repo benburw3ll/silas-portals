@@ -20,7 +20,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { strictSchema, toClaudeTool, toolName } from '../src/plugins/tools.ts'
-import { examplePlugin, silentLogger } from './helpers.ts'
+import { examplePlugin, fakeAi, silentLogger } from './helpers.ts'
 
 const manifest = (id: string) =>
   defineManifest({
@@ -39,7 +39,11 @@ const plugin = (id: string, parts: Omit<Parameters<typeof definePlugin>[0], 'man
 
 function hostFor(plugins: readonly PluginDef[]) {
   const bus = new EventBus(silentLogger())
-  return { bus, host: new PluginHost(new PluginRegistry(plugins), { bus, log: silentLogger() }) }
+  const { ai } = fakeAi()
+  return {
+    bus,
+    host: new PluginHost(new PluginRegistry(plugins), { bus, log: silentLogger(), ai }),
+  }
 }
 
 describe('PluginRegistry', () => {
@@ -71,7 +75,11 @@ describe('PluginRegistry', () => {
 
   it('indexes the example plugin and has no migrations for it', () => {
     const r = new PluginRegistry([examplePlugin])
-    expect(r.actions.map((a) => a.contract.name)).toEqual(['example.echo', 'example.convert'])
+    expect(r.actions.map((a) => a.contract.name)).toEqual([
+      'example.echo',
+      'example.convert',
+      'example.ask',
+    ])
     expect(r.event('example.echoed')).toBe(echoed)
     expect(r.jobs.map((j) => j.name)).toEqual(['example.heartbeat'])
     expect(r.migrationSources()).toEqual([])

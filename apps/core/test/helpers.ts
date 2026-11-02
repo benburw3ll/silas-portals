@@ -6,6 +6,11 @@ import type { PluginDef } from '@widgetbutler/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
+import { Budget, type Caps } from '../src/ai/budget.ts'
+import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
+import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
+import { AiService } from '../src/ai/service.ts'
+import { dayKey } from '../src/time.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
 import { APP_ORIGINS, type Config } from '../src/config.ts'
@@ -39,11 +44,68 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     keyProvider: 'file',
     bootstrapToken: null,
     devPlugins: false,
+    aiClient: 'fake',
+    aiKey: 'dev',
     ...overrides,
   }
 }
 
 export const silentLogger = (): Logger => pino({ level: 'silent' })
+
+/** A ledger in memory, with spend summed in UTC like the others. */
+export class MemoryLedger implements Ledger {
+  readonly kind = 'core'
+  readonly entries: UsageEntry[] = []
+  shared: Partial<Caps> = {}
+
+  spend(now: Date, timeZone: string): Promise<Spend> {
+    const today = dayKey(now, timeZone)
+    const s: Spend = { today: 0, month: 0, total: 0, calls: 0, todayBySource: {} }
+    for (const e of this.entries) {
+      const day = dayKey(e.at, timeZone)
+      s.total += e.usd
+      s.calls++
+      if (day.slice(0, 7) === today.slice(0, 7)) s.month += e.usd
+      if (day === today) {
+        s.today += e.usd
+        s.todayBySource[e.source] = (s.todayBySource[e.source] ?? 0) + e.usd
+      }
+    }
+    return Promise.resolve(s)
+  }
+
+  record(entry: UsageEntry): Promise<void> {
+    this.entries.push(entry)
+    return Promise.resolve()
+  }
+
+  sharedCaps(): Promise<Partial<Caps>> {
+    return Promise.resolve(this.shared)
+  }
+}
+
+/** The AI service over the fake client and a memory ledger, in UTC. */
+export function fakeAi(
+  opts: { respond?: FakeResponder; ledger?: Ledger; caps?: Caps; now?: () => Date } = {},
+) {
+  const log = silentLogger()
+  const ledger = opts.ledger ?? new MemoryLedger()
+  const fake = new FakeAiClient(opts.respond)
+  const budget = new Budget({
+    ledger,
+    log,
+    timeZone: () => 'UTC',
+    ...(opts.caps === undefined ? {} : { caps: opts.caps }),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
+  const ai = new AiService({
+    client: fake,
+    budget,
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
+  return { ai, fake, budget, ledger }
+}
 
 /** A random token of the shell's bootstrap kind. */
 export const randomToken = (): string => randomBytes(32).toString('base64url')
@@ -58,6 +120,8 @@ export interface TestApp {
   host: PluginHost
   bus: EventBus
   scheduler: Scheduler
+  ai: AiService
+  fakeAi: FakeAiClient
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -73,7 +137,12 @@ export interface TestApp {
  * default to the example plugin; the scheduler is not started.
  */
 export async function testApp(
-  opts: { extraOrigins?: readonly string[]; plugins?: readonly PluginDef[] } = {},
+  opts: {
+    extraOrigins?: readonly string[]
+    plugins?: readonly PluginDef[]
+    /** How the fake Claude answers. */
+    respond?: FakeResponder
+  } = {},
 ): Promise<TestApp> {
   const log = silentLogger()
   const scrubber = new Scrubber()
@@ -83,7 +152,11 @@ export async function testApp(
   const admin = randomToken()
   tokens.addEphemeral(admin, 'shell', [ADMIN])
   const bus = new EventBus(log)
-  const host = new PluginHost(new PluginRegistry(opts.plugins ?? [examplePlugin]), { bus, log })
+  const fakeAi = new FakeAiClient(opts.respond)
+  const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone: () => 'UTC' })
+  const ai = new AiService({ client: fakeAi, budget, log })
+  const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
+  const host = new PluginHost(registry, { bus, log, ai })
   const scheduler = new Scheduler({ db, log, scrubber })
   for (const job of host.jobs()) await scheduler.add(job)
   const app = createApp({
@@ -92,6 +165,7 @@ export async function testApp(
     host,
     bus,
     scheduler,
+    budget,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -106,5 +180,5 @@ export async function testApp(
       },
       ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
     })
-  return { app, db, tokens, host, bus, scheduler, admin, call }
+  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, admin, call }
 }

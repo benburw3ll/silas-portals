@@ -1,9 +1,10 @@
-// Runs plugin code. Builds each plugin's context (logger, clock, emit), calls actions with
+// Runs plugin code. Builds each plugin's context (logger, clock, emit, AI), calls actions with
 // checked input and output under a time limit, and turns plugin jobs into scheduler jobs.
 // The HTTP route, and later the assistant and Telegram, all call actions through here.
 import { ActionError, ownerOf, type EventContract, type PluginContext } from '@widgetbutler/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
+import type { AiService } from '../ai/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
@@ -24,13 +25,18 @@ export class PluginHost {
   readonly registry: PluginRegistry
   readonly #bus: EventBus
   readonly #log: Logger
+  readonly #ai: AiService
   readonly #now: () => Date
   readonly #stopping = new AbortController()
 
-  constructor(registry: PluginRegistry, deps: { bus: EventBus; log: Logger; now?: () => Date }) {
+  constructor(
+    registry: PluginRegistry,
+    deps: { bus: EventBus; log: Logger; ai: AiService; now?: () => Date },
+  ) {
     this.registry = registry
     this.#bus = deps.bus
     this.#log = deps.log
+    this.#ai = deps.ai
     this.#now = deps.now ?? (() => new Date())
   }
 
@@ -46,6 +52,7 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
       },
+      ai: this.#ai.forPlugin(pluginId, signal),
     }
   }
 

@@ -3,6 +3,8 @@ import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-ser
 import type { PluginDef } from '@widgetbutler/sdk'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
+import type { AiService } from './ai/service.ts'
+import { createAiService } from './ai/setup.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
 import type { Config } from './config.ts'
@@ -39,6 +41,7 @@ export interface RunningCore {
   plugins: PluginHost
   bus: EventBus
   scheduler: Scheduler
+  ai: AiService
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -67,12 +70,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     (opts.plugins ?? PLUGINS).filter((p) => config.devPlugins || p.manifest.devOnly !== true),
   )
   const bus = new EventBus(log)
-  const plugins = new PluginHost(registry, { bus, log })
 
   const db = openDatabase(paths.db)
   const scheduler = new Scheduler({ db, log, scrubber })
   let secrets: SecretStore
   let tokens: TokenRegistry
+  let ai: AiService
+  let plugins: PluginHost
   try {
     const { applied } = await migrate(
       db.sqlite,
@@ -96,6 +100,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
 
     tokens = await TokenRegistry.open(db, scrubber)
     if (config.bootstrapToken !== null) tokens.addEphemeral(config.bootstrapToken, 'shell', [ADMIN])
+
+    ai = createAiService({ config, db, secrets, log })
+    log.info(
+      { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
+      'AI ready',
+    )
+    plugins = new PluginHost(registry, { bus, log, ai })
 
     for (const job of [...coreJobs({ db, backups: paths.backups, log }), ...plugins.jobs()]) {
       await scheduler.add(job)
@@ -121,6 +132,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     host: plugins,
     bus,
     scheduler,
+    budget: ai.budget,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -165,7 +177,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     })()
     return stopping
   }
-  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, stop }
+  return { port, paths, log, db, secrets, tokens, plugins, bus, scheduler, ai, stop }
 }
 
 function listen(

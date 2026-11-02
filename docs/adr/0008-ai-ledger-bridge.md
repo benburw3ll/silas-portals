@@ -45,3 +45,11 @@ The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-
 
 - **Route core's AI calls through the legacy gateway:** that couples core to legacy and to its OpenAI-shaped API.
 - **Separate caps per system:** effectively doubles Benny's budget without his OK.
+
+## Implementation notes (M1.6, 2026-11-02)
+
+- **Input estimate:** the worst case uses the API's free token count plus 5%, priced at the cache-write rate when caching is on.
+- **Broken-off calls:** a call that breaks off after the API accepted it is charged its worst case. One refused with an HTTP error, or cut off before the response began, is charged nothing.
+- **Both ledgers from the start:** during the migration, core also records its own calls in the `ai_usage` table as a detailed copy. The caps still count the legacy files, so M8 only imports the jsonl lines and drops the legacy ledger.
+- **Caps:** core applies the lower of its own caps and those in `hub/ai-config.json`. It adds a default per-plugin cap of $0.50 a day, which is a lowering and so needs no OK.
+- **Parity:** pinned by tests (the legacy line shape, and `legacyCost()` as a port of the gateway's `costOf()`). A smoke run with a fake client also checked core's line against the gateway's own `costOf()` and `hub/ai-config.json`: the costs were equal, and so were the prices for all three models core offers.

@@ -1,5 +1,5 @@
 import { ActionError, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
-import { convert, echo, echoed, heartbeat } from '../contract.ts'
+import { ask, convert, echo, echoed, heartbeat } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 
 const KG_PER_LB = 0.45359237
@@ -16,6 +16,16 @@ export default definePlugin({
     implement(convert, ({ value, from, to }) => {
       const kg = from === 'kg' ? value : value * KG_PER_LB
       return { value: to === 'kg' ? kg : kg / KG_PER_LB, unit: to }
+    }),
+    implement(ask, async ({ question }, ctx) => {
+      const reply = await ctx.ai.ask({
+        model: 'claude-haiku-5-5',
+        system: 'Answer in one or two short sentences.',
+        messages: [{ role: 'user', content: question }],
+        maxTokens: 1024,
+        effort: 'low',
+      })
+      return { answer: reply.text, usd: reply.usd }
     }),
   ],
   events: [echoed, heartbeat],

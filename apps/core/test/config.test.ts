@@ -20,7 +20,21 @@ describe('loadConfig', () => {
       keyProvider: 'keyring',
       bootstrapToken: null,
       devPlugins: false,
+      aiClient: 'anthropic',
+      aiKey: 'live',
     })
+  })
+
+  it('picks the fake AI client or the dev key only when asked', () => {
+    const c = loadConfig({
+      WIDGETBUTLER_HOME: HOME,
+      WIDGETBUTLER_AI_CLIENT: 'fake',
+      WIDGETBUTLER_AI_KEY: 'dev',
+    })
+    expect([c.aiClient, c.aiKey]).toEqual(['fake', 'dev'])
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_AI_CLIENT: 'openai' })).toThrow(
+      /WIDGETBUTLER_AI_CLIENT/,
+    )
   })
 
   it('loads dev-only plugins only when asked', () => {

@@ -8,6 +8,21 @@ export {
   type ActionContract,
   type ActionImpl,
 } from './action.ts'
+export {
+  AI_EFFORTS,
+  AI_IMAGE_TYPES,
+  AI_MODELS,
+  type AiContent,
+  type AiEffort,
+  type AiImageType,
+  type AiJsonReply,
+  type AiMessage,
+  type AiModel,
+  type AiReply,
+  type AiRequest,
+  type AiUsage,
+  type PluginAi,
+} from './ai.ts'
 export type { ActionContext, JobContext, PluginContext, PluginLogger } from './context.ts'
 export { defineEvent, type EventContract } from './event.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'

@@ -1,7 +1,7 @@
 // Core's own tables. Plugins keep theirs in plugins/<id>/ with a "<plugin>_" prefix (ADR-0003).
 // After changing this file run `pnpm --filter @widgetbutler/core db:generate` and commit the
 // new folder under migrations/core/. Never edit a migration that has been merged.
-import { blob, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { blob, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 /** Small JSON settings, namespaced by owner ("core" or a plugin id). */
 export const settings = sqliteTable(
@@ -52,3 +52,27 @@ export const jobs = sqliteTable('jobs', {
   /** The error message with known secrets masked. */
   lastError: text('last_error'),
 })
+
+/** Every Claude call core made, with what it cost. Holds token counts only, never content. */
+export const aiUsage = sqliteTable(
+  'ai_usage',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    at: text('at').notNull(),
+    /** The owner's calendar day at the time (YYYY-MM-DD), for the daily and monthly caps. */
+    day: text('day').notNull(),
+    /** "core:<plugin>"; lines imported from v0.1 keep their own names. */
+    source: text('source').notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull(),
+    cacheReadTokens: integer('cache_read_tokens').notNull(),
+    cacheWriteTokens: integer('cache_write_tokens').notNull(),
+    outputTokens: integer('output_tokens').notNull(),
+    usd: real('usd').notNull(),
+    /** Claude's stop reason, or "aborted" / "failed". */
+    stop: text('stop').notNull(),
+    /** The usage is the worst case, because the call ended before Claude reported it. */
+    estimated: integer('estimated', { mode: 'boolean' }).notNull(),
+  },
+  (t) => [index('ai_usage_day').on(t.day)],
+)

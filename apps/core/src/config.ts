@@ -27,6 +27,10 @@ export interface Config {
   bootstrapToken: string | null
   /** Also load dev-only plugins (examples and fixtures). */
   devPlugins: boolean
+  /** 'fake' answers AI calls locally, for dev runs that must not spend money. */
+  aiClient: 'anthropic' | 'fake'
+  /** Which stored Claude key to use: the real one, or the dev key with its own spend limit. */
+  aiKey: 'live' | 'dev'
 }
 
 export class ConfigError extends Error {
@@ -70,6 +74,8 @@ const Env = z.object({
     .enum(['0', '1', 'false', 'true'])
     .default('0')
     .transform((v) => v === '1' || v === 'true'),
+  WIDGETBUTLER_AI_CLIENT: z.enum(['anthropic', 'fake']).default('anthropic'),
+  WIDGETBUTLER_AI_KEY: z.enum(['live', 'dev']).default('live'),
 })
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
@@ -103,6 +109,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
     bootstrapToken: e.WIDGETBUTLER_BOOTSTRAP_TOKEN ?? null,
     devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,
+    aiClient: e.WIDGETBUTLER_AI_CLIENT,
+    aiKey: e.WIDGETBUTLER_AI_KEY,
   }
 }
 
