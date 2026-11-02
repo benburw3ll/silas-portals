@@ -1,5 +1,6 @@
 // JSON Schemas for action contracts (GET /v1/actions) and the Claude tools made from them.
-// Tools are strict, so Claude's input always fits the schema. Limits strict mode can't express
+// Tools are strict, so Claude's input always fits the schema (the same rules apply to the
+// schemas behind structured outputs in ai/service.ts). Limits strict mode can't express
 // (lengths, ranges, defaults, patterns) move into the field's description, and the server
 // re-checks every input with zod either way.
 import type Anthropic from '@anthropic-ai/sdk'
@@ -11,7 +12,7 @@ export type JsonSchema = Record<string, unknown>
 /** Claude tool names allow letters, digits, "_" and "-", so "weight.log" becomes "weight_log". */
 export const toolName = (action: string): string => action.replace('.', '_')
 
-function jsonSchema(schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
+export function toJsonSchema(schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
   // Inline reuse: only true cycles become $refs (strict tools refuse recursive schemas anyway).
   const out: JsonSchema = { ...z.toJSONSchema(schema, { io, reused: 'inline' }) }
   delete out.$schema
@@ -21,8 +22,8 @@ function jsonSchema(schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
 /** What callers send (input) and get back (output). Throws if zod can't express a schema. */
 export function actionSchemas(contract: ActionContract): { input: JsonSchema; output: JsonSchema } {
   return {
-    input: jsonSchema(contract.input, 'input'),
-    output: jsonSchema(contract.output, 'output'),
+    input: toJsonSchema(contract.input, 'input'),
+    output: toJsonSchema(contract.output, 'output'),
   }
 }
 

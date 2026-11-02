@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { PluginAi } from './ai.ts'
 import type { EventContract } from './event.ts'
 
 /**
@@ -22,6 +23,8 @@ export interface PluginContext {
   now(): Date
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
+  /** Claude, priced and capped. Calls are aborted along with `signal`. */
+  readonly ai: PluginAi
 }
 
 export type ActionContext = PluginContext

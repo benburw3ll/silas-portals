@@ -1,0 +1,290 @@
+// Claude for plugins. Each call is checked, its prompt counted, its worst-case cost reserved
+// against the caps, then made and recorded at its real cost. Only ids, token counts, costs and
+// durations are logged, never prompts or replies.
+import Anthropic from '@anthropic-ai/sdk'
+import {
+  ActionError,
+  AI_EFFORTS,
+  AI_IMAGE_TYPES,
+  AI_MODELS,
+  type AiJsonReply,
+  type AiModel,
+  type AiReply,
+  type AiRequest,
+  type AiUsage,
+  type PluginAi,
+} from '@widgetbutler/sdk'
+import { z } from 'zod'
+import type { Logger } from '../log.ts'
+import { strictSchema, toJsonSchema } from '../plugins/tools.ts'
+import { Semaphore } from '../semaphore.ts'
+import type { Budget } from './budget.ts'
+import { AiResponseError, type AiClient } from './client.ts'
+import { coreSource } from './ledger.ts'
+import { costUsd, isPricedModel, worstCaseUsage } from './pricing.ts'
+
+export const DEFAULT_MODEL: AiModel = 'claude-opus-5-5'
+
+/** Every model core offers allows this much output. */
+const MAX_OUTPUT_TOKENS = 128_000
+/** A few calls at a time is plenty for one person, and keeps a runaway loop slow. */
+const MAX_CONCURRENT = 2
+/** Token counting is documented as an estimate, so reserve a little more than it says. */
+const PROMPT_MARGIN = 1.05
+
+const Content = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), text: z.string().min(1) }),
+  z.object({ type: z.literal('image'), mediaType: z.enum(AI_IMAGE_TYPES), data: z.base64() }),
+])
+
+const Request = z
+  .object({
+    model: z.enum(AI_MODELS).optional(),
+    system: z.string().min(1).optional(),
+    messages: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          content: z.union([z.string().min(1), z.array(Content).min(1)]),
+        }),
+      )
+      .min(1)
+      .refine((m) => m.at(-1)?.role === 'user', 'the last message must be the user’s'),
+    maxTokens: z.int().min(1).max(MAX_OUTPUT_TOKENS),
+    effort: z.enum(AI_EFFORTS).optional(),
+    cache: z.boolean().optional(),
+  })
+  .refine((r) => r.cache !== true || r.system !== undefined, 'cache needs a system prompt')
+
+type Format = Anthropic.JSONOutputFormat
+
+export interface AiServiceOptions {
+  client: AiClient
+  budget: Budget
+  log: Logger
+  defaultModel?: AiModel
+  now?: () => Date
+}
+
+export class AiService {
+  readonly #client: AiClient
+  readonly #budget: Budget
+  readonly #log: Logger
+  readonly #defaultModel: AiModel
+  readonly #now: () => Date
+  readonly #slots = new Semaphore(MAX_CONCURRENT)
+
+  constructor(opts: AiServiceOptions) {
+    this.#client = opts.client
+    this.#budget = opts.budget
+    this.#log = opts.log
+    this.#defaultModel = opts.defaultModel ?? DEFAULT_MODEL
+    this.#now = opts.now ?? (() => new Date())
+  }
+
+  get budget(): Budget {
+    return this.#budget
+  }
+
+  /** What a plugin's context gets: calls are charged to the plugin and end with `signal`. */
+  forPlugin(pluginId: string, signal: AbortSignal): PluginAi {
+    return {
+      ask: (request) => this.ask(pluginId, request, signal),
+      askJson: (schema, request) => this.askJson(pluginId, schema, request, signal),
+    }
+  }
+
+  ask(pluginId: string, request: AiRequest, signal: AbortSignal): Promise<AiReply> {
+    return this.#call(pluginId, request, null, signal)
+  }
+
+  async askJson<S extends z.ZodType>(
+    pluginId: string,
+    schema: S,
+    request: AiRequest,
+    signal: AbortSignal,
+  ): Promise<AiJsonReply<z.output<S>>> {
+    // Claude writes what the schema accepts as input; parsing then applies defaults.
+    const format: Format = {
+      type: 'json_schema',
+      schema: strictSchema(toJsonSchema(schema, 'input')),
+    }
+    const reply = await this.#call(pluginId, request, format, signal)
+    if (reply.stopReason === 'refusal') {
+      throw new ActionError('ai_declined', 'Claude declined to answer this request.', 422)
+    }
+    if (reply.stopReason === 'max_tokens') {
+      throw new ActionError('ai_incomplete', 'Claude ran out of room before finishing.', 422)
+    }
+    const parsed = schema.safeParse(parseJson(reply.text))
+    if (!parsed.success) {
+      // Structured outputs should make this impossible, so it's a bug rather than an ActionError.
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.code}`).join(', ')
+      throw new Error(`Claude's reply did not match the requested schema (${issues})`)
+    }
+    return { ...reply, output: parsed.data }
+  }
+
+  async #call(
+    pluginId: string,
+    request: AiRequest,
+    format: Format | null,
+    signal: AbortSignal,
+  ): Promise<AiReply> {
+    const checked = Request.safeParse(request)
+    if (!checked.success) {
+      throw new Error(`Invalid AI request from ${pluginId}: ${z.prettifyError(checked.error)}`)
+    }
+    const req = checked.data
+    const model = req.model ?? this.#defaultModel
+    const source = coreSource(pluginId)
+    const params = toParams(model, req, format)
+    const started = performance.now()
+
+    let prompt: number
+    try {
+      prompt = Math.ceil(
+        (await this.#client.countTokens(countable(params), signal)) * PROMPT_MARGIN,
+      )
+    } catch (err) {
+      throw toActionError(err, signal)
+    }
+    const worst = worstCaseUsage(prompt, req.maxTokens, req.cache === true)
+    const worstUsd = costUsd(model, worst)
+    const reservation = await this.#budget.reserve(source, worstUsd)
+
+    try {
+      const message = await this.#slots.run(() => this.#client.create(params, signal), signal)
+      const usage = usageOf(message.usage)
+      const usd = costUsd(isPricedModel(message.model) ? message.model : model, usage)
+      const stopReason = message.stop_reason ?? 'unknown'
+      await this.#budget.settle(reservation, {
+        at: this.#now(),
+        source,
+        model: message.model,
+        usage,
+        usd,
+        stop: stopReason,
+        estimated: false,
+      })
+      const ms = Math.round(performance.now() - started)
+      this.#log.info({ source, model: message.model, usd, ...usage, stopReason, ms }, 'AI call')
+      return { text: textOf(message), stopReason, model: message.model, usd, usage }
+    } catch (err) {
+      // Once Claude began answering, a call that broke off may still be billed: charge the most
+      // it could have cost.
+      const charged = err instanceof AiResponseError
+      if (charged) {
+        await this.#budget.settle(reservation, {
+          at: this.#now(),
+          source,
+          model,
+          usage: worst,
+          usd: worstUsd,
+          stop: signal.aborted ? 'aborted' : 'failed',
+          estimated: true,
+        })
+      } else {
+        this.#budget.release(reservation)
+      }
+      this.#log.warn({ err, source, model, chargedUsd: charged ? worstUsd : 0 }, 'AI call failed')
+      throw toActionError(err, signal)
+    }
+  }
+}
+
+function toParams(
+  model: AiModel,
+  req: z.output<typeof Request>,
+  format: Format | null,
+): Anthropic.MessageCreateParamsNonStreaming {
+  const outputConfig: Anthropic.OutputConfig = {
+    ...(req.effort === undefined ? {} : { effort: req.effort }),
+    ...(format === null ? {} : { format }),
+  }
+  return {
+    model,
+    max_tokens: req.maxTokens,
+    messages: req.messages.map((m) => ({
+      role: m.role,
+      content:
+        typeof m.content === 'string'
+          ? m.content
+          : m.content.map((c): Anthropic.ContentBlockParam =>
+              c.type === 'text'
+                ? { type: 'text', text: c.text }
+                : {
+                    type: 'image',
+                    source: { type: 'base64', media_type: c.mediaType, data: c.data },
+                  },
+            ),
+    })),
+    ...(req.system === undefined
+      ? {}
+      : {
+          system: req.cache
+            ? [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }]
+            : req.system,
+        }),
+    ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
+  }
+}
+
+/** The parts of a request that make up its prompt, for token counting. */
+const countable = (
+  p: Anthropic.MessageCreateParamsNonStreaming,
+): Anthropic.MessageCountTokensParams => ({
+  model: p.model,
+  messages: p.messages,
+  ...(p.system === undefined ? {} : { system: p.system }),
+  ...(p.output_config === undefined ? {} : { output_config: p.output_config }),
+})
+
+const usageOf = (u: Anthropic.Usage): AiUsage => ({
+  inputTokens: u.input_tokens,
+  cacheReadTokens: u.cache_read_input_tokens ?? 0,
+  cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+  outputTokens: u.output_tokens,
+})
+
+const textOf = (m: Anthropic.Message): string =>
+  m.content.map((b) => (b.type === 'text' ? b.text : '')).join('')
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Turns API failures a plugin can't fix into ActionErrors with a clear message. An abort is
+ * passed on as the signal's reason (the host reports it as a timeout or shutdown), and other
+ * 4xx answers stay plain errors: they mean core sent a bad request.
+ */
+function toActionError(thrown: unknown, signal: AbortSignal): unknown {
+  const err = thrown instanceof AiResponseError ? thrown.cause : thrown
+  if (err instanceof ActionError) return err
+  if (signal.aborted) return signal.reason
+  if (
+    err instanceof Anthropic.AuthenticationError ||
+    err instanceof Anthropic.PermissionDeniedError
+  ) {
+    return new ActionError('ai_key_invalid', 'The Claude API key was refused.', 503)
+  }
+  if (err instanceof Anthropic.RateLimitError) {
+    return new ActionError(
+      'ai_rate_limited',
+      'Claude is limiting requests; try again shortly.',
+      429,
+    )
+  }
+  if (err instanceof Anthropic.APIConnectionError) {
+    return new ActionError('ai_unavailable', 'Could not reach Claude.', 503)
+  }
+  if (err instanceof Anthropic.APIError && (err.status === undefined || err.status >= 500)) {
+    return new ActionError('ai_unavailable', 'Claude is unavailable right now.', 503)
+  }
+  return err
+}

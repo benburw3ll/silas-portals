@@ -1,4 +1,4 @@
-import { ActionError, type ActionImpl, type PluginContext } from '@widgetbutler/sdk'
+import { ActionError, type ActionImpl, type AiRequest, type PluginContext } from '@widgetbutler/sdk'
 import { describe, expect, it } from 'vitest'
 import { echo } from '../contract.ts'
 import plugin from '../server/index.ts'
@@ -8,6 +8,7 @@ const noop = () => undefined
 
 function fakeContext() {
   const emitted: { topic: string; payload: unknown }[] = []
+  const asked: AiRequest[] = []
   const ctx: PluginContext = {
     log: { debug: noop, info: noop, warn: noop, error: noop },
     signal: new AbortController().signal,
@@ -15,8 +16,21 @@ function fakeContext() {
     emit: (event, payload) => {
       emitted.push({ topic: event.topic, payload })
     },
+    ai: {
+      ask: (request) => {
+        asked.push(request)
+        return Promise.resolve({
+          text: 'Paris.',
+          stopReason: 'end_turn',
+          model: request.model ?? 'claude-opus-5-5',
+          usd: 0.0002,
+          usage: { inputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 10 },
+        })
+      },
+      askJson: () => Promise.reject(new Error('not used')),
+    },
   }
-  return { ctx, emitted }
+  return { ctx, emitted, asked }
 }
 
 function action(name: string): ActionImpl {
@@ -57,6 +71,23 @@ describe('example.convert', () => {
     expect(await convert(1, 'lb', 'kg')).toEqual({ value: 0.45359237, unit: 'kg' })
     expect(await convert(0.45359237, 'kg', 'lb')).toEqual({ value: 1, unit: 'lb' })
     expect(await convert(70, 'kg', 'kg')).toEqual({ value: 70, unit: 'kg' })
+  })
+})
+
+describe('example.ask', () => {
+  it('asks Haiku for a short answer and reports the cost', async () => {
+    const { ctx, asked } = fakeContext()
+    expect(await action('example.ask').run({ question: 'Capital of France?' }, ctx)).toEqual({
+      answer: 'Paris.',
+      usd: 0.0002,
+    })
+    expect(asked).toEqual([
+      expect.objectContaining({
+        model: 'claude-haiku-5-5',
+        maxTokens: 1024,
+        messages: [{ role: 'user', content: 'Capital of France?' }],
+      }),
+    ])
   })
 })
 

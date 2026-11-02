@@ -24,6 +24,16 @@ export const convert = defineAction({
   output: z.object({ value: z.number(), unit: z.enum(['kg', 'lb']) }),
 })
 
+export const ask = defineAction({
+  name: 'example.ask',
+  description: 'Asks Claude Haiku a short question. Spends real money, within the AI caps.',
+  input: z.object({ question: z.string().min(1).max(500) }),
+  output: z.object({ answer: z.string(), usd: z.number() }),
+  // An AI call is no use as a tool for the assistant, which is already Claude.
+  tool: false,
+  timeoutMs: 120_000,
+})
+
 /** The latest echo, for a widget that shows it. */
 export const echoed = defineEvent({
   topic: 'example.echoed',
