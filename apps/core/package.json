@@ -10,10 +10,12 @@
   "scripts": {
     "dev": "node --watch src/main.ts",
     "start": "node src/main.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@hono/node-server": "2.1.5",
+    "drizzle-orm": "1.0.0-rc.5",
     "hono": "4.13.14",
     "pino": "10.4.0",
     "zod": "catalog:"
@@ -21,6 +23,7 @@
   "devDependencies": {
     "@types/node": "catalog:",
     "@widgetbutler/tsconfig": "workspace:*",
+    "drizzle-kit": "1.0.0-rc.5",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
