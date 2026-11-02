@@ -1,0 +1,77 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { APP_ORIGINS, ConfigError, loadConfig } from '../src/config.ts'
+
+// Built from the temp folder so they are absolute on every OS (CI runs on Linux).
+const BASE = tmpdir()
+const HOME = join(BASE, 'wb-test-home')
+
+describe('loadConfig', () => {
+  it('uses WIDGETBUTLER_HOME and safe defaults', () => {
+    const c = loadConfig({ WIDGETBUTLER_HOME: HOME })
+    expect(c).toEqual({
+      home: HOME,
+      port: 0,
+      logLevel: 'info',
+      lifeline: 'none',
+      allowedOrigins: APP_ORIGINS,
+      legacyRoot: null,
+    })
+  })
+
+  it('falls back to LOCALAPPDATA\\WidgetButler', () => {
+    expect(loadConfig({ LOCALAPPDATA: join(BASE, 'AppData') }).home).toBe(
+      join(BASE, 'AppData', 'WidgetButler'),
+    )
+  })
+
+  it('refuses to guess a home', () => {
+    expect(() => loadConfig({})).toThrow(ConfigError)
+  })
+
+  it('requires absolute paths', () => {
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: 'relative\\home' })).toThrow(/absolute/)
+    expect(() =>
+      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LEGACY_ROOT: 'legacy' }),
+    ).toThrow(/absolute/)
+  })
+
+  it('parses port, log level, lifeline and legacy root', () => {
+    const c = loadConfig({
+      WIDGETBUTLER_HOME: HOME,
+      WIDGETBUTLER_PORT: '43210',
+      WIDGETBUTLER_LOG_LEVEL: 'debug',
+      WIDGETBUTLER_LIFELINE: 'stdin',
+      WIDGETBUTLER_LEGACY_ROOT: join(BASE, 'legacy'),
+    })
+    expect(c).toMatchObject({ port: 43210, logLevel: 'debug', lifeline: 'stdin' })
+    expect(c.legacyRoot).toBe(join(BASE, 'legacy'))
+  })
+
+  it('rejects bad values with a readable message', () => {
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_PORT: '70000' })).toThrow(
+      /WIDGETBUTLER_PORT/,
+    )
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LOG_LEVEL: 'loud' })).toThrow(
+      /WIDGETBUTLER_LOG_LEVEL/,
+    )
+  })
+
+  it('accepts loopback dev origins only', () => {
+    const c = loadConfig({
+      WIDGETBUTLER_HOME: HOME,
+      WIDGETBUTLER_DEV_ORIGINS: 'http://localhost:5173, http://127.0.0.1:5174',
+    })
+    expect(c.allowedOrigins).toEqual([
+      ...APP_ORIGINS,
+      'http://localhost:5173',
+      'http://127.0.0.1:5174',
+    ])
+    for (const bad of ['https://evil.test', 'http://localhost:5173/path', 'not a url']) {
+      expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_DEV_ORIGINS: bad })).toThrow(
+        /WIDGETBUTLER_DEV_ORIGINS/,
+      )
+    }
+  })
+})
