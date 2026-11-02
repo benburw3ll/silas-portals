@@ -62,25 +62,30 @@ interface AppliedRow {
   checksum: string
 }
 
-export async function migrate(
+export interface MigrationPlan {
+  /** How many migrations the database already has, across all owners. */
+  applied: number
+  pending: { owner: string; migration: Migration }[]
+}
+
+/**
+ * What migrate() would do, without changing anything. Throws if the database is newer than
+ * this app or a migration was edited after it was applied.
+ */
+export async function planMigrations(
   sqlite: DatabaseSync,
   sources: readonly MigrationSource[],
-  opts: MigrateOptions = {},
-): Promise<MigrateResult> {
-  sqlite.exec(`
-    CREATE TABLE IF NOT EXISTS _migrations (
-      owner TEXT NOT NULL,
-      id TEXT NOT NULL,
-      checksum TEXT NOT NULL,
-      applied_at TEXT NOT NULL,
-      PRIMARY KEY (owner, id)
-    ) STRICT
-  `)
-  const rows = sqlite
-    .prepare('SELECT owner, id, checksum FROM _migrations')
-    .all() as unknown as AppliedRow[]
+): Promise<MigrationPlan> {
+  const hasTable =
+    sqlite
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
+      .get() !== undefined
+  const rows = hasTable
+    ? (sqlite
+        .prepare('SELECT owner, id, checksum FROM _migrations')
+        .all() as unknown as AppliedRow[])
+    : []
 
-  // Check everything before changing anything.
   const pending: { owner: string; migration: Migration }[] = []
   for (const source of sources) {
     const known = await loadMigrations(source.dir)
@@ -104,8 +109,26 @@ export async function migrate(
     for (const m of known)
       if (!appliedIds.has(m.id)) pending.push({ owner: source.owner, migration: m })
   }
+  return { applied: rows.length, pending }
+}
 
-  if (pending.length > 0 && rows.length > 0) await opts.beforeApply?.()
+export async function migrate(
+  sqlite: DatabaseSync,
+  sources: readonly MigrationSource[],
+  opts: MigrateOptions = {},
+): Promise<MigrateResult> {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      owner TEXT NOT NULL,
+      id TEXT NOT NULL,
+      checksum TEXT NOT NULL,
+      applied_at TEXT NOT NULL,
+      PRIMARY KEY (owner, id)
+    ) STRICT
+  `)
+  // Check everything before changing anything.
+  const { applied, pending } = await planMigrations(sqlite, sources)
+  if (pending.length > 0 && applied > 0) await opts.beforeApply?.()
 
   const record = sqlite.prepare(
     'INSERT INTO _migrations (owner, id, checksum, applied_at) VALUES (?, ?, ?, ?)',

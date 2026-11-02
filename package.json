@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "vitest run",
     "gen:plugins": "node scripts/gen-plugins.ts",
+    "bundle:core": "node scripts/bundle-core.ts",
     "check": "node scripts/gen-plugins.ts --check && node scripts/check-personal.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
@@ -23,6 +24,7 @@
     "globals": "catalog:",
     "lefthook": "catalog:",
     "prettier": "catalog:",
+    "rolldown": "catalog:",
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",
     "vite": "catalog:",

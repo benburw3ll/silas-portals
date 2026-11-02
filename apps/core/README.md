@@ -13,6 +13,7 @@ $env:WIDGETBUTLER_BOOTSTRAP_TOKEN = [Convert]::ToBase64String([Security.Cryptogr
 $env:WIDGETBUTLER_DEV_PLUGINS = '1'         # also load plugins/example
 $env:WIDGETBUTLER_AI_CLIENT = 'fake'        # answer AI calls locally, never spending money
 pnpm --filter @widgetbutler/core dev        # node --watch src/main.ts
+pnpm --filter @widgetbutler/core cli doctor # in another terminal with the same variables
 ```
 
 Core binds a free port on `127.0.0.1` and writes it to `<home>\core.json`. Only `/v1/health` is open; everything else needs a bearer token, such as the bootstrap token above:
@@ -128,11 +129,25 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
   - `wb_…` tokens, stored as SHA-256 hashes in `tokens`, with scopes (`admin`, `plugin:<id>`, `plugin:*`);
   - admin tokens manage them at `/v1/auth/tokens`, and `/v1/auth/whoami` says who a token is.
 
+## Command line and bundle
+
+- **`cli`** reads the same `WIDGETBUTLER_*` variables as core, so it works on the same data home (`pnpm --filter @widgetbutler/core cli <command>` in dev, `node cli.mjs <command>` from a bundle):
+  - `doctor` checks Node, the plugins, the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
+  - `secrets list` prints the names of stored secrets, never their values.
+  - `secrets import-legacy [--overwrite]` copies v0.1's Claude, Telegram and Hue secrets from the legacy root, for example the dev key (`secrets\anthropic-dev.key`).
+- **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
+  - `core.mjs` and `cli.mjs`, one ESM file each;
+  - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
+  - `node_modules/`, with only the keyring and this platform's native binary.
+
+  `scripts/bundle-core.test.ts` builds it outside the repo, runs it and runs its `doctor` on every `pnpm check`.
+
 ## Layout
 
 | Path                                   | What                                                                         |
 | -------------------------------------- | ---------------------------------------------------------------------------- |
 | `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                        |
+| `src/cli.ts`, `src/ops/`               | The command line: `doctor`, `secrets list`, `secrets import-legacy`          |
 | `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too     |
 | `src/config.ts`                        | Environment parsing (zod)                                                    |
 | `src/paths.ts`                         | Every location, derived from the data home                                   |

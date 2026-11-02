@@ -1,0 +1,149 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Config } from '../src/config.ts'
+import { startCore, type RunningCore } from '../src/core.ts'
+import { openDatabase } from '../src/db/client.ts'
+import { doctor, type Check } from '../src/ops/doctor.ts'
+import { CliError, importSecrets, listSecrets } from '../src/ops/secrets.ts'
+import { resolvePaths } from '../src/paths.ts'
+import { examplePlugin, tempHome, testConfig } from './helpers.ts'
+
+let home: string
+let cleanup: () => Promise<void>
+let core: RunningCore | undefined
+beforeEach(async () => {
+  ;({ home, cleanup } = await tempHome())
+})
+afterEach(async () => {
+  await core?.stop('test done')
+  core = undefined
+  await cleanup()
+})
+
+const levels = (checks: Check[]) => Object.fromEntries(checks.map((c) => [c.name, c.level]))
+const detail = (checks: Check[], name: string) => checks.find((c) => c.name === name)?.detail
+const run = (config: Config) => doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
+
+/** Starts core once so the home has a database, a key and a saved profile, then stops it. */
+async function preparedHome(overrides: Partial<Config> = {}): Promise<Config> {
+  const config = testConfig(home, overrides)
+  const started = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+  await started.profile.update({ timeZone: 'UTC' })
+  await started.stop('prepared')
+  return config
+}
+
+describe('doctor', () => {
+  it('only warns about a home core has never used, and creates nothing', async () => {
+    const fresh = join(home, 'fresh')
+    const checks = await run(testConfig(fresh))
+    expect(levels(checks)).toEqual({
+      Node: 'ok',
+      Plugins: 'ok',
+      'Data home': 'warn',
+      Database: 'warn',
+      'Master key': 'warn',
+      Core: 'warn',
+    })
+    // Still nothing there afterwards.
+    expect(await doctor(testConfig(fresh))).toHaveLength(6)
+    await expect(import('node:fs/promises').then((fs) => fs.stat(fresh))).rejects.toThrow()
+  })
+
+  it('is green for a home in use, with core running', async () => {
+    const config = await preparedHome()
+    core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    const checks = await run(config)
+    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
+    expect(detail(checks, 'Core')).toMatch(new RegExp(`port ${String(core.port)}`))
+    expect(detail(checks, 'Database')).toMatch(/migrations applied/)
+  })
+
+  it('warns when core isn’t running, the profile isn’t saved or no Claude key is stored', async () => {
+    const config = testConfig(home)
+    const started = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    await started.stop('prepared')
+    const checks = await run({ ...config, aiClient: 'anthropic' })
+    expect(levels(checks)).toMatchObject({
+      Core: 'warn',
+      'Owner profile': 'warn',
+      Claude: 'warn',
+    })
+    expect(detail(checks, 'Claude')).toMatch(/anthropic\.dev-api-key/)
+  })
+
+  it('fails on a wrong Node, a newer database, or secrets without their key', async () => {
+    const config = await preparedHome()
+    expect(levels(await doctor(config, { nodeVersion: '25.2.0' })).Node).toBe('fail')
+    expect(levels(await doctor(config, { nodeVersion: '27.0.0' })).Node).toBe('fail')
+
+    const paths = resolvePaths(home)
+    const db = openDatabase(paths.db)
+    db.sqlite
+      .prepare("INSERT INTO secrets (name, nonce, ciphertext, updated_at) VALUES ('x', ?, ?, '')")
+      .run(Buffer.alloc(12), Buffer.alloc(16))
+    db.sqlite
+      .prepare("INSERT INTO _migrations VALUES ('core', '99991231000000_future', 'x', '')")
+      .run()
+    db.close()
+    await rm(paths.devMasterKey)
+    const checks = await run(config)
+    expect(levels(checks)).toMatchObject({ Database: 'fail', 'Master key': 'fail' })
+    expect(detail(checks, 'Database')).toMatch(/newer version/)
+    expect(detail(checks, 'Master key')).toMatch(/1 secrets need it/)
+  })
+
+  it('checks the v0.1 checkout and hub when a legacy root is set', async () => {
+    const legacy = join(home, 'legacy')
+    await mkdir(join(legacy, 'hub'), { recursive: true })
+    const config = await preparedHome({ legacyRoot: legacy })
+    const missingConfig = await run(config)
+    expect(levels(missingConfig)['v0.1 checkout']).toBe('fail')
+
+    await writeFile(
+      join(legacy, 'hub', 'ai-config.json'),
+      JSON.stringify({
+        default_model: 'claude-sonnet-5-5',
+        caps: { daily_usd: 1, monthly_usd: 5, total_usd: 5 },
+        prices_per_million_usd: {},
+      }),
+    )
+    const checks = await run(config)
+    expect(levels(checks)).toMatchObject({ 'v0.1 checkout': 'ok', 'v0.1 hub': 'warn' })
+  })
+})
+
+describe('cli secrets', () => {
+  it('needs a database first', async () => {
+    await expect(listSecrets(testConfig(join(home, 'fresh')))).rejects.toThrow(CliError)
+  })
+
+  it('imports v0.1’s secrets and lists their names, never values', async () => {
+    const legacy = join(home, 'legacy')
+    await mkdir(join(legacy, 'secrets'), { recursive: true })
+    // Assembled at runtime so no secret-shaped string sits in the repo.
+    await writeFile(
+      join(legacy, 'secrets', 'anthropic-dev.key'),
+      ['synthetic', 'dev', 'key'].join('-'),
+    )
+    const config = await preparedHome({ legacyRoot: legacy })
+
+    const reports = await importSecrets(config, false)
+    expect(reports.find((r) => r.name === 'anthropic.dev-api-key')?.status).toBe('imported')
+    expect(
+      (await importSecrets(config, false)).find((r) => r.name === 'anthropic.dev-api-key')?.status,
+    ).toBe('exists')
+    const names = (await listSecrets(config)).map((s) => s.name)
+    expect(names).toEqual(['anthropic.dev-api-key'])
+    expect(JSON.stringify(await listSecrets(config))).not.toContain('synthetic')
+
+    const checks = await run({ ...config, aiClient: 'anthropic' })
+    expect(levels(checks).Claude).toBe('ok')
+  })
+
+  it('needs a legacy root to import from', async () => {
+    const config = await preparedHome()
+    await expect(importSecrets(config, false)).rejects.toThrow(/WIDGETBUTLER_LEGACY_ROOT/)
+  })
+})

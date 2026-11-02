@@ -11,6 +11,8 @@ export interface KeyProvider {
   readonly kind: 'keyring' | 'file'
   /** The master key, created on first use. */
   loadOrCreateKey: () => Promise<Buffer>
+  /** The master key, or null if there is none yet. Never creates one. */
+  loadKey: () => Promise<Buffer | null>
 }
 
 export class MasterKeyError extends Error {
@@ -32,11 +34,16 @@ function decodeKey(encoded: string, where: string): Buffer {
 export function keyringProvider(home: string): KeyProvider {
   const account = `master-key-${createHash('sha256').update(home.toLowerCase()).digest('hex').slice(0, 16)}`
   const entry = new AsyncEntry(KEYRING_SERVICE, account)
+  const loadKey = async () => {
+    const stored = await entry.getPassword()
+    return stored === null ? null : decodeKey(stored, `Credential Manager (${account})`)
+  }
   return {
     kind: 'keyring',
+    loadKey,
     loadOrCreateKey: async () => {
-      const stored = await entry.getPassword()
-      if (stored !== null) return decodeKey(stored, `Credential Manager (${account})`)
+      const stored = await loadKey()
+      if (stored !== null) return stored
       const key = randomBytes(KEY_BYTES)
       await entry.setPassword(key.toString('base64'))
       return key
@@ -46,14 +53,22 @@ export function keyringProvider(home: string): KeyProvider {
 
 /** A key file in the data home. For dev and tests only, never for real data. */
 export function fileProvider(file: string): KeyProvider {
+  const loadKey = async () => {
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw err
+    }
+    return decodeKey(text, file)
+  }
   return {
     kind: 'file',
+    loadKey,
     loadOrCreateKey: async () => {
-      try {
-        return decodeKey(await readFile(file, 'utf8'), file)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      }
+      const stored = await loadKey()
+      if (stored !== null) return stored
       const key = randomBytes(KEY_BYTES)
       await writeFile(file, key.toString('base64') + '\n', { mode: 0o600, flag: 'wx' })
       return key
