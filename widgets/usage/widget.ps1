@@ -13,6 +13,9 @@ function Get-Codex {
         $r[$k]=@{left=[math]::Round(100-$used);reset=$ra;min=$rw.window_minutes} } }
       return $r }catch{} } }
   $r }
+function Get-Claude { $r=@{}; try{ $f=Get-Item "$WH_DATA\claude-limits.json" -EA Stop; $o=Get-Content $f.FullName -Raw|ConvertFrom-Json; $r.upd=[DateTimeOffset]$f.LastWriteTime
+  foreach($k in 'five_hour','seven_day'){ $rw=$o.$k; if($rw -and $rw.resets_at){ $used=[double]$rw.used_percentage; $ra=[DateTimeOffset]::FromUnixTimeSeconds([long]$rw.resets_at)
+    if($ra -lt [DateTimeOffset]::Now){$used=0}; $r[$k]=@{left=[math]::Round(100-$used);reset=$ra} } } }catch{}; $r }
 $w=New-Object Windows.Window -Property @{WindowStyle='None';AllowsTransparency=$true;Background=[Windows.Media.Brushes]::Transparent;Topmost=$false;ShowInTaskbar=$false;SizeToContent='WidthAndHeight';Left=([Windows.SystemParameters]::WorkArea.Right-300);Top=40}
 $wa=[Windows.SystemParameters]::WorkArea
 function Hex($s){ New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($s)) }
@@ -54,6 +57,7 @@ function Tick1($b){ if(-not $b.target){return}; $s=($b.target-[DateTimeOffset]::
   $txt= if($t.TotalDays -ge 1){'{0}d {1}h {2:00}m' -f [int][math]::Floor($t.TotalDays),$t.Hours,$t.Minutes}else{'{0}h {1:00}m {2:00}s' -f [int][math]::Floor($t.TotalHours),$t.Minutes,$t.Seconds}
   $b.ct.Text="$([char]::ConvertFromUtf32(0x1F512)) Unlocks in $txt" }
 $cx=Section 'Codex' '#FF10A37F'; $b5=Bar $cx '5-hour window'; $bw=Bar $cx 'Weekly'
+$cc=Section 'Claude' '#FFCC785C'; $c5=Bar $cc '5-hour window'; $cw=Bar $cc 'Weekly'
 $xx=Section 'Claude API' '#FFD97757'; $bx=Bar $xx 'AI budget (daily / monthly / total caps)'
 $root.Children[$root.Children.Count-1].Margin='0'
 function Get-Ai { $t=(Get-Content (Join-Path $WH_SECRETS 'hub-tokens.json') -Raw|ConvertFrom-Json).usage
@@ -70,6 +74,9 @@ function SetAi { $x=Get-Ai; $s=$x.s; $bx.v.Text="$($x.left)% left"; $cs=Col $x.l
 function Upd { $c=Get-Codex
   if($c['primary']){SetBar $b5 $c['primary'].left $c['primary'].reset}else{SetBar $b5 $null $null}
   if($c['secondary']){SetBar $bw $c['secondary'].left $c['secondary'].reset}else{SetBar $bw $null $null}
+  $a=Get-Claude; $st= if($a.upd -and ([DateTimeOffset]::Now-$a.upd).TotalHours -gt 6){"  $([char]0xB7)  stale"}else{''}
+  if($a['five_hour']){SetBar $c5 $a['five_hour'].left $a['five_hour'].reset $st}else{SetBar $c5 $null $null}
+  if($a['seven_day']){SetBar $cw $a['seven_day'].left $a['seven_day'].reset $st}else{SetBar $cw $null $null}
   try{SetAi}catch{$bx.v.Text='n/a'}; $script:sub.Text="Updated $((Get-Date).ToString('h:mm tt'))" }
 Add-Type -Namespace W -Name Z -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h,System.IntPtr a,int x,int y,int cx,int cy,uint f);'
 function Bot { if($script:locked -eq $false){return}; $h=(New-Object Windows.Interop.WindowInteropHelper $w).Handle; if($h -ne [IntPtr]::Zero){[W.Z]::SetWindowPos($h,[IntPtr]1,0,0,0,0,0x0013)|Out-Null} }
@@ -79,9 +86,9 @@ $outer.Add_MouseLeftButtonDown({ if($script:locked -ne $false){return}; try{$w.D
 $cm=New-Object Windows.Controls.ContextMenu; $mi=New-Object Windows.Controls.MenuItem -Property @{Header='Refresh'}; $mi.Add_Click({Upd}); $cm.Items.Add($mi)|Out-Null
 $mc=New-Object Windows.Controls.MenuItem -Property @{Header='Close'}; $mc.Add_Click({$w.Close()}); $cm.Items.Add($mc)|Out-Null; $outer.ContextMenu=$cm
 $tm=New-Object Windows.Threading.DispatcherTimer; $tm.Interval=[TimeSpan]::FromSeconds(60); $tm.Add_Tick({Upd;Bot}); $tm.Start()
-$tk=New-Object Windows.Threading.DispatcherTimer; $tk.Interval=[TimeSpan]::FromSeconds(1); $tk.Add_Tick({ foreach($x in $b5,$bw){Tick1 $x}; if($script:needUpd){ $script:needUpd=$false; $tk2=New-Object Windows.Threading.DispatcherTimer; $tk2.Interval=[TimeSpan]::FromSeconds(3); $tk2.Add_Tick({ param($o) $o.Stop(); Upd }); $tk2.Start() } }); $tk.Start()
+$tk=New-Object Windows.Threading.DispatcherTimer; $tk.Interval=[TimeSpan]::FromSeconds(1); $tk.Add_Tick({ foreach($x in $b5,$bw,$c5,$cw){Tick1 $x}; if($script:needUpd){ $script:needUpd=$false; $tk2=New-Object Windows.Threading.DispatcherTimer; $tk2.Interval=[TimeSpan]::FromSeconds(3); $tk2.Add_Tick({ param($o) $o.Stop(); Upd }); $tk2.Start() } }); $tk.Start()
 Upd
-if($test){ "CD5h=[$($b5.ct.Text) @ $($b5.ck.Text) vis=$($b5.cd.Visibility)] $($b5.v.Text) $($b5.r.Text) | $($bw.v.Text) $($bw.r.Text) | AI $($bx.v.Text) $($bx.r.Text)"; return }
+if($test){ "CD5h=[$($b5.ct.Text) @ $($b5.ck.Text) vis=$($b5.cd.Visibility)] $($b5.v.Text) $($b5.r.Text) | $($bw.v.Text) $($bw.r.Text) | Claude $($c5.v.Text) $($c5.r.Text) / $($cw.v.Text) $($cw.r.Text) | AI $($bx.v.Text) $($bx.r.Text)"; return }
 . "$WH_SHARED\lock-lib.ps1"; AttachLock 'usage' {SavePos 'usage'}
 if($preview){ $pv=New-Object Windows.Threading.DispatcherTimer; $pv.Interval=[TimeSpan]::FromMilliseconds(900); $pv.Add_Tick({ $pv.Stop(); $w.UpdateLayout(); $el=$w.Content; $W2=$w.ActualWidth; $H2=$w.ActualHeight
   $rt=New-Object Windows.Media.Imaging.RenderTargetBitmap ([int]$W2),([int]$H2),96,96,([Windows.Media.PixelFormats]::Pbgra32); $dv=New-Object Windows.Media.DrawingVisual; $dc=$dv.RenderOpen()

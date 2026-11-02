@@ -15,7 +15,7 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
 Always build paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.DATA`...). Never hard-code the old `~\.usage-widgets`, `~\.whoop-widget`, `~\.ring-widget`, `~\.widgethub` folders, Desktop script paths, or `*.old-2026-11-01` folders.
 
 ## Data and secrets (gitignored - NEVER commit)
-- `data\` - runtime state, logs, caches: `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps.
+- `data\` - runtime state, logs, caches: `layout.json`, `ai-usage.jsonl` (AI cost log), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json`.
 - `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`.
 - `archive\` - old stuff.
 - Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`).
