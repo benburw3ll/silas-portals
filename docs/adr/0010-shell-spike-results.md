@@ -1,7 +1,7 @@
 # 0010. Shell spike results: Tauri 2 widget windows on Windows
 
-- Status: Proposed (waiting on Benny's go/no-go)
-- Date: 2026-11-02
+- Status: Accepted
+- Date: 2026-11-02 (accepted 2026-11-03)
 - Deciders: Benny, drafted by Claude
 
 ## Context
@@ -85,7 +85,7 @@ The self-test ran 19 times with the subclass and twice without, with 3 or 9 wind
 
 ## Decision
 
-Proposed: **go with Tauri 2** for the shell (M2.4), with these requirements.
+**Go with Tauri 2** for the shell (M2.4). Benny accepted the memory result: 9 windows come in under 600 MB on both private metrics and below v0.1 on every metric, but not on summed working set. The shell must meet these requirements.
 
 1. **Win32 subclass on every widget window**, as the spike's `win.rs` has it. It does three things:
    - on `WM_STYLECHANGING` for the extended style, it adds `WS_EX_TOOLWINDOW` and removes `WS_EX_APPWINDOW`;
@@ -104,7 +104,7 @@ Proposed: **go with Tauri 2** for the shell (M2.4), with these requirements.
 - **Brittle points:**
   - The subclass relies on documented Win32 messages. Even so, a Windows update that changes z-order or activation paths could break it, so it stays isolated in one module, with the self-test kept as its check.
   - The renderer limit is a Chromium switch, not a WebView2 API. It is re-checked when WebView2 updates.
-- **Memory bar:** if the 600 MB bar must hold on summed working set, this design doesn't meet it. See the alternatives below for what would.
+- **Memory bar:** from here on the 600 MB bar is read against the private metrics. Summed working set stays over it, so the M2 demo reports all three metrics against v0.1. If the bar ever has to hold on summed working set, see the alternatives below for what would meet it.
 - **Build settings:** during the spike the PC hard-reset once, at the end of a release build's fat-LTO link, with no spike windows open. The logs show no bug check, no dump and no hardware error. After that, spike builds dropped fat LTO and the single codegen unit and ran 8 jobs. Five builds and about 20 runs followed with no further resets. The shell's release profile keeps those settings until there's a reason to change them.
 
 ## Alternatives considered

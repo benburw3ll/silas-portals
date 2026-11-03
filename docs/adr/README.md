@@ -13,4 +13,4 @@ Each significant technical decision gets a short record: the context, the decisi
 | [0007](0007-data-home-and-legacy-root.md) | Data home, app identity, legacy root                                      | Accepted |
 | [0008](0008-ai-ledger-bridge.md)          | One AI cost ledger shared with v0.1 during the migration                  | Accepted |
 | [0009](0009-tooling-and-workflow.md)      | Tooling, quality gates and the branch/PR workflow                         | Accepted |
-| [0010](0010-shell-spike-results.md)       | Shell spike results (memory, windows, z-order)                            | Proposed |
+| [0010](0010-shell-spike-results.md)       | Shell spike results (memory, windows, z-order)                            | Accepted |
