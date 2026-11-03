@@ -4,11 +4,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { pino } from 'pino'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Budget, DEFAULT_CAPS, type BudgetStatus, type Caps } from '../src/ai/budget.ts'
 import { AiResponseError, anthropicClient } from '../src/ai/client.ts'
-import type { FakeResponder } from '../src/ai/fake-client.ts'
+import { estimateTokens, type FakeReply, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type UsageEntry } from '../src/ai/ledger.ts'
 import { startCore } from '../src/core.ts'
 import type { SecretStore } from '../src/secrets/store.ts'
@@ -392,6 +392,173 @@ describe('AiService', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: 'ai_not_configured', status: 503 })
+  })
+})
+
+describe('AiService.converse', () => {
+  const lights: Anthropic.Tool = {
+    name: 'lights_set',
+    description: 'Turns a room’s lights on or off.',
+    input_schema: {
+      type: 'object',
+      properties: { room: { type: 'string' }, on: { type: 'boolean' } },
+      required: ['room', 'on'],
+      additionalProperties: false,
+    },
+    strict: true,
+  }
+  const converse = (
+    messages: Anthropic.MessageParam[] = [{ role: 'user', content: 'Kitchen off, please.' }],
+  ) => ({
+    model: 'claude-sonnet-5-5' as const,
+    system: 'You run the house.',
+    tools: [lights],
+    messages,
+    maxTokens: 4096,
+    effort: 'low' as const,
+    cache: true,
+  })
+  const thinking: Anthropic.ThinkingBlock = { type: 'thinking', thinking: '', signature: 'sig-1' }
+  const call: Anthropic.ToolUseBlock = {
+    type: 'tool_use',
+    id: 'toolu_1',
+    name: 'lights_set',
+    input: { room: 'kitchen', on: false },
+    caller: { type: 'direct' },
+  }
+
+  it('sends the tools, caches the prefix and the tail, and counts the tools too', async () => {
+    const { ai, fake } = fakeAi({ now, respond: () => ({ content: [thinking, call] }) })
+    const reply = await ai.converse(
+      'assistant',
+      { ...converse(), toolChoice: 'auto' },
+      new AbortController().signal,
+    )
+    expect(fake.requests).toEqual([
+      {
+        model: 'claude-sonnet-5-5',
+        max_tokens: 4096,
+        messages: [{ role: 'user', content: 'Kitchen off, please.' }],
+        tools: [lights],
+        tool_choice: { type: 'auto' },
+        system: [
+          { type: 'text', text: 'You run the house.', cache_control: { type: 'ephemeral' } },
+        ],
+        output_config: { effort: 'low' },
+        cache_control: { type: 'ephemeral' },
+      },
+    ])
+    expect(fake.counted).toEqual([
+      expect.objectContaining({ tools: [lights], tool_choice: { type: 'auto' } }),
+    ])
+    expect(reply).toMatchObject({
+      content: [thinking, call],
+      stopReason: 'tool_use',
+      stopDetails: null,
+      model: 'claude-sonnet-5-5',
+    })
+  })
+
+  it('reserves the tools’ share of the prompt as well', async () => {
+    const held: number[] = []
+    for (const tools of [[], [lights]]) {
+      const { respond, open } = gate()
+      const { ai, budget } = fakeAi({ now, respond })
+      const pending = ai.converse('assistant', { ...converse(), tools }, AbortSignal.timeout(5000))
+      await vi.waitFor(async () => {
+        const { reservedUsd } = await budget.status()
+        expect(reservedUsd).toBeGreaterThan(0)
+        held.push(reservedUsd)
+      })
+      open()
+      await pending
+    }
+    const [without = 0, withTools = 0] = held
+    // Each of the tool's estimated tokens is reserved at Sonnet's cache-write rate, plus 5%.
+    const toolTokens = estimateTokens({ tools: [lights] }) - estimateTokens({})
+    expect(withTools - without).toBeCloseTo((toolTokens * 1.05 * 2.5) / 1e6, 4)
+  })
+
+  it('gives tool calls and thinking blocks back exactly, for the next round', async () => {
+    const replies: FakeReply[] = [{ content: [thinking, call] }, { text: 'The kitchen is off.' }]
+    const { ai, fake, ledger } = fakeAi({ now, respond: () => replies.shift() ?? {} })
+    const signal = new AbortController().signal
+    const first = await ai.converse('assistant', converse(), signal)
+    const history: Anthropic.MessageParam[] = [
+      { role: 'user', content: 'Kitchen off, please.' },
+      { role: 'assistant', content: first.content },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: '{"on":false}' }],
+      },
+    ]
+    const second = await ai.converse(
+      'assistant',
+      { ...converse(history), toolChoice: 'none' },
+      signal,
+    )
+    expect(fake.requests[1]?.messages).toEqual(history)
+    expect(fake.requests[1]?.messages[1]?.content).toEqual([thinking, call])
+    expect(fake.requests[1]?.tool_choice).toEqual({ type: 'none' })
+    expect(second).toMatchObject({ stopReason: 'end_turn' })
+    expect(second.content).toEqual([{ type: 'text', text: 'The kitchen is off.', citations: null }])
+    expect((ledger as MemoryLedger).entries.map((e) => e.source)).toEqual([
+      'core:assistant',
+      'core:assistant',
+    ])
+  })
+
+  it('passes a refusal’s details on', async () => {
+    const details: Anthropic.RefusalStopDetails = {
+      type: 'refusal',
+      category: 'cyber',
+      explanation: 'Not that one.',
+    }
+    const { ai } = fakeAi({ respond: () => ({ stop: 'refusal', stopDetails: details }) })
+    const reply = await ai.converse('assistant', converse(), new AbortController().signal)
+    expect(reply).toMatchObject({ stopReason: 'refusal', stopDetails: details, content: [] })
+  })
+
+  it('refuses malformed requests as bugs, before spending anything', async () => {
+    const { ai, fake } = fakeAi()
+    const signal = new AbortController().signal
+    const bad = [
+      { ...converse(), maxTokens: 0 },
+      { ...converse(), tools: [lights, lights] },
+      converse([
+        { role: 'user', content: 'Kitchen off.' },
+        { role: 'assistant', content: 'Sure.' },
+      ]),
+      converse([]),
+    ]
+    for (const request of bad) {
+      const err: unknown = await ai.converse('assistant', request, signal).catch((e: unknown) => e)
+      expect(err).not.toBeInstanceOf(ActionError)
+      expect((err as Error).message).toMatch(/^Invalid AI request from assistant/)
+    }
+    expect(fake.requests).toEqual([])
+  })
+
+  it('stops at the caps and charges a reply that broke off its worst case', async () => {
+    const full = fakeAi({ ledger: ledgerWith(spent(0.49, 'core:assistant')), now })
+    const err = await full.ai
+      .converse('assistant', converse(), new AbortController().signal)
+      .catch((e: unknown) => e)
+    expect(err).toMatchObject({ code: 'ai_cap_reached', status: 429 })
+    expect(full.fake.requests).toEqual([])
+
+    const broken = fakeAi({
+      now,
+      respond: () => {
+        throw new AiResponseError(new Anthropic.APIError(undefined, undefined, 'gone', undefined))
+      },
+    })
+    await expect(
+      broken.ai.converse('assistant', converse(), new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'ai_unavailable' })
+    const [e] = (broken.ledger as MemoryLedger).entries
+    expect(e).toMatchObject({ source: 'core:assistant', estimated: true, stop: 'failed' })
+    expect(e?.usage.outputTokens).toBe(4096)
   })
 })
 

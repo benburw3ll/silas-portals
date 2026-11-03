@@ -6,9 +6,13 @@ import type { AiClient } from './client.ts'
 
 export interface FakeReply {
   text?: string
+  /** Blocks to answer with instead of `text`, such as tool calls and thinking. */
+  content?: Anthropic.ContentBlock[]
+  /** Defaults to "tool_use" when `content` calls a tool, else "end_turn". */
   stop?: Anthropic.StopReason
+  stopDetails?: Anthropic.RefusalStopDetails
   model?: string
-  /** Defaults to the counted prompt as plain input and the text's length / 4 as output. */
+  /** Defaults to the counted prompt as plain input and the reply's length / 4 as output. */
   usage?: Partial<AiUsage>
 }
 
@@ -35,6 +39,8 @@ const promptOf = (p: Anthropic.MessageCountTokensParams) => ({
 export class FakeAiClient implements AiClient {
   /** Every request create() was given, in order. */
   readonly requests: Anthropic.MessageCreateParamsNonStreaming[] = []
+  /** Every prompt countTokens() was given, in order. */
+  readonly counted: Anthropic.MessageCountTokensParams[] = []
   readonly #respond: FakeResponder
 
   constructor(respond: FakeResponder = () => ({ text: 'This is a fake reply.' })) {
@@ -43,6 +49,7 @@ export class FakeAiClient implements AiClient {
 
   countTokens(params: Anthropic.MessageCountTokensParams, signal: AbortSignal): Promise<number> {
     signal.throwIfAborted()
+    this.counted.push(params)
     return Promise.resolve(estimateTokens(promptOf(params)))
   }
 
@@ -54,22 +61,25 @@ export class FakeAiClient implements AiClient {
     this.requests.push(params)
     const reply = await this.#respond(params, signal)
     const text = reply.text ?? ''
+    const content: Anthropic.ContentBlock[] =
+      reply.content ?? (text === '' ? [] : [{ type: 'text', text, citations: null }])
     const u: AiUsage = {
       inputTokens: estimateTokens(promptOf(params)),
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
-      outputTokens: estimateTokens(text),
+      outputTokens: estimateTokens(reply.content ?? text),
       ...reply.usage,
     }
+    const callsTool = content.some((b) => b.type === 'tool_use')
     return {
       id: `msg_fake_${String(this.requests.length)}`,
       type: 'message',
       role: 'assistant',
       model: reply.model ?? params.model,
-      content: text === '' ? [] : [{ type: 'text', text, citations: null }],
-      stop_reason: reply.stop ?? 'end_turn',
+      content,
+      stop_reason: reply.stop ?? (callsTool ? 'tool_use' : 'end_turn'),
       stop_sequence: null,
-      stop_details: null,
+      stop_details: reply.stopDetails ?? null,
       container: null,
       diagnostics: null,
       usage: {
