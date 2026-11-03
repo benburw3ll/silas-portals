@@ -210,14 +210,30 @@ ${mine.map((r) => '- ' + r).join('\n')}`
   )
 }
 
-/** The Claude tools for the switched-on actions, in prompt order. */
+/** The API refuses a request with more strict tools than this. */
+export const MAX_STRICT_TOOLS = 20
+
+/**
+ * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
+ * schema-valid input, so it goes to the tools that take input, the first 20 of them; the rest are
+ * sent as plain tools. The plugin host re-checks every input with zod either way.
+ */
 export function claudeTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
 ): Anthropic.Tool[] {
+  let strict = 0
   return offeredTools(groups).flatMap((t) => {
     const a = action(t.action)
-    return a === undefined ? [] : [toClaudeTool(a.contract)]
+    if (a === undefined) return []
+    const tool = toClaudeTool(a.contract)
+    const takesInput = Object.keys(tool.input_schema.properties ?? {}).length > 0
+    if (takesInput && strict < MAX_STRICT_TOOLS) {
+      strict++
+      return [tool]
+    }
+    const { name, description, input_schema } = tool
+    return [{ name, ...(description === undefined ? {} : { description }), input_schema }]
   })
 }
 

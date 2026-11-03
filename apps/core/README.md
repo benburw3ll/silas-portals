@@ -78,7 +78,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 ## The assistant
 
-The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. M3 brings it over from v0.1's hub step by step; the tool loop and Telegram come next.
+The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. M3 brings it over from v0.1's hub step by step; Telegram comes next.
 
 - **Settings** (`src/assistant/settings.ts`, ported from v0.1's `hub/rules.mjs`):
   - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
@@ -99,6 +99,21 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
   - limits.
 
   v0.1's alerts stay in v0.1. `cli assistant import-legacy --overwrite` takes the final copy at the Telegram cutover.
+
+- **The tool loop** (`src/assistant/loop.ts`) is v0.1's `hAsk()`:
+  - The prompt and tools are built once per message, and each message starts with the owner's date and time.
+  - Up to 6 rounds may call tools; a 7th, if Claude still wants them, has `tool_choice: none`.
+  - Claude's turns go back unchanged, thinking blocks and all, so the conversation is append-only within a message.
+  - Parallel calls run together through the plugin host, and their results go back in one message, cut at 8,000 characters. A failed, switched-off or unknown tool gets an error result.
+  - **What the owner gets back:**
+    - a refusal gets v0.1's "I can't help with that one (…)";
+    - a reached cap answers "⛔" with the cap's message;
+    - a reply cut off at the token limit is marked as cut short.
+  - Each round is one `AiService.converse()` call charged to `core:assistant`, under the per-caller cap.
+- **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
+- **The daily limit** counts answered questions on the owner's day, across every channel.
+- **The hub's "Try it" box** is `assistant.ask { text }` and `assistant.reset`, one chat on the `hub` channel. Neither is a tool.
+- **Logs** record tool names, ok or error, lengths, rounds, cost and durations, never message, answer or tool text.
 
 ## Owner profile
 

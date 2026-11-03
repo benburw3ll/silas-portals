@@ -1,10 +1,12 @@
 // The assistant's own actions (ADR-0011), served beside the plugins' through the plugin host, so
 // they are checked, timed and logged like any action. Their scope is plugin:assistant, which only
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
-// standing rules in a chat ("from now on ...").
+// standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
+// "Try it" box; they are not tools, so the assistant can't call itself.
 import { ActionError, defineAction, implement, type ActionImpl } from '@widgetbutler/sdk'
 import { z } from 'zod'
 import type { ActionSource } from '../plugins/host.ts'
+import type { Assistant } from './assistant.ts'
 import { RULES_ACTION } from './prompt.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
@@ -40,11 +42,43 @@ export const rulesAction = defineAction({
   mutates: true,
 })
 
+export const askAction = defineAction({
+  name: 'assistant.ask',
+  description:
+    'Asks the assistant a question, as a Telegram message would, from the hub. It may call any ' +
+    'of its tools, and it remembers the hub chat like a Telegram chat.',
+  input: z.object({ text: z.string().trim().min(1).max(4000) }),
+  output: z.object({
+    text: z.string(),
+    tools: z.array(z.string()),
+    rounds: z.int(),
+    usd: z.number(),
+    stop: z.enum(['answered', 'refused', 'cut-short', 'cap']),
+  }),
+  mutates: true,
+  tool: false,
+  // Up to 7 rounds with Claude, each with tools that may take a while (v0.1's take up to 2 min).
+  timeoutMs: 10 * 60_000,
+})
+
+export const resetAction = defineAction({
+  name: 'assistant.reset',
+  description: 'Forgets the hub chat’s conversation, as /reset does in Telegram.',
+  input: z.object({}),
+  output: z.object({ cleared: z.literal(true) }),
+  mutates: true,
+  tool: false,
+})
+
+/** The hub's "Try it" box is one chat on the hub channel. */
+const HUB_CHAT = 'hub'
+
 export class AssistantActions implements ActionSource {
   readonly #actions: Map<string, ActionImpl>
 
-  constructor(deps: { store: AssistantStore }) {
-    const { store } = deps
+  /** `assistant` is a getter: the assistant needs the plugin host, which needs these actions. */
+  constructor(deps: { store: AssistantStore; assistant: () => Assistant }) {
+    const { store, assistant } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
       if (action === 'list') {
         return {
@@ -57,7 +91,16 @@ export class AssistantActions implements ActionSource {
       }
       return { rule: await store.setRule(id.trim(), action === 'on') }
     })
-    this.#actions = new Map([[rules.contract.name, rules]])
+    const ask = implement(askAction, ({ text }, ctx) =>
+      assistant().ask('hub', HUB_CHAT, text, ctx.signal),
+    )
+    const reset = implement(resetAction, async () => {
+      await assistant().reset('hub', HUB_CHAT)
+      return { cleared: true as const }
+    })
+    this.#actions = new Map<string, ActionImpl>(
+      [rules, ask, reset].map((a) => [a.contract.name, a as ActionImpl]),
+    )
   }
 
   get actions(): readonly ActionImpl[] {
