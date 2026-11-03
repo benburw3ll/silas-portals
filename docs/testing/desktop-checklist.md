@@ -1,6 +1,6 @@
 # Desktop checklist
 
-What to check on the desktop shell (`apps/desktop`) before a release, after changing its window code (`windows.rs`, `win/`), and after a Windows or WebView2 update. Most of it is automated by the self-test; the rest needs a person at the desktop.
+What to check on the desktop shell (`apps/desktop`) before a release, after changing its window or layout code (`windows.rs`, `layout.rs`, `win/`), and after a Windows or WebView2 update. Most of it is automated by the self-test; the rest needs a person at the desktop.
 
 Run everything on a test data home, never the real one. For example, in PowerShell, after `pnpm desktop build`:
 
@@ -22,6 +22,7 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 | Widgets stay below every other window, also when raised while another app has the focus                                                       | `allAtBottom` in every stage                    |
 | Showing widgets doesn't take the focus from the user's app                                                                                    | `userAppKeptFocus`                              |
 | A killed core is back within 5 s, with every widget reopened                                                                                  | `restartOk`, `msToCoreBack`, `msToWidgetsBack`  |
+| A widget dropped on another monitor (by code, as a drag ends) is saved there, and every widget is back in its place after core's restart      | `placesKept`, `placesBefore`, `placesAfter`     |
 
 ## By hand
 
@@ -32,11 +33,37 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
 6. **Killed shell:** end `WidgetButler.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.
 7. **Crashed renderer:** end the `msedgewebview2.exe` renderer processes (`--type=renderer` on the command line). Every window reloads, and `shell.log` says so.
-8. **Size and DPI:** each widget shows all of its content, with no scrollbars, and its text is sharp. Repeat on a monitor with another scale once widgets can be dragged there (M2.5).
+8. **Size and DPI:** each widget shows all of its content, with no scrollbars, and its text is sharp, on every monitor (drag one across to check).
 9. **Start with Windows** (on the real data home only): the tray's switch adds and removes `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 10. **Memory:** `powershell -File apps\desktop\scripts\measure-tree.ps1` with the shell running. ADR-0010 has the numbers to compare against.
+11. **Lock and drag:**
+    - A widget starts locked: its pin is dark, and dragging its header does nothing.
+    - Click the pin: it turns gold, and the header drags the widget, also onto another monitor (where it rescales).
+    - Drop it partly off the screen: it slides fully back on.
+    - After Quit and a fresh start, it's where it was dropped.
+12. **Arrange widgets** (the tray): every widget gets a gold dashed outline and drags from anywhere, locked or not, and its buttons don't react. Untick it: outlines go, and locked widgets stop moving.
+13. **Monitors:** unplug a monitor with a widget on it.
+    - The widget comes over to a monitor that's left, whole.
+    - Arrange a little, then plug the monitor back in: the widgets go back to where they were with both monitors.
+    - Moving the taskbar, or changing a resolution, keeps every widget on-screen.
 
 ## Results
+
+### 2026-11-03, M2.5 (from source; monitors 2560×1440 at 100% and 2160×3840 at 150%)
+
+- **Self-test:** passed from source and 2 of 2 on the release build, each with 2 widgets.
+  - The usage widget was dropped on the 150% monitor at 3100, 942, and was there again after core's restart. The example widget kept its default spot.
+  - On the release build, core was back 0.75 s after being killed, and the widgets 1.26–1.28 s after.
+- **By hand** (drags with SendInput, on a test home):
+  - 11 (lock and drag):
+    - With usage unlocked, a drag by its header moved it onto the 150% monitor. It rescaled to 603×851 (402×567 at 1.5×) and was saved as 300, 498 logical pixels there.
+    - After a core restart it reopened at the same physical spot, whole and sharp.
+    - Clicking the pin locked it (saved), and a drag then did nothing.
+    - Unlocked again, a drop past the right edge slid it back to 4117, flush with the edge.
+  - 13, in part: with both widgets moved away by code and a display change sent to them, both went back to their places within a second. Unplugging and replugging a monitor is left for Benny.
+  - v0.1 import: `cli layout import-legacy usage` brought over v0.1's place (2156, 2, where v0.1's usage window really is), and a second run changed nothing. After a core restart the widget was there, at 100%.
+  - 12 (Arrange widgets) is left for Benny: it's a tray switch, and its effect on the page is covered by the UI tests.
+- **Tests:** layout rules (which place applies, v0.1 conversion, pulling on-screen, drops across monitors) in `layout.rs`; core's store, routes and importer in `apps/core/test/layout.test.ts`; the frame's pin, drag and edit mode in `packages/ui`; the page's side in `apps/ui/src/shell.test.ts`.
 
 ### 2026-11-03, M2.4 (release build, Windows 11 build 26300, WebView2 156; monitors at 100% and 150%)
 

@@ -14,6 +14,7 @@
 mod config;
 mod core_api;
 mod core_proc;
+mod layout;
 mod log;
 mod selftest;
 mod shortcuts;
@@ -71,10 +72,16 @@ fn main() {
         .manage(config)
         .manage(core_proc::CoreProc::default())
         .manage(windows::Windows::default())
-        .invoke_handler(tauri::generate_handler![windows::widget_fit])
+        .invoke_handler(tauri::generate_handler![
+            windows::widget_fit,
+            windows::widget_layout,
+            windows::widget_lock,
+            windows::widget_drag
+        ])
         .setup(move |app| {
             tray::create(app)?;
             shortcuts::register(app.handle());
+            windows::watch(app.handle());
             core_proc::start(app.handle());
             if let Some(report) = selftest {
                 selftest::run(app.handle().clone(), report, user_app, started);

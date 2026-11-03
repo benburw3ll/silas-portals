@@ -30,20 +30,23 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 
 ## API
 
-| Route                        | Who                          | What                                                                                         |
-| ---------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /v1/health`             | anyone                       | Version and API version; the shell polls it while core starts.                               |
-| `GET /v1/auth/whoami`        | any token                    | The token's name and scopes.                                                                 |
-| `/v1/auth/tokens`            | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                     |
-| `GET /v1/plugins`            | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window.     |
-| `GET /v1/actions`            | any token                    | The actions its scopes cover, with input and output JSON Schemas.                            |
-| `POST /v1/actions/<name>`    | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx. |
-| `GET /v1/events` (WebSocket) | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                     |
-| `GET /v1/jobs`               | admin                        | Scheduled jobs with their last and next runs.                                                |
-| `POST /v1/jobs/<name>/run`   | admin                        | Runs a job now (202), unless it is already running (409).                                    |
-| `GET /v1/ai/usage`           | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.   |
-| `GET /v1/profile`            | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                  |
-| `PATCH /v1/profile`          | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                  |
+| Route                              | Who                          | What                                                                                         |
+| ---------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /v1/health`                   | anyone                       | Version and API version; the shell polls it while core starts.                               |
+| `GET /v1/auth/whoami`              | any token                    | The token's name and scopes.                                                                 |
+| `/v1/auth/tokens`                  | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                     |
+| `GET /v1/plugins`                  | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window.     |
+| `GET /v1/actions`                  | any token                    | The actions its scopes cover, with input and output JSON Schemas.                            |
+| `POST /v1/actions/<name>`          | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx. |
+| `GET /v1/events` (WebSocket)       | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                     |
+| `GET /v1/jobs`                     | admin                        | Scheduled jobs with their last and next runs.                                                |
+| `POST /v1/jobs/<name>/run`         | admin                        | Runs a job now (202), unless it is already running (409).                                    |
+| `GET /v1/ai/usage`                 | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.   |
+| `GET /v1/profile`                  | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                  |
+| `PATCH /v1/profile`                | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                  |
+| `GET /v1/layout`                   | admin                        | Each widget's lock and saved places (the shell's; see "Widget layout").                      |
+| `PUT /v1/layout/<widget>/position` | admin                        | Saves a widget's place for one setup: `{ setup, monitor, x, y }`.                            |
+| `PUT /v1/layout/<widget>/lock`     | admin                        | Saves a widget's lock: `{ locked }`.                                                         |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
 
@@ -84,6 +87,19 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
   ```
 
   The first time core starts with `WIDGETBUTLER_LEGACY_ROOT` set and no saved profile, it imports the file. After that the database is the source of truth: change it with `PATCH /v1/profile`.
+
+## Widget layout
+
+- **What's kept:** where each widget window sits and whether it's locked, in `layout_positions` and `layout_locks`. Only the shell reads and writes them (admin token); widgets ask the shell, which checks and saves (`apps/desktop`).
+- **Geometry is the shell's:** core keeps what it's given and doesn't know about monitors.
+  - A place is per setup (the set of monitors connected): logical pixels from the top-left of one monitor's work area.
+  - Setup and monitor keys are the shell's hashes.
+  - The shell decides which place applies (`apps/desktop/src-tauri/src/layout.rs`).
+- **Locks:** a widget is locked until it's unlocked, as in v0.1.
+- **v0.1:** `cli layout import-legacy <widget>...` brings widgets' places and locks over from v0.1's `data\layout.json`, at each widget's cutover (docs/migration/cutover-template.md). Restart the shell afterwards.
+  - Places are kept as v0.1 had them (WPF Left/Top), under the setup `legacy`.
+  - A place that hasn't changed in v0.1 is left alone, so a second run changes nothing, and a widget dragged since keeps its newer place.
+  - A lock is brought over only if none is saved.
 
 ## AI
 
@@ -137,6 +153,8 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
   - `doctor` checks Node, the plugins, the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
   - `secrets import-legacy [--overwrite]` copies v0.1's Claude, Telegram and Hue secrets from the legacy root, for example the dev key (`secrets\anthropic-dev.key`).
+  - `layout list` prints each widget's lock and saved places.
+  - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
   - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
@@ -146,42 +164,43 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 ## Layout
 
-| Path                                   | What                                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                                       |
-| `src/cli.ts`, `src/ops/`               | The command line: `doctor`, `secrets list`, `secrets import-legacy`                         |
-| `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too                    |
-| `src/config.ts`                        | Environment parsing (zod)                                                                   |
-| `src/paths.ts`                         | Every location, derived from the data home                                                  |
-| `src/log.ts`                           | pino logger with redaction, startup log rotation                                            |
-| `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                                   |
-| `src/http/app.ts`                      | The Hono app and its routes                                                                 |
-| `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                   |
-| `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                            |
-| `src/http/routes/`                     | `/v1/auth`, `/v1/plugins`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile` |
-| `src/profile/`                         | The owner profile store, and the one-time import of `profile.local.json`                    |
-| `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`                                       |
-| `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                           |
-| `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                        |
-| `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                 |
-| `src/ai/ledger.ts`, `legacy-ledger.ts` | Where spend is recorded: `ai_usage`, and v0.1's shared jsonl files                          |
-| `src/ai/pricing.ts`                    | Per-token prices and the worst case                                                         |
-| `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                      |
-| `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                       |
-| `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                                  |
-| `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts                          |
-| `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                                  |
-| `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                                  |
-| `src/events/bus.ts`                    | In-process events, with the last value kept per retained topic                              |
-| `src/jobs/scheduler.ts`                | Cron jobs: no overlap, one catch-up run after missed times                                  |
-| `src/jobs/core-jobs.ts`                | Core's own jobs (the nightly backup)                                                        |
-| `src/auth/`, `src/secrets/`            | Token registry and scopes; encrypted secret store                                           |
-| `src/db/client.ts`                     | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                                       |
-| `src/db/migrate.ts`                    | Applies migrations per owner, refuses newer or edited ones                                  |
-| `src/db/backup.ts`                     | Online backups and retention                                                                |
-| `src/db/schema/core.ts`                | Core's own tables                                                                           |
-| `migrations/core/`                     | Generated SQL migrations (never edit a merged one)                                          |
-| `test/`                                | Vitest: unit tests, `app.request()` tests, and real-process tests                           |
+| Path                                   | What                                                                                                      |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                          | Process entry: config, start, signals, stdin lifeline                                                     |
+| `src/cli.ts`, `src/ops/`               | The command line: `doctor`, `secrets ...`, `layout ...`                                                   |
+| `src/core.ts`                          | `startCore()`: dirs, logger, HTTP server, `core.json`; used by tests too                                  |
+| `src/config.ts`                        | Environment parsing (zod)                                                                                 |
+| `src/paths.ts`                         | Every location, derived from the data home                                                                |
+| `src/log.ts`                           | pino logger with redaction, startup log rotation                                                          |
+| `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                                                 |
+| `src/http/app.ts`                      | The Hono app and its routes                                                                               |
+| `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                                 |
+| `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                          |
+| `src/http/routes/`                     | `/v1/auth`, `/v1/plugins`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile`, `/v1/layout` |
+| `src/profile/`                         | The owner profile store, and the one-time import of `profile.local.json`                                  |
+| `src/layout/`                          | Widget places and locks, and the import from v0.1's `layout.json`                                         |
+| `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`                                                     |
+| `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                                         |
+| `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                      |
+| `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                               |
+| `src/ai/ledger.ts`, `legacy-ledger.ts` | Where spend is recorded: `ai_usage`, and v0.1's shared jsonl files                                        |
+| `src/ai/pricing.ts`                    | Per-token prices and the worst case                                                                       |
+| `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                                    |
+| `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                                     |
+| `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                                                |
+| `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts                                        |
+| `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                                                |
+| `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                                                |
+| `src/events/bus.ts`                    | In-process events, with the last value kept per retained topic                                            |
+| `src/jobs/scheduler.ts`                | Cron jobs: no overlap, one catch-up run after missed times                                                |
+| `src/jobs/core-jobs.ts`                | Core's own jobs (the nightly backup)                                                                      |
+| `src/auth/`, `src/secrets/`            | Token registry and scopes; encrypted secret store                                                         |
+| `src/db/client.ts`                     | Opens SQLite (`node:sqlite`, WAL) with Drizzle on top                                                     |
+| `src/db/migrate.ts`                    | Applies migrations per owner, refuses newer or edited ones                                                |
+| `src/db/backup.ts`                     | Online backups and retention                                                                              |
+| `src/db/schema/core.ts`                | Core's own tables                                                                                         |
+| `migrations/core/`                     | Generated SQL migrations (never edit a merged one)                                                        |
+| `test/`                                | Vitest: unit tests, `app.request()` tests, and real-process tests                                         |
 
 ## Database
 

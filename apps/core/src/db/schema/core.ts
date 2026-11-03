@@ -76,3 +76,29 @@ export const aiUsage = sqliteTable(
   },
   (t) => [index('ai_usage_day').on(t.day)],
 )
+
+/**
+ * Where each widget window sits (M2.5), saved by the shell when one is dragged. One row per
+ * widget for each set of connected monitors (a "setup"), so docked and undocked each keep their
+ * own arrangement. x and y are logical pixels from the top-left of the monitor's work area. The
+ * setup "legacy" holds v0.1's position instead, in v0.1's coordinates (layout/import-legacy.ts).
+ */
+export const layoutPositions = sqliteTable(
+  'layout_positions',
+  {
+    setup: text('setup').notNull(),
+    widget: text('widget').notNull(),
+    monitor: text('monitor').notNull(),
+    x: real('x').notNull(),
+    y: real('y').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.setup, t.widget] })],
+)
+
+/** A widget's lock (v0.1's pin): a locked widget moves only in edit mode. Locked until saved. */
+export const layoutLocks = sqliteTable('layout_locks', {
+  widget: text('widget').primaryKey(),
+  locked: integer('locked', { mode: 'boolean' }).notNull(),
+  updatedAt: text('updated_at').notNull(),
+})

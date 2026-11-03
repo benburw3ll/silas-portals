@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
 import { fitWindowTo } from '../shell.ts'
 import { WIDGETS } from '../widgets.gen.ts'
+import { ShellChrome } from './ShellChrome.tsx'
 import styles from '../Booted.module.css'
 
 const plugin = location.hash.replace(/^#\/?/, '')
@@ -26,9 +27,11 @@ if (load === undefined) {
   createRoot(root).render(
     <StrictMode>
       <Booted plugin={plugin}>
-        <Suspense fallback={null}>
-          <Widget />
-        </Suspense>
+        <ShellChrome>
+          <Suspense fallback={null}>
+            <Widget />
+          </Suspense>
+        </ShellChrome>
       </Booted>
     </StrictMode>,
   )

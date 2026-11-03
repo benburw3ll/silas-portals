@@ -1,5 +1,6 @@
 // Read-only probes for the self-test (selftest.rs), plus the two things a misbehaving caller
-// might do to a widget, so the test can check the subclass undoes them.
+// might do to a widget, so the test can check the subclass undoes them, and a stand-in for the
+// end of a drag.
 use std::ffi::c_void;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
@@ -10,8 +11,9 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GW_HWNDNEXT, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindowVisible, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WM_EXITSIZEMOVE,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use super::{Hwnd, h};
@@ -33,6 +35,30 @@ pub fn make_app_window(hwnd: Hwnd) {
             ((ex | WS_EX_APPWINDOW) & !WS_EX_TOOLWINDOW) as isize,
         );
     }
+}
+
+/// What the end of a user's drag looks like to the window: it moves, then the move loop ends.
+/// Not on the window's own thread: the move is sent to it and waited for.
+pub fn drop_at(hwnd: Hwnd, x: i32, y: i32) {
+    unsafe {
+        SetWindowPos(
+            h(hwnd),
+            std::ptr::null_mut(),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        SendMessageW(h(hwnd), WM_EXITSIZEMOVE, 0, 0);
+    }
+}
+
+/// Where the window is, in physical pixels.
+pub fn position(hwnd: Hwnd) -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h(hwnd), &mut r) };
+    (r.left, r.top)
 }
 
 fn ex_style(hwnd: Hwnd) -> u32 {

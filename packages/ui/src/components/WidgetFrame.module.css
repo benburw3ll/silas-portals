@@ -60,3 +60,19 @@
   top: 4px;
   right: 4px;
 }
+
+/* Unlocked: the header drags the window, like v0.1's unpinned widgets. */
+.movable {
+  cursor: move;
+}
+
+/* Edit mode: over the whole window, in the unlocked pin's gold, so the content rests. */
+.arranging {
+  position: absolute;
+  inset: 14px;
+  border-radius: var(--wb-window-radius);
+  outline: 2px dashed #ffd27a;
+  outline-offset: -1px;
+  background: rgb(255 210 122 / 0.08);
+  cursor: move;
+}

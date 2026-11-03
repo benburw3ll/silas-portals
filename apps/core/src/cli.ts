@@ -1,8 +1,10 @@
 // The command line, configured from the same environment as core: `node src/cli.ts <command>`
 // in dev, `node dist/cli.mjs <command>` from a bundle.
 import { ConfigError, loadConfig } from './config.ts'
+import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
-import { CliError, importSecrets, listSecrets } from './ops/secrets.ts'
+import { importLayout, listLayout } from './ops/layout.ts'
+import { importSecrets, listSecrets } from './ops/secrets.ts'
 
 const USAGE = `Usage: cli <command>
 
@@ -10,6 +12,9 @@ const USAGE = `Usage: cli <command>
                                        AI spend, the running core and v0.1. Exits 1 on a failure.
   secrets list                         Names of the stored secrets (never their values).
   secrets import-legacy [--overwrite]  Copy v0.1's Claude, Telegram and Hue secrets.
+  layout list                          Each widget's lock and saved places.
+  layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
+                                       cutover), then restart the shell.
 
 The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
 
@@ -37,6 +42,25 @@ async function run(args: readonly string[]): Promise<number> {
     const secrets = await listSecrets(config)
     if (secrets.length === 0) console.log('No secrets stored.')
     for (const s of secrets) console.log(`${s.name}  (updated ${s.updatedAt})`)
+    return 0
+  }
+
+  if (command === 'layout' && sub === 'list' && rest.length === 0) {
+    const widgets = await listLayout(config)
+    if (widgets.length === 0) console.log('No layout saved yet.')
+    for (const w of widgets) {
+      console.log(`${w.widget}  ${w.locked ? 'locked' : 'unlocked'}`)
+      for (const p of w.positions) {
+        console.log(`  ${p.setup}  ${p.monitor}  ${String(p.x)}, ${String(p.y)}  (${p.updatedAt})`)
+      }
+    }
+    return 0
+  }
+
+  if (command === 'layout' && sub === 'import-legacy') {
+    for (const r of await importLayout(config, rest)) {
+      console.log(`${r.widget}  place: ${r.position}  lock: ${r.lock}`)
+    }
     return 0
   }
 

@@ -25,6 +25,9 @@ pub fn create(app: &App) -> tauri::Result<()> {
         true,
         Some(shortcuts::TOGGLE_KEYS),
     )?;
+    // Edit mode: every widget can be dragged, locked or not (windows.rs).
+    let arrange =
+        CheckMenuItem::with_id(app, "arrange", "Arrange widgets", true, false, None::<&str>)?;
     // Autostart registers this exe without the environment, so it would start on the real data
     // home: only offered when this shell runs on the real home.
     let autostart = CheckMenuItem::with_id(
@@ -43,6 +46,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &hub,
             &toggle,
+            &arrange,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
             &exit,
@@ -55,6 +59,8 @@ pub fn create(app: &App) -> tauri::Result<()> {
         .on_menu_event(move |app, e| match e.id.as_ref() {
             "hub" => windows::open_hub(app),
             "toggle" => windows::toggle_widgets(app),
+            // The click has already toggled the check mark.
+            "arrange" => windows::set_editing(app, arrange.is_checked().unwrap_or(false)),
             "autostart" => set_autostart(app, &autostart),
             "quit" => quit(app),
             _ => {}

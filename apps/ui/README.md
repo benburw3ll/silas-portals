@@ -23,6 +23,9 @@ A window needs core's address and its own token:
 
 - **Window size:** a widget window takes its widget's size. `widget.html` lets the widget be as wide as it wants (`#root { width: max-content }`), and `fitWindowTo()` reports the root's size to the shell (`widget_fit`) whenever it changes, so a widget never wraps to its window or scrolls.
 - **Shown again:** when the shell shows hidden widgets, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
+- **Moving:** `ShellChrome` (`src/widget/ShellChrome.tsx`) gives the widget's `WidgetFrame` its pin and dragging.
+  - `watchLayout()` asks the shell whether edit mode is on and the widget is locked (`widget_layout`), then follows `wb:layout` events.
+  - The pin calls `setLocked()` (`widget_lock`), and a mouse-down where the widget can be dragged calls `startDrag()` (`widget_drag`). Windows runs the drag, and the shell saves where it ends.
 
 Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `WIDGETBUTLER_DEV_ORIGINS`).
 

@@ -26,6 +26,14 @@ import { Card, ProgressBar, WidgetFrame } from '@widgetbutler/ui'
 
 Components: `WidgetFrame`, `Card`, `Stat`, `Dial`, `Sparkline`, `ProgressBar`, `Toggle`, `Slider`, `Button`, `LockPin`, `StaleBadge`. Each is accessible by role: switches, sliders, meters, labelled images and status badges.
 
+Widgets don't handle their pin or dragging. In the app, `WidgetChromeContext` (set by `apps/ui`) gives `WidgetFrame` the window's lock and drag:
+
+- **Locked:** the frame shows v0.1's pin.
+- **Unlocked:** the header drags the window, except from its buttons and other controls.
+- **Edit mode:** a gold dashed outline covers the widget, which drags from anywhere while its content rests.
+
+Without the context (the gallery, a browser, tests) there is no pin and nothing drags.
+
 ## Tokens
 
 `src/tokens.ts` is the reference and `src/styles/tokens.css` holds the same values as CSS variables. A static file keeps the strict CSP (no injected styles). `tokens.test.ts` fails if the two drift apart, so change both together.

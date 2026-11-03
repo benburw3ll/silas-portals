@@ -2,6 +2,7 @@
 // pointer (not Send).
 pub mod focus;
 pub mod job;
+pub mod monitors;
 pub mod probe;
 pub mod random;
 pub mod subclass;

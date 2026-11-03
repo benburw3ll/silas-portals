@@ -8,11 +8,23 @@ WidgetButler's Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns t
 - **Widget windows:** one per plugin with a widget (`GET /v1/plugins`), loading `widget.html#/<plugin>`.
   - Each window gets its own token from core, `plugin:<id>`, which lives in core's memory only. An init script injects it as `window.__WB__`.
   - The Win32 subclass (`win/subclass.rs`) keeps them out of the taskbar, Alt+Tab and Task View and below every other window. They're shown with `SW_SHOWNOACTIVATE`, never Tauri's `show()`, which takes the user's focus.
-  - Each is sized to its widget: the page reports its size with the `widget_fit` command (`apps/ui/src/shell.ts`). Only widget windows may call it (`capabilities/widget.json`).
-  - New widgets stack down the right edge of the primary monitor's work area; saved layouts are M2.5. A widget keeps its place when core restarts.
+  - Each is sized to its widget: the page reports its size with the `widget_fit` command (`apps/ui/src/shell.ts`).
+  - Widget windows may call four commands, each only for their own window (`capabilities/widget.json`): `widget_fit`, `widget_layout` (edit mode and the lock), `widget_lock` and `widget_drag`. The hub may call none.
+- **Layout** (`layout.rs`; core keeps it, `apps/core/src/layout/`):
+  - A widget's place is saved per setup (the set of monitors connected), in logical pixels from the top-left of a monitor's work area. Docked and undocked each keep their own arrangement, and a place survives scale changes.
+  - Monitors are keyed by a hash of their device path, read from Win32 (`win/monitors.rs`), so a key survives replugging and restarts.
+  - **Which place applies:**
+    - The current setup's place, or v0.1's (imported at cutover), whichever is newer.
+    - Otherwise, the newest place from another setup that's on a monitor connected now.
+    - Otherwise, the next spot down the right edge of the primary monitor.
+  - Wherever a widget goes, it's pulled fully onto its monitor's work area. When monitors, resolutions or the taskbar change, every widget is placed again.
+  - **Dragging:**
+    - A widget can be dragged when it's unlocked (its pin, as in v0.1; widgets start locked) or while edit mode is on (the tray's "Arrange widgets").
+    - The page asks with `widget_drag` and Windows runs the drag. The shell refuses while the widget is locked, unless edit mode is on.
+    - When the drag ends (`WM_EXITSIZEMOVE`), the widget is pulled onto the monitor it was dropped on, and its place is saved.
 - **Hub window:** opened by a left-click on the tray, "Open hub", or launching the app again. It gets an admin token that's revoked when it closes.
 - **WebView2:** every window shares one renderer process (`--renderer-process-limit=1`). If a renderer crashes, its windows reload; if the browser process goes, they're reopened. The profile lives in `<home>\webview2`.
-- **Tray:** core's status, Open hub, Show/hide widgets, Start with Windows (only on the real data home), Quit.
+- **Tray:** core's status, Open hub, Show/hide widgets, Arrange widgets (edit mode), Start with Windows (only on the real data home), Quit.
 - **Hotkey:** Ctrl+Alt+Shift+W shows or hides every widget (v0.1 holds Win+Shift+W until M8).
 
 ## Run it
@@ -41,24 +53,25 @@ A shell on any home other than the real one has its own app identifier, so it do
 
 ## Checks
 
-- **Self-test:** `--selftest <report.json>` waits for the widgets, then checks from Win32 that they stay tool windows at the bottom of the z-order, out of Alt+Tab, through hide/show, activation, being raised (also while another app has the focus) and a caller setting `WS_EX_APPWINDOW`. It also checks that the user's app keeps the focus, and that core comes back within 5 s after being killed. Then it writes the report and quits, with exit code 1 if anything failed. Rerun it after changing `win/subclass.rs` or `windows.rs`, and after Windows updates.
+- **Self-test:** `--selftest <report.json>` waits for the widgets, then checks from Win32 that they stay tool windows at the bottom of the z-order, out of Alt+Tab, through hide/show, activation, being raised (also while another app has the focus) and a caller setting `WS_EX_APPWINDOW`. It also checks that the user's app keeps the focus, and that core comes back within 5 s after being killed with every widget in its place. One widget is dropped on another monitor first, by code, so its saved place is part of that check. Then it writes the report and quits, with exit code 1 if anything failed. Rerun it after changing `win/subclass.rs`, `windows.rs` or `layout.rs`, and after Windows updates. It saves that widget's place, so run it on a dev or test home.
 - **Desktop checklist:** [docs/testing/desktop-checklist.md](../../docs/testing/desktop-checklist.md), including what only a person can check.
 - **Memory:** `powershell -File apps\desktop\scripts\measure-tree.ps1` sums the running shell's process tree (core and WebView2 included), the way ADR-0010 measured it.
 
 ## Layout
 
-| Path                         | What                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------- |
-| `src-tauri/src/main.rs`      | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop |
-| `src-tauri/src/config.rs`    | The data home, node and core paths, switches                                          |
-| `src-tauri/src/core_proc.rs` | Starting, supervising and stopping core                                               |
-| `src-tauri/src/core_api.rs`  | Loopback HTTP to core: health, plugins, window tokens                                 |
-| `src-tauri/src/windows.rs`   | Widget and hub windows: tokens, fitting, placement, show/hide, renderer crashes       |
-| `src-tauri/src/tray.rs`      | The tray icon and menu                                                                |
-| `src-tauri/src/shortcuts.rs` | The global hotkey                                                                     |
-| `src-tauri/src/selftest.rs`  | `--selftest`                                                                          |
-| `src-tauri/src/log.rs`       | `shell.log`                                                                           |
-| `src-tauri/src/win/`         | Win32: the subclass, the job object, focus, probes for the self-test, random tokens   |
-| `src-tauri/capabilities/`    | What each window type may call in the shell                                           |
-| `src-tauri/icons/icon.ico`   | A generated placeholder, until the M9 design work                                     |
-| `scripts/measure-tree.ps1`   | Memory of a process tree                                                              |
+| Path                         | What                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src-tauri/src/main.rs`      | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop                                                      |
+| `src-tauri/src/config.rs`    | The data home, node and core paths, switches                                                                                               |
+| `src-tauri/src/core_proc.rs` | Starting, supervising and stopping core                                                                                                    |
+| `src-tauri/src/core_api.rs`  | Loopback HTTP to core: health, plugins, window tokens, layout                                                                              |
+| `src-tauri/src/windows.rs`   | Widget and hub windows: tokens, fitting, placing, dragging, edit mode, show/hide, renderer crashes                                         |
+| `src-tauri/src/layout.rs`    | Where widgets go: setups, which saved place applies, pulling widgets on-screen                                                             |
+| `src-tauri/src/tray.rs`      | The tray icon and menu                                                                                                                     |
+| `src-tauri/src/shortcuts.rs` | The global hotkey                                                                                                                          |
+| `src-tauri/src/selftest.rs`  | `--selftest`                                                                                                                               |
+| `src-tauri/src/log.rs`       | `shell.log`                                                                                                                                |
+| `src-tauri/src/win/`         | Win32: the subclass (and drag-end and display-change events), the monitors, the job object, focus, probes for the self-test, random tokens |
+| `src-tauri/capabilities/`    | What each window type may call in the shell                                                                                                |
+| `src-tauri/icons/icon.ico`   | A generated placeholder, until the M9 design work                                                                                          |
+| `scripts/measure-tree.ps1`   | Memory of a process tree                                                                                                                   |

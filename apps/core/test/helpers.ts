@@ -12,6 +12,7 @@ import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/a
 import { AiService } from '../src/ai/service.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
+import { LayoutStore } from '../src/layout/store.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
 import { APP_ORIGINS, type Config } from '../src/config.ts'
@@ -144,6 +145,7 @@ export interface TestApp {
   fakeAi: FakeAiClient
   /** Saved with the time zone set to UTC. */
   profile: ProfileStore
+  layout: LayoutStore
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -192,6 +194,7 @@ export async function testApp(
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
+  const layout = new LayoutStore(db)
   const app = createApp({
     log,
     tokens,
@@ -202,6 +205,7 @@ export async function testApp(
     scheduler,
     budget,
     profile,
+    layout,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -216,5 +220,5 @@ export async function testApp(
       },
       ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
     })
-  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, profile, admin, call }
+  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, profile, layout, admin, call }
 }

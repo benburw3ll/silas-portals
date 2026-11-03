@@ -1,8 +1,10 @@
 // The window self-test (ADR-0010). `widgetbutler --selftest <report.json>` checks from Win32 that
 // the widgets stay desktop widgets through what users and other apps do to windows, and that core
-// comes back after a crash; then it writes a JSON report and quits (exit code 1 if anything
-// failed). It's the check for win/subclass.rs: run it after changing that or windows.rs, and
-// after Windows updates (docs/testing/desktop-checklist.md).
+// comes back after a crash with every widget in its place; then it writes a JSON report and
+// quits (exit code 1 if anything failed). It's the check for win/subclass.rs: run it after
+// changing that or windows.rs, and after Windows updates (docs/testing/desktop-checklist.md).
+// It saves a place for one widget, so run it on a dev or test data home.
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -12,7 +14,7 @@ use tauri::AppHandle;
 
 use crate::core_proc;
 use crate::log::{error, info};
-use crate::win::{Hwnd, focus, probe};
+use crate::win::{Hwnd, focus, monitors, probe};
 use crate::windows::{self, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
@@ -106,6 +108,21 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     sleep(Duration::from_millis(500));
     snaps.push(snapshot("after setting WS_EX_APPWINDOW on it", app));
 
+    // A drag that ends on another monitor (if there's only one, on that): the shell saves the
+    // place, and the widget must be back there after the crash below, like every other widget.
+    let last = *own.last().unwrap_or(&first);
+    let monitors = monitors::all();
+    if let Some(m) = monitors.iter().find(|m| !m.primary).or(monitors.first()) {
+        probe::drop_at(
+            last,
+            m.work.x + m.work.width / 4,
+            m.work.y + m.work.height / 4,
+        );
+        // The shell saves it on its own thread.
+        sleep(Duration::from_secs(1));
+    }
+    let before = places(app);
+
     // Core crashes: it must be back within the bar, with every widget reopened against it.
     let (generation, _) = windows::generation(app);
     let killed = core_proc::kill(app);
@@ -120,7 +137,11 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     }
     let widgets_back = core_back.and(wait_for_widgets(app, generation, Duration::from_secs(30)));
     sleep(Duration::from_secs(1));
+    let after = places(app);
+    let places_kept = !before.is_empty() && after == before;
     let mut s = snapshot("after core crashed and came back", app);
+    s["placesBefore"] = json!(before);
+    s["placesAfter"] = json!(after);
     s["coreKilled"] = json!(killed);
     s["msToCoreBack"] = json!(core_back.map(|d| d.as_millis()));
     s["msToWidgetsBack"] = json!(
@@ -143,14 +164,23 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .map(|m| json!({ "scale": m.scale_factor(), "size": [m.size().width, m.size().height] }))
         .collect();
     json!({
-        "pass": windows_ok && focus_ok && restart_ok,
+        "pass": windows_ok && focus_ok && restart_ok && places_kept,
         "windowsOk": windows_ok,
         "userAppKeptFocus": focus_ok,
         "restartOk": restart_ok,
+        "placesKept": places_kept,
         "msToWidgetsShown": shown_ms,
         "monitors": monitors,
         "snapshots": snaps,
     })
+}
+
+/// Where each widget window is, by label, in physical pixels.
+fn places(app: &AppHandle) -> BTreeMap<String, (i32, i32)> {
+    widget_windows(app)
+        .iter()
+        .map(|w| (w.label().to_string(), probe::position(hwnd(w))))
+        .collect()
 }
 
 /// Windows that may sit below a widget: the desktop itself, the shell's own hidden windows, and
