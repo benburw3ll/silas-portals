@@ -28,6 +28,7 @@ export interface Spend {
   month: number
   total: number
   calls: number
+  todayCalls: number
   todayBySource: Record<string, number>
 }
 
@@ -60,7 +61,7 @@ export class SqliteLedger implements Ledger {
       .from(aiUsage)
       .where(like(aiUsage.day, `${today.slice(0, 7)}-%`))
     const bySource = await orm
-      .select({ source: aiUsage.source, usd })
+      .select({ source: aiUsage.source, usd, calls: count() })
       .from(aiUsage)
       .where(eq(aiUsage.day, today))
       .groupBy(aiUsage.source)
@@ -69,6 +70,7 @@ export class SqliteLedger implements Ledger {
       month: month?.usd ?? 0,
       total: all?.usd ?? 0,
       calls: all?.calls ?? 0,
+      todayCalls: bySource.reduce((n, r) => n + r.calls, 0),
       todayBySource: Object.fromEntries(bySource.map((r) => [r.source, r.usd])),
     }
   }

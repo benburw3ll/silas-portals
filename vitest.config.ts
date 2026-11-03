@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
@@ -10,5 +12,10 @@ export default defineConfig({
       'plugins/*/test/**/*.test.{ts,tsx}',
     ],
     passWithNoTests: true,
+    env: {
+      // Core tests load the real plugins; keep the usage plugin away from this machine's Codex
+      // logs (tests give it their own folders).
+      CODEX_HOME: join(tmpdir(), 'wb-test-no-codex'),
+    },
   },
 })

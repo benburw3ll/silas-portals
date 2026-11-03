@@ -2,5 +2,6 @@
 // `pnpm gen:plugins` after adding or removing a plugin (pnpm check fails while it is stale).
 import type { PluginDef } from '@widgetbutler/sdk'
 import examplePlugin from '../../../../plugins/example/server/index.ts'
+import usagePlugin from '../../../../plugins/usage/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [examplePlugin]
+export const PLUGINS: readonly PluginDef[] = [examplePlugin, usagePlugin]

@@ -506,6 +506,7 @@ describe('AI over HTTP', () => {
         month: output.usd,
         total: output.usd,
         calls: 1,
+        todayCalls: 1,
         todayBySource: { 'core:example': output.usd },
       },
       caps: DEFAULT_CAPS,

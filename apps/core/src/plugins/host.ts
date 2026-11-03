@@ -42,6 +42,7 @@ export class PluginHost {
   readonly #log: Logger
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
+  readonly #legacyRoot: string | null
   readonly #extra: ActionSource | null
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -53,6 +54,8 @@ export class PluginHost {
       log: Logger
       ai: AiService
       profile: () => OwnerProfile
+      /** The v0.1 checkout, handed to plugins for importers and shadow mode. */
+      legacyRoot?: string | null
       /** Actions from outside the compiled-in plugins: the v0.1 bridge. */
       extraActions?: ActionSource
       now?: () => Date
@@ -63,6 +66,7 @@ export class PluginHost {
     this.#log = deps.log
     this.#ai = deps.ai
     this.#profile = deps.profile
+    this.#legacyRoot = deps.legacyRoot ?? null
     this.#extra = deps.extraActions ?? null
     this.#now = deps.now ?? (() => new Date())
   }
@@ -94,6 +98,7 @@ export class PluginHost {
         this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
       },
       ai: this.#ai.forPlugin(pluginId, signal),
+      legacyRoot: this.#legacyRoot,
     }
   }
 

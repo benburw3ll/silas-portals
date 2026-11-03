@@ -150,6 +150,7 @@ describe('LegacyLedger', () => {
       month: 0,
       total: 0,
       calls: 0,
+      todayCalls: 0,
       todayBySource: {},
     })
   })
@@ -252,6 +253,7 @@ describe('SqliteLedger', () => {
       month: 0,
       total: 0,
       calls: 0,
+      todayCalls: 0,
       todayBySource: {},
     })
     await ledger.record(entry('2026-10-31T12:00:00Z', 0.1), 'UTC')

@@ -63,7 +63,7 @@ export class MemoryLedger implements Ledger {
 
   spend(now: Date, timeZone: string): Promise<Spend> {
     const today = dayKey(now, timeZone)
-    const s: Spend = { today: 0, month: 0, total: 0, calls: 0, todayBySource: {} }
+    const s: Spend = { today: 0, month: 0, total: 0, calls: 0, todayCalls: 0, todayBySource: {} }
     for (const e of this.entries) {
       const day = dayKey(e.at, timeZone)
       s.total += e.usd
@@ -71,6 +71,7 @@ export class MemoryLedger implements Ledger {
       if (day.slice(0, 7) === today.slice(0, 7)) s.month += e.usd
       if (day === today) {
         s.today += e.usd
+        s.todayCalls++
         s.todayBySource[e.source] = (s.todayBySource[e.source] ?? 0) + e.usd
       }
     }

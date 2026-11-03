@@ -11,6 +11,7 @@ import {
   type WebSocketLike,
 } from '../client/socket.ts'
 import type { EventContract } from '../event.ts'
+import type { OwnerInfo } from '../profile.ts'
 
 /** Thrown by a handler for an expected failure, like the SDK's ActionError on the server. */
 export class MockActionError extends Error {
@@ -41,6 +42,12 @@ const json = (status: number, body: unknown) =>
 
 export class MockCore {
   readonly token: string
+  /** What GET /v1/profile answers, as core answers a widget's token. */
+  owner: OwnerInfo = {
+    name: 'Sam',
+    timeZone: 'UTC',
+    units: { weight: 'kg', length: 'cm', temperature: 'c' },
+  }
   /** Every action call that reached a handler, in order. */
   readonly calls: { action: string; input: unknown }[] = []
   readonly #handlers = new Map<string, Handler>()
@@ -95,6 +102,9 @@ export class MockCore {
     const headers = new Headers(init?.headers)
     if (headers.get('authorization') !== `Bearer ${this.token}`) {
       return json(401, { error: 'unauthorized' })
+    }
+    if ((init?.method ?? 'GET') === 'GET' && url.pathname === '/v1/profile') {
+      return json(200, { profile: this.owner, updatedAt: null })
     }
     const name = /^\/v1\/actions\/([^/]+)$/.exec(url.pathname)?.[1]
     if (init?.method !== 'POST' || name === undefined) return json(404, { error: 'not_found' })

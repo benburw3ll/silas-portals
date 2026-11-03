@@ -6,6 +6,7 @@ export {
   useEvent,
   useHost,
   useLatest,
+  useOwner,
   useQuery,
   type UseActionOptions,
   type UseQueryOptions,
