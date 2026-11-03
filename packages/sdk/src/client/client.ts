@@ -96,25 +96,8 @@ export class CoreClient {
         checked.error.issues,
       )
     }
-    let res: Response
-    try {
-      res = await this.#fetch(`${this.baseUrl}/v1/actions/${action.name}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${this.#token}`, 'content-type': 'application/json' },
-        body: JSON.stringify(input),
-        ...(opts.signal === undefined ? {} : { signal: opts.signal }),
-      })
-    } catch (err) {
-      if (opts.signal?.aborted === true) throw err
-      throw new CoreError(0, 'offline', 'Core is not reachable.')
-    }
-    const body = (await res.json().catch(() => ({}))) as ErrorBody & { output?: unknown }
-    if (!res.ok) {
-      const code = typeof body.error === 'string' ? body.error : 'http_error'
-      const message =
-        typeof body.message === 'string' ? body.message : `${action.name} failed (${code}).`
-      const issues = Array.isArray(body.issues) ? (body.issues as z.core.$ZodIssue[]) : undefined
-      throw new CoreError(res.status, code, message, issues)
+    const body = (await this.#send('POST', `/v1/actions/${action.name}`, input, opts.signal)) as {
+      output?: unknown
     }
     const output = action.output.safeParse(body.output)
     if (!output.success) {
@@ -126,6 +109,61 @@ export class CoreClient {
       )
     }
     return output.data as z.output<C['output']>
+  }
+
+  /**
+   * One of core's own endpoints that isn't an action, such as /v1/ai/usage or /v1/profile,
+   * with the answer checked against `schema`. The hub uses these with its admin token.
+   */
+  async request<S extends z.ZodType>(
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    path: string,
+    schema: S,
+    opts: { body?: unknown; signal?: AbortSignal } = {},
+  ): Promise<z.output<S>> {
+    const body = await this.#send(method, path, opts.body, opts.signal)
+    const parsed = schema.safeParse(body)
+    if (!parsed.success) {
+      throw new CoreError(
+        500,
+        'invalid_output',
+        `${path} answered in an unexpected shape.`,
+        parsed.error.issues,
+      )
+    }
+    return parsed.data
+  }
+
+  /** Sends a request and returns the JSON body of a success; anything else is a CoreError. */
+  async #send(
+    method: string,
+    path: string,
+    body: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> {
+    let res: Response
+    try {
+      res = await this.#fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.#token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+    } catch (err) {
+      if (signal?.aborted === true) throw err
+      throw new CoreError(0, 'offline', 'Core is not reachable.')
+    }
+    const json: unknown = await res.json().catch(() => ({}))
+    if (res.ok) return json
+    const e = (typeof json === 'object' && json !== null ? json : {}) as ErrorBody
+    const code = typeof e.error === 'string' ? e.error : 'http_error'
+    const message =
+      typeof e.message === 'string' ? e.message : `${method} ${path} failed (${code}).`
+    const issues = Array.isArray(e.issues) ? (e.issues as z.core.$ZodIssue[]) : undefined
+    throw new CoreError(res.status, code, message, issues)
   }
 
   /**

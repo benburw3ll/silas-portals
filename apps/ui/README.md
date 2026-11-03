@@ -1,0 +1,34 @@
+# @widgetbutler/app
+
+WidgetButler's web UI, served to the desktop shell's windows:
+
+- **`hub.html`:** the hub window, with pages on hash routes:
+  - `#/widgets`: the plugins and scheduled jobs core has loaded;
+  - `#/usage`: AI spend against the caps;
+  - `#/settings`: the owner profile, with Connections still a stub;
+  - `#/gallery`: the design system.
+- **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
+
+## Boot
+
+A window needs core's address and its own token:
+
+- **In the app,** the shell injects `window.__WB__ = { coreUrl, token, apiVersion }` with an init script before any page script runs. The token is never in a URL or the HTML, and each widget's token covers only its plugin.
+- **In dev,** there is no shell, so the Vite server answers `/__wb/boot` from the dev core's `core.json` and `WIDGETBUTLER_BOOTSTRAP_TOKEN` (`vite.config.ts`).
+- **Either way,** `src/boot.ts` checks the shape and that core speaks this UI's API version, and a window shows why when it can't start.
+
+Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `WIDGETBUTLER_DEV_ORIGINS`).
+
+## Run it
+
+From the repo root, `pnpm dev` starts a dev core on `.dev-home` (file master key, dev plugins, fake AI client) and this UI on http://127.0.0.1:5173, wired together with a token made fresh for the run. Then open:
+
+- http://127.0.0.1:5173/hub.html
+- http://127.0.0.1:5173/widget.html#/example
+
+Open them on 127.0.0.1, not localhost: only that origin is allowed.
+
+## Tests
+
+- **Unit:** `pnpm test` runs `src/**/*.test.ts` with the rest of the repo.
+- **Smoke:** `pnpm --filter @widgetbutler/app e2e` runs Playwright (`e2e/`) against `pnpm dev` on a fresh `.e2e-home`. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).

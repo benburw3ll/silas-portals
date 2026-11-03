@@ -1,0 +1,163 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { OwnerProfile } from '@widgetbutler/sdk'
+import type { CoreError } from '@widgetbutler/sdk/client'
+import { useCore } from '@widgetbutler/sdk/react'
+import { Button, Card } from '@widgetbutler/ui'
+import { useState, type SyntheticEvent } from 'react'
+import type { z } from 'zod'
+import { coreKey, Profile, useCoreGet } from './api.ts'
+import styles from './Hub.module.css'
+
+const TIME_ZONES = Intl.supportedValuesOf('timeZone')
+
+export function SettingsPage() {
+  const profile = useCoreGet('/v1/profile', Profile)
+  return (
+    <>
+      <h1>Settings</h1>
+      <p className={styles.lead}>Who WidgetButler is for. Stored in core, never in code.</p>
+      {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
+      {/* The form starts from the first profile loaded and keeps its own edits from there. */}
+      {profile.data !== undefined && <ProfileForm initial={profile.data.profile} />}
+      <Card title="Connections" accent="info">
+        <p className={styles.muted}>
+          Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
+        </p>
+      </Card>
+    </>
+  )
+}
+
+function ProfileForm({ initial }: { initial: OwnerProfile }) {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const [form, setForm] = useState(initial)
+  const save = useMutation<z.output<typeof Profile>, CoreError, OwnerProfile>({
+    mutationFn: (body) => client.request('PATCH', '/v1/profile', Profile, { body }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(coreKey('/v1/profile'), saved)
+    },
+  })
+  const set = <K extends keyof OwnerProfile>(key: K, value: OwnerProfile[K]) => {
+    setForm((f) => ({ ...f, [key]: value }))
+  }
+  const onSubmit = (e: SyntheticEvent) => {
+    e.preventDefault()
+    save.mutate(form)
+  }
+  return (
+    <Card title="Owner profile" accent="gold">
+      <form className={styles.form} onSubmit={onSubmit}>
+        <div className={styles.row}>
+          <label className={styles.field}>
+            Name
+            <input
+              value={form.name}
+              maxLength={100}
+              onChange={(e) => {
+                set('name', e.currentTarget.value)
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            Time zone
+            <input
+              list="wb-time-zones"
+              value={form.timeZone}
+              onChange={(e) => {
+                set('timeZone', e.currentTarget.value)
+              }}
+            />
+            <datalist id="wb-time-zones">
+              {TIME_ZONES.map((tz) => (
+                <option key={tz} value={tz} />
+              ))}
+            </datalist>
+          </label>
+        </div>
+        <div className={styles.row}>
+          <UnitSelect
+            label="Weight"
+            value={form.units.weight}
+            options={['kg', 'lb']}
+            onChange={(weight) => {
+              set('units', { ...form.units, weight })
+            }}
+          />
+          <UnitSelect
+            label="Length"
+            value={form.units.length}
+            options={['cm', 'in']}
+            onChange={(length) => {
+              set('units', { ...form.units, length })
+            }}
+          />
+          <UnitSelect
+            label="Temperature"
+            value={form.units.temperature}
+            options={['c', 'f']}
+            onChange={(temperature) => {
+              set('units', { ...form.units, temperature })
+            }}
+          />
+        </div>
+        <label className={styles.field}>
+          About me, for the AI (sent only when a feature asks for it)
+          <textarea
+            value={form.aboutMe}
+            maxLength={4000}
+            onChange={(e) => {
+              set('aboutMe', e.currentTarget.value)
+            }}
+          />
+        </label>
+        <div className={styles.actions}>
+          <Button type="submit" variant="primary" disabled={save.isPending}>
+            Save
+          </Button>
+          {save.isSuccess && <span className={styles.ok}>Saved.</span>}
+          {save.error !== null && <SaveError error={save.error} />}
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+function SaveError({ error }: { error: CoreError }) {
+  const fields = (error.issues ?? []).map((i) => i.path.join('.')).filter(Boolean)
+  return (
+    <span className={styles.error} role="alert">
+      {fields.length > 0 ? `Check: ${fields.join(', ')}.` : error.message}
+    </span>
+  )
+}
+
+function UnitSelect<V extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  value: V
+  options: readonly V[]
+  onChange: (value: V) => void
+}) {
+  return (
+    <label className={styles.field}>
+      {label}
+      <select
+        value={value}
+        onChange={(e) => {
+          onChange(e.currentTarget.value as V)
+        }}
+      >
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o === 'c' ? '°C' : o === 'f' ? '°F' : o}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}

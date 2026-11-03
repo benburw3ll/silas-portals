@@ -19,6 +19,7 @@ describe('scanFile', () => {
   it('finds hard-coded time zones outside tests only', () => {
     expect(scanFile('plugins/weight/server/index.ts', `tz: '${zone}'`, [])).toHaveLength(1)
     expect(scanFile('plugins/weight/test/weight.test.ts', `tz: '${zone}'`, [])).toEqual([])
+    expect(scanFile('apps/ui/e2e/smoke.spec.ts', `tz: '${zone}'`, [])).toEqual([])
     expect(scanFile('apps/core/src/x.ts', "timeZone: 'UTC'", [])).toEqual([])
   })
 
