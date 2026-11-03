@@ -234,6 +234,7 @@ export async function testApp(
     scrubber,
     assistant,
     log,
+    bridge: null,
     client: fakeTelegram,
   })
   const app = createApp({

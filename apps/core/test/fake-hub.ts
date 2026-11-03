@@ -72,6 +72,11 @@ export interface FakeHub {
   defs: unknown[]
   /** What GET /api/bot answers; undefined gives a 404. */
   bot: unknown
+  /** What its /api/health says of its Telegram poller; undefined leaves the field out (a hub before M3.5). */
+  telegramPoller: boolean | undefined
+  /** Updates handed to POST /api/telegram/update, and whether the hub takes them. */
+  updates: unknown[]
+  takesUpdates: boolean
   close: () => Promise<void>
 }
 
@@ -92,6 +97,9 @@ export async function fakeHub(token: string): Promise<FakeHub> {
     answers: {},
     defs: DEFS,
     bot: BOT_VIEW,
+    telegramPoller: true,
+    updates: [],
+    takesUpdates: true,
     url: '',
     close: () => Promise.resolve(),
   }
@@ -99,6 +107,12 @@ export async function fakeHub(token: string): Promise<FakeHub> {
     void (async () => {
       const auth = req.headers.authorization
       const body = await readBody(req)
+      // As in v0.1, only the health check needs no token.
+      if (req.method === 'GET' && req.url === '/api/health') {
+        const health = { ok: true, pid: 1, uptime: 1, telegramPoller: hub.telegramPoller }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(health))
+        return
+      }
       if (auth !== `Bearer ${hub.token}`) {
         res.writeHead(401).end('{"error":"bad token"}')
         return
@@ -107,6 +121,13 @@ export async function fakeHub(token: string): Promise<FakeHub> {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o))
       if (req.method === 'GET' && req.url === '/api/actions') {
         send(hub.defs)
+        return
+      }
+      if (req.method === 'POST' && req.url === '/api/telegram/update') {
+        hub.updates.push(JSON.parse(body) as unknown)
+        res
+          .writeHead(202, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ ok: true, accepted: hub.takesUpdates }))
         return
       }
       if (req.method === 'GET' && req.url === '/api/bot' && hub.bot !== undefined) {

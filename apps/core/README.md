@@ -79,7 +79,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 ## The assistant
 
-The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. M3 brings it over from v0.1's hub step by step; the hand-off to v0.1 and the Telegram cutover come next.
+The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. M3 brings it over from v0.1's hub step by step; the Telegram cutover comes last.
 
 - **Settings** (`src/assistant/settings.ts`, ported from v0.1's `hub/rules.mjs`):
   - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
@@ -127,10 +127,15 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - It long-polls messages and button presses, and saves the offset after each batch, so a restart neither loses nor repeats an update.
   - It handles updates one at a time in arrival order, off the polling loop.
   - It answers one chat, captured from the first private `/start` while none is set, and ignores all others.
-- **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`. Everything else is v0.1's.
+- **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`.
+- **Everything else goes to v0.1** (with a legacy root):
+  - Core answers a button press, then hands the update to v0.1's `POST /api/telegram/update` through the bridge, with v0.1's `cli` token. v0.1 runs it through its own handlers and replies with its own messages.
+  - `/help` lists v0.1's commands and buttons while they live there.
+  - If the hub isn't answering, the owner is told so.
+  - A plugin's port claims its command in core.
 - **Formatting, as v0.1 does it:** the assistant's Markdown becomes Telegram HTML; long answers are split under Telegram's limit, with the buttons on the last part; and a message whose HTML Telegram refuses is sent again as plain text.
 - **Safety:**
-  - With the live bot and a legacy root, core won't poll (state `blocked`), and `cli telegram enable` refuses.
+  - **The interlock:** with the live bot and a legacy root, core polls only once v0.1 says its poller is off. That is its `/api/health` `telegramPoller: false`, or, while its hub is down, `"poller": false` in its `data\hub\config.json`. Core checks at `cli telegram enable` and at every start; until then it stays `blocked`.
   - A 409 conflict means another poller holds the token. Core backs off for 5, 10, 20 and 40 seconds, then stops in state `conflict`.
 - **Logs** record command names, lengths and durations, never message text, the chat's id or the token, which is masked everywhere.
 
@@ -235,7 +240,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - `secrets import-legacy [--overwrite] [--with-telegram]` copies v0.1's Claude and Hue secrets and the dev bot's token from the legacy root, for example the dev key (`secrets\anthropic-dev.key`). The live bot's token comes only with `--with-telegram`, at the Telegram cutover.
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
-  - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch.
+  - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch. `telegram import-legacy` copies v0.1's chat and update offset from its `data\hub\config.json`, at the cutover.
   - `assistant import-legacy [--overwrite]` copies v0.1's bot rules, tool switches and limits (see "The assistant"); restart the shell afterwards.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;

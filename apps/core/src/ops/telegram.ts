@@ -7,9 +7,10 @@ import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
+import { importTelegramState, type TelegramImport } from '../telegram/import-legacy.ts'
 import { telegramInterlock } from '../telegram/interlock.ts'
 import { TelegramStore, type TelegramMode } from '../telegram/store.ts'
-import { CliError, withDatabase } from './database.ts'
+import { CliError, legacyRootOf, withDatabase } from './database.ts'
 
 export interface TelegramReport {
   mode: TelegramMode
@@ -65,4 +66,15 @@ export function setTelegramMode(config: Config, mode: TelegramMode): Promise<Tel
     await store.update({ mode })
     return await report(config, store, secrets)
   })
+}
+
+/** Copies v0.1's chat and update offset (data\hub\config.json), at the cutover. */
+export function importTelegram(
+  config: Config,
+): Promise<{ result: TelegramImport; report: TelegramReport }> {
+  const root = legacyRootOf(config)
+  return withStores(config, async (store, secrets) => ({
+    result: await importTelegramState(store, root),
+    report: await report(config, store, secrets),
+  }))
 }
