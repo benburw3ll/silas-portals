@@ -1,0 +1,325 @@
+import type Anthropic from '@anthropic-ai/sdk'
+import {
+  ActionError,
+  defineAction,
+  defineManifest,
+  definePlugin,
+  implement,
+} from '@widgetbutler/sdk'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { TOOL_ROUNDS } from '../src/assistant/loop.ts'
+import { startCore } from '../src/core.ts'
+import { tempHome, testApp, testConfig } from './helpers.ts'
+
+/** A synthetic lights plugin: one read, one write and one that always fails. */
+const lights = definePlugin({
+  manifest: defineManifest({
+    id: 'lights',
+    name: 'Lights',
+    version: '0.1.0',
+    description: 'Room lights.',
+    apiVersion: 1,
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'lights.status',
+        description: 'Which rooms are on.',
+        input: z.object({}),
+        output: z.object({ on: z.array(z.string()) }),
+      }),
+      () => ({ on: ['kitchen'] }),
+    ),
+    implement(
+      defineAction({
+        name: 'lights.set',
+        description: 'Turns a room on or off.',
+        input: z.object({ room: z.string(), on: z.boolean() }),
+        output: z.object({ room: z.string(), on: z.boolean() }),
+        mutates: true,
+      }),
+      (input) => input,
+    ),
+    implement(
+      defineAction({
+        name: 'lights.broken',
+        description: 'Always fails.',
+        input: z.object({}),
+        output: z.object({}),
+      }),
+      () => {
+        throw new ActionError('bridge_down', 'The bridge is not answering.', 503)
+      },
+    ),
+  ],
+})
+
+let ids = 0
+const use = (name: string, input: unknown = {}): Anthropic.ToolUseBlock => ({
+  type: 'tool_use',
+  id: `toolu_${String(++ids)}`,
+  name,
+  input,
+  caller: { type: 'direct' },
+})
+const thinking: Anthropic.ThinkingBlock = { type: 'thinking', thinking: '', signature: 'sig' }
+
+/** Answers each request with the next scripted reply, then with plain text. */
+const script =
+  (...replies: FakeReply[]): FakeResponder =>
+  () =>
+    replies.shift() ?? { text: 'Done.' }
+
+const appWith = (respond: FakeResponder) => testApp({ plugins: [lights], respond })
+
+const ask = (t: Awaited<ReturnType<typeof testApp>>, text: string) =>
+  t.assistant.ask('hub', 'hub', text, new AbortController().signal)
+
+/** The tool results in one request's last message. */
+const resultsOf = (req: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
+  (req?.messages.at(-1)?.content as Anthropic.ToolResultBlockParam[] | undefined) ?? []
+
+describe('the tool loop', () => {
+  it('runs parallel calls together, sends their results back in one message, and answers', async () => {
+    const calls = [use('lights_status'), use('lights_set', { room: 'kitchen', on: false })]
+    const t = await appWith(script({ content: [thinking, ...calls] }, { text: 'Kitchen is off.' }))
+    const result = await ask(t, 'kitchen off')
+    expect(result).toMatchObject({
+      text: 'Kitchen is off.',
+      tools: ['lights_status', 'lights_set'],
+      rounds: 2,
+      stop: 'answered',
+    })
+    const [first, second] = t.fakeAi.requests
+    expect(first?.messages).toEqual([
+      { role: 'user', content: expect.stringMatching(/^\[.+\]\nkitchen off$/) as unknown },
+    ])
+    expect(first?.tools?.map((x) => (x as Anthropic.Tool).name)).toEqual([
+      'lights_status',
+      'lights_set',
+      'lights_broken',
+      'assistant_rules',
+    ])
+    expect(first?.tool_choice).toEqual({ type: 'auto' })
+    // Claude's turn goes back exactly as it came, then both results together.
+    expect(second?.messages.slice(1)).toEqual([
+      { role: 'assistant', content: [thinking, ...calls] },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: calls[0]?.id, content: '{"on":["kitchen"]}' },
+          {
+            type: 'tool_result',
+            tool_use_id: calls[1]?.id,
+            content: '{"room":"kitchen","on":false}',
+          },
+        ],
+      },
+    ])
+    // The same prompt and tools on every round, so the cache and thinking hold.
+    expect(second?.system).toEqual(first?.system)
+    expect(second?.tools).toEqual(first?.tools)
+  })
+
+  it(`stops tools after ${String(TOOL_ROUNDS)} rounds and asks for an answer without them`, async () => {
+    const t = await appWith((params) =>
+      params.tool_choice?.type === 'none'
+        ? { text: 'Giving up on more checks.' }
+        : { content: [use('lights_status')] },
+    )
+    const result = await ask(t, 'keep checking')
+    expect(t.fakeAi.requests.map((r) => r.tool_choice?.type)).toEqual([
+      ...Array<string>(TOOL_ROUNDS).fill('auto'),
+      'none',
+    ])
+    expect(result).toMatchObject({ rounds: 7, text: 'Giving up on more checks.' })
+    expect(result.tools).toHaveLength(TOOL_ROUNDS)
+  })
+
+  it('refuses switched-off and unknown tools, and passes a tool’s own error on', async () => {
+    const t = await appWith(
+      script({
+        content: [use('lights_set', { room: 'hall', on: true }), use('nope'), use('lights_broken')],
+      }),
+    )
+    await t.assistant.store.update({ tools: { 'lights.set': false } })
+    await ask(t, 'hall on')
+    const [first, second] = t.fakeAi.requests
+    expect(first?.tools?.map((x) => (x as Anthropic.Tool).name)).not.toContain('lights_set')
+    expect(first?.system).not.toContain('lights_set')
+    expect(
+      resultsOf(second).map((r) => [r.is_error, JSON.parse(r.content as string) as unknown]),
+    ).toEqual([
+      [true, { error: 'This tool is switched off in the Assistant settings.' }],
+      [true, { error: 'Unknown tool.' }],
+      [true, { error: 'bridge_down', message: 'The bridge is not answering.' }],
+    ])
+  })
+
+  it('tells Claude what was wrong with a tool’s input, and cuts long results', async () => {
+    const big = definePlugin({
+      manifest: defineManifest({
+        id: 'big',
+        name: 'Big',
+        version: '0.1.0',
+        description: 'Big.',
+        apiVersion: 1,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'big.dump',
+            description: 'A lot.',
+            input: z.object({}),
+            output: z.object({ s: z.string() }),
+          }),
+          () => ({ s: 'x'.repeat(20_000) }),
+        ),
+      ],
+    })
+    const t = await testApp({
+      plugins: [lights, big],
+      respond: script({ content: [use('lights_set', { room: 3 }), use('big_dump')] }),
+    })
+    await ask(t, 'go')
+    const [bad, dump] = resultsOf(t.fakeAi.requests[1])
+    expect(JSON.parse(bad?.content as string)).toMatchObject({
+      error: 'invalid_input',
+      issues: [{ path: ['room'] }, { path: ['on'] }],
+    })
+    expect(dump?.content).toHaveLength(8000 + '…[trimmed]'.length)
+    expect(dump?.is_error).toBeUndefined()
+  })
+
+  it('answers a refusal, a cut-off reply and a reached cap the way v0.1 does', async () => {
+    const refused = await appWith(
+      script({
+        stop: 'refusal',
+        stopDetails: { type: 'refusal', category: 'cyber', explanation: null },
+      }),
+    )
+    expect(await ask(refused, 'x')).toMatchObject({
+      text: "I can't help with that one (declined (cyber)).",
+      stop: 'refused',
+    })
+    const cut = await appWith(script({ text: 'The answer is', stop: 'max_tokens' }))
+    expect(await ask(cut, 'x')).toMatchObject({
+      text: 'The answer is …(cut short)',
+      stop: 'cut-short',
+    })
+
+    const capped = await appWith(script())
+    await capped.assistant.store.update({ model: { maxTokens: 16_000 } })
+    // Sonnet's 16,000 output tokens could cost $0.16; with $0.95 spent, that passes $1 a day.
+    capped.db.sqlite.exec(
+      `INSERT INTO ai_usage (at, day, source, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, usd, stop, estimated)
+       VALUES ('${new Date().toISOString()}', '${new Date().toISOString().slice(0, 10)}', 'core:other', 'claude-sonnet-5-5', 0, 0, 0, 0, 0.95, 'end_turn', 0)`,
+    )
+    const r = await ask(capped, 'x')
+    expect(r.stop).toBe('cap')
+    expect(r.text).toMatch(/^⛔ This would pass the daily AI cap of \$1\.00/)
+    // A message that never reached Claude isn't counted or remembered.
+    await capped.assistant.store.update({ model: { maxTokens: 1024 } })
+    expect(await ask(capped, 'y')).toMatchObject({ stop: 'answered' })
+    expect(capped.fakeAi.requests.at(-1)?.messages).toHaveLength(1)
+  })
+})
+
+describe('chat memory and limits', () => {
+  it('remembers the last N questions and answers of each chat, as text', async () => {
+    const t = await appWith((params) => ({ text: `Answer ${String(params.messages.length)}` }))
+    await t.assistant.store.update({ limits: { memoryTurns: 2 } })
+    for (const q of ['one', 'two', 'three']) await ask(t, q)
+    await ask(t, 'four')
+    const last = t.fakeAi.requests.at(-1)
+    expect(last?.messages.slice(0, -1)).toEqual([
+      { role: 'user', content: 'two' },
+      { role: 'assistant', content: 'Answer 3' },
+      { role: 'user', content: 'three' },
+      { role: 'assistant', content: 'Answer 5' },
+    ])
+    // Telegram chats have memories of their own.
+    await t.assistant.ask('telegram', '42', 'hello', new AbortController().signal)
+    expect(t.fakeAi.requests.at(-1)?.messages).toHaveLength(1)
+
+    await t.assistant.reset('hub', 'hub')
+    await ask(t, 'five')
+    expect(t.fakeAi.requests.at(-1)?.messages).toHaveLength(1)
+  })
+
+  it('holds the daily question limit across channels', async () => {
+    const t = await appWith(script())
+    await t.assistant.store.update({ limits: { asksPerDay: 2 } })
+    await ask(t, 'a')
+    await t.assistant.ask('telegram', '42', 'b', new AbortController().signal)
+    const before = t.fakeAi.requests.length
+    expect(await ask(t, 'c')).toEqual({
+      text: 'Daily limit of 2 questions reached. Resets at midnight.',
+      tools: [],
+      rounds: 0,
+      usd: 0,
+      stop: 'answered',
+    })
+    expect(t.fakeAi.requests).toHaveLength(before)
+  })
+
+  it('serves the hub’s "Try it" box as actions, for admins only', async () => {
+    const t = await appWith(script({ text: 'Hi there.' }))
+    const widget = await t.tokens.create('widget:lights', ['plugin:lights'])
+    const post = (name: string, token: string, body: unknown = {}) =>
+      t.call('POST', `/v1/actions/${name}`, { token, body })
+    expect((await post('assistant.ask', widget.token, { text: 'hi' })).status).toBe(403)
+    const res = await post('assistant.ask', t.admin, { text: 'hi' })
+    expect(await res.json()).toEqual({
+      output: {
+        text: 'Hi there.',
+        tools: [],
+        rounds: 1,
+        usd: expect.any(Number) as unknown,
+        stop: 'answered',
+      },
+    })
+    expect((await post('assistant.reset', t.admin)).status).toBe(200)
+    // Neither is offered to Claude.
+    expect(t.assistant.prompt().tools.map((x) => x.name)).not.toContain('assistant_ask')
+  })
+
+  it('keeps memory across a core restart, and logs no message or answer text', async () => {
+    const { home, cleanup } = await tempHome()
+    try {
+      const config = testConfig(home, { logLevel: 'info' })
+      const first = await startCore(config, { stdout: false, plugins: [lights] })
+      const said = 'my secret question about the kitchen'
+      expect(await first.plugins.call('assistant.ask', { text: said })).toMatchObject({ ok: true })
+      await first.stop('test')
+
+      const again = await startCore(config, { stdout: false, plugins: [lights] })
+      expect(await again.plugins.call('assistant.ask', { text: 'and again?' })).toMatchObject({
+        ok: true,
+      })
+      await again.stop('test')
+      const log = await readFile(join(home, 'logs', 'core.log'), 'utf8')
+      expect(log).toContain('"msg":"assistant answered"')
+      expect(log).not.toContain('secret question')
+      expect(log).not.toContain('This is a fake reply')
+
+      const third = await startCore(config, { stdout: false, plugins: [lights] })
+      const rows = third.db.sqlite
+        .prepare('SELECT role, text FROM assistant_messages ORDER BY id')
+        .all()
+      expect(rows).toEqual([
+        { role: 'user', text: said },
+        { role: 'assistant', text: 'This is a fake reply.' },
+        { role: 'user', text: 'and again?' },
+        { role: 'assistant', text: 'This is a fake reply.' },
+      ])
+      await third.stop('test')
+    } finally {
+      await cleanup()
+    }
+  })
+})

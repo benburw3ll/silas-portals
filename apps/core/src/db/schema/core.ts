@@ -102,3 +102,23 @@ export const layoutLocks = sqliteTable('layout_locks', {
   locked: integer('locked', { mode: 'boolean' }).notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/**
+ * The assistant's chat memory (ADR-0011): the last few questions and answers per chat, as text
+ * only, so a restart keeps the conversation. Tool calls and thinking are never kept. Trimmed to
+ * the assistant's memoryTurns after every answer, and cleared by /reset.
+ */
+export const assistantMessages = sqliteTable(
+  'assistant_messages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "telegram" or "hub". */
+    channel: text('channel').notNull(),
+    /** The chat within the channel: a Telegram chat id, or "hub". */
+    chat: text('chat').notNull(),
+    role: text('role', { enum: ['user', 'assistant'] }).notNull(),
+    text: text('text').notNull(),
+    at: text('at').notNull(),
+  },
+  (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
+)

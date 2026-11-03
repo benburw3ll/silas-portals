@@ -12,6 +12,7 @@ import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/a
 import { AiService } from '../src/ai/service.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
 import type { LegacyGroup } from '../src/legacy/bridge.ts'
 import { ProfileStore } from '../src/profile/store.ts'
@@ -198,11 +199,17 @@ export async function testApp(
     log,
     ai,
     profile: () => profile.get(),
-    extraActions: [...(opts.extraActions ?? []), new AssistantActions({ store: assistantStore })],
+    extraActions: [
+      ...(opts.extraActions ?? []),
+      new AssistantActions({ store: assistantStore, assistant: () => assistant }),
+    ],
   })
-  const assistant = new Assistant({
+  const assistant: Assistant = new Assistant({
     store: assistantStore,
+    memory: new ChatMemory(db),
     host,
+    ai,
+    log,
     legacyGroups: opts.legacyGroups ?? (() => null),
     profile: () => profile.get(),
   })

@@ -8,6 +8,7 @@ import { createAiService } from './ai/setup.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { importAssistantSettings } from './assistant/import-legacy.ts'
+import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
@@ -154,12 +155,15 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       legacyRoot: config.legacyRoot,
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
-        new AssistantActions({ store: assistantStore }),
+        new AssistantActions({ store: assistantStore, assistant: () => assistant }),
       ],
     })
     assistant = new Assistant({
       store: assistantStore,
+      memory: new ChatMemory(db),
       host: plugins,
+      ai,
+      log,
       legacyGroups: () => bridge?.groups() ?? null,
       profile: () => profile.get(),
     })

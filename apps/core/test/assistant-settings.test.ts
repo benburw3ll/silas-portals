@@ -12,7 +12,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { importAssistantSettings, legacyBotFile } from '../src/assistant/import-legacy.ts'
-import { buildSystem, coreRules, toolGroups, userTurn } from '../src/assistant/prompt.ts'
+import {
+  buildSystem,
+  claudeTools,
+  coreRules,
+  MAX_STRICT_TOOLS,
+  toolGroups,
+  userTurn,
+} from '../src/assistant/prompt.ts'
 import {
   cleanSettings,
   defaultSettings,
@@ -277,6 +284,38 @@ describe('toolGroups', () => {
   })
 })
 
+describe('claudeTools', () => {
+  it('marks at most 20 tools strict, the ones that take input, in prompt order', () => {
+    const withInput = (i: number) =>
+      implement(
+        defineAction({
+          name: `legacy.set_${String(i)}`,
+          description: 'Takes input.',
+          input: z.object({ value: z.string() }),
+          output: z.unknown(),
+        }),
+        () => ({}),
+      )
+    const actions = [legacyAction('status'), ...Array.from({ length: 24 }, (_, i) => withInput(i))]
+    const groups = toolGroups({
+      plugins: [],
+      actions,
+      legacyGroups: null,
+      settings: settingsWith(),
+    })
+    const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
+    expect(tools).toHaveLength(25)
+    expect(tools.filter((t) => t.strict === true)).toHaveLength(MAX_STRICT_TOOLS)
+    expect(tools.map((t) => t.strict === true)).toEqual([
+      false,
+      ...Array<boolean>(20).fill(true),
+      ...Array<boolean>(4).fill(false),
+    ])
+    // Every tool keeps the same closed schema, strict or not.
+    expect(tools[24]?.input_schema).toEqual(tools[1]?.input_schema)
+  })
+})
+
 describe('buildSystem', () => {
   const owner = testProfile({
     name: 'Sam',
@@ -313,7 +352,12 @@ describe('buildSystem', () => {
       plugins: [],
       actions: [
         ...ACTIONS.filter((a) => a.contract.name !== 'legacy.ai_usage'),
-        ...new AssistantActions({ store: await openStore() }).actions,
+        ...new AssistantActions({
+          store: await openStore(),
+          assistant: () => {
+            throw new Error('not used')
+          },
+        }).actions,
       ],
       legacyGroups: [
         HUE,
@@ -468,9 +512,10 @@ describe('/v1/assistant and assistant.rules', () => {
       userTurn: string
       coreRules: string[]
     }
-    // Without v0.1, usage is core's own area, and the rules tool comes last.
+    // Without v0.1, usage is core's own area, and the rules tool comes last. A tool that takes
+    // no input gains nothing from strict mode.
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
-      ['usage_status', true],
+      ['usage_status', undefined],
       ['assistant_rules', true],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
