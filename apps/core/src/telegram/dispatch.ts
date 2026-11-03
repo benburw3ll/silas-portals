@@ -1,0 +1,194 @@
+// What core does with a message or a button press from the allowed chat (ADR-0011). Plain text
+// and /ask go to the assistant; /reset, /rules, /start and /help are core's; buttons whose data
+// starts with "wb:" are core's. Everything else belongs to v0.1 until a plugin's port claims it,
+// and goes to the forwarder (M3.6). Logs record the command's name and lengths, never the text.
+import { ActionError } from '@widgetbutler/sdk'
+import type { Assistant } from '../assistant/assistant.ts'
+import type { Logger } from '../log.ts'
+import type { TelegramClient, TgUpdate } from './client.ts'
+import { esc, md2html, sendReply, type Reply } from './format.ts'
+
+/** Hands an update core doesn't own to v0.1, which answers it with its own messages. */
+export interface Forwarder {
+  forward(update: TgUpdate): Promise<void>
+}
+
+/** Button data core owns starts with this; anything else is v0.1's. */
+export const CORE_CALLBACK = 'wb:'
+
+/** How often "typing…" is repeated while the assistant works (Telegram shows it for 5 s). */
+const TYPING_EVERY_MS = 4500
+
+const WHERE = 'Edit them in the WidgetButler hub (open it from the tray, then Assistant).'
+
+const HELP = `<b>WidgetButler</b>
+Just type what you want; I'll work out which widget it's for. For example:
+• turn off the lights · make the living room cozy
+• how much has my weight changed this month
+• what's left to eat today · did anyone come to the door
+Commands:
+/ask &lt;question&gt; — same as just typing
+/rules — the rules I follow. Say "from now on …" to teach me a new one
+/reset — clear our conversation memory
+/help — this list`
+
+/** The command's name for the log, never its text: "/plan <change>" is "/plan", text is "ask". */
+export const commandName = (text: string): string =>
+  !text.startsWith('/')
+    ? 'ask'
+    : '/' + (/^\/([a-z_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
+
+export interface DispatchDeps {
+  client: TelegramClient
+  assistant: Assistant
+  log: Logger
+  /** v0.1's side; null until the hand-off exists or without a legacy root. */
+  forwarder: Forwarder | null
+  /** Extra help, such as v0.1's commands while they still live there. */
+  moreHelp?: () => Reply
+}
+
+export class TelegramDispatch {
+  readonly #client: TelegramClient
+  readonly #assistant: Assistant
+  readonly #log: Logger
+  readonly #forwarder: Forwarder | null
+  readonly #moreHelp: (() => Reply) | undefined
+
+  constructor(deps: DispatchDeps) {
+    this.#client = deps.client
+    this.#assistant = deps.assistant
+    this.#log = deps.log
+    this.#forwarder = deps.forwarder
+    this.#moreHelp = deps.moreHelp
+  }
+
+  /** A text message from the allowed chat. */
+  async message(chat: number, update: TgUpdate, text: string, signal: AbortSignal): Promise<void> {
+    const t0 = performance.now()
+    const name = commandName(text)
+    try {
+      const reply = await this.#command(chat, update, text, signal)
+      if (reply !== null) await sendReply(this.#client, chat, reply)
+      this.#log.info(
+        { command: name, ok: true, ms: Math.round(performance.now() - t0), inChars: text.length },
+        'telegram message',
+      )
+    } catch (err) {
+      await this.#failed(chat, name, err, t0)
+    }
+  }
+
+  /** A button press in the allowed chat. Core answers the press, so the button stops spinning. */
+  async callback(
+    chat: number,
+    update: TgUpdate,
+    id: string,
+    data: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.#client.answerCallbackQuery(id).catch((err: unknown) => {
+      this.#log.warn({ err }, 'could not answer a Telegram button press')
+    })
+    if (data.startsWith(CORE_CALLBACK)) {
+      // Core's own buttons carry a command: "wb:/rules".
+      await this.message(chat, update, data.slice(CORE_CALLBACK.length), signal)
+      return
+    }
+    const t0 = performance.now()
+    try {
+      await this.#toLegacy(chat, update, 'That button')
+      this.#log.info(
+        { button: data.split(':')[0], ms: Math.round(performance.now() - t0) },
+        'telegram button',
+      )
+    } catch (err) {
+      await this.#failed(chat, 'button', err, t0)
+    }
+  }
+
+  async #command(
+    chat: number,
+    update: TgUpdate,
+    text: string,
+    signal: AbortSignal,
+  ): Promise<Reply | null> {
+    const trimmed = text.trim()
+    if (!trimmed.startsWith('/')) return await this.#ask(chat, trimmed, signal)
+    const [first = '', ...rest] = trimmed.split(/\s+/)
+    const cmd = first.toLowerCase().replace(/@.*$/, '')
+    const arg = rest.join(' ')
+    switch (cmd) {
+      case '/start':
+      case '/help': {
+        const more = this.#moreHelp?.()
+        return more === undefined
+          ? { text: HELP }
+          : { text: `${HELP}\n\n${more.text}`, ...(more.buttons ? { buttons: more.buttons } : {}) }
+      }
+      case '/ask':
+        return arg === ''
+          ? { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
+          : await this.#ask(chat, arg, signal)
+      case '/reset':
+        await this.#assistant.reset('telegram', String(chat))
+        return { text: '🧹 Conversation memory cleared.' }
+      case '/rules':
+        return this.#rules()
+      default:
+        await this.#toLegacy(chat, update, 'That command')
+        return null
+    }
+  }
+
+  async #ask(chat: number, question: string, signal: AbortSignal): Promise<Reply> {
+    const typing = () => {
+      this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
+    }
+    typing()
+    const timer = setInterval(typing, TYPING_EVERY_MS)
+    try {
+      const result = await this.#assistant.ask('telegram', String(chat), question, signal)
+      return { text: md2html(result.text) }
+    } finally {
+      clearInterval(timer)
+    }
+  }
+
+  #rules(): Reply {
+    const rules = this.#assistant.store.get().rules
+    if (rules.length === 0) {
+      return { text: `No rules yet. Say "from now on …" to teach me one. ${WHERE}` }
+    }
+    const list = rules.map((r, i) => `${r.on ? '✅' : '⏸'} ${String(i + 1)}. ${esc(r.text)}`)
+    return {
+      text: `<b>Your rules</b>\n${list.join('\n')}\nSay "from now on …" to teach me a new one. ${WHERE}`,
+    }
+  }
+
+  /** Hands an update to v0.1, or says it can't. */
+  async #toLegacy(chat: number, update: TgUpdate, what: string): Promise<void> {
+    if (this.#forwarder === null) {
+      await sendReply(this.#client, chat, {
+        text: `${what} isn't in the new WidgetButler yet, and v0.1 isn't connected to it.`,
+      })
+      return
+    }
+    await this.#forwarder.forward(update)
+  }
+
+  async #failed(chat: number, name: string, err: unknown, t0: number): Promise<void> {
+    const ms = Math.round(performance.now() - t0)
+    let text: string
+    if (err instanceof ActionError) {
+      this.#log.info({ command: name, ok: false, code: err.code, ms }, 'telegram message')
+      text = `⚠️ ${esc(err.message)}`
+    } else {
+      this.#log.error({ err, command: name, ms }, 'telegram message failed')
+      text = "⚠️ Something went wrong. The details are in core's log."
+    }
+    await sendReply(this.#client, chat, { text }).catch((e: unknown) => {
+      this.#log.warn({ err: e }, 'could not send a Telegram error reply')
+    })
+  }
+}

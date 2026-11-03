@@ -38,6 +38,10 @@ export interface Config {
   aiClient: 'anthropic' | 'fake'
   /** Which stored Claude key to use: the real one, or the dev key with its own spend limit. */
   aiKey: 'live' | 'dev'
+  /** 'fake' answers Telegram calls locally, for dev runs and tests that must never reach it. */
+  telegramClient: 'telegram' | 'fake'
+  /** Which stored bot token to use: the real bot, or a separate dev bot (ADR-0011). */
+  telegramKey: 'live' | 'dev'
 }
 
 export class ConfigError extends Error {
@@ -84,6 +88,8 @@ const Env = z.object({
     .transform((v) => v === '1' || v === 'true'),
   WIDGETBUTLER_AI_CLIENT: z.enum(['anthropic', 'fake']).default('anthropic'),
   WIDGETBUTLER_AI_KEY: z.enum(['live', 'dev']).default('live'),
+  WIDGETBUTLER_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
+  WIDGETBUTLER_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
 })
 
 /** The settings file in the data home. */
@@ -168,6 +174,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,
     aiClient: e.WIDGETBUTLER_AI_CLIENT,
     aiKey: e.WIDGETBUTLER_AI_KEY,
+    telegramClient: e.WIDGETBUTLER_TELEGRAM_CLIENT,
+    telegramKey: e.WIDGETBUTLER_TELEGRAM_KEY,
   }
 }
 
