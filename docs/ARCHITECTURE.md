@@ -98,6 +98,11 @@ flowchart LR
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
 - During the migration, the ledger is shared with v0.1's `ai-usage.jsonl`.
 
+**Assistant and Telegram** (ADR-0011)
+
+- **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with v0.1's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
+- **Telegram:** core owns the one `getUpdates` poller once it is cut over. Commands and buttons it doesn't know go to v0.1's hub, which still sends its own alerts.
+
 **Owner profile**
 
 - Name, timezone, units, export folders, and an "about me" the AI may use.
@@ -173,7 +178,7 @@ Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider
 v0.1 keeps running beside the new platform.
 
 - **Forward bridge:** core exposes each legacy action as `legacy.<name>`. Porting a plugin replaces those proxies with native actions.
-- **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram move to core in M3.
+- **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram move to core in M3 (ADR-0011), and until each plugin is ported, Telegram commands and buttons core doesn't know are handed to v0.1.
 - **Each port** follows [migration/cutover-template.md](migration/cutover-template.md): shadow mode, then cutover, with a 7-day rollback.
 - **Single-owner resources** are handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and Win+Shift+W.
 

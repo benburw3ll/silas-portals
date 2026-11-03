@@ -27,7 +27,7 @@ Which system owns what. Update this in the same PR that changes a status. Rules:
 
 | Piece                         | Milestone                        | Status | Notes                                                                    |
 | ----------------------------- | -------------------------------- | ------ | ------------------------------------------------------------------------ |
-| Assistant + Telegram poller   | M3                               | Legacy | Only one `getUpdates` poller can run                                     |
+| Assistant + Telegram poller   | M3                               | Legacy | Only one `getUpdates` poller can run. M3 under way (ADR-0011)            |
 | AI gateway and cost ledger    | M1 bridge, M8 SQLite             | Legacy | Shared `data/ai-usage.jsonl` until the last AI-calling widget is retired |
 | Tray + hub window             | M2 new shell, M8 retire C# tray  | Legacy | Two tray icons during the migration                                      |
 | Supervisor + Startup shortcut | M8                               | Legacy | The new shell uses its own autostart from M2.7                           |
