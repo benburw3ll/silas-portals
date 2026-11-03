@@ -31,7 +31,7 @@ describe('findWidgets', () => {
 
 describe('renderPluginsModule', () => {
   it('imports each plugin in order under a camelCase name', () => {
-    const out = renderPluginsModule(['example', 'hue-lights'])
+    const out = renderPluginsModule(['example', 'hue-lights'], [])
     expect(out).toContain(
       "import hueLightsPlugin from '../../../../plugins/hue-lights/server/index.ts'",
     )
@@ -40,8 +40,16 @@ describe('renderPluginsModule', () => {
     )
   })
 
-  it('renders an empty list', () => {
-    expect(renderPluginsModule([])).toContain('export const PLUGINS: readonly PluginDef[] = []')
+  it('lists the plugins that have a widget', () => {
+    expect(renderPluginsModule(['example', 'hue-lights'], ['hue-lights'])).toContain(
+      "export const WIDGET_IDS: ReadonlySet<string> = new Set(['hue-lights'])\n",
+    )
+  })
+
+  it('renders empty lists', () => {
+    const out = renderPluginsModule([], [])
+    expect(out).toContain('export const PLUGINS: readonly PluginDef[] = []')
+    expect(out).toContain('export const WIDGET_IDS: ReadonlySet<string> = new Set([])')
   })
 })
 

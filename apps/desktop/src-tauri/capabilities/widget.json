@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widget",
+  "description": "Widget windows may only ask the shell to fit their own window to the widget. No file, shell, window or plugin APIs.",
+  "windows": ["w-*"],
+  "permissions": ["allow-widget-fit"]
+}

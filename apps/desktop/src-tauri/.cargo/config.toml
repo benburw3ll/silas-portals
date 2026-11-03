@@ -1,0 +1,4 @@
+# At most 8 build jobs: during the spike the PC hard-reset at the end of a full-speed release
+# build, and builds capped like this have run without trouble since (ADR-0010).
+[build]
+jobs = 8

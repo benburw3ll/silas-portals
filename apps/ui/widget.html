@@ -10,6 +10,13 @@
       body {
         margin: 0;
         background: transparent;
+        overflow: hidden;
+      }
+      /* As wide as the widget wants, whatever the window's size: the shell fits the window to
+         this box (src/shell.ts), so a widget never wraps to the window or scrolls. */
+      #root {
+        display: flow-root;
+        width: max-content;
       }
     </style>
   </head>

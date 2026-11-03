@@ -16,6 +16,16 @@ describe('scanFile', () => {
     expect(scanFile('apps/core/src/x.ts', ['C:', 'Users', 'Public'].join('\\'), [])).toEqual([])
   })
 
+  it('covers the desktop shell: Rust, its config and its scripts', () => {
+    for (const file of [
+      'apps/desktop/src-tauri/src/config.rs',
+      'apps/desktop/src-tauri/Cargo.toml',
+      'apps/desktop/scripts/measure-tree.ps1',
+    ]) {
+      expect(scanFile(file, `r"${userFolder}"`, [])).toHaveLength(1)
+    }
+  })
+
   it('finds hard-coded time zones outside tests only', () => {
     expect(scanFile('plugins/weight/server/index.ts', `tz: '${zone}'`, [])).toHaveLength(1)
     expect(scanFile('plugins/weight/test/weight.test.ts', `tz: '${zone}'`, [])).toEqual([])

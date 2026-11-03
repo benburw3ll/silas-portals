@@ -26,6 +26,7 @@ export interface CreatedToken extends TokenInfo {
 
 const hashOf = (token: string): string => createHash('sha256').update(token, 'utf8').digest('hex')
 const newId = (): string => `tok_${randomBytes(6).toString('hex')}`
+const newToken = (): string => TOKEN_PREFIX + randomBytes(32).toString('base64url')
 
 export class TokenRegistry {
   readonly #db: Db
@@ -58,7 +59,7 @@ export class TokenRegistry {
   }
 
   async create(name: string, scopes: readonly string[]): Promise<CreatedToken> {
-    const token = TOKEN_PREFIX + randomBytes(32).toString('base64url')
+    const token = newToken()
     const info: TokenInfo = {
       id: newId(),
       name,
@@ -90,6 +91,12 @@ export class TokenRegistry {
     this.#byHash.set(hashOf(token), info)
     this.#scrubber.add(token)
     return info
+  }
+
+  /** Makes a token that lives only as long as this process: the shell's one per window. */
+  createEphemeral(name: string, scopes: readonly string[]): CreatedToken {
+    const token = newToken()
+    return { ...this.addEphemeral(token, name, scopes), token }
   }
 
   list(): TokenInfo[] {

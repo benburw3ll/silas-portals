@@ -1,9 +1,10 @@
 // Every widget window loads widget.html#/<plugin>; this picks the plugin's UI from the
-// generated list and loads only that one.
+// generated list and loads only that one. The window takes the size of whatever renders.
 import '@widgetbutler/ui/styles.css'
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
+import { fitWindowTo } from '../shell.ts'
 import { WIDGETS } from '../widgets.gen.ts'
 import styles from '../Booted.module.css'
 
@@ -12,6 +13,7 @@ const load = Object.hasOwn(WIDGETS, plugin) ? WIDGETS[plugin] : undefined
 
 const root = document.getElementById('root')
 if (root === null) throw new Error('no #root element')
+fitWindowTo(root)
 
 if (load === undefined) {
   createRoot(root).render(
