@@ -136,6 +136,20 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `WIDGETBUTLER_AI_CLIENT`       | `anthropic`                   | `fake` answers AI calls locally without spending anything (dev runs).                                                                                                                 |
 | `WIDGETBUTLER_AI_KEY`          | `live`                        | `dev` uses the stored dev key (`anthropic.dev-api-key`), which has its own spend limit in the Claude Console.                                                                         |
 
+**`<home>\config.json`:** a shell started from Explorer or at login has none of these variables. So a data home can keep three of them itself, which `cli` uses too:
+
+```json
+{
+  "legacyRoot": "C:\\path\\to\\the\\v0.1\\checkout",
+  "legacyHub": "http://127.0.0.1:8766",
+  "logLevel": "info"
+}
+```
+
+- Each key stands for `WIDGETBUTLER_LEGACY_ROOT`, `WIDGETBUTLER_LEGACY_HUB` or `WIDGETBUTLER_LOG_LEVEL`, and a variable that is set wins.
+- Unknown keys and bad values stop core with an error that names the file.
+- The file is optional.
+
 ## Secrets and tokens
 
 - **Secrets** (ADR-0004):
