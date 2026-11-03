@@ -30,6 +30,11 @@ export interface PluginContext {
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
   /** Claude, priced and capped. Calls are aborted along with `signal`. */
   readonly ai: PluginAi
+  /**
+   * The v0.1 checkout, while v0.1 still runs beside core, for importers and shadow mode;
+   * null when it isn't set. Read its files only: v0.1 owns them until a plugin's cutover.
+   */
+  readonly legacyRoot: string | null
 }
 
 export type ActionContext = PluginContext

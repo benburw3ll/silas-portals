@@ -114,7 +114,7 @@ export class LegacyLedger implements Ledger {
     })
     const today = dayKey(now, timeZone)
     const month = today.slice(0, 7)
-    const s: Spend = { today: 0, month: 0, total: 0, calls: 0, todayBySource: {} }
+    const s: Spend = { today: 0, month: 0, total: 0, calls: 0, todayCalls: 0, todayBySource: {} }
     for (const { at, line } of this.#files.flatMap((f) => f.lines)) {
       const usd = line.usd ?? legacyCost(cfg, line)
       const day = dayKey(at, timeZone)
@@ -123,6 +123,7 @@ export class LegacyLedger implements Ledger {
       if (day.startsWith(month)) s.month += usd
       if (day === today) {
         s.today += usd
+        s.todayCalls++
         const source = line.source ?? 'unknown'
         s.todayBySource[source] = (s.todayBySource[source] ?? 0) + usd
       }

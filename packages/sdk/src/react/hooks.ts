@@ -8,8 +8,9 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { z } from 'zod'
+import { z } from 'zod'
 import type { ActionContract } from '../action.ts'
+import { Units, type OwnerInfo } from '../profile.ts'
 import type { CoreError, EventInfo } from '../client/client.ts'
 import type { ConnectionStatus } from '../client/socket.ts'
 import type { EventContract } from '../event.ts'
@@ -25,6 +26,24 @@ export function useConnection(): ConnectionStatus {
     (onChange) => client.events.onStatus(onChange),
     () => client.events.status,
   )
+}
+
+const OwnerResponse = z.object({
+  profile: z.object({ name: z.string(), timeZone: z.string(), units: Units }),
+})
+
+/**
+ * The owner's name, time zone and units, for showing times and amounts their way; undefined
+ * until loaded. Any window's token may read them.
+ */
+export function useOwner(): OwnerInfo | undefined {
+  const client = useCore()
+  const q = useTanstackQuery({
+    queryKey: ['wb-owner'],
+    queryFn: ({ signal }) => client.request('GET', '/v1/profile', OwnerResponse, { signal }),
+    staleTime: 5 * 60_000,
+  })
+  return q.data?.profile
 }
 
 /** Where this window's core is, which plugin it belongs to, and whether core is reachable. */

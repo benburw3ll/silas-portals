@@ -1,0 +1,59 @@
+// The usage plugin's public contract. The widget, the assistant and HTTP callers all see the
+// same status: plan limits left for Codex and Claude, and Claude API spend against the caps.
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+const Window = z.object({
+  /** Percent of the window left, rounded as v0.1 rounds it. */
+  leftPct: z.int().min(0).max(100),
+  resetsAt: z.iso.datetime(),
+})
+
+const PlanLimits = z.object({
+  /** The rolling 5-hour window. */
+  fiveHour: Window.nullable(),
+  weekly: Window.nullable(),
+})
+
+export const UsageStatus = z.object({
+  at: z.iso.datetime(),
+  /** From the newest Codex session logs. */
+  codex: PlanLimits,
+  /** From data\claude-limits.json, which Claude Code and the desktop app keep current. */
+  claude: PlanLimits.extend({
+    updatedAt: z.iso.datetime().nullable(),
+    /** The file is more than 6 hours old. */
+    stale: z.boolean(),
+  }),
+  api: z.object({
+    /** What is left of the tightest of the three caps, to one decimal. */
+    leftPct: z.number().min(0).max(100),
+    today: z.number().nonnegative(),
+    month: z.number().nonnegative(),
+    total: z.number().nonnegative(),
+    todayCalls: z.int().nonnegative(),
+    caps: z.object({
+      dailyUsd: z.number(),
+      monthlyUsd: z.number(),
+      totalUsd: z.number(),
+    }),
+    /** Which cap stops AI calls, when one does. */
+    blockedBy: z.enum(['daily', 'monthly', 'total']).nullable(),
+  }),
+})
+export type UsageStatus = z.output<typeof UsageStatus>
+export type PlanWindow = z.output<typeof Window>
+
+export const status = defineAction({
+  name: 'usage.status',
+  description:
+    'How much is left of the Claude and Codex plan limits (5-hour and weekly windows, with reset times) and of the Claude API budget (daily, monthly and total caps).',
+  input: z.object({}),
+  output: UsageStatus,
+})
+
+export const updated = defineEvent({
+  topic: 'usage.updated',
+  description: 'The latest usage status, sent every minute.',
+  payload: UsageStatus,
+})

@@ -1,42 +1,14 @@
-import { ActionError, type ActionImpl, type AiRequest, type PluginContext } from '@widgetbutler/sdk'
+import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
+import { fakeContext as fake } from '@widgetbutler/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { echo } from '../contract.ts'
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
-const noop = () => undefined
 
-function fakeContext() {
-  const emitted: { topic: string; payload: unknown }[] = []
-  const asked: AiRequest[] = []
-  const ctx: PluginContext = {
-    log: { debug: noop, info: noop, warn: noop, error: noop },
-    signal: new AbortController().signal,
-    now: () => NOW,
-    owner: () => ({
-      name: 'Sam',
-      timeZone: 'UTC',
-      units: { weight: 'kg', length: 'cm', temperature: 'c' },
-    }),
-    dayOf: (at = NOW) => at.toISOString().slice(0, 10),
-    emit: (event, payload) => {
-      emitted.push({ topic: event.topic, payload })
-    },
-    ai: {
-      ask: (request) => {
-        asked.push(request)
-        return Promise.resolve({
-          text: 'Paris.',
-          stopReason: 'end_turn',
-          model: request.model ?? 'claude-opus-5-5',
-          usd: 0.0002,
-          usage: { inputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 10 },
-        })
-      },
-      askJson: () => Promise.reject(new Error('not used')),
-    },
-  }
-  return { ctx, emitted, asked }
+const fakeContext = () => {
+  const f = fake({ now: NOW, reply: () => ({ text: 'Paris.', usd: 0.0002 }) })
+  return { ...f, ctx: f.job }
 }
 
 function action(name: string): ActionImpl {

@@ -1,0 +1,28 @@
+{
+  "name": "@widgetbutler/plugin-usage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Usage: Claude and Codex plan limits left, and Claude API spend against the caps.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@widgetbutler/sdk": "workspace:*",
+    "@widgetbutler/ui": "workspace:*",
+    "react": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@widgetbutler/tsconfig": "workspace:*",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

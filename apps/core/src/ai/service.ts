@@ -102,6 +102,19 @@ export class AiService {
     return {
       ask: (request) => this.ask(pluginId, request, signal),
       askJson: (schema, request) => this.askJson(pluginId, schema, request, signal),
+      usage: async () => {
+        const { spend, caps } = await this.#budget.status()
+        const { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd } = caps
+        const { today, month, total, todayCalls, todayBySource } = spend
+        return {
+          today,
+          month,
+          total,
+          todayCalls,
+          todayBySource,
+          caps: { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd },
+        }
+      },
     }
   }
 

@@ -187,7 +187,7 @@ describe('the running core', () => {
       headers: { authorization: `Bearer ${admin}` },
     })
     const { jobs } = (await res.json()) as { jobs: { name: string; nextRunAt: string }[] }
-    expect(jobs.map((j) => j.name)).toEqual(['core.backup', 'example.heartbeat'])
+    expect(jobs.map((j) => j.name)).toEqual(['core.backup', 'example.heartbeat', 'usage.refresh'])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
   })
 

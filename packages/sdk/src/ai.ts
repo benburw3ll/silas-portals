@@ -63,6 +63,17 @@ export interface AiJsonReply<T> extends AiReply {
   output: T
 }
 
+/** AI spend so far against the caps, in US dollars, by the owner's day. */
+export interface AiUsageStatus {
+  today: number
+  month: number
+  total: number
+  todayCalls: number
+  /** "core:<plugin>" for core's callers; v0.1's keep their own names. */
+  todayBySource: Record<string, number>
+  caps: { dailyUsd: number; monthlyUsd: number; totalUsd: number; callerDailyUsd: number }
+}
+
 /**
  * Claude, as core offers it to plugins: every call is priced, counted against the AI caps and
  * logged under the plugin's id. Expected failures (a cap reached, no API key, Claude down) are
@@ -75,4 +86,6 @@ export interface PluginAi {
    * declines or runs out of tokens before finishing.
    */
   askJson<S extends z.ZodType>(schema: S, request: AiRequest): Promise<AiJsonReply<z.output<S>>>
+  /** What has been spent against the caps, across core and v0.1 while both run. */
+  usage(): Promise<AiUsageStatus>
 }

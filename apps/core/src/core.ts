@@ -134,6 +134,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       log,
       ai,
       profile: () => profile.get(),
+      legacyRoot: config.legacyRoot,
       ...(bridge === null ? {} : { extraActions: bridge }),
     })
 

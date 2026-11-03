@@ -21,6 +21,7 @@ export {
   type AiReply,
   type AiRequest,
   type AiUsage,
+  type AiUsageStatus,
   type PluginAi,
 } from './ai.ts'
 export type { ActionContext, JobContext, PluginContext, PluginLogger } from './context.ts'
