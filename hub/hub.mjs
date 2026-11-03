@@ -24,7 +24,7 @@ const readBody = (req, max = 40e6) => new Promise((ok, no) => { const ch = []; l
 const PANEL = fs.readFileSync(P.HUB + '\\panel\\index.html', 'utf8')
 // What the Bot tab shows: the settings, the built-in rules, each widget's tools with on/off, and the exact system prompt.
 function botView() { const s = R.get()
-  return { settings: s, core: R.coreRules(s), system: R.buildSystem(bot.GROUPS, s),
+  return { settings: s, core: R.coreRules(s), system: R.buildSystem(bot.GROUPS, s), poller: bot.pollerOn(),
     groups: bot.GROUPS.map(g => ({ key: g.key, name: g.name, about: g.about, tools: g.tools.map(n => ({ name: n, label: bot.LABELS[n] || n.replace(/_/g, ' '), description: ACTIONS[n]?.def.description || '', on: R.toolOn(n, s) })) })) } }
 function api(req, res) {
   (async () => {
@@ -32,12 +32,22 @@ function api(req, res) {
     if (!HOSTS.includes(String(req.headers.host || '').toLowerCase())) return json(res, 403, { error: 'bad host' })
     // The panel carries no token: the tray's hub window injects it (window.__HUB_TOKEN__), so this page is safe to serve without auth.
     if (req.method === 'GET' && u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PANEL) }
-    if (u.pathname === '/api/health') return json(res, 200, { ok: true, pid: process.pid, uptime: process.uptime() })
+    // telegramPoller: whether this hub polls Telegram; the new core polls only once it says false (ADR-0011).
+    if (u.pathname === '/api/health') return json(res, 200, { ok: true, pid: process.pid, uptime: process.uptime(), telegramPoller: bot.pollerOn() })
     const caller = byToken.get((req.headers.authorization || '').replace(/^Bearer\s+/i, ''))
     if (!caller) return json(res, 401, { error: 'bad token' })
     if (req.method === 'POST' && u.pathname.startsWith('/alert')) {
       let b; try { b = await readBody(req, 8000) } catch { return }
       bot.log('alert from', caller, 'len', b.length); const [code, text] = await bot.postAlert(b); res.writeHead(code); return res.end(text) }
+    // The new core polls Telegram after the cutover and hands over each update it doesn't own (v0.1's commands and
+    // buttons); it has already answered the button press. Same queue and chat check as a polled update.
+    if (req.method === 'POST' && u.pathname === '/api/telegram/update') {
+      if (!ADMIN.includes(caller)) return json(res, 403, { error: 'not allowed' })
+      let b; try { b = JSON.parse(await readBody(req, 64000)) } catch { return json(res, 400, { error: 'bad json' }) }
+      if (!b || typeof b !== 'object' || !Number.isInteger(b.update_id) || !(b.message || b.callback_query)) return json(res, 400, { error: 'expected one Telegram update' })
+      const accepted = await bot.handleUpdate(b, { fromCore: true }); bot.log('telegram update from', caller, accepted ? 'queued' : 'ignored')
+      return json(res, 202, { ok: true, accepted })
+    }
     if (req.method === 'GET' && u.pathname === '/api/widgets') return json(res, 200, await sup.list())
     if (req.method === 'POST' && seg[0] === 'api' && seg[1] === 'widgets' && seg[2] && seg[3]) {
       const k = seg[2], a = seg[3]

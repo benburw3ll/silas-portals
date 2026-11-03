@@ -104,6 +104,11 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All l
 - The hub API rejects any `Host` header other than `127.0.0.1:8766` / `localhost:8766`. Every route except `GET /` and `/api/health` needs a Bearer token from `secrets\hub-tokens.json`, including `POST /alert`. Tokens and widget keys are looked up as own entries only, so `constructor` or `__proto__` never match.
 - The Ring server (127.0.0.1:8765) answers only to the Host `127.0.0.1:8765` / `localhost:8765`.
 - `data\hub\bot.log` records only metadata (command and tool names, ok/error, timings, lengths), never message text or tool arguments. Keep it that way.
+- **Telegram migration switch (ADR-0011):**
+  - `"poller": false` in `data\hub\config.json` stops the hub's `getUpdates` poller at its next start, leaving it to the new core. It's on by default. The hub keeps sending its alerts and replies with the same token either way.
+  - `GET /api/health` reports `telegramPoller`. Core polls the live bot only once that is `false`.
+  - Core hands each command and button it doesn't own to `POST /api/telegram/update` (`panel`, `cli` and `tray` tokens only; one update, at most 64 KB). The hub runs it through `handleUpdate()`, the poller's own path with the same chat check, and answers 202.
+  - While the poller is off, the Bot tab says that its rules, tool switches and limits now live in the new hub's Assistant tab.
 
 ### Start / restart
 
