@@ -5,23 +5,27 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getApi } from './token-store.mjs'
 import { setFfmpegPath } from 'ring-client-api/ffmpeg'
+import * as P from '../../shared/paths.mjs'
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const PORT = 8765
 // Requests must name the server by its local address, so a web page that rebinds its DNS name to 127.0.0.1 can't read the camera.
 const HOSTS = ['127.0.0.1:8765', 'localhost:8765']
-const DATA_DIR = 'C:\\Users\\Ben\\widgetbutler\\data\\ring'
+const DATA_DIR = path.join(P.DATA, 'ring')
 const logf = path.join(DATA_DIR, 'server.log')
 const log = (...a) => fs.appendFileSync(logf, new Date().toISOString() + ' ' + a.join(' ').replace(/[A-Za-z0-9_\-\.]{60,}/g, '***') + '\n')
 const cfg = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'config.json'), 'utf8'))
 setFfmpegPath(cfg.ffmpeg)
 
-const api = await getApi({ debug: false })
+// Re-reads the device list from Ring's cloud every 5 minutes so /api/cameras reports a current battery level. This doesn't wake the camera.
+const api = await getApi({ debug: false, cameraStatusPollingSeconds: 300 })
 let cams = []
 async function cameras() { if (!cams.length) cams = await api.getCameras(); return cams }
 const cam = async (id) => (await cameras()).find(c => String(c.id) === String(id))
 const fmt = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-const snapCache = new Map()
+const snapCache = new Map() // id -> {t: when the photo was taken, tried: last fetch, b: jpeg}
+// Every fresh snapshot wakes a battery camera, so it gets at most one per 10 minutes, counted from the last try, unless the caller forces one.
+const snapMaxAge = (c) => c.operatingOnBattery ? 10 * 60000 : 25000
 const lives = new Map() // id -> {session, clients:Set}
 
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)) }
@@ -58,10 +62,12 @@ http.createServer(async (req, res) => {
     if (p[0] === 'api' && p[1] === 'snapshot') {
       const c = await cam(p[2]); if (!c) return json(res, 404, { error: 'no camera' })
       let s = snapCache.get(c.id)
-      if (!s || Date.now() - s.t > 25000 || u.searchParams.has('force')) {
-        try { s = { t: Date.now(), b: await c.getSnapshot() }; snapCache.set(c.id, s) }
-        catch (e) { log('snapshot err', e.message); if (!s) return json(res, 503, { error: 'snapshot unavailable' }) }
+      if (!s || Date.now() - s.tried > snapMaxAge(c) || u.searchParams.has('force')) {
+        const tried = Date.now(); snapCache.set(c.id, s = { ...s, tried }) // requests that come in meanwhile get the photo we already have
+        try { const b = await c.getSnapshot(); snapCache.set(c.id, s = { t: b.timeMillis || tried, tried, b }) }
+        catch (e) { log('snapshot err', e.message) }
       }
+      if (!s.b) return json(res, 503, { error: 'snapshot unavailable' })
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Snapshot-Time': new Date(s.t).toISOString() }); return res.end(s.b)
     }
     if (p[0] === 'api' && p[1] === 'history') {

@@ -6,7 +6,7 @@ Add-Type -Namespace W -Name Z -MemberDefinition '[DllImport("user32.dll")] publi
 $script:pool=[runspacefactory]::CreateRunspacePool(1,3); $script:pool.Open(); $script:jobs=New-Object Collections.ArrayList
 function Run([scriptblock]$sb,[object[]]$a,[scriptblock]$cb){ $ps=[powershell]::Create(); $ps.RunspacePool=$script:pool; [void]$ps.AddScript($sb.ToString()); foreach($x in $a){[void]$ps.AddArgument($x)}; [void]$script:jobs.Add(@{ps=$ps;h=$ps.BeginInvoke();cb=$cb}) }
 $getJson={param($u) try{ Invoke-RestMethod $u -TimeoutSec 20 }catch{ $null }}
-$getBytes={param($u) try{ $wc=New-Object Net.WebClient; ,$wc.DownloadData($u) }catch{ $null }}
+$getSnap={param($u) try{ $wc=New-Object Net.WebClient; $b=$wc.DownloadData($u); @{b=$b;t=$wc.ResponseHeaders['X-Snapshot-Time']} }catch{ $null }}
 function Hex($s){ New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($s)) }
 function Txt($t,$sz,$wt,$col){ New-Object Windows.Controls.TextBlock -Property @{Text=$t;FontSize=$sz;FontWeight=$wt;Foreground=(Hex $col);TextTrimming='CharacterEllipsis';VerticalAlignment='Center'} }
 $edge='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
@@ -83,11 +83,12 @@ $live.Add_Click({ if($script:camId){ OpenApp "$S/live/$($script:camId)" 1000 660
 $card.Add_MouseLeftButtonUp({ if($script:camId){ OpenApp "$S/live/$($script:camId)" 1000 660 } })
 function Icon($k,$cv){ switch($k){ 'ding'{[char]::ConvertFromUtf32(0x1F514)} 'on_demand'{[char]::ConvertFromUtf32(0x1F4F9)} default{ if($cv -eq 'human'){[char]::ConvertFromUtf32(0x1F6B6)}elseif($cv -match 'vehicle'){[char]::ConvertFromUtf32(0x1F697)}elseif($cv -match 'package'){[char]::ConvertFromUtf32(0x1F4E6)}else{[char]::ConvertFromUtf32(0x1F3C3)} } } }
 function Label($k,$cv){ switch($k){ 'ding'{'Doorbell ring'} 'on_demand'{'Live view'} default{ if($cv -eq 'human'){'Person detected'}elseif($cv){"Motion · $cv"}else{'Motion'} } } }
-function SetSnap($bytes){ if(-not $bytes -or $bytes.Length -lt 100){ if(-not $script:img.ImageSource){$script:noImg.Text='Snapshot unavailable'}; return }
+function SetSnap($bytes,$at){ if(-not $bytes -or $bytes.Length -lt 100){ if(-not $script:img.ImageSource){$script:noImg.Text='Snapshot unavailable'}; return }
   $bi=New-Object Windows.Media.Imaging.BitmapImage; $bi.BeginInit(); $bi.CacheOption='OnLoad'; $bi.StreamSource=New-Object IO.MemoryStream (,[byte[]]$bytes); $bi.EndInit(); $bi.Freeze()
-  $script:img.ImageSource=$bi; $script:noImg.Visibility='Collapsed'; $script:snapAt=Get-Date; UpdInfo }
-function UpdInfo { $b= if($script:batt){"  ·  $([char]::ConvertFromUtf32(0x1F50B)) $($script:batt)%"}else{''}; $t= if($script:snapAt){"Snapshot $($script:snapAt.ToString('h:mm tt'))"}else{''}; $script:camInfo.Text="$t$b" }
-function Snap { if($script:camId){ Run $getBytes @("$S/api/snapshot/$($script:camId)") { param($r) if($r){ SetSnap $r[0] } } } }
+  $script:img.ImageSource=$bi; $script:noImg.Visibility='Collapsed'; $script:snapAt= try{ [DateTimeOffset]::Parse($at).LocalDateTime }catch{ Get-Date }; UpdInfo }
+function UpdInfo { $b= if($script:batt){"  ·  $([char]::ConvertFromUtf32(0x1F50B)) $($script:batt)%"}else{''}; $t= if($script:snapAt){"Snapshot $($script:snapAt.ToString($(if($script:snapAt.Date -eq (Get-Date).Date){'h:mm tt'}else{'MMM d, h:mm tt'})))"}else{''}; $script:camInfo.Text="$t$b" }
+# The server hands out its cached photo; a battery camera takes a new one at most every 10 minutes, or when forced (the Refresh menu).
+function Snap([switch]$force){ if($script:camId){ Run $getSnap @("$S/api/snapshot/$($script:camId)$(if($force){'?force=1'})") { param($r) if($r){ SetSnap $r[0].b $r[0].t } } } }
 function Hist { if($script:camId){ Run $getJson @("$S/api/history/$($script:camId)?limit=15") { param($r) $ev=@($r|%{$_}|?{$_}); if(-not $ev.Count){return}; $script:hist.Children.Clear()
   foreach($e in $ev){ $b=New-Object Windows.Controls.Button -Property @{Style=$res['Tile'];Padding='12,8';Margin='0,0,0,6';HorizontalContentAlignment='Stretch';Tag=$e.id}
     $dp=New-Object Windows.Controls.DockPanel -Property @{Width=300}
@@ -100,12 +101,13 @@ function Hist { if($script:camId){ Run $getJson @("$S/api/history/$($script:camI
   $script:sub.Text="Updated $((Get-Date).ToString('h:mm tt'))" } } }
 function Init { Run $getJson @("$S/api/cameras") { param($r) $c=@($r|%{$_}|?{$_}); if(-not $c.Count){ $script:sub.Text='Ring server offline · retrying'; return }
   $script:camId=$c[0].id; $script:batt=$c[0].battery; $script:camName.Text=$c[0].name; $script:title.Text='Ring'; UpdInfo; Snap; Hist } }
-function Refresh { if(-not $script:camId){Init}else{Snap;Hist} }
+# No snapshots while the hub has the widget hidden ($script:ipcSync comes from widget-ipc.ps1).
+function Refresh([switch]$fresh){ if(-not $script:camId){Init}else{ if(-not $script:ipcSync -or $script:ipcSync.visible){Snap -force:$fresh}; Hist } }
 function Bot { if($script:locked -eq $false){return}; $h=(New-Object Windows.Interop.WindowInteropHelper $w).Handle; if($h -ne [IntPtr]::Zero){[W.Z]::SetWindowPos($h,[IntPtr]1,0,0,0,0,0x0013)|Out-Null} }
 $w.Add_SourceInitialized({Bot}); $w.Add_Activated({Bot})
 $w.Add_Loaded({ $w.BeginAnimation([Windows.Window]::OpacityProperty,(New-Object Windows.Media.Animation.DoubleAnimation 0,1,([TimeSpan]::FromMilliseconds(350)))) })
 $hdr.Add_MouseLeftButtonDown({ param($s,$e) if(-not ($e.OriginalSource -is [Windows.Controls.ContentPresenter]) -and $e.OriginalSource -isnot [Windows.Controls.Button]){ if($script:locked -ne $false){return}; try{$w.DragMove()}catch{}; SavePos 'ring'; Bot } })
-$cm=New-Object Windows.Controls.ContextMenu; $mi=New-Object Windows.Controls.MenuItem -Property @{Header='Refresh'}; $mi.Add_Click({Refresh}); $cm.Items.Add($mi)|Out-Null
+$cm=New-Object Windows.Controls.ContextMenu; $mi=New-Object Windows.Controls.MenuItem -Property @{Header='Refresh'}; $mi.Add_Click({Refresh -fresh}); $cm.Items.Add($mi)|Out-Null
 $mc=New-Object Windows.Controls.MenuItem -Property @{Header='Close'}; $mc.Add_Click({$w.Close()}); $cm.Items.Add($mc)|Out-Null; $outer.ContextMenu=$cm
 $w.Dispatcher.Add_UnhandledException({ param($s,$e) Add-Content $log "$(Get-Date -f s) $($e.Exception.Message)"; $e.Handled=$true })
 $poll=New-Object Windows.Threading.DispatcherTimer; $poll.Interval=[TimeSpan]::FromMilliseconds(120)
