@@ -1,0 +1,27 @@
+// __NAME__ on the server: its actions, events and jobs. Everything a plugin uses comes from ctx:
+// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.log and ctx.legacyRoot.
+import { defineJob, definePlugin, implement, type PluginContext } from '@widgetbutler/sdk'
+import { status, updated } from '../contract.ts'
+import { manifest } from '../manifest.ts'
+
+const summary = (ctx: PluginContext) => ({
+  message: 'Hello from __NAME__.',
+  at: ctx.now().toISOString(),
+})
+
+export default definePlugin({
+  manifest,
+  actions: [implement(status, (_input, ctx) => summary(ctx))],
+  events: [updated],
+  jobs: [
+    defineJob({
+      name: '__ID__.refresh',
+      description: 'Sends __ID__.updated every 15 minutes.',
+      schedule: '*/15 * * * *',
+      catchUp: false,
+      run: (ctx) => {
+        ctx.emit(updated, summary(ctx))
+      },
+    }),
+  ],
+})

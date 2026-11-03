@@ -1,0 +1,95 @@
+---
+name: create-plugin
+description: How to build a WidgetButler plugin on the new platform (plugins/<id>/ with a contract, server actions, events and jobs, a React widget and tests), including porting a v0.1 widget in shadow mode. Use whenever asked to add a widget, a plugin or a feature area, or to port a legacy widget. Not for fixing a legacy v0.1 widget (that's create-widget).
+---
+
+# Create a plugin
+
+A plugin is one folder, `plugins/<id>/`, holding everything for one area: its contract, its server code (actions, events, jobs), its widget and its tests. Core compiles plugins in, so there is no runtime loading. The pieces are explained in `apps/core/README.md` ("Plugins", "AI", "Owner profile"), `packages/sdk/README.md` and `packages/ui/README.md`. `plugins/usage` is a complete real example, and `plugins/example` exercises every SDK feature.
+
+Read `AGENTS.md` first. Its hard rules apply in full:
+- no personal data in code or fixtures;
+- AI caps;
+- never commit `data/` or `secrets/`;
+- the legacy edit policy.
+
+## 1. Settle the design with the user
+Ask, in one short round, about anything you can't work out:
+- **Id**: lowercase words joined by "-", such as `sleep` or `hue-lights`. It names the folder, every action, event and job (`<id>.<name>`), its tables (`<id>_…`), its token scope (`plugin:<id>`) and its widget URL (`widget.html#/<id>`). Changing it later means aliases, so get it right now.
+- **Name** as shown, and **family**:
+  - `glass` is translucent and soft (like usage, hue or meal);
+  - `panel` is a dashboard with mono numbers (like weight or WHOOP).
+- **What it shows and does**:
+  - read actions and actions that change something;
+  - which the assistant may call as tools;
+  - what events the widget needs live.
+- **Data source**:
+  - a file;
+  - an API, which needs a secret (plugins can't read secrets yet: ask before inventing a way);
+  - another plugin;
+  - v0.1's files (read only, through `ctx.legacyRoot`).
+- **AI**: does it call Claude? Which model, and how many tokens at most? Every call counts against the $1 a day, $5 a month and $5 total caps, plus $0.50 a day per plugin.
+- **Porting a v0.1 widget?** Then read its skill (`.claude/skills/<key>-widget`) and its code first, and see step 7.
+
+## 2. Scaffold
+```bash
+pnpm new:plugin <id> --name "Name" --family glass --description "One line."
+```
+This writes `plugins/<id>/`, runs `pnpm install` to link it, and updates `apps/core/src/plugins/plugins.gen.ts` and `apps/ui/src/widgets.gen.ts`. The result passes `pnpm check` as it is. It holds a placeholder `<id>.status` action, a `<id>.updated` event and a `<id>.refresh` job: replace them with the real ones, and keep the shape.
+
+## 3. Contract (`contract.ts`)
+The contract is what the widget, the assistant (as Claude tools) and HTTP callers see. It's plain zod, so the widget imports it too: never import `node:*` or `server/` here (`pnpm check` refuses it).
+- **Names:** `<id>.<camelCaseName>`, at most 64 characters. They are public: once merged, renaming one needs an alias.
+- **Inputs:** always a `z.object`. Give every field `.describe('…')`, because that text is what Claude reads. Limits such as `.min()`, `.max()` and `.default()` still apply on the server, and are written into the tool description.
+- **Action options:**
+  - `mutates: true` for anything that changes state;
+  - `tool: false` for actions Claude should never call (for example, actions that call the AI themselves);
+  - `timeoutMs` for slow ones (30 s by default).
+- **Events:** retained by default, so a widget that opens late gets the last value; set `retain: false` for one-off signals. Payloads are checked on emit.
+- **Times:** ISO strings (`z.iso.datetime()`), in UTC. For daily records, store `ctx.dayOf()` alongside.
+
+## 4. Server (`server/index.ts`)
+- Write each action as `implement(contract, (input, ctx) => …)`. Input arrives checked, and output is checked against the contract.
+- **Expected failures:** throw `ActionError(code, message, status)`; the message reaches the user. Anything else becomes a generic 500 and a log line.
+- **Use only `ctx`** for the clock, the owner and the AI:
+  - `ctx.now()`, never `new Date()`;
+  - `ctx.owner()` for name, time zone and units;
+  - `ctx.dayOf()`;
+  - `ctx.emit(event, payload)`, only for this plugin's own events;
+  - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
+  - `ctx.log`, with ids, counts and durations only, never personal text;
+  - `ctx.signal`, passed on to `fetch` and other slow work.
+- **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
+- **Jobs:** `defineJob({ name, schedule, catchUp, run })`. The cron schedule runs in the owner's time zone. Use `catchUp: false` for jobs that only refresh something.
+- **Make sources testable:** export a factory, like `usagePlugin({ codexSessions })`, and keep the default export as the instance core loads.
+
+## 5. Widget (`ui/index.tsx`)
+- **Default export:** one component, inside `<WidgetFrame family="…" title="…">`. Use the design system (`@widgetbutler/ui`: `Card`, `Stat`, `ProgressBar`, `Dial`, `Sparkline`, `Toggle`, `Slider`, `Button`, `StaleBadge`), not hand-made styles.
+- **Data:**
+  - `useQuery(action, input, { refreshOn: [event] })` to load;
+  - `useLatest(event)` for live values;
+  - `useAction(action, { invalidates })` for changes.
+- **Status and owner:** always show a `StaleBadge` driven by the data's time and `useConnection() === 'offline'`. Use `useOwner()` to show times and units the owner's way.
+- **Imports:** never Node modules or `server/` (`pnpm check` refuses them).
+
+## 6. Tests (`test/`)
+- **Synthetic data only:** never copy real data into fixtures.
+- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract.
+- **Widget:** `// @vitest-environment jsdom`, plus `MockCore` (`handle`, `emit`, `owner`, `disconnect`) inside a `CoreProvider`. Pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` when the widget shows times.
+- **Files and logs:** use temporary folders, like `plugins/usage/test/limits.test.ts` does.
+
+## 7. Porting a v0.1 widget
+1. Match v0.1 exactly first, improve later:
+   - the same sources, rounding and wording;
+   - note any deliberate difference in the plugin's README;
+   - mind PowerShell's quirks, such as halves rounding to even and `[math]::Max(0, …)` picking the integer overload.
+2. Run in **shadow mode**: read v0.1's files through `ctx.legacyRoot`, read-only, and write nothing v0.1 owns.
+3. Compare against the live widget. Many widgets have a `-test` switch that prints their values. Set the plugin's row in `docs/migration/status.md` to Shadow, with what matched.
+4. Cut over later with `docs/migration/cutover-template.md`, not in the same PR.
+
+## 8. Check, try, ship
+1. `pnpm check`. It runs the plugin checks (`scripts/check-plugins.ts`), the plugin lists, personal values, format, lint, types and tests.
+2. `pnpm dev`, then open `http://127.0.0.1:5173/widget.html#/<id>`. Try the widget against a real dev core, and call actions with the bootstrap token if needed.
+3. If the hub or app pages changed, also run `pnpm --filter @widgetbutler/app e2e`.
+4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, where its data comes from, and any differences from v0.1.
+5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.

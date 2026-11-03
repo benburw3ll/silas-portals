@@ -3,7 +3,7 @@ name: create-widget
 description: Conventions for the legacy v0.1 PowerShell widgets (manifest, PowerShell UI, hub tools, AI caller, docs, per-widget skill, hub\check-widgets.mjs). v0.1 is frozen, so use this only as the reference when fixing an existing legacy widget. Do NOT use it to create a new widget; new widgets are plugins on the new platform (see docs/ARCHITECTURE.md).
 ---
 
-> **Frozen (2026-11-01).** v0.1 takes bug fixes, security fixes and migration switches only (`docs/adr/0002-strangler-migration.md`). New widgets are built as plugins under `plugins/<id>/` on the new platform; a `create-plugin` skill replaces this one in M2. Keep using this file as the reference for how existing legacy widgets are wired, when fixing them.
+> **Frozen (2026-11-01).** v0.1 takes bug fixes, security fixes and migration switches only (`docs/adr/0002-strangler-migration.md`). New widgets are built as plugins under `plugins/<id>/` on the new platform: use the `create-plugin` skill (`.claude/skills/create-plugin/SKILL.md`). Keep using this file as the reference for how existing legacy widgets are wired, when fixing them.
 
 # Create a widget
 
