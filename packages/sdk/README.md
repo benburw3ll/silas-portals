@@ -1,0 +1,54 @@
+# @widgetbutler/sdk
+
+Everything a plugin needs, on both sides of core's API.
+
+| Import                      | For                | What                                                                                                                                                                             |
+| --------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@widgetbutler/sdk`         | contracts, server  | `defineManifest`, `defineAction`, `defineEvent`, `defineJob`, `definePlugin`, `ActionError`, `PluginContext` (`ctx.ai`, `ctx.owner()`, `ctx.dayOf()`), the owner profile schemas |
+| `@widgetbutler/sdk/client`  | UIs, without React | `CoreClient`: typed action calls and events over one shared, reconnecting socket; `CoreError`                                                                                    |
+| `@widgetbutler/sdk/react`   | UIs                | `CoreProvider` and the hooks below                                                                                                                                               |
+| `@widgetbutler/sdk/testing` | UI tests           | `MockCore`: answers actions from handlers and plays the event protocol in memory                                                                                                 |
+
+Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
+
+## In a widget
+
+```tsx
+import { CoreClient } from '@widgetbutler/sdk/client'
+import { CoreProvider, useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
+import { history, logWeight, logged } from '../contract.ts'
+
+const client = new CoreClient({ baseUrl, token, plugin: 'weight' }) // from the shell
+root.render(
+  <CoreProvider client={client}>
+    <Weight />
+  </CoreProvider>,
+)
+
+function Weight() {
+  const recent = useQuery(history, { days: 90 }, { refreshOn: [logged] })
+  const log = useAction(logWeight, { invalidates: [history] })
+  const offline = useConnection() === 'offline'
+  // recent.data, recent.dataUpdatedAt (for a StaleBadge), log.mutate({ lbs: 172.4 })
+}
+```
+
+- **`useQuery(action, input, { refreshOn, enabled, refetchIntervalMs })`**: TanStack Query underneath. `refreshOn` events refetch every query of that action; the replay of a retained event on subscribe doesn't count.
+- **`useAction(action, { invalidates })`**: runs an action; on success, refetches the queries of the actions in `invalidates`.
+- **`useEvent(event, listener)`** and **`useLatest(event)`**: an event's payloads, retained value first.
+- **`useConnection()`** is `idle`, `connecting`, `open` or `offline`. `useHost()` adds the window's plugin and core's URL.
+- **Errors** are `CoreError`s with core's `status`, `code` and `message`, plus `issues` for bad input. The client checks input before sending (`invalid_input`) and output after receiving (`invalid_output`). It reports `offline` (status 0) when core can't be reached.
+- **The socket** connects on the first subscription, re-subscribes after every reconnect, and backs off from 0.5 s to 30 s with jitter while core is down.
+
+## In a test
+
+```tsx
+const mock = new MockCore().handle(history, () => ({ count: 3 }))
+mock.emit(logged, { lbs: 170 }) // retained, so a late subscriber gets it
+render(
+  <CoreProvider client={mock.client()}>
+    <Weight />
+  </CoreProvider>,
+)
+mock.disconnect({ stayDown: true }) // core goes away; mock.up() brings it back
+```
