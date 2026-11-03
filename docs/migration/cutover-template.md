@@ -19,7 +19,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 3. [ ] Set the plugin's mode to `write`.
 4. [ ] Rotating tokens: import into core secrets, then rename the legacy token file to `*.migrated`.
 5. [ ] Switch on the export to Documents/OneDrive, if the plugin replaces Documents files.
-6. [ ] Replace the plugin's `legacy.*` proxy actions with its native actions.
+6. [ ] Replace the plugin's `legacy.*` proxy actions with its native actions: add the v0.1 names to `NOT_BRIDGED` in `apps/core/src/legacy/bridge.ts`, and install a build that has it.
 
 ## Verify
 

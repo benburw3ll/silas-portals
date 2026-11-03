@@ -2,6 +2,8 @@
 
 How much is left of the Claude and Codex plan limits, and of the Claude API budget. It is a port of v0.1's usage widget (`widgets/usage/usage-widget.ps1`) and gives the same numbers.
 
+**Status:** cut over on 2026-11-03 (`docs/migration/status.md`). v0.1's widget is stopped, and rollback is possible until 2026-11-10: start it again with `POST /api/widgets/usage/start` on v0.1's hub. This plugin writes nothing, so it can keep running, but it now sits in v0.1's place: drag one of them away.
+
 | Section    | Source                                                                                                                                                                                       |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex      | The last `rate_limits` line of the newest of the 10 latest session logs in `$CODEX_HOME\sessions` (default `~\.codex\sessions`). Files are read from the end, so large logs stay cheap.      |

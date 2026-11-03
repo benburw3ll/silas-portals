@@ -57,7 +57,7 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 ### Layout
 
-- `widgets\<key>\` - one folder per desktop widget (PowerShell/WPF): `usage`, `gratitude`, `physique`, `hue`, `meal`, `weight`, `ring`, `whoop`. Each has:
+- `widgets\<key>\` - one folder per desktop widget (PowerShell/WPF): `usage`, `gratitude`, `physique`, `hue`, `meal`, `weight`, `ring`, `whoop`. `usage` is cut over to `plugins/usage` (2026-11-03): the hub keeps it stopped, its `tools.mjs` still serves the bot's `ai_usage` tool and `/usage`, and the folder goes once rollback ends on 2026-11-10. Each has:
   - `widget.json` - manifest: `name`, `order`, `entry` (`<key>-widget.ps1`), `about` (for the bot's prompt), `callers` (hub token names its scripts use), optional `daemons`. The hub only knows a widget through this file.
   - `<key>-widget.ps1` - the window; `<key>-ai.ps1` etc. - helpers; `tools.mjs` - the hub side: the bot's AI tools for this widget, their Bot-tab `labels`, and any Telegram handlers (`hHue`, `mealCmd`...).
   - `widgets\ring\server.mjs` - Ring server (Node) on **127.0.0.1:8765**, declared as the Ring widget's daemon `ringserver`; the Ring widget talks to it.
@@ -79,7 +79,7 @@ Always build legacy paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.D
 
 ### Data and secrets (gitignored - NEVER commit)
 
-- `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log, shared with the new core during the migration; ADR-0008), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits for the Usage widget) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
+- `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log, shared with the new core during the migration; ADR-0008), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits, read by the new `usage` plugin since its cutover) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
 - `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `anthropic-dev.key` (dev key for test calls, once created), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`. Optional hardening, so that only your Windows account can read the folder: `icacls secrets /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"` (PowerShell, from the repo root).
 - `archive\` - old stuff, and cutover zips.
 - Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`).
@@ -112,7 +112,7 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All l
 
 ### Start / restart
 
-- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback.
+- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback. The new desktop shell starts itself, from `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
 - Restart the hub (widgets keep running):
   ```powershell
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? CommandLine -match 'hub\.mjs' | % { Stop-Process -Id $_.ProcessId -Force }

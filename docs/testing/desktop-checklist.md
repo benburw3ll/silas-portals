@@ -49,6 +49,14 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 
 ## Results
 
+### 2026-11-03, M2.7 (the installed release build on the real data home; monitors 2560×1440 at 100% and 2160×3840 at 150%)
+
+- **By hand:**
+  - 9 (Start with Windows): ticking the tray's switch added `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at the installed `WidgetButler.exe`. Unticking it, and a reboot to see the shell come back on its own, are left for Benny: he chose not to reboot that day.
+  - 6 (killed shell), again: core and every WebView2 process of the shell were gone within 2 s, and the shell started again through Explorer with core ready in 209 ms.
+  - v0.1 import at usage's cutover: after `cli layout import-legacy usage` and a shell restart, the usage window was at 2156, 2 on the primary monitor, 402×567, where v0.1's had been.
+- **Watch out:** both tray icons are called "WidgetButler" until M8. The new shell's menu starts with "Core: running" and ends with "Quit WidgetButler"; v0.1's ends with "Exit tray".
+
 ### 2026-11-03, M2.5 (from source; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 
 - **Self-test:** passed from source and 2 of 2 on the release build, each with 2 widgets.
