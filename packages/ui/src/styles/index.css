@@ -1,0 +1,9 @@
+/* Import once per window: `import '@widgetbutler/ui/styles.css'`. */
+@import './tokens.css';
+
+[data-wb-family],
+[data-wb-family] *,
+[data-wb-family] *::before,
+[data-wb-family] *::after {
+  box-sizing: border-box;
+}

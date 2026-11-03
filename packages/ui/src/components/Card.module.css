@@ -1,0 +1,52 @@
+.card {
+  background: var(--wb-card-bg);
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  padding: var(--wb-card-padding);
+}
+
+.card + .card {
+  margin-top: 10px;
+}
+
+[data-wb-family='panel'] .card + .card {
+  margin-top: 6px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+[data-wb-family='panel'] .head {
+  margin-bottom: 4px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--wb-text);
+}
+
+[data-wb-family='panel'] .title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-text-secondary);
+}
+
+.aside {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}

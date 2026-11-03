@@ -1,0 +1,62 @@
+/* The outer margin is room for the shadow inside the transparent window, as in v0.1. */
+.frame {
+  position: relative;
+  display: inline-block;
+  padding: 14px;
+}
+
+.window {
+  background: var(--wb-window-bg);
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-window-radius);
+  padding: var(--wb-window-padding);
+  box-shadow: var(--wb-window-shadow);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px 2px;
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--wb-text);
+}
+
+[data-wb-family='panel'] .title {
+  font-size: 17px;
+}
+
+[data-wb-family='panel'] .header {
+  margin: 0 0 8px;
+}
+
+.subtitle {
+  margin: 1px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--wb-text-muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* On the window's corner, like v0.1's pin. */
+.pin {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}

@@ -1,0 +1,104 @@
+/* The design tokens as CSS variables, one block per family. The values mirror src/tokens.ts
+   (a test checks they match): change both together. Components only read these variables, so
+   the same component takes on whichever family it sits in. */
+
+[data-wb-family='glass'] {
+  --wb-font-ui: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --wb-font-number: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --wb-window-bg: rgb(22 22 26 / 0.87);
+  --wb-window-border: rgb(255 255 255 / 0.13);
+  --wb-window-radius: 20px;
+  --wb-window-padding: 14px 16px 16px;
+  --wb-window-shadow: 0 4px 24px rgb(0 0 0 / 0.55);
+  --wb-card-bg: rgb(255 255 255 / 0.08);
+  --wb-card-border: rgb(255 255 255 / 0.08);
+  --wb-card-radius: 16px;
+  --wb-card-padding: 10px 14px 12px;
+  --wb-text: #ffffff;
+  --wb-text-secondary: rgb(255 255 255 / 0.8);
+  --wb-text-muted: rgb(255 255 255 / 0.6);
+  --wb-text-faint: rgb(255 255 255 / 0.53);
+  --wb-control-radius: 12px;
+  --wb-control-bg: rgb(255 255 255 / 0.19);
+  --wb-control-border: rgb(255 255 255 / 0.19);
+  --wb-control-hover-bg: rgb(255 255 255 / 0.33);
+  --wb-control-primary: #ffd27a;
+  --wb-control-primary-text: #1a1a1e;
+  --wb-track: rgb(0 0 0 / 0.22);
+  --wb-track-border: rgb(255 255 255 / 0.15);
+  --wb-fill: rgb(255 255 255 / 0.85);
+  --wb-chart-grid: rgb(255 255 255 / 0.08);
+  --wb-chart-empty: rgb(255 255 255 / 0.18);
+  --wb-chart-fill-alpha: 0.18;
+  --wb-tone-good: #34c759;
+  --wb-tone-good-to: #7be08a;
+  --wb-tone-warn: #ff9f0a;
+  --wb-tone-warn-to: #ffc861;
+  --wb-tone-bad: #ff453a;
+  --wb-tone-bad-to: #ff7a70;
+  --wb-tone-info: #5b8cff;
+  --wb-tone-info-to: #8fb8ff;
+  --wb-tone-neutral: rgb(255 255 255 / 0.6);
+  --wb-tone-neutral-to: rgb(255 255 255 / 0.85);
+}
+
+[data-wb-family='panel'] {
+  --wb-font-ui: 'Segoe UI', system-ui, sans-serif;
+  --wb-font-number: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --wb-window-bg: #111217;
+  --wb-window-border: #2a2d35;
+  --wb-window-radius: 6px;
+  --wb-window-padding: 10px 12px 12px;
+  --wb-window-shadow: 0 4px 22px rgb(0 0 0 / 0.55);
+  --wb-card-bg: #181b1f;
+  --wb-card-border: #2a2d35;
+  --wb-card-radius: 3px;
+  --wb-card-padding: 5px 8px 6px;
+  --wb-text: #ffffff;
+  --wb-text-secondary: #ccccdc;
+  --wb-text-muted: #8e8e9e;
+  --wb-text-faint: #6e6e7e;
+  --wb-control-radius: 2px;
+  --wb-control-bg: #22252b;
+  --wb-control-border: #2a2d35;
+  --wb-control-hover-bg: #2a2d35;
+  --wb-control-primary: #3d71d9;
+  --wb-control-primary-text: #ffffff;
+  --wb-track: #22252b;
+  --wb-track-border: #2a2d35;
+  --wb-fill: #5794f2;
+  --wb-chart-grid: #262a31;
+  --wb-chart-empty: #22252b;
+  --wb-chart-fill-alpha: 0.13;
+  --wb-tone-good: #73bf69;
+  --wb-tone-good-to: #73bf69;
+  --wb-tone-warn: #ff9830;
+  --wb-tone-warn-to: #ff9830;
+  --wb-tone-bad: #f2495c;
+  --wb-tone-bad-to: #f2495c;
+  --wb-tone-info: #5794f2;
+  --wb-tone-info-to: #5794f2;
+  --wb-tone-neutral: #8e8e9e;
+  --wb-tone-neutral-to: #8e8e9e;
+}
+
+/* Shared by both families. */
+[data-wb-family] {
+  --wb-motion-fast: 150ms;
+  --wb-motion-toggle: 180ms;
+  --wb-motion-bar: 450ms;
+  --wb-ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --wb-focus: 0 0 0 2px rgb(255 255 255 / 0.9);
+
+  color: var(--wb-text);
+  font-family: var(--wb-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-wb-family] {
+    --wb-motion-fast: 0ms;
+    --wb-motion-toggle: 0ms;
+    --wb-motion-bar: 0ms;
+  }
+}

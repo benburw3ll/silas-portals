@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Gallery } from '../gallery/Gallery.tsx'
+import { Button } from './Button.tsx'
+import { Dial } from './Dial.tsx'
+import { LockPin } from './LockPin.tsx'
+import { ProgressBar } from './ProgressBar.tsx'
+import { Slider } from './Slider.tsx'
+import { Sparkline, sparkPoints } from './Sparkline.tsx'
+import { formatAge, StaleBadge } from './StaleBadge.tsx'
+import { Stat } from './Stat.tsx'
+import { Toggle } from './Toggle.tsx'
+import { WidgetFrame } from './WidgetFrame.tsx'
+
+afterEach(cleanup)
+
+describe('WidgetFrame', () => {
+  it('sets the family for everything inside and names the window', () => {
+    render(
+      <WidgetFrame family="panel" title="Weight" subtitle="Updated now">
+        <Stat label="Current" value="172.4" unit="lb" />
+      </WidgetFrame>,
+    )
+    const window = screen.getByRole('region', { name: 'Weight' })
+    expect(window.closest('[data-wb-family]')?.getAttribute('data-wb-family')).toBe('panel')
+    expect(screen.getByRole('heading', { name: 'Weight' })).toBeTruthy()
+    expect(screen.getByText('172.4')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('shows the pin only when the widget can move', async () => {
+    const onToggle = vi.fn()
+    render(
+      <WidgetFrame family="glass" title="Usage" lock={{ locked: true, onToggle }}>
+        x
+      </WidgetFrame>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: /Pinned/ }))
+    expect(onToggle).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Toggle', () => {
+  it('is a switch that reports the new state', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<Toggle label="Desk" checked={false} onChange={onChange} />)
+    const sw = screen.getByRole('switch', { name: 'Desk' })
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    await userEvent.click(sw)
+    expect(onChange).toHaveBeenLastCalledWith(true)
+
+    rerender(<Toggle label="Desk" checked onChange={onChange} disabled />)
+    await userEvent.click(sw)
+    expect(onChange).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Slider', () => {
+  // Arrow-key stepping is the browser's own range behaviour, which jsdom doesn't run; what is
+  // ours is reporting the value when a drag or key press ends.
+  it('commits the value when the pointer or key is released', () => {
+    const onCommit = vi.fn()
+    render(<Slider label="Brightness" value={40} onChange={() => undefined} onCommit={onCommit} />)
+    const slider = screen.getByRole('slider', { name: 'Brightness' })
+    expect((slider as HTMLInputElement).value).toBe('40')
+    fireEvent.pointerUp(slider)
+    fireEvent.keyUp(slider, { key: 'ArrowRight' })
+    expect(onCommit.mock.calls).toEqual([[40], [40]])
+  })
+
+  it('reports a typed value', () => {
+    const onChange = vi.fn()
+    render(<Slider label="Brightness" value={40} onChange={onChange} />)
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '72' } })
+    expect(onChange).toHaveBeenCalledWith(72)
+  })
+})
+
+describe('ProgressBar and Dial', () => {
+  it('expose their value as a meter, clamped, and nothing when there is none', () => {
+    render(
+      <>
+        <ProgressBar label="5-hour" value={140} valueText="all" />
+        <ProgressBar label="Weekly" value={null} />
+        <Dial label="Recovery" fraction={0.824} display="82%" tone="good" />
+        <Dial label="Stress" fraction={null} display="--" />
+      </>,
+    )
+    expect(screen.getByRole('meter', { name: '5-hour' }).getAttribute('aria-valuenow')).toBe('100')
+    expect(screen.getByRole('meter', { name: 'Weekly' }).hasAttribute('aria-valuenow')).toBe(false)
+    expect(screen.getByRole('meter', { name: 'Recovery' }).getAttribute('aria-valuenow')).toBe('82')
+    expect(screen.getByRole('meter', { name: 'Stress' }).hasAttribute('aria-valuenow')).toBe(false)
+  })
+
+  it('pick v0.1’s usage colour from the level unless told otherwise', () => {
+    render(
+      <>
+        <ProgressBar label="low" value={12} />
+        <ProgressBar label="forced" value={12} tone="info" />
+      </>,
+    )
+    const fill = (name: string) =>
+      (screen.getByRole('meter', { name }).firstElementChild as HTMLElement).style.background
+    expect(fill('low')).toContain('--wb-tone-bad')
+    expect(fill('forced')).toContain('--wb-tone-info')
+  })
+})
+
+describe('Sparkline', () => {
+  it('maps the lowest value to the bottom and spreads points evenly', () => {
+    const pts = sparkPoints([10, 20, 15], 104, 34)
+    expect(pts).toEqual([
+      [2, 32],
+      [52, 2],
+      [102, 17],
+    ])
+    expect(sparkPoints([5, 5], 100, 30).map((p) => p[1])).toEqual([15, 15])
+    expect(sparkPoints([], 100, 30)).toEqual([])
+  })
+
+  it('is an image with a label, and draws a dashed baseline without enough data', () => {
+    const { container } = render(<Sparkline label="Weight, flat" values={[1]} />)
+    expect(screen.getByRole('img', { name: 'Weight, flat' })).toBeTruthy()
+    expect(container.querySelector('polyline')).toBeNull()
+    expect(container.querySelector('line')).not.toBeNull()
+  })
+})
+
+describe('StaleBadge', () => {
+  const now = new Date('2026-11-02T12:00:00Z')
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000)
+
+  it('formats ages', () => {
+    expect([0.5, 5, 59, 60, 47 * 60, 48 * 60].map((m) => formatAge(m * 60_000))).toEqual([
+      'just now',
+      '5 min',
+      '59 min',
+      '1 h',
+      '47 h',
+      '2 d',
+    ])
+  })
+
+  it('stays hidden while fresh, and says why otherwise', () => {
+    const hour = 3_600_000
+    const { rerender, container } = render(
+      <StaleBadge updatedAt={ago(10)} staleAfterMs={hour} now={now} />,
+    )
+    expect(container.textContent).toBe('')
+    rerender(<StaleBadge updatedAt={ago(180)} staleAfterMs={hour} now={now} />)
+    expect(screen.getByRole('status').textContent).toBe('Stale · 3 h old')
+    rerender(<StaleBadge updatedAt={null} staleAfterMs={hour} now={now} />)
+    expect(screen.getByRole('status').textContent).toBe('No data yet')
+    rerender(<StaleBadge updatedAt={ago(10)} staleAfterMs={hour} offline now={now} />)
+    expect(screen.getByRole('status').textContent).toBe('Offline · 10 min old')
+  })
+})
+
+describe('LockPin and Button', () => {
+  it('says what a click will do', () => {
+    const { rerender } = render(<LockPin locked onToggle={() => undefined} />)
+    expect(screen.getByRole('button', { pressed: true }).title).toMatch(/click to unlock/)
+    rerender(<LockPin locked={false} onToggle={() => undefined} />)
+    expect(screen.getByRole('button', { pressed: false }).title).toMatch(/click to pin/)
+  })
+
+  it('never submits a form by accident', () => {
+    render(<Button>Save</Button>)
+    expect(screen.getByRole('button', { name: 'Save' }).getAttribute('type')).toBe('button')
+  })
+})
+
+describe('Gallery', () => {
+  it('renders every section with made-up data', () => {
+    render(<Gallery />)
+    for (const name of ['Usage', 'Lights', 'WHOOP', 'Weight', 'Glass family', 'Panel family']) {
+      expect(screen.getByRole('region', { name })).toBeTruthy()
+    }
+  })
+})

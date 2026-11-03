@@ -1,0 +1,22 @@
+.spark {
+  display: block;
+  overflow: visible;
+}
+
+.line {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.area {
+  fill-opacity: var(--wb-chart-fill-alpha);
+  stroke: none;
+}
+
+.empty {
+  stroke: var(--wb-chart-empty);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}

@@ -1,0 +1,84 @@
+/* Glass: v0.1's Hue "Pill". */
+.toggle {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.19);
+  border-radius: 15px;
+  background: rgb(255 255 255 / 0.25);
+  cursor: pointer;
+  transition:
+    background-color var(--wb-motion-toggle) var(--wb-ease-out),
+    border-color var(--wb-motion-fast);
+}
+
+.toggle:hover {
+  border-color: rgb(255 255 255 / 0.5);
+}
+
+.toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.9);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
+  transition:
+    transform var(--wb-motion-toggle) var(--wb-ease-out),
+    background-color var(--wb-motion-toggle);
+}
+
+.toggle[aria-checked='true'] {
+  background: rgb(255 255 255 / 0.95);
+}
+
+.toggle[aria-checked='true'] .knob {
+  transform: translateX(26px);
+  background: #2a2a30;
+}
+
+/* Panel: a compact dashboard switch. */
+[data-wb-family='panel'] .toggle {
+  width: 32px;
+  height: 18px;
+  border-color: var(--wb-control-border);
+  border-radius: 9px;
+  background: var(--wb-control-bg);
+}
+
+[data-wb-family='panel'] .toggle:hover {
+  border-color: #3a3e48;
+}
+
+[data-wb-family='panel'] .knob {
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--wb-text-muted);
+  box-shadow: none;
+}
+
+[data-wb-family='panel'] .toggle[aria-checked='true'] {
+  border-color: var(--wb-control-primary);
+  background: var(--wb-control-primary);
+}
+
+[data-wb-family='panel'] .toggle[aria-checked='true'] .knob {
+  transform: translateX(14px);
+  background: #ffffff;
+}

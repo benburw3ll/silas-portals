@@ -1,0 +1,111 @@
+.page {
+  min-height: 100vh;
+  padding: 16px 24px 48px;
+  color: #ffffff;
+  font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bar h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.bar select {
+  padding: 4px 6px;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.heading {
+  margin: 28px 0 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.75);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.stats {
+  display: flex;
+  gap: 24px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+/* Cards in the tile grid sit side by side, so no stacking margin. */
+.tiles > * + * {
+  margin-top: 0;
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.dials {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.note {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--wb-text-faint);
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 12px;
+}
+
+.swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--wb-text-secondary);
+}
+
+.swatch span {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 4px;
+}
+
+.type {
+  margin: 4px 0;
+  font-size: 13px;
+}

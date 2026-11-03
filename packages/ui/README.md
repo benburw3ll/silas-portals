@@ -1,0 +1,35 @@
+# @widgetbutler/ui
+
+The design system: v0.1's look, measured from its WPF widgets and made into tokens and React components. Dark only for now.
+
+## Families
+
+| Family  | Look                                                                                                 | v0.1 widgets                                |
+| ------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `glass` | Translucent dark card (87% opaque, radius 20), soft white text, iOS-style accents, Segoe UI Variable | usage, hue, meal, gratitude, physique, ring |
+| `panel` | Opaque dashboard (#111217 window, #181B1F tiles, radius 6 and 3), Cascadia Mono numbers              | weight, whoop                               |
+
+`WidgetFrame` sets the family. Every component inside reads only `--wb-*` CSS variables, so the same `Stat` or `ProgressBar` takes on whichever family it sits in.
+
+## Use
+
+```tsx
+import '@widgetbutler/ui/styles.css' // once per window
+import { Card, ProgressBar, WidgetFrame } from '@widgetbutler/ui'
+
+;<WidgetFrame family="glass" title="Usage" subtitle="Updated just now" width={340}>
+  <Card title="Claude" accent="warn">
+    <ProgressBar label="5-hour" value={64} valueText="64% left" />
+  </Card>
+</WidgetFrame>
+```
+
+Components: `WidgetFrame`, `Card`, `Stat`, `Dial`, `Sparkline`, `ProgressBar`, `Toggle`, `Slider`, `Button`, `LockPin`, `StaleBadge`. Each is accessible by role: switches, sliders, meters, labelled images and status badges.
+
+## Tokens
+
+`src/tokens.ts` is the reference and `src/styles/tokens.css` holds the same values as CSS variables. A static file keeps the strict CSP (no injected styles). `tokens.test.ts` fails if the two drift apart, so change both together.
+
+## Gallery
+
+`pnpm --filter @widgetbutler/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, every component in both families, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@widgetbutler/ui/gallery`).
