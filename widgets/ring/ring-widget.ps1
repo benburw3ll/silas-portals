@@ -87,7 +87,7 @@ function SetSnap($bytes,$at){ if(-not $bytes -or $bytes.Length -lt 100){ if(-not
   $bi=New-Object Windows.Media.Imaging.BitmapImage; $bi.BeginInit(); $bi.CacheOption='OnLoad'; $bi.StreamSource=New-Object IO.MemoryStream (,[byte[]]$bytes); $bi.EndInit(); $bi.Freeze()
   $script:img.ImageSource=$bi; $script:noImg.Visibility='Collapsed'; $script:snapAt= try{ [DateTimeOffset]::Parse($at).LocalDateTime }catch{ Get-Date }; UpdInfo }
 function UpdInfo { $b= if($script:batt){"  ·  $([char]::ConvertFromUtf32(0x1F50B)) $($script:batt)%"}else{''}; $t= if($script:snapAt){"Snapshot $($script:snapAt.ToString($(if($script:snapAt.Date -eq (Get-Date).Date){'h:mm tt'}else{'MMM d, h:mm tt'})))"}else{''}; $script:camInfo.Text="$t$b" }
-# The server hands out its cached photo; a battery camera takes a new one at most every 10 minutes, or when forced (the Refresh menu).
+# The server hands out its cached photo; a battery camera takes a new one at most once an hour, or when forced (the Refresh menu).
 function Snap([switch]$force){ if($script:camId){ Run $getSnap @("$S/api/snapshot/$($script:camId)$(if($force){'?force=1'})") { param($r) if($r){ SetSnap $r[0].b $r[0].t } } } }
 function Hist { if($script:camId){ Run $getJson @("$S/api/history/$($script:camId)?limit=15") { param($r) $ev=@($r|%{$_}|?{$_}); if(-not $ev.Count){return}; $script:hist.Children.Clear()
   foreach($e in $ev){ $b=New-Object Windows.Controls.Button -Property @{Style=$res['Tile'];Padding='12,8';Margin='0,0,0,6';HorizontalContentAlignment='Stretch';Tag=$e.id}

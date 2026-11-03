@@ -24,8 +24,8 @@ async function cameras() { if (!cams.length) cams = await api.getCameras(); retu
 const cam = async (id) => (await cameras()).find(c => String(c.id) === String(id))
 const fmt = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const snapCache = new Map() // id -> {t: when the photo was taken, tried: last fetch, b: jpeg}
-// Every fresh snapshot wakes a battery camera, so it gets at most one per 10 minutes, counted from the last try, unless the caller forces one.
-const snapMaxAge = (c) => c.operatingOnBattery ? 10 * 60000 : 25000
+// Every fresh snapshot wakes a battery camera, so it gets at most one an hour, counted from the last try, unless the caller forces one.
+const snapMaxAge = (c) => c.operatingOnBattery ? 60 * 60000 : 25000
 const lives = new Map() // id -> {session, clients:Set}
 
 function json(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)) }
