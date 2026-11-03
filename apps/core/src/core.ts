@@ -181,6 +181,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       scrubber,
       assistant,
       log,
+      bridge,
       ...(opts.telegramClient === undefined ? {} : { client: opts.telegramClient }),
     })
 

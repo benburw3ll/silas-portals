@@ -6,7 +6,12 @@ import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
 import { importSecrets, listSecrets } from './ops/secrets.ts'
-import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
+import {
+  importTelegram,
+  setTelegramMode,
+  telegramStatus,
+  type TelegramReport,
+} from './ops/telegram.ts'
 
 const USAGE = `Usage: cli <command>
 
@@ -26,6 +31,7 @@ const USAGE = `Usage: cli <command>
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling refuses while v0.1 may still poll the same bot.
+  telegram import-legacy               Copy v0.1's chat and update offset (at the cutover).
 
 The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
 
@@ -111,6 +117,12 @@ async function run(args: readonly string[]): Promise<number> {
     }
     if (sub === 'status') {
       show(await telegramStatus(config))
+      return 0
+    }
+    if (sub === 'import-legacy') {
+      const { result, report } = await importTelegram(config)
+      console.log(`${result}  (from data\\hub\\config.json)`)
+      show(report)
       return 0
     }
     if (sub === 'enable' || sub === 'disable') {

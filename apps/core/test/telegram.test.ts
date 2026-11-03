@@ -355,7 +355,8 @@ describe('Telegram in a running core', () => {
     await again.stop('prepared')
     const live = { ...config, telegramKey: 'live' as const, legacyRoot: home }
     await expect(setTelegramMode(live, 'on')).rejects.toThrow(
-      /Telegram stays off: v0\.1's hub may still be polling/,
+      // No hub answers in tests, and the legacy root has no config.json switching it off.
+      /Telegram stays off: v0\.1’s hub isn’t answering/,
     )
     expect((await telegramStatus(live)).mode).toBe('off')
 

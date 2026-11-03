@@ -91,6 +91,23 @@ export class LegacyBridge implements ActionSource {
   }
 
   /**
+   * Hands a Telegram update core doesn't own to v0.1's hub (POST /api/telegram/update, ADR-0011),
+   * which answers it with its own messages. Resolves with whether the hub took it: false means it
+   * ignored it as another chat's. Throws a 503 ActionError when the hub can't be reached.
+   */
+  async handOff(update: unknown, signal?: AbortSignal): Promise<boolean> {
+    const res = await this.#request(
+      'POST',
+      '/api/telegram/update',
+      update,
+      signal,
+      HAND_OFF_TIMEOUT_MS,
+    )
+    const answer = HandOff.safeParse(await res.json().catch(() => null))
+    return answer.success && answer.data.accepted
+  }
+
+  /**
    * Re-reads the hub's action list. When the hub can't be reached the last list is kept, so
    * calls get a clear "not running" answer instead of "unknown action". Never throws.
    */
@@ -212,6 +229,10 @@ export class LegacyBridge implements ActionSource {
 }
 
 const LegacyFailure = z.object({ ok: z.literal(false), error: z.string() })
+
+/** The hub queues a handed-over update and answers at once. */
+const HAND_OFF_TIMEOUT_MS = 10_000
+const HandOff = z.object({ accepted: z.boolean() })
 
 /** ActionErrors log as their code and message; anything else as itself. */
 const toLoggable = (err: unknown): unknown =>

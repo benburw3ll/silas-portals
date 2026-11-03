@@ -3,12 +3,14 @@
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
+import type { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './client.ts'
 import { TelegramDispatch } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
+import { legacyHelp, LegacyTelegramForwarder } from './forward.ts'
 import { telegramInterlock } from './interlock.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
@@ -20,6 +22,8 @@ export function createTelegram(deps: {
   scrubber: Scrubber
   assistant: Assistant
   log: Logger
+  /** v0.1's hub, which takes the commands and buttons core doesn't own; null without a legacy root. */
+  bridge: LegacyBridge | null
   /** A client a test drives; otherwise the config decides. */
   client?: TelegramClient
 }): TelegramService {
@@ -37,7 +41,8 @@ export function createTelegram(deps: {
       client,
       assistant: deps.assistant,
       log: deps.log,
-      forwarder: null,
+      forwarder: deps.bridge === null ? null : new LegacyTelegramForwarder(deps.bridge, deps.log),
+      ...(deps.bridge === null ? {} : { moreHelp: legacyHelp }),
     }),
     log: deps.log,
     interlock: () => telegramInterlock(config),
