@@ -130,9 +130,15 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
   - "Hidden" means really hidden, not transparent: widgets refetch when shown again.
   - They share one WebView2 renderer process, which saves about a quarter of the memory. A crashed renderer reloads its windows.
 - **Hub window:** an ordinary window, opened from the tray or by launching the app again.
-- **Layout:** positions are stored in logical pixels relative to a monitor's work area, keyed by which monitors are connected. Widgets that end up off-screen after a monitor change are pulled back. There is a global edit mode and a per-widget lock. (M2.5; until then, new widgets stack down the right edge of the primary monitor.)
+- **Layout:**
+  - Core keeps each widget's place and lock; the shell does the geometry.
+  - A place is saved per setup (the set of monitors connected), in logical pixels from the top-left of a monitor's work area, so docked and undocked each keep their own arrangement.
+  - A new setup borrows the newest place on a monitor it still has. A widget with no place goes down the right edge of the primary monitor.
+  - Widgets are pulled fully on-screen after a drag, and placed again when monitors or the taskbar change.
+  - A widget drags by its header when unlocked (v0.1's pin; widgets start locked), or from anywhere in edit mode (the tray's "Arrange widgets").
+  - v0.1's places and locks come over with `cli layout import-legacy <widget>` at each widget's cutover.
 - **Window security:**
-  - Each window type has a capability file. Widget windows may only fit their own window; the hub gets no shell API at all.
+  - Each window type has a capability file. Widget windows may only fit their own window, read and change its lock, and start a drag of it; the hub gets no shell API at all.
   - The CSP allows `connect-src` to core's loopback address only.
   - Each window gets its own token from core, kept in core's memory only (`plugin:<id>` for a widget, admin for the hub). An init script injects it, never a URL or the HTML.
 - **Hotkey:** Ctrl+Alt+Shift+W toggles all widgets while v0.1's tray still holds Win+Shift+W (until M8).

@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "widget",
-  "description": "Widget windows may only ask the shell to fit their own window to the widget. No file, shell, window or plugin APIs.",
+  "description": "Widget windows may only ask the shell about their own window: fit it to the widget, read edit mode and its lock, change its lock, and start a drag (the shell refuses one while it's locked). No file, shell, window or plugin APIs.",
   "windows": ["w-*"],
-  "permissions": ["allow-widget-fit"]
+  "permissions": [
+    "allow-widget-fit",
+    "allow-widget-layout",
+    "allow-widget-lock",
+    "allow-widget-drag"
+  ]
 }

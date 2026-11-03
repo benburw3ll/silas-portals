@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::layout::Saved;
+
 /// What core writes to <home>\core.json once it listens (apps/core/src/core-file.ts).
 pub struct CoreFile {
     pub port: u16,
@@ -41,6 +43,23 @@ pub struct Minted {
 pub struct Plugin {
     pub id: String,
     pub widget: bool,
+}
+
+#[derive(Clone)]
+pub struct WidgetLayout {
+    pub widget: String,
+    pub locked: bool,
+    pub positions: Vec<Saved>,
+}
+
+fn saved(v: &Value) -> Option<Saved> {
+    Some(Saved {
+        setup: v["setup"].as_str()?.to_string(),
+        monitor: v["monitor"].as_str()?.to_string(),
+        x: v["x"].as_f64()?,
+        y: v["y"].as_f64()?,
+        updated_at: v["updatedAt"].as_str()?.to_string(),
+    })
 }
 
 impl Core {
@@ -92,6 +111,48 @@ impl Core {
 
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         self.call("DELETE", &format!("/v1/auth/tokens/{id}"), None, 204)
+            .map(|_| ())
+    }
+
+    /// Each widget's lock and saved places (apps/core/src/http/routes/layout.ts).
+    pub fn layout(&self) -> Result<Vec<WidgetLayout>, String> {
+        let v = self.call("GET", "/v1/layout", None, 200)?;
+        let list = v["widgets"]
+            .as_array()
+            .ok_or("GET /v1/layout: no widget list")?;
+        Ok(list
+            .iter()
+            .filter_map(|w| {
+                Some(WidgetLayout {
+                    widget: w["widget"].as_str()?.to_string(),
+                    locked: w["locked"].as_bool()?,
+                    positions: w["positions"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(saved)
+                        .collect(),
+                })
+            })
+            .collect())
+    }
+
+    pub fn save_position(
+        &self,
+        widget: &str,
+        setup: &str,
+        monitor: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<Saved, String> {
+        let body = json!({ "setup": setup, "monitor": monitor, "x": x, "y": y });
+        let path = format!("/v1/layout/{widget}/position");
+        let v = self.call("PUT", &path, Some(&body), 200)?;
+        saved(&v["position"]).ok_or_else(|| format!("PUT {path}: no position in the answer"))
+    }
+
+    pub fn save_lock(&self, widget: &str, locked: bool) -> Result<(), String> {
+        let path = format!("/v1/layout/{widget}/lock");
+        self.call("PUT", &path, Some(&json!({ "locked": locked })), 200)
             .map(|_| ())
     }
 
@@ -218,6 +279,43 @@ mod tests {
         assert!(
             sent.ends_with(r#"{"ephemeral":true,"name":"window:usage","scopes":["plugin:usage"]}"#)
         );
+    }
+
+    #[test]
+    fn reads_the_layout_and_skips_what_it_cant_read() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"widgets":[{"widget":"usage","locked":false,"positions":["#,
+            r#"{"setup":"s1","monitor":"m1","x":10.5,"y":-4,"updatedAt":"2026-11-03T10:00:00.000Z"},"#,
+            r#"{"setup":"s2","monitor":"m2","x":"far"}]},{"widget":"hue"}]}"#
+        );
+        let sent = round_trip(answer, |core| {
+            let layout = core.layout().unwrap();
+            assert_eq!(layout.len(), 1);
+            let usage = &layout[0];
+            assert_eq!((usage.widget.as_str(), usage.locked), ("usage", false));
+            assert_eq!(usage.positions.len(), 1);
+            let p = &usage.positions[0];
+            assert_eq!(
+                (p.setup.as_str(), p.monitor.as_str(), p.x, p.y),
+                ("s1", "m1", 10.5, -4.0)
+            );
+        });
+        assert!(sent.starts_with("GET /v1/layout HTTP/1.0\r\n"));
+    }
+
+    #[test]
+    fn saves_a_place() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"position":{"setup":"s1","monitor":"m1","x":1,"y":2,"updatedAt":"2026-11-03T10:00:00.000Z"}}"#
+        );
+        let sent = round_trip(answer, |core| {
+            let p = core.save_position("usage", "s1", "m1", 1.0, 2.0).unwrap();
+            assert_eq!(p.updated_at, "2026-11-03T10:00:00.000Z");
+        });
+        assert!(sent.starts_with("PUT /v1/layout/usage/position HTTP/1.0\r\n"));
+        assert!(sent.ends_with(r#"{"monitor":"m1","setup":"s1","x":1.0,"y":2.0}"#));
     }
 
     #[test]

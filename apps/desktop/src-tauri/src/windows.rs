@@ -6,6 +6,9 @@
 //   asks with widget_fit (apps/ui/src/shell.ts).
 // - When core restarts, its tokens are gone and its port may change, so every window is
 //   reopened. Widgets keep their places.
+// - Layout (M2.5, layout.rs): core keeps each widget's lock and places. A widget moves when it's
+//   unlocked or in edit mode (the tray): the page asks with widget_drag, Windows runs the drag,
+//   and the place is saved when it ends. When monitors change, every widget is placed again.
 //
 // Never hold the state lock while calling into Tauri: Tauri calls from other threads wait for the
 // main thread, which may itself be waiting for the lock (in widget_fit).
@@ -15,9 +18,9 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -28,8 +31,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use webview2_com::ProcessFailedEventHandler;
 
 use crate::config::Config;
-use crate::core_api::Core;
+use crate::core_api::{Core, WidgetLayout};
+use crate::layout::{self, Placement};
 use crate::log::{error, info, warn};
+use crate::win::subclass::Event;
 use crate::win::{self, Hwnd};
 
 pub const HUB: &str = "hub";
@@ -41,11 +46,17 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 const SHARED_RENDERER_ARG: &str = "--renderer-process-limit=1";
 /// Dispatched on a widget's window when it's shown again, so it refetches (apps/ui/src/shell.ts).
 const SHOWN_EVENT: &str = "wb:shown";
+/// Dispatched on a widget's window when edit mode or its lock changes, with widget_layout's answer.
+const LAYOUT_EVENT: &str = "wb:layout";
 /// A widget that hasn't asked to be fitted by then is shown at the size it has.
 const SHOW_ANYWAY_AFTER: Duration = Duration::from_secs(5);
 /// Bounds for a widget window's sides, in logical pixels.
 const MIN_SIDE: f64 = 40.0;
 const MAX_SIDE: f64 = 2000.0;
+/// A widget is locked until it's unlocked, as in v0.1 (and core: LOCKED_BY_DEFAULT).
+const LOCKED_BY_DEFAULT: bool = true;
+/// After a display change, wait this long for the rest of its messages before placing widgets.
+const DISPLAY_SETTLE: Duration = Duration::from_millis(800);
 
 #[derive(Default)]
 pub struct Windows(Mutex<State>);
@@ -60,11 +71,26 @@ struct State {
     expected: usize,
     /// Widget windows that have been fitted and placed at least once.
     fitted: HashSet<String>,
-    /// Where each widget sits. Kept across core restarts, so widgets don't move.
-    positions: HashMap<String, PhysicalPosition<i32>>,
+    /// Each widget's lock and saved places by plugin id, from core and kept up to date here.
+    layout: HashMap<String, WidgetLayout>,
+    /// Each widget window's size in logical pixels, from widget_fit.
+    sizes: HashMap<String, LogicalSize<f64>>,
+    /// Where widgets without a saved place went, so they stay put across core restarts.
+    defaults: HashMap<String, PhysicalPosition<i32>>,
     placement: Placement,
     /// All widgets hidden (the hotkey or the tray).
     hidden: bool,
+    /// Edit mode (the tray): every widget can be dragged, locked or not.
+    editing: bool,
+}
+
+impl State {
+    fn locked(&self, label: &str) -> bool {
+        label
+            .strip_prefix(WIDGET_PREFIX)
+            .and_then(|plugin| self.layout.get(plugin))
+            .map_or(LOCKED_BY_DEFAULT, |l| l.locked)
+    }
 }
 
 fn state(app: &AppHandle) -> MutexGuard<'_, State> {
@@ -119,10 +145,16 @@ pub fn generation(app: &AppHandle) -> (u64, usize) {
 pub fn core_ready(app: &AppHandle, core: Core) {
     let hub_was_open = app.get_webview_window(HUB).is_some();
     close_and_wait(app, app.webview_windows().into_values().collect());
+    let layout = core.layout();
     {
         let mut s = state(app);
         s.core = Some(core.clone());
         s.fitted.clear();
+        match layout {
+            Ok(widgets) => s.layout = widgets.into_iter().map(|w| (w.widget.clone(), w)).collect(),
+            // The last layout read stays, so widgets keep their places this time.
+            Err(e) => error!("could not read the widget layout: {e}"),
+        }
     }
     let result = core.plugins();
     {
@@ -247,8 +279,18 @@ fn open_widget(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String>
     Ok(())
 }
 
-/// The page asks for its window to be its size (apps/ui/src/shell.ts). Only widget windows may
-/// (capabilities/widget.json), and only for their own window.
+/// Only widget windows may call the widget_* commands (capabilities/widget.json); this makes
+/// sure, and each only ever acts on the window that called it.
+fn widget_label(window: &WebviewWindow) -> Result<&str, String> {
+    let label = window.label();
+    if label.starts_with(WIDGET_PREFIX) {
+        Ok(label)
+    } else {
+        Err("only widget windows can do that".into())
+    }
+}
+
+/// The page asks for its window to be its size (apps/ui/src/shell.ts).
 #[tauri::command]
 pub fn widget_fit(
     app: AppHandle,
@@ -256,9 +298,7 @@ pub fn widget_fit(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    if !window.label().starts_with(WIDGET_PREFIX) {
-        return Err("only widget windows can be fitted".into());
-    }
+    let label = widget_label(&window)?;
     if !width.is_finite() || !height.is_finite() {
         return Err("the size must be a number of pixels".into());
     }
@@ -267,45 +307,259 @@ pub fn widget_fit(
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
     window.set_size(size).map_err(|e| e.to_string())?;
-    if !is_fitted(&app, window.label()) {
+    state(&app).sizes.insert(label.to_string(), size);
+    if !is_fitted(&app, label) {
         place(&app, &window);
     }
     Ok(())
 }
 
-/// Puts a widget where it was, or in the next free spot, and shows it unless widgets are hidden.
-fn place(app: &AppHandle, w: &WebviewWindow) {
-    let label = w.label().to_string();
-    let size = w.outer_size().unwrap_or(PhysicalSize::new(320, 200));
-    let monitor = w.primary_monitor().ok().flatten();
-    let (position, hidden) = {
-        let mut s = state(app);
-        s.fitted.insert(label.clone());
-        let position = match (s.positions.get(&label), &monitor) {
-            (Some(p), _) => Some(*p),
-            (None, Some(m)) => {
-                let a = m.work_area();
-                let area = Rect {
-                    x: a.position.x,
-                    y: a.position.y,
-                    width: a.size.width as i32,
-                    height: a.size.height as i32,
-                };
-                let p = s.placement.next(area, m.scale_factor(), size);
-                s.positions.insert(label.clone(), p);
-                Some(p)
-            }
-            (None, None) => None,
-        };
-        (position, s.hidden)
+/// Whether edit mode is on and this widget is locked (apps/ui/src/shell.ts).
+#[tauri::command]
+pub fn widget_layout(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    let label = widget_label(&window)?;
+    Ok(layout_state(&state(&app), label))
+}
+
+fn layout_state(s: &State, label: &str) -> Value {
+    json!({ "editing": s.editing, "locked": s.locked(label) })
+}
+
+/// The widget's lock (its pin) was clicked.
+#[tauri::command]
+pub fn widget_lock(app: AppHandle, window: WebviewWindow, locked: bool) -> Result<(), String> {
+    let label = widget_label(&window)?;
+    let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
+    let core = {
+        let mut s = state(&app);
+        let entry = s
+            .layout
+            .entry(plugin.clone())
+            .or_insert_with(|| WidgetLayout {
+                widget: plugin.clone(),
+                locked: LOCKED_BY_DEFAULT,
+                positions: Vec::new(),
+            });
+        entry.locked = locked;
+        s.core.clone()
     };
-    if let Some(p) = position
+    tell_layout(&app, &window);
+    // Off the main thread, which this command runs on.
+    thread::spawn(move || match core.map(|c| c.save_lock(&plugin, locked)) {
+        Some(Ok(())) => info!("{plugin} {}", if locked { "locked" } else { "unlocked" }),
+        Some(Err(e)) => error!("could not save {plugin}'s lock: {e}"),
+        None => warn!("core is down, so {plugin}'s lock is kept until the shell quits"),
+    });
+    Ok(())
+}
+
+/// The mouse went down on the widget's drag handle. Windows runs the drag from here, and
+/// win/subclass.rs reports its end (save_drag).
+#[tauri::command]
+pub fn widget_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = widget_label(&window)?;
+    {
+        let s = state(&app);
+        if !s.editing && s.locked(label) {
+            return Err("the widget is locked".into());
+        }
+    }
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+/// Tells a widget's page the layout state changed (apps/ui/src/shell.ts).
+fn tell_layout(app: &AppHandle, w: &WebviewWindow) {
+    let detail = layout_state(&state(app), w.label());
+    let _ = w.eval(format!(
+        "dispatchEvent(new CustomEvent('{LAYOUT_EVENT}', {{ detail: {detail} }}))"
+    ));
+}
+
+/// Edit mode on or off (the tray). Turning it on shows the widgets if they were hidden.
+pub fn set_editing(app: &AppHandle, on: bool) {
+    let show = {
+        let mut s = state(app);
+        s.editing = on;
+        on && s.hidden
+    };
+    if show {
+        toggle_widgets(app);
+    }
+    for w in widget_windows(app) {
+        tell_layout(app, &w);
+    }
+    info!("edit mode {}", if on { "on" } else { "off" });
+}
+
+/// Where a widget goes now, in physical pixels (layout.rs): its saved place, or the spot it
+/// got before, or the next free spot.
+fn place_for(app: &AppHandle, w: &WebviewWindow) -> Option<PhysicalPosition<i32>> {
+    let label = w.label();
+    let monitors = win::monitors::all();
+    let primary = monitors.iter().find(|m| m.primary).or(monitors.first())?;
+    let current_scale = w.scale_factor().unwrap_or(primary.scale);
+    let measured = w
+        .outer_size()
+        .map(|s| s.to_logical::<f64>(current_scale))
+        .unwrap_or(LogicalSize::new(320.0, 200.0));
+    let mut s = state(app);
+    let size = s.sizes.get(label).copied().unwrap_or(measured);
+    let saved = label
+        .strip_prefix(WIDGET_PREFIX)
+        .and_then(|plugin| s.layout.get(plugin))
+        .map_or(&[][..], |l| l.positions.as_slice());
+    if let Some(spot) = layout::resolve(saved, &layout::setup_key(&monitors), &monitors) {
+        let (x, y) = layout::to_physical(&monitors[spot.monitor], spot, (size.width, size.height));
+        return Some(PhysicalPosition::new(x, y));
+    }
+    if let Some(p) = s.defaults.get(label) {
+        return Some(*p);
+    }
+    let physical = (
+        (size.width * primary.scale).round() as i32,
+        (size.height * primary.scale).round() as i32,
+    );
+    let (x, y) = s.placement.next(primary.work, primary.scale, physical);
+    let p = PhysicalPosition::new(x, y);
+    s.defaults.insert(label.to_string(), p);
+    Some(p)
+}
+
+fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
+    if let Some(p) = place_for(app, w)
         && let Err(e) = w.set_position(p)
     {
-        warn!("{label}: could not move it: {e}");
+        warn!("{}: could not move it: {e}", w.label());
     }
-    if !hidden {
+}
+
+/// Puts a widget in its place and shows it, unless widgets are hidden.
+fn place(app: &AppHandle, w: &WebviewWindow) {
+    state(app).fitted.insert(w.label().to_string());
+    move_to_place(app, w);
+    if !state(app).hidden {
         win::subclass::show_no_activate(hwnd(w));
+    }
+}
+
+/// Listens to the widget windows (win/subclass.rs): saves where a drag left a widget, and
+/// places every widget again when the monitors change.
+pub fn watch(app: &AppHandle) {
+    info!("monitors: {}", describe_monitors());
+    let (tx, rx) = mpsc::channel();
+    win::subclass::send_events_to(tx);
+    let app = app.clone();
+    thread::spawn(move || {
+        while let Ok(event) = rx.recv() {
+            match event {
+                Event::Moved(h) => save_drag(&app, h),
+                Event::DisplayChanged => {
+                    // Every widget hears it, and Windows moves windows about just after.
+                    let mut moved = Vec::new();
+                    while let Ok(e) = rx.recv_timeout(DISPLAY_SETTLE) {
+                        if let Event::Moved(h) = e {
+                            moved.push(h);
+                        }
+                    }
+                    for h in moved {
+                        save_drag(&app, h);
+                    }
+                    relayout(&app);
+                }
+            }
+        }
+    });
+}
+
+/// A drag ended: pulls the widget fully onto the monitor it was dropped on, and saves the place
+/// for this setup.
+fn save_drag(app: &AppHandle, h: Hwnd) {
+    let Some(w) = widget_windows(app).into_iter().find(|w| hwnd(w) == h) else {
+        return;
+    };
+    let label = w.label().to_string();
+    let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
+    let (Ok(position), Ok(outer)) = (w.outer_position(), w.outer_size()) else {
+        return;
+    };
+    let monitors = win::monitors::all();
+    let size = (outer.width as i32, outer.height as i32);
+    let Some(dropped) = layout::from_physical(&monitors, (position.x, position.y), size) else {
+        return;
+    };
+    let m = &monitors[dropped.monitor];
+    let logical = (f64::from(size.0) / m.scale, f64::from(size.1) / m.scale);
+    let (x, y) = layout::to_physical(m, dropped, logical);
+    let spot = if (x, y) == (position.x, position.y) {
+        dropped
+    } else {
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+        layout::from_physical(&monitors, (x, y), size).unwrap_or(dropped)
+    };
+    let monitor = monitors[spot.monitor].key.clone();
+    let setup = layout::setup_key(&monitors);
+    let core = state(app).core.clone();
+    let saved = match core.map(|c| c.save_position(&plugin, &setup, &monitor, spot.x, spot.y)) {
+        Some(Ok(saved)) => saved,
+        Some(Err(e)) => {
+            error!("could not save where {plugin} was moved: {e}");
+            return;
+        }
+        None => {
+            warn!("core is down, so where {plugin} was moved isn't saved");
+            return;
+        }
+    };
+    let mut s = state(app);
+    let entry = s
+        .layout
+        .entry(plugin.clone())
+        .or_insert_with(|| WidgetLayout {
+            widget: plugin.clone(),
+            locked: LOCKED_BY_DEFAULT,
+            positions: Vec::new(),
+        });
+    entry.positions.retain(|p| p.setup != setup);
+    entry.positions.insert(0, saved);
+    info!(
+        "{plugin} moved to {:.0}, {:.0} on monitor {monitor}",
+        spot.x, spot.y
+    );
+}
+
+/// For the log: "setup 1a2b…: 2560x1440 at 100% (primary), 1440x2560 at 150%".
+fn describe_monitors() -> String {
+    let monitors = win::monitors::all();
+    let each: Vec<String> = monitors
+        .iter()
+        .map(|m| {
+            let primary = if m.primary { " (primary)" } else { "" };
+            let (w, h, pct) = (m.bounds.width, m.bounds.height, m.scale * 100.0);
+            format!("{w}x{h} at {pct:.0}%{primary}")
+        })
+        .collect();
+    format!(
+        "setup {}: {}",
+        layout::setup_key(&monitors),
+        each.join(", ")
+    )
+}
+
+/// The monitors changed: every widget goes to its place for the setup there is now.
+fn relayout(app: &AppHandle) {
+    {
+        let mut s = state(app);
+        s.defaults.clear();
+        s.placement = Placement::default();
+    }
+    info!(
+        "monitors changed: {}; placing widgets again",
+        describe_monitors()
+    );
+    for w in widget_windows(app) {
+        if is_fitted(app, w.label()) {
+            move_to_place(app, &w);
+        }
     }
 }
 
@@ -450,97 +704,4 @@ fn reopen(app: &AppHandle, label: &str) {
             error!("could not reopen {label}: {e}");
         }
     });
-}
-
-/// An area of the screen, in physical pixels.
-#[derive(Clone, Copy)]
-struct Rect {
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-}
-
-/// Where new widgets go until layouts are saved (M2.5): down the right edge of the primary
-/// monitor's work area, then in a new column to the left. Widget frames carry their own shadow
-/// room, so they sit edge to edge.
-#[derive(Default)]
-struct Placement {
-    /// The right edge of the current column, and how wide it is so far.
-    column: Option<(i32, i32)>,
-    /// Where the next widget's top goes.
-    next_y: i32,
-}
-
-/// Space between the work area's edge and the widgets, in logical pixels.
-const EDGE: f64 = 8.0;
-
-impl Placement {
-    fn next(&mut self, area: Rect, scale: f64, size: PhysicalSize<u32>) -> PhysicalPosition<i32> {
-        let edge = (EDGE * scale).round() as i32;
-        let (w, h) = (size.width as i32, size.height as i32);
-        let top = area.y + edge;
-        let (mut right, mut width) = self.column.unwrap_or((area.x + area.width - edge, 0));
-        if self.column.is_none() {
-            self.next_y = top;
-        }
-        if self.next_y > top && self.next_y + h > area.y + area.height - edge {
-            right -= width;
-            width = 0;
-            self.next_y = top;
-        }
-        let position = PhysicalPosition::new(right - w, self.next_y);
-        self.column = Some((right, width.max(w)));
-        self.next_y += h;
-        position
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const AREA: Rect = Rect {
-        x: 0,
-        y: 0,
-        width: 1000,
-        height: 500,
-    };
-
-    #[test]
-    fn widgets_go_down_the_right_edge_then_into_a_new_column() {
-        let mut p = Placement::default();
-        let at = |p: &mut Placement, w, h| {
-            let pos = p.next(AREA, 1.0, PhysicalSize::new(w, h));
-            (pos.x, pos.y)
-        };
-        assert_eq!(at(&mut p, 300, 200), (692, 8));
-        assert_eq!(at(&mut p, 250, 200), (742, 208));
-        // 408 + 200 runs past the bottom edge (492): a new column left of the widest one.
-        assert_eq!(at(&mut p, 300, 200), (392, 8));
-    }
-
-    #[test]
-    fn the_edge_scales_with_the_monitor() {
-        let mut p = Placement::default();
-        let pos = p.next(
-            Rect {
-                x: -1920,
-                y: 40,
-                ..AREA
-            },
-            1.5,
-            PhysicalSize::new(450, 300),
-        );
-        assert_eq!((pos.x, pos.y), (-1920 + 1000 - 12 - 450, 52));
-    }
-
-    #[test]
-    fn a_widget_taller_than_the_screen_still_gets_a_column_of_its_own() {
-        let mut p = Placement::default();
-        let first = p.next(AREA, 1.0, PhysicalSize::new(100, 900));
-        assert_eq!((first.x, first.y), (892, 8));
-        let second = p.next(AREA, 1.0, PhysicalSize::new(100, 900));
-        assert_eq!((second.x, second.y), (792, 8));
-    }
 }

@@ -18,6 +18,7 @@ import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
+import { LayoutStore } from './layout/store.ts'
 import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
@@ -166,6 +167,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     scheduler,
     budget: ai.budget,
     profile,
+    layout: new LayoutStore(db),
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,

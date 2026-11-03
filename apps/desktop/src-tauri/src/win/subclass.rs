@@ -2,15 +2,19 @@
 // and below every other window. Tauri's own flags (skip_taskbar, always_on_bottom) don't stick on
 // Windows, so a window subclass enforces both on every change, whoever makes it. The self-test
 // (selftest.rs) is this module's check; rerun it after any change here or a Windows update.
+// It also tells the shell when a drag ends and when the monitors change (Event).
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, STYLESTRUCT, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_STYLECHANGING, WM_WINDOWPOSCHANGED,
-    WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_EXITSIZEMOVE,
+    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 
 use super::{Hwnd, h};
@@ -21,6 +25,27 @@ const WM_REBOTTOM: u32 = WM_APP + 0x57;
 /// Set while a widget moves itself to the bottom, so that move doesn't post another one. Every
 /// widget window belongs to the main thread, so one flag covers them all.
 static REBOTTOMING: AtomicBool = AtomicBool::new(false);
+
+/// What widget windows tell the shell (windows.rs).
+pub enum Event {
+    /// A drag of this widget ended.
+    Moved(Hwnd),
+    /// A monitor came or went, or a resolution or work area (the taskbar) changed. Every widget
+    /// hears it, so it comes several times at once.
+    DisplayChanged,
+}
+
+static EVENTS: Mutex<Option<Sender<Event>>> = Mutex::new(None);
+
+pub fn send_events_to(tx: Sender<Event>) {
+    *EVENTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+}
+
+fn send(event: Event) {
+    if let Some(tx) = EVENTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let _ = tx.send(event);
+    }
+}
 
 unsafe extern "system" fn desktop_proc(
     hwnd: HWND,
@@ -65,6 +90,9 @@ unsafe extern "system" fn desktop_proc(
                 REBOTTOMING.store(false, Ordering::Relaxed);
                 return 0;
             }
+            WM_EXITSIZEMOVE => send(Event::Moved(hwnd as Hwnd)),
+            WM_DISPLAYCHANGE => send(Event::DisplayChanged),
+            WM_SETTINGCHANGE if wparam as u32 == SPI_SETWORKAREA => send(Event::DisplayChanged),
             _ => {}
         }
         DefSubclassProc(hwnd, msg, wparam, lparam)

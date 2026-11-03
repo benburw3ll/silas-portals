@@ -15,7 +15,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 ## Switch
 
 1. [ ] Stop the legacy widget so it stays stopped (`POST /api/widgets/<key>/stop` on the legacy hub, which persists the choice).
-2. [ ] Run the final import. Record the counts per table and compare them with the legacy files.
+2. [ ] Run the final import. Record the counts per table and compare them with the legacy files. Bring the widget's place and lock over too: `cli layout import-legacy <plugin>` (with `WIDGETBUTLER_LEGACY_ROOT` set), then restart the shell.
 3. [ ] Set the plugin's mode to `write`.
 4. [ ] Rotating tokens: import into core secrets, then rename the legacy token file to `*.migrated`.
 5. [ ] Switch on the export to Documents/OneDrive, if the plugin replaces Documents files.

@@ -3,6 +3,7 @@ import type { Budget } from '../ai/budget.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
+import type { LayoutStore } from '../layout/store.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { ProfileStore } from '../profile/store.ts'
@@ -14,6 +15,7 @@ import { aiRoutes } from './routes/ai.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
+import { layoutRoutes } from './routes/layout.ts'
 import { pluginRoutes } from './routes/plugins.ts'
 import { profileRoutes } from './routes/profile.ts'
 
@@ -27,6 +29,7 @@ export interface AppDeps {
   scheduler: Scheduler
   budget: Budget
   profile: ProfileStore
+  layout: LayoutStore
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -71,6 +74,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget))
   v1.route('/profile', profileRoutes(deps.profile))
+  v1.route('/layout', layoutRoutes(deps.layout))
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

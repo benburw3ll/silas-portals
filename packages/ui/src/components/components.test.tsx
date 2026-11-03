@@ -12,6 +12,7 @@ import { Sparkline, sparkPoints } from './Sparkline.tsx'
 import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
 import { Toggle } from './Toggle.tsx'
+import { WidgetChromeContext, type WidgetChrome } from './WidgetChrome.tsx'
 import { WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
@@ -39,6 +40,64 @@ describe('WidgetFrame', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: /Pinned/ }))
     expect(onToggle).toHaveBeenCalledOnce()
+  })
+})
+
+describe('WidgetFrame in a window (WidgetChrome)', () => {
+  const inWindow = (chrome: Partial<WidgetChrome> = {}) => {
+    const full: WidgetChrome = {
+      editing: false,
+      locked: true,
+      onToggleLock: vi.fn(),
+      onDragStart: vi.fn(),
+      ...chrome,
+    }
+    render(
+      <WidgetChromeContext.Provider value={full}>
+        <WidgetFrame family="glass" title="Usage" actions={<Button>Refresh</Button>}>
+          <Button>Inside</Button>
+        </WidgetFrame>
+      </WidgetChromeContext.Provider>,
+    )
+    return full
+  }
+  const header = () => screen.getByRole('heading', { name: 'Usage' })
+
+  it('shows the window’s lock, and a locked widget doesn’t drag', async () => {
+    const chrome = inWindow()
+    await userEvent.click(screen.getByRole('button', { name: /Pinned/ }))
+    expect(chrome.onToggleLock).toHaveBeenCalledOnce()
+    fireEvent.mouseDown(header())
+    expect(chrome.onDragStart).not.toHaveBeenCalled()
+  })
+
+  it('drags an unlocked widget by its header, but not from its buttons or the right button', () => {
+    const chrome = inWindow({ locked: false })
+    expect(screen.getByRole('button', { name: /Unlocked/ })).toBeTruthy()
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh' }))
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Inside' }))
+    fireEvent.mouseDown(header(), { button: 2 })
+    expect(chrome.onDragStart).not.toHaveBeenCalled()
+    fireEvent.mouseDown(header())
+    expect(chrome.onDragStart).toHaveBeenCalledOnce()
+  })
+
+  it('in edit mode, drags from anywhere, locked or not, and hides the pin', () => {
+    const chrome = inWindow({ editing: true, locked: true })
+    expect(screen.queryByRole('button', { name: /Pinned|Unlocked/ })).toBeNull()
+    fireEvent.mouseDown(screen.getByTestId('arranging'))
+    fireEvent.mouseDown(header())
+    expect(chrome.onDragStart).toHaveBeenCalledTimes(2)
+  })
+
+  it('has no pin and no drag outside a window', () => {
+    render(
+      <WidgetFrame family="glass" title="Usage">
+        x
+      </WidgetFrame>,
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByTestId('arranging')).toBeNull()
   })
 })
 
