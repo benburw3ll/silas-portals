@@ -1,0 +1,152 @@
+// The rules every plugins/<id>/ folder follows (ADR-0006, .claude/skills/create-plugin). Two
+// kinds of check: files (static, anything that can be read) and the definition (importing the
+// plugin and running core's registry on it). scripts/check-plugins.ts runs both on every plugin.
+import { builtinModules } from 'node:module'
+import { access, readdir, readFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
+const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
+
+const exists = (path: string | URL) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+/** Every file under `dir`, relative to it, with "/" separators. */
+async function filesIn(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])
+  return entries
+    .filter((e) => e.isFile() && !e.parentPath.includes('node_modules'))
+    .map((e) => relative(dir, join(e.parentPath, e.name)).replaceAll('\\', '/'))
+}
+
+/** The module specifiers a source file imports. */
+export function importsOf(source: string): string[] {
+  const found = source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g)
+  return [...found].map((m) => m[1] ?? '')
+}
+
+/** Why `specifier` can't be imported by code that also runs in a widget window, or null. */
+function browserUnsafe(specifier: string): string | null {
+  if (specifier.startsWith('node:') || NODE_MODULES.has(specifier)) return 'a Node module'
+  if (/(^|\/)server(\/|$)/.test(specifier)) return 'server code'
+  return null
+}
+
+interface PackageJson {
+  name?: unknown
+  private?: unknown
+  type?: unknown
+  scripts?: Record<string, unknown>
+  dependencies?: Record<string, unknown>
+}
+
+/** Problems with a plugin's files, without running any of its code. */
+export async function checkFiles(dir: string, id: string): Promise<string[]> {
+  const problems: string[] = []
+  if (!PLUGIN_ID.test(id)) {
+    problems.push(
+      `the folder name must be a plugin id (lowercase words joined by "-"), not "${id}"`,
+    )
+  }
+  for (const file of [
+    'package.json',
+    'tsconfig.json',
+    'manifest.ts',
+    'contract.ts',
+    'server/index.ts',
+    'README.md',
+  ]) {
+    if (!(await exists(join(dir, file)))) problems.push(`${file} is missing`)
+  }
+
+  const pkg = await readFile(join(dir, 'package.json'), 'utf8')
+    .then((s) => JSON.parse(s) as PackageJson)
+    .catch(() => null)
+  if (pkg !== null) {
+    if (pkg.name !== `@widgetbutler/plugin-${id}`) {
+      problems.push(`package.json "name" must be "@widgetbutler/plugin-${id}"`)
+    }
+    if (pkg.private !== true) problems.push('package.json must be "private": true')
+    if (pkg.type !== 'module') problems.push('package.json must be "type": "module"')
+    if (pkg.dependencies?.['@widgetbutler/sdk'] !== 'workspace:*') {
+      problems.push('package.json must depend on "@widgetbutler/sdk": "workspace:*"')
+    }
+    if (typeof pkg.scripts?.typecheck !== 'string') {
+      problems.push('package.json needs a "typecheck" script')
+    }
+  }
+
+  const files = await filesIn(dir)
+  const tests = files.filter((f) => /^test\/.+\.test\.tsx?$/.test(f))
+  if (tests.length === 0) problems.push('test/ has no *.test.ts or *.test.tsx files')
+
+  const hasUi = files.includes('ui/index.tsx')
+  if (hasUi && !files.includes('ui/tsconfig.json')) problems.push('ui/tsconfig.json is missing')
+  if (files.some((f) => f.startsWith('ui/')) && !hasUi) {
+    problems.push('ui/ has no index.tsx (the widget, a default export)')
+  }
+  if (files.some((f) => f.endsWith('.tsx')) && !files.includes('test/tsconfig.json')) {
+    // test/*.tsx and the widget need the React settings; the plugin's own tsconfig is Node's.
+    if (tests.some((t) => t.endsWith('.tsx'))) problems.push('test/tsconfig.json is missing')
+  }
+
+  // The contract and the widget run in widget windows too: no Node, no server code.
+  const shared = files.filter(
+    (f) => f === 'contract.ts' || f === 'manifest.ts' || (f.startsWith('ui/') && /\.tsx?$/.test(f)),
+  )
+  for (const file of shared) {
+    const source = await readFile(join(dir, file), 'utf8')
+    for (const specifier of importsOf(source)) {
+      const why = browserUnsafe(specifier)
+      if (why !== null)
+        problems.push(`${file} imports ${why} ("${specifier}"); it must run in a widget too`)
+    }
+  }
+  if (hasUi) {
+    const ui = await readFile(join(dir, 'ui', 'index.tsx'), 'utf8')
+    if (!/export\s+default\s/.test(ui))
+      problems.push('ui/index.tsx must export the widget as its default')
+  }
+  return problems
+}
+
+/** What a plugin's server entry must export, as far as these checks look. */
+interface LoadedPlugin {
+  manifest?: { id?: unknown }
+  migrations?: URL | null
+}
+
+/**
+ * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
+ * core's registry checks (names, prefixes, schemas) on it.
+ */
+export async function checkDefinition(dir: string, id: string): Promise<string[]> {
+  const problems: string[] = []
+  let def: LoadedPlugin
+  try {
+    const mod = (await import(pathToFileURL(join(dir, 'server', 'index.ts')).href)) as {
+      default?: LoadedPlugin
+    }
+    if (mod.default === undefined) return ['server/index.ts has no default export (definePlugin)']
+    def = mod.default
+  } catch (err) {
+    return [`server/index.ts doesn't load: ${err instanceof Error ? err.message : String(err)}`]
+  }
+  if (def.manifest?.id !== id) {
+    problems.push(`the manifest's id is "${String(def.manifest?.id)}", but the folder is "${id}"`)
+  }
+  if (def.migrations instanceof URL && !(await exists(def.migrations))) {
+    problems.push('the migrations folder it names does not exist')
+  }
+  try {
+    const { PluginRegistry } = await import('../../apps/core/src/plugins/registry.ts')
+    new PluginRegistry([def as never])
+  } catch (err) {
+    problems.push(err instanceof Error ? err.message : String(err))
+  }
+  return problems
+}

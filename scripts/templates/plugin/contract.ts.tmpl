@@ -1,0 +1,24 @@
+// __NAME__'s public contract: what its widget, the assistant and HTTP callers see. No server
+// code here, so the widget imports it too. Names are public: once released, renaming an action
+// or event needs an alias.
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+/** Replace with the plugin's real data. Every field is checked on the way out. */
+export const Summary = z.object({
+  message: z.string().describe('One line for the widget.'),
+  at: z.iso.datetime(),
+})
+
+export const status = defineAction({
+  name: '__ID__.status',
+  description: 'The current state of __NAME__.',
+  input: z.object({}),
+  output: Summary,
+})
+
+export const updated = defineEvent({
+  topic: '__ID__.updated',
+  description: 'Sent when __NAME__ changes, with the new state.',
+  payload: Summary,
+})
