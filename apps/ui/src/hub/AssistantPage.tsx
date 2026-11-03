@@ -1,0 +1,489 @@
+// The Assistant tab (ADR-0011), v0.1's Bot tab moved to core: the owner's rules, what the
+// assistant may do, its limits and model, Telegram's state, the exact prompt Claude gets, and a
+// "Try it" box. Edits are a draft until saved; the prompt shown is always the saved one.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AI_EFFORTS, AI_MODELS } from '@widgetbutler/sdk'
+import type { CoreError } from '@widgetbutler/sdk/client'
+import { useCore } from '@widgetbutler/sdk/react'
+import { Button, Card, Toggle } from '@widgetbutler/ui'
+import { useState, type SyntheticEvent } from 'react'
+import { z } from 'zod'
+import {
+  AskOutput,
+  AssistantView,
+  coreKey,
+  TelegramView,
+  useCoreGet,
+  type AssistantSettings,
+} from './api.ts'
+import styles from './Hub.module.css'
+
+const VIEW = '/v1/assistant'
+
+const SOURCE: Record<AssistantSettings['rules'][number]['from'], string> = {
+  default: 'built in',
+  hub: 'added here',
+  chat: 'taught in a chat',
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+export function AssistantPage() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  // Rules taught over Telegram show up when the window comes back, as in v0.1's Bot tab.
+  const view = useQuery<AssistantView, CoreError>({
+    queryKey: coreKey(VIEW),
+    queryFn: ({ signal }) => client.request('GET', VIEW, AssistantView, { signal }),
+    refetchOnWindowFocus: true,
+  })
+  // The edits in progress; null while there are none, so the saved settings show, and a refetch
+  // never overwrites edits.
+  const [edits, setDraft] = useState<AssistantSettings | null>(null)
+  const saved = view.data?.settings
+  const draft = edits ?? saved
+  const dirty = edits !== null && saved !== undefined && !same(edits, saved)
+
+  const save = useMutation<AssistantView, CoreError, AssistantSettings>({
+    // A rule added here has no id or date until core gives it one.
+    mutationFn: (settings) =>
+      client.request('PATCH', VIEW, AssistantView, {
+        body: {
+          ...settings,
+          rules: settings.rules.map(({ id, added, ...rule }) => ({
+            ...rule,
+            ...(id === '' ? {} : { id }),
+            ...(added === '' ? {} : { added }),
+          })),
+        },
+      }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(coreKey(VIEW), next)
+      setDraft(null)
+    },
+  })
+
+  return (
+    <>
+      <h1>Assistant</h1>
+      <p className={styles.lead}>
+        What the assistant follows and may do, in Telegram and in “Try it” below.
+      </p>
+      {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
+      {view.data !== undefined && draft !== undefined && (
+        <>
+          <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
+          <ToolsCard view={view.data} draft={draft} setDraft={setDraft} />
+          <LimitsCard draft={draft} setDraft={setDraft} />
+          <TelegramCard />
+          <PromptCard view={view.data} dirty={dirty} />
+          <TryCard />
+        </>
+      )}
+      {dirty && (
+        <div className={styles.savebar} role="region" aria-label="Unsaved changes">
+          <span>Unsaved changes</span>
+          <Button
+            variant="primary"
+            disabled={save.isPending}
+            onClick={() => {
+              save.mutate(edits)
+            }}
+          >
+            Save
+          </Button>
+          <Button
+            onClick={() => {
+              setDraft(null)
+            }}
+          >
+            Discard
+          </Button>
+          {save.error !== null && (
+            <span className={styles.error} role="alert">
+              Not saved: {save.error.message}
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+interface DraftProps {
+  draft: AssistantSettings
+  setDraft: (next: AssistantSettings) => void
+}
+
+function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: string[] }) {
+  const [text, setText] = useState('')
+  const rules = draft.rules
+  const setRule = (i: number, patch: Partial<(typeof rules)[number]>) => {
+    setDraft({ ...draft, rules: rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+  }
+  const add = (e: SyntheticEvent) => {
+    e.preventDefault()
+    const t = text.trim()
+    if (t === '') return
+    // Core gives a new rule its id and date when it's saved.
+    setDraft({ ...draft, rules: [...rules, { id: '', text: t, on: true, from: 'hub', added: '' }] })
+    setText('')
+  }
+  return (
+    <>
+      <Card title="Your rules" accent="gold">
+        <p className={styles.muted}>
+          Standing instructions it follows on every message. In a chat, say “from now on …” to
+          teach it a new one; it shows up here.
+        </p>
+        <ul className={styles.rules}>
+          {rules.map((r, i) => (
+            <li key={`${r.id}-${String(i)}`} className={styles.rule}>
+              <Toggle
+                checked={r.on}
+                label={`Rule ${String(i + 1)} on`}
+                onChange={(on) => {
+                  setRule(i, { on })
+                }}
+              />
+              <input
+                aria-label={`Rule ${String(i + 1)}`}
+                value={r.text}
+                maxLength={300}
+                className={r.on ? undefined : styles.off}
+                onChange={(e) => {
+                  setRule(i, { text: e.currentTarget.value.replace(/[\r\n]+/g, ' ') })
+                }}
+              />
+              <span className={styles.badge}>{SOURCE[r.from]}</span>
+              <Button
+                aria-label={`Delete rule ${String(i + 1)}`}
+                onClick={() => {
+                  setDraft({ ...draft, rules: rules.filter((_, j) => j !== i) })
+                }}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <form className={styles.actions} onSubmit={add}>
+          <input
+            aria-label="New rule"
+            className={styles.grow}
+            value={text}
+            maxLength={300}
+            placeholder="Add a rule, such as: Keep answers to one sentence unless I ask for more"
+            onChange={(e) => {
+              setText(e.currentTarget.value)
+            }}
+          />
+          <Button type="submit">Add</Button>
+        </form>
+      </Card>
+      <Card title="Always follows" accent="info">
+        <p className={styles.muted}>Built in, so it stays reliable. These can’t be switched off.</p>
+        <ul className={styles.plain}>
+          {coreRules.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      </Card>
+    </>
+  )
+}
+
+function ToolsCard({ view, draft, setDraft }: DraftProps & { view: AssistantView }) {
+  const setTool = (action: string, on: boolean) => {
+    const others = Object.entries(draft.tools).filter(([name]) => name !== action)
+    setDraft({ ...draft, tools: Object.fromEntries(on ? others : [...others, [action, false]]) })
+  }
+  return (
+    <Card title="What it can do" accent="good">
+      <p className={styles.muted}>
+        Switch off anything the assistant shouldn’t do. The widgets themselves keep working. Saved
+        changes update the prompt below.
+      </p>
+      {view.groups.map((g) => (
+        <div key={g.key} className={styles.group} role="group" aria-label={g.name}>
+          <div className={styles.groupHead}>
+            <b>{g.name}</b>
+            <span className={styles.muted}>{g.about}</span>
+            {g.shared && (
+              <label className={styles.field}>
+                Answered by
+                <select
+                  value={draft.areas[g.key] ?? 'legacy'}
+                  onChange={(e) => {
+                    setDraft({
+                      ...draft,
+                      areas: { ...draft.areas, [g.key]: e.currentTarget.value as 'legacy' | 'core' },
+                    })
+                  }}
+                >
+                  <option value="legacy">v0.1</option>
+                  <option value="core">the new platform</option>
+                </select>
+              </label>
+            )}
+          </div>
+          {g.tools.map((t) => (
+            <label key={t.action} className={styles.line} title={t.description}>
+              <Toggle
+                checked={draft.tools[t.action] !== false}
+                label={t.label}
+                onChange={(on) => {
+                  setTool(t.action, on)
+                }}
+              />
+              {t.label}
+            </label>
+          ))}
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+function LimitsCard({ draft, setDraft }: DraftProps) {
+  const num = (v: string) => Number.parseInt(v, 10) || 0
+  return (
+    <Card title="Limits and model" accent="warn">
+      <div className={styles.row}>
+        <label className={styles.field}>
+          Questions a day
+          <input
+            type="number"
+            min={1}
+            max={500}
+            value={draft.limits.asksPerDay}
+            onChange={(e) => {
+              setDraft({ ...draft, limits: { ...draft.limits, asksPerDay: num(e.currentTarget.value) } })
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          Turns of chat it remembers
+          <input
+            type="number"
+            min={0}
+            max={20}
+            value={draft.limits.memoryTurns}
+            onChange={(e) => {
+              setDraft({ ...draft, limits: { ...draft.limits, memoryTurns: num(e.currentTarget.value) } })
+            }}
+          />
+        </label>
+      </div>
+      <div className={styles.row}>
+        <label className={styles.field}>
+          Model
+          <select
+            value={draft.model.model}
+            onChange={(e) => {
+              setDraft({ ...draft, model: { ...draft.model, model: e.currentTarget.value } })
+            }}
+          >
+            {AI_MODELS.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Effort
+          <select
+            value={draft.model.effort}
+            onChange={(e) => {
+              setDraft({ ...draft, model: { ...draft.model, effort: e.currentTarget.value } })
+            }}
+          >
+            {AI_EFFORTS.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Most tokens per reply
+          <input
+            type="number"
+            min={1024}
+            max={16000}
+            step={512}
+            value={draft.model.maxTokens}
+            onChange={(e) => {
+              setDraft({ ...draft, model: { ...draft.model, maxTokens: num(e.currentTarget.value) } })
+            }}
+          />
+        </label>
+      </div>
+      <label className={styles.line}>
+        <Toggle
+          checked={draft.aboutMe}
+          label="Send my “About me” with every message"
+          onChange={(aboutMe) => {
+            setDraft({ ...draft, aboutMe })
+          }}
+        />
+        Send my “About me” (Settings) with every message
+      </label>
+      <p className={styles.muted}>
+        Every message is capped like any AI call: it is charged as core:assistant, which may spend
+        $0.50 a day.
+      </p>
+    </Card>
+  )
+}
+
+const STATE_TEXT: Record<string, string> = {
+  off: 'Off',
+  starting: 'Starting',
+  polling: 'Polling',
+  blocked: 'Blocked',
+  'no-token': 'No bot token',
+  conflict: 'Conflict',
+  error: 'Retrying after an error',
+  stopped: 'Stopped',
+}
+
+function TelegramCard() {
+  const telegram = useCoreGet('/v1/telegram', TelegramView)
+  const t = telegram.data
+  return (
+    <Card title="Telegram" accent="info">
+      {telegram.error !== null && <p className={styles.error}>{telegram.error.message}</p>}
+      {t !== undefined && (
+        <ul className={styles.list}>
+          <li>
+            <span>Core’s bot</span>
+            <span>{t.mode === 'on' ? (STATE_TEXT[t.state] ?? t.state) : 'Off: v0.1 runs the bot'}</span>
+          </li>
+          {t.reason !== null && (
+            <li>
+              <span>Why</span>
+              <span>{t.reason}</span>
+            </li>
+          )}
+          <li>
+            <span>Bot</span>
+            <span>
+              {t.bot.key === 'live' ? 'the real bot' : 'the dev bot'}
+              {t.bot.client === 'fake' ? ' (fake: nothing reaches Telegram)' : ''}
+            </span>
+          </li>
+          <li>
+            <span>Chat</span>
+            <span>{t.chatSet ? 'set' : 'none yet'}</span>
+          </li>
+          {t.lastUpdateAt !== null && (
+            <li>
+              <span>Last message</span>
+              <span>{new Date(t.lastUpdateAt).toLocaleString()}</span>
+            </li>
+          )}
+        </ul>
+      )}
+      <p className={styles.muted}>
+        Switched with <code>cli telegram enable</code> and <code>disable</code>, at the Telegram
+        cutover.
+      </p>
+    </Card>
+  )
+}
+
+function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
+  return (
+    <Card title="Exact prompt" accent="blue">
+      <p className={styles.muted}>
+        {dirty
+          ? 'This is the saved version. Save to see your changes here.'
+          : 'Exactly what the assistant is told before every message, built from the settings above.'}
+      </p>
+      <pre className={styles.pre} aria-label="System prompt">
+        {view.system}
+      </pre>
+      <p className={styles.muted}>Each message is sent like this, after the remembered chat:</p>
+      <pre className={styles.pre} aria-label="Message format">
+        {view.userTurn}
+      </pre>
+      <details>
+        <summary>Tool definitions ({view.tools.length})</summary>
+        <pre className={styles.pre} aria-label="Tool definitions">
+          {JSON.stringify(view.tools, null, 2)}
+        </pre>
+      </details>
+    </Card>
+  )
+}
+
+const Cleared = z.object({ output: z.object({ cleared: z.literal(true) }) })
+
+function TryCard() {
+  const client = useCore()
+  const [text, setText] = useState('')
+  const ask = useMutation<z.output<typeof AskOutput>['output'], CoreError, string>({
+    mutationFn: async (question) =>
+      (
+        await client.request('POST', '/v1/actions/assistant.ask', AskOutput, {
+          body: { text: question },
+        })
+      ).output,
+  })
+  const reset = useMutation<unknown, CoreError>({
+    mutationFn: () =>
+      client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),
+    onSuccess: () => {
+      ask.reset()
+    },
+  })
+  const submit = (e: SyntheticEvent) => {
+    e.preventDefault()
+    if (text.trim() !== '') ask.mutate(text.trim())
+  }
+  return (
+    <Card title="Try it" accent="gold">
+      <p className={styles.muted}>
+        Asks the assistant as a Telegram message would, with the same tools. These are real AI
+        calls, counted against your caps.
+      </p>
+      <form className={styles.actions} onSubmit={submit}>
+        <input
+          aria-label="Message to the assistant"
+          className={styles.grow}
+          value={text}
+          maxLength={4000}
+          placeholder="Are the lights on?"
+          onChange={(e) => {
+            setText(e.currentTarget.value)
+          }}
+        />
+        <Button type="submit" variant="primary" disabled={ask.isPending}>
+          {ask.isPending ? 'Asking…' : 'Ask'}
+        </Button>
+        <Button
+          disabled={reset.isPending}
+          onClick={() => {
+            reset.mutate()
+          }}
+        >
+          Forget the chat
+        </Button>
+      </form>
+      {ask.error !== null && (
+        <p className={styles.error} role="alert">
+          {ask.error.message}
+        </p>
+      )}
+      {ask.data !== undefined && (
+        <div role="region" aria-label="Answer">
+          <p className={styles.answer}>{ask.data.text}</p>
+          <p className={styles.muted}>
+            {ask.data.tools.length > 0 ? `Tools: ${ask.data.tools.join(', ')} · ` : ''}
+            {String(ask.data.rounds)} {ask.data.rounds === 1 ? 'round' : 'rounds'} · $
+            {ask.data.usd.toFixed(4)}
+          </p>
+        </div>
+      )}
+      {reset.isSuccess && ask.data === undefined && <p className={styles.ok}>Chat forgotten.</p>}
+    </Card>
+  )
+}

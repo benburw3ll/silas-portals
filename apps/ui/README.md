@@ -5,6 +5,7 @@ WidgetButler's web UI, served to the desktop shell's windows:
 - **`hub.html`:** the hub window, with pages on hash routes:
   - `#/widgets`: the plugins and scheduled jobs core has loaded;
   - `#/usage`: AI spend against the caps;
+  - `#/assistant`: the assistant (ADR-0011): its rules, tool switches, limits and model, Telegram's state, the exact prompt and tools, and a "Try it" box (real AI calls through core);
   - `#/settings`: the owner profile, with Connections still a stub;
   - `#/gallery`: the design system.
 - **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).

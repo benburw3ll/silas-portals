@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     include: [
       'scripts/**/*.test.ts',
-      'apps/*/src/**/*.test.ts',
+      'apps/*/src/**/*.test.{ts,tsx}',
       'apps/*/test/**/*.test.ts',
       'packages/*/src/**/*.test.{ts,tsx}',
       'plugins/*/test/**/*.test.{ts,tsx}',
