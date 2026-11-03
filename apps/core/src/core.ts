@@ -5,6 +5,10 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
+import { AssistantActions } from './assistant/actions.ts'
+import { Assistant } from './assistant/assistant.ts'
+import { importAssistantSettings } from './assistant/import-legacy.ts'
+import { AssistantStore } from './assistant/store.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
 import type { Config } from './config.ts'
@@ -30,6 +34,7 @@ import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
+import { dayKey } from './time.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
@@ -47,6 +52,7 @@ export interface RunningCore {
   scheduler: Scheduler
   ai: AiService
   profile: ProfileStore
+  assistant: Assistant
   /** The v0.1 bridge, when a legacy root is set. */
   bridge: LegacyBridge | null
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
@@ -88,6 +94,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   let ai: AiService
   let bridge: LegacyBridge | null
   let plugins: PluginHost
+  let assistant: Assistant
   try {
     const { applied } = await migrate(
       db.sqlite,
@@ -106,6 +113,13 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
     log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
     const timeZone = () => profile.timeZone()
+    const assistantStore = await AssistantStore.open(db, log, () =>
+      dayKey(new Date(), profile.timeZone()),
+    )
+    if (config.legacyRoot !== null) {
+      const imported = await importAssistantSettings(assistantStore, config.legacyRoot, log)
+      log.info({ imported }, 'assistant settings')
+    }
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
     const keys =
@@ -138,7 +152,16 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       ai,
       profile: () => profile.get(),
       legacyRoot: config.legacyRoot,
-      ...(bridge === null ? {} : { extraActions: bridge }),
+      extraActions: [
+        ...(bridge === null ? [] : [bridge]),
+        new AssistantActions({ store: assistantStore }),
+      ],
+    })
+    assistant = new Assistant({
+      store: assistantStore,
+      host: plugins,
+      legacyGroups: () => bridge?.groups() ?? null,
+      profile: () => profile.get(),
     })
 
     const own = coreJobs({ db, backups: paths.backups, log, bridge })
@@ -168,6 +191,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     budget: ai.budget,
     profile,
     layout: new LayoutStore(db),
+    assistant,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -226,6 +250,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     scheduler,
     ai,
     profile,
+    assistant,
     bridge,
     stop,
   }

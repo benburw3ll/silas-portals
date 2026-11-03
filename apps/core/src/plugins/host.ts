@@ -19,7 +19,7 @@ import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
 import type { PluginRegistry } from './registry.ts'
 
-/** Actions that aren't a compiled-in plugin's, such as v0.1's through the bridge. */
+/** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
 export interface ActionSource {
   readonly actions: readonly ActionImpl[]
   action(name: string): ActionImpl | undefined
@@ -43,7 +43,7 @@ export class PluginHost {
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
   readonly #legacyRoot: string | null
-  readonly #extra: ActionSource | null
+  readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
 
@@ -56,8 +56,8 @@ export class PluginHost {
       profile: () => OwnerProfile
       /** The v0.1 checkout, handed to plugins for importers and shadow mode. */
       legacyRoot?: string | null
-      /** Actions from outside the compiled-in plugins: the v0.1 bridge. */
-      extraActions?: ActionSource
+      /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
+      extraActions?: readonly ActionSource[]
       now?: () => Date
     },
   ) {
@@ -67,17 +67,20 @@ export class PluginHost {
     this.#ai = deps.ai
     this.#profile = deps.profile
     this.#legacyRoot = deps.legacyRoot ?? null
-    this.#extra = deps.extraActions ?? null
+    this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
 
-  /** Every action: the plugins', then the bridged ones. */
+  /** Every action: the plugins', then each source's in turn. */
   actions(): readonly ActionImpl[] {
-    return [...this.registry.actions, ...(this.#extra?.actions ?? [])]
+    return [...this.registry.actions, ...this.#extra.flatMap((s) => s.actions)]
   }
 
   action(name: string): ActionImpl | undefined {
-    return this.registry.action(name) ?? this.#extra?.action(name)
+    return (
+      this.registry.action(name) ??
+      this.#extra.map((s) => s.action(name)).find((a) => a !== undefined)
+    )
   }
 
   /** The context one plugin's code runs with. */

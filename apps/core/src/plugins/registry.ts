@@ -15,8 +15,16 @@ import { z } from 'zod'
 import type { MigrationSource } from '../db/migrate.ts'
 import { actionSchemas } from './tools.ts'
 
-/** Ids for core's own names ("core.backup") and the v0.1 bridge ("legacy.<tool>"). */
-export const RESERVED_IDS: ReadonlySet<string> = new Set(['core', 'legacy'])
+/**
+ * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
+ * and Telegram, which are part of core (ADR-0011).
+ */
+export const RESERVED_IDS: ReadonlySet<string> = new Set([
+  'core',
+  'legacy',
+  'assistant',
+  'telegram',
+])
 
 export class PluginError extends Error {
   override name = 'PluginError'

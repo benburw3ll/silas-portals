@@ -333,7 +333,7 @@ export class AiService {
 }
 
 /** The owner's profile as a system prompt section, or null when it says nothing. */
-function ownerSection({ name, aboutMe }: Owner): string | null {
+export function ownerSection({ name, aboutMe }: Owner): string | null {
   const lines = [
     ...(name === '' ? [] : [`Name: ${name}`]),
     ...(aboutMe === '' ? [] : [`About them, in their own words: ${aboutMe}`]),

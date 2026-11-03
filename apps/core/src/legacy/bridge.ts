@@ -34,6 +34,27 @@ const LegacyDef = z.object({
 
 const HubTokens = z.object({ cli: z.string().min(1) })
 
+/** v0.1's areas as its Bot tab lists them (GET /api/bot): the assistant's prompt groups. */
+const BotGroups = z.object({
+  groups: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      about: z.string().default(''),
+      tools: z.array(z.object({ name: z.string(), label: z.string().optional() })),
+    }),
+  ),
+})
+
+/** One of v0.1's areas: its widget's name and "about" line, and its tools in v0.1's order. */
+export interface LegacyGroup {
+  key: string
+  name: string
+  about: string
+  /** v0.1's own tool names ("hue_set"), with the short labels its Bot tab shows. */
+  tools: { name: string; label?: string | undefined }[]
+}
+
 export interface LegacyBridgeOptions {
   legacyRoot: string
   hubUrl?: string
@@ -47,6 +68,7 @@ export class LegacyBridge implements ActionSource {
   readonly #log: Logger
   readonly #scrubber: Scrubber
   #actions = new Map<string, ActionImpl>()
+  #groups: LegacyGroup[] | null = null
 
   constructor(opts: LegacyBridgeOptions) {
     this.#root = opts.legacyRoot
@@ -61,6 +83,11 @@ export class LegacyBridge implements ActionSource {
 
   action(name: string): ActionImpl | undefined {
     return this.#actions.get(name)
+  }
+
+  /** v0.1's areas from the last time the hub answered, or null if it never has. */
+  groups(): readonly LegacyGroup[] | null {
+    return this.#groups
   }
 
   /**
@@ -93,7 +120,19 @@ export class LegacyBridge implements ActionSource {
     if (added.length > 0 || removed.length > 0) {
       this.#log.info({ actions: next.size, added, removed }, 'v0.1 actions bridged')
     }
+    await this.#refreshGroups(signal)
     return true
+  }
+
+  /** Re-reads v0.1's areas; on failure the last copy is kept. */
+  async #refreshGroups(signal?: AbortSignal): Promise<void> {
+    try {
+      const res = await this.#request('GET', '/api/bot', undefined, signal, LIST_TIMEOUT_MS)
+      // Only the groups: the rest of the answer is the owner's settings, read by the import.
+      this.#groups = BotGroups.parse(await res.json()).groups
+    } catch (err) {
+      this.#log.warn({ err: toLoggable(err) }, 'could not read the v0.1 hub’s tool groups')
+    }
   }
 
   #bridge(def: z.output<typeof LegacyDef>): ActionImpl {

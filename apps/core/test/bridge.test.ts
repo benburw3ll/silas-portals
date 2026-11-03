@@ -1,6 +1,4 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
@@ -18,100 +16,7 @@ import {
   testConfig,
   testProfile,
 } from './helpers.ts'
-
-/** v0.1-shaped action definitions (OpenAI function style), synthetic. */
-const DEFS = [
-  {
-    name: 'hue_set',
-    description: 'Turn a light on or off.',
-    parameters: {
-      type: 'object',
-      properties: {
-        target: { type: 'string', description: 'Room or light.' },
-        power: { type: 'string', enum: ['on', 'off'] },
-      },
-      required: ['target'],
-    },
-  },
-  {
-    name: 'get_status',
-    description: 'Widget status.',
-    parameters: { type: 'object', properties: {} },
-  },
-  { name: 'meal_check', description: 'Tick off a meal item.' },
-  { name: 'bot_rules', description: 'Admin only in v0.1.', parameters: { type: 'object' } },
-  { name: 'Bad-Name', description: 'Not a valid core name.' },
-  {
-    name: 'odd',
-    description: 'Parameters that are not an object.',
-    parameters: { type: 'string' },
-  },
-]
-
-interface FakeHub {
-  url: string
-  token: string
-  calls: { path: string; auth: string | undefined; body: unknown }[]
-  /** What POST /api/actions/<name> answers; undefined never answers. */
-  answers: Record<string, unknown>
-  defs: unknown[]
-  close: () => Promise<void>
-}
-
-const readBody = (req: IncomingMessage) =>
-  new Promise<string>((resolve) => {
-    let text = ''
-    req.on('data', (d: Buffer) => (text += d.toString()))
-    req.on('end', () => {
-      resolve(text)
-    })
-  })
-
-/** A stand-in for v0.1's hub: the same routes, the same Bearer check, 200 for every answer. */
-async function fakeHub(token: string): Promise<FakeHub> {
-  const hub: FakeHub = {
-    token,
-    calls: [],
-    answers: {},
-    defs: DEFS,
-    url: '',
-    close: () => Promise.resolve(),
-  }
-  const server: Server = createServer((req, res) => {
-    void (async () => {
-      const auth = req.headers.authorization
-      const body = await readBody(req)
-      if (auth !== `Bearer ${hub.token}`) {
-        res.writeHead(401).end('{"error":"bad token"}')
-        return
-      }
-      const send = (o: unknown) =>
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o))
-      if (req.method === 'GET' && req.url === '/api/actions') {
-        send(hub.defs)
-        return
-      }
-      const name = /^\/api\/actions\/(\w+)$/.exec(req.url ?? '')?.[1]
-      if (req.method === 'POST' && name !== undefined) {
-        hub.calls.push({ path: req.url ?? '', auth, body: JSON.parse(body) as unknown })
-        if (name in hub.answers) send(hub.answers[name])
-        return
-      }
-      res.writeHead(404).end()
-    })()
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  hub.url = `http://127.0.0.1:${String(port)}`
-  hub.close = () =>
-    new Promise((resolve) => {
-      server.closeAllConnections()
-      server.close(() => {
-        resolve()
-      })
-    })
-  return hub
-}
+import { DEFS, fakeHub, type FakeHub } from './fake-hub.ts'
 
 let root: string
 let cleanup: () => Promise<void>
@@ -142,7 +47,7 @@ const hostFor = (b: LegacyBridge) =>
     log: silentLogger(),
     ai: fakeAi().ai,
     profile: () => testProfile(),
-    extraActions: b,
+    extraActions: [b],
   })
 
 describe('LegacyBridge', () => {
@@ -243,13 +148,33 @@ describe('LegacyBridge', () => {
     await bridge.refresh()
     expect(bridge.actions.map((a) => a.contract.name)).toEqual(['legacy.get_status'])
   })
+
+  it('reads v0.1’s tool groups with its actions, and keeps the last copy', async () => {
+    expect(bridge.groups()).toBeNull()
+    await bridge.refresh()
+    expect(bridge.groups()?.map((g) => [g.key, g.tools.map((t) => t.name)])).toEqual([
+      ['hue', ['hue_set']],
+      ['meal', ['meal_check']],
+      ['programs', ['get_status']],
+      ['bot', ['bot_rules']],
+    ])
+    expect(bridge.groups()?.[0]).toEqual({
+      key: 'hue',
+      name: 'Hue',
+      about: 'smart lights',
+      tools: [{ name: 'hue_set', label: 'Turn lights on/off' }],
+    })
+    hub.bot = undefined
+    expect(await bridge.refresh()).toBe(true)
+    expect(bridge.groups()).toHaveLength(4)
+  })
 })
 
 describe('legacy actions over HTTP', () => {
   it('lists and runs them for admins, and keeps them from plugin tokens', async () => {
     await bridge.refresh()
     hub.answers.get_status = { widgets: 3 }
-    const t = await testApp({ extraActions: bridge })
+    const t = await testApp({ extraActions: [bridge] })
     const widget = (await t.tokens.create('widget:example', ['plugin:example'])).token
 
     const list = async (token: string) =>
