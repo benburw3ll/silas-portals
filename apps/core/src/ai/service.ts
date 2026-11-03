@@ -1,12 +1,14 @@
-// Claude for plugins. Each call is checked, its prompt counted, its worst-case cost reserved
-// against the caps, then made and recorded at its real cost. Only ids, token counts, costs and
-// durations are logged, never prompts or replies.
+// Claude for plugins (ask, askJson) and for core's assistant (converse, with tools). Each call
+// is checked, its prompt counted, its worst-case cost reserved against the caps, then made and
+// recorded at its real cost. Only ids, token counts, costs and durations are logged, never
+// prompts or replies.
 import Anthropic from '@anthropic-ai/sdk'
 import {
   ActionError,
   AI_EFFORTS,
   AI_IMAGE_TYPES,
   AI_MODELS,
+  type AiEffort,
   type AiJsonReply,
   type AiModel,
   type AiReply,
@@ -61,9 +63,64 @@ const Request = z
     'cache needs a system prompt',
   )
 
+/**
+ * A tool-use request from core's own callers (the assistant), not offered to plugins. Messages
+ * are the API's own blocks, so tool calls, tool results and thinking blocks go back exactly as
+ * Claude sent them.
+ */
+export interface ConverseRequest {
+  model?: AiModel
+  system?: string
+  tools: readonly Anthropic.Tool[]
+  /** "none" lets Claude answer but not call a tool (Sonnet 5.5 refuses forced tool use). */
+  toolChoice?: 'auto' | 'none'
+  /** The conversation so far; the last message must be the user's (tool results count). */
+  messages: readonly Anthropic.MessageParam[]
+  maxTokens: number
+  effort?: AiEffort
+  /** Cache the tools and system prompt, and the conversation up to here, for 5 minutes. */
+  cache?: boolean
+  aboutOwner?: boolean
+}
+
+export interface ConverseReply {
+  /** Every block Claude sent, unchanged, to append to the conversation as they are. */
+  content: Anthropic.ContentBlock[]
+  stopReason: string
+  /** Why Claude declined, when the stop reason is "refusal". */
+  stopDetails: Anthropic.RefusalStopDetails | null
+  model: string
+  usd: number
+  usage: AiUsage
+}
+
+const Converse = z
+  .object({
+    model: z.enum(AI_MODELS).optional(),
+    system: z.string().min(1).optional(),
+    tools: z.array(z.object({ name: z.string().min(1) }).loose()),
+    toolChoice: z.enum(['auto', 'none']).optional(),
+    messages: z
+      .array(z.object({ role: z.enum(['user', 'assistant']) }).loose())
+      .min(1)
+      .refine((m) => m.at(-1)?.role === 'user', 'the last message must be the user’s'),
+    maxTokens: z.int().min(1).max(MAX_OUTPUT_TOKENS),
+    effort: z.enum(AI_EFFORTS).optional(),
+    cache: z.boolean().optional(),
+    aboutOwner: z.boolean().optional(),
+  })
+  .refine((r) => new Set(r.tools.map((t) => t.name)).size === r.tools.length, 'tool names repeat')
+
 type Format = Anthropic.JSONOutputFormat
 
 type Owner = Pick<OwnerProfile, 'name' | 'aboutMe'>
+
+/** One call made and recorded: the API's message and what it cost. */
+interface Called {
+  message: Anthropic.Message
+  usd: number
+  usage: AiUsage
+}
 
 export interface AiServiceOptions {
   client: AiClient
@@ -119,7 +176,45 @@ export class AiService {
   }
 
   ask(pluginId: string, request: AiRequest, signal: AbortSignal): Promise<AiReply> {
-    return this.#call(pluginId, request, null, signal)
+    return this.#ask(pluginId, request, null, signal)
+  }
+
+  /**
+   * One round of a tool-use conversation, charged to `caller` ("assistant" is charged as
+   * "core:assistant"). The caller runs the tools and sends their results in the next round.
+   */
+  async converse(
+    caller: string,
+    request: ConverseRequest,
+    signal: AbortSignal,
+  ): Promise<ConverseReply> {
+    const checked = Converse.safeParse(request)
+    if (!checked.success) {
+      throw new Error(`Invalid AI request from ${caller}: ${z.prettifyError(checked.error)}`)
+    }
+    const model = request.model ?? this.#defaultModel
+    const system = this.#system(request.system, request.aboutOwner)
+    const cache = request.cache === true
+    const params: Anthropic.MessageCreateParamsNonStreaming = {
+      model,
+      max_tokens: request.maxTokens,
+      messages: [...request.messages],
+      tools: [...request.tools],
+      ...(request.toolChoice === undefined ? {} : { tool_choice: { type: request.toolChoice } }),
+      ...systemParam(system, cache),
+      ...(request.effort === undefined ? {} : { output_config: { effort: request.effort } }),
+      // The conversation's tail is cached too, so each round reads the rounds before it.
+      ...(cache ? { cache_control: { type: 'ephemeral' } } : {}),
+    }
+    const { message, usd, usage } = await this.#call(caller, params, cache, signal)
+    return {
+      content: message.content,
+      stopReason: message.stop_reason ?? 'unknown',
+      stopDetails: message.stop_details,
+      model: message.model,
+      usd,
+      usage,
+    }
   }
 
   async askJson<S extends z.ZodType>(
@@ -133,7 +228,7 @@ export class AiService {
       type: 'json_schema',
       schema: strictSchema(toJsonSchema(schema, 'input')),
     }
-    const reply = await this.#call(pluginId, request, format, signal)
+    const reply = await this.#ask(pluginId, request, format, signal)
     if (reply.stopReason === 'refusal') {
       throw new ActionError('ai_declined', 'Claude declined to answer this request.', 422)
     }
@@ -149,7 +244,7 @@ export class AiService {
     return { ...reply, output: parsed.data }
   }
 
-  async #call(
+  async #ask(
     pluginId: string,
     request: AiRequest,
     format: Format | null,
@@ -161,10 +256,28 @@ export class AiService {
     }
     const req = checked.data
     const model = req.model ?? this.#defaultModel
-    const source = coreSource(pluginId)
-    const owner = req.aboutOwner === true ? ownerSection(this.#owner()) : null
-    const system = [req.system, owner].filter((s) => s != null).join('\n\n') || undefined
+    const system = this.#system(req.system, req.aboutOwner)
     const params = toParams(model, req, system, format)
+    const { message, usd, usage } = await this.#call(pluginId, params, req.cache === true, signal)
+    const stopReason = message.stop_reason ?? 'unknown'
+    return { text: textOf(message), stopReason, model: message.model, usd, usage }
+  }
+
+  /** The system prompt, with the owner's profile added when the request asks for it. */
+  #system(system: string | undefined, aboutOwner: boolean | undefined): string | undefined {
+    const owner = aboutOwner === true ? ownerSection(this.#owner()) : null
+    return [system, owner].filter((s) => s != null).join('\n\n') || undefined
+  }
+
+  /** Counts the prompt, reserves the worst case, makes the call and records what it cost. */
+  async #call(
+    caller: string,
+    params: Anthropic.MessageCreateParamsNonStreaming,
+    cache: boolean,
+    signal: AbortSignal,
+  ): Promise<Called> {
+    const model = params.model as AiModel
+    const source = coreSource(caller)
     const started = performance.now()
 
     let prompt: number
@@ -175,7 +288,7 @@ export class AiService {
     } catch (err) {
       throw toActionError(err, signal)
     }
-    const worst = worstCaseUsage(prompt, req.maxTokens, req.cache === true)
+    const worst = worstCaseUsage(prompt, params.max_tokens, cache)
     const worstUsd = costUsd(model, worst)
     const reservation = await this.#budget.reserve(source, worstUsd)
 
@@ -195,7 +308,7 @@ export class AiService {
       })
       const ms = Math.round(performance.now() - started)
       this.#log.info({ source, model: message.model, usd, ...usage, stopReason, ms }, 'AI call')
-      return { text: textOf(message), stopReason, model: message.model, usd, usage }
+      return { message, usd, usage }
     } catch (err) {
       // Once Claude began answering, a call that broke off may still be billed: charge the most
       // it could have cost.
@@ -220,7 +333,7 @@ export class AiService {
 }
 
 /** The owner's profile as a system prompt section, or null when it says nothing. */
-function ownerSection({ name, aboutMe }: Owner): string | null {
+export function ownerSection({ name, aboutMe }: Owner): string | null {
   const lines = [
     ...(name === '' ? [] : [`Name: ${name}`]),
     ...(aboutMe === '' ? [] : [`About them, in their own words: ${aboutMe}`]),
@@ -256,16 +369,23 @@ function toParams(
                   },
             ),
     })),
-    ...(system === undefined
-      ? {}
-      : {
-          system: req.cache
-            ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
-            : system,
-        }),
+    ...systemParam(system, req.cache === true),
     ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
   }
 }
+
+/** The system prompt, marked for caching when asked; with tools, the cached prefix covers them. */
+const systemParam = (
+  system: string | undefined,
+  cache: boolean,
+): Pick<Anthropic.MessageCreateParamsNonStreaming, 'system'> =>
+  system === undefined
+    ? {}
+    : {
+        system: cache
+          ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }]
+          : system,
+      }
 
 /** The parts of a request that make up its prompt, for token counting. */
 const countable = (
@@ -274,6 +394,8 @@ const countable = (
   model: p.model,
   messages: p.messages,
   ...(p.system === undefined ? {} : { system: p.system }),
+  ...(p.tools === undefined ? {} : { tools: p.tools }),
+  ...(p.tool_choice === undefined ? {} : { tool_choice: p.tool_choice }),
   ...(p.output_config === undefined ? {} : { output_config: p.output_config }),
 })
 

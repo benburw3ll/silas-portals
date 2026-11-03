@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { CoreClient } from '@widgetbutler/sdk/client'
+import { CoreProvider } from '@widgetbutler/sdk/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AssistantSettings, AssistantView } from './api.ts'
+import { AssistantPage } from './AssistantPage.tsx'
+
+const SETTINGS: AssistantSettings = {
+  rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
+  tools: {},
+  areas: {},
+  limits: { asksPerDay: 50, memoryTurns: 6 },
+  model: { model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096 },
+  aboutMe: false,
+}
+
+/** Core's prompt for some settings, the way it lists rules and tools (synthetic). */
+const systemFor = (s: AssistantSettings) =>
+  [
+    "You are Sam's personal assistant in WidgetButler.",
+    `- Lights: room lights: ${s.tools['lights.set'] === false ? '' : 'lights_set, '}lights_status`,
+    '',
+    "Sam's own rules:",
+    ...s.rules.filter((r) => r.on).map((r) => `- ${r.text}`),
+  ].join('\n')
+
+const viewFor = (s: AssistantSettings): AssistantView => ({
+  settings: s,
+  updatedAt: '2026-11-03T12:00:00.000Z',
+  coreRules: ["Sam won't name the widget."],
+  groups: [
+    {
+      key: 'lights',
+      name: 'Lights',
+      about: 'room lights',
+      side: 'core',
+      shared: false,
+      tools: [
+        { action: 'lights.set', tool: 'lights_set', label: 'Turn lights on or off', description: 'Sets a room.', on: s.tools['lights.set'] !== false },
+        { action: 'lights.status', tool: 'lights_status', label: 'See the lights', description: 'Reads them.', on: true },
+      ],
+    },
+  ],
+  system: systemFor(s),
+  tools: [{ name: 'lights_set' }, { name: 'lights_status' }],
+  userTurn: '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
+})
+
+/** core's routes the page uses, in memory. */
+function fakeCore() {
+  let settings = structuredClone(SETTINGS)
+  const patches: unknown[] = []
+  const asks: unknown[] = []
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const method = init?.method ?? 'GET'
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    if (url.pathname === '/v1/assistant' && method === 'GET') return Promise.resolve(json(viewFor(settings)))
+    if (url.pathname === '/v1/assistant' && method === 'PATCH') {
+      patches.push(body)
+      const patch = body as AssistantSettings
+      settings = {
+        ...patch,
+        // As core does: a new rule gets an id and today's date.
+        rules: patch.rules.map((r, i) => ({
+          ...r,
+          id: r.id || `new${String(i)}`,
+          added: r.added || '2026-11-03',
+        })),
+      }
+      return Promise.resolve(json(viewFor(settings)))
+    }
+    if (url.pathname === '/v1/telegram') {
+      return Promise.resolve(
+        json({ mode: 'off', chatSet: false, bot: { key: 'live', client: 'telegram' }, state: 'off', reason: null, lastUpdateAt: null, lastErrorCode: null }),
+      )
+    }
+    if (url.pathname === '/v1/actions/assistant.ask') {
+      asks.push(body)
+      return Promise.resolve(json({ output: { text: 'The kitchen is on.', tools: ['lights_status'], rounds: 2, usd: 0.0123, stop: 'answered' } }))
+    }
+    return Promise.resolve(json({ error: 'not_found' }, 404))
+  }
+  const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+  return { client, patches, asks }
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+function show() {
+  const core = fakeCore()
+  render(
+    <CoreProvider client={core.client}>
+      <AssistantPage />
+    </CoreProvider>,
+  )
+  return core
+}
+
+const prompt = () => screen.getByLabelText('System prompt')
+
+describe('the Assistant tab', () => {
+  it('shows the system prompt exactly as core sends it, and the message format', async () => {
+    show()
+    await waitFor(() => {
+      expect(prompt().textContent).toBe(systemFor(SETTINGS))
+    })
+    expect(screen.getByLabelText('Message format').textContent).toBe(
+      '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
+    )
+    expect(screen.getByText('taught in a chat')).toBeTruthy()
+    expect(screen.getByText("Sam won't name the widget.")).toBeTruthy()
+    expect(await screen.findByText('Off: v0.1 runs the bot')).toBeTruthy()
+  })
+
+  it('saves edited and new rules, and shows the prompt core sends back', async () => {
+    const core = show()
+    const first = await screen.findByLabelText('Rule 1')
+    fireEvent.change(first, { target: { value: 'Keep it very short.' } })
+    fireEvent.change(screen.getByLabelText('New rule'), { target: { value: 'Use bullets.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByText('This is the saved version. Save to see your changes here.')).toBeTruthy()
+    const bar = screen.getByRole('region', { name: 'Unsaved changes' })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(prompt().textContent).toContain('- Use bullets.')
+    })
+    expect(core.patches).toEqual([
+      {
+        ...SETTINGS,
+        rules: [
+          { id: 'r1', text: 'Keep it very short.', on: true, from: 'chat', added: '2026-11-01' },
+          // A new rule goes without an id or date; core gives it both.
+          { text: 'Use bullets.', on: true, from: 'hub' },
+        ],
+      },
+    ])
+    expect(prompt().textContent).toContain('- Keep it very short.')
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
+  })
+
+  it('switches a tool off, and the saved prompt leaves it out', async () => {
+    const core = show()
+    const lights = await screen.findByRole('group', { name: 'Lights' })
+    fireEvent.click(within(lights).getByRole('switch', { name: 'Turn lights on or off' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(prompt().textContent).toContain('- Lights: room lights: lights_status')
+    })
+    expect(core.patches).toEqual([expect.objectContaining({ tools: { 'lights.set': false } })])
+  })
+
+  it('discards a draft back to the saved settings', async () => {
+    show()
+    const first = await screen.findByLabelText('Rule 1')
+    fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.getByRole('switch', { name: 'Rule 1 on' }).getAttribute('aria-checked')).toBe('true')
+    expect((first as HTMLInputElement).value).toBe('Keep it short.')
+  })
+
+  it('asks the assistant from “Try it”, and shows the answer, tools and cost', async () => {
+    const core = show()
+    fireEvent.change(await screen.findByLabelText('Message to the assistant'), { target: { value: 'Kitchen?' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    const answer = await screen.findByRole('region', { name: 'Answer' })
+    expect(answer.textContent).toContain('The kitchen is on.')
+    expect(answer.textContent).toContain('Tools: lights_status · 2 rounds · $0.0123')
+    expect(core.asks).toEqual([{ text: 'Kitchen?' }])
+  })
+})

@@ -23,7 +23,10 @@ function withStore<T>(config: Config, use: (store: SecretStore) => Promise<T>): 
 export const listSecrets = (config: Config): Promise<SecretInfo[]> =>
   withStore(config, (store) => store.list())
 
-export async function importSecrets(config: Config, overwrite: boolean): Promise<ImportReport[]> {
+export async function importSecrets(
+  config: Config,
+  opts: { overwrite: boolean; withTelegram: boolean },
+): Promise<ImportReport[]> {
   const root = legacyRootOf(config)
-  return await withStore(config, (store) => importLegacySecrets(store, root, { overwrite }))
+  return await withStore(config, (store) => importLegacySecrets(store, root, opts))
 }

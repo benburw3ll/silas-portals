@@ -13,6 +13,8 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
   readonly name: string
   /** What it does and when to use it. Claude reads this to choose tools, so be specific. */
   readonly description: string
+  /** A few words for switches and lists, such as "Log a weigh-in". Defaults to the name. */
+  readonly label?: string
   /** Must be a z.object(): it is the HTTP body and the tool's input. */
   readonly input: I
   readonly output: O
@@ -27,6 +29,7 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   name: string
   description: string
+  label?: string
   input: I
   output: O
   mutates?: boolean

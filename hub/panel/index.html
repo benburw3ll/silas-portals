@@ -52,6 +52,7 @@ details.card summary{cursor:pointer;font-weight:600}
 </section>
 
 <section id="tab-bot" hidden>
+<div class="card" id="moved" hidden><h2>The assistant has moved</h2><p class="m">The new WidgetButler now answers Telegram. Its rules, tool switches and limits are in the new hub’s Assistant tab, so changing them here does nothing. The alerts below still apply.</p></div>
 <div class="card"><h2>Who it works for</h2><p class="m">The bot knows you by this name.</p><input type="text" id="owner" maxlength="40" aria-label="Your name"></div>
 <div class="card"><h2>Your rules</h2><p class="m">Standing instructions it follows on every message. In Telegram, say “from now on …” to teach it a new one; it shows up here.</p>
 <div id="rules"></div><form class="add" id="addRule"><input type="text" id="newRule" maxlength="300" placeholder="Add a rule, e.g. Keep answers to one sentence unless I ask for more" aria-label="New rule"><button class="primary">Add</button></form></div>
@@ -103,6 +104,7 @@ const FROM={default:'built-in default',panel:'you',telegram:'taught in Telegram'
 const sw=(on,attrs,label)=>`<span class="sw"><input type="checkbox" ${on?'checked':''} ${attrs} aria-label="${esc(label)}"><span></span></span>`;
 async function loadBot(){try{if(!usage)await loadUsage();view=await api('/api/bot');draft=clone(view.settings);renderBot();stamp()}catch(e){stamp(0,e.message)}}
 function renderBot(){const d=draft;
+ $('moved').hidden=view.poller!==false;
  if(document.activeElement!==$('owner'))$('owner').value=d.owner;
  $('rules').innerHTML=d.rules.length?d.rules.map((r,i)=>`<div class="row">${sw(r.on,`data-rule-on="${i}"`,'Rule on')}<div class="grow ${r.on?'':'off-text'}"><textarea rows="1" maxlength="300" data-rule-text="${i}" aria-label="Rule ${i+1}">${esc(r.text)}</textarea></div><span class="badge ${esc(r.from)}" title="Added ${esc(r.added)}">${esc(FROM[r.from]||r.from)}</span><button class="x" data-rule-del="${i}" title="Delete rule" aria-label="Delete rule ${i+1}">×</button></div>`).join(''):'<p class="m">No rules yet.</p>';
  $('core').innerHTML=view.core.map(r=>`<li>${esc(r.replace(/^Save a rule with bot_rules/,'Save a new rule'))}</li>`).join('');

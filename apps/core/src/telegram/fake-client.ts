@@ -1,0 +1,89 @@
+// A stand-in for the Telegram Bot API, used by tests and by dev runs
+// (WIDGETBUTLER_TELEGRAM_CLIENT=fake), so neither ever reaches Telegram. Tests push updates in
+// and read every call back out; a poll waits until an update arrives or it is aborted.
+import type { SendMessage, TelegramClient, TgUpdate } from './client.ts'
+import { TelegramError } from './client.ts'
+
+export type FakeCall =
+  | { method: 'getUpdates'; offset: number }
+  | { method: 'sendMessage'; body: SendMessage }
+  | { method: 'sendChatAction'; chatId: number }
+  | { method: 'answerCallbackQuery'; id: string }
+
+export class FakeTelegramClient implements TelegramClient {
+  /** Every call made, in order. */
+  readonly calls: FakeCall[] = []
+  /** Errors the next calls of a method throw, one each, before working again. */
+  readonly failures = new Map<FakeCall['method'], TelegramError[]>()
+  /** Refuse HTML messages, as Telegram does when the markup doesn't parse. */
+  rejectHtml = false
+  #queue: TgUpdate[] = []
+  #wake: (() => void) | null = null
+  #nextMessageId = 1
+
+  /** Queues an update for the next poll. */
+  push(update: TgUpdate): void {
+    this.#queue.push(update)
+    this.#wake?.()
+  }
+
+  /** Makes the next `times` calls of `method` fail with Telegram's `code`. */
+  fail(method: FakeCall['method'], code: number, description: string, times = 1): void {
+    const list = this.failures.get(method) ?? []
+    for (let i = 0; i < times; i++) list.push(new TelegramError(method, code, description))
+    this.failures.set(method, list)
+  }
+
+  /** The messages sent, in order. */
+  get sent(): SendMessage[] {
+    return this.calls.flatMap((c) => (c.method === 'sendMessage' ? [c.body] : []))
+  }
+
+  #failure(method: FakeCall['method']): void {
+    const err = this.failures.get(method)?.shift()
+    if (err !== undefined) throw err
+  }
+
+  async getUpdates(offset: number, _timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]> {
+    this.calls.push({ method: 'getUpdates', offset })
+    this.#failure('getUpdates')
+    signal.throwIfAborted()
+    while (!this.#queue.some((u) => u.update_id >= offset)) {
+      await new Promise<void>((resolve, reject) => {
+        this.#wake = resolve
+        signal.addEventListener(
+          'abort',
+          () => {
+            reject(signal.reason as Error)
+          },
+          { once: true },
+        )
+      })
+      this.#wake = null
+    }
+    const ready = this.#queue.filter((u) => u.update_id >= offset)
+    this.#queue = []
+    return ready
+  }
+
+  sendMessage(body: SendMessage): Promise<{ message_id: number }> {
+    this.calls.push({ method: 'sendMessage', body })
+    this.#failure('sendMessage')
+    if (this.rejectHtml && body.parse_mode === 'HTML') {
+      return Promise.reject(
+        new TelegramError('sendMessage', 400, "Bad Request: can't parse entities: unclosed tag"),
+      )
+    }
+    return Promise.resolve({ message_id: this.#nextMessageId++ })
+  }
+
+  sendChatAction(chatId: number): Promise<void> {
+    this.calls.push({ method: 'sendChatAction', chatId })
+    return Promise.resolve()
+  }
+
+  answerCallbackQuery(id: string): Promise<void> {
+    this.calls.push({ method: 'answerCallbackQuery', id })
+    return Promise.resolve()
+  }
+}

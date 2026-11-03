@@ -10,6 +10,11 @@ import { Budget, type Caps } from '../src/ai/budget.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
+import { AssistantActions } from '../src/assistant/actions.ts'
+import { Assistant } from '../src/assistant/assistant.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
+import { AssistantStore } from '../src/assistant/store.ts'
+import type { LegacyGroup } from '../src/legacy/bridge.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
 import { LayoutStore } from '../src/layout/store.ts'
@@ -26,6 +31,10 @@ import type { Logger } from '../src/log.ts'
 import { PluginHost, type ActionSource } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
+import { SecretStore } from '../src/secrets/store.ts'
+import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
+import type { TelegramService } from '../src/telegram/service.ts'
+import { createTelegram } from '../src/telegram/setup.ts'
 
 export { examplePlugin }
 
@@ -50,6 +59,9 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     devPlugins: false,
     aiClient: 'fake',
     aiKey: 'dev',
+    // Tests never reach Telegram, and never with the real bot.
+    telegramClient: 'fake',
+    telegramKey: 'dev',
     ...overrides,
   }
 }
@@ -146,6 +158,10 @@ export interface TestApp {
   /** Saved with the time zone set to UTC. */
   profile: ProfileStore
   layout: LayoutStore
+  assistant: Assistant
+  telegram: TelegramService
+  /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
+  fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -167,7 +183,9 @@ export async function testApp(
     /** How the fake Claude answers. */
     respond?: FakeResponder
     /** Actions beyond the plugins', such as a bridge to a fake v0.1 hub. */
-    extraActions?: ActionSource
+    extraActions?: readonly ActionSource[]
+    /** v0.1's areas for the assistant's prompt, as the bridge would give them. */
+    legacyGroups?: () => readonly LegacyGroup[] | null
   } = {},
 ): Promise<TestApp> {
   const log = silentLogger()
@@ -185,16 +203,40 @@ export async function testApp(
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
+  const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const host = new PluginHost(registry, {
     bus,
     log,
     ai,
     profile: () => profile.get(),
-    ...(opts.extraActions === undefined ? {} : { extraActions: opts.extraActions }),
+    extraActions: [
+      ...(opts.extraActions ?? []),
+      new AssistantActions({ store: assistantStore, assistant: () => assistant }),
+    ],
+  })
+  const assistant: Assistant = new Assistant({
+    store: assistantStore,
+    memory: new ChatMemory(db),
+    host,
+    ai,
+    log,
+    legacyGroups: opts.legacyGroups ?? (() => null),
+    profile: () => profile.get(),
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
   const layout = new LayoutStore(db)
+  const fakeTelegram = new FakeTelegramClient()
+  const telegram = createTelegram({
+    config: testConfig('/nowhere'),
+    db,
+    secrets: await SecretStore.open(db, randomBytes(32), scrubber),
+    scrubber,
+    assistant,
+    log,
+    bridge: null,
+    client: fakeTelegram,
+  })
   const app = createApp({
     log,
     tokens,
@@ -206,6 +248,8 @@ export async function testApp(
     budget,
     profile,
     layout,
+    assistant,
+    telegram,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -220,5 +264,21 @@ export async function testApp(
       },
       ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
     })
-  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, profile, layout, admin, call }
+  return {
+    app,
+    db,
+    tokens,
+    host,
+    bus,
+    scheduler,
+    ai,
+    fakeAi,
+    profile,
+    layout,
+    assistant,
+    telegram,
+    fakeTelegram,
+    admin,
+    call,
+  }
 }

@@ -5,6 +5,8 @@
 //   WIDGETBUTLER_HOME      data home (default <repo>/.dev-home)
 //   WIDGETBUTLER_UI_PORT   UI port (default 5173)
 //   WIDGETBUTLER_AI_CLIENT "anthropic" for real AI calls (default "fake")
+//   WIDGETBUTLER_TELEGRAM_CLIENT "telegram" to reach Telegram, with WIDGETBUTLER_TELEGRAM_KEY=dev
+//                          for the dev bot (default "fake": nothing reaches Telegram)
 //   WIDGETBUTLER_DEV_FRESH "1" empties the data home first (the e2e tests use it)
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -28,6 +30,8 @@ const core = spawn(process.execPath, [join(repo, 'apps', 'core', 'src', 'main.ts
     WIDGETBUTLER_KEY_PROVIDER: 'file',
     WIDGETBUTLER_DEV_PLUGINS: '1',
     WIDGETBUTLER_AI_CLIENT: process.env.WIDGETBUTLER_AI_CLIENT ?? 'fake',
+    WIDGETBUTLER_TELEGRAM_CLIENT: process.env.WIDGETBUTLER_TELEGRAM_CLIENT ?? 'fake',
+    WIDGETBUTLER_TELEGRAM_KEY: process.env.WIDGETBUTLER_TELEGRAM_KEY ?? 'dev',
     WIDGETBUTLER_DEV_ORIGINS: uiOrigin,
     WIDGETBUTLER_LIFELINE: 'stdin',
     WIDGETBUTLER_LOG_LEVEL: process.env.WIDGETBUTLER_LOG_LEVEL ?? 'warn',

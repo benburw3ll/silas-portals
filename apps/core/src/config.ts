@@ -1,8 +1,12 @@
-// Core configuration comes only from the environment; nothing user-specific is hard-coded
-// (ADR-0007). The shell sets these when it spawns core; dev and tests set them explicitly.
+// Core configuration comes from the environment, and a few settings from <home>\config.json;
+// nothing user-specific is hard-coded (ADR-0007). The shell passes its environment on when it
+// spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
+// has no WIDGETBUTLER_* variables, so a data home can keep those few settings itself.
+import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LEGACY_HUB_URL } from './legacy/bridge.ts'
+import { parseJsonOrUndefined, stripBom } from './legacy/text.ts'
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const
 export type LogLevel = (typeof LOG_LEVELS)[number]
@@ -34,6 +38,10 @@ export interface Config {
   aiClient: 'anthropic' | 'fake'
   /** Which stored Claude key to use: the real one, or the dev key with its own spend limit. */
   aiKey: 'live' | 'dev'
+  /** 'fake' answers Telegram calls locally, for dev runs and tests that must never reach it. */
+  telegramClient: 'telegram' | 'fake'
+  /** Which stored bot token to use: the real bot, or a separate dev bot (ADR-0011). */
+  telegramKey: 'live' | 'dev'
 }
 
 export class ConfigError extends Error {
@@ -80,21 +88,71 @@ const Env = z.object({
     .transform((v) => v === '1' || v === 'true'),
   WIDGETBUTLER_AI_CLIENT: z.enum(['anthropic', 'fake']).default('anthropic'),
   WIDGETBUTLER_AI_KEY: z.enum(['live', 'dev']).default('live'),
+  WIDGETBUTLER_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
+  WIDGETBUTLER_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
 })
 
-export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
+/** The settings file in the data home. */
+export const CONFIG_FILE = 'config.json'
+
+/** What config.json may set, and the variable each stands for. The environment wins. */
+const FILE_SETTINGS = {
+  legacyRoot: 'WIDGETBUTLER_LEGACY_ROOT',
+  legacyHub: 'WIDGETBUTLER_LEGACY_HUB',
+  logLevel: 'WIDGETBUTLER_LOG_LEVEL',
+} as const
+
+const HomeSettings = z.strictObject({
+  legacyRoot: z.string().optional(),
+  legacyHub: z.string().optional(),
+  logLevel: z.string().optional(),
+})
+
+/** <home>\config.json as environment variables; none when there's no file. */
+function readHomeSettings(home: string): Record<string, string> {
+  const file = join(home, CONFIG_FILE)
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new ConfigError(`Can't read ${file}: ${(err as Error).message}`)
+  }
+  const parsed = HomeSettings.safeParse(parseJsonOrUndefined(stripBom(raw)))
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `${i.path.join('.') || '(file)'}: ${i.message}`)
+    throw new ConfigError(`${file} is invalid:\n  ${problems.join('\n  ')}`)
+  }
+  const vars: Record<string, string> = {}
+  for (const [key, name] of Object.entries(FILE_SETTINGS)) {
+    const value = parsed.data[key as keyof typeof FILE_SETTINGS]
+    if (value !== undefined) vars[name] = value
+  }
+  return vars
+}
+
+function parseEnv(env: Readonly<Record<string, string | undefined>>, source: string) {
   const parsed = Env.safeParse(env)
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
-    throw new ConfigError(`Invalid environment:\n  ${problems.join('\n  ')}`)
+    throw new ConfigError(`Invalid ${source}:\n  ${problems.join('\n  ')}`)
   }
-  const e = parsed.data
+  return parsed.data
+}
+
+export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
+  const fromEnv = parseEnv(env, 'environment')
   const home =
-    e.WIDGETBUTLER_HOME ??
-    (e.LOCALAPPDATA === undefined ? undefined : join(e.LOCALAPPDATA, 'WidgetButler'))
+    fromEnv.WIDGETBUTLER_HOME ??
+    (fromEnv.LOCALAPPDATA === undefined ? undefined : join(fromEnv.LOCALAPPDATA, 'WidgetButler'))
   if (home === undefined) {
     throw new ConfigError('Set WIDGETBUTLER_HOME (or LOCALAPPDATA) to choose the data home.')
   }
+  const settings = readHomeSettings(home)
+  const e =
+    Object.keys(settings).length === 0
+      ? fromEnv
+      : parseEnv({ ...settings, ...env }, `settings in ${join(home, CONFIG_FILE)}`)
   for (const [name, path] of [
     ['WIDGETBUTLER_HOME', home],
     ['WIDGETBUTLER_LEGACY_ROOT', e.WIDGETBUTLER_LEGACY_ROOT],
@@ -116,6 +174,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,
     aiClient: e.WIDGETBUTLER_AI_CLIENT,
     aiKey: e.WIDGETBUTLER_AI_KEY,
+    telegramClient: e.WIDGETBUTLER_TELEGRAM_CLIENT,
+    telegramKey: e.WIDGETBUTLER_TELEGRAM_KEY,
   }
 }
 

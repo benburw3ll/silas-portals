@@ -78,12 +78,12 @@ export function createLogger(opts: LoggerOptions): Logger {
 export async function flushLogger(log: Logger): Promise<void> {
   for (const file of fileSinks.get(log) ?? []) {
     if ((file as unknown as { fd: number }).fd < 0) await once(file, 'ready')
-    await new Promise<void>((resolve, reject) => {
-      file.flush((err) => {
-        if (err) reject(err)
-        else resolve()
-      })
-    })
+    // sonic-boom's flush() does nothing when minLength is 0 (pino's default), even with a write
+    // still in flight. 'drain' fires once its buffer is empty and no write is running; an empty
+    // write starts one if the file is idle, so the event always comes.
+    const drained = once(file, 'drain')
+    file.write('')
+    await drained
   }
 }
 

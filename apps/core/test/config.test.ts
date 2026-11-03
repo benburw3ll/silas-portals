@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { APP_ORIGINS, ConfigError, loadConfig } from '../src/config.ts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { APP_ORIGINS, CONFIG_FILE, ConfigError, loadConfig } from '../src/config.ts'
 
 // Built from the temp folder so they are absolute on every OS (CI runs on Linux).
 const BASE = tmpdir()
@@ -23,7 +24,21 @@ describe('loadConfig', () => {
       devPlugins: false,
       aiClient: 'anthropic',
       aiKey: 'live',
+      telegramClient: 'telegram',
+      telegramKey: 'live',
     })
+  })
+
+  it('picks the fake Telegram client or the dev bot only when asked', () => {
+    const c = loadConfig({
+      WIDGETBUTLER_HOME: HOME,
+      WIDGETBUTLER_TELEGRAM_CLIENT: 'fake',
+      WIDGETBUTLER_TELEGRAM_KEY: 'dev',
+    })
+    expect([c.telegramClient, c.telegramKey]).toEqual(['fake', 'dev'])
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_TELEGRAM_KEY: 'x' })).toThrow(
+      /WIDGETBUTLER_TELEGRAM_KEY/,
+    )
   })
 
   it('picks the fake AI client or the dev key only when asked', () => {
@@ -119,6 +134,52 @@ describe('loadConfig', () => {
       expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_DEV_ORIGINS: bad })).toThrow(
         /WIDGETBUTLER_DEV_ORIGINS/,
       )
+    }
+  })
+})
+
+describe('config.json in the data home', () => {
+  const homes: string[] = []
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
+  })
+  const homeWith = (content: string): string => {
+    const home = mkdtempSync(join(tmpdir(), 'wb-config-'))
+    homes.push(home)
+    writeFileSync(join(home, CONFIG_FILE), content)
+    return home
+  }
+  const LEGACY = join(BASE, 'wb-v01-checkout')
+
+  it('fills in what the environment leaves out, and the environment wins', () => {
+    const home = homeWith(
+      String.fromCharCode(0xfeff) + JSON.stringify({ legacyRoot: LEGACY, logLevel: 'debug' }),
+    )
+    const c = loadConfig({ WIDGETBUTLER_HOME: home })
+    expect([c.legacyRoot, c.logLevel]).toEqual([LEGACY, 'debug'])
+    const other = join(BASE, 'wb-other-checkout')
+    const overridden = loadConfig({ WIDGETBUTLER_HOME: home, WIDGETBUTLER_LEGACY_ROOT: other })
+    expect([overridden.legacyRoot, overridden.logLevel]).toEqual([other, 'debug'])
+  })
+
+  it('is optional', () => {
+    const home = mkdtempSync(join(tmpdir(), 'wb-config-'))
+    homes.push(home)
+    expect(loadConfig({ WIDGETBUTLER_HOME: home }).legacyRoot).toBeNull()
+  })
+
+  it('refuses a broken file, unknown settings and bad values, naming the file', () => {
+    const cases: [string, RegExp][] = [
+      ['{ "legacyRoot": ', /config\.json is invalid/],
+      [JSON.stringify({ legacy_root: LEGACY }), /config\.json is invalid[\s\S]*legacy_root/],
+      [JSON.stringify({ bootstrapToken: 'x'.repeat(40) }), /config\.json is invalid/],
+      [JSON.stringify({ logLevel: 'loud' }), /settings in .*config\.json[\s\S]*LOG_LEVEL/],
+      [JSON.stringify({ legacyRoot: 'relative\\path' }), /LEGACY_ROOT must be an absolute path/],
+    ]
+    for (const [content, error] of cases) {
+      const home = homeWith(content)
+      expect(() => loadConfig({ WIDGETBUTLER_HOME: home })).toThrow(ConfigError)
+      expect(() => loadConfig({ WIDGETBUTLER_HOME: home })).toThrow(error)
     }
   })
 })

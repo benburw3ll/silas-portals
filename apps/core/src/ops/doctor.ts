@@ -21,6 +21,9 @@ import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
+import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
+import { telegramInterlock } from '../telegram/interlock.ts'
+import { TelegramStore } from '../telegram/store.ts'
 import { API_VERSION } from '../version.ts'
 
 export type CheckLevel = 'ok' | 'warn' | 'fail'
@@ -174,6 +177,8 @@ async function checkKeyAndData(
     )
   }
 
+  await checkTelegram(config, db, secrets, add)
+
   const profile = await ProfileStore.open(db, log)
   if (profile.updatedAt === null) {
     add('Owner profile', 'warn', "not saved: neutral defaults and the machine's time zone apply")
@@ -191,6 +196,34 @@ async function checkKeyAndData(
   } catch (err) {
     add('AI spend', 'fail', message(err))
   }
+}
+
+async function checkTelegram(
+  config: Config,
+  db: Db,
+  secrets: SecretStore | null,
+  add: Add,
+): Promise<void> {
+  const state = await new TelegramStore(db).get().catch(() => null)
+  if (state === null) return
+  if (state.mode === 'off') {
+    add('Telegram', 'ok', "off: core doesn't poll the bot")
+    return
+  }
+  const bot = `the ${config.telegramKey} bot`
+  if (config.telegramClient === 'fake') {
+    add('Telegram', 'ok', `on, ${bot}, with the fake client (nothing reaches Telegram)`)
+    return
+  }
+  const token = TELEGRAM_KEY_SECRETS[config.telegramKey]
+  const blocked = await telegramInterlock(config)
+  if (secrets === null || !(await secrets.has(token))) {
+    add('Telegram', 'fail', `on, but no "${token}" token is stored`)
+  } else if (blocked !== null) {
+    add('Telegram', 'warn', `on, but core won't poll: ${blocked}`)
+  } else if (state.chatId === null) {
+    add('Telegram', 'warn', `on, ${bot}; no chat yet: send /start to the bot in a private chat`)
+  } else add('Telegram', 'ok', `on, ${bot}, answering one chat`)
 }
 
 function countSecrets(db: Db): number {

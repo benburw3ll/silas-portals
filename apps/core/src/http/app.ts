@@ -1,8 +1,10 @@
 import { Hono } from 'hono'
+import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
+import type { TelegramService } from '../telegram/service.ts'
 import type { LayoutStore } from '../layout/store.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -12,12 +14,14 @@ import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
+import { assistantRoutes } from './routes/assistant.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { pluginRoutes } from './routes/plugins.ts'
 import { profileRoutes } from './routes/profile.ts'
+import { telegramRoutes } from './routes/telegram.ts'
 
 export interface AppDeps {
   log: Logger
@@ -30,6 +34,8 @@ export interface AppDeps {
   budget: Budget
   profile: ProfileStore
   layout: LayoutStore
+  assistant: Assistant
+  telegram: TelegramService
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -75,6 +81,8 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/ai', aiRoutes(deps.budget))
   v1.route('/profile', profileRoutes(deps.profile))
   v1.route('/layout', layoutRoutes(deps.layout))
+  v1.route('/assistant', assistantRoutes(deps.assistant))
+  v1.route('/telegram', telegramRoutes(deps.telegram))
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

@@ -47,3 +47,17 @@ test('the design gallery is in the hub', async ({ page }) => {
   await page.goto('/hub.html#/gallery')
   await expect(page.getByRole('heading', { name: 'WidgetButler design system' })).toBeVisible()
 })
+
+test('the Assistant tab shows the exact prompt, and “Try it” answers through core', async ({
+  page,
+}) => {
+  await page.goto('/hub.html#/assistant')
+  await expect(page.getByLabel('System prompt')).toContainText('personal assistant in WidgetButler')
+  await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
+    'Off: v0.1 runs the bot',
+  )
+  // The dev core answers with the fake AI client, so nothing is spent.
+  await page.getByLabel('Message to the assistant').fill('Hello?')
+  await page.getByRole('button', { name: 'Ask' }).click()
+  await expect(page.getByRole('region', { name: 'Answer' })).toContainText('This is a fake reply.')
+})

@@ -30,23 +30,26 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 
 ## API
 
-| Route                              | Who                          | What                                                                                         |
-| ---------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /v1/health`                   | anyone                       | Version and API version; the shell polls it while core starts.                               |
-| `GET /v1/auth/whoami`              | any token                    | The token's name and scopes.                                                                 |
-| `/v1/auth/tokens`                  | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                     |
-| `GET /v1/plugins`                  | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window.     |
-| `GET /v1/actions`                  | any token                    | The actions its scopes cover, with input and output JSON Schemas.                            |
-| `POST /v1/actions/<name>`          | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx. |
-| `GET /v1/events` (WebSocket)       | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                     |
-| `GET /v1/jobs`                     | admin                        | Scheduled jobs with their last and next runs.                                                |
-| `POST /v1/jobs/<name>/run`         | admin                        | Runs a job now (202), unless it is already running (409).                                    |
-| `GET /v1/ai/usage`                 | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.   |
-| `GET /v1/profile`                  | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                  |
-| `PATCH /v1/profile`                | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                  |
-| `GET /v1/layout`                   | admin                        | Each widget's lock and saved places (the shell's; see "Widget layout").                      |
-| `PUT /v1/layout/<widget>/position` | admin                        | Saves a widget's place for one setup: `{ setup, monitor, x, y }`.                            |
-| `PUT /v1/layout/<widget>/lock`     | admin                        | Saves a widget's lock: `{ locked }`.                                                         |
+| Route                              | Who                          | What                                                                                                                                 |
+| ---------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /v1/health`                   | anyone                       | Version and API version; the shell polls it while core starts.                                                                       |
+| `GET /v1/auth/whoami`              | any token                    | The token's name and scopes.                                                                                                         |
+| `/v1/auth/tokens`                  | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                                                             |
+| `GET /v1/plugins`                  | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window.                                             |
+| `GET /v1/actions`                  | any token                    | The actions its scopes cover, with input and output JSON Schemas.                                                                    |
+| `POST /v1/actions/<name>`          | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx.                                         |
+| `GET /v1/events` (WebSocket)       | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                                                             |
+| `GET /v1/jobs`                     | admin                        | Scheduled jobs with their last and next runs.                                                                                        |
+| `POST /v1/jobs/<name>/run`         | admin                        | Runs a job now (202), unless it is already running (409).                                                                            |
+| `GET /v1/ai/usage`                 | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.                                           |
+| `GET /v1/profile`                  | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                                                          |
+| `PATCH /v1/profile`                | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                                                          |
+| `GET /v1/layout`                   | admin                        | Each widget's lock and saved places (the shell's; see "Widget layout").                                                              |
+| `PUT /v1/layout/<widget>/position` | admin                        | Saves a widget's place for one setup: `{ setup, monitor, x, y }`.                                                                    |
+| `PUT /v1/layout/<widget>/lock`     | admin                        | Saves a widget's lock: `{ locked }`.                                                                                                 |
+| `GET /v1/assistant`                | admin                        | The assistant's settings, built-in rules, tools by area, and the exact system prompt and tools.                                      |
+| `PATCH /v1/assistant`              | admin                        | Changes its settings (strict): limits and model field by field; rules, tools and areas whole.                                        |
+| `GET /v1/telegram`                 | admin                        | Whether core runs the Telegram bot, which bot, whether it is polling (and why not) and the last update. Never the token or the chat. |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
 
@@ -73,6 +76,68 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
   - if the hub is down, core keeps the last list.
 - **Not bridged:** `bot_rules`, which v0.1 keeps to its own admin callers.
 - **Porting a plugin** replaces its `legacy.*` actions with native ones, under an alias if callers already use the old names.
+
+## The assistant
+
+The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. M3 brings it over from v0.1's hub step by step; the Telegram cutover comes last.
+
+- **Settings** (`src/assistant/settings.ts`, ported from v0.1's `hub/rules.mjs`):
+  - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
+  - tools switched off, by action name;
+  - which side answers for an area both systems have (`legacy` until its plugin's cutover, then `core`);
+  - limits: `asksPerDay` (1–500, default 50) and `memoryTurns` (0–20, default 6);
+  - the model: Sonnet 5.5 at effort `low` with 4,096 max tokens, as in v0.1;
+  - `aboutMe`: whether the profile's "about me" text goes with every message (off by default).
+
+  Stored settings are read leniently, cleaned the way v0.1 does it, and `PATCH /v1/assistant` is strict.
+
+- **The prompt** (`src/assistant/prompt.ts`) is v0.1's `buildSystem()`. Tools are listed by area: v0.1's areas come from its `GET /api/bot`, which the bridge reads with its actions, and native plugins from their manifests.
+  - Differences from v0.1, pinned by a test against v0.1's own code: tool names are action names (`legacy_hue_set`, `assistant_rules`); "succeeded" replaces "returned ok:true"; and one line gives the profile's time zone and units.
+- **`assistant.rules`** is v0.1's `bot_rules` tool: list, add (a repeat switches the rule back on) and switch rules. The assistant's actions use the scope `plugin:assistant`, which only admins hold.
+- **From v0.1:** on the first start with a legacy root, while nothing is saved, core imports `datahubot.json`:
+  - rules (v0.1's `panel` source becomes `hub`, and `telegram` becomes `chat`);
+  - tools switched off (`hue_mood` becomes `legacy.hue_mood`, and `bot_rules` becomes `assistant.rules`);
+  - limits.
+
+  v0.1's alerts stay in v0.1. `cli assistant import-legacy --overwrite` takes the final copy at the Telegram cutover.
+
+- **The tool loop** (`src/assistant/loop.ts`) is v0.1's `hAsk()`:
+  - The prompt and tools are built once per message, and each message starts with the owner's date and time.
+  - Up to 6 rounds may call tools; a 7th, if Claude still wants them, has `tool_choice: none`.
+  - Claude's turns go back unchanged, thinking blocks and all, so the conversation is append-only within a message.
+  - Parallel calls run together through the plugin host, and their results go back in one message, cut at 8,000 characters. A failed, switched-off or unknown tool gets an error result.
+  - **What the owner gets back:**
+    - a refusal gets v0.1's "I can't help with that one (…)";
+    - a reached cap answers "⛔" with the cap's message;
+    - a reply cut off at the token limit is marked as cut short.
+  - Each round is one `AiService.converse()` call charged to `core:assistant`, under the per-caller cap.
+- **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
+- **The daily limit** counts answered questions on the owner's day, across every channel.
+- **The hub's "Try it" box** is `assistant.ask { text }` and `assistant.reset`, one chat on the `hub` channel. Neither is a tool.
+- **Logs** record tool names, ok or error, lengths, rounds, cost and durations, never message, answer or tool text.
+
+## Telegram
+
+Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUpdates` poller can run per bot token, and v0.1's hub polls the real bot until the Telegram cutover, so core never polls it before then.
+
+- **Which bot:** `WIDGETBUTLER_TELEGRAM_KEY=live` uses `telegram.bot-token`, the real bot. `dev` uses `telegram.dev-bot-token`, a separate bot from @BotFather (v0.1's `secrets\telegram-dev.json`), which dev core can poll without touching the real one.
+- **Never in dev or tests:** `WIDGETBUTLER_TELEGRAM_CLIENT=fake` answers locally and reaches nothing. `pnpm dev` sets it, and tests always use the fake.
+- **The live token** is copied only by `cli secrets import-legacy --with-telegram`, at the cutover.
+- **The poller:**
+  - It long-polls messages and button presses, and saves the offset after each batch, so a restart neither loses nor repeats an update.
+  - It handles updates one at a time in arrival order, off the polling loop.
+  - It answers one chat, captured from the first private `/start` while none is set, and ignores all others.
+- **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`.
+- **Everything else goes to v0.1** (with a legacy root):
+  - Core answers a button press, then hands the update to v0.1's `POST /api/telegram/update` through the bridge, with v0.1's `cli` token. v0.1 runs it through its own handlers and replies with its own messages.
+  - `/help` lists v0.1's commands and buttons while they live there.
+  - If the hub isn't answering, the owner is told so.
+  - A plugin's port claims its command in core.
+- **Formatting, as v0.1 does it:** the assistant's Markdown becomes Telegram HTML; long answers are split under Telegram's limit, with the buttons on the last part; and a message whose HTML Telegram refuses is sent again as plain text.
+- **Safety:**
+  - **The interlock:** with the live bot and a legacy root, core polls only once v0.1 says its poller is off. That is its `/api/health` `telegramPoller: false`, or, while its hub is down, `"poller": false` in its `data\hub\config.json`. Core checks at `cli telegram enable` and at every start; until then it stays `blocked`.
+  - A 409 conflict means another poller holds the token. Core backs off for 5, 10, 20 and 40 seconds, then stops in state `conflict`.
+- **Logs** record command names, lengths and durations, never message text, the chat's id or the token, which is masked everywhere.
 
 ## Owner profile
 
@@ -113,6 +178,10 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Failed calls:**
   - a call refused by the API (a 4xx or 5xx answer), or cut off before Claude began answering, costs nothing;
   - one that breaks off mid-answer is charged its worst case, since the API may bill for what it already generated.
+- **Tool use (core only):** `AiService.converse()` runs one round of a tool-use conversation for core's own callers, such as the assistant (ADR-0011). It is not offered to plugins.
+  - It takes Claude tools (from `toClaudeTool()`), `toolChoice` `auto` or `none`, and the API's own message blocks.
+  - It returns every block unchanged, so tool calls and thinking blocks go back as Claude sent them.
+  - Its prompt count, and so its reservation, includes the tools. With `cache`, the tools and system prompt are cached, and so is the conversation so far.
 - **Errors a plugin can pass on:** ActionErrors `ai_cap_reached`, `ai_not_configured`, `ai_key_invalid`, `ai_rate_limited`, `ai_unavailable`, and for `askJson` also `ai_declined` and `ai_incomplete`.
 - **Ledgers:**
   - with `WIDGETBUTLER_LEGACY_ROOT` set, the caps count v0.1's `data\ai-usage.jsonl` and `data\xai-usage.jsonl` at v0.1's prices, and core appends its calls there in v0.1's line shape (`source: "core:<plugin>"`, plus `usd`);
@@ -135,6 +204,22 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
 | `WIDGETBUTLER_AI_CLIENT`       | `anthropic`                   | `fake` answers AI calls locally without spending anything (dev runs).                                                                                                                 |
 | `WIDGETBUTLER_AI_KEY`          | `live`                        | `dev` uses the stored dev key (`anthropic.dev-api-key`), which has its own spend limit in the Claude Console.                                                                         |
+| `WIDGETBUTLER_TELEGRAM_CLIENT` | `telegram`                    | `fake` answers Telegram calls locally, so nothing reaches Telegram (dev runs; tests always use it).                                                                                   |
+| `WIDGETBUTLER_TELEGRAM_KEY`    | `live`                        | `dev` uses the dev bot's token (`telegram.dev-bot-token`), never the real bot.                                                                                                        |
+
+**`<home>\config.json`:** a shell started from Explorer or at login has none of these variables. So a data home can keep three of them itself, which `cli` uses too:
+
+```json
+{
+  "legacyRoot": "C:\\path\\to\\the\\v0.1\\checkout",
+  "legacyHub": "http://127.0.0.1:8766",
+  "logLevel": "info"
+}
+```
+
+- Each key stands for `WIDGETBUTLER_LEGACY_ROOT`, `WIDGETBUTLER_LEGACY_HUB` or `WIDGETBUTLER_LOG_LEVEL`, and a variable that is set wins.
+- Unknown keys and bad values stop core with an error that names the file.
+- The file is optional.
 
 ## Secrets and tokens
 
@@ -152,9 +237,11 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **`cli`** reads the same `WIDGETBUTLER_*` variables as core, so it works on the same data home (`pnpm --filter @widgetbutler/core cli <command>` in dev, `node cli.mjs <command>` from a bundle):
   - `doctor` checks Node, the plugins, the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
-  - `secrets import-legacy [--overwrite]` copies v0.1's Claude, Telegram and Hue secrets from the legacy root, for example the dev key (`secrets\anthropic-dev.key`).
+  - `secrets import-legacy [--overwrite] [--with-telegram]` copies v0.1's Claude and Hue secrets and the dev bot's token from the legacy root, for example the dev key (`secrets\anthropic-dev.key`). The live bot's token comes only with `--with-telegram`, at the Telegram cutover.
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
+  - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch. `telegram import-legacy` copies v0.1's chat and update offset from its `data\hub\config.json`, at the cutover.
+  - `assistant import-legacy [--overwrite]` copies v0.1's bot rules, tool switches and limits (see "The assistant"); restart the shell afterwards.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
   - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
@@ -179,7 +266,9 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 | `src/http/routes/`                     | `/v1/auth`, `/v1/plugins`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile`, `/v1/layout` |
 | `src/profile/`                         | The owner profile store, and the one-time import of `profile.local.json`                                  |
 | `src/layout/`                          | Widget places and locks, and the import from v0.1's `layout.json`                                         |
-| `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`                                                     |
+| `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`, and its tool groups                                |
+| `src/assistant/`                       | The assistant: settings, prompt, v0.1 import and its actions (ADR-0011)                                   |
+| `src/telegram/`                        | Telegram: the client and its fake, the poller, commands, formatting (ADR-0011)                            |
 | `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                                         |
 | `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                      |
 | `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                               |

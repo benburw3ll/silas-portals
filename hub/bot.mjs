@@ -180,21 +180,27 @@ async function run(text, chat) {
 // Updates run one at a time in arrival order, but off the polling loop, so a slow AI answer never stalls getUpdates or button presses.
 let queue = Promise.resolve()
 const enqueue = f => { queue = queue.then(f).catch(e => log('queue err', e.message)) }
+// Migration switch (ADR-0011): "poller": false in data\hub\config.json leaves getUpdates to the new core, which hands
+// the commands and buttons it doesn't own to handleUpdate() through POST /api/telegram/update. Sending is unchanged.
+export const pollerOn = () => cfg.poller !== false
+// One update, from the poller or from core. Core captures the chat and answers button presses itself (fromCore).
+// Returns false when the update was ignored (another chat).
+export async function handleUpdate(u, { fromCore = false } = {}) {
+  const m = u.message, q = u.callback_query; const chat = m?.chat?.id ?? q?.message?.chat?.id
+  if (!fromCore && !cfg.chatId && m?.chat?.type === 'private' && /^\/start/.test(m.text || '')) { cfg.chatId = chat; cfg.chatUser = m.from?.username || m.from?.first_name; saveCfg(); log('chat captured', chat); await send({ text: 'WidgetButler bot is online ✅ This chat is now the only one allowed to control it.' }) }
+  if (chat === undefined || chat !== cfg.chatId) { log('ignored chat', chat); return false }
+  if (m?.text) enqueue(() => run(m.text, chat))
+  if (q) { if (!fromCore) tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = String(q.data || '').split(/:(.*)/s)
+    if (k === 'hoff' || k === 'hsnz' || k === 'hkeep') { enqueue(() => hueCallback(k, v, q).catch(e => log('huecb', e.message))); return true }
+    enqueue(() => run(k === 'cmd' ? v : k === 'restart' ? '/restart ' + v : k === 'hue' ? '/hue ' + v : v === 'snapf' ? '/ring snap force' : '/ring ' + v, chat)) }
+  return true
+}
 async function poll() {
   let off = cfg.offset || 0
   for (;;) {
     try {
       const ups = await tg('getUpdates', { offset: off, timeout: 50, allowed_updates: ['message', 'callback_query'] })
-      for (const u of ups) {
-        off = u.update_id + 1; cfg.offset = off
-        const m = u.message, q = u.callback_query; const chat = m?.chat?.id ?? q?.message?.chat?.id
-        if (!cfg.chatId && m?.chat?.type === 'private' && /^\/start/.test(m.text || '')) { cfg.chatId = chat; cfg.chatUser = m.from?.username || m.from?.first_name; saveCfg(); log('chat captured', chat); await send({ text: 'WidgetButler bot is online ✅ This chat is now the only one allowed to control it.' }) }
-        if (chat !== cfg.chatId) { log('ignored chat', chat); continue }
-        if (m?.text) enqueue(() => run(m.text, chat))
-        if (q) { tg('answerCallbackQuery', { callback_query_id: q.id }).catch(() => {}); const [k, v] = q.data.split(/:(.*)/s)
-          if (k === 'hoff' || k === 'hsnz' || k === 'hkeep') { enqueue(() => hueCallback(k, v, q).catch(e => log('huecb', e.message))); continue }
-          enqueue(() => run(k === 'cmd' ? v : k === 'restart' ? '/restart ' + v : k === 'hue' ? '/hue ' + v : v === 'snapf' ? '/ring snap force' : '/ring ' + v, chat)) }
-      }
+      for (const u of ups) { off = u.update_id + 1; cfg.offset = off; await handleUpdate(u) }
       saveCfg()
     } catch (e) { log('poll err', e.message); await new Promise(r => setTimeout(r, 5000)) }
   }
@@ -268,6 +274,6 @@ function alertServer(api) {
 if (process.argv[2] === 'test') import('./actions.mjs').then(async () => { const r = await dispatch(process.argv.slice(3).join(' ')); console.log(r.text, r.photo ? `[photo ${r.photo.length} bytes]` : '', r.buttons ? `[${r.buttons.length} button rows]` : '', r.tools ? `[tools: ${r.tools.join(', ') || 'none'}]` : '') })
 else if (process.argv[1]?.endsWith('bot.mjs')) startBot()
 export function startBot(api) {
-  log('starting'); alertServer(api); poll()
+  log('starting'); alertServer(api); if (pollerOn()) poll(); else log('poller off: the new core polls Telegram')
   watchProcs(); setInterval(watchProcs, 60000); setTimeout(watchRing, 5000); setInterval(watchRing, 60000); const ht = () => hueTick().catch(e => log('hueTick', e.message)); setTimeout(ht, 8000); setInterval(ht, 120000)
 }

@@ -2,6 +2,7 @@
 // a server-side router.
 import { Gallery } from '@widgetbutler/ui/gallery'
 import { useEffect, useState } from 'react'
+import { AssistantPage } from './AssistantPage.tsx'
 import styles from './Hub.module.css'
 import { SettingsPage } from './SettingsPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
@@ -10,6 +11,7 @@ import { WidgetsPage } from './WidgetsPage.tsx'
 const PAGES = {
   widgets: { label: 'Widgets', Page: WidgetsPage },
   usage: { label: 'Usage', Page: UsagePage },
+  assistant: { label: 'Assistant', Page: AssistantPage },
   settings: { label: 'Settings', Page: SettingsPage },
   gallery: { label: 'Design', Page: Gallery },
 } as const
