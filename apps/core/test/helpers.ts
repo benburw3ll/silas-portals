@@ -196,6 +196,8 @@ export async function testApp(
     log,
     tokens,
     host,
+    // The example plugin has a widget.
+    widgets: new Set(['example']),
     bus,
     scheduler,
     budget,

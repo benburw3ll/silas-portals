@@ -173,6 +173,9 @@ catalogs:
     '@tanstack/react-query':
       specifier: 5.105.0
       version: 5.105.0
+    '@tauri-apps/api':
+      specifier: 2.12.4
+      version: 2.12.4
     '@testing-library/dom':
       specifier: 10.4.2
       version: 10.4.2
@@ -335,6 +338,9 @@ importers:
       '@tanstack/react-query':
         specifier: 'catalog:'
         version: 5.105.0(@types/react@19.3.0)(react@19.3.1)
+      '@tauri-apps/api':
+        specifier: 'catalog:'
+        version: 2.12.4
       '@widgetbutler/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -1002,6 +1008,9 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  '@tauri-apps/api@2.12.4':
+    resolution: {integrity: sha512-pVmfis+4zT8H0Qhp3xPZx9Ju7kpzvA6rr/PSJPyuwfvucTQ8sVt61NYU9KMkK703UFlYadFmjKA4HhybOtN0gg==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -2557,6 +2566,8 @@ snapshots:
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0
+
+  '@tauri-apps/api@2.12.4': {}
 
   '@testing-library/dom@10.4.2':
     dependencies:

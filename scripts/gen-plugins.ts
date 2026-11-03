@@ -14,9 +14,10 @@ import {
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const pluginsDir = join(root, 'plugins')
+const widgets = await findWidgets(pluginsDir)
 const files = [
-  { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir)) },
-  { path: WIDGETS_MODULE, expected: renderWidgetsModule(await findWidgets(pluginsDir)) },
+  { path: PLUGINS_MODULE, expected: renderPluginsModule(await findPlugins(pluginsDir), widgets) },
+  { path: WIDGETS_MODULE, expected: renderWidgetsModule(widgets) },
 ]
 
 let stale = false

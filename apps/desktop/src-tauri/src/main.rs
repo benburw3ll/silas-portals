@@ -1,0 +1,108 @@
+// WidgetButler's desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
+// single-instance, the windows and core's lifetime, and nothing else: all behaviour and data live
+// in core, which it starts and keeps running.
+//
+//   widgetbutler [--selftest <report.json>]
+//
+// Environment (everything is also passed on to core; see apps/core/src/config.ts):
+//   WIDGETBUTLER_HOME             data home (default %LOCALAPPDATA%\WidgetButler)
+//   WIDGETBUTLER_NODE             node.exe (default: next to this exe, else on the PATH)
+//   WIDGETBUTLER_CORE             core's entry file (default core\core.mjs next to this exe)
+//   WIDGETBUTLER_SHARED_RENDERER  "0" gives each window its own renderer process
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod config;
+mod core_api;
+mod core_proc;
+mod log;
+mod selftest;
+mod shortcuts;
+mod tray;
+mod win;
+mod windows;
+
+use std::time::Instant;
+
+use tauri::{Manager, RunEvent};
+
+use crate::config::Config;
+use crate::log::{error, info};
+
+fn main() {
+    let started = Instant::now();
+    // The app the user is in, so the self-test can check widgets don't take its focus.
+    let user_app = win::focus::foreground();
+    let config = match Config::from_env() {
+        Ok(config) => config,
+        Err(e) => {
+            win::error_box("WidgetButler can't start", &e);
+            std::process::exit(1);
+        }
+    };
+    log::init(&config.logs_dir());
+    info!(
+        "shell {} starting: home {}, core {}",
+        env!("CARGO_PKG_VERSION"),
+        if config.default_home {
+            "default"
+        } else {
+            "custom"
+        },
+        config.core.display()
+    );
+
+    let mut context = tauri::generate_context!();
+    let identifier = config.identifier(&context.config().identifier);
+    context.config_mut().identifier = identifier;
+    let selftest = config.selftest.clone();
+
+    let app = tauri::Builder::default()
+        // First, so a second launch hands over before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            info!("a second launch: opening the hub");
+            windows::open_hub(app);
+        }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("WidgetButler")
+                .build(),
+        )
+        .plugin(shortcuts::plugin())
+        .manage(config)
+        .manage(core_proc::CoreProc::default())
+        .manage(windows::Windows::default())
+        .invoke_handler(tauri::generate_handler![windows::widget_fit])
+        .setup(move |app| {
+            tray::create(app)?;
+            shortcuts::register(app.handle());
+            core_proc::start(app.handle());
+            if let Some(report) = selftest {
+                selftest::run(app.handle().clone(), report, user_app, started);
+            }
+            Ok(())
+        })
+        .build(context);
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            error!("the shell could not start: {e}");
+            win::error_box("WidgetButler can't start", &e.to_string());
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app, event| match event {
+        // The tray keeps the app alive with no window open: only Quit (or the self-test) exits.
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } => api.prevent_exit(),
+        RunEvent::Exit => {
+            info!("shell exiting");
+            // Usually done by Quit already; otherwise core gets its clean shutdown here.
+            if app.state::<core_proc::CoreProc>().pid() != 0 {
+                core_proc::stop(app);
+            }
+        }
+        _ => {}
+    });
+}

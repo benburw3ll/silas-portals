@@ -24,7 +24,7 @@ import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { PluginHost } from './plugins/host.ts'
 import { importProfile } from './profile/import.ts'
 import { ProfileStore } from './profile/store.ts'
-import { PLUGINS } from './plugins/plugins.gen.ts'
+import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
@@ -57,6 +57,8 @@ export interface StartOptions {
   stdout?: boolean
   /** The compiled-in plugins (plugins.gen.ts) unless a test passes its own. */
   plugins?: readonly PluginDef[]
+  /** Which of them have a widget UI (WIDGET_IDS in plugins.gen.ts) unless a test says. */
+  widgets?: ReadonlySet<string>
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
@@ -159,6 +161,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     log,
     tokens,
     host: plugins,
+    widgets: opts.widgets ?? WIDGET_IDS,
     bus,
     scheduler,
     budget: ai.budget,

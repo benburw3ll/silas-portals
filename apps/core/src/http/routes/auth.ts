@@ -7,6 +7,8 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 const CreateToken = z.object({
   name: z.string().trim().min(1).max(64),
   scopes: z.array(Scope).min(1).max(32),
+  /** Kept in memory only, so it ends with this core process: the shell's window tokens. */
+  ephemeral: z.boolean().default(false),
 })
 
 /** /v1/auth: who am I, and (admin only) create, list and revoke tokens. */
@@ -28,7 +30,11 @@ export function authRoutes(registry: TokenRegistry): Hono<{ Variables: AuthVaria
     if (!parsed.success)
       return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400)
     // The token appears in this one response and nowhere else.
-    return c.json(await registry.create(parsed.data.name, parsed.data.scopes), 201)
+    const { name, scopes, ephemeral } = parsed.data
+    const created = ephemeral
+      ? registry.createEphemeral(name, scopes)
+      : await registry.create(name, scopes)
+    return c.json(created, 201)
   })
 
   r.delete('/tokens/:id', async (c) =>

@@ -32,6 +32,30 @@ describe('GET /v1/actions', () => {
   })
 })
 
+describe('GET /v1/plugins', () => {
+  it("lists the loaded plugins a token's scopes cover, and which have a widget", async () => {
+    const res = await t.call('GET', '/v1/plugins', { token: t.admin })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      plugins: [
+        {
+          id: 'example',
+          name: expect.any(String) as string,
+          version: expect.any(String) as string,
+          description: expect.any(String) as string,
+          widget: true,
+        },
+      ],
+    })
+
+    const own = await t.call('GET', '/v1/plugins', { token: widget })
+    expect(((await own.json()) as { plugins: unknown[] }).plugins).toHaveLength(1)
+    const none = await t.call('GET', '/v1/plugins', { token: other })
+    expect(await none.json()).toEqual({ plugins: [] })
+    expect((await t.call('GET', '/v1/plugins')).status).toBe(401)
+  })
+})
+
 describe('POST /v1/actions/:name', () => {
   it('runs the action and returns its output', async () => {
     const res = await t.call('POST', '/v1/actions/example.echo', {

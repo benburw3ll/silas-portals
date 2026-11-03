@@ -17,6 +17,13 @@ A window needs core's address and its own token:
 - **In dev,** there is no shell, so the Vite server answers `/__wb/boot` from the dev core's `core.json` and `WIDGETBUTLER_BOOTSTRAP_TOKEN` (`vite.config.ts`).
 - **Either way,** `src/boot.ts` checks the shape and that core speaks this UI's API version, and a window shows why when it can't start.
 
+## The shell's side
+
+`src/shell.ts` is all the UI knows of the desktop shell (`apps/desktop`); outside the app, it does nothing.
+
+- **Window size:** a widget window takes its widget's size. `widget.html` lets the widget be as wide as it wants (`#root { width: max-content }`), and `fitWindowTo()` reports the root's size to the shell (`widget_fit`) whenever it changes, so a widget never wraps to its window or scrolls.
+- **Shown again:** when the shell shows hidden widgets, it dispatches `wb:shown` on the window, and `Booted` refetches every query.
+
 Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `WIDGETBUTLER_DEV_ORIGINS`).
 
 ## Run it

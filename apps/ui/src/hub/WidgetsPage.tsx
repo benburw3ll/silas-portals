@@ -17,7 +17,7 @@ export function WidgetsPage() {
     <>
       <h1>Widgets</h1>
       <p className={styles.lead}>
-        The plugins core has loaded. Widget windows and their layout arrive with the desktop shell.
+        The plugins core has loaded. Each one with a widget gets its own window on the desktop.
       </p>
       <div className={styles.grid}>
         <Card title="Plugins" accent="info">

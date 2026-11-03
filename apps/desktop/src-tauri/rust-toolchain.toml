@@ -1,0 +1,5 @@
+# The Rust the shell is built and linted with, here and in CI. Upgrade it in its own PR.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

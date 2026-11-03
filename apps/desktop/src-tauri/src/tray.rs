@@ -1,0 +1,116 @@
+// The tray icon. Left-click opens the hub; the menu shows core's state and holds the switches.
+use std::thread;
+
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{App, AppHandle, Manager, Wry};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::config::Config;
+use crate::log::{info, warn};
+use crate::{core_proc, shortcuts, windows};
+
+pub struct Tray {
+    status: MenuItem<Wry>,
+}
+
+pub fn create(app: &App) -> tauri::Result<()> {
+    let default_home = app.state::<Config>().default_home;
+    let status = MenuItem::with_id(app, "status", "Core: starting", false, None::<&str>)?;
+    let hub = MenuItem::with_id(app, "hub", "Open hub", true, None::<&str>)?;
+    let toggle = MenuItem::with_id(
+        app,
+        "toggle",
+        "Show/hide widgets",
+        true,
+        Some(shortcuts::TOGGLE_KEYS),
+    )?;
+    // Autostart registers this exe without the environment, so it would start on the real data
+    // home: only offered when this shell runs on the real home.
+    let autostart = CheckMenuItem::with_id(
+        app,
+        "autostart",
+        "Start with Windows",
+        default_home,
+        default_home && app.autolaunch().is_enabled().unwrap_or(false),
+        None::<&str>,
+    )?;
+    let exit = MenuItem::with_id(app, "quit", "Quit WidgetButler", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &PredefinedMenuItem::separator(app)?,
+            &hub,
+            &toggle,
+            &autostart,
+            &PredefinedMenuItem::separator(app)?,
+            &exit,
+        ],
+    )?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("WidgetButler")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, e| match e.id.as_ref() {
+            "hub" => windows::open_hub(app),
+            "toggle" => windows::toggle_widgets(app),
+            "autostart" => set_autostart(app, &autostart),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                windows::open_hub(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    app.manage(Tray { status });
+    Ok(())
+}
+
+/// The first line of the menu, such as "Core: running".
+pub fn set_status(app: &AppHandle, text: &str) {
+    if let Some(tray) = app.try_state::<Tray>() {
+        let _ = tray.status.set_text(text);
+    }
+}
+
+fn set_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
+    // The click has already toggled the check mark.
+    let want = item.is_checked().unwrap_or(false);
+    let manager = app.autolaunch();
+    let result = if want {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    match result {
+        Ok(()) => info!("start with Windows: {}", if want { "on" } else { "off" }),
+        Err(e) => {
+            warn!(
+                "could not turn start with Windows {}: {e}",
+                if want { "on" } else { "off" }
+            );
+            let _ = item.set_checked(!want);
+        }
+    }
+}
+
+fn quit(app: &AppHandle) {
+    let app = app.clone();
+    // Off the main thread: stopping core waits for it to exit.
+    thread::spawn(move || {
+        info!("quitting");
+        core_proc::stop(&app);
+        app.exit(0);
+    });
+}

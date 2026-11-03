@@ -81,6 +81,27 @@ describe('/v1/auth', () => {
     expect((await t.call('DELETE', `/v1/auth/tokens/${id}`, { token: t.admin })).status).toBe(404)
   })
 
+  it('makes ephemeral tokens on request: in memory only, and revocable', async () => {
+    const created = await t.call('POST', '/v1/auth/tokens', {
+      token: t.admin,
+      body: { name: 'window:usage', scopes: ['plugin:usage'], ephemeral: true },
+    })
+    expect(created.status).toBe(201)
+    const { id, token, ephemeral } = (await created.json()) as {
+      id: string
+      token: string
+      ephemeral: boolean
+    }
+    expect(ephemeral).toBe(true)
+    expect(token.startsWith(TOKEN_PREFIX)).toBe(true)
+    expect(t.db.sqlite.prepare('SELECT count(*) AS n FROM tokens').get()).toEqual({ n: 0 })
+
+    const whoami = await t.call('GET', '/v1/auth/whoami', { token })
+    expect(await whoami.json()).toMatchObject({ scopes: ['plugin:usage'], ephemeral: true })
+    expect((await t.call('DELETE', `/v1/auth/tokens/${id}`, { token: t.admin })).status).toBe(204)
+    expect((await t.call('GET', '/v1/auth/whoami', { token })).status).toBe(401)
+  })
+
   it('refuses token management to non-admin tokens', async () => {
     const { token } = await t.tokens.create('widget:usage', ['plugin:usage'])
     for (const [method, path] of [
@@ -99,6 +120,7 @@ describe('/v1/auth', () => {
       { name: '', scopes: ['admin'] },
       { name: 'x', scopes: [] },
       { name: 'x', scopes: ['Bad Scope'] },
+      { name: 'x', scopes: ['admin'], ephemeral: 'yes' },
       null,
     ]) {
       expect((await t.call('POST', '/v1/auth/tokens', { token: t.admin, body })).status).toBe(400)

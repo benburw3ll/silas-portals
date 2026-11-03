@@ -14,12 +14,15 @@ import { aiRoutes } from './routes/ai.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
+import { pluginRoutes } from './routes/plugins.ts'
 import { profileRoutes } from './routes/profile.ts'
 
 export interface AppDeps {
   log: Logger
   tokens: TokenRegistry
   host: PluginHost
+  /** Ids of the plugins with a widget UI (WIDGET_IDS in plugins.gen.ts). */
+  widgets: ReadonlySet<string>
   bus: EventBus
   scheduler: Scheduler
   budget: Budget
@@ -62,6 +65,7 @@ export function createApp(deps: AppDeps): Hono {
   const v1 = new Hono<{ Variables: AuthVariables }>()
   v1.use(requireToken(deps.tokens))
   v1.route('/auth', authRoutes(deps.tokens))
+  v1.route('/plugins', pluginRoutes(deps.host.registry.plugins, deps.widgets))
   v1.route('/actions', actionRoutes(deps.host))
   v1.route('/events', eventRoutes(deps.bus, deps.log))
   v1.route('/jobs', jobRoutes(deps.scheduler))

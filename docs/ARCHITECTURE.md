@@ -42,7 +42,7 @@ flowchart LR
 | Path                          | What                                                                                                                                                                          |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/core/`                  | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `legacy/` (forward bridge, importers' helpers), `profile/`, `layout/`, `cli.ts` |
-| `apps/desktop/`               | The Tauri 2 shell: `src-tauri/src/{main,core_proc,windows,tray,shortcuts,layout}.rs`, `src-tauri/src/win/{subclass,job}.rs`, `capabilities/`                                  |
+| `apps/desktop/`               | The Tauri 2 shell: `src-tauri/src/{main,core_proc,core_api,windows,tray,shortcuts,selftest}.rs`, `src-tauri/src/win/` (subclass, job object), `capabilities/`                 |
 | `apps/ui/`                    | The Vite + React app with `hub.html` and `widget.html`                                                                                                                        |
 | `packages/sdk/`               | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost`        |
 | `packages/ui/`                | Design tokens and components (below)                                                                                                                                          |
@@ -119,18 +119,24 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 `scripts/check-plugins.mjs` verifies the wiring. The `create-plugin` skill (M2) scaffolds a new plugin.
 
-## Shell and windows (ADR-0001)
+## Shell and windows (ADR-0001, ADR-0010)
 
-- **Widget windows** are transparent and undecorated, with no shadow.
+- **Core's lifetime:** the shell starts core with its data home, a fresh admin token and a stdin lifeline, inside a Job Object that kills core if the shell dies. If core exits, the shell restarts it with a growing backoff and reopens every window against the new core.
+- **Widget windows:** one per plugin that has a widget (`GET /v1/plugins`).
+  - They are transparent and undecorated, with no shadow.
   - They are kept out of the taskbar, Alt+Tab and Task View with `WS_EX_TOOLWINDOW`.
   - They are kept at the bottom of the z-order. A Win32 subclass enforces both, because Tauri's own flags don't stick on Windows.
+  - They are shown without taking the focus, and sized to their widget: the page measures itself and asks the shell to fit the window, so a widget never scrolls.
   - "Hidden" means really hidden, not transparent: widgets refetch when shown again.
-- **Layout:** positions are stored in logical pixels relative to a monitor's work area, keyed by which monitors are connected. Widgets that end up off-screen after a monitor change are pulled back. There is a global edit mode and a per-widget lock.
+  - They share one WebView2 renderer process, which saves about a quarter of the memory. A crashed renderer reloads its windows.
+- **Hub window:** an ordinary window, opened from the tray or by launching the app again.
+- **Layout:** positions are stored in logical pixels relative to a monitor's work area, keyed by which monitors are connected. Widgets that end up off-screen after a monitor change are pulled back. There is a global edit mode and a per-widget lock. (M2.5; until then, new widgets stack down the right edge of the primary monitor.)
 - **Window security:**
-  - Each window type has a capability file; widget windows get no file or shell access.
-  - The CSP allows `connect-src` to core only.
-  - Each window's scoped token is injected by an init script.
+  - Each window type has a capability file. Widget windows may only fit their own window; the hub gets no shell API at all.
+  - The CSP allows `connect-src` to core's loopback address only.
+  - Each window gets its own token from core, kept in core's memory only (`plugin:<id>` for a widget, admin for the hub). An init script injects it, never a URL or the HTML.
 - **Hotkey:** Ctrl+Alt+Shift+W toggles all widgets while v0.1's tray still holds Win+Shift+W (until M8).
+- **Checks:** a self-test (`--selftest`) checks the window behaviour from Win32 and core's restart; [testing/desktop-checklist.md](testing/desktop-checklist.md) is the full checklist.
 
 ## Design system (`packages/ui`)
 

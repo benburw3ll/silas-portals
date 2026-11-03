@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "catalog:",
+    "@tauri-apps/api": "catalog:",
     "@widgetbutler/sdk": "workspace:*",
     "@widgetbutler/ui": "workspace:*",
     "react": "catalog:",

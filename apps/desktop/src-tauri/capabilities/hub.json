@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hub",
+  "description": "The hub window talks only to core, so it gets no shell APIs. Grant one here only when a hub feature needs it.",
+  "windows": ["hub"],
+  "permissions": []
+}
