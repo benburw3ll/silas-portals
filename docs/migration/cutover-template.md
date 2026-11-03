@@ -6,7 +6,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 
 - [ ] `node scripts/check-plugins.mjs` and `pnpm check` are green.
 - [ ] The importer is idempotent: running it twice on the same legacy files changes nothing (a test proves it).
-- [ ] Shadow mode has run for 3+ days, and the parity report shows no differences (or each one is explained and accepted).
+- [ ] Shadow mode has run, and the parity report shows no differences (or each one is explained and accepted). How long it runs is the owner's call. With one user, one parity check that covers a day rollover is enough when the owner agrees. Record the checks, with their dates, here.
 - [ ] Single-owner resources are listed (tokens, ports, pipes, hotkeys, pollers, file writers), with how each is handed over:
   - …
 - [ ] The legacy files are zipped to `archive/cutover-<plugin>-<date>.zip` (gitignored), and the core database is backed up.
@@ -26,7 +26,7 @@ Copy this into the cutover PR description and tick every box. The rules are in [
 - [ ] The widget is in the right place on the right monitor. It's not in Alt+Tab, Task View or the taskbar, and it stays below other windows.
 - [ ] Every action works over HTTP, and over Telegram once M3 is done. Each one checked: …
 - [ ] Alerts fire, if the plugin has any.
-- [ ] A 24-hour soak: no errors in the core log, the data is fresh, the exported files are updating.
+- [ ] The next day, a check that doesn't hold up the merge: no errors in the core log, the data is fresh, the exported files are updating. Note the result on the merged PR.
 - [ ] Memory measured against the last figure in ADR-0010.
 
 ## Rollback (allowed for 7 days after the switch)
