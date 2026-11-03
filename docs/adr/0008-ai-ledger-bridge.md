@@ -53,3 +53,8 @@ The legacy gateway (`hub/ai/gateway.mjs`) appends one line per call to `data/ai-
 - **Both ledgers from the start:** during the migration, core also records its own calls in the `ai_usage` table as a detailed copy. The caps still count the legacy files, so M8 only imports the jsonl lines and drops the legacy ledger.
 - **Caps:** core applies the lower of its own caps and those in `hub/ai-config.json`. It adds a default per-plugin cap of $0.50 a day, which is a lowering and so needs no OK.
 - **Parity:** pinned by tests (the legacy line shape, and `legacyCost()` as a port of the gateway's `costOf()`). A smoke run with a fake client also checked core's line against the gateway's own `costOf()` and `hub/ai-config.json`: the costs were equal, and so were the prices for all three models core offers.
+- **Real-call check (2026-11-02):** one real call on the dev key, from the bundled core running beside the v0.1 hub: `example.ask` on `claude-haiku-5-5`, 31 input tokens and 4 output tokens.
+  - Core recorded $0.0000051.
+  - The hub's own pricing of the line core appended gave the same figure, a difference of 0.
+  - The hub's `/ai/usage` counted it under `core:example`, and the line ended with CRLF.
+  - Before the call, core's totals for the day, the month and all time matched the hub's exactly.
