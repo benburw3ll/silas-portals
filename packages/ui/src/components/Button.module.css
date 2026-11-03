@@ -1,0 +1,55 @@
+/* Glass: v0.1's Hue "Tile" button. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--wb-motion-fast);
+}
+
+.button:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.button:active {
+  opacity: 0.75;
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.primary {
+  border-color: rgb(255 255 255 / 0.5);
+  background: var(--wb-control-primary);
+  color: var(--wb-control-primary-text);
+}
+
+.primary:hover {
+  background: var(--wb-control-primary);
+  filter: brightness(1.08);
+}
+
+[data-wb-family='panel'] .button {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+[data-wb-family='panel'] .primary {
+  border-color: var(--wb-control-primary);
+}

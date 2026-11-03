@@ -1,0 +1,54 @@
+.dial {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  width: 69px;
+}
+
+.ring {
+  position: relative;
+  width: 62px;
+  height: 62px;
+}
+
+.ring svg {
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.track {
+  fill: none;
+  stroke: var(--wb-chart-empty);
+}
+
+.arc {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--wb-motion-bar) var(--wb-ease-out);
+}
+
+.display {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--wb-font-number);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-text-muted);
+}
+
+.label {
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--wb-text-muted);
+}
+
+.sub {
+  font-size: 9px;
+  color: var(--wb-text-muted);
+}

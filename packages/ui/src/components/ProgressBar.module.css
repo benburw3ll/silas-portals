@@ -1,0 +1,62 @@
+.progress + .progress {
+  margin-top: 10px;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.label {
+  font-size: 12px;
+  color: var(--wb-text-secondary);
+}
+
+.value {
+  font-family: var(--wb-font-number);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-text);
+}
+
+.track {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--wb-chart-empty);
+}
+
+.fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width var(--wb-motion-bar) var(--wb-ease-out);
+}
+
+.meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--wb-text-faint);
+}
+
+[data-wb-family='panel'] .label {
+  font-size: 11px;
+}
+
+[data-wb-family='panel'] .value {
+  font-size: 12px;
+  color: var(--wb-text-secondary);
+}
+
+[data-wb-family='panel'] .track {
+  height: 8px;
+  border-radius: 2px;
+}
+
+[data-wb-family='panel'] .meta {
+  font-size: 9px;
+  color: var(--wb-text-muted);
+}

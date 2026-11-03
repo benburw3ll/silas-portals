@@ -1,0 +1,35 @@
+/* The same in both families, as in v0.1 (shared/lock-lib.ps1). */
+.pin {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: opacity var(--wb-motion-fast);
+}
+
+.pin:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.locked {
+  border-color: rgb(255 255 255 / 0.2);
+  background: rgb(28 28 34 / 0.85);
+  color: rgb(255 255 255 / 0.8);
+  opacity: 0.55;
+}
+
+.locked:hover,
+.locked:focus-visible {
+  opacity: 1;
+}
+
+.unlocked {
+  border-color: rgb(255 255 255 / 0.5);
+  background: #ffd27a;
+  color: #1a1a1e;
+}

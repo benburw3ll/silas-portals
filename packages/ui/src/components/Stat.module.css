@@ -1,0 +1,54 @@
+.stat {
+  min-width: 0;
+}
+
+.label {
+  font-size: 12px;
+  color: var(--wb-text-secondary);
+}
+
+[data-wb-family='panel'] .label {
+  font-size: 10px;
+  color: var(--wb-text-muted);
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.value {
+  font-family: var(--wb-font-number);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--wb-text);
+}
+
+[data-wb-family='panel'] .value {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--wb-text-secondary);
+}
+
+.unit {
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}
+
+[data-wb-family='panel'] .unit {
+  font-size: 10px;
+}
+
+.sub {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--wb-text-faint);
+}
+
+[data-wb-family='panel'] .sub {
+  font-size: 9px;
+  color: var(--wb-text-muted);
+}
