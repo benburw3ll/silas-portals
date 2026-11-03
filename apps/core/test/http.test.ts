@@ -50,6 +50,42 @@ describe('host and origin guard', () => {
     },
   )
 
+  it('answers CORS preflights from our own origins, before auth', async () => {
+    const origin = 'http://tauri.localhost'
+    const res = await t.call('OPTIONS', '/v1/actions/example.echo', {
+      headers: {
+        origin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization, content-type',
+      },
+    })
+    expect(res.status).toBe(204)
+    expect(Object.fromEntries(res.headers)).toMatchObject({
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-methods': 'GET, POST, PATCH, DELETE',
+      vary: 'Origin',
+    })
+
+    const evil = await t.call('OPTIONS', '/v1/actions/example.echo', {
+      headers: { origin: 'https://evil.test', 'access-control-request-method': 'POST' },
+    })
+    expect(evil.status).toBe(403)
+    expect(evil.headers.has('access-control-allow-origin')).toBe(false)
+  })
+
+  it('lets our own origins read the answers, errors included', async () => {
+    const origin = 'http://localhost:5173'
+    const ok = await t.call('GET', '/v1/auth/whoami', { headers: { origin }, token: t.admin })
+    expect(ok.headers.get('access-control-allow-origin')).toBe(origin)
+    const denied = await t.call('GET', '/v1/auth/whoami', { headers: { origin } })
+    expect(denied.status).toBe(401)
+    expect(denied.headers.get('access-control-allow-origin')).toBe(origin)
+    // Without an Origin (the CLI, the shell) there's nothing to allow.
+    const cli = await t.call('GET', '/v1/health')
+    expect(cli.headers.has('access-control-allow-origin')).toBe(false)
+  })
+
   it('guards before anything else, and hides unknown routes behind auth', async () => {
     expect((await t.call('GET', '/nope', { host: 'evil.test' })).status).toBe(403)
     expect((await t.call('GET', '/v1/nope')).status).toBe(401)

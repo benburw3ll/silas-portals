@@ -1,0 +1,156 @@
+/* v0.1's control panel (hub/panel/index.html): its colours, with the design system's cards. */
+.hub {
+  min-height: 100vh;
+  background: #141418;
+  color: #eeeeee;
+  font: 14px 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+}
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #2c2c35;
+  background: #141418;
+}
+
+.brand {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.nav {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid #2c2c35;
+  border-radius: 10px;
+  background: #1d1d23;
+}
+
+.nav a {
+  padding: 6px 14px;
+  border-radius: 7px;
+  color: #9a9aa8;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.nav a:hover {
+  color: #eeeeee;
+}
+
+.nav a[aria-current='page'] {
+  background: #36363f;
+  color: #ffffff;
+}
+
+.nav a:focus-visible {
+  outline: 2px solid #5b8cff;
+}
+
+.main {
+  max-width: 760px;
+  padding: 20px;
+}
+
+.main > h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.lead {
+  margin: 0 0 16px;
+  color: #9a9aa8;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.grid > * + * {
+  margin-top: 0;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+  font-size: 13px;
+}
+
+.list li:first-child {
+  border-top: none;
+}
+
+.muted {
+  color: var(--wb-text-muted);
+}
+
+.form {
+  display: grid;
+  gap: 12px;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--wb-text-secondary);
+}
+
+.field input,
+.field select,
+.field textarea {
+  padding: 7px 10px;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  border-radius: 8px;
+  background: #15151a;
+  color: #eeeeee;
+  font: inherit;
+  font-size: 13px;
+}
+
+.field textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.row > * {
+  flex: 1;
+  min-width: 140px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.error {
+  color: var(--wb-tone-bad-to);
+}
+
+.ok {
+  color: var(--wb-tone-good-to);
+}

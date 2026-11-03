@@ -15,6 +15,7 @@
     "test": "vitest run",
     "gen:plugins": "node scripts/gen-plugins.ts",
     "bundle:core": "node scripts/bundle-core.ts",
+    "dev": "node scripts/dev.ts",
     "check": "node scripts/gen-plugins.ts --check && node scripts/check-personal.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {

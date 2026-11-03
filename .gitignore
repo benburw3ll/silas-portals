@@ -24,7 +24,10 @@ target/
 hub/tray/bin/
 hub/tray/obj/
 
-# Dev data homes, local worktrees and local agent settings
+# Dev data homes, test results, local worktrees and local agent settings
 .dev-home/
+.e2e-home/
+test-results/
+playwright-report/
 .claude/worktrees/
 .claude/settings.local.json
