@@ -2,10 +2,13 @@
   "name": "@widgetbutler/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "WidgetButler plugin SDK: manifests, action and event contracts, jobs and plugin definitions.",
+  "description": "WidgetButler plugin SDK: contracts and plugin definitions, plus the client, React hooks and mock core for UIs.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./client": "./src/client/index.ts",
+    "./react": "./src/react/index.ts",
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
@@ -13,9 +16,29 @@
   "dependencies": {
     "zod": "catalog:"
   },
+  "peerDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "react": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@widgetbutler/tsconfig": "workspace:*",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "typescript": "catalog:"
   }
 }

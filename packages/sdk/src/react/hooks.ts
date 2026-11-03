@@ -1,0 +1,134 @@
+// React hooks over CoreClient. Queries and mutations go through TanStack Query, so caching,
+// deduping and retries come from there; events invalidate queries instead of polling.
+import {
+  useMutation,
+  useQueryClient,
+  useQuery as useTanstackQuery,
+  type UseMutationResult,
+  type UseQueryResult,
+} from '@tanstack/react-query'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { z } from 'zod'
+import type { ActionContract } from '../action.ts'
+import type { CoreError, EventInfo } from '../client/client.ts'
+import type { ConnectionStatus } from '../client/socket.ts'
+import type { EventContract } from '../event.ts'
+import { useCore } from './provider.tsx'
+
+/** Every query of an action starts with this, so one event can refresh them all. */
+export const actionKey = (action: ActionContract) => ['wb', action.name] as const
+
+/** The event socket's state. "offline" means data may be stale: show a StaleBadge. */
+export function useConnection(): ConnectionStatus {
+  const client = useCore()
+  return useSyncExternalStore(
+    (onChange) => client.events.onStatus(onChange),
+    () => client.events.status,
+  )
+}
+
+/** Where this window's core is, which plugin it belongs to, and whether core is reachable. */
+export function useHost(): {
+  baseUrl: string
+  plugin: string | null
+  connection: ConnectionStatus
+} {
+  const client = useCore()
+  const connection = useConnection()
+  return { baseUrl: client.baseUrl, plugin: client.plugin, connection }
+}
+
+export interface UseQueryOptions {
+  /** Refetch when one of these events arrives; replayed old values don't count. */
+  refreshOn?: readonly EventContract[]
+  enabled?: boolean
+  /** Poll as well, for data no event announces. */
+  refetchIntervalMs?: number
+}
+
+/**
+ * Loads an action's result. `dataUpdatedAt` says how fresh it is; pass it to a StaleBadge
+ * along with useConnection().
+ */
+export function useQuery<C extends ActionContract>(
+  action: C,
+  input: z.input<C['input']>,
+  opts: UseQueryOptions = {},
+): UseQueryResult<z.output<C['output']>, CoreError> {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const result = useTanstackQuery<z.output<C['output']>, CoreError>({
+    queryKey: [...actionKey(action), input],
+    queryFn: ({ signal }) => client.call(action, input, { signal }),
+    enabled: opts.enabled ?? true,
+    refetchInterval: opts.refetchIntervalMs ?? false,
+  })
+  const { refreshOn } = opts
+  const topics = (refreshOn ?? []).map((e) => e.topic).join(' ')
+  useEffect(() => {
+    if (topics === '') return
+    const offs = topics.split(' ').map((topic) =>
+      client.events.subscribe(topic, (msg) => {
+        if (!msg.retained) void queryClient.invalidateQueries({ queryKey: actionKey(action) })
+      }),
+    )
+    return () => {
+      for (const off of offs) off()
+    }
+  }, [client, queryClient, action, topics])
+  return result
+}
+
+export interface UseActionOptions {
+  /** Refetch these actions' queries once this one succeeds. */
+  invalidates?: readonly ActionContract[]
+}
+
+/** Runs an action that changes something: `mutate(input)` or `await mutateAsync(input)`. */
+export function useAction<C extends ActionContract>(
+  action: C,
+  opts: UseActionOptions = {},
+): UseMutationResult<z.output<C['output']>, CoreError, z.input<C['input']>> {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  return useMutation<z.output<C['output']>, CoreError, z.input<C['input']>>({
+    mutationFn: (input) => client.call(action, input),
+    onSuccess: async () => {
+      await Promise.all(
+        (opts.invalidates ?? []).map((a) =>
+          queryClient.invalidateQueries({ queryKey: actionKey(a) }),
+        ),
+      )
+    },
+  })
+}
+
+/** Calls `listener` for each event, the retained one first. The listener may change freely. */
+export function useEvent<P extends z.ZodType>(
+  event: EventContract<P>,
+  listener: (payload: z.output<P>, info: EventInfo) => void,
+): void {
+  const client = useCore()
+  const latest = useRef(listener)
+  useEffect(() => {
+    latest.current = listener
+  })
+  useEffect(
+    () =>
+      client.subscribe(event, (payload, info) => {
+        latest.current(payload, info)
+      }),
+    [client, event],
+  )
+}
+
+/** The event's last payload and when it was published; null until one arrives. */
+export function useLatest<P extends z.ZodType>(
+  event: EventContract<P>,
+): { payload: z.output<P>; at: Date } | null {
+  const [value, setValue] = useState<{ payload: z.output<P>; at: Date } | null>(null)
+  useEvent(event, (payload, info) => {
+    setValue({ payload, at: info.at })
+  })
+  return value
+}
