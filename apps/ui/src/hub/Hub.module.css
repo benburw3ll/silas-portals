@@ -154,3 +154,117 @@
 .ok {
   color: var(--wb-tone-good-to);
 }
+
+/* The Assistant tab (v0.1's Bot tab). */
+.rules {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule input,
+.grow {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  border-radius: 8px;
+  background: #15151a;
+  color: #eeeeee;
+  font: inherit;
+  font-size: 13px;
+}
+
+.off {
+  color: var(--wb-text-muted);
+  text-decoration: line-through;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+  color: var(--wb-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.plain {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--wb-text-secondary);
+  font-size: 13px;
+}
+
+.plain li + li {
+  margin-top: 4px;
+}
+
+.group {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+}
+
+.groupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.groupHead .field {
+  margin-left: auto;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.pre {
+  max-height: 360px;
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #0e0e12;
+  color: #d6d6e0;
+  font: 12px / 1.5 'Cascadia Mono', Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.answer {
+  white-space: pre-wrap;
+}
+
+.savebar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid #3a3a45;
+  border-radius: 10px;
+  background: #23232c;
+}
+
+.savebar > span:first-child {
+  margin-right: auto;
+}

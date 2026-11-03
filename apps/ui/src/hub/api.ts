@@ -59,3 +59,74 @@ export function useCoreGet<S extends z.ZodType>(path: string, schema: S) {
 }
 
 export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
+
+/** The assistant's settings (core's apps/core/src/assistant/settings.ts). */
+export const AssistantSettings = z.object({
+  rules: z.array(
+    z.object({
+      id: z.string(),
+      text: z.string(),
+      on: z.boolean(),
+      from: z.enum(['default', 'hub', 'chat']),
+      added: z.string(),
+    }),
+  ),
+  tools: z.record(z.string(), z.literal(false)),
+  areas: z.record(z.string(), z.enum(['legacy', 'core'])),
+  limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number() }),
+  model: z.object({ model: z.string(), effort: z.string(), maxTokens: z.number() }),
+  aboutMe: z.boolean(),
+})
+export type AssistantSettings = z.output<typeof AssistantSettings>
+
+/** GET /v1/assistant: the settings, and exactly what Claude is told. */
+export const AssistantView = z.object({
+  settings: AssistantSettings,
+  updatedAt: z.string().nullable(),
+  coreRules: z.array(z.string()),
+  groups: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      about: z.string(),
+      side: z.enum(['legacy', 'core']),
+      shared: z.boolean(),
+      tools: z.array(
+        z.object({
+          action: z.string(),
+          tool: z.string(),
+          label: z.string(),
+          description: z.string(),
+          on: z.boolean(),
+        }),
+      ),
+    }),
+  ),
+  system: z.string(),
+  tools: z.array(z.looseObject({ name: z.string() })),
+  userTurn: z.string(),
+})
+export type AssistantView = z.output<typeof AssistantView>
+
+/** GET /v1/telegram: whether core runs the bot, never its token or chat. */
+export const TelegramView = z.object({
+  mode: z.enum(['off', 'on']),
+  chatSet: z.boolean(),
+  bot: z.object({ key: z.enum(['live', 'dev']), client: z.enum(['telegram', 'fake']) }),
+  state: z.string(),
+  reason: z.string().nullable(),
+  lastUpdateAt: z.string().nullable(),
+  lastErrorCode: z.number().nullable(),
+})
+
+/** What assistant.ask answers (POST /v1/actions/assistant.ask). */
+export const AskOutput = z.object({
+  output: z.object({
+    text: z.string(),
+    tools: z.array(z.string()),
+    rounds: z.number(),
+    usd: z.number(),
+    stop: z.string(),
+  }),
+})
+
