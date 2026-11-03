@@ -113,6 +113,10 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Failed calls:**
   - a call refused by the API (a 4xx or 5xx answer), or cut off before Claude began answering, costs nothing;
   - one that breaks off mid-answer is charged its worst case, since the API may bill for what it already generated.
+- **Tool use (core only):** `AiService.converse()` runs one round of a tool-use conversation for core's own callers, such as the assistant (ADR-0011). It is not offered to plugins.
+  - It takes Claude tools (from `toClaudeTool()`), `toolChoice` `auto` or `none`, and the API's own message blocks.
+  - It returns every block unchanged, so tool calls and thinking blocks go back as Claude sent them.
+  - Its prompt count, and so its reservation, includes the tools. With `cache`, the tools and system prompt are cached, and so is the conversation so far.
 - **Errors a plugin can pass on:** ActionErrors `ai_cap_reached`, `ai_not_configured`, `ai_key_invalid`, `ai_rate_limited`, `ai_unavailable`, and for `askJson` also `ai_declined` and `ai_incomplete`.
 - **Ledgers:**
   - with `WIDGETBUTLER_LEGACY_ROOT` set, the caps count v0.1's `data\ai-usage.jsonl` and `data\xai-usage.jsonl` at v0.1's prices, and core appends its calls there in v0.1's line shape (`source: "core:<plugin>"`, plus `usd`);
