@@ -130,10 +130,12 @@ describe('cli secrets', () => {
     )
     const config = await preparedHome({ legacyRoot: legacy })
 
-    const reports = await importSecrets(config, false)
+    const reports = await importSecrets(config, { overwrite: false, withTelegram: false })
     expect(reports.find((r) => r.name === 'anthropic.dev-api-key')?.status).toBe('imported')
     expect(
-      (await importSecrets(config, false)).find((r) => r.name === 'anthropic.dev-api-key')?.status,
+      (await importSecrets(config, { overwrite: false, withTelegram: false })).find(
+        (r) => r.name === 'anthropic.dev-api-key',
+      )?.status,
     ).toBe('exists')
     const names = (await listSecrets(config)).map((s) => s.name)
     expect(names).toEqual(['anthropic.dev-api-key'])
@@ -145,6 +147,8 @@ describe('cli secrets', () => {
 
   it('needs a legacy root to import from', async () => {
     const config = await preparedHome()
-    await expect(importSecrets(config, false)).rejects.toThrow(/WIDGETBUTLER_LEGACY_ROOT/)
+    await expect(importSecrets(config, { overwrite: false, withTelegram: false })).rejects.toThrow(
+      /WIDGETBUTLER_LEGACY_ROOT/,
+    )
   })
 })

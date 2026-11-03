@@ -31,6 +31,10 @@ import type { Logger } from '../src/log.ts'
 import { PluginHost, type ActionSource } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
+import { SecretStore } from '../src/secrets/store.ts'
+import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
+import type { TelegramService } from '../src/telegram/service.ts'
+import { createTelegram } from '../src/telegram/setup.ts'
 
 export { examplePlugin }
 
@@ -55,6 +59,9 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     devPlugins: false,
     aiClient: 'fake',
     aiKey: 'dev',
+    // Tests never reach Telegram, and never with the real bot.
+    telegramClient: 'fake',
+    telegramKey: 'dev',
     ...overrides,
   }
 }
@@ -152,6 +159,9 @@ export interface TestApp {
   profile: ProfileStore
   layout: LayoutStore
   assistant: Assistant
+  telegram: TelegramService
+  /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
+  fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -216,6 +226,16 @@ export async function testApp(
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
   const layout = new LayoutStore(db)
+  const fakeTelegram = new FakeTelegramClient()
+  const telegram = createTelegram({
+    config: testConfig('/nowhere'),
+    db,
+    secrets: await SecretStore.open(db, randomBytes(32), scrubber),
+    scrubber,
+    assistant,
+    log,
+    client: fakeTelegram,
+  })
   const app = createApp({
     log,
     tokens,
@@ -228,6 +248,7 @@ export async function testApp(
     profile,
     layout,
     assistant,
+    telegram,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -254,6 +275,8 @@ export async function testApp(
     profile,
     layout,
     assistant,
+    telegram,
+    fakeTelegram,
     admin,
     call,
   }

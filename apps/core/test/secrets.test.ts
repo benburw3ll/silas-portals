@@ -200,7 +200,7 @@ describe('key providers', () => {
 })
 
 describe('importLegacySecrets', () => {
-  it('copies static secrets once and never touches rotating tokens', async () => {
+  it('copies static secrets once, the live bot token only when asked, and never rotating tokens', async () => {
     const legacy = join(dir, 'legacy')
     await mkdir(join(legacy, 'secrets'), { recursive: true })
     const apiKey = fakeKey()
@@ -209,6 +209,10 @@ describe('importLegacySecrets', () => {
     await writeFile(
       join(legacy, 'secrets', 'telegram.json'),
       JSON.stringify({ token: 'tg-' + 'x'.repeat(30) }),
+    )
+    await writeFile(
+      join(legacy, 'secrets', 'telegram-dev.json'),
+      JSON.stringify({ token: 'dev-' + 'y'.repeat(30) }),
     )
     await writeFile(join(legacy, 'secrets', 'hue.json'), '{ "bridge": "192.0.2.10" }')
     await writeFile(
@@ -220,14 +224,17 @@ describe('importLegacySecrets', () => {
     expect(Object.fromEntries(first.map((r) => [r.name, r.status]))).toEqual({
       'anthropic.api-key': 'imported',
       'anthropic.dev-api-key': 'missing',
-      'telegram.bot-token': 'imported',
+      'telegram.bot-token': 'skipped',
+      'telegram.dev-bot-token': 'imported',
       'hue.bridge': 'invalid',
     })
+    expect(await store.has('telegram.bot-token')).toBe(false)
     expect(await store.get('anthropic.api-key')).toBe(apiKey)
     expect(JSON.stringify(first)).not.toContain(apiKey)
     expect((await store.list()).map((s) => s.name)).not.toContain('ring.refresh-token')
 
-    const second = await importLegacySecrets(store, legacy)
+    const second = await importLegacySecrets(store, legacy, { withTelegram: true })
     expect(second.find((r) => r.name === 'anthropic.api-key')?.status).toBe('exists')
+    expect(second.find((r) => r.name === 'telegram.bot-token')?.status).toBe('imported')
   })
 })

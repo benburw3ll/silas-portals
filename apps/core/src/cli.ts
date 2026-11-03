@@ -6,13 +6,16 @@ import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
 import { importSecrets, listSecrets } from './ops/secrets.ts'
+import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
 
 const USAGE = `Usage: cli <command>
 
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend, the running core and v0.1. Exits 1 on a failure.
   secrets list                         Names of the stored secrets (never their values).
-  secrets import-legacy [--overwrite]  Copy v0.1's Claude, Telegram and Hue secrets.
+  secrets import-legacy [--overwrite] [--with-telegram]
+                                       Copy v0.1's Claude and Hue secrets and the dev bot's token;
+                                       the live bot's token only with --with-telegram (cutover).
   layout list                          Each widget's lock and saved places.
   layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
                                        cutover), then restart the shell.
@@ -20,6 +23,9 @@ const USAGE = `Usage: cli <command>
                                        Copy v0.1's bot rules, tool switches and limits into the
                                        assistant (once by itself; --overwrite at the Telegram
                                        cutover), then restart the shell.
+  telegram status                      Whether core runs the Telegram bot, and with which bot.
+  telegram enable | disable            Switch core's bot on or off (restart the shell after).
+                                       Enabling refuses while v0.1 may still poll the same bot.
 
 The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
 
@@ -70,8 +76,16 @@ async function run(args: readonly string[]): Promise<number> {
   }
 
   const overwrite = rest.length === 1 && rest[0] === '--overwrite'
-  if (command === 'secrets' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {
-    for (const r of await importSecrets(config, overwrite)) {
+  const flags = new Set(rest)
+  const secretFlags = ['--overwrite', '--with-telegram']
+  if (
+    command === 'secrets' &&
+    sub === 'import-legacy' &&
+    rest.every((f) => secretFlags.includes(f)) &&
+    flags.size === rest.length
+  ) {
+    const opts = { overwrite: flags.has('--overwrite'), withTelegram: flags.has('--with-telegram') }
+    for (const r of await importSecrets(config, opts)) {
       console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file})`)
     }
     return 0
@@ -85,6 +99,25 @@ async function run(args: readonly string[]): Promise<number> {
         : `${result}  (from data\\hub\\bot.json)`,
     )
     return 0
+  }
+
+  if (command === 'telegram' && rest.length === 0) {
+    const show = (r: TelegramReport) => {
+      console.log(`mode     ${r.mode}`)
+      console.log(`bot      ${r.key}${r.tokenStored ? '' : ' (no token stored)'}`)
+      console.log(
+        `chat     ${r.chatSet ? 'set' : 'none yet: send /start to the bot in a private chat'}`,
+      )
+    }
+    if (sub === 'status') {
+      show(await telegramStatus(config))
+      return 0
+    }
+    if (sub === 'enable' || sub === 'disable') {
+      show(await setTelegramMode(config, sub === 'enable' ? 'on' : 'off'))
+      console.log('\nRestart the shell for it to take effect.')
+      return 0
+    }
   }
 
   console.error(USAGE)

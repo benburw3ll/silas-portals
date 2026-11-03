@@ -1,0 +1,133 @@
+// The narrow slice of the Telegram Bot API core uses (ADR-0011), so tests and dev runs can swap in
+// a fake and never reach Telegram. Updates come from outside, so they are checked with zod and
+// anything unexpected is dropped. The bot token is part of every URL, so URLs are never logged
+// and the token is added to the scrubber.
+import { z } from 'zod'
+import type { Scrubber } from '../secrets/scrubber.ts'
+import type { SecretStore } from '../secrets/store.ts'
+
+export const TELEGRAM_KEY_SECRETS = {
+  live: 'telegram.bot-token',
+  dev: 'telegram.dev-bot-token',
+} as const
+
+const Chat = z.object({ id: z.number(), type: z.string() })
+const From = z.object({ username: z.string().optional(), first_name: z.string().optional() })
+
+export const TgMessage = z.object({
+  message_id: z.number(),
+  chat: Chat,
+  from: From.optional(),
+  text: z.string().optional(),
+})
+export type TgMessage = z.output<typeof TgMessage>
+
+export const TgUpdate = z.object({
+  update_id: z.number(),
+  message: TgMessage.optional(),
+  callback_query: z
+    .object({
+      id: z.string(),
+      data: z.string().optional(),
+      message: TgMessage.optional(),
+    })
+    .optional(),
+})
+export type TgUpdate = z.output<typeof TgUpdate>
+
+export interface Button {
+  text: string
+  /** At most 64 bytes, as Telegram allows. */
+  callback_data: string
+}
+
+export interface SendMessage {
+  chat_id: number
+  text: string
+  parse_mode?: 'HTML'
+  reply_markup?: { inline_keyboard: Button[][] }
+  disable_web_page_preview?: boolean
+}
+
+/** Telegram answered `ok: false` (or not at all as JSON); `code` is its error_code, such as 409. */
+export class TelegramError extends Error {
+  override name = 'TelegramError'
+  readonly code: number
+
+  constructor(method: string, code: number, description: string) {
+    super(`${method}: ${description}`)
+    this.code = code
+  }
+}
+
+/** No bot token is stored for the key core is set to use. */
+export class TelegramNotConfigured extends Error {
+  override name = 'TelegramNotConfigured'
+}
+
+export interface TelegramClient {
+  /** Long-polls for updates after `offset`; resolves with an empty list when the poll times out. */
+  getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]>
+  sendMessage(body: SendMessage): Promise<{ message_id: number }>
+  sendChatAction(chatId: number, action: 'typing'): Promise<void>
+  answerCallbackQuery(id: string): Promise<void>
+}
+
+const API = 'https://api.telegram.org'
+
+/** The real Bot API, with the token read from the secret store on each call. */
+export function telegramClient(
+  secrets: SecretStore,
+  keyName: string,
+  scrubber: Scrubber,
+): TelegramClient {
+  const call = async (method: string, body: unknown, signal?: AbortSignal): Promise<unknown> => {
+    const token = await secrets.get(keyName)
+    if (token === null) throw new TelegramNotConfigured(`No "${keyName}" bot token is stored.`)
+    scrubber.add(token)
+    const res = await fetch(`${API}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      ...(signal === undefined ? {} : { signal }),
+    })
+    const parsed = Reply.safeParse(await res.json().catch(() => null))
+    if (!parsed.success) throw new TelegramError(method, res.status, `HTTP ${String(res.status)}`)
+    const reply = parsed.data
+    if (!reply.ok) {
+      throw new TelegramError(method, reply.error_code ?? res.status, reply.description ?? 'failed')
+    }
+    return reply.result
+  }
+  return {
+    async getUpdates(offset, timeoutSec, signal) {
+      const result = await call(
+        'getUpdates',
+        { offset, timeout: timeoutSec, allowed_updates: ['message', 'callback_query'] },
+        // Telegram holds the request up to timeoutSec; allow a little more before giving up.
+        AbortSignal.any([signal, AbortSignal.timeout((timeoutSec + 15) * 1000)]),
+      )
+      return (Array.isArray(result) ? result : []).flatMap((u) => {
+        const update = TgUpdate.safeParse(u)
+        return update.success ? [update.data] : []
+      })
+    },
+    async sendMessage(body) {
+      const sent = z.object({ message_id: z.number() }).safeParse(await call('sendMessage', body))
+      return { message_id: sent.success ? sent.data.message_id : 0 }
+    },
+    async sendChatAction(chatId, action) {
+      await call('sendChatAction', { chat_id: chatId, action })
+    },
+    async answerCallbackQuery(id) {
+      await call('answerCallbackQuery', { callback_query_id: id })
+    },
+  }
+}
+
+const Reply = z.object({
+  ok: z.boolean(),
+  result: z.unknown().optional(),
+  error_code: z.number().optional(),
+  description: z.string().optional(),
+})

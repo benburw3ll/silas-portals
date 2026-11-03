@@ -24,7 +24,21 @@ describe('loadConfig', () => {
       devPlugins: false,
       aiClient: 'anthropic',
       aiKey: 'live',
+      telegramClient: 'telegram',
+      telegramKey: 'live',
     })
+  })
+
+  it('picks the fake Telegram client or the dev bot only when asked', () => {
+    const c = loadConfig({
+      WIDGETBUTLER_HOME: HOME,
+      WIDGETBUTLER_TELEGRAM_CLIENT: 'fake',
+      WIDGETBUTLER_TELEGRAM_KEY: 'dev',
+    })
+    expect([c.telegramClient, c.telegramKey]).toEqual(['fake', 'dev'])
+    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_TELEGRAM_KEY: 'x' })).toThrow(
+      /WIDGETBUTLER_TELEGRAM_KEY/,
+    )
   })
 
   it('picks the fake AI client or the dev key only when asked', () => {
