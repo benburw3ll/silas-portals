@@ -11,8 +11,8 @@ General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 
 ## Files
 - `widgets/ring/widget.json`: no callers. `daemons: [{ key: "ringserver", name: "Ring server", entry: "server.mjs" }]`, so the supervisor runs it with Node and gives it no show/hide.
-- `widgets/ring/ring-widget.ps1`: the window. A runspace pool (`Run`) runs the HTTP calls. `Refresh`, `SetSnap` and `Hist` render. `OpenApp` opens live view in an Edge app window with its own profile in `data\ring\edge-profile`.
-- `widgets/ring/server.mjs`: the endpoints are `/api/health`, `/api/cameras`, `/api/history/:id?limit=`, `/api/snapshot/:id[?force=1]` (with an `x-snapshot-time` header), `/api/live/...` and `/api/clip/...`. It caches snapshots and shares one live session per camera.
+- `widgets/ring/ring-widget.ps1`: the window. A runspace pool (`Run`) runs the HTTP calls. `Refresh` (every 30 s) asks for the server's cached snapshot and the history, and skips the snapshot while the hub has the widget hidden; the right-click Refresh forces a fresh snapshot. `SetSnap` and `Hist` render; the caption shows when the photo was taken (`x-snapshot-time`). `OpenApp` opens live view in an Edge app window with its own profile in `data\ring\edge-profile`.
+- `widgets/ring/server.mjs`: the endpoints are `/api/health`, `/api/cameras`, `/api/history/:id?limit=`, `/api/snapshot/:id[?force=1]` (with an `x-snapshot-time` header: when the photo was taken), `/api/live/...` and `/api/clip/...`. It caches snapshots: a battery camera gets a fresh one at most once an hour, counted from the last try so failures back off too, and a wired one every 25 s; `?force=1` always asks for a fresh one. It re-reads the camera list from Ring's cloud every 5 minutes, so `battery` in `/api/cameras` stays current. It shares one live session per camera.
 - `widgets/ring/token-store.mjs`: `getApi()`, which saves rotated refresh tokens. `login.mjs` and `ring-login.cmd` do the one-time sign-in (2FA prompt in a console).
 - `widgets/ring/package.json` and its own `node_modules` (`ring-client-api`): run `npm install` in `widgets\ring` after a fresh clone.
 - `widgets/ring/tools.mjs`: `RING`, `ringJson`, `hRingSnap`, `hRingEvents` (also used by `/ring` and the alerts) and the tools `ring_events` and `ring_snapshot` (the latter sends the photo with `hooks.send`).
@@ -25,7 +25,7 @@ General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 - Alert switches are in the Bot tab: `ring_ding`, `ring_person`, `ring_motion`, `ring_server_down`.
 
 ## Gotchas
-- `server.mjs` still hard-codes `C:\Users\Ben\widgetbutler\data\ring` instead of using `shared/paths.mjs`. That's a known gap; fix it with `P.DATA` if you touch that file.
+- A battery camera wakes up for every fresh snapshot (`?force=1`, or the cache running out). Before the fix in Nov 2026 the widget asked for one every 30 s, even while hidden: about 2,900 a day. Keep fresh snapshots on demand: the Refresh menu, `/ring snap new`, the 🔄 button, `ring_snapshot`, and one per alert. Don't poll with `?force=1`. Watch the battery with `irm http://127.0.0.1:8765/api/cameras` (`battery`).
 - Port 8765 is the Ring server. Nothing else may use it (the WHOOP OAuth callback moved off it).
 - The server answers 403 unless the `Host` header is `127.0.0.1:8765` or `localhost:8765` (a DNS-rebinding guard; it has no tokens). Call it by one of those names.
 - If the server is down, the widget, `/ring`, both tools and the alerts all fail together. Check `/api/health` first.
