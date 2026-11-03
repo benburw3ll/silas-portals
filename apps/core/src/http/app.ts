@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -12,6 +13,7 @@ import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
+import { assistantRoutes } from './routes/assistant.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
@@ -30,6 +32,7 @@ export interface AppDeps {
   budget: Budget
   profile: ProfileStore
   layout: LayoutStore
+  assistant: Assistant
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -75,6 +78,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/ai', aiRoutes(deps.budget))
   v1.route('/profile', profileRoutes(deps.profile))
   v1.route('/layout', layoutRoutes(deps.layout))
+  v1.route('/assistant', assistantRoutes(deps.assistant))
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

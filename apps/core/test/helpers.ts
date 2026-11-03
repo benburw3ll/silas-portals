@@ -10,6 +10,10 @@ import { Budget, type Caps } from '../src/ai/budget.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
+import { AssistantActions } from '../src/assistant/actions.ts'
+import { Assistant } from '../src/assistant/assistant.ts'
+import { AssistantStore } from '../src/assistant/store.ts'
+import type { LegacyGroup } from '../src/legacy/bridge.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
 import { LayoutStore } from '../src/layout/store.ts'
@@ -146,6 +150,7 @@ export interface TestApp {
   /** Saved with the time zone set to UTC. */
   profile: ProfileStore
   layout: LayoutStore
+  assistant: Assistant
   /** An admin token, like the shell's bootstrap token. */
   admin: string
   /** Request helper: JSON body, Host set, optional bearer token. */
@@ -167,7 +172,9 @@ export async function testApp(
     /** How the fake Claude answers. */
     respond?: FakeResponder
     /** Actions beyond the plugins', such as a bridge to a fake v0.1 hub. */
-    extraActions?: ActionSource
+    extraActions?: readonly ActionSource[]
+    /** v0.1's areas for the assistant's prompt, as the bridge would give them. */
+    legacyGroups?: () => readonly LegacyGroup[] | null
   } = {},
 ): Promise<TestApp> {
   const log = silentLogger()
@@ -185,12 +192,19 @@ export async function testApp(
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
+  const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const host = new PluginHost(registry, {
     bus,
     log,
     ai,
     profile: () => profile.get(),
-    ...(opts.extraActions === undefined ? {} : { extraActions: opts.extraActions }),
+    extraActions: [...(opts.extraActions ?? []), new AssistantActions({ store: assistantStore })],
+  })
+  const assistant = new Assistant({
+    store: assistantStore,
+    host,
+    legacyGroups: opts.legacyGroups ?? (() => null),
+    profile: () => profile.get(),
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
@@ -206,6 +220,7 @@ export async function testApp(
     budget,
     profile,
     layout,
+    assistant,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -220,5 +235,19 @@ export async function testApp(
       },
       ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
     })
-  return { app, db, tokens, host, bus, scheduler, ai, fakeAi, profile, layout, admin, call }
+  return {
+    app,
+    db,
+    tokens,
+    host,
+    bus,
+    scheduler,
+    ai,
+    fakeAi,
+    profile,
+    layout,
+    assistant,
+    admin,
+    call,
+  }
 }

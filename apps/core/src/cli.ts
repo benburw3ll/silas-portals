@@ -1,6 +1,7 @@
 // The command line, configured from the same environment as core: `node src/cli.ts <command>`
 // in dev, `node dist/cli.mjs <command>` from a bundle.
 import { ConfigError, loadConfig } from './config.ts'
+import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
@@ -14,6 +15,10 @@ const USAGE = `Usage: cli <command>
   secrets import-legacy [--overwrite]  Copy v0.1's Claude, Telegram and Hue secrets.
   layout list                          Each widget's lock and saved places.
   layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
+                                       cutover), then restart the shell.
+  assistant import-legacy [--overwrite]
+                                       Copy v0.1's bot rules, tool switches and limits into the
+                                       assistant (once by itself; --overwrite at the Telegram
                                        cutover), then restart the shell.
 
 The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
@@ -69,6 +74,16 @@ async function run(args: readonly string[]): Promise<number> {
     for (const r of await importSecrets(config, overwrite)) {
       console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file})`)
     }
+    return 0
+  }
+
+  if (command === 'assistant' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {
+    const result = await importAssistant(config, overwrite)
+    console.log(
+      result === 'already-saved'
+        ? 'already-saved  (the assistant has settings; --overwrite replaces them with v0.1’s)'
+        : `${result}  (from data\\hub\\bot.json)`,
+    )
     return 0
   }
 
