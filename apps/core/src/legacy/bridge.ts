@@ -19,8 +19,15 @@ export const LEGACY_HUB_URL = 'http://127.0.0.1:8766'
 /** The plugin id every bridged action is filed under (reserved, so no plugin can take it). */
 export const LEGACY_PLUGIN = 'legacy'
 
-/** v0.1 keeps these to its own admin callers, so core doesn't offer them. */
-const NOT_BRIDGED: ReadonlySet<string> = new Set(['bot_rules'])
+/**
+ * v0.1 actions core doesn't offer: bot_rules, which v0.1 keeps to its own admin callers, and
+ * those a cut-over plugin replaced with native actions (docs/migration/status.md).
+ */
+const NOT_BRIDGED: ReadonlySet<string> = new Set([
+  'bot_rules',
+  // usage.status (plugins/usage)
+  'ai_usage',
+])
 
 /** v0.1 actions can be slow (some call Hue, Ring or Claude). */
 const CALL_TIMEOUT_MS = 120_000

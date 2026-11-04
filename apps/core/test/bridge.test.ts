@@ -142,6 +142,13 @@ describe('LegacyBridge', () => {
     expect(await pending).toMatchObject({ ok: false, status: 503, error: 'aborted' })
   })
 
+  it('leaves out v0.1 actions that a cut-over plugin replaced', async () => {
+    hub.defs = [...DEFS, { name: 'ai_usage', description: 'AI spend against the caps.' }]
+    await bridge.refresh()
+    expect(bridge.action('legacy.ai_usage')).toBeUndefined()
+    expect(bridge.actions).toHaveLength(3)
+  })
+
   it('drops actions v0.1 no longer has, on the next refresh', async () => {
     await bridge.refresh()
     hub.defs = DEFS.slice(1, 2)

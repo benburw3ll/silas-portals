@@ -1,9 +1,11 @@
 ---
 name: usage-widget
-description: The Usage desktop widget in WidgetButler, which shows Codex rate limits, Claude plan limits (5-hour and weekly) and Claude API spend against the AI caps. Use when changing, debugging or answering questions about the Usage widget, claude-limits.json, the limits scheduled task or statusline, or the ai_usage bot tool and /usage command.
+description: Retired 2026-11-03. v0.1's Usage desktop widget (Codex rate limits, Claude plan limits, Claude API spend), replaced by the new platform's plugins/usage (see its README). Use only for a rollback before 2026-11-10, or for the v0.1 pieces still live, which are claude-limits.json and its writers (the limits scheduled task and the statusline), and the hub's ai_usage bot tool and /usage command.
 ---
 
-# Usage widget
+# Usage widget (retired)
+
+> **Retired on 2026-11-03.** The new platform's `plugins/usage` replaced this widget (`docs/migration/status.md`). v0.1's hub keeps it stopped, and rollback is possible until 2026-11-10 (`POST /api/widgets/usage/start`). After that, the widget folder is deleted. Still live in v0.1 until later milestones: `data\claude-limits.json` and its writers, which the plugin reads, and `tools.mjs` (`ai_usage`, `/usage`) until Telegram moves to core.
 
 Shows three things: Codex rate limits (read from local Codex session logs), the Claude plan's 5-hour and weekly limits, and the hub's Claude API spend against the caps in `hub\ai-config.json`. It's read-only: it never spends AI money itself.
 
