@@ -19,7 +19,9 @@ class TrayCtx : ApplicationContext {
   const string Base = "http://127.0.0.1:8766";
   static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\.."));
   static readonly string StartupLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "WidgetButler.lnk");
-  static readonly string DisabledLnk = StartupLnk + ".disabled";
+  // While "Start at login" is off, the shortcut is parked outside the Startup folder. Windows tries to open every file
+  // in Startup at login, so a renamed shortcut left there brings up "How do you want to open this file?" at every login.
+  static readonly string ParkedLnk = Path.Combine(Root, "data", "hub", "WidgetButler.lnk");
   readonly NotifyIcon ni; readonly ContextMenuStrip menu; readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
   readonly HotkeyWindow hk; readonly Font bold; HubWindow hub;
 
@@ -81,7 +83,7 @@ class TrayCtx : ApplicationContext {
       menu.Items.Add(new ToolStripSeparator());
     }
     var sl = new ToolStripMenuItem("Start at login") { Checked = File.Exists(StartupLnk) };
-    sl.Click += (s, e) => { try { if (File.Exists(StartupLnk)) File.Move(StartupLnk, DisabledLnk, true); else if (File.Exists(DisabledLnk)) File.Move(DisabledLnk, StartupLnk, true); } catch { } };
+    sl.Click += (s, e) => { try { if (File.Exists(StartupLnk)) { Directory.CreateDirectory(Path.GetDirectoryName(ParkedLnk)); File.Move(StartupLnk, ParkedLnk, true); } else if (File.Exists(ParkedLnk)) File.Move(ParkedLnk, StartupLnk, true); } catch { } };
     menu.Items.Add(sl);
     Add("Open repo folder", () => Process.Start(new ProcessStartInfo("explorer.exe", Root) { UseShellExecute = true }));
     menu.Items.Add(new ToolStripSeparator());
