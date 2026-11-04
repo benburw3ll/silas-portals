@@ -60,21 +60,21 @@ The assistant is Claude with a tool for everything the widgets can do. No comman
 
 ## 🤖 It doesn't wait to be asked
 
-Your doorbell doesn't know you're asleep. Your scale doesn't know what you ate. WidgetButler sees every widget at once, so it can do things none of their own apps can do alone.
+Your doorbell app has never heard of your meal plan, and your scale has never seen your progress photos. WidgetButler sees every widget at once, so it can do things none of their own apps can do alone.
 
 | When…                                            | WidgetButler…                                                                                                                      | Combines                        |
 | :----------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | :------------------------------ |
 | 🛎️ **Someone rings after dark**                  | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_. | Front&nbsp;door, Lights         |
 | ⚖️ **It's 11 AM and you haven't weighed in**     | turns the office lights on, bright red, until you step on the scale.                                                               | Weight, Lights                  |
 | 🍕 **A delivery shows up at dinner time**        | asks if it's off the plan, logs it as a cheat meal, and drops tonight's shake to make room.                                        | Front&nbsp;door, Meal&nbsp;plan |
-| 😴 **You wake up in the red**                    | sees a WHOOP recovery under 34%, swaps today's heavy session for a rest day, and moves the meal plan to rest-day portions.         | WHOOP, Meal&nbsp;plan           |
-| 📈 **The scale jumps 2 lb overnight**            | checks yesterday's meals and last night's sleep, and tells you it's probably water, not fat.                                       | Weight, Meal&nbsp;plan, WHOOP   |
-| 📉 **Your weekly average stalls for two weeks**  | spots the plateau, checks how closely you've stuck to the plan, and drafts a question for your coach.                              | Weight, Meal&nbsp;plan          |
+| 📄 **Your coach sends a new plan**               | takes the PDF straight from Telegram, imports it, shows you what changed, and carries your supplements over.                       | Meal&nbsp;plan, Assistant       |
 | 📸 **You're 3 lb down since your last check-in** | says it's time for new progress photos, and gives _"Judge me"_ the weight trend to judge with.                                     | Weight, Physique                |
-| 🌙 **The doorbell rings while you're asleep**    | keeps your phone quiet, and hands you the photo with your morning recovery.                                                        | Front&nbsp;door, WHOOP          |
-| 🙏 **It's time to journal**                      | writes tonight's prompts from your actual day: _"You hit a new low and slept 8 hours. What helped?"_                               | Gratitude, Weight, WHOOP        |
-| 💛 **You ask it to reflect**                     | finds patterns no single app can see, like your best recovery days following nights you wrote in the journal.                      | Gratitude, WHOOP                |
-| 🗓️ **It's Sunday evening**                       | sends one weekly report: weight trend, average recovery, days on plan, journal streak, and who came to the door.                   | Everything                      |
+| 😴 **You wake up in the red**                    | sees a WHOOP recovery under 34%, swaps today's heavy session for a rest day, and moves the meal plan to rest-day portions.         | WHOOP, Meal&nbsp;plan           |
+| 🏆 **"Judge me" gives you a new best**           | turns it into tomorrow's gratitude prompt: _"Shoulders are up since check-in #12. What's been working?"_                           | Physique, Gratitude             |
+| 📉 **Your weekly average stalls for two weeks**  | spots the plateau, checks how closely you've stuck to the plan, and drafts a question for your coach.                              | Weight, Meal&nbsp;plan          |
+| 💸 **The AI budget runs low**                    | holds off on _"Judge me"_, the priciest call, until tomorrow, and keeps the everyday answers going.                                | Usage, Physique                 |
+| 💛 **You ask it to reflect**                     | finds patterns no single app can see, like your happiest journal entries landing on days you had visitors.                         | Gratitude, Front&nbsp;door      |
+| 🗓️ **It's Sunday evening**                       | sends one weekly report: weight trend, days on plan, recovery, journal streak, and who came to the door.                           | Everything                      |
 | 🗣️ **You say "from now on…"**                    | makes it a standing rule: _"from now on, after 10 PM just send the photo, don't buzz me"_. ✅                                      | Assistant                       |
 
 <sub>✅ runs today. The rest are ideas for the alerts framework on the roadmap.</sub>
