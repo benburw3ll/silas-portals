@@ -1,0 +1,126 @@
+// Where a habit stands right now, from its entries alone: today's numbers, the plan's limit, and
+// a verdict with the numbers behind it.
+// - measuring: the plan's baseline week;
+// - excessive: one more now would go over today's limit;
+// - cutting down: under the limit, and the daily average is below the week before's;
+// - moderation: under the limit, but the average isn't dropping.
+import type { z } from 'zod'
+import type { Benefit, PlanSettings, Status } from '../contract.ts'
+import { benefitsFor, perDay } from '../shared.ts'
+import { addDays, dayRange } from './days.ts'
+import { planFor } from './plan.ts'
+
+export interface EntryRow {
+  kind: 'had' | 'waited'
+  /** UTC, as toISOString() writes it. */
+  at: string
+  /** The owner's day. */
+  day: string
+}
+
+export interface HabitInput {
+  id: string
+  name: string
+  plan: z.output<typeof PlanSettings>
+  planStart: string
+  benefits: z.output<typeof Benefit>[]
+  /** The owner's day the habit was added: averages never count days before it. */
+  createdDay: string
+}
+
+/** An average needs at least this many days of history in its window. */
+const MIN_DAYS_FOR_AVERAGE = 3
+const WEEK_MS = 7 * 86_400_000
+
+/** The median gap between consecutive uses in the last 7 days, in minutes; null under 2 gaps. */
+function usualGap(had: readonly EntryRow[], now: Date): number | null {
+  const since = new Date(now.getTime() - WEEK_MS).toISOString()
+  const times = had.filter((e) => e.at >= since).map((e) => Date.parse(e.at))
+  const gaps = times.slice(1).map((t, i) => (t - (times[i] ?? t)) / 60_000)
+  if (gaps.length < 2) return null
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  const median =
+    gaps.length % 2 === 1 ? (gaps[mid] ?? 0) : ((gaps[mid - 1] ?? 0) + (gaps[mid] ?? 0)) / 2
+  return Math.round(median)
+}
+
+export function habitStatus(args: {
+  habit: HabitInput
+  /** The habit's entries since at least 15 days ago and the plan's start, oldest first. */
+  entries: readonly EntryRow[]
+  now: Date
+  today: string
+}): z.output<typeof Status> {
+  const { habit, now, today } = args
+  const nowIso = now.toISOString()
+  const had = args.entries.filter((e) => e.kind === 'had' && e.at <= nowIso)
+  const perDayCount = new Map<string, number>()
+  for (const e of had) perDayCount.set(e.day, (perDayCount.get(e.day) ?? 0) + 1)
+  const hadOn = (day: string) => perDayCount.get(day) ?? 0
+
+  const count = hadOn(today)
+  const waited = args.entries.filter((e) => e.kind === 'waited' && e.day === today).length
+  const plan = planFor(today, habit.planStart, habit.plan, hadOn)
+  const last = had.at(-1) ?? null
+  const minutesSinceLast =
+    last === null ? null : Math.max(0, Math.floor((now.getTime() - Date.parse(last.at)) / 60_000))
+  const dayAgo = new Date(now.getTime() - 86_400_000).toISOString()
+  const yesterday = addDays(today, -1)
+  const sameTimeYesterday = had.filter((e) => e.day === yesterday && e.at <= dayAgo).length
+
+  const average = (from: number, to: number): number | null => {
+    const days = dayRange(addDays(today, from), addDays(today, to)).filter(
+      (d) => d >= habit.createdDay,
+    )
+    if (days.length < MIN_DAYS_FOR_AVERAGE) return null
+    return days.reduce((sum, d) => sum + hadOn(d), 0) / days.length
+  }
+  const avg7 = average(-7, -1)
+  const prevAvg7 = average(-14, -8)
+
+  let verdict: z.output<typeof Status>['verdict']
+  let reason: string
+  const limit = plan.limit
+  if (plan.phase === 'measuring' || limit === null) {
+    verdict = 'measuring'
+    reason = `Measuring your usual amount: day ${String(plan.measuringDay ?? 1)} of 7. Your first daily limit comes from this week's average.`
+  } else if (count >= limit) {
+    verdict = 'excessive'
+    reason =
+      count > limit
+        ? `${String(count - limit)} over today's limit of ${String(limit)}.`
+        : limit === 0
+          ? "Today's limit is 0, so one now goes over it."
+          : `You're at today's limit of ${String(limit)}: one more goes over.`
+  } else if (avg7 !== null && prevAvg7 !== null && avg7 < prevAvg7) {
+    verdict = 'cutting-down'
+    reason = `${String(count)} of ${String(limit)} today, and your daily average is down to ${perDay(avg7)} from ${perDay(prevAvg7)} the week before.`
+  } else {
+    verdict = 'moderation'
+    const avg = avg7 === null ? '' : `, averaging ${perDay(avg7)} a day`
+    const flat =
+      avg7 !== null && prevAvg7 !== null
+        ? ` That's not down from ${perDay(prevAvg7)} the week before.`
+        : ''
+    reason = `${String(count)} of ${String(limit)} today${avg}.${flat}`
+  }
+
+  return {
+    habitId: habit.id,
+    name: habit.name,
+    today,
+    count,
+    waited,
+    plan,
+    lastAt: last?.at ?? null,
+    minutesSinceLast,
+    usualGapMinutes: usualGap(had, now),
+    sameTimeYesterday,
+    avg7,
+    prevAvg7,
+    verdict,
+    reason,
+    benefits: benefitsFor(habit.benefits, minutesSinceLast),
+  }
+}

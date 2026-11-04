@@ -1,0 +1,10 @@
+import { defineManifest, SDK_API_VERSION } from '@widgetbutler/sdk'
+
+export const manifest = defineManifest({
+  id: 'quit-that',
+  name: 'Quit That',
+  version: '0.1.0',
+  description:
+    'Habits to quit or cut down on: check in before each one, with a step-down daily limit and the benefits of waiting.',
+  apiVersion: SDK_API_VERSION,
+})

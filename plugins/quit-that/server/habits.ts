@@ -1,0 +1,337 @@
+// Quit That's data: habits and their entries in core's database (the only copy, ADR-0013), how a
+// habit is found from a name, an alias or an id, and the changes the actions and the Telegram
+// command share. Every change emits quit-that.updated, so the widget follows live. Logs carry
+// habit ids and counts only, never names.
+import { ActionError, type PluginContext } from '@widgetbutler/sdk'
+import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm'
+import { randomBytes } from 'node:crypto'
+import type { z } from 'zod'
+import {
+  MAX_ALIASES,
+  MAX_BACKDATE_DAYS,
+  MAX_HABITS,
+  UNDO_MINUTES,
+  updated,
+  type Habit,
+  type PlanSettings,
+  type Status,
+} from '../contract.ts'
+import { addDays } from './days.ts'
+import { habitStatus, type EntryRow } from './pattern.ts'
+import { entries, habits, type BenefitRow } from './schema.ts'
+
+export type HabitRow = typeof habits.$inferSelect
+type Plan = z.output<typeof PlanSettings>
+/** Some parts of a plan, as a partial zod input gives them: a missing part is undefined. */
+type PlanPatch = { [K in keyof Plan]?: Plan[K] | undefined }
+
+export const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
+
+/** `base` with the parts the patch gives; null is a start limit ("measure first"), not a gap. */
+function withPlan(base: Plan, patch: PlanPatch = {}): Plan {
+  return {
+    startLimit: patch.startLimit === undefined ? base.startLimit : patch.startLimit,
+    goal: patch.goal ?? base.goal,
+    stepBy: patch.stepBy ?? base.stepBy,
+    stepEveryDays: patch.stepEveryDays ?? base.stepEveryDays,
+  }
+}
+
+/** The window of entries a status needs: the averages look 14 days back. */
+const STATUS_DAYS = 15
+
+export const newId = (): string => randomBytes(4).toString('hex')
+export const newCheckInId = (): string => randomBytes(6).toString('base64url')
+
+/** How names, aliases and messages are compared: case, spacing and end punctuation ignored. */
+export const normalize = (s: string): string =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\s.!?…,;:]+$/u, '')
+
+export function changed(ctx: PluginContext, habitId: string | null): void {
+  ctx.emit(updated, { at: ctx.now().toISOString(), habitId })
+}
+
+/** Every habit still tracked, in the owner's order. */
+export function active(ctx: PluginContext): HabitRow[] {
+  return ctx.db
+    .select()
+    .from(habits)
+    .where(isNull(habits.archivedAt))
+    .orderBy(asc(habits.sort), asc(habits.createdAt))
+    .all()
+}
+
+/** The tracked habit with this id, name or alias, if any. */
+export function find(ctx: PluginContext, ref: string): HabitRow | undefined {
+  const list = active(ctx)
+  const byId = list.find((h) => h.id === ref.trim())
+  if (byId !== undefined) return byId
+  const key = normalize(ref)
+  if (key === '') return undefined
+  return list.find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === key))
+}
+
+export function resolve(ctx: PluginContext, ref: string): HabitRow {
+  const found = find(ctx, ref)
+  if (found !== undefined) return found
+  const names = active(ctx).map((h) => h.name)
+  throw new ActionError(
+    'unknown_habit',
+    names.length === 0
+      ? 'There are no habits yet. Add one in the Quit That widget.'
+      : `No habit called "${ref.trim()}". Yours: ${names.join(', ')}.`,
+    404,
+  )
+}
+
+export function toHabit(row: HabitRow): z.input<typeof Habit> {
+  return {
+    id: row.id,
+    name: row.name,
+    aliases: row.aliases,
+    plan: {
+      startLimit: row.startLimit,
+      goal: row.goal,
+      stepBy: row.stepBy,
+      stepEveryDays: row.stepEveryDays,
+    },
+    planStart: row.planStart,
+    benefits: row.benefits,
+    freshAi: row.freshAi,
+  }
+}
+
+/** A name and aliases, cleaned and checked against every other tracked habit's. */
+function cleanNames(
+  ctx: PluginContext,
+  name: string,
+  aliases: readonly string[],
+  self: string | null,
+): { name: string; aliases: string[] } {
+  const clean = name.trim().replace(/\s+/g, ' ')
+  if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
+  const keys = new Set([normalize(clean)])
+  const kept: string[] = []
+  for (const alias of aliases) {
+    const a = alias.trim().replace(/\s+/g, ' ')
+    const key = normalize(a)
+    if (key === '' || keys.has(key)) continue
+    keys.add(key)
+    kept.push(a)
+  }
+  if (kept.length > MAX_ALIASES) {
+    throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
+  }
+  for (const other of active(ctx)) {
+    if (other.id === self) continue
+    const clash = [other.name, ...other.aliases].find((n) => keys.has(normalize(n)))
+    if (clash !== undefined) {
+      throw new ActionError('name_taken', `"${clash}" already belongs to ${other.name}.`, 409)
+    }
+  }
+  return { name: clean, aliases: kept }
+}
+
+function checkPlan(plan: Plan): Plan {
+  if (plan.startLimit !== null && plan.goal > plan.startLimit) {
+    throw new ActionError('bad_plan', 'The goal must be at or below the starting limit.')
+  }
+  return plan
+}
+
+export function create(
+  ctx: PluginContext,
+  input: { name: string; aliases?: readonly string[]; plan?: PlanPatch },
+): HabitRow {
+  const list = active(ctx)
+  if (list.length >= MAX_HABITS) {
+    throw new ActionError('too_many', `At most ${String(MAX_HABITS)} habits at a time.`, 409)
+  }
+  const names = cleanNames(ctx, input.name, input.aliases ?? [], null)
+  const plan = checkPlan(withPlan(DEFAULT_PLAN, input.plan))
+  const row: HabitRow = {
+    id: newId(),
+    ...names,
+    sort: Math.max(0, ...list.map((h) => h.sort + 1)),
+    ...plan,
+    planStart: ctx.dayOf(),
+    benefits: [],
+    freshAi: false,
+    createdAt: ctx.now().toISOString(),
+    archivedAt: null,
+  }
+  ctx.db.insert(habits).values(row).run()
+  ctx.log.info({ habit: row.id, measuring: plan.startLimit === null }, 'habit added')
+  changed(ctx, row.id)
+  return row
+}
+
+export function update(
+  ctx: PluginContext,
+  row: HabitRow,
+  input: {
+    name?: string
+    aliases?: readonly string[]
+    plan?: PlanPatch
+    freshAi?: boolean
+    benefits?: BenefitRow[]
+  },
+): HabitRow {
+  const next: HabitRow = { ...row }
+  if (input.name !== undefined || input.aliases !== undefined) {
+    Object.assign(
+      next,
+      cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
+    )
+  }
+  if (input.plan !== undefined) {
+    const plan = checkPlan(withPlan(toHabit(row).plan, input.plan))
+    Object.assign(next, plan, { planStart: ctx.dayOf() })
+  }
+  if (input.freshAi !== undefined) next.freshAi = input.freshAi
+  if (input.benefits !== undefined) next.benefits = input.benefits
+  const { id, ...set } = next
+  ctx.db.update(habits).set(set).where(eq(habits.id, id)).run()
+  ctx.log.info(
+    {
+      habit: id,
+      renamed: next.name !== row.name,
+      plan: input.plan !== undefined,
+      freshAi: next.freshAi,
+      benefits: next.benefits.length,
+    },
+    'habit changed',
+  )
+  changed(ctx, id)
+  return next
+}
+
+export function archive(ctx: PluginContext, row: HabitRow): void {
+  ctx.db
+    .update(habits)
+    .set({ archivedAt: ctx.now().toISOString() })
+    .where(eq(habits.id, row.id))
+    .run()
+  ctx.log.info({ habit: row.id }, 'habit archived')
+  changed(ctx, row.id)
+}
+
+/** The habit's entries from `fromDay` to `toDay` (inclusive), oldest first. */
+export function entriesOf(
+  ctx: PluginContext,
+  habitId: string,
+  fromDay: string,
+  toDay?: string,
+): EntryRow[] {
+  return ctx.db
+    .select({ kind: entries.kind, at: entries.at, day: entries.day })
+    .from(entries)
+    .where(
+      and(
+        eq(entries.habitId, habitId),
+        gte(entries.day, fromDay),
+        ...(toDay === undefined ? [] : [lte(entries.day, toDay)]),
+      ),
+    )
+    .orderBy(asc(entries.at), asc(entries.id))
+    .all()
+}
+
+export function statusOf(ctx: PluginContext, row: HabitRow): z.output<typeof Status> {
+  const today = ctx.dayOf()
+  const window = addDays(today, -STATUS_DAYS)
+  const from = row.planStart < window ? row.planStart : window
+  return habitStatus({
+    habit: {
+      id: row.id,
+      name: row.name,
+      plan: toHabit(row).plan,
+      planStart: row.planStart,
+      benefits: row.benefits,
+      createdDay: ctx.dayOf(new Date(row.createdAt)),
+    },
+    entries: entriesOf(ctx, row.id, from),
+    now: ctx.now(),
+    today,
+  })
+}
+
+/**
+ * Logs a decision. With a check-in id, a second log for the same check-in changes nothing and
+ * returns the first one.
+ */
+export function logEntry(
+  ctx: PluginContext,
+  row: HabitRow,
+  input: { kind: 'had' | 'waited'; at?: string; checkInId?: string },
+): { entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' } {
+  if (input.checkInId !== undefined) {
+    const [before] = ctx.db
+      .select({ id: entries.id, at: entries.at, kind: entries.kind })
+      .from(entries)
+      .where(and(eq(entries.habitId, row.id), eq(entries.checkInId, input.checkInId)))
+      .all()
+    if (before !== undefined) {
+      return { entryId: before.id, at: before.at, alreadyLogged: true, kind: before.kind }
+    }
+  }
+  const now = ctx.now()
+  const at = input.at === undefined ? now : new Date(input.at)
+  if (at.getTime() > now.getTime() + 60_000) {
+    throw new ActionError('future_time', "That time hasn't happened yet.")
+  }
+  if (now.getTime() - at.getTime() > MAX_BACKDATE_DAYS * 86_400_000) {
+    throw new ActionError(
+      'too_old',
+      `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
+    )
+  }
+  const [saved] = ctx.db
+    .insert(entries)
+    .values({
+      habitId: row.id,
+      kind: input.kind,
+      at: at.toISOString(),
+      day: ctx.dayOf(at),
+      checkInId: input.checkInId ?? null,
+      createdAt: now.toISOString(),
+    })
+    .returning({ id: entries.id })
+    .all()
+  if (saved === undefined) throw new Error('the insert returned no row')
+  ctx.log.info(
+    { habit: row.id, kind: input.kind, backdated: input.at !== undefined },
+    'entry logged',
+  )
+  changed(ctx, row.id)
+  return { entryId: saved.id, at: at.toISOString(), alreadyLogged: false, kind: input.kind }
+}
+
+/** Removes an entry logged in the last UNDO_MINUTES minutes. */
+export function undoEntry(
+  ctx: PluginContext,
+  entryId: number,
+): { undone: boolean; message: string } {
+  const [entry] = ctx.db
+    .select({ id: entries.id, habitId: entries.habitId, createdAt: entries.createdAt })
+    .from(entries)
+    .where(eq(entries.id, entryId))
+    .all()
+  if (entry === undefined) return { undone: false, message: 'Already undone.' }
+  const age = ctx.now().getTime() - Date.parse(entry.createdAt)
+  if (age > UNDO_MINUTES * 60_000) {
+    return {
+      undone: false,
+      message: `Too late to undo: that's only possible for ${String(UNDO_MINUTES)} minutes.`,
+    }
+  }
+  ctx.db.delete(entries).where(eq(entries.id, entryId)).run()
+  ctx.log.info({ habit: entry.habitId }, 'entry undone')
+  changed(ctx, entry.habitId)
+  return { undone: true, message: 'Undone.' }
+}

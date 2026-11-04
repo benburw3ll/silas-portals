@@ -1,0 +1,318 @@
+// Quit That's public contract: what its widget, the assistant and HTTP callers see. No server
+// code here, so the widget imports it too. Names are public: once released, renaming an action
+// or event needs an alias.
+//
+// The owner keeps habits to quit or cut down on. Before each use they check in (the widget, or
+// the habit's name sent alone to the bot), see where they stand, then log "had" or "waited".
+// Each habit has a step-down plan: a daily limit that drops on a schedule down to a goal.
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+export const MAX_HABITS = 20
+export const MAX_ALIASES = 5
+export const MAX_BENEFITS = 30
+/** How long after logging an entry it can still be undone. */
+export const UNDO_MINUTES = 30
+/** How far back an entry may be logged after the fact. */
+export const MAX_BACKDATE_DAYS = 7
+/** The baseline week a plan without a start limit measures first. */
+export const BASELINE_DAYS = 7
+/** A step is held when the limit was passed on more days than this in its period. */
+export const HOLD_AFTER_DAYS_OVER = 2
+
+const Day = z.iso.date()
+const At = z.iso.datetime()
+const Count = z.number().int().min(0)
+
+export const Verdict = z.enum(['measuring', 'moderation', 'cutting-down', 'excessive'])
+export const Kind = z.enum(['had', 'waited'])
+
+const HabitRef = z
+  .string()
+  .min(1)
+  .max(64)
+  .describe('The habit: its name, one of its aliases, or its id.')
+const Name = z.string().min(1).max(40)
+const Aliases = z
+  .array(z.string().min(1).max(40))
+  .max(MAX_ALIASES)
+  .describe('Other words that, sent alone to the bot, start a check-in for this habit.')
+
+export const Benefit = z.object({
+  afterMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(525_600)
+    .describe('Minutes after the last use when this benefit begins.'),
+  kind: z.enum(['mental', 'physical']),
+  text: z.string().min(1).max(200),
+})
+
+export const PlanSettings = z.object({
+  startLimit: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .nullable()
+    .describe(
+      'The first daily limit, or null to measure a baseline week first and start from its average.',
+    ),
+  goal: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe('The daily limit the plan steps down to; 0 means quitting.'),
+  stepBy: z.number().int().min(1).max(20).describe('How much the daily limit drops at each step.'),
+  stepEveryDays: z.number().int().min(1).max(60).describe('Days between steps.'),
+})
+
+export const Habit = z.object({
+  id: z.string(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+  plan: PlanSettings,
+  /** The owner's day the plan started. */
+  planStart: Day,
+  benefits: z.array(Benefit),
+  freshAi: z.boolean(),
+})
+
+export const PlanState = z.object({
+  phase: z.enum(['measuring', 'stepping', 'goal']),
+  /** Today's limit; null while measuring. */
+  limit: Count.nullable(),
+  /** Day n of the baseline week, while measuring. */
+  measuringDay: z.number().int().min(1).nullable(),
+  /** When the limit next drops (while measuring: when the plan starts); null at the goal. */
+  nextStepOn: Day.nullable(),
+  /** The limit from then, unless the step is held; null at the goal or while measuring. */
+  nextLimit: Count.nullable(),
+  /** The last step was held: the limit was passed on too many days. */
+  held: z.boolean(),
+})
+
+export const Status = z.object({
+  habitId: z.string(),
+  name: z.string(),
+  today: Day,
+  /** Uses today. */
+  count: Count,
+  /** Urges waited out today. */
+  waited: Count,
+  plan: PlanState,
+  lastAt: At.nullable(),
+  minutesSinceLast: Count.nullable(),
+  /** The median time between uses over the last 7 days. */
+  usualGapMinutes: Count.nullable(),
+  /** Uses yesterday, up to this time of day. */
+  sameTimeYesterday: Count,
+  /** Daily average over the 7 days before today, and the 7 before those (null with too few days). */
+  avg7: z.number().nullable(),
+  prevAvg7: z.number().nullable(),
+  verdict: Verdict,
+  /** One line with the numbers behind the verdict. */
+  reason: z.string(),
+  benefits: z.object({
+    /** Already earned since the last use: the latest ones. */
+    earned: z.array(Benefit),
+    /** Next, with the minutes still to wait. */
+    ahead: z.array(Benefit.extend({ inMinutes: Count })),
+  }),
+})
+
+export const CheckIn = Status.extend({
+  /** Pass it to quit-that.log, so the decision is logged once. */
+  checkInId: z.string(),
+  freshAi: z.boolean(),
+})
+
+export const habits = defineAction({
+  name: 'quit-that.habits',
+  description:
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, and a verdict (measuring, moderation, cutting down or excessive). Use for questions about these habits.",
+  input: z.object({}),
+  output: z.object({
+    today: Day,
+    habits: z.array(Status.omit({ benefits: true }).extend({ aliases: z.array(z.string()) })),
+  }),
+})
+
+export const checkIn = defineAction({
+  name: 'quit-that.checkIn',
+  description:
+    "Quit That: the check-in the owner does before having one: today's count and limit, the last use, the verdict and the benefits of waiting longer. Logs nothing: log the decision with quit-that.log.",
+  input: z.object({ habit: HabitRef }),
+  output: CheckIn,
+})
+
+export const LogResult = z.object({
+  entryId: z.number().int(),
+  habitId: z.string(),
+  kind: Kind,
+  at: At,
+  /** This check-in's decision was logged before; nothing changed. */
+  alreadyLogged: z.boolean(),
+  count: Count,
+  waited: Count,
+  limit: Count.nullable(),
+  verdict: Verdict,
+})
+
+export const log = defineAction({
+  name: 'quit-that.log',
+  description:
+    'Quit That: record that the owner had one ("had") or waited out an urge ("waited"), now or earlier today. Returns how many that makes today, against the limit.',
+  input: z.object({
+    habit: HabitRef,
+    kind: Kind.default('had').describe('"had" for a use, "waited" for an urge waited out.'),
+    at: At.optional().describe(
+      `When it happened (UTC ISO time), if not now; at most ${String(MAX_BACKDATE_DAYS)} days ago.`,
+    ),
+    checkInId: z
+      .string()
+      .min(1)
+      .max(32)
+      .optional()
+      .describe('The check-in this answers, so the same decision is never logged twice.'),
+  }),
+  output: LogResult,
+  mutates: true,
+})
+
+export const history = defineAction({
+  name: 'quit-that.history',
+  description:
+    'Quit That: uses, urges waited out and the limit for each day of a range (default the last 14 days), for one habit or all of them. Use for questions about progress over time.',
+  input: z.object({
+    habit: HabitRef.optional().describe('One habit (name, alias or id); all habits when left out.'),
+    from: Day.optional().describe('First day, inclusive (YYYY-MM-DD).'),
+    to: Day.optional().describe('Last day, inclusive (YYYY-MM-DD); default today.'),
+  }),
+  output: z.object({
+    from: Day,
+    to: Day,
+    habits: z.array(
+      z.object({
+        habitId: z.string(),
+        name: z.string(),
+        had: Count,
+        waited: Count,
+        days: z.array(z.object({ day: Day, had: Count, waited: Count, limit: Count.nullable() })),
+      }),
+    ),
+  }),
+})
+
+export const addHabit = defineAction({
+  name: 'quit-that.addHabit',
+  description:
+    'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. Its benefits list is drafted in the widget.',
+  input: z.object({
+    name: Name.describe("The habit's name, as the owner says it."),
+    aliases: Aliases.optional(),
+    plan: PlanSettings.partial().optional().describe('Any part of the plan; the rest is default.'),
+  }),
+  output: Habit,
+  mutates: true,
+})
+
+export const updateHabit = defineAction({
+  name: 'quit-that.updateHabit',
+  description:
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, or change its plan. A plan change restarts the plan from today; the history stays.',
+  input: z.object({
+    habit: HabitRef,
+    name: Name.optional().describe('A new name.'),
+    aliases: Aliases.optional(),
+    plan: PlanSettings.partial()
+      .optional()
+      .describe('The parts of the plan to change; the plan restarts from today.'),
+    freshAi: z
+      .boolean()
+      .optional()
+      .describe('A fresh AI take on every check-in (costs a little AI).'),
+  }),
+  output: Habit,
+  mutates: true,
+})
+
+export const archiveHabit = defineAction({
+  name: 'quit-that.archiveHabit',
+  description: 'Quit That: stop tracking a habit. Its history stays in the database.',
+  input: z.object({ habit: HabitRef }),
+  output: z.object({ habitId: z.string() }),
+  mutates: true,
+  tool: false,
+})
+
+export const setBenefits = defineAction({
+  name: 'quit-that.setBenefits',
+  description: "Quit That: replace a habit's list of benefits of waiting.",
+  input: z.object({ habit: HabitRef, benefits: z.array(Benefit).max(MAX_BENEFITS) }),
+  output: Habit,
+  mutates: true,
+  tool: false,
+})
+
+export const draftBenefits = defineAction({
+  name: 'quit-that.draftBenefits',
+  description: "Quit That: has Claude draft a habit's benefits of waiting, replacing its list.",
+  input: z.object({ habit: HabitRef }),
+  output: Habit,
+  mutates: true,
+  tool: false,
+  timeoutMs: 90_000,
+})
+
+export const FreshTake = z.object({
+  /** Claude's take, or null when it couldn't give one. */
+  text: z.string().nullable(),
+  /** Why there is no take (a cap reached, Claude down…), for the owner. */
+  note: z.string().nullable(),
+})
+
+export const freshTake = defineAction({
+  name: 'quit-that.freshTake',
+  description: "Quit That: a fresh, short AI take on a check-in, from today's numbers.",
+  input: z.object({ habit: HabitRef }),
+  output: FreshTake,
+  tool: false,
+  timeoutMs: 30_000,
+})
+
+export const undo = defineAction({
+  name: 'quit-that.undo',
+  description: `Quit That: removes an entry logged in the last ${String(UNDO_MINUTES)} minutes.`,
+  input: z.object({ entryId: z.number().int().min(1) }),
+  output: z.object({ undone: z.boolean(), message: z.string() }),
+  mutates: true,
+  tool: false,
+})
+
+export const dashboard = defineAction({
+  name: 'quit-that.dashboard',
+  description: 'Everything the Quit That widget shows.',
+  input: z.object({}),
+  output: z.object({
+    today: Day,
+    habits: z.array(
+      z.object({
+        habit: Habit,
+        status: Status,
+        /** Uses on each of the last 14 days, oldest first, today last. */
+        last14: z.array(Count),
+      }),
+    ),
+    updatedAt: At,
+  }),
+  tool: false,
+})
+
+export const updated = defineEvent({
+  topic: 'quit-that.updated',
+  description: 'Sent when a habit or its entries change. Carries no names.',
+  payload: z.object({ at: At, habitId: z.string().nullable() }),
+})

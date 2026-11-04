@@ -1,0 +1,206 @@
+// Quit That on the server: habits to quit or cut down on, each with a step-down daily limit.
+// - The owner checks in before each use (the widget, or the habit's name sent to the bot), sees
+//   where they stand, and logs "had" or "waited".
+// - Its data is in core's database only (ADR-0013); it replaces nothing in v0.1, so it runs in
+//   write mode from the start.
+// - Claude is called only to draft a habit's benefits once, and for a fresh take when asked or
+//   when the habit's switch is on (ai.ts). Check-ins themselves never call it.
+// Logs carry habit ids, counts and costs, never names.
+import { ActionError, definePlugin, implement, type PluginContext } from '@widgetbutler/sdk'
+import {
+  addHabit,
+  archiveHabit,
+  checkIn,
+  dashboard,
+  draftBenefits,
+  freshTake,
+  habits,
+  history,
+  log,
+  setBenefits,
+  undo,
+  updated,
+  updateHabit,
+} from '../contract.ts'
+import { manifest } from '../manifest.ts'
+import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
+import { addDays, dayRange, daysBetween } from './days.ts'
+import {
+  active,
+  archive,
+  create,
+  entriesOf,
+  logEntry,
+  newCheckInId,
+  resolve,
+  statusOf,
+  toHabit,
+  undoEntry,
+  update,
+  type HabitRow,
+} from './habits.ts'
+import { planFor } from './plan.ts'
+import { quitCommand } from './telegram.ts'
+
+/** history's default range and its longest. */
+const HISTORY_DAYS = 14
+const MAX_HISTORY_DAYS = 366
+
+/** Uses per day over a range, and each day's limit under the habit's plan. */
+function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
+  const start = row.planStart < from ? row.planStart : from
+  const list = entriesOf(ctx, row.id, start, to)
+  const had = new Map<string, number>()
+  const waited = new Map<string, number>()
+  for (const e of list) {
+    const m = e.kind === 'had' ? had : waited
+    m.set(e.day, (m.get(e.day) ?? 0) + 1)
+  }
+  const hadOn = (day: string) => had.get(day) ?? 0
+  const plan = toHabit(row).plan
+  return dayRange(from, to).map((day) => ({
+    day,
+    had: hadOn(day),
+    waited: waited.get(day) ?? 0,
+    limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
+  }))
+}
+
+export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
+  const freshTimeoutMs = opts.freshTimeoutMs ?? FRESH_TIMEOUT_MS
+  return definePlugin({
+    manifest,
+    actions: [
+      implement(habits, (_input, ctx) => ({
+        today: ctx.dayOf(),
+        // The output schema leaves the benefits out, which keeps the assistant's answer short.
+        habits: active(ctx).map((row) => ({ ...statusOf(ctx, row), aliases: row.aliases })),
+      })),
+
+      implement(checkIn, ({ habit }, ctx) => {
+        const row = resolve(ctx, habit)
+        return { ...statusOf(ctx, row), checkInId: newCheckInId(), freshAi: row.freshAi }
+      }),
+
+      implement(log, ({ habit, kind, at, checkInId }, ctx) => {
+        const row = resolve(ctx, habit)
+        const saved = logEntry(ctx, row, {
+          kind,
+          ...(at === undefined ? {} : { at }),
+          ...(checkInId === undefined ? {} : { checkInId }),
+        })
+        const s = statusOf(ctx, row)
+        return {
+          entryId: saved.entryId,
+          habitId: row.id,
+          kind: saved.kind,
+          at: saved.at,
+          alreadyLogged: saved.alreadyLogged,
+          count: s.count,
+          waited: s.waited,
+          limit: s.plan.limit,
+          verdict: s.verdict,
+        }
+      }),
+
+      implement(history, ({ habit, from, to }, ctx) => {
+        const today = ctx.dayOf()
+        const last = to ?? today
+        const first = from ?? addDays(last, -(HISTORY_DAYS - 1))
+        if (first > last) throw new ActionError('bad_range', '"from" must be on or before "to".')
+        if (daysBetween(first, last) >= MAX_HISTORY_DAYS) {
+          throw new ActionError('bad_range', `At most ${String(MAX_HISTORY_DAYS)} days at a time.`)
+        }
+        const rows = habit === undefined ? active(ctx) : [resolve(ctx, habit)]
+        return {
+          from: first,
+          to: last,
+          habits: rows.map((row) => {
+            const days = daysOf(ctx, row, first, last)
+            return {
+              habitId: row.id,
+              name: row.name,
+              had: days.reduce((n, d) => n + d.had, 0),
+              waited: days.reduce((n, d) => n + d.waited, 0),
+              days,
+            }
+          }),
+        }
+      }),
+
+      implement(addHabit, ({ name, aliases, plan }, ctx) =>
+        toHabit(
+          create(ctx, {
+            name,
+            ...(aliases === undefined ? {} : { aliases }),
+            ...(plan === undefined ? {} : { plan }),
+          }),
+        ),
+      ),
+
+      implement(updateHabit, ({ habit, name, aliases, plan, freshAi }, ctx) =>
+        toHabit(
+          update(ctx, resolve(ctx, habit), {
+            ...(name === undefined ? {} : { name }),
+            ...(aliases === undefined ? {} : { aliases }),
+            ...(plan === undefined ? {} : { plan }),
+            ...(freshAi === undefined ? {} : { freshAi }),
+          }),
+        ),
+      ),
+
+      implement(archiveHabit, ({ habit }, ctx) => {
+        const row = resolve(ctx, habit)
+        archive(ctx, row)
+        return { habitId: row.id }
+      }),
+
+      implement(setBenefits, ({ habit, benefits }, ctx) =>
+        toHabit(update(ctx, resolve(ctx, habit), { benefits: cleanBenefits(benefits) })),
+      ),
+
+      implement(draftBenefits, async ({ habit }, ctx) => {
+        const row = resolve(ctx, habit)
+        const reply = await ctx.ai.askJson(DraftReply, draftRequest(row.name))
+        const benefits = cleanBenefits(reply.output.benefits)
+        if (benefits.length === 0) {
+          throw new ActionError(
+            'no_benefits',
+            'The AI gave no benefits. Try again, or add your own.',
+          )
+        }
+        ctx.log.info(
+          { habit: row.id, usd: reply.usd, benefits: benefits.length },
+          'benefits drafted',
+        )
+        // The habit may have changed while Claude worked: save onto the latest version.
+        return toHabit(update(ctx, resolve(ctx, row.id), { benefits }))
+      }),
+
+      implement(freshTake, async ({ habit }, ctx) =>
+        freshTakeFor(ctx, statusOf(ctx, resolve(ctx, habit)), freshTimeoutMs),
+      ),
+
+      implement(undo, ({ entryId }, ctx) => undoEntry(ctx, entryId)),
+
+      implement(dashboard, (_input, ctx) => {
+        const today = ctx.dayOf()
+        const from = addDays(today, -13)
+        return {
+          today,
+          habits: active(ctx).map((row) => ({
+            habit: toHabit(row),
+            status: statusOf(ctx, row),
+            last14: daysOf(ctx, row, from, today).map((d) => d.had),
+          })),
+          updatedAt: ctx.now().toISOString(),
+        }
+      }),
+    ],
+    events: [updated],
+    commands: [quitCommand({ freshTimeoutMs })],
+    migrations: new URL('../migrations/', import.meta.url),
+  })
+}
+
+export default quitThatPlugin()
