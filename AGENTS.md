@@ -114,7 +114,7 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All l
 
 ### Start / restart
 
-- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget `.lnk.disabled` files and `archive\startup\*.lnk` are only kept for rollback. The new desktop shell starts itself, from `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
+- Login start: Startup shortcut `WidgetButler.lnk` -> `wscript hub\start-hub.vbs` -> `node hub\hub.mjs`. That is the only active Startup shortcut. The supervisor starts each widget and the Ring server through `hub\run-hidden.vbs` (`spawnWidget`): a hidden console, so Windows Terminal never opens a window for it in Alt+Tab. The old per-widget shortcuts are kept only in `archive\startup\*.lnk`, for rollback. Never leave a renamed or disabled file in the Startup folder: Windows tries to open every file there at login, and one it has no app for (such as `*.lnk.disabled`) brings up "How do you want to open this file?" at each login. The tray's "Start at login" parks `WidgetButler.lnk` in `data\hub\` while it's off. The new desktop shell starts itself, from `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
 - Restart the hub (widgets keep running):
   ```powershell
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? CommandLine -match 'hub\.mjs' | % { Stop-Process -Id $_.ProcessId -Force }
