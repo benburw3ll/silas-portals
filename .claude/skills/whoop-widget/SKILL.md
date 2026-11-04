@@ -1,6 +1,6 @@
 ---
 name: whoop-widget
-description: The WHOOP desktop widget in WidgetButler (recovery, strain and sleep dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, WHOOP login/tokens, whoop-fetch.ps1 or data\whoop\latest.json.
+description: The WHOOP desktop widget in WidgetButler (recovery, strain and sleep dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, its login and tokens, the fetch script whoop-fetch.ps1 or data\whoop\latest.json.
 ---
 
 # WHOOP widget
