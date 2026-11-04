@@ -429,7 +429,7 @@ function PlanFields({ plan, onChange }: { plan: Plan; onChange: (plan: Plan) => 
   return (
     <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
       <legend style={{ ...muted, padding: 0 }}>Step-down plan</legend>
-      <label style={row}>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
         <input
           type="checkbox"
           checked={measuring}
@@ -568,7 +568,7 @@ function AddHabit({ onDone }: { onDone: () => void }) {
           <Button type="submit" variant="primary" disabled={add.isPending || name.trim() === ''}>
             Add
           </Button>
-          <span style={muted}>Claude then drafts its benefits (about 1–2¢, once).</span>
+          <span style={muted}>Claude then drafts its benefits (under 1¢, once).</span>
         </div>
       </form>
     </Card>
@@ -606,60 +606,67 @@ function BenefitEditor({
     <div>
       {benefits.map((b, i) => {
         const after = split(b.afterMinutes)
+        // The text on its own line, so it has the widget's width; its timing and kind below.
         return (
-          <div key={i} style={{ ...row, marginBottom: 4 }}>
-            <input
-              aria-label={`Benefit ${String(i + 1)}: after`}
-              type="number"
-              min={1}
-              style={number}
-              value={after.value}
-              onChange={(e) => {
-                set(i, { afterMinutes: toMinutes(Number(e.currentTarget.value) || 1, after.unit) })
-              }}
-            />
-            <select
-              aria-label={`Benefit ${String(i + 1)}: unit`}
-              style={field}
-              value={after.unit}
-              onChange={(e) => {
-                set(i, { afterMinutes: toMinutes(after.value, e.currentTarget.value as Unit) })
-              }}
-            >
-              {UNITS.map((u) => (
-                <option key={u.unit} value={u.unit}>
-                  {u.unit}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={`Benefit ${String(i + 1)}: kind`}
-              style={field}
-              value={b.kind}
-              onChange={(e) => {
-                set(i, { kind: e.currentTarget.value === 'physical' ? 'physical' : 'mental' })
-              }}
-            >
-              <option value="mental">mental</option>
-              <option value="physical">physical</option>
-            </select>
+          <div key={i} style={{ marginBottom: 8 }}>
             <input
               aria-label={`Benefit ${String(i + 1)}: text`}
+              placeholder="What waiting this long brings"
               maxLength={200}
-              style={{ ...field, flex: 1 }}
+              style={{ ...field, width: '100%', boxSizing: 'border-box' }}
               value={b.text}
               onChange={(e) => {
                 set(i, { text: e.currentTarget.value })
               }}
             />
-            <Button
-              aria-label={`Remove benefit ${String(i + 1)}`}
-              onClick={() => {
-                onChange(benefits.filter((_, j) => j !== i))
-              }}
-            >
-              ✕
-            </Button>
+            <div style={{ ...row, marginTop: 4 }}>
+              <span style={{ ...muted, margin: 0 }}>after</span>
+              <input
+                aria-label={`Benefit ${String(i + 1)}: after`}
+                type="number"
+                min={1}
+                style={number}
+                value={after.value}
+                onChange={(e) => {
+                  set(i, {
+                    afterMinutes: toMinutes(Number(e.currentTarget.value) || 1, after.unit),
+                  })
+                }}
+              />
+              <select
+                aria-label={`Benefit ${String(i + 1)}: unit`}
+                style={field}
+                value={after.unit}
+                onChange={(e) => {
+                  set(i, { afterMinutes: toMinutes(after.value, e.currentTarget.value as Unit) })
+                }}
+              >
+                {UNITS.map((u) => (
+                  <option key={u.unit} value={u.unit}>
+                    {u.unit}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={`Benefit ${String(i + 1)}: kind`}
+                style={field}
+                value={b.kind}
+                onChange={(e) => {
+                  set(i, { kind: e.currentTarget.value === 'physical' ? 'physical' : 'mental' })
+                }}
+              >
+                <option value="mental">mental</option>
+                <option value="physical">physical</option>
+              </select>
+              <Button
+                aria-label={`Remove benefit ${String(i + 1)}`}
+                onClick={() => {
+                  onChange(benefits.filter((_, j) => j !== i))
+                }}
+              >
+                ✕
+              </Button>
+            </div>
           </div>
         )
       })}

@@ -48,7 +48,7 @@ Always through `ctx.ai`, so capped and counted as `core:quit-that`. The prompts 
 
 | Action                    | When                                                                                  | Model, limits                                | Cost                   |
 | ------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------- |
-| `quit-that.draftBenefits` | Once, when a habit is added in the widget, and on "Re-draft with AI"                  | Sonnet 5.5, effort low, 1,500 tokens at most | About 1–2¢             |
+| `quit-that.draftBenefits` | Once, when a habit is added in the widget, and on "Re-draft with AI"                  | Sonnet 5.5, effort low, 1,500 tokens at most | Under 1¢ (about 0.7¢)  |
 | `quit-that.freshTake`     | On the ✨ button, or on every check-in while the habit's "Fresh AI take" switch is on | Haiku 5.5, effort low, 500 tokens at most    | A small fraction of 1¢ |
 
 A fresh take that's refused (a cap reached), fails or takes over 10 seconds falls back to the saved benefits, with a note saying why.

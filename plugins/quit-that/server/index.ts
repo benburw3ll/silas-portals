@@ -6,7 +6,14 @@
 // - Claude is called only to draft a habit's benefits once, and for a fresh take when asked or
 //   when the habit's switch is on (ai.ts). Check-ins themselves never call it.
 // Logs carry habit ids, counts and costs, never names.
-import { ActionError, definePlugin, implement, type PluginContext } from '@widgetbutler/sdk'
+import {
+  ActionError,
+  definePlugin,
+  implement,
+  type AiJsonReply,
+  type PluginContext,
+} from '@widgetbutler/sdk'
+import type { z } from 'zod'
 import {
   addHabit,
   archiveHabit,
@@ -161,7 +168,20 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
 
       implement(draftBenefits, async ({ habit }, ctx) => {
         const row = resolve(ctx, habit)
-        const reply = await ctx.ai.askJson(DraftReply, draftRequest(row.name))
+        let reply: AiJsonReply<z.output<typeof DraftReply>>
+        try {
+          reply = await ctx.ai.askJson(DraftReply, draftRequest(row.name))
+        } catch (err) {
+          // A cap reached or Claude down already says so; anything else (a reply that doesn't
+          // fit the schema, say) gets a message the widget can show.
+          if (err instanceof ActionError) throw err
+          ctx.log.warn({ err, habit: row.id }, 'benefits draft failed')
+          throw new ActionError(
+            'draft_failed',
+            "Claude's answer couldn't be used. Try again, or add your own.",
+            503,
+          )
+        }
         const benefits = cleanBenefits(reply.output.benefits)
         if (benefits.length === 0) {
           throw new ActionError(

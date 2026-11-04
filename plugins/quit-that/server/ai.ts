@@ -1,5 +1,5 @@
 // What Quit That asks Claude, always through ctx.ai (capped and counted as core:quit-that):
-// - a habit's benefits of waiting, drafted once when it's added (Sonnet, about 1–2¢);
+// - a habit's benefits of waiting, drafted once when it's added (Sonnet, under 1¢);
 // - a fresh take on a check-in, on request or on every check-in when the habit's switch is on
 //   (Haiku, a small fraction of a cent).
 // The prompts are generic: Claude gets the habit's name and the numbers, never the owner's

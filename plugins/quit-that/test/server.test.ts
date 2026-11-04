@@ -219,6 +219,10 @@ describe('AI', () => {
     await expect(call(draftBenefits, { habit: 'Habit A' }, empty.ctx)).rejects.toThrow(
       'The AI gave no benefits.',
     )
+    const garbled = make(T0, { json: () => ({ nope: true }) })
+    await expect(call(draftBenefits, { habit: 'Habit A' }, garbled.ctx)).rejects.toThrow(
+      "Claude's answer couldn't be used. Try again, or add your own.",
+    )
   })
 
   it('gives a fresh take, or a note when Claude refuses, fails or is slow', async () => {
