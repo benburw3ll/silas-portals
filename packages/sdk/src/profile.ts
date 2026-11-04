@@ -30,6 +30,18 @@ export const Units = z.object({
 })
 export type Units = z.output<typeof Units>
 
+/** An absolute folder: a drive path, a UNC share or a POSIX path. */
+const Folder = z
+  .string()
+  .trim()
+  .min(1)
+  .max(260)
+  .refine((p) => /^(?:[A-Za-z]:[\\/]|\\\\[^\\]|\/)/.test(p), 'must be an absolute folder')
+  .refine((p) => !p.split(/[\\/]/).includes('..'), 'may not contain ".."')
+
+/** Where plugins export readable copies of their data (ADR-0012); null means the default. */
+export const ExportFolders = z.array(Folder).min(1).max(4).nullable()
+
 export const OwnerProfile = z.object({
   /** What the app and the assistant call the owner. Empty until set. */
   name: z.string().trim().max(100),
@@ -38,6 +50,12 @@ export const OwnerProfile = z.object({
   units: Units,
   /** What the owner wants the AI to know about them. Sent only with requests that ask for it. */
   aboutMe: z.string().trim().max(4000),
+  /**
+   * Export folders, in order: plugins write `<folder>\<plugin name>\…` in each, and read their
+   * imports from the first. Null until set: core then uses Documents, plus OneDrive when
+   * Documents isn't inside it. They name the owner's folders, so only admins see them.
+   */
+  exportFolders: ExportFolders.default(null),
 })
 export type OwnerProfile = z.output<typeof OwnerProfile>
 
@@ -48,6 +66,7 @@ export const OwnerProfilePatch = z
     timeZone: TimeZone,
     units: z.strictObject(Units.partial().shape),
     aboutMe: OwnerProfile.shape.aboutMe,
+    exportFolders: ExportFolders,
   })
   .partial()
 export type OwnerProfilePatch = z.output<typeof OwnerProfilePatch>

@@ -18,7 +18,12 @@ export function SettingsPage() {
       <p className={styles.lead}>Who WidgetButler is for. Stored in core, never in code.</p>
       {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
       {/* The form starts from the first profile loaded and keeps its own edits from there. */}
-      {profile.data !== undefined && <ProfileForm initial={profile.data.profile} />}
+      {profile.data !== undefined && (
+        <ProfileForm
+          initial={profile.data.profile}
+          foldersInUse={profile.data.exportFoldersInUse ?? []}
+        />
+      )}
       <Card title="Connections" accent="info">
         <p className={styles.muted}>
           Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
@@ -28,10 +33,26 @@ export function SettingsPage() {
   )
 }
 
-function ProfileForm({ initial }: { initial: OwnerProfile }) {
+/** One folder per line; no lines means the default. */
+const parseFolders = (text: string): string[] | null => {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '')
+  return lines.length === 0 ? null : lines
+}
+
+function ProfileForm({
+  initial,
+  foldersInUse,
+}: {
+  initial: OwnerProfile
+  foldersInUse: readonly string[]
+}) {
   const client = useCore()
   const queryClient = useQueryClient()
   const [form, setForm] = useState(initial)
+  const [folders, setFolders] = useState((initial.exportFolders ?? []).join('\n'))
   const save = useMutation<z.output<typeof Profile>, CoreError, OwnerProfile>({
     mutationFn: (body) => client.request('PATCH', '/v1/profile', Profile, { body }),
     onSuccess: (saved) => {
@@ -43,7 +64,7 @@ function ProfileForm({ initial }: { initial: OwnerProfile }) {
   }
   const onSubmit = (e: SyntheticEvent) => {
     e.preventDefault()
-    save.mutate(form)
+    save.mutate({ ...form, exportFolders: parseFolders(folders) })
   }
   return (
     <Card title="Owner profile" accent="gold">
@@ -108,6 +129,19 @@ function ProfileForm({ initial }: { initial: OwnerProfile }) {
             maxLength={4000}
             onChange={(e) => {
               set('aboutMe', e.currentTarget.value)
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          Export folders, one per line. Plugins keep readable copies of their data in each one,
+          under the plugin's name. Leave it empty for the default: Documents, plus OneDrive when
+          Documents isn't already in it.
+          <textarea
+            value={folders}
+            placeholder={foldersInUse.join('\n')}
+            rows={3}
+            onChange={(e) => {
+              setFolders(e.currentTarget.value)
             }}
           />
         </label>

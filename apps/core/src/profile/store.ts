@@ -7,6 +7,7 @@ import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
+import { defaultExportFolders } from '../plugins/exports.ts'
 import { systemTimeZone } from '../time.ts'
 
 const ROW = { owner: 'core', key: 'profile' } as const
@@ -17,6 +18,7 @@ export function defaultProfile(): OwnerProfile {
     timeZone: systemTimeZone(),
     units: { weight: 'kg', length: 'cm', temperature: 'c' },
     aboutMe: '',
+    exportFolders: null,
   }
 }
 
@@ -55,6 +57,11 @@ export class ProfileStore {
 
   timeZone(): string {
     return this.get().timeZone
+  }
+
+  /** The export folders in use: the saved ones, or the default (ADR-0012). */
+  exportFolders(): string[] {
+    return this.get().exportFolders ?? defaultExportFolders()
   }
 
   /** When the profile was last saved; null while the defaults apply. */

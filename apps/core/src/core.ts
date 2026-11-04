@@ -30,6 +30,7 @@ import { LayoutStore } from './layout/store.ts'
 import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
+import { ExportService } from './plugins/exports.ts'
 import { PluginHost } from './plugins/host.ts'
 import { PluginModes } from './plugins/modes.ts'
 import { importProfile } from './profile/import.ts'
@@ -168,6 +169,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       legacyRoot: config.legacyRoot,
       db: db.orm,
       modes,
+      exports: new ExportService({ folders: () => profile.exportFolders(), log }),
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
         new AssistantActions({ store: assistantStore, assistant: () => assistant }),

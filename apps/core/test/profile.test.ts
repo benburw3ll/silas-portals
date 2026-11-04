@@ -10,6 +10,7 @@ import { settings } from '../src/db/schema/core.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
+import { defaultExportFolders } from '../src/plugins/exports.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { importProfile } from '../src/profile/import.ts'
@@ -67,6 +68,7 @@ describe('ProfileStore', () => {
       timeZone: systemTimeZone(),
       units: { weight: 'kg', length: 'cm', temperature: 'c' },
       aboutMe: '',
+      exportFolders: null,
     })
   })
 
@@ -81,8 +83,41 @@ describe('ProfileStore', () => {
       timeZone: 'UTC',
       units: { weight: 'lb', length: 'cm', temperature: 'c' },
       aboutMe: '',
+      exportFolders: null,
     })
     expect(again.updatedAt).not.toBeNull()
+  })
+
+  it('reads a profile saved before it had export folders, and sets and clears them', async () => {
+    const db = await freshDb()
+    await db.orm.insert(settings).values({
+      owner: 'core',
+      key: 'profile',
+      value: {
+        name: 'Sam',
+        timeZone: 'UTC',
+        units: { weight: 'kg', length: 'cm', temperature: 'c' },
+        aboutMe: '',
+      },
+      updatedAt: '2026-11-02T12:00:00.000Z',
+    })
+    const store = await ProfileStore.open(db, silentLogger())
+    expect(store.get()).toMatchObject({ name: 'Sam', exportFolders: null })
+    expect(store.exportFolders()).toEqual(defaultExportFolders())
+    await store.update({ exportFolders: ['D:\\Exports', '\\\\nas\\share'] })
+    expect(store.exportFolders()).toEqual(['D:\\Exports', '\\\\nas\\share'])
+    await store.update({ exportFolders: null })
+    expect(store.exportFolders()).toEqual(defaultExportFolders())
+  })
+
+  it('checks export folders', () => {
+    const ok = (folders: unknown) => OwnerProfilePatch.safeParse({ exportFolders: folders }).success
+    expect(ok(['C:\\Data', '/srv/data', '\\\\nas\\x'])).toBe(true)
+    expect(ok(null)).toBe(true)
+    expect(ok(['relative\\dir'])).toBe(false)
+    expect(ok(['C:\\Data\\..\\Windows'])).toBe(false)
+    expect(ok([])).toBe(false)
+    expect(ok(['C:\\a', 'C:\\b', 'C:\\c', 'C:\\d', 'C:\\e'])).toBe(false)
   })
 
   it('falls back to the defaults if the stored row is broken', async () => {

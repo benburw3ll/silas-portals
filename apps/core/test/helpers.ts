@@ -107,6 +107,7 @@ export const testProfile = (overrides: Partial<OwnerProfile> = {}): OwnerProfile
   timeZone: 'UTC',
   units: { weight: 'kg', length: 'cm', temperature: 'c' },
   aboutMe: 'Likes short answers.',
+  exportFolders: null,
   ...overrides,
 })
 

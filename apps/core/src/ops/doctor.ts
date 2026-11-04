@@ -1,6 +1,7 @@
 // `cli doctor`: checks everything core depends on and says what to do about each problem.
 // It only reads: it never creates the data home, the database or a key, and never migrates.
 // Safe to run while core is running.
+import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
 import { pino } from 'pino'
 import { Budget, formatUsd } from '../ai/budget.ts'
@@ -117,6 +118,11 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
 
   if (db !== null && registry !== null) {
     try {
+      await checkExports(db, add, log)
+    } catch (err) {
+      add('Export folders', 'fail', message(err))
+    }
+    try {
       const replacing = (await PluginModes.open(db, registry.plugins)).replacing()
       if (replacing.length > 0) {
         const list = replacing.map((r) => `${r.plugin.manifest.id} ${r.mode}`).join(', ')
@@ -141,6 +147,17 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
 }
 
 type Add = (name: string, level: CheckLevel, detail: string) => void
+
+/** Whether the export folders in use exist (ADR-0012). Read-only: nothing is created. */
+async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
+  const profile = await ProfileStore.open(db, log)
+  const folders = profile.exportFolders()
+  const which = profile.get().exportFolders === null ? 'the default' : 'set in Settings'
+  const missing = folders.filter((f) => !existsSync(f))
+  if (missing.length === 0) add('Export folders', 'ok', `${folders.join(', ')} (${which})`)
+  else
+    add('Export folders', 'warn', `missing: ${missing.join(', ')} (${which}); exports there fail`)
+}
 
 async function checkKeyAndData(
   config: Config,

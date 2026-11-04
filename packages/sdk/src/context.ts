@@ -2,6 +2,7 @@ import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { EventContract } from './event.ts'
+import type { PluginExports } from './exports.ts'
 import type { PluginMode } from './mode.ts'
 import type { OwnerInfo } from './profile.ts'
 
@@ -40,6 +41,11 @@ export interface PluginContext {
   readonly ai: PluginAi
   /** The database, for this plugin's own tables. */
   readonly db: PluginDb
+  /**
+   * Readable copies in the owner's export folders (ADR-0012). Writing is refused in shadow mode;
+   * reading works in both, so a port reads v0.1's file from where it will export after cutover.
+   */
+  readonly exports: PluginExports
   /**
    * "shadow" until a plugin that replaces a v0.1 widget is cut over, then "write" (ADR-0012).
    * In shadow, core refuses the plugin's actions marked `mutates` and its AI calls; read v0.1's

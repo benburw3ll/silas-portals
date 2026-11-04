@@ -42,7 +42,7 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/jobs`                     | admin                        | Scheduled jobs with their last and next runs.                                                                                        |
 | `POST /v1/jobs/<name>/run`         | admin                        | Runs a job now (202), unless it is already running (409).                                                                            |
 | `GET /v1/ai/usage`                 | admin                        | AI spend today, this month and in total, the caps, and the cost held by calls in progress.                                           |
-| `GET /v1/profile`                  | any token                    | The owner's name, time zone and units; admins also get the "about me" text.                                                          |
+| `GET /v1/profile`                  | any token                    | The owner's name, time zone and units; admins also get the "about me" text, the export folders and `exportFoldersInUse`.             |
 | `PATCH /v1/profile`                | admin                        | Changes any profile fields (units one at a time); unknown fields get a 400.                                                          |
 | `GET /v1/layout`                   | admin                        | Each widget's lock and saved places (the shell's; see "Widget layout").                                                              |
 | `PUT /v1/layout/<widget>/position` | admin                        | Saves a widget's place for one setup: `{ setup, monitor, x, y }`.                                                                    |
@@ -65,6 +65,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
 - **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache, aboutOwner })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
 - **Tables** (ADR-0012): `ctx.db` is Drizzle on core's database. A plugin defines its tables in `server/schema.ts`, named `<id>_...`, and generates migrations into `migrations/` with its own `drizzle.config.ts` (`plugins/example` has one). `check-plugins` refuses a table or index without the prefix. Server tests use `testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
+- **Exports** (ADR-0012): `ctx.exports.write(path, data)` writes `<folder>\<plugin name>\<path>` in every export folder of the profile: atomically, with a `.bak` of the previous copy, and not at all when the bytes are the same. It answers one result per folder (`written`, `unchanged` or `failed` with a code such as `missing`), and refuses in shadow mode. `ctx.exports.read(path)` reads from the first folder in either mode, which is where a port finds v0.1's own file before its cutover. Logs name folders by index, never by path. Server tests get an in-memory folder: `fakeContext({ files })`.
 - **Modes** (ADR-0012): a plugin whose manifest `replaces` a v0.1 widget starts in `shadow`. There, core refuses its `mutates` actions (409 `read_only`) and its AI calls, and schedules only jobs without a `mode` or with `mode: 'shadow'`. `cli plugins mode <id> write` cuts it over: its writes, AI calls and `mode: 'write'` jobs work, the bridge stops offering the v0.1 actions it `replaces`, and the assistant answers that widget's area from core. Core reads modes at start, so restart the shell after a change. `ctx.mode()` tells plugin code which mode it is in.
 
 ## v0.1 actions (the forward bridge)
@@ -143,10 +144,11 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
 
 ## Owner profile
 
-- Name, time zone, units (weight, length, temperature) and an "about me" text for the AI, stored in `settings` (ADR-0007). Nothing personal lives in code: `pnpm check` refuses Windows user folders, hard-coded time zones outside tests, and the owner's name (read from `profile.local.json` in the checkout, when there is one).
+- Name, time zone, units (weight, length, temperature), an "about me" text for the AI, and the export folders (ADR-0012), stored in `settings` (ADR-0007). Nothing personal lives in code: `pnpm check` refuses Windows user folders, hard-coded time zones outside tests, and the owner's name (read from `profile.local.json` in the checkout, when there is one).
 - **Until it is saved,** neutral defaults apply and the time zone follows the machine's.
 - **The time zone** sets the owner's days everywhere: `ctx.dayOf()`, the daily and monthly AI caps, and job schedules.
 - **"About me"** goes only to admins and to AI requests that set `aboutOwner: true`; plugins never see it.
+- **Export folders:** at most four absolute folders, edited on the hub's Settings page; plugins write into each one and read imports from the first. Until they're set (`null`), core uses `<home>\Documents`, plus `%OneDrive%` when that exists and doesn't already hold Documents. They name the owner's folders, so only admins see them, and logs never do.
 - **First setup:** write `profile.local.json` in the v0.1 checkout (it is gitignored), with any of the fields:
 
   ```json
