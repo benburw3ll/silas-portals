@@ -14,6 +14,8 @@ profile.local.json
 *.png
 *.jpg
 *.pdf
+# except the README's mockups, rendered from docs/readme/src with made-up data
+!/docs/readme/*.png
 
 # Dependencies and build output
 node_modules/
