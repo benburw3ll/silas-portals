@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startCore } from '../src/core.ts'
-import { defaultExportFolders, ExportService, homeExportFolders } from '../src/plugins/exports.ts'
+import { ExportService } from '../src/plugins/exports.ts'
 import { silentLogger, testApp, testConfig } from './helpers.ts'
 
 let tmp: string
@@ -27,26 +27,11 @@ const service = (folders: string[]) =>
   new ExportService({ folders: () => folders, log: silentLogger() })
 const text = (file: string) => readFile(file, 'utf8')
 
-describe('defaultExportFolders', () => {
-  it('is Documents, plus OneDrive when it exists and does not hold Documents', async () => {
-    const home = join(tmp, 'home')
-    const docs = join(home, 'Documents')
-    expect(defaultExportFolders({}, home)).toEqual([docs])
-    expect(defaultExportFolders({ OneDrive: a }, home)).toEqual([docs, a])
-    expect(defaultExportFolders({ OneDrive: join(tmp, 'gone') }, home)).toEqual([docs])
-    await mkdir(home)
-    expect(defaultExportFolders({ OneDrive: home }, home)).toEqual([docs])
-    expect(defaultExportFolders({ OneDrive: '' }, home)).toEqual([docs])
-  })
-
-  it('is only for the real data home: any other exports into its own folder', async () => {
-    expect(homeExportFolders(a, true)).toEqual(defaultExportFolders())
-    expect(homeExportFolders(a, false)).toEqual([join(a, 'exports')])
+describe('export folders by default', () => {
+  it('are none: the database is the only copy (ADR-0013)', async () => {
     const core = await startCore(testConfig(b), { stdout: false })
     try {
-      expect(core.profile.exportFolders()).toEqual([join(b, 'exports')])
-      // Core makes a dev home's own export folder, so its exports land.
-      expect((await stat(join(b, 'exports'))).isDirectory()).toBe(true)
+      expect(core.profile.exportFolders()).toEqual([])
     } finally {
       await core.stop('test')
     }
@@ -138,7 +123,7 @@ describe('GET /v1/profile and export folders', () => {
       token: t.admin,
       body: { exportFolders: null },
     })
-    // The test app has no home, so nothing is exported until folders are set.
+    // Cleared means none: nothing is exported.
     expect(await cleared.json()).toMatchObject({
       profile: { exportFolders: null },
       exportFoldersInUse: [],

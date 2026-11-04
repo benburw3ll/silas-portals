@@ -1,6 +1,4 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
 import type { PluginDef } from '@widgetbutler/sdk'
 import type { AddressInfo } from 'node:net'
@@ -32,7 +30,7 @@ import { LayoutStore } from './layout/store.ts'
 import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
-import { ExportService, homeExportFolders } from './plugins/exports.ts'
+import { ExportService } from './plugins/exports.ts'
 import { PluginHost } from './plugins/host.ts'
 import { PluginModes } from './plugins/modes.ts'
 import { importProfile } from './profile/import.ts'
@@ -82,9 +80,6 @@ export interface StartOptions {
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
   const paths = resolvePaths(config.home)
   await ensureDirs(paths)
-  // A dev or test home's default export folder is its own, so make it; real folders (Documents,
-  // OneDrive) are never created, only reported when missing (ADR-0012).
-  if (!config.realHome) await mkdir(join(config.home, 'exports'), { recursive: true })
   await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({
@@ -128,9 +123,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       log.info({ plugin: plugin.manifest.id, mode }, 'plugin mode')
     }
 
-    profile = await ProfileStore.open(db, log, {
-      defaultExports: () => homeExportFolders(config.home, config.realHome),
-    })
+    profile = await ProfileStore.open(db, log)
     if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
     log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
     const timeZone = () => profile.timeZone()

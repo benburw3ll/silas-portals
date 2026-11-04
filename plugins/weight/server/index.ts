@@ -1,9 +1,11 @@
 // Weight on the server (a port of v0.1's weight widget, ADR-0012).
 // - Shadow mode: v0.1 still owns `Documents\Weight\weight-log.csv`. weight.import re-reads it
-//   every 5 minutes (and before each read) through ctx.exports.read, mirrors it into
-//   weight_entries, and checks parity: the export rendered from the table against v0.1's bytes.
-// - Write mode (after the cutover): weight.log saves weigh-ins, and the file becomes an export in
-//   v0.1's own format, written after each log and nightly.
+//   every 5 minutes (and before each read) from ctx.legacyDocuments, mirrors it into
+//   weight_entries, and checks parity: the file rendered from the table against v0.1's bytes.
+// - Write mode (after the cutover): weight.log saves weigh-ins into the database, which is the
+//   only copy (ADR-0013). Only if the owner set export folders is the log also written there in
+//   v0.1's format, after each log and nightly; `cli plugins export weight <folder>` writes it
+//   once, for a rollback.
 // Logs carry counts and states only, never weights.
 import {
   ActionError,
@@ -14,6 +16,8 @@ import {
 } from '@widgetbutler/sdk'
 import { asc } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { z } from 'zod'
 import { dashboard, history, log, updated, type Parity } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -48,6 +52,17 @@ export function localIso(at: Date, timeZone: string): string {
   const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0')
   const ms = String(at.getUTCMilliseconds()).padStart(3, '0')
   return `${local}.${ms}${offset < 0 ? '-' : '+'}${pad(offset / 60)}:${pad(offset % 60)}`
+}
+
+/** One of v0.1's files in its Documents folder, or null when it isn't there (shadow imports). */
+async function readLegacy(ctx: PluginContext, ...parts: string[]): Promise<Uint8Array | null> {
+  if (ctx.legacyDocuments === null) return null
+  try {
+    return new Uint8Array(await readFile(join(ctx.legacyDocuments, ...parts)))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
 }
 
 const utcOf = (text: string): string | null => {
@@ -103,7 +118,7 @@ export function weightPlugin() {
 
   /** Shadow mode: mirror v0.1's file into the table, if it changed, and check parity. */
   async function importShadow(ctx: PluginContext): Promise<void> {
-    const bytes = await ctx.exports.read(LOG_FILE)
+    const bytes = await readLegacy(ctx, 'Weight', LOG_FILE)
     const hash = bytes === null ? 'missing' : createHash('sha256').update(bytes).digest('hex')
     if (hash === lastHash) return
     // Keep a BOM in the text, so parity sees it as v0.1's file has it.
@@ -213,7 +228,7 @@ export function weightPlugin() {
       defineJob({
         name: 'weight.export',
         description:
-          'Writes the weight log to the export folders in v0.1’s format (after cutover).',
+          "Writes the weight log in v0.1's format to the owner's export folders, if any (after cutover).",
         schedule: '45 3 * * *',
         mode: 'write',
         run: exportLog,

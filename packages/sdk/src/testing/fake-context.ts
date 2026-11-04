@@ -11,6 +11,8 @@ export interface FakeContextOptions {
   now?: Date
   owner?: Partial<OwnerInfo>
   legacyRoot?: string | null
+  /** v0.1's Documents folder for shadow imports; null by default. */
+  legacyDocuments?: string | null
   /** What ctx.ai.ask answers; a short fixed reply by default. */
   reply?: (request: AiRequest) => Partial<AiReply>
   /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
@@ -138,6 +140,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     exports: fakeExports(files, mode),
     mode: () => mode,
     legacyRoot: opts.legacyRoot ?? null,
+    legacyDocuments: opts.legacyDocuments ?? null,
   }
   return { ctx, job: { ...ctx, scheduledFor: now }, emitted, asked, files }
 }

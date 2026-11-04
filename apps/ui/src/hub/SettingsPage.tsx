@@ -133,12 +133,12 @@ function ProfileForm({
           />
         </label>
         <label className={styles.field}>
-          Export folders, one per line. Plugins keep readable copies of their data in each one,
-          under the plugin's name. Leave it empty for the default: Documents, plus OneDrive when
-          Documents isn't already in it.
+          Export folders (optional), one per line. Everything is kept in WidgetButler's database;
+          a folder here also gets readable copies, under each plugin's name. Leave it empty to keep
+          the database as the only copy.
           <textarea
             value={folders}
-            placeholder={foldersInUse.join('\n')}
+            placeholder={foldersInUse.length === 0 ? 'None: database only' : foldersInUse.join('\n')}
             rows={3}
             onChange={(e) => {
               setFolders(e.currentTarget.value)

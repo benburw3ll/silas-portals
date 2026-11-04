@@ -4,6 +4,7 @@
 import type { ActionImpl, AiRequest, PluginLogger } from '@widgetbutler/sdk'
 import { fakeContext } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,10 +46,17 @@ afterEach(async () => {
   await rm(legacy, { recursive: true, force: true })
 })
 
+/** v0.1's Documents folder, as ctx.legacyDocuments: inside the temporary legacy root. */
+const docs = () => join(legacy, 'Documents')
+
 function setup(opts: { files?: Record<string, string> } = {}) {
   const instance = gratitudePlugin({ random: () => 0 })
+  // An export folder the owner chose: only the plugin's own exports land in it.
   const files = new Map<string, Uint8Array>()
-  for (const [k, v] of Object.entries(opts.files ?? {})) files.set(k, bytes(v))
+  mkdirSync(join(docs(), 'Gratitude'), { recursive: true })
+  for (const [k, v] of Object.entries(opts.files ?? {})) {
+    writeFileSync(join(docs(), 'Gratitude', k), v)
+  }
   const db = testDb(instance.migrations)
   const logged: string[] = []
   const log: PluginLogger = {
@@ -65,6 +73,7 @@ function setup(opts: { files?: Record<string, string> } = {}) {
       mode,
       log,
       legacyRoot: legacy,
+      legacyDocuments: docs(),
       owner: { timeZone: 'America/Chicago' },
       ...(json === undefined ? {} : { json }),
     })
@@ -98,6 +107,7 @@ describe('shadow mode', () => {
       files: t.files,
       mode: 'shadow',
       legacyRoot: legacy,
+      legacyDocuments: docs(),
     })
     await again.jobs[0]?.run(g.job)
     expect(g.emitted).toEqual([])
@@ -167,7 +177,8 @@ describe('write mode', () => {
     expect(text(t.files.get('gratitude-2026.md'))).toBe(
       `${MD_2026}1. A long nap\n2. Soup "for once"\n1. (correction) A longer nap\n`,
     )
-    expect(text(t.files.get('gratitude-2025.md'))).toBe(MD_2025)
+    // An entry re-exports only its own year.
+    expect(t.files.has('gratitude-2025.md')).toBe(false)
     expect(f.emitted.length).toBe(3)
   })
 

@@ -14,14 +14,14 @@ It uses the Panel family. No AI.
 The manifest `replaces` v0.1's `weight` widget and its hub actions `weight_history` and `weight_log`, so the plugin starts in **shadow** mode.
 
 - **Shadow:** v0.1 still owns `Documents\Weight\weight-log.csv`.
-  - The `weight.import` job reads it every 5 minutes through `ctx.exports.read`, as do `weight.history` and `weight.dashboard` before they answer. It mirrors the file into `weight_entries`, deletions included.
+  - The `weight.import` job reads it every 5 minutes from `ctx.legacyDocuments` (v0.1's Documents folder), as do `weight.history` and `weight.dashboard` before they answer. It mirrors the file into `weight_entries`, deletions included.
   - After each import it checks **parity**: the export rendered from the table, compared with v0.1's bytes. The widget's footer shows "matches v0.1", or the days that differ. The core log records counts and the state only.
   - `weight.log` is refused (it `mutates`), and so is the export.
 - **Write,** after `cli plugins mode weight write` and a shell restart:
-  - `weight.log` saves weigh-ins;
-  - the log is exported in v0.1's own format to every export folder (`<folder>\Weight\weight-log.csv`), after each log and nightly at 03:45 (`weight.export`);
+  - `weight.log` saves weigh-ins into the database, which is the only copy (ADR-0013);
+  - only if the owner set export folders is the log also written there in v0.1's format (`<folder>\Weight\weight-log.csv`), after each log and nightly at 03:45 (`weight.export`);
   - core stops bridging `legacy.weight_history` and `legacy.weight_log`, and the assistant answers the weight area from here.
-  - Because the export is v0.1's format byte for byte, a rollback is `cli plugins mode weight shadow` plus starting v0.1's widget again.
+  - **A rollback:** `cli plugins export weight <Documents>` writes v0.1's file from the database, then `cli plugins mode weight shadow`, a shell restart, and starting v0.1's widget again.
 
 ## Actions, event and jobs
 
@@ -32,7 +32,7 @@ The manifest `replaces` v0.1's `weight` widget and its hub actions `weight_histo
 | `weight.dashboard {}`               | Everything the widget draws, plus the mode and the parity. Not a tool.                                                                                                                                                                                                                                   |
 | `weight.updated`                    | Sent after a log or an import that changed something. It carries a time and a count, never a weight.                                                                                                                                                                                                     |
 | `weight.import` (every 5 min)       | Shadow only: the re-import and the parity check.                                                                                                                                                                                                                                                         |
-| `weight.export` (03:45, catches up) | Write only: the export.                                                                                                                                                                                                                                                                                  |
+| `weight.export` (03:45, catches up) | Write only: the export to the owner's export folders, if any, or to the folder `cli plugins export` names.                                                                                                                                                                                               |
 
 ## Data
 

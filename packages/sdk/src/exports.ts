@@ -18,7 +18,7 @@ export interface PluginExports {
    * throws for a path that isn't relative.
    */
   write(path: string, data: string | Uint8Array): Promise<ExportResult[]>
-  /** The file's bytes from the first export folder, or null when it isn't there. Any mode. */
+  /** The file's bytes from the first export folder, or null when it isn't there (or none is set). */
   read(path: string): Promise<Uint8Array | null>
 }
 

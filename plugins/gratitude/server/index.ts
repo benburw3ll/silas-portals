@@ -1,10 +1,12 @@
 // Gratitude on the server (a port of v0.1's gratitude widget, ADR-0012).
 // - Shadow mode: v0.1 still owns `Documents\Gratitude` and its prompts and reflection cache.
-//   gratitude.import re-reads them every 5 minutes (and before each read), mirrors them into the
-//   tables, and checks parity: the CSV and markdown rendered from the tables against v0.1's
-//   bytes. No AI calls and no writes.
-// - Write mode (after the cutover): entries are saved here, the files become exports in v0.1's
-//   own formats, the daily prompts and the reflection are Claude calls made here.
+//   gratitude.import re-reads them every 5 minutes (and before each read) from
+//   ctx.legacyDocuments and ctx.legacyRoot, mirrors them into the tables, and checks parity: the
+//   CSV and markdown rendered from the tables against v0.1's bytes. No AI calls and no writes.
+// - Write mode (after the cutover): entries, prompts and reflections live in the database, the
+//   only copy (ADR-0013); the prompts and the reflection are Claude calls made here. Only if the
+//   owner set export folders are v0.1's files also written there; `cli plugins export gratitude
+//   <folder>` writes them once, for a rollback.
 // Logs carry counts, states and costs, never journal text.
 import {
   ActionError,
@@ -56,6 +58,17 @@ import { entries, prompts, reflections } from './schema.ts'
 import { localIso, nextDayStart, savedLabel } from './time.ts'
 
 const CHUNK = 300
+
+/** One of v0.1's files in its Documents folder, or null when it isn't there (shadow imports). */
+async function readLegacy(ctx: PluginContext, ...parts: string[]): Promise<Uint8Array | null> {
+  if (ctx.legacyDocuments === null) return null
+  try {
+    return new Uint8Array(await readFile(join(ctx.legacyDocuments, ...parts)))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
 const decode = (b: Uint8Array) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(b)
 const utcOf = (text: string): string | null => {
   const t = Date.parse(text)
@@ -161,12 +174,12 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
 
   /** Shadow mode: mirror v0.1's files into the tables, if any changed, and check parity. */
   async function importShadow(ctx: PluginContext): Promise<void> {
-    const csvBytes = await ctx.exports.read(CSV_FILE)
+    const csvBytes = await readLegacy(ctx, 'Gratitude', CSV_FILE)
     const csv = csvBytes === null ? '' : decode(csvBytes)
     const rows = parseCsv(csv)
     const md = new Map<string, string | null>()
     for (const y of yearsOf(rows)) {
-      const b = await ctx.exports.read(mdFile(y))
+      const b = await readLegacy(ctx, 'Gratitude', mdFile(y))
       md.set(y, b === null ? null : decode(b))
     }
     const legacyPrompts = await legacyJson(ctx, 'gratitude-prompts.json')
@@ -421,7 +434,8 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
       }),
       defineJob({
         name: 'gratitude.export',
-        description: 'Writes the journal to the export folders in v0.1’s formats (after cutover).',
+        description:
+          "Writes the journal in v0.1's formats to the owner's export folders, if any (after cutover).",
         schedule: '50 3 * * *',
         mode: 'write',
         run: (ctx) => exportJournal(ctx),

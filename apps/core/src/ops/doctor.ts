@@ -17,7 +17,6 @@ import { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
-import { homeExportFolders } from '../plugins/exports.ts'
 import { PluginModes } from '../plugins/modes.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
@@ -131,7 +130,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Plugin modes', 'fail', message(err))
     }
     try {
-      await checkExports(config, db, exporting, add, log)
+      await checkExports(db, exporting, add, log)
     } catch (err) {
       add('Export folders', 'fail', message(err))
     }
@@ -153,31 +152,21 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
 type Add = (name: string, level: CheckLevel, detail: string) => void
 
 /**
- * Whether the export folders in use exist (ADR-0012): a warning only while a cut-over plugin
- * exports there. Read-only: nothing is created.
+ * The export folders (ADR-0013): none means plugins keep their data in the database only. A
+ * missing folder warns only while a cut-over plugin exports there. Read-only: nothing is created.
  */
-async function checkExports(
-  config: Config,
-  db: Db,
-  exporting: boolean,
-  add: Add,
-  log: Logger,
-): Promise<void> {
-  const profile = await ProfileStore.open(db, log, {
-    defaultExports: () => homeExportFolders(config.home, config.realHome),
-  })
-  const folders = profile.exportFolders()
-  const which = profile.get().exportFolders === null ? 'the default' : 'set in Settings'
+async function checkExports(db: Db, exporting: boolean, add: Add, log: Logger): Promise<void> {
+  const folders = (await ProfileStore.open(db, log)).exportFolders()
+  if (folders.length === 0) {
+    add('Export folders', 'ok', 'none: plugins keep their data in the database only')
+    return
+  }
   const missing = folders.filter((f) => !existsSync(f))
-  if (missing.length === 0) add('Export folders', 'ok', `${folders.join(', ')} (${which})`)
+  if (missing.length === 0) add('Export folders', 'ok', folders.join(', '))
   else if (!exporting) {
-    add(
-      'Export folders',
-      'ok',
-      `${folders.join(', ')} (${which}; not all there, nothing exports yet)`,
-    )
+    add('Export folders', 'ok', `${folders.join(', ')} (not all there; nothing exports yet)`)
   } else {
-    add('Export folders', 'warn', `missing: ${missing.join(', ')} (${which}); exports there fail`)
+    add('Export folders', 'warn', `missing: ${missing.join(', ')}; exports there fail`)
   }
 }
 

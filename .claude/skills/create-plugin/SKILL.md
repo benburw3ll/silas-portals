@@ -57,7 +57,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.dayOf()`;
   - `ctx.emit(event, payload)`, only for this plugin's own events;
   - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
-  - `ctx.exports.write(path, data)` for readable copies in the owner's export folders (atomic, `.bak`, refused in shadow mode), and `ctx.exports.read(path)` to read one back (ADR-0012);
+  - `ctx.exports.write(path, data)` for readable copies in the owner's export folders, if they set any; by default there are none and the database is the only copy (atomic, `.bak`, refused in shadow mode; ADR-0012, ADR-0013);
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
@@ -91,8 +91,8 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
    - mind PowerShell's quirks, such as halves rounding to even and `[math]::Max(0, …)` picking the integer overload.
 2. Declare it in the manifest: `replaces: { widget: '<v0.1 key>', actions: ['<hub action>', …] }`. The plugin then starts in **shadow mode** (ADR-0012):
    - core refuses its `mutates` actions and its AI calls, and runs only its jobs without a `mode` or with `mode: 'shadow'`;
-   - re-import v0.1's files read-only (through `ctx.legacyRoot`, or the export folders for Documents files) in a `mode: 'shadow'` job, and write nothing v0.1 owns;
-   - put exports and other writes in `mode: 'write'` jobs and `mutates` actions, so they only run after the cutover.
+   - re-import v0.1's files read-only (from `ctx.legacyRoot`, or `ctx.legacyDocuments` for its Documents files) in a `mode: 'shadow'` job, and write nothing v0.1 owns;
+   - put writes in `mutates` actions, and give the plugin an `<id>.export` job (`mode: 'write'`) that writes its data in v0.1's formats: it serves owners who set export folders, and `cli plugins export <id> <folder>` for a rollback.
 3. Compare against the live widget. Many widgets have a `-test` switch that prints their values. Set the plugin's row in `docs/migration/status.md` to Shadow, with what matched.
 4. Cut over later with `docs/migration/cutover-template.md`, not in the same PR. The switch is `cli plugins mode <id> write` and a shell restart; it also hides the v0.1 actions the plugin `replaces` and moves the assistant's area to core.
 

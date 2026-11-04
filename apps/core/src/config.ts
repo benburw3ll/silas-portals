@@ -3,7 +3,7 @@
 // spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
 // has no WIDGETBUTLER_* variables, so a data home can keep those few settings itself.
 import { readFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LEGACY_HUB_URL } from './legacy/bridge.ts'
 import { parseJsonOrUndefined, stripBom } from './legacy/text.ts'
@@ -17,12 +17,6 @@ export const APP_ORIGINS: readonly string[] = ['http://tauri.localhost', 'tauri:
 export interface Config {
   /** Absolute data home: database, logs, blobs, backups, core.json. */
   home: string
-  /**
-   * Whether `home` is the real one, %LOCALAPPDATA%\WidgetButler, however it was given. Only the
-   * real home exports to Documents and OneDrive by default; dev and test homes export into
-   * their own exports folder (ADR-0012).
-   */
-  realHome: boolean
   /** Port to bind on 127.0.0.1; 0 picks a free one (the real port goes in core.json). */
   port: number
   logLevel: LogLevel
@@ -167,12 +161,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       throw new ConfigError(`${name} must be an absolute path.`)
     }
   }
-  const standard =
-    fromEnv.LOCALAPPDATA === undefined ? null : join(fromEnv.LOCALAPPDATA, 'WidgetButler')
-  const same = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase()
   return {
     home,
-    realHome: standard !== null && same(home, standard),
     port: e.WIDGETBUTLER_PORT,
     logLevel: e.WIDGETBUTLER_LOG_LEVEL,
     lifeline: e.WIDGETBUTLER_LIFELINE,

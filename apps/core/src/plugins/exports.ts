@@ -1,4 +1,5 @@
-// Plugins' one-way exports (ADR-0012): readable copies in the owner's export folders, under
+// Plugins' one-way exports (ADR-0012, ADR-0013): readable copies in the owner's export folders,
+// which are none until the owner sets some: the database is the only copy by default. Under
 // "<folder>\<plugin name>\". Each write is atomic (a .tmp beside the file, then a rename), keeps
 // the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
 // folder is reported and logged by its index, never its path, and doesn't stop the others.
@@ -9,36 +10,9 @@ import {
   type PluginExports,
   type PluginMode,
 } from '@widgetbutler/sdk'
-import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Logger } from '../log.ts'
-
-/**
- * v0.1's rule, without a hard-coded path: the user's Documents, plus OneDrive when it is set,
- * exists and doesn't already hold Documents (OneDrive would sync that copy anyway).
- */
-export function defaultExportFolders(
-  env: Record<string, string | undefined> = process.env,
-  home: string = homedir(),
-): string[] {
-  const documents = join(home, 'Documents')
-  const oneDrive = env.OneDrive
-  const inside =
-    oneDrive !== undefined && documents.toLowerCase().startsWith(oneDrive.toLowerCase())
-  return oneDrive !== undefined && oneDrive !== '' && existsSync(oneDrive) && !inside
-    ? [documents, oneDrive]
-    : [documents]
-}
-
-/**
- * The export folders for a data home that hasn't chosen any: v0.1's rule for the real home, and
- * the home's own exports folder for any other, so a dev or test core never writes Documents.
- */
-export function homeExportFolders(home: string, realHome: boolean): string[] {
-  return realHome ? defaultExportFolders() : [join(home, 'exports')]
-}
 
 /** Windows refuses these in a folder name, so a plugin whose name has one can't export. */
 const BAD_NAME = /[<>:"/\\|?*]|[. ]$/

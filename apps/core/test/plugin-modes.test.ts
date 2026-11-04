@@ -12,6 +12,8 @@ import {
   type PluginDef,
 } from '@widgetbutler/sdk'
 import { testDb } from '@widgetbutler/sdk/testing/db'
+import { mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AssistantStore } from '../src/assistant/store.ts'
@@ -19,7 +21,8 @@ import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
-import { listPlugins, setPluginMode } from '../src/ops/plugins.ts'
+import weightPlugin from '../../../plugins/weight/server/index.ts'
+import { exportPlugin, listPlugins, setPluginMode } from '../src/ops/plugins.ts'
 import { resolvePaths } from '../src/paths.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginModes, saveMode } from '../src/plugins/modes.ts'
@@ -259,5 +262,35 @@ describe('cli plugins', () => {
     await expect(setPluginMode(config, 'a', 'shadow', plugins)).rejects.toThrow(
       /always in write mode/,
     )
+  })
+
+  it("rebuilds a plugin's v0.1 files from the database, for a rollback", async () => {
+    const config = testConfig(home)
+    const db = openDatabase(resolvePaths(home).db)
+    await migrate(db.sqlite, [
+      CORE_MIGRATIONS,
+      ...new PluginRegistry([weightPlugin]).migrationSources(),
+    ])
+    db.sqlite
+      .prepare(
+        "INSERT INTO weight_entries (day, lbs, logged_at, logged_at_text) VALUES ('2026-01-02', 180.4, NULL, 'x')",
+      )
+      .run()
+    db.close()
+    const folder = join(home, 'rollback')
+    await mkdir(folder)
+    expect(await exportPlugin(config, 'weight', folder, [weightPlugin])).toEqual([
+      { file: 'weight', results: ['0:written'] },
+    ])
+    expect(await readFile(join(folder, 'Weight', 'weight-log.csv'), 'utf8')).toBe(
+      'date,weight_lbs,logged_at\n2026-01-02,180.4,x\n',
+    )
+    await expect(exportPlugin(config, 'weight', 'relative', [weightPlugin])).rejects.toThrow(
+      /absolute/,
+    )
+    await expect(
+      exportPlugin(config, 'weight', join(home, 'nope'), [weightPlugin]),
+    ).rejects.toThrow(/not a folder/)
+    await expect(exportPlugin(config, 'a', folder, [plain('a')])).rejects.toThrow(/no export job/)
   })
 })

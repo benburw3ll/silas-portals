@@ -1,6 +1,6 @@
 # 0012. Plugin data: tables, modes and exports
 
-- Status: Accepted
+- Status: Accepted; its export defaults are superseded by [ADR-0013](0013-database-is-the-only-copy.md) (no exports unless the owner sets folders; shadow imports read `ctx.legacyDocuments`)
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 

@@ -13,7 +13,6 @@ describe('loadConfig', () => {
     const c = loadConfig({ WIDGETBUTLER_HOME: HOME })
     expect(c).toEqual({
       home: HOME,
-      realHome: false,
       port: 0,
       logLevel: 'info',
       lifeline: 'none',
@@ -87,17 +86,6 @@ describe('loadConfig', () => {
     expect(loadConfig({ LOCALAPPDATA: join(BASE, 'AppData') }).home).toBe(
       join(BASE, 'AppData', 'WidgetButler'),
     )
-  })
-
-  it('knows the real data home however it is given, and nothing else is', () => {
-    const LOCALAPPDATA = join(BASE, 'AppData')
-    expect(loadConfig({ LOCALAPPDATA }).realHome).toBe(true)
-    const real = join(LOCALAPPDATA, 'WIDGETBUTLER')
-    expect(loadConfig({ LOCALAPPDATA, WIDGETBUTLER_HOME: real }).realHome).toBe(true)
-    expect(loadConfig({ LOCALAPPDATA, WIDGETBUTLER_HOME: join(BASE, 'dev-home') }).realHome).toBe(
-      false,
-    )
-    expect(loadConfig({ WIDGETBUTLER_HOME: HOME }).realHome).toBe(false)
   })
 
   it('refuses to guess a home', () => {

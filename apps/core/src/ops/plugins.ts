@@ -2,10 +2,21 @@
 // a v0.1 widget is cut over by switching it to write mode: core then allows its writes, exports
 // and AI calls, stops bridging the v0.1 actions it replaces, and the assistant answers its area
 // from core. Core reads modes when it starts, so restart the shell after a change.
-import type { PluginDef, PluginMode } from '@widgetbutler/sdk'
+// `cli plugins export <id> <folder>` runs a cut-over plugin's export job once into <folder>: its
+// data rebuilt from the database in v0.1's formats, for a rollback (ADR-0013).
+import {
+  ActionError,
+  type JobContext,
+  type PluginAi,
+  type PluginDef,
+  type PluginMode,
+} from '@widgetbutler/sdk'
+import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { pino } from 'pino'
 import { AssistantStore } from '../assistant/store.ts'
 import type { Config } from '../config.ts'
+import { ExportService } from '../plugins/exports.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginModes, saveMode } from '../plugins/modes.ts'
 import { ProfileStore } from '../profile/store.ts'
@@ -58,4 +69,75 @@ export async function setPluginMode(
     await store.update({ areas: { ...store.get().areas, [replaces.widget]: side } })
   })
   return { id, name: plugin.manifest.name, replaces: replaces.widget, mode }
+}
+
+/** What an export job reports: one result per folder for each file it wrote. */
+export interface ExportReport {
+  file: string
+  results: string[]
+}
+
+const noAi: PluginAi = {
+  ask: () => Promise.reject(new ActionError('no_ai', 'An export makes no AI calls.', 409)),
+  askJson: () => Promise.reject(new ActionError('no_ai', 'An export makes no AI calls.', 409)),
+  usage: () => Promise.reject(new ActionError('no_ai', 'An export makes no AI calls.', 409)),
+}
+
+export async function exportPlugin(
+  config: Config,
+  id: string,
+  folder: string,
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<ExportReport[]> {
+  const plugin = loaded(config, plugins).find((p) => p.manifest.id === id)
+  if (plugin === undefined) throw new CliError(`No plugin "${id}". "cli plugins list" lists them.`)
+  const job = plugin.jobs.find((j) => j.name === `${id}.export`)
+  if (job === undefined) throw new CliError(`"${id}" has no export job (${id}.export).`)
+  if (!isAbsolute(folder)) throw new CliError('The folder must be an absolute path.')
+  const isDir = await stat(folder).then(
+    (s) => s.isDirectory(),
+    () => false,
+  )
+  if (!isDir) throw new CliError(`${folder} is not a folder.`)
+
+  const reports: ExportReport[] = []
+  // The job logs one line per file it exported; those are the report. Nothing else is kept.
+  const collect = (obj: object) => {
+    const o = obj as { file?: unknown; results?: unknown }
+    if (Array.isArray(o.results)) {
+      reports.push({
+        file: typeof o.file === 'string' ? o.file : id,
+        results: o.results.map(String),
+      })
+    }
+  }
+  const silent = pino({ level: 'silent' })
+  await withDatabase(config, async (db) => {
+    const profile = await ProfileStore.open(db, silent)
+    const now = new Date()
+    const ctx: JobContext = {
+      log: { debug: collect, info: collect, warn: collect, error: collect },
+      signal: AbortSignal.timeout(job.timeoutMs),
+      now: () => now,
+      owner: () => {
+        const { name, timeZone, units } = profile.get()
+        return { name, timeZone, units }
+      },
+      dayOf: (at = now) => dayKey(at, profile.timeZone()),
+      emit: () => undefined,
+      ai: noAi,
+      db: db.orm,
+      exports: new ExportService({ folders: () => [folder], log: silent }).forPlugin(
+        id,
+        plugin.manifest.name,
+        'write',
+      ),
+      mode: () => 'write',
+      legacyRoot: config.legacyRoot,
+      legacyDocuments: null,
+      scheduledFor: now,
+    }
+    await job.run(ctx)
+  })
+  return reports
 }
