@@ -12,7 +12,8 @@ const KG_PER_LB = 0.45359237
 export const r1 = (v: number): number => Math.round(v * 10) / 10
 
 /** A stored weight in the owner's unit: lbs as stored, kg to one decimal. */
-export const toUnit = (lbs: number, unit: Unit): number => (unit === 'lb' ? lbs : r1(lbs * KG_PER_LB))
+export const toUnit = (lbs: number, unit: Unit): number =>
+  unit === 'lb' ? lbs : r1(lbs * KG_PER_LB)
 /** A weight in the owner's unit, as lbs to one decimal for the log. */
 export const toLbs = (weight: number, unit: Unit): number =>
   r1(unit === 'lb' ? weight : weight / KG_PER_LB)
@@ -47,7 +48,9 @@ export function history(
     range: { from, to },
     count: sel.length,
     ...(first !== undefined && latest !== undefined
-      ? { wholeLog: { entries: all.length, first: point(first, unit), latest: point(latest, unit) } }
+      ? {
+          wholeLog: { entries: all.length, first: point(first, unit), latest: point(latest, unit) },
+        }
       : {}),
   }
   const start = sel[0]
@@ -96,7 +99,8 @@ export function trailingAverage(rows: readonly WeightRow[]): number[] {
 }
 
 /** v0.1's ValAtOrBefore: the last weigh-in on or before the day. */
-const atOrBefore = (rows: readonly WeightRow[], day: string) => rows.filter((r) => r.day <= day).at(-1)
+const atOrBefore = (rows: readonly WeightRow[], day: string) =>
+  rows.filter((r) => r.day <= day).at(-1)
 
 type DashboardData = Omit<z.input<typeof Dashboard>, 'mode' | 'parity' | 'updatedAt'>
 

@@ -2,12 +2,22 @@
 // (weightHistory) and widget (Refresh, DrawStats, DrawWeeks, DrawHeat) compute them.
 import { describe, expect, it } from 'vitest'
 import type { WeightRow } from '../server/csv.ts'
-import { addDays, dashboard, history, toLbs, toUnit, trailingAverage, weekOf } from '../server/stats.ts'
+import {
+  addDays,
+  dashboard,
+  history,
+  toLbs,
+  toUnit,
+  trailingAverage,
+  weekOf,
+} from '../server/stats.ts'
 
 const row = (day: string, lbs: number): WeightRow => ({ day, lbs, loggedAt: '' })
 /** n days from `from`, losing 0.2 lbs a day. */
 const run = (from: string, n: number, start = 200) =>
-  Array.from({ length: n }, (_, i) => row(addDays(from, i), Math.round((start - i * 0.2) * 10) / 10))
+  Array.from({ length: n }, (_, i) =>
+    row(addDays(from, i), Math.round((start - i * 0.2) * 10) / 10),
+  )
 
 describe('weight.history', () => {
   const today = '2026-04-30'
@@ -54,14 +64,24 @@ describe('weight.history', () => {
 
   it("answers in the owner's unit", () => {
     const h = history([row('2026-04-29', 176.4), row('2026-04-30', 175.3)], { today, unit: 'kg' })
-    expect(h).toMatchObject({ unit: 'kg', start: { weight: 80 }, end: { weight: 79.5 }, change: -0.5 })
+    expect(h).toMatchObject({
+      unit: 'kg',
+      start: { weight: 80 },
+      end: { weight: 79.5 },
+      change: -0.5,
+    })
     expect([toUnit(176.4, 'kg'), toLbs(80, 'kg'), toLbs(180.04, 'lb')]).toEqual([80, 176.4, 180])
   })
 })
 
 describe('the dashboard', () => {
   it("averages each weigh-in with those less than 7 days older, as v0.1's Refresh", () => {
-    const rows = [row('2026-04-01', 10), row('2026-04-02', 20), row('2026-04-07', 30), row('2026-04-08', 40)]
+    const rows = [
+      row('2026-04-01', 10),
+      row('2026-04-02', 20),
+      row('2026-04-07', 30),
+      row('2026-04-08', 40),
+    ]
     expect(trailingAverage(rows)).toEqual([10, 15, 20, 30])
   })
 
@@ -83,10 +103,18 @@ describe('the dashboard', () => {
   })
 
   it('counts the streak from yesterday until today is logged, and needs two entries', () => {
-    const d = dashboard(run('2026-04-25', 5), { today: '2026-04-30', unit: 'lb', loggedAtUtc: () => null })
+    const d = dashboard(run('2026-04-25', 5), {
+      today: '2026-04-30',
+      unit: 'lb',
+      loggedAtUtc: () => null,
+    })
     expect(d.streak).toBe(5)
     expect(d.todayEntry).toBeNull()
-    const one = dashboard([row('2026-04-30', 180)], { today: '2026-04-30', unit: 'lb', loggedAtUtc: () => null })
+    const one = dashboard([row('2026-04-30', 180)], {
+      today: '2026-04-30',
+      unit: 'lb',
+      loggedAtUtc: () => null,
+    })
     expect([one.change7, one.change30, one.sinceStart]).toEqual([null, null, null])
   })
 })

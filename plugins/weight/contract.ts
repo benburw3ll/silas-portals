@@ -28,9 +28,7 @@ export const History = z.object({
   /** Each weigh-in, up to 90 of them. */
   entries: z.array(WeightPoint).optional(),
   /** Instead of entries, over 90 weigh-ins: Monday-based weeks. */
-  weeklyAvg: z
-    .array(z.object({ weekOf: Day, avg: z.number(), n: z.number().int() }))
-    .optional(),
+  weeklyAvg: z.array(z.object({ weekOf: Day, avg: z.number(), n: z.number().int() })).optional(),
 })
 
 export const history = defineAction({
@@ -39,7 +37,7 @@ export const history = defineAction({
     'Weight widget (daily scale weigh-ins): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Use for any question about body weight, trend or progress.',
   input: z.object({
     from: Day.optional().describe('First day, inclusive (YYYY-MM-DD).'),
-    to: Day.optional().describe("Last day, inclusive (YYYY-MM-DD); default today."),
+    to: Day.optional().describe('Last day, inclusive (YYYY-MM-DD); default today.'),
   }),
   output: History,
 })

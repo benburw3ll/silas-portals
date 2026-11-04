@@ -27,7 +27,7 @@ describe('the v0.1 weight log', () => {
 
   it("keeps v0.1's rules: the last row for a day wins, bad rows are skipped", () => {
     const text = [
-      '﻿logged_at,date,weight_lbs',
+      '\uFEFFlogged_at,date,weight_lbs',
       'x,2026-03-02,181.0',
       'y,2026-03-01,180.5',
       'z,2026-03-02,180.8',
@@ -44,8 +44,16 @@ describe('the v0.1 weight log', () => {
   })
 
   it('reads quoted fields the way Import-Csv does', () => {
-    expect(csvFields('"2026-03-01","180.0","a ""b"", c"')).toEqual(['2026-03-01', '180.0', 'a "b", c'])
-    expect([isDay('2026-02-28'), isDay('2026-02-29'), isDay('2026-3-1')]).toEqual([true, false, false])
+    expect(csvFields('"2026-03-01","180.0","a ""b"", c"')).toEqual([
+      '2026-03-01',
+      '180.0',
+      'a "b", c',
+    ])
+    expect([isDay('2026-02-28'), isDay('2026-02-29'), isDay('2026-3-1')]).toEqual([
+      true,
+      false,
+      false,
+    ])
   })
 
   it('compares its rendering with the file, naming the days that differ', () => {

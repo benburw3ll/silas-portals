@@ -19,7 +19,7 @@ export function csvFields(line: string): string[] {
   let field = ''
   let quoted = false
   for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
+    const ch = line.charAt(i)
     if (quoted) {
       if (ch === '"' && line[i + 1] === '"') {
         field += '"'
@@ -47,7 +47,7 @@ export function isDay(s: string): boolean {
 const NUMBER = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*$/
 
 export function parseLog(text: string): WeightRow[] {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   const header = csvFields(lines[0] ?? '').map((h) => h.trim())
   const col = (name: string) => header.indexOf(name)
   const [iDate, iLbs, iAt] = [col('date'), col('weight_lbs'), col('logged_at')]
@@ -83,7 +83,10 @@ export function compareLog(
   if (rendered === file) return { same: true, days: [] }
   const linesByDay = (text: string) => {
     const m = new Map<string, string[]>()
-    for (const line of text.replace(/^﻿/, '').split(/\r?\n/).slice(1)) {
+    for (const line of text
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .slice(1)) {
       if (line === '') continue
       const day = csvFields(line)[0] ?? ''
       m.set(day, [...(m.get(day) ?? []), line])

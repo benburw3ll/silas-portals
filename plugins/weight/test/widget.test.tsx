@@ -60,7 +60,9 @@ describe('the Weight widget', () => {
     await screen.findByText('● Log today - no weigh-in yet')
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
     expect(screen.getByRole('region', { name: 'Change 7d' }).textContent).toContain('−0.8')
-    expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain('need 30+ days')
+    expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
+      'need 30+ days',
+    )
     expect(screen.getByText('Shadow mode: read-only until cutover · matches v0.1')).toBeTruthy()
     expect(screen.queryByLabelText('Weight in lbs')).toBeNull()
     expect(screen.getByRole('img', { name: 'Daily weight over 90d' })).toBeTruthy()
@@ -69,7 +71,9 @@ describe('the Weight widget', () => {
   it('names the days that differ from v0.1', async () => {
     show(
       new MockCore().handle(dashboard, () =>
-        data({ parity: { state: 'differs', days: ['2026-03-02'], checkedAt: '2026-03-05T14:00:00.000Z' } }),
+        data({
+          parity: { state: 'differs', days: ['2026-03-02'], checkedAt: '2026-03-05T14:00:00.000Z' },
+        }),
       ),
     )
     expect(await screen.findByText(/1 day differ from v0\.1: 3\/2$/)).toBeTruthy()

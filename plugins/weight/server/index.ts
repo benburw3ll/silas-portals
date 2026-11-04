@@ -42,7 +42,9 @@ export function localIso(at: Date, timeZone: string): string {
       .map((p) => [p.type, p.value]),
   )
   const local = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
-  const offset = Math.round((Date.parse(`${local}Z`) - Math.floor(at.getTime() / 1000) * 1000) / 60_000)
+  const offset = Math.round(
+    (Date.parse(`${local}Z`) - Math.floor(at.getTime() / 1000) * 1000) / 60_000,
+  )
   const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0')
   const ms = String(at.getUTCMilliseconds()).padStart(3, '0')
   return `${local}.${ms}${offset < 0 ? '-' : '+'}${pad(offset / 60)}:${pad(offset % 60)}`
@@ -148,7 +150,9 @@ export function weightPlugin() {
         const lbs = stats.toLbs(weight, unit)
         if (!(lbs >= MIN_LBS && lbs <= MAX_LBS)) {
           const range =
-            unit === 'lb' ? '50 and 700 lbs' : `${stats.toUnit(MIN_LBS, 'kg').toFixed(1)} and ${stats.toUnit(MAX_LBS, 'kg').toFixed(1)} kg`
+            unit === 'lb'
+              ? '50 and 700 lbs'
+              : `${stats.toUnit(MIN_LBS, 'kg').toFixed(1)} and ${stats.toUnit(MAX_LBS, 'kg').toFixed(1)} kg`
           throw new ActionError('out_of_range', `Weight must be between ${range}`)
         }
         const today = ctx.dayOf()
@@ -170,7 +174,10 @@ export function weightPlugin() {
           .run()
         ctx.log.info({ replaced: prev !== undefined }, 'weigh-in saved')
         await exportLog(ctx)
-        ctx.emit(updated, { at: now.toISOString(), count: rows.length + (prev === undefined ? 1 : 0) })
+        ctx.emit(updated, {
+          at: now.toISOString(),
+          count: rows.length + (prev === undefined ? 1 : 0),
+        })
         return {
           unit,
           saved: { date: day, weight: stats.toUnit(lbs, unit) },
@@ -205,7 +212,8 @@ export function weightPlugin() {
       }),
       defineJob({
         name: 'weight.export',
-        description: 'Writes the weight log to the export folders in v0.1’s format (after cutover).',
+        description:
+          'Writes the weight log to the export folders in v0.1’s format (after cutover).',
         schedule: '45 3 * * *',
         mode: 'write',
         run: exportLog,

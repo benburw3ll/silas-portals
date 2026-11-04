@@ -54,7 +54,11 @@ export default function Widget() {
       subtitle={data === undefined ? 'Loading…' : <TodayLine data={data} />}
       actions={
         <StaleBadge
-          updatedAt={data?.updatedAt === undefined || data.updatedAt === null ? null : new Date(data.updatedAt)}
+          updatedAt={
+            data?.updatedAt === undefined || data.updatedAt === null
+              ? null
+              : new Date(data.updatedAt)
+          }
           staleAfterMs={30 * 60_000}
           offline={offline}
         />
@@ -104,9 +108,24 @@ function Body({ data }: { data: Data }) {
             />
           )}
         </Card>
-        <DeltaTile title="Change 7d" delta={data.change7} unit={unit} empty={data.current === null ? 'no data yet' : 'need 7+ days'} />
-        <DeltaTile title="Change 30d" delta={data.change30} unit={unit} empty={data.current === null ? 'no data yet' : 'need 30+ days'} />
-        <DeltaTile title="Since start" delta={data.sinceStart} unit={unit} empty={data.current === null ? 'no data yet' : 'need 2+ entries'} />
+        <DeltaTile
+          title="Change 7d"
+          delta={data.change7}
+          unit={unit}
+          empty={data.current === null ? 'no data yet' : 'need 7+ days'}
+        />
+        <DeltaTile
+          title="Change 30d"
+          delta={data.change30}
+          unit={unit}
+          empty={data.current === null ? 'no data yet' : 'need 30+ days'}
+        />
+        <DeltaTile
+          title="Since start"
+          delta={data.sinceStart}
+          unit={unit}
+          empty={data.current === null ? 'no data yet' : 'need 2+ entries'}
+        />
       </div>
       <Card
         title="Daily weight"
@@ -141,7 +160,9 @@ function Body({ data }: { data: Data }) {
               value: w.avg,
               ...(w.avg === null
                 ? {}
-                : { title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)` }),
+                : {
+                    title: `Week of ${shortDate(w.start)}: ${f1(w.avg)} ${unit} (${String(w.n)} days)`,
+                  }),
             }))}
             label="Weekly averages over 12 weeks"
             emptyText="Weekly averages appear once you start logging."
@@ -179,7 +200,17 @@ function Body({ data }: { data: Data }) {
 }
 
 /** v0.1's change tiles: green when down, orange when up, plain when flat. */
-function DeltaTile({ title, delta, unit, empty }: { title: string; delta: Delta; unit: string; empty: string }) {
+function DeltaTile({
+  title,
+  delta,
+  unit,
+  empty,
+}: {
+  title: string
+  delta: Delta
+  unit: string
+  empty: string
+}) {
   if (delta === null) {
     return (
       <Card title={title}>
@@ -231,7 +262,10 @@ function LogBox({ data }: { data: Data }) {
     const v = Number(text.trim().replace(',', '.'))
     if (text.trim() === '' || !Number.isFinite(v) || v < lo || v > hi) {
       setPending(null)
-      setNote({ text: `Enter a weight between ${String(lo)} and ${String(hi)} ${unit}.`, tone: 'warn' })
+      setNote({
+        text: `Enter a weight between ${String(lo)} and ${String(hi)} ${unit}.`,
+        tone: 'warn',
+      })
       return
     }
     const rounded = Math.round(v * 10) / 10
@@ -253,7 +287,10 @@ function LogBox({ data }: { data: Data }) {
     fontSize: 15,
   }
   return (
-    <form onSubmit={submit} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+    <form
+      onSubmit={submit}
+      style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}
+    >
       <input
         aria-label={`Weight in ${unit}`}
         inputMode="decimal"

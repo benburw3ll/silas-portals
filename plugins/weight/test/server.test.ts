@@ -31,7 +31,10 @@ function setup(opts: { mode?: 'shadow' | 'write'; file?: string; unit?: 'kg' | '
       db,
       files,
       mode,
-      owner: { timeZone: 'America/Chicago', units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' } },
+      owner: {
+        timeZone: 'America/Chicago',
+        units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
+      },
     })
   const action = (name: string): ActionImpl => {
     const found = instance.actions.find((a) => a.contract.name === name)
@@ -52,7 +55,9 @@ describe('shadow mode', () => {
     const f = t.make()
     await t.job('weight.import').run(f.job)
     await t.job('weight.import').run(f.job)
-    expect(f.emitted).toEqual([{ topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 3 } }])
+    expect(f.emitted).toEqual([
+      { topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 3 } },
+    ])
 
     // A new core process (no memory of the last import) finds the table already the same.
     const again = weightPlugin()
@@ -93,7 +98,9 @@ describe('shadow mode', () => {
   it('writes nothing: weight.log changes data, which core refuses in shadow, and exports refuse', async () => {
     expect(log.mutates).toBe(true)
     const t = setup({ file: V01 })
-    await expect(t.job('weight.export').run(t.make().job)).rejects.toMatchObject({ code: 'read_only' })
+    await expect(t.job('weight.export').run(t.make().job)).rejects.toMatchObject({
+      code: 'read_only',
+    })
     expect(text(t.files.get(FILE))).toBe(V01)
     expect(plugin.jobs.map((j) => [j.name, j.mode])).toEqual([
       ['weight.import', 'shadow'],
@@ -112,7 +119,9 @@ describe('write mode', () => {
       saved: { date: '2026-03-05', weight: 178.8 },
     })
     expect(text(t.files.get(FILE))).toBe(`${V01}2026-03-05,178.8,2026-03-05T08:00:00.000-06:00\n`)
-    expect(f.emitted).toEqual([{ topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 4 } }])
+    expect(f.emitted).toEqual([
+      { topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 4 } },
+    ])
 
     expect(await t.action('weight.log').run({ weight: 178.5, date: '2026-03-02' }, f.ctx)).toEqual({
       unit: 'lb',
@@ -129,7 +138,9 @@ describe('write mode', () => {
     const run = (input: object) => t.action('weight.log').run(input, t.make().ctx)
     await expect(run({ weight: 49.9 })).rejects.toThrow(ActionError)
     await expect(run({ weight: 700.1 })).rejects.toThrow('between 50 and 700 lbs')
-    await expect(run({ weight: 180, date: '2026-03-06' })).rejects.toMatchObject({ code: 'future_date' })
+    await expect(run({ weight: 180, date: '2026-03-06' })).rejects.toMatchObject({
+      code: 'future_date',
+    })
     expect(t.files.size).toBe(0)
   })
 
@@ -141,7 +152,9 @@ describe('write mode', () => {
       saved: { date: '2026-03-05', weight: 80 },
     })
     expect(text(t.files.get(FILE))).toMatch(/^date,weight_lbs,logged_at\n2026-03-05,176\.4,/)
-    await expect(t.action('weight.log').run({ weight: 20 }, f.ctx)).rejects.toThrow('22.7 and 317.5 kg')
+    await expect(t.action('weight.log').run({ weight: 20 }, f.ctx)).rejects.toThrow(
+      '22.7 and 317.5 kg',
+    )
   })
 
   it('exports nightly, and only rewrites a changed file', async () => {
@@ -161,6 +174,8 @@ describe('localIso', () => {
     expect(localIso(new Date('2026-01-01T00:00:00.000Z'), 'Asia/Kolkata')).toBe(
       '2026-01-01T05:30:00.000+05:30',
     )
-    expect(localIso(new Date('2026-01-01T00:00:00.000Z'), 'UTC')).toBe('2026-01-01T00:00:00.000+00:00')
+    expect(localIso(new Date('2026-01-01T00:00:00.000Z'), 'UTC')).toBe(
+      '2026-01-01T00:00:00.000+00:00',
+    )
   })
 })
