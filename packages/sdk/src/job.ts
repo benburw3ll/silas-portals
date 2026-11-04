@@ -1,4 +1,5 @@
 import type { JobContext } from './context.ts'
+import type { PluginMode } from './mode.ts'
 import { assertQualifiedName } from './names.ts'
 
 export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60_000
@@ -15,6 +16,8 @@ export interface JobDef {
    */
   readonly catchUp: boolean
   readonly timeoutMs: number
+  /** Runs only while the plugin is in this mode (ADR-0012); always when unset. */
+  readonly mode?: PluginMode
   run(ctx: JobContext): Promise<void>
 }
 
@@ -24,6 +27,7 @@ export function defineJob(def: {
   schedule: string
   catchUp?: boolean
   timeoutMs?: number
+  mode?: PluginMode
   run: (ctx: JobContext) => void | Promise<void>
 }): JobDef {
   assertQualifiedName('Job', def.name)

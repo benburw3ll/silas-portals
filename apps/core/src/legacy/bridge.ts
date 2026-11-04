@@ -20,8 +20,9 @@ export const LEGACY_HUB_URL = 'http://127.0.0.1:8766'
 export const LEGACY_PLUGIN = 'legacy'
 
 /**
- * v0.1 actions core doesn't offer: bot_rules, which v0.1 keeps to its own admin callers, and
- * those a cut-over plugin replaced with native actions (docs/migration/status.md).
+ * v0.1 actions core never offers: bot_rules, which v0.1 keeps to its own admin callers, and
+ * usage's, replaced before plugins had modes. Since ADR-0012, a plugin in write mode hides the
+ * v0.1 actions its manifest `replaces` (the `hidden` option).
  */
 const NOT_BRIDGED: ReadonlySet<string> = new Set([
   'bot_rules',
@@ -65,6 +66,8 @@ export interface LegacyGroup {
 export interface LegacyBridgeOptions {
   legacyRoot: string
   hubUrl?: string
+  /** More v0.1 actions not to offer: those of plugins already cut over (ADR-0012). */
+  hidden?: ReadonlySet<string>
   log: Logger
   scrubber: Scrubber
 }
@@ -74,6 +77,7 @@ export class LegacyBridge implements ActionSource {
   readonly #hubUrl: string
   readonly #log: Logger
   readonly #scrubber: Scrubber
+  readonly #hidden: ReadonlySet<string>
   #actions = new Map<string, ActionImpl>()
   #groups: LegacyGroup[] | null = null
 
@@ -82,6 +86,7 @@ export class LegacyBridge implements ActionSource {
     this.#hubUrl = opts.hubUrl ?? LEGACY_HUB_URL
     this.#log = opts.log
     this.#scrubber = opts.scrubber
+    this.#hidden = opts.hidden ?? new Set()
   }
 
   get actions(): readonly ActionImpl[] {
@@ -129,7 +134,7 @@ export class LegacyBridge implements ActionSource {
     }
     const next = new Map<string, ActionImpl>()
     for (const def of defs) {
-      if (NOT_BRIDGED.has(def.name)) continue
+      if (NOT_BRIDGED.has(def.name) || this.#hidden.has(def.name)) continue
       try {
         const impl = this.#bridge(def)
         next.set(impl.contract.name, impl)

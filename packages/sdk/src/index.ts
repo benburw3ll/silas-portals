@@ -24,10 +24,16 @@ export {
   type AiUsageStatus,
   type PluginAi,
 } from './ai.ts'
-export type { ActionContext, JobContext, PluginContext, PluginLogger } from './context.ts'
+export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
 export { defineEvent, type EventContract } from './event.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
-export { defineManifest, SDK_API_VERSION, type PluginManifest } from './manifest.ts'
+export {
+  defineManifest,
+  SDK_API_VERSION,
+  type LegacyWidget,
+  type PluginManifest,
+} from './manifest.ts'
+export { defaultMode, PLUGIN_MODES, type PluginMode } from './mode.ts'
 export {
   assertQualifiedName,
   MAX_NAME_LENGTH,

@@ -5,6 +5,7 @@ import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
+import { listPlugins, setPluginMode, type PluginRow } from './ops/plugins.ts'
 import { importSecrets, listSecrets } from './ops/secrets.ts'
 import {
   importTelegram,
@@ -21,6 +22,9 @@ const USAGE = `Usage: cli <command>
   secrets import-legacy [--overwrite] [--with-telegram]
                                        Copy v0.1's Claude and Hue secrets and the dev bot's token;
                                        the live bot's token only with --with-telegram (cutover).
+  plugins list                         Each plugin, the v0.1 widget it replaces and its mode.
+  plugins mode <id> shadow|write       Cut a plugin over from v0.1 (write) or roll it back
+                                       (shadow), then restart the shell (ADR-0012).
   layout list                          Each widget's lock and saved places.
   layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
                                        cutover), then restart the shell.
@@ -71,6 +75,27 @@ async function run(args: readonly string[]): Promise<number> {
         console.log(`  ${p.setup}  ${p.monitor}  ${String(p.x)}, ${String(p.y)}  (${p.updatedAt})`)
       }
     }
+    return 0
+  }
+
+  const showPlugin = (p: PluginRow) => {
+    const replaces = p.replaces === null ? '' : `  replaces v0.1's ${p.replaces}`
+    console.log(`${p.id.padEnd(12)} ${p.mode.padEnd(6)}${replaces}`)
+  }
+  if (command === 'plugins' && sub === 'list' && rest.length === 0) {
+    for (const p of await listPlugins(config)) showPlugin(p)
+    return 0
+  }
+  const [id, mode, ...extra] = rest
+  if (
+    command === 'plugins' &&
+    sub === 'mode' &&
+    id !== undefined &&
+    (mode === 'shadow' || mode === 'write') &&
+    extra.length === 0
+  ) {
+    showPlugin(await setPluginMode(config, id, mode))
+    console.log('\nRestart the shell for it to take effect.')
     return 0
   }
 

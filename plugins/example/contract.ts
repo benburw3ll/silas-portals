@@ -34,6 +34,27 @@ export const ask = defineAction({
   timeoutMs: 120_000,
 })
 
+export const addNote = defineAction({
+  name: 'example.addNote',
+  description: 'Saves a short note in the example table. For testing plugin storage.',
+  input: z.object({ text: z.string().min(1).max(200).describe('The note.') }),
+  output: z.object({ id: z.number().int() }),
+  mutates: true,
+})
+
+export const Note = z.object({
+  id: z.number().int(),
+  text: z.string(),
+  createdAt: z.iso.datetime(),
+})
+
+export const listNotes = defineAction({
+  name: 'example.notes',
+  description: 'The saved notes, newest first.',
+  input: z.object({ limit: z.number().int().min(1).max(50).default(10).describe('How many.') }),
+  output: z.object({ notes: z.array(Note) }),
+})
+
 /** The latest echo, for a widget that shows it. */
 export const echoed = defineEvent({
   topic: 'example.echoed',

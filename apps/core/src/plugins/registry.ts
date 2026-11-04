@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import {
   ownerOf,
   PLUGIN_ID,
+  PLUGIN_MODES,
   SDK_API_VERSION,
   type ActionImpl,
   type EventContract,
@@ -26,6 +27,9 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'telegram',
 ])
 
+/** A v0.1 hub action name, like "weight_log". */
+const LEGACY_ACTION = /^[a-z][a-z0-9_]*$/
+
 export class PluginError extends Error {
   override name = 'PluginError'
 }
@@ -39,6 +43,7 @@ export class PluginRegistry {
   constructor(plugins: readonly PluginDef[]) {
     this.plugins = plugins
     const ids = new Set<string>()
+    const replaced = new Set<string>()
     for (const { manifest, actions, events, jobs } of plugins) {
       const { id } = manifest
       const fail = (problem: string): never => {
@@ -54,6 +59,20 @@ export class PluginRegistry {
       ids.add(id)
       if (manifest.apiVersion !== SDK_API_VERSION) {
         fail(`it targets plugin API ${manifest.apiVersion}, but core implements ${SDK_API_VERSION}`)
+      }
+      const { replaces } = manifest
+      if (replaces !== undefined) {
+        if (!PLUGIN_ID.test(replaces.widget)) fail('replaces.widget must be a v0.1 widget key')
+        if (
+          replaces.actions.length === 0 ||
+          !replaces.actions.every((a) => LEGACY_ACTION.test(a))
+        ) {
+          fail('replaces.actions must list v0.1 hub action names, like "weight_log"')
+        }
+        for (const key of [`widget:${replaces.widget}`, ...replaces.actions]) {
+          if (replaced.has(key)) fail(`another plugin already replaces "${key}"`)
+          replaced.add(key)
+        }
       }
 
       for (const action of actions) {
@@ -73,6 +92,12 @@ export class PluginRegistry {
       }
       for (const job of jobs) {
         own('job', job.name, this.#jobs)
+        if (job.mode !== undefined && !PLUGIN_MODES.includes(job.mode)) {
+          fail(`job "${job.name}" has an unknown mode`)
+        }
+        if (job.mode === 'shadow' && replaces === undefined) {
+          fail(`job "${job.name}" runs only in shadow mode, but the plugin replaces no v0.1 widget`)
+        }
         this.#jobs.set(job.name, job)
       }
     }

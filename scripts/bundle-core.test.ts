@@ -55,6 +55,13 @@ describe('the core bundle', () => {
         body: '{"text":"dist","times":2}',
       })
       expect(await echo.json()).toEqual({ output: { text: 'dist dist' } })
+      // A plugin's own table: its migrations travel in the bundle's assets (ADR-0012).
+      const note = await fetch(`${base}/actions/example.addNote`, {
+        method: 'POST',
+        headers,
+        body: '{"text":"dist"}',
+      })
+      expect(await note.json()).toEqual({ output: { id: 1 } })
       await fetch(`${base}/profile`, { method: 'PATCH', headers, body: '{"timeZone":"UTC"}' })
 
       const { stdout } = await run(process.execPath, [join(tmp, 'app', 'cli.mjs'), 'doctor'], {

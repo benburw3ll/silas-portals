@@ -15,6 +15,20 @@ export interface PluginManifest {
   apiVersion: number
   /** Examples and fixtures: only loaded when core runs with WIDGETBUTLER_DEV_PLUGINS=1. */
   devOnly?: boolean
+  /**
+   * The v0.1 widget this plugin takes over (ADR-0012). Such a plugin starts in "shadow" mode
+   * until `cli plugins mode <id> write` cuts it over. In write mode core stops bridging
+   * `actions` (v0.1's hub action names, like "weight_log"), and the assistant answers the
+   * `widget`'s area from this plugin.
+   */
+  replaces?: LegacyWidget
+}
+
+export interface LegacyWidget {
+  /** v0.1's widget key ("weight"): its folder, its hub routes and the assistant's area. */
+  widget: string
+  /** v0.1's hub actions for that widget, which this plugin's native actions replace. */
+  actions: readonly string[]
 }
 
 export function defineManifest(manifest: PluginManifest): PluginManifest {

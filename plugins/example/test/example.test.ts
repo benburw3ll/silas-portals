@@ -1,5 +1,6 @@
 import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
 import { fakeContext as fake } from '@widgetbutler/sdk/testing'
+import { testDb } from '@widgetbutler/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { echo } from '../contract.ts'
 import plugin from '../server/index.ts'
@@ -75,5 +76,25 @@ describe('example.heartbeat', () => {
     const [job] = plugin.jobs
     await job?.run({ ...ctx, scheduledFor: NOW })
     expect(emitted).toEqual([{ topic: 'example.heartbeat', payload: { at: NOW.toISOString() } }])
+  })
+})
+
+describe('example notes (plugin storage)', () => {
+  it('saves notes in its own table and lists them newest first', async () => {
+    const db = testDb(plugin.migrations)
+    const { ctx } = fake({ now: NOW, db })
+    expect(await action('example.addNote').run({ text: 'first' }, ctx)).toEqual({ id: 1 })
+    expect(await action('example.addNote').run({ text: 'second' }, ctx)).toEqual({ id: 2 })
+    expect(await action('example.notes').run({ limit: 10 }, ctx)).toEqual({
+      notes: [
+        { id: 2, text: 'second', createdAt: NOW.toISOString() },
+        { id: 1, text: 'first', createdAt: NOW.toISOString() },
+      ],
+    })
+  })
+
+  it('needs a database, and says so', async () => {
+    const { ctx } = fake({ now: NOW })
+    await expect(action('example.notes').run({ limit: 1 }, ctx)).rejects.toThrow(/no database/)
   })
 })

@@ -16,6 +16,7 @@ import { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { PluginModes } from '../plugins/modes.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
@@ -112,6 +113,18 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     }
   } catch (err) {
     add('Database', 'fail', message(err))
+  }
+
+  if (db !== null && registry !== null) {
+    try {
+      const replacing = (await PluginModes.open(db, registry.plugins)).replacing()
+      if (replacing.length > 0) {
+        const list = replacing.map((r) => `${r.plugin.manifest.id} ${r.mode}`).join(', ')
+        add('Plugin modes', 'ok', `${list} (cli plugins mode <id> shadow|write)`)
+      }
+    } catch (err) {
+      add('Plugin modes', 'fail', message(err))
+    }
   }
 
   try {

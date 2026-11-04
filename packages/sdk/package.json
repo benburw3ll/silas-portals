@@ -8,12 +8,14 @@
     ".": "./src/index.ts",
     "./client": "./src/client/index.ts",
     "./react": "./src/react/index.ts",
-    "./testing": "./src/testing/index.ts"
+    "./testing": "./src/testing/index.ts",
+    "./testing/db": "./src/node/test-db.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p src/node/tsconfig.json"
   },
   "dependencies": {
+    "drizzle-orm": "catalog:",
     "zod": "catalog:"
   },
   "peerDependencies": {
