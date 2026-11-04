@@ -15,3 +15,4 @@ Each significant technical decision gets a short record: the context, the decisi
 | [0009](0009-tooling-and-workflow.md)           | Tooling, quality gates and the branch/PR workflow                         | Accepted |
 | [0010](0010-shell-spike-results.md)            | Shell spike results (memory, windows, z-order)                            | Accepted |
 | [0011](0011-assistant-and-telegram-in-core.md) | The assistant and Telegram in core                                        | Accepted |
+| [0012](0012-plugin-data-modes-exports.md)      | Plugin data: tables, modes and exports                                    | Accepted |
