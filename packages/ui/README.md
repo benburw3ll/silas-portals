@@ -26,6 +26,8 @@ import { Card, ProgressBar, WidgetFrame } from '@widgetbutler/ui'
 
 Components: `WidgetFrame`, `Card`, `Stat`, `Dial`, `Sparkline`, `ProgressBar`, `Toggle`, `Slider`, `Button`, `LockPin`, `StaleBadge`. Each is accessible by role: switches, sliders, meters, labelled images and status badges.
 
+**Charts** (v0.1's Grafana-style weight panels; any family): `TimeSeries` (daily points, a thicker trend line, v0.1's padded range and date ticks), `BarChart` (bars from a padded baseline, gaps for missing values, the latest solid), `Heatmap` (weeks across, Monday to Sunday down, the last day outlined), `Legend` and `RangePicker`. They draw SVG from the `--wb-chart-*` tokens, with series colours in a fixed order (`--wb-chart-series-1` to `-4`), give each mark a tooltip, and read out a `label` as `role="img"`. Days are `YYYY-MM-DD` keys in the owner's time zone; `addDays`, `daysBetween`, `weekStart` and friends do the arithmetic in UTC.
+
 Widgets don't handle their pin or dragging. In the app, `WidgetChromeContext` (set by `apps/ui`) gives `WidgetFrame` the window's lock and drag:
 
 - **Locked:** the frame shows v0.1's pin.

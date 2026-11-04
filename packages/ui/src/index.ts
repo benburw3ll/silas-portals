@@ -2,6 +2,28 @@
 // wrap each widget in a WidgetFrame of its family; everything inside follows that family.
 // The components import CSS modules, so whatever compiles them needs Vite's types for those.
 /// <reference types="vite/client" />
+export { BarChart, type Bar, type BarChartProps } from './charts/BarChart.tsx'
+export {
+  Legend,
+  RangePicker,
+  type LegendProps,
+  type RangePickerProps,
+} from './charts/ChartControls.tsx'
+export {
+  addDays,
+  dayLabel,
+  daysBetween,
+  shortDate,
+  weekdayIndex,
+  weekStart,
+} from './charts/days.ts'
+export { Heatmap, heatmapDays, type HeatmapCell, type HeatmapProps } from './charts/Heatmap.tsx'
+export {
+  niceRange,
+  TimeSeries,
+  type ChartPoint,
+  type TimeSeriesProps,
+} from './charts/TimeSeries.tsx'
 export { Button, type ButtonProps } from './components/Button.tsx'
 export { Card, type CardProps } from './components/Card.tsx'
 export { Dial, type DialProps } from './components/Dial.tsx'

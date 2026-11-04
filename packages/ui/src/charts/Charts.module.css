@@ -1,0 +1,130 @@
+/* Panel-family charts (v0.1's weight panels): recessive grid and axes, thin marks, series colours
+   in fixed order from the family's tokens. Text wears text tokens, never a series colour, except
+   v0.1's latest weekly value, which it shows in the bars' blue. */
+
+.chart {
+  display: block;
+  overflow: visible;
+}
+
+.grid {
+  stroke: var(--wb-chart-grid);
+  stroke-width: 1;
+}
+
+.axis {
+  fill: var(--wb-text-muted);
+  font-family: var(--wb-font-number);
+  font-size: 9px;
+}
+
+.placeholder {
+  fill: var(--wb-text-muted);
+  font-family: var(--wb-font-ui);
+  font-size: 11px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.note {
+  fill: var(--wb-text-muted);
+  font-family: var(--wb-font-ui);
+  font-size: 10px;
+}
+
+.area1 {
+  fill: var(--wb-chart-series-1);
+  fill-opacity: var(--wb-chart-fill-alpha);
+  stroke: none;
+}
+
+.line1,
+.line2 {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.line1 {
+  stroke: var(--wb-chart-series-1);
+  stroke-width: 1.5;
+}
+
+.line2 {
+  stroke: var(--wb-chart-series-2);
+  stroke-width: 2;
+}
+
+.dot1 {
+  fill: var(--wb-chart-series-1);
+}
+
+.bar,
+.barPast {
+  fill: var(--wb-chart-series-3);
+}
+
+.barPast {
+  fill-opacity: 0.7;
+}
+
+.barValue {
+  fill: var(--wb-chart-series-3);
+  font-family: var(--wb-font-number);
+  font-size: 10px;
+}
+
+.cellOn {
+  fill: var(--wb-chart-series-1);
+}
+
+.cellOff {
+  fill: var(--wb-chart-empty);
+}
+
+.today {
+  stroke: var(--wb-text-secondary);
+  stroke-width: 1;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--wb-text-muted);
+  font-size: 10px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.range {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.range button {
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text-secondary);
+  font-family: var(--wb-font-number);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.range button:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.range button[aria-pressed='true'] {
+  background: var(--wb-control-primary);
+  color: var(--wb-control-primary-text);
+}

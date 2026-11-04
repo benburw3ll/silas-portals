@@ -52,8 +52,26 @@
   margin-bottom: 6px;
 }
 
+.tiles4,
+.tiles2 {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tiles4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.tiles2 {
+  grid-template-columns: repeat(2, 1fr);
+  margin: 8px 0 0;
+}
+
 /* Cards in the tile grid sit side by side, so no stacking margin. */
-.tiles > * + * {
+.tiles > * + *,
+.tiles4 > * + *,
+.tiles2 > * + * {
   margin-top: 0;
 }
 
