@@ -50,7 +50,7 @@ They sit behind your windows, stay out of Alt+Tab, lock in place, and one hotkey
 ## 📱 Just ask
 
 <p align="center">
-  <img src="docs/readme/telegram.png" alt="Two phone chats with the WidgetButler bot. Left: logging a weight, asking about sleep and the meal plan, and setting the lights for a movie. Right: a doorbell photo with buttons, a lights-left-on prompt, and a new rule set in plain English" />
+  <img src="docs/readme/telegram.png" alt="Two phone chats with the WidgetButler bot. Left: logging a weight, asking about sleep and the meal plan, and setting the lights for a movie. Right: a doorbell photo with buttons, the meal plan asking about the pizza, and a new rule set in plain English" />
 </p>
 
 The assistant is Claude with a tool for everything the widgets can do. No commands to learn:
@@ -60,22 +60,20 @@ The assistant is Claude with a tool for everything the widgets can do. No comman
 
 ## 🤖 It doesn't wait to be asked
 
-Each widget knows something. The butler puts them together.
+Your doorbell app has never heard of your meal plan, and your scale has never seen your progress photos. WidgetButler sees every widget at once, so it can do things none of their own apps can do alone.
 
-| When…                                | WidgetButler…                                                                                                                      |
-| :----------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| 🛎️ **Someone rings after dark**      | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_. |
-| 💡 **A room's been lit for hours**   | asks whether to turn it off, with one-tap **Turn off** and **Snooze** buttons. ✅                                                  |
-| 😴 **You wake up in the red**        | sees a WHOOP recovery under 34%, brings the lights up slow and warm, and suggests swapping today's heavy session for the rest day. |
-| 🌅 **Your alarm is 20 minutes out**  | fades the bedroom in like a sunrise, a little brighter if you slept well.                                                          |
-| 📦 **A parcel lands on the step**    | sends you the photo while you're out, and reminds you to grab it when you're home.                                                 |
-| 🍽️ **9 PM, supplements unticked**    | nudges you before the day closes.                                                                                                  |
-| 🙏 **Bedtime, journal still empty**  | sends tonight's gratitude prompt to Telegram, so you can answer from bed.                                                          |
-| ⚖️ **A new low on the scale**        | celebrates it, and spots a plateau before you do.                                                                                  |
-| 🎬 **You say "movie time"**          | dims the living room to 10%, turns off the kitchen, and holds doorbell alerts to a silent photo until the credits.                 |
-| 🌙 **Late, office still blazing**    | drops it to a warm 30% so your eyes get the hint.                                                                                  |
-| 💸 **The AI budget is nearly spent** | tells you, and stops at the cap: $1 a day and $5 a month, hard limits on every call. ✅                                            |
-| 🗣️ **You say "from now on…"**        | makes it a standing rule: _"from now on, after 10 PM just send the photo, don't buzz me"_. ✅                                      |
+| When…                                           | WidgetButler…                                                                                                                           | Combines                        |
+| :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------ |
+| 🛎️ **Someone rings after dark**                 | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_.      | Front&nbsp;door, Lights         |
+| ⚖️ **It's 11 AM and you haven't weighed in**    | turns the office lights on, bright red, until you step on the scale.                                                                    | Weight, Lights                  |
+| 📋 **It's check-in day**                        | builds your coach's check-in for you: 7-day average, change since last week, and fresh photos scored by _"Judge me"_, ready to forward. | Weight, Physique                |
+| 📄 **Your coach sends a new plan**              | takes the PDF straight from Telegram, imports it, shows you what changed, and carries your supplements over.                            | Meal&nbsp;plan, Assistant       |
+| 📉 **Your weekly average stalls for two weeks** | spots the plateau, works out whether it's the plan or how closely you've followed it, and drafts the question for your coach.           | Weight, Meal&nbsp;plan          |
+| 😴 **You wake up in the red**                   | sees a WHOOP recovery under 34%, swaps today's heavy session for a rest day, and moves the meal plan to rest-day portions.              | WHOOP, Meal&nbsp;plan           |
+| 🍕 **A delivery shows up at dinner time**       | asks if it's off the plan, logs it as a cheat meal, and drops tonight's shake to make room.                                             | Front&nbsp;door, Meal&nbsp;plan |
+| 🧠 **The month ends with AI budget to spare**   | spends it on a deep review: every check-in photo side by side against your weight trend, what's changed, and what to push next.         | Usage, Physique, Weight         |
+| 🗓️ **It's Sunday evening**                      | sends one weekly briefing: weight trend and projected goal date, days on plan, recovery, physique score, and who came to the door.      | Everything                      |
+| 🗣️ **You say "from now on…"**                   | makes it a standing rule: _"from now on, after 10 PM just send the photo, don't buzz me"_. ✅                                           | Assistant                       |
 
 <sub>✅ runs today. The rest are ideas for the alerts framework on the roadmap.</sub>
 

@@ -261,7 +261,10 @@
         '9:45',
         [
           `<div class="group"><div class="msg in photo"><img src="doorcam.svg" alt="" /><div class="cap">🛎️ <b>Doorbell ring</b> — Front Door at 9:42 PM<br />Looks like a delivery driver with a pizza box 🍕 It's dark out, so I turned on the porch light.<span class="t">9:42 PM</span></div></div>${kb(['🎥 Live view', '💬 Talk'], ['💡 Porch light off'])}</div>`,
-          `<div class="group">${inn('💡 <b>Office</b> has been on for 3h 10m. Turn it off?', '9:44 PM')}${kb(['Turn off', 'Snooze 1h'], ['Keep on until I turn it off'])}</div>`,
+          `<div class="group">${inn(
+            "🍽️ That pizza wasn't on tonight's plan. Log it as a cheat meal and drop the casein shake?",
+            '9:44 PM',
+          )}${kb(['✅ Log it', '🙅 Not mine'])}</div>`,
           out("from now on, after 10 pm just send the doorbell photo, don't buzz me", '9:45 PM'),
           inn(
             '📝 Got it. New rule: after 10 PM, doorbell alerts arrive silently, with the photo.',
