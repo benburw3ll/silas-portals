@@ -194,6 +194,6 @@ v0.1 keeps running beside the new platform.
 | M5                      | Hue, Meal, alerts framework                                                                                                              |
 | M6                      | WHOOP, Physique                                                                                                                          |
 | M7                      | Ring (WebRTC live view)                                                                                                                  |
-| M8                      | Retire v0.1                                                                                                                              |
-| M9 Productize           | Onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`                                                           |
-| Later                   | Sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                                                 |
+| M8                      | Retire v0.1. The finish line: everything runs on the new platform                                                                        |
+| M9 Productize           | Optional, only if the owner decides to sell: onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`              |
+| Later                   | Optional, like M9: sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                              |
