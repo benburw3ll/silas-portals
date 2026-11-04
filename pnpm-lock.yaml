@@ -197,6 +197,12 @@ catalogs:
     '@vitejs/plugin-react':
       specifier: 6.1.2
       version: 6.1.2
+    drizzle-kit:
+      specifier: 1.0.0-rc.5
+      version: 1.0.0-rc.5
+    drizzle-orm:
+      specifier: 1.0.0-rc.5
+      version: 1.0.0-rc.5
     eslint:
       specifier: 10.13.0
       version: 10.13.0
@@ -299,7 +305,7 @@ importers:
         specifier: 10.0.1
         version: 10.0.1
       drizzle-orm:
-        specifier: 1.0.0-rc.5
+        specifier: 'catalog:'
         version: 1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7)
       hono:
         specifier: 4.13.14
@@ -324,7 +330,7 @@ importers:
         specifier: workspace:*
         version: link:../../packages/tsconfig
       drizzle-kit:
-        specifier: 1.0.0-rc.5
+        specifier: 'catalog:'
         version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7))
       typescript:
         specifier: 'catalog:'
@@ -393,6 +399,9 @@ importers:
 
   packages/sdk:
     dependencies:
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7)
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -480,6 +489,9 @@ importers:
       '@widgetbutler/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7)
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -505,6 +517,9 @@ importers:
       '@widgetbutler/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
+      drizzle-kit:
+        specifier: 'catalog:'
+        version: 1.0.0-rc.5(drizzle-orm@1.0.0-rc.5(@opentelemetry/api@1.10.0)(zod@4.6.7))
       jsdom:
         specifier: 'catalog:'
         version: 30.1.3

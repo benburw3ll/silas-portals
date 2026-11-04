@@ -60,7 +60,12 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
-- **Jobs:** `defineJob({ name, schedule, catchUp, run })`. The cron schedule runs in the owner's time zone. Use `catchUp: false` for jobs that only refresh something.
+- **Jobs:** `defineJob({ name, schedule, catchUp, mode, run })`. The cron schedule runs in the owner's time zone. Use `catchUp: false` for jobs that only refresh something, and `mode` for jobs that belong to one side of a cutover (step 7).
+- **Tables** (ADR-0012), when the plugin keeps data of its own:
+  - define them in `server/schema.ts` with `drizzle-orm/sqlite-core`, each named `<id>_…` (`-` becomes `_`); `pnpm check` refuses others;
+  - copy `plugins/example/drizzle.config.ts`, add its `"db:generate": "drizzle-kit generate"` script and the `drizzle-orm` and `drizzle-kit` catalog entries to `package.json`;
+  - run `pnpm --filter @widgetbutler/plugin-<id> db:generate --name <what>` and commit `migrations/`. Never edit a merged migration;
+  - pass `migrations: new URL('../migrations/', import.meta.url)` to `definePlugin`, and query through `ctx.db`.
 - **Make sources testable:** export a factory, like `usagePlugin({ codexSessions })`, and keep the default export as the instance core loads.
 
 ## 5. Widget (`ui/index.tsx`)
@@ -74,7 +79,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 6. Tests (`test/`)
 - **Synthetic data only:** never copy real data into fixtures.
-- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract.
+- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply, db, mode })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
 - **Widget:** `// @vitest-environment jsdom`, plus `MockCore` (`handle`, `emit`, `owner`, `disconnect`) inside a `CoreProvider`. Pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` when the widget shows times.
 - **Files and logs:** use temporary folders, like `plugins/usage/test/limits.test.ts` does.
 
@@ -83,9 +88,12 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
    - the same sources, rounding and wording;
    - note any deliberate difference in the plugin's README;
    - mind PowerShell's quirks, such as halves rounding to even and `[math]::Max(0, …)` picking the integer overload.
-2. Run in **shadow mode**: read v0.1's files through `ctx.legacyRoot`, read-only, and write nothing v0.1 owns.
+2. Declare it in the manifest: `replaces: { widget: '<v0.1 key>', actions: ['<hub action>', …] }`. The plugin then starts in **shadow mode** (ADR-0012):
+   - core refuses its `mutates` actions and its AI calls, and runs only its jobs without a `mode` or with `mode: 'shadow'`;
+   - re-import v0.1's files read-only (through `ctx.legacyRoot`, or the export folders for Documents files) in a `mode: 'shadow'` job, and write nothing v0.1 owns;
+   - put exports and other writes in `mode: 'write'` jobs and `mutates` actions, so they only run after the cutover.
 3. Compare against the live widget. Many widgets have a `-test` switch that prints their values. Set the plugin's row in `docs/migration/status.md` to Shadow, with what matched.
-4. Cut over later with `docs/migration/cutover-template.md`, not in the same PR.
+4. Cut over later with `docs/migration/cutover-template.md`, not in the same PR. The switch is `cli plugins mode <id> write` and a shell restart; it also hides the v0.1 actions the plugin `replaces` and moves the assistant's area to core.
 
 ## 8. Check, try, ship
 1. `pnpm check`. It runs the plugin checks (`scripts/check-plugins.ts`), the plugin lists, personal values, format, lint, types and tests.

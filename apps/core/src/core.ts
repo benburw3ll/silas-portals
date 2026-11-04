@@ -31,6 +31,7 @@ import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { PluginHost } from './plugins/host.ts'
+import { PluginModes } from './plugins/modes.ts'
 import { importProfile } from './profile/import.ts'
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
@@ -116,6 +117,10 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       },
     )
     if (applied.length > 0) log.info({ applied }, 'database migrated')
+    const modes = await PluginModes.open(db, registry.plugins)
+    for (const { plugin, mode } of modes.replacing()) {
+      log.info({ plugin: plugin.manifest.id, mode }, 'plugin mode')
+    }
 
     profile = await ProfileStore.open(db, log)
     if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
@@ -153,6 +158,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
             hubUrl: config.legacyHubUrl,
             log,
             scrubber,
+            hidden: modes.hiddenLegacyActions(),
           })
     plugins = new PluginHost(registry, {
       bus,
@@ -160,6 +166,8 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       ai,
       profile: () => profile.get(),
       legacyRoot: config.legacyRoot,
+      db: db.orm,
+      modes,
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
         new AssistantActions({ store: assistantStore, assistant: () => assistant }),

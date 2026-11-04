@@ -1,5 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "@widgetbutler/tsconfig/react.json",
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/node"]
 }

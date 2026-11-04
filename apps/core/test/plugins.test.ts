@@ -78,16 +78,23 @@ describe('PluginRegistry', () => {
     expect(() => new PluginRegistry(plugins)).toThrow(error)
   })
 
-  it('indexes the example plugin and has no migrations for it', () => {
+  it('indexes the example plugin and its migrations', () => {
     const r = new PluginRegistry([examplePlugin])
     expect(r.actions.map((a) => a.contract.name)).toEqual([
       'example.echo',
       'example.convert',
       'example.ask',
+      'example.addNote',
+      'example.notes',
     ])
     expect(r.event('example.echoed')).toBe(echoed)
     expect(r.jobs.map((j) => j.name)).toEqual(['example.heartbeat'])
-    expect(r.migrationSources()).toEqual([])
+    expect(r.migrationSources()).toEqual([
+      {
+        owner: 'example',
+        dir: expect.stringMatching(/plugins[\\/]example[\\/]migrations/) as string,
+      },
+    ])
   })
 
   it('adds plugin migration folders', () => {

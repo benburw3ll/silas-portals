@@ -1,14 +1,17 @@
-// Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI), calls
-// actions with checked input and output under a time limit, and turns plugin jobs into
-// scheduler jobs. The HTTP route, and later the assistant and Telegram, all call actions
-// through here.
+// Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI, database,
+// mode), calls actions with checked input and output under a time limit, and turns plugin jobs
+// into scheduler jobs. The HTTP route, the assistant and Telegram all call actions through here.
+// A plugin in shadow mode (ADR-0012) gets its changing actions and AI calls refused here, and
+// only its jobs for that mode are scheduled.
 import {
   ActionError,
   ownerOf,
   type ActionImpl,
   type EventContract,
   type OwnerProfile,
+  type PluginAi,
   type PluginContext,
+  type PluginDb,
 } from '@widgetbutler/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
@@ -17,6 +20,7 @@ import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
+import { PluginModes } from './modes.ts'
 import type { PluginRegistry } from './registry.ts'
 
 /** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
@@ -36,6 +40,25 @@ export type ActionOutcome =
       issues?: z.core.$ZodIssue[]
     }
 
+/** Stands in for the database in cores and tests that give the host none. */
+const NO_DB = new Proxy({} as PluginDb, {
+  get: () => {
+    throw new Error('This core gives plugins no database.')
+  },
+})
+
+const readOnlyMessage = (id: string) =>
+  `"${id}" is read-only until its cutover: v0.1 still owns this data (ADR-0012).`
+
+/** A shadow plugin's AI: refused, so nothing is charged while v0.1 still does the work. */
+function shadowAi(ai: PluginAi): PluginAi {
+  const refuse = () =>
+    Promise.reject(
+      new ActionError('read_only', 'AI calls are off until this plugin is cut over.', 409),
+    )
+  return { ...ai, ask: refuse, askJson: refuse }
+}
+
 export class PluginHost {
   readonly registry: PluginRegistry
   readonly #bus: EventBus
@@ -43,6 +66,8 @@ export class PluginHost {
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
   readonly #legacyRoot: string | null
+  readonly #db: PluginDb
+  readonly #modes: PluginModes
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -56,6 +81,10 @@ export class PluginHost {
       profile: () => OwnerProfile
       /** The v0.1 checkout, handed to plugins for importers and shadow mode. */
       legacyRoot?: string | null
+      /** The database plugins' tables live in; none in tests that don't need one. */
+      db?: PluginDb
+      /** Each plugin's mode; the defaults when not given. */
+      modes?: PluginModes
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       now?: () => Date
@@ -67,6 +96,8 @@ export class PluginHost {
     this.#ai = deps.ai
     this.#profile = deps.profile
     this.#legacyRoot = deps.legacyRoot ?? null
+    this.#db = deps.db ?? NO_DB
+    this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
@@ -83,8 +114,15 @@ export class PluginHost {
     )
   }
 
+  /** "shadow" or "write" (ADR-0012); "write" for anything that isn't a plugin. */
+  mode(pluginId: string): 'shadow' | 'write' {
+    return this.#modes.get(pluginId)
+  }
+
   /** The context one plugin's code runs with. */
   context(pluginId: string, signal: AbortSignal): PluginContext {
+    const mode = this.#modes.get(pluginId)
+    const ai = this.#ai.forPlugin(pluginId, signal)
     return {
       log: this.#log.child({ plugin: pluginId }),
       signal,
@@ -100,7 +138,9 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
       },
-      ai: this.#ai.forPlugin(pluginId, signal),
+      ai: mode === 'shadow' ? shadowAi(ai) : ai,
+      db: this.#db,
+      mode: () => mode,
       legacyRoot: this.#legacyRoot,
     }
   }
@@ -118,6 +158,11 @@ export class PluginHost {
     if (!parsed.success) {
       return { ok: false, status: 400, error: 'invalid_input', issues: parsed.error.issues }
     }
+    const owner = ownerOf(name)
+    if (contract.mutates && this.#modes.get(owner) === 'shadow') {
+      this.#log.info({ action: name }, 'action refused in shadow mode')
+      return { ok: false, status: 409, error: 'read_only', message: readOnlyMessage(owner) }
+    }
 
     const signal = AbortSignal.any([
       AbortSignal.timeout(contract.timeoutMs),
@@ -127,10 +172,7 @@ export class PluginHost {
     const t0 = performance.now()
     const ms = () => Math.round(performance.now() - t0)
     try {
-      const result = await abortable(
-        action.run(parsed.data, this.context(ownerOf(name), signal)),
-        signal,
-      )
+      const result = await abortable(action.run(parsed.data, this.context(owner, signal)), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
         // Paths and codes only: the values could be personal.
@@ -159,7 +201,9 @@ export class PluginHost {
 
   /** The plugins' jobs, ready for the scheduler. */
   jobs(): ScheduledJob[] {
-    return this.registry.jobs.map((job) => ({
+    const runsNow = (job: { name: string; mode?: string }) =>
+      job.mode === undefined || job.mode === this.#modes.get(ownerOf(job.name))
+    return this.registry.jobs.filter(runsNow).map((job) => ({
       name: job.name,
       description: job.description,
       schedule: job.schedule,

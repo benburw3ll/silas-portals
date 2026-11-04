@@ -2,12 +2,13 @@
 
 Everything a plugin needs, on both sides of core's API.
 
-| Import                      | For                | What                                                                                                                                                                             |
-| --------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@widgetbutler/sdk`         | contracts, server  | `defineManifest`, `defineAction`, `defineEvent`, `defineJob`, `definePlugin`, `ActionError`, `PluginContext` (`ctx.ai`, `ctx.owner()`, `ctx.dayOf()`), the owner profile schemas |
-| `@widgetbutler/sdk/client`  | UIs, without React | `CoreClient`: typed action calls and events over one shared, reconnecting socket; `CoreError`                                                                                    |
-| `@widgetbutler/sdk/react`   | UIs                | `CoreProvider` and the hooks below                                                                                                                                               |
-| `@widgetbutler/sdk/testing` | UI tests           | `MockCore`: answers actions from handlers and plays the event protocol in memory                                                                                                 |
+| Import                         | For                 | What                                                                                                                                                                                                     |
+| ------------------------------ | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@widgetbutler/sdk`            | contracts, server   | `defineManifest`, `defineAction`, `defineEvent`, `defineJob`, `definePlugin`, `ActionError`, `PluginContext` (`ctx.ai`, `ctx.db`, `ctx.mode()`, `ctx.owner()`, `ctx.dayOf()`), the owner profile schemas |
+| `@widgetbutler/sdk/client`     | UIs, without React  | `CoreClient`: typed action calls and events over one shared, reconnecting socket; `CoreError`                                                                                                            |
+| `@widgetbutler/sdk/react`      | UIs                 | `CoreProvider` and the hooks below                                                                                                                                                                       |
+| `@widgetbutler/sdk/testing`    | tests               | `MockCore` for UI tests: answers actions from handlers and plays the event protocol in memory. `fakeContext()` for server tests                                                                          |
+| `@widgetbutler/sdk/testing/db` | server tests (Node) | `testDb(migrations)`: an in-memory database with a plugin's migrations applied, for `fakeContext({ db })`                                                                                                |
 
 Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
 

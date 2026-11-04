@@ -23,6 +23,20 @@ async function filesIn(dir: string): Promise<string[]> {
     .map((e) => relative(dir, join(e.parentPath, e.name)).replaceAll('\\', '/'))
 }
 
+/**
+ * The tables, indexes, views and triggers a migration creates or renames to. drizzle-kit quotes
+ * names with backticks; the others are allowed too.
+ */
+export function createdNames(sql: string): string[] {
+  const name = '[`"\\[]?([A-Za-z_][\\w]*)'
+  const create = new RegExp(
+    `\\bCREATE\\s+(?:UNIQUE\\s+|VIRTUAL\\s+|TEMP(?:ORARY)?\\s+)?(?:TABLE|INDEX|VIEW|TRIGGER)\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${name}`,
+    'gi',
+  )
+  const rename = new RegExp(`\\bRENAME\\s+TO\\s+${name}`, 'gi')
+  return [...sql.matchAll(create), ...sql.matchAll(rename)].map((m) => m[1] ?? '')
+}
+
 /** The module specifiers a source file imports. */
 export function importsOf(source: string): string[] {
   const found = source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g)
@@ -106,6 +120,18 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
         problems.push(`${file} imports ${why} ("${specifier}"); it must run in a widget too`)
     }
   }
+  // Plugins share core's database, so each one's tables carry its id (ADR-0012).
+  const prefix = `${id.replaceAll('-', '_')}_`
+  for (const file of files.filter((f) => /^migrations\/[^/]+\/migration\.sql$/.test(f))) {
+    for (const name of createdNames(await readFile(join(dir, file), 'utf8'))) {
+      if (!name.startsWith(prefix)) {
+        problems.push(
+          `${file} creates "${name}"; this plugin's tables and indexes start with "${prefix}"`,
+        )
+      }
+    }
+  }
+
   if (hasUi) {
     const ui = await readFile(join(dir, 'ui', 'index.tsx'), 'utf8')
     if (!/export\s+default\s/.test(ui))

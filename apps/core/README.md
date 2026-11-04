@@ -64,6 +64,8 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. Core's own jobs are `core.backup` (03:30) and, with a legacy root, `core.legacyActions` (every 5 minutes).
 - **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
 - **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache, aboutOwner })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
+- **Tables** (ADR-0012): `ctx.db` is Drizzle on core's database. A plugin defines its tables in `server/schema.ts`, named `<id>_...`, and generates migrations into `migrations/` with its own `drizzle.config.ts` (`plugins/example` has one). `check-plugins` refuses a table or index without the prefix. Server tests use `testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
+- **Modes** (ADR-0012): a plugin whose manifest `replaces` a v0.1 widget starts in `shadow`. There, core refuses its `mutates` actions (409 `read_only`) and its AI calls, and schedules only jobs without a `mode` or with `mode: 'shadow'`. `cli plugins mode <id> write` cuts it over: its writes, AI calls and `mode: 'write'` jobs work, the bridge stops offering the v0.1 actions it `replaces`, and the assistant answers that widget's area from core. Core reads modes at start, so restart the shell after a change. `ctx.mode()` tells plugin code which mode it is in.
 
 ## v0.1 actions (the forward bridge)
 
@@ -238,6 +240,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - `doctor` checks Node, the plugins, the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
   - `secrets import-legacy [--overwrite] [--with-telegram]` copies v0.1's Claude and Hue secrets and the dev bot's token from the legacy root, for example the dev key (`secrets\anthropic-dev.key`). The live bot's token comes only with `--with-telegram`, at the Telegram cutover.
+  - `plugins list` prints each plugin, the v0.1 widget it replaces and its mode. `plugins mode <id> shadow|write` cuts a plugin over from v0.1, or rolls it back, and sets the assistant's area to match (see "Plugins"); restart the shell afterwards.
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
   - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch. `telegram import-legacy` copies v0.1's chat and update offset from its `data\hub\config.json`, at the cutover.
@@ -277,6 +280,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
 | `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                                    |
 | `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                                     |
 | `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                                                |
+| `src/plugins/modes.ts`                 | Each plugin's shadow or write mode (ADR-0012)                                                             |
 | `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts                                        |
 | `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                                                |
 | `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                                                |

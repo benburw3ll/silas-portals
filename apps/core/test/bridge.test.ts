@@ -149,6 +149,21 @@ describe('LegacyBridge', () => {
     expect(bridge.actions).toHaveLength(3)
   })
 
+  it('also leaves out the v0.1 actions of plugins in write mode (ADR-0012)', async () => {
+    const first = DEFS[0]?.name ?? ''
+    const hiding = new LegacyBridge({
+      legacyRoot: root,
+      hubUrl: hub.url,
+      log: silentLogger(),
+      scrubber,
+      hidden: new Set([first]),
+    })
+    await hiding.refresh()
+    expect(hiding.action(`legacy.${first}`)).toBeUndefined()
+    // Three of the hub's defs are usable (see the first test); one of those is hidden.
+    expect(hiding.actions).toHaveLength(2)
+  })
+
   it('drops actions v0.1 no longer has, on the next refresh', async () => {
     await bridge.refresh()
     hub.defs = DEFS.slice(1, 2)

@@ -118,7 +118,8 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 - **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, permissions, settings schema;
 - **contract:** zod schemas for actions, events and settings;
-- **server:** actions, jobs, migrations, and an idempotent importer from v0.1 files;
+- **server:** actions, jobs, its own tables (`ctx.db`, named `<id>_...`) and migrations, and an idempotent importer from v0.1 files;
+- **replaces** (a port of a v0.1 widget): the widget and its hub actions. The plugin runs in `shadow` mode until `cli plugins mode <id> write` cuts it over (ADR-0012);
 - **ui:** React components rendered in a widget window;
 - **tests:** with synthetic fixtures only.
 

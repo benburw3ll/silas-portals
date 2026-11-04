@@ -1,7 +1,9 @@
 // A PluginContext for plugin server tests: a fixed clock, a UTC owner, no logging, and records
 // of what the code emitted and asked Claude.
+import { ActionError } from '../action.ts'
 import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
-import type { JobContext, PluginContext } from '../context.ts'
+import type { JobContext, PluginContext, PluginDb } from '../context.ts'
+import type { PluginMode } from '../mode.ts'
 import type { OwnerInfo } from '../profile.ts'
 
 export interface FakeContextOptions {
@@ -13,6 +15,10 @@ export interface FakeContextOptions {
   /** What ctx.ai.usage() reports; nothing spent by default. */
   usage?: Partial<AiUsageStatus>
   signal?: AbortSignal
+  /** The plugin's database (testDb() from "@widgetbutler/sdk/testing/db"). None by default. */
+  db?: PluginDb
+  /** "write" by default. In "shadow", ctx.ai refuses, as core's does. */
+  mode?: PluginMode
 }
 
 export interface FakeContext {
@@ -25,8 +31,19 @@ export interface FakeContext {
 
 const noop = () => undefined
 
+/** Stands in for ctx.db when a test gave none, so a plugin that needs one fails clearly. */
+const noDb = new Proxy({} as PluginDb, {
+  get: () => {
+    throw new Error('fakeContext: no database; pass { db: testDb(migrations) }')
+  },
+})
+
+const readOnly = () =>
+  Promise.reject(new ActionError('read_only', 'Shadow mode: AI calls are off.', 409))
+
 export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const now = opts.now ?? new Date('2026-01-02T03:04:05.000Z')
+  const mode = opts.mode ?? 'write'
   const owner: OwnerInfo = {
     name: 'Sam',
     timeZone: 'UTC',
@@ -68,7 +85,9 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     emit: (event, payload) => {
       emitted.push({ topic: event.topic, payload: event.payload.parse(payload) })
     },
-    ai,
+    ai: mode === 'shadow' ? { ...ai, ask: readOnly, askJson: readOnly } : ai,
+    db: opts.db ?? noDb,
+    mode: () => mode,
     legacyRoot: opts.legacyRoot ?? null,
   }
   return { ctx, job: { ...ctx, scheduledFor: now }, emitted, asked }

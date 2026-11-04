@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkDefinition, checkFiles, importsOf } from './check-plugins.ts'
+import { checkDefinition, checkFiles, createdNames, importsOf } from './check-plugins.ts'
 
 const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
 
@@ -102,6 +102,33 @@ describe('checkFiles', () => {
   it('refuses a folder name that is not a plugin id', async () => {
     await goodPlugin()
     expect((await checkFiles(dir, 'My_Notes'))[0]).toMatch(/must be a plugin id/)
+  })
+})
+
+describe('plugin tables', () => {
+  it('finds what a migration creates or renames to', () => {
+    const sql = [
+      'CREATE TABLE `notes_items` (`id` integer PRIMARY KEY);',
+      '--> statement-breakpoint',
+      'CREATE UNIQUE INDEX IF NOT EXISTS "notes_items_day" ON `notes_items` (`day`);',
+      'CREATE VIRTUAL TABLE notes_fts USING fts5(text);',
+      'ALTER TABLE notes_items RENAME TO [notes_old];',
+    ].join('\n')
+    expect(createdNames(sql)).toEqual(['notes_items', 'notes_items_day', 'notes_fts', 'notes_old'])
+  })
+
+  it("refuses a table or index without the plugin's prefix", async () => {
+    await goodPlugin()
+    await write('migrations/0001_init/migration.sql', 'CREATE TABLE `notes_a` (`id` integer);')
+    expect(await checkFiles(dir, 'notes')).toEqual([])
+    await write(
+      'migrations/0002_more/migration.sql',
+      'CREATE TABLE `items` (`id` integer);\nCREATE INDEX `notes` ON `items` (`id`);',
+    )
+    expect(await checkFiles(dir, 'notes')).toEqual([
+      'migrations/0002_more/migration.sql creates "items"; this plugin\'s tables and indexes start with "notes_"',
+      'migrations/0002_more/migration.sql creates "notes"; this plugin\'s tables and indexes start with "notes_"',
+    ])
   })
 })
 

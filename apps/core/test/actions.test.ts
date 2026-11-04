@@ -15,7 +15,13 @@ describe('GET /v1/actions', () => {
     const res = await t.call('GET', '/v1/actions', { token: widget })
     expect(res.status).toBe(200)
     const { actions } = (await res.json()) as { actions: Record<string, unknown>[] }
-    expect(actions.map((a) => a.name)).toEqual(['example.echo', 'example.convert', 'example.ask'])
+    expect(actions.map((a) => a.name)).toEqual([
+      'example.echo',
+      'example.convert',
+      'example.ask',
+      'example.addNote',
+      'example.notes',
+    ])
     expect(actions[0]).toMatchObject({
       mutates: false,
       tool: true,

@@ -1,6 +1,8 @@
 import { ActionError, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
-import { ask, convert, echo, echoed, heartbeat } from '../contract.ts'
+import { desc } from 'drizzle-orm'
+import { addNote, ask, convert, echo, echoed, heartbeat, listNotes } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { notes } from './schema.ts'
 
 const KG_PER_LB = 0.45359237
 
@@ -27,6 +29,17 @@ export default definePlugin({
       })
       return { answer: reply.text, usd: reply.usd }
     }),
+    implement(addNote, async ({ text }, ctx) => {
+      const [row] = await ctx.db
+        .insert(notes)
+        .values({ text, createdAt: ctx.now().toISOString() })
+        .returning({ id: notes.id })
+      if (row === undefined) throw new Error('the insert returned no row')
+      return row
+    }),
+    implement(listNotes, async ({ limit }, ctx) => ({
+      notes: await ctx.db.select().from(notes).orderBy(desc(notes.id)).limit(limit),
+    })),
   ],
   events: [echoed, heartbeat],
   jobs: [
@@ -40,4 +53,5 @@ export default definePlugin({
       },
     }),
   ],
+  migrations: new URL('../migrations/', import.meta.url),
 })

@@ -191,7 +191,8 @@ export async function testApp(
   const log = silentLogger()
   const scrubber = new Scrubber()
   const db = openDatabase(':memory:')
-  await migrate(db.sqlite, [CORE_MIGRATIONS])
+  const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
+  await migrate(db.sqlite, [CORE_MIGRATIONS, ...registry.migrationSources()])
   const tokens = await TokenRegistry.open(db, scrubber)
   const admin = randomToken()
   tokens.addEphemeral(admin, 'shell', [ADMIN])
@@ -202,13 +203,13 @@ export async function testApp(
   const fakeAi = new FakeAiClient(opts.respond)
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
-  const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const host = new PluginHost(registry, {
     bus,
     log,
     ai,
     profile: () => profile.get(),
+    db: db.orm,
     extraActions: [
       ...(opts.extraActions ?? []),
       new AssistantActions({ store: assistantStore, assistant: () => assistant }),

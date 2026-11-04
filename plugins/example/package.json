@@ -5,11 +5,13 @@
   "description": "A fixture plugin that exercises the SDK: actions, an expected error, events, a job and a widget. Dev and tests only.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@widgetbutler/sdk": "workspace:*",
     "@widgetbutler/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
   },
@@ -20,6 +22,7 @@
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@widgetbutler/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",

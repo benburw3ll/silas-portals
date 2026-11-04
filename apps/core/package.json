@@ -20,7 +20,7 @@
     "@napi-rs/keyring": "2.1.2",
     "@widgetbutler/sdk": "workspace:*",
     "croner": "10.0.1",
-    "drizzle-orm": "1.0.0-rc.5",
+    "drizzle-orm": "catalog:",
     "hono": "4.13.14",
     "pino": "10.4.0",
     "ws": "8.22.0",
@@ -30,7 +30,7 @@
     "@types/node": "catalog:",
     "@types/ws": "8.18.2",
     "@widgetbutler/tsconfig": "workspace:*",
-    "drizzle-kit": "1.0.0-rc.5",
+    "drizzle-kit": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

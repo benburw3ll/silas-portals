@@ -1,7 +1,15 @@
+import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { EventContract } from './event.ts'
+import type { PluginMode } from './mode.ts'
 import type { OwnerInfo } from './profile.ts'
+
+/**
+ * Core's SQLite database, through Drizzle. A plugin uses only its own tables, named "<id>_..."
+ * (ADR-0012), defined in its server/schema.ts and created by its migrations.
+ */
+export type PluginDb = NodeSQLiteDatabase
 
 /**
  * Structured logging. Log ids, counts and durations, never user content: no journal text,
@@ -28,8 +36,16 @@ export interface PluginContext {
   dayOf(at?: Date): string
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
-  /** Claude, priced and capped. Calls are aborted along with `signal`. */
+  /** Claude, priced and capped. Calls are aborted along with `signal`. Refused in shadow mode. */
   readonly ai: PluginAi
+  /** The database, for this plugin's own tables. */
+  readonly db: PluginDb
+  /**
+   * "shadow" until a plugin that replaces a v0.1 widget is cut over, then "write" (ADR-0012).
+   * In shadow, core refuses the plugin's actions marked `mutates` and its AI calls; read v0.1's
+   * files and write nothing v0.1 owns. Fixed while core runs.
+   */
+  mode(): PluginMode
   /**
    * The v0.1 checkout, while v0.1 still runs beside core, for importers and shadow mode;
    * null when it isn't set. Read its files only: v0.1 owns them until a plugin's cutover.
