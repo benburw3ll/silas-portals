@@ -10,7 +10,7 @@
     "prepare": "lefthook install",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint --max-warnings 0 .",
+    "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings 0 .",
     "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
     "test": "vitest run",
     "gen:plugins": "node scripts/gen-plugins.ts",
