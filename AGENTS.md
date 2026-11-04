@@ -95,6 +95,8 @@ The AI provider is Anthropic's Claude (moved from xAI Grok on 2026-11-01). All l
 
 ### Bot settings (Bot tab)
 
+**Moved to core on 2026-11-03 (M3.8).** Core's assistant answers Telegram and owns the rules, tool switches and limits (the hub window's Assistant tab, `apps/core/README.md`). v0.1's poller is off (`"poller": false` in `data\hub\config.json`); core hands v0.1's own commands and alert buttons back to the hub (`POST /api/telegram/update`). What follows describes v0.1's side, which still sends its alerts.
+
 `hub\rules.mjs` owns `data\hub\bot.json`: owner name, the owner's rules (on/off, from `default` / `panel` / `telegram`), tools switched off, alerts (`hue_on_hours`, `hue_snooze_min`, Ring ding/person/motion, widget down, Ring server down) and limits (`asks_per_day`, `memory_turns`). It is re-read whenever the file changes, and every value is clamped on load and save.
 
 - The Telegram system prompt is built by `buildSystem()`: a widget list generated from `GROUPS` in `bot.mjs` (only switched-on tools), the fixed `CORE_RULES`, then the owner's rules. A widget's tools form its group automatically (from its `tools.mjs`, with `about` from its `widget.json`); a new hub-level tool must be added to a group in `GROUPS` in `bot.mjs`, or the prompt won't list it.
@@ -140,7 +142,7 @@ The hub restarts `hub\tray\bin\WidgetButlerTray.exe` within a minute (or start i
 
 Run these from the main checkout (see "Workflow").
 
-1. Syntax: `gci hub\*.mjs, widgets\*\*.mjs | % { node --check $_.FullName }` (one file per `node --check`; with several it only checks the first), and `node hub\check-widgets.mjs` (0 errors); for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). It uses real AI spend and real tools.
+1. Syntax: `gci hub\*.mjs, widgets\*\*.mjs | % { node --check $_.FullName }` (one file per `node --check`; with several it only checks the first), and `node hub\check-widgets.mjs` (0 errors); for PowerShell: `[scriptblock]::Create((gc <file> -Raw))`. Try a Telegram message without Telegram: `node hub\bot.mjs test "<text>"` (run it from PowerShell; Git Bash rewrites a leading `/` into a path). Since M3.8 this runs v0.1's old bot, not the live assistant; use "Try it" in the hub window's Assistant tab for that. It uses real AI spend and real tools.
 2. Restart the hub and/or the affected widget (above).
 3. `GET /api/health` is ok, `GET /api/widgets` shows every widget in `widgets\` + `ringserver` running and visible, Ring server answers on 127.0.0.1:8765.
 4. Show/hide each widget through `/api/widgets/<name>/hide` then `/show` and confirm `visible` flips; check `data\<widget>-crash.log` and `data\hub\*.log`.
