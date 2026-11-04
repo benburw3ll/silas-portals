@@ -190,8 +190,9 @@ describe('the running core', () => {
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
       'example.heartbeat',
+      // gratitude and weight are in shadow mode, so only their imports are scheduled (ADR-0012).
+      'gratitude.import',
       'usage.refresh',
-      // weight is in shadow mode, so only its import is scheduled (ADR-0012).
       'weight.import',
     ])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
