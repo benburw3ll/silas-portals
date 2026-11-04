@@ -117,19 +117,22 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   if (db !== null && registry !== null) {
-    try {
-      await checkExports(db, add, log)
-    } catch (err) {
-      add('Export folders', 'fail', message(err))
-    }
+    // Cut-over ports export, so a missing export folder only matters once one is in write mode.
+    let exporting = false
     try {
       const replacing = (await PluginModes.open(db, registry.plugins)).replacing()
+      exporting = replacing.some((r) => r.mode === 'write')
       if (replacing.length > 0) {
         const list = replacing.map((r) => `${r.plugin.manifest.id} ${r.mode}`).join(', ')
         add('Plugin modes', 'ok', `${list} (cli plugins mode <id> shadow|write)`)
       }
     } catch (err) {
       add('Plugin modes', 'fail', message(err))
+    }
+    try {
+      await checkExports(db, exporting, add, log)
+    } catch (err) {
+      add('Export folders', 'fail', message(err))
     }
   }
 
@@ -148,15 +151,25 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
 
 type Add = (name: string, level: CheckLevel, detail: string) => void
 
-/** Whether the export folders in use exist (ADR-0012). Read-only: nothing is created. */
-async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
+/**
+ * Whether the export folders in use exist (ADR-0012): a warning only while a cut-over plugin
+ * exports there. Read-only: nothing is created.
+ */
+async function checkExports(db: Db, exporting: boolean, add: Add, log: Logger): Promise<void> {
   const profile = await ProfileStore.open(db, log)
   const folders = profile.exportFolders()
   const which = profile.get().exportFolders === null ? 'the default' : 'set in Settings'
   const missing = folders.filter((f) => !existsSync(f))
   if (missing.length === 0) add('Export folders', 'ok', `${folders.join(', ')} (${which})`)
-  else
+  else if (!exporting) {
+    add(
+      'Export folders',
+      'ok',
+      `${folders.join(', ')} (${which}; not all there, nothing exports yet)`,
+    )
+  } else {
     add('Export folders', 'warn', `missing: ${missing.join(', ')} (${which}); exports there fail`)
+  }
 }
 
 async function checkKeyAndData(
