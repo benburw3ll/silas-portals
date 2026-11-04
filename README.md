@@ -62,20 +62,18 @@ The assistant is Claude with a tool for everything the widgets can do. No comman
 
 Your doorbell app has never heard of your meal plan, and your scale has never seen your progress photos. WidgetButler sees every widget at once, so it can do things none of their own apps can do alone.
 
-| When…                                            | WidgetButler…                                                                                                                      | Combines                        |
-| :----------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | :------------------------------ |
-| 🛎️ **Someone rings after dark**                  | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_. | Front&nbsp;door, Lights         |
-| ⚖️ **It's 11 AM and you haven't weighed in**     | turns the office lights on, bright red, until you step on the scale.                                                               | Weight, Lights                  |
-| 🍕 **A delivery shows up at dinner time**        | asks if it's off the plan, logs it as a cheat meal, and drops tonight's shake to make room.                                        | Front&nbsp;door, Meal&nbsp;plan |
-| 📄 **Your coach sends a new plan**               | takes the PDF straight from Telegram, imports it, shows you what changed, and carries your supplements over.                       | Meal&nbsp;plan, Assistant       |
-| 📸 **You're 3 lb down since your last check-in** | says it's time for new progress photos, and gives _"Judge me"_ the weight trend to judge with.                                     | Weight, Physique                |
-| 😴 **You wake up in the red**                    | sees a WHOOP recovery under 34%, swaps today's heavy session for a rest day, and moves the meal plan to rest-day portions.         | WHOOP, Meal&nbsp;plan           |
-| 🏆 **"Judge me" gives you a new best**           | turns it into tomorrow's gratitude prompt: _"Shoulders are up since check-in #12. What's been working?"_                           | Physique, Gratitude             |
-| 📉 **Your weekly average stalls for two weeks**  | spots the plateau, checks how closely you've stuck to the plan, and drafts a question for your coach.                              | Weight, Meal&nbsp;plan          |
-| 💸 **The AI budget runs low**                    | holds off on _"Judge me"_, the priciest call, until tomorrow, and keeps the everyday answers going.                                | Usage, Physique                 |
-| 💛 **You ask it to reflect**                     | finds patterns no single app can see, like your happiest journal entries landing on days you had visitors.                         | Gratitude, Front&nbsp;door      |
-| 🗓️ **It's Sunday evening**                       | sends one weekly report: weight trend, days on plan, recovery, journal streak, and who came to the door.                           | Everything                      |
-| 🗣️ **You say "from now on…"**                    | makes it a standing rule: _"from now on, after 10 PM just send the photo, don't buzz me"_. ✅                                      | Assistant                       |
+| When…                                           | WidgetButler…                                                                                                                           | Combines                        |
+| :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------ |
+| 🛎️ **Someone rings after dark**                 | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_.      | Front&nbsp;door, Lights         |
+| ⚖️ **It's 11 AM and you haven't weighed in**    | turns the office lights on, bright red, until you step on the scale.                                                                    | Weight, Lights                  |
+| 📋 **It's check-in day**                        | builds your coach's check-in for you: 7-day average, change since last week, and fresh photos scored by _"Judge me"_, ready to forward. | Weight, Physique                |
+| 📄 **Your coach sends a new plan**              | takes the PDF straight from Telegram, imports it, shows you what changed, and carries your supplements over.                            | Meal&nbsp;plan, Assistant       |
+| 📉 **Your weekly average stalls for two weeks** | spots the plateau, works out whether it's the plan or how closely you've followed it, and drafts the question for your coach.           | Weight, Meal&nbsp;plan          |
+| 😴 **You wake up in the red**                   | sees a WHOOP recovery under 34%, swaps today's heavy session for a rest day, and moves the meal plan to rest-day portions.              | WHOOP, Meal&nbsp;plan           |
+| 🍕 **A delivery shows up at dinner time**       | asks if it's off the plan, logs it as a cheat meal, and drops tonight's shake to make room.                                             | Front&nbsp;door, Meal&nbsp;plan |
+| 🧠 **The month ends with AI budget to spare**   | spends it on a deep review: every check-in photo side by side against your weight trend, what's changed, and what to push next.         | Usage, Physique, Weight         |
+| 🗓️ **It's Sunday evening**                      | sends one weekly briefing: weight trend and projected goal date, days on plan, recovery, physique score, and who came to the door.      | Everything                      |
+| 🗣️ **You say "from now on…"**                   | makes it a standing rule: _"from now on, after 10 PM just send the photo, don't buzz me"_. ✅                                           | Assistant                       |
 
 <sub>✅ runs today. The rest are ideas for the alerts framework on the roadmap.</sub>
 
