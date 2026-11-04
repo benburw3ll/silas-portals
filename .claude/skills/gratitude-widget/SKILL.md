@@ -1,9 +1,11 @@
 ---
 name: gratitude-widget
-description: The Gratitude journal desktop widget in WidgetButler (three entries a day with AI-written prompts, plus an AI "Reflect on my journey" summary). Use when changing, debugging or answering questions about the Gratitude widget, its markdown/CSV journal files, gratitude-prompts or reflection AI, or the gratitude_entries / gratitude_add bot tools.
+description: Retired 2026-11-04. The Gratitude journal desktop widget in WidgetButler (three entries a day with AI-written prompts, plus an AI "Reflect on my journey" summary). Use when changing, debugging or answering questions about the Gratitude widget, its markdown/CSV journal files, gratitude-prompts or reflection AI, or the gratitude_entries / gratitude_add bot tools.
 ---
 
-# Gratitude widget
+# Gratitude widget (retired)
+
+> **Retired on 2026-11-04.** The new platform's `plugins/gratitude` replaced this widget (`docs/migration/status.md`, ADR-0012). v0.1's hub keeps it stopped and core no longer bridges `gratitude_entries` and `gratitude_add`. Rollback is possible until 2026-11-11: `cli plugins mode gratitude shadow`, restart the shell, then `POST /api/widgets/gratitude/start`. The plugin keeps the CSV and markdown files in v0.1's format, so v0.1 can read them again. After that, the widget folder is deleted.
 
 A daily journal with three slots. Each day's three prompts are written by AI, and a "Reflect on my journey" button produces an AI reflection over past entries. The bot can read entries and add one ("grateful for a slow morning"). The entries are deeply personal: never print them in logs, test output or commits.
 
