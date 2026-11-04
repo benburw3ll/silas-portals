@@ -3,6 +3,7 @@
 import { ActionError } from '../action.ts'
 import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
 import type { JobContext, PluginContext, PluginDb } from '../context.ts'
+import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { PluginMode } from '../mode.ts'
 import type { OwnerInfo } from '../profile.ts'
 
@@ -17,8 +18,13 @@ export interface FakeContextOptions {
   signal?: AbortSignal
   /** The plugin's database (testDb() from "@widgetbutler/sdk/testing/db"). None by default. */
   db?: PluginDb
-  /** "write" by default. In "shadow", ctx.ai refuses, as core's does. */
+  /** "write" by default. In "shadow", ctx.ai and ctx.exports.write refuse, as core's do. */
   mode?: PluginMode
+  /**
+   * The plugin's export folder, as a map from "/"-separated path to bytes: ctx.exports reads
+   * from it and writes into it. A new, empty one by default (FakeContext.files).
+   */
+  files?: Map<string, Uint8Array>
 }
 
 export interface FakeContext {
@@ -27,6 +33,8 @@ export interface FakeContext {
   job: JobContext
   emitted: { topic: string; payload: unknown }[]
   asked: AiRequest[]
+  /** The fake export folder: what ctx.exports.read finds and ctx.exports.write left. */
+  files: Map<string, Uint8Array>
 }
 
 const noop = () => undefined
@@ -41,9 +49,31 @@ const noDb = new Proxy({} as PluginDb, {
 const readOnly = () =>
   Promise.reject(new ActionError('read_only', 'Shadow mode: AI calls are off.', 409))
 
+/** ctx.exports over a map, with one folder, the same checks and the same shadow refusal. */
+function fakeExports(files: Map<string, Uint8Array>, mode: PluginMode): PluginExports {
+  const key = (path: string) => exportPathSegments(path).join('/')
+  return {
+    write: (path, data) => {
+      const k = key(path)
+      if (mode === 'shadow') {
+        return Promise.reject(new ActionError('read_only', 'Shadow mode: no exports.', 409))
+      }
+      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
+      const old = files.get(k)
+      if (old?.length === bytes.length && old.every((b, i) => b === bytes[i])) {
+        return Promise.resolve([{ folder: 0, status: 'unchanged' }])
+      }
+      files.set(k, bytes)
+      return Promise.resolve([{ folder: 0, status: 'written' }])
+    },
+    read: (path) => Promise.resolve(files.get(key(path)) ?? null),
+  }
+}
+
 export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const now = opts.now ?? new Date('2026-01-02T03:04:05.000Z')
   const mode = opts.mode ?? 'write'
+  const files = opts.files ?? new Map<string, Uint8Array>()
   const owner: OwnerInfo = {
     name: 'Sam',
     timeZone: 'UTC',
@@ -87,8 +117,9 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     },
     ai: mode === 'shadow' ? { ...ai, ask: readOnly, askJson: readOnly } : ai,
     db: opts.db ?? noDb,
+    exports: fakeExports(files, mode),
     mode: () => mode,
     legacyRoot: opts.legacyRoot ?? null,
   }
-  return { ctx, job: { ...ctx, scheduledFor: now }, emitted, asked }
+  return { ctx, job: { ...ctx, scheduledFor: now }, emitted, asked, files }
 }

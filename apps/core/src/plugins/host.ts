@@ -20,6 +20,7 @@ import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
+import { ExportService } from './exports.ts'
 import { PluginModes } from './modes.ts'
 import type { PluginRegistry } from './registry.ts'
 
@@ -68,6 +69,7 @@ export class PluginHost {
   readonly #legacyRoot: string | null
   readonly #db: PluginDb
   readonly #modes: PluginModes
+  readonly #exports: ExportService
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -85,6 +87,8 @@ export class PluginHost {
       db?: PluginDb
       /** Each plugin's mode; the defaults when not given. */
       modes?: PluginModes
+      /** Where plugins export to; nowhere when not given. */
+      exports?: ExportService
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       now?: () => Date
@@ -98,6 +102,7 @@ export class PluginHost {
     this.#legacyRoot = deps.legacyRoot ?? null
     this.#db = deps.db ?? NO_DB
     this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
+    this.#exports = deps.exports ?? ExportService.none(deps.log)
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
@@ -140,6 +145,11 @@ export class PluginHost {
       },
       ai: mode === 'shadow' ? shadowAi(ai) : ai,
       db: this.#db,
+      exports: this.#exports.forPlugin(
+        pluginId,
+        this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest.name ?? pluginId,
+        mode,
+      ),
       mode: () => mode,
       legacyRoot: this.#legacyRoot,
     }

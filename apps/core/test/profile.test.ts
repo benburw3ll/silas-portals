@@ -67,6 +67,7 @@ describe('ProfileStore', () => {
       timeZone: systemTimeZone(),
       units: { weight: 'kg', length: 'cm', temperature: 'c' },
       aboutMe: '',
+      exportFolders: null,
     })
   })
 
@@ -81,8 +82,44 @@ describe('ProfileStore', () => {
       timeZone: 'UTC',
       units: { weight: 'lb', length: 'cm', temperature: 'c' },
       aboutMe: '',
+      exportFolders: null,
     })
     expect(again.updatedAt).not.toBeNull()
+  })
+
+  it('reads a profile saved before it had export folders, and sets and clears them', async () => {
+    const db = await freshDb()
+    await db.orm.insert(settings).values({
+      owner: 'core',
+      key: 'profile',
+      value: {
+        name: 'Sam',
+        timeZone: 'UTC',
+        units: { weight: 'kg', length: 'cm', temperature: 'c' },
+        aboutMe: '',
+      },
+      updatedAt: '2026-11-02T12:00:00.000Z',
+    })
+    const home = ['X:\\Home\\exports']
+    const store = await ProfileStore.open(db, silentLogger(), { defaultExports: () => home })
+    expect(store.get()).toMatchObject({ name: 'Sam', exportFolders: null })
+    expect(store.exportFolders()).toEqual(home)
+    await store.update({ exportFolders: ['D:\\Exports', '\\\\nas\\share'] })
+    expect(store.exportFolders()).toEqual(['D:\\Exports', '\\\\nas\\share'])
+    await store.update({ exportFolders: null })
+    expect(store.exportFolders()).toEqual(home)
+    // Without a default (cli commands, tests), nothing is exported anywhere.
+    expect((await ProfileStore.open(db, silentLogger())).exportFolders()).toEqual([])
+  })
+
+  it('checks export folders', () => {
+    const ok = (folders: unknown) => OwnerProfilePatch.safeParse({ exportFolders: folders }).success
+    expect(ok(['C:\\Data', '/srv/data', '\\\\nas\\x'])).toBe(true)
+    expect(ok(null)).toBe(true)
+    expect(ok(['relative\\dir'])).toBe(false)
+    expect(ok(['C:\\Data\\..\\Windows'])).toBe(false)
+    expect(ok([])).toBe(false)
+    expect(ok(['C:\\a', 'C:\\b', 'C:\\c', 'C:\\d', 'C:\\e'])).toBe(false)
   })
 
   it('falls back to the defaults if the stored row is broken', async () => {

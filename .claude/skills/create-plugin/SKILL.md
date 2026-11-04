@@ -57,6 +57,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.dayOf()`;
   - `ctx.emit(event, payload)`, only for this plugin's own events;
   - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
+  - `ctx.exports.write(path, data)` for readable copies in the owner's export folders (atomic, `.bak`, refused in shadow mode), and `ctx.exports.read(path)` to read one back (ADR-0012);
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
@@ -79,7 +80,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 6. Tests (`test/`)
 - **Synthetic data only:** never copy real data into fixtures.
-- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply, db, mode })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
+- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply, db, mode, files })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`. `files` is the fake export folder (`"Name/x.csv"` → bytes) that `ctx.exports` reads and writes.
 - **Widget:** `// @vitest-environment jsdom`, plus `MockCore` (`handle`, `emit`, `owner`, `disconnect`) inside a `CoreProvider`. Pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` when the widget shows times.
 - **Files and logs:** use temporary folders, like `plugins/usage/test/limits.test.ts` does.
 

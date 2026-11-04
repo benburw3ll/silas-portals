@@ -47,6 +47,7 @@ export async function tempHome(): Promise<{ home: string; cleanup: () => Promise
 export function testConfig(home: string, overrides: Partial<Config> = {}): Config {
   return {
     home,
+    realHome: false,
     port: 0,
     logLevel: 'warn',
     lifeline: 'none',
@@ -107,6 +108,7 @@ export const testProfile = (overrides: Partial<OwnerProfile> = {}): OwnerProfile
   timeZone: 'UTC',
   units: { weight: 'kg', length: 'cm', temperature: 'c' },
   aboutMe: 'Likes short answers.',
+  exportFolders: null,
   ...overrides,
 })
 

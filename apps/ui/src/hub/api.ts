@@ -25,7 +25,12 @@ export const AiUsage = z.object({
   reservedUsd: z.number(),
 })
 
-export const Profile = z.object({ profile: OwnerProfile, updatedAt: z.string().nullable() })
+export const Profile = z.object({
+  profile: OwnerProfile,
+  /** The export folders core uses now: the saved ones or the default (admins only). */
+  exportFoldersInUse: z.array(z.string()).optional(),
+  updatedAt: z.string().nullable(),
+})
 
 export const Actions = z.object({
   actions: z.array(

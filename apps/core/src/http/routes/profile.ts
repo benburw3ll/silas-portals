@@ -6,16 +6,23 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 /**
  * /v1/profile: any token reads the owner's name, time zone and units; only admins see the
- * "about me" text and change the profile.
+ * "about me" text and the export folders (with the ones in use), and change the profile.
  */
 export function profileRoutes(store: ProfileStore): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
-  r.get('/', (c) => {
-    const { aboutMe, ...rest } = store.get()
-    const profile = hasScope(c.get('auth').scopes, ADMIN) ? { ...rest, aboutMe } : rest
-    return c.json({ profile, updatedAt: store.updatedAt })
-  })
+  const answer = (admin: boolean) => {
+    const { aboutMe, exportFolders, ...rest } = store.get()
+    return admin
+      ? {
+          profile: { ...rest, aboutMe, exportFolders },
+          exportFoldersInUse: store.exportFolders(),
+          updatedAt: store.updatedAt,
+        }
+      : { profile: rest, updatedAt: store.updatedAt }
+  }
+
+  r.get('/', (c) => c.json(answer(hasScope(c.get('auth').scopes, ADMIN))))
 
   r.patch('/', requireScope(ADMIN), async (c) => {
     let body: unknown
@@ -26,8 +33,8 @@ export function profileRoutes(store: ProfileStore): Hono<{ Variables: AuthVariab
     }
     const patch = OwnerProfilePatch.safeParse(body)
     if (!patch.success) return c.json({ error: 'invalid_input', issues: patch.error.issues }, 400)
-    const profile = await store.update(patch.data)
-    return c.json({ profile, updatedAt: store.updatedAt })
+    await store.update(patch.data)
+    return c.json(answer(true))
   })
 
   return r

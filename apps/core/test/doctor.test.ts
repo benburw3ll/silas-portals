@@ -1,14 +1,17 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { definePlugin } from '@widgetbutler/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { doctor, type Check } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
+import { setPluginMode } from '../src/ops/plugins.ts'
 import { importSecrets, listSecrets } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
-import { examplePlugin, tempHome, testConfig } from './helpers.ts'
+import { ProfileStore } from '../src/profile/store.ts'
+import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
 
 let home: string
 let cleanup: () => Promise<void>
@@ -59,6 +62,29 @@ describe('doctor', () => {
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(detail(checks, 'Core')).toMatch(new RegExp(`port ${String(core.port)}`))
     expect(detail(checks, 'Database')).toMatch(/migrations applied/)
+  })
+
+  it('warns about a missing export folder only once a cut-over plugin exports there', async () => {
+    const config = await preparedHome()
+    const db = openDatabase(resolvePaths(home).db)
+    const profile = await ProfileStore.open(db, silentLogger())
+    await profile.update({ exportFolders: [join(home, 'no-such-folder')] })
+    db.close()
+    const port = definePlugin({
+      manifest: {
+        ...examplePlugin.manifest,
+        id: 'port',
+        devOnly: false,
+        replaces: { widget: 'port', actions: ['port_x'] },
+      },
+    })
+    const withPort = () =>
+      doctor(config, { plugins: [examplePlugin, port], nodeVersion: '26.13.0' })
+    expect(levels(await withPort())['Export folders']).toBe('ok')
+    await setPluginMode(config, 'port', 'write', [port])
+    const checks = await withPort()
+    expect(levels(checks)['Export folders']).toBe('warn')
+    expect(detail(checks, 'Plugin modes')).toMatch(/^port write/)
   })
 
   it('warns when core isn’t running, the profile isn’t saved or no Claude key is stored', async () => {

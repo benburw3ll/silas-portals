@@ -26,6 +26,7 @@ export {
 } from './ai.ts'
 export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
 export { defineEvent, type EventContract } from './event.ts'
+export { exportPathSegments, type ExportResult, type PluginExports } from './exports.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
 export {
   defineManifest,
@@ -44,6 +45,7 @@ export {
 export { definePlugin, type PluginDef } from './plugin.ts'
 export {
   canonicalTimeZone,
+  ExportFolders,
   OwnerProfile,
   OwnerProfilePatch,
   Units,
