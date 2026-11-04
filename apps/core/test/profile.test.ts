@@ -100,16 +100,13 @@ describe('ProfileStore', () => {
       },
       updatedAt: '2026-11-02T12:00:00.000Z',
     })
-    const home = ['X:\\Home\\exports']
-    const store = await ProfileStore.open(db, silentLogger(), { defaultExports: () => home })
+    const store = await ProfileStore.open(db, silentLogger())
     expect(store.get()).toMatchObject({ name: 'Sam', exportFolders: null })
-    expect(store.exportFolders()).toEqual(home)
+    expect(store.exportFolders()).toEqual([])
     await store.update({ exportFolders: ['D:\\Exports', '\\\\nas\\share'] })
     expect(store.exportFolders()).toEqual(['D:\\Exports', '\\\\nas\\share'])
     await store.update({ exportFolders: null })
-    expect(store.exportFolders()).toEqual(home)
-    // Without a default (cli commands, tests), nothing is exported anywhere.
-    expect((await ProfileStore.open(db, silentLogger())).exportFolders()).toEqual([])
+    expect(store.exportFolders()).toEqual([])
   })
 
   it('checks export folders', () => {

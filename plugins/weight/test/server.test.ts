@@ -3,7 +3,10 @@
 import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
 import { fakeContext } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
-import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Dashboard, History, log } from '../contract.ts'
 import plugin, { localIso, weightPlugin } from '../server/index.ts'
 
@@ -17,13 +20,26 @@ const V01 = [
   '',
 ].join('\n')
 
-const bytes = (s: string) => new TextEncoder().encode(s)
 const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b)
+
+/** v0.1's Documents folder, as ctx.legacyDocuments: a fresh temporary one per test. */
+let docs: string
+beforeEach(() => {
+  docs = mkdtempSync(join(tmpdir(), 'wb-weight-docs-'))
+})
+afterEach(() => {
+  rmSync(docs, { recursive: true, force: true })
+})
+const writeV01 = (content: string) => {
+  mkdirSync(join(docs, 'Weight'), { recursive: true })
+  writeFileSync(join(docs, 'Weight', FILE), content)
+}
 
 function setup(opts: { mode?: 'shadow' | 'write'; file?: string; unit?: 'kg' | 'lb' } = {}) {
   const instance = weightPlugin()
+  // An export folder the owner chose: only the plugin's own exports land in it.
   const files = new Map<string, Uint8Array>()
-  if (opts.file !== undefined) files.set(FILE, bytes(opts.file))
+  if (opts.file !== undefined) writeV01(opts.file)
   const db = testDb(instance.migrations)
   const make = (mode = opts.mode ?? 'shadow') =>
     fakeContext({
@@ -31,6 +47,7 @@ function setup(opts: { mode?: 'shadow' | 'write'; file?: string; unit?: 'kg' | '
       db,
       files,
       mode,
+      legacyDocuments: docs,
       owner: {
         timeZone: 'America/Chicago',
         units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
@@ -61,7 +78,13 @@ describe('shadow mode', () => {
 
     // A new core process (no memory of the last import) finds the table already the same.
     const again = weightPlugin()
-    const g = fakeContext({ now: NOW, db: t.db, files: t.files, mode: 'shadow' })
+    const g = fakeContext({
+      now: NOW,
+      db: t.db,
+      files: t.files,
+      mode: 'shadow',
+      legacyDocuments: docs,
+    })
     await again.jobs[0]?.run(g.job)
     expect(g.emitted).toEqual([])
 
@@ -74,7 +97,7 @@ describe('shadow mode', () => {
   it('follows edits v0.1 makes, deletions included, and reports days that differ', async () => {
     const t = setup({ file: V01 })
     await t.job('weight.import').run(t.make().job)
-    t.files.set(FILE, bytes(`${V01.replace('2026-03-04,179.1,\n', '')}2026-03-02,179.4,again\n`))
+    writeV01(`${V01.replace('2026-03-04,179.1,\n', '')}2026-03-02,179.4,again\n`)
     const d = Dashboard.parse(await t.action('weight.dashboard').run({}, t.make().ctx))
     expect(d.series.map((p) => [p.date, p.weight])).toEqual([
       ['2026-03-01', 180],
@@ -101,7 +124,7 @@ describe('shadow mode', () => {
     await expect(t.job('weight.export').run(t.make().job)).rejects.toMatchObject({
       code: 'read_only',
     })
-    expect(text(t.files.get(FILE))).toBe(V01)
+    expect(t.files.size).toBe(0)
     expect(plugin.jobs.map((j) => [j.name, j.mode])).toEqual([
       ['weight.import', 'shadow'],
       ['weight.export', 'write'],

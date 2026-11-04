@@ -14,16 +14,16 @@ It uses the Glass family. The entries are deeply personal: they reach the widget
 The manifest `replaces` v0.1's `gratitude` widget and its hub actions `gratitude_entries` and `gratitude_add`, so the plugin starts in **shadow** mode.
 
 - **Shadow:** v0.1 still owns `Documents\Gratitude`, `data\gratitude-prompts.json` and `data\reflection-cache.json`.
-  - The `gratitude.import` job reads them every 5 minutes, as do the reading actions before they answer. The Documents files come through `ctx.exports.read`, and the data files through `ctx.legacyRoot`.
+  - The `gratitude.import` job reads them every 5 minutes, as do the reading actions before they answer. The Documents files come from `ctx.legacyDocuments` (v0.1's Documents folder), and the data files from `ctx.legacyRoot`.
   - It mirrors the CSV's rows into `gratitude_entries`, and adds v0.1's prompts and its latest reflection.
   - It then checks **parity**: the CSV and each year's markdown rendered from the table, compared with v0.1's bytes. The widget's footer shows "matches v0.1", or the days that differ.
   - Nothing is saved, nothing is exported, and **no Claude call is made**: v0.1 writes the prompts and the reflection.
 - **Write,** after `cli plugins mode gratitude write` and a shell restart:
-  - `gratitude.add` saves entries, and after each one the CSV and that year's markdown are exported in v0.1's own formats (`<folder>\Gratitude\…`). A nightly export follows at 03:50.
+  - `gratitude.add` saves entries into the database, which is the only copy (ADR-0013). Only if the owner set export folders are the CSV and that year's markdown also written there, in v0.1's formats (`<folder>\Gratitude\…`), after each entry and nightly at 03:50.
   - `gratitude.prompts` writes each day's prompts at 00:05, or when the PC wakes.
-  - `gratitude.reflect` makes the reflection and appends it to `reflections\reflection-<day>.md`, as v0.1 does.
+  - `gratitude.reflect` makes the reflection and keeps it in the database. If an export folder is set, it's also appended to `reflections\reflection-<day>.md` there.
   - Core stops bridging `legacy.gratitude_entries` and `legacy.gratitude_add`, and the assistant answers the gratitude area from here.
-  - The files stay in v0.1's format, so a rollback is `cli plugins mode gratitude shadow` plus starting v0.1's widget again.
+  - **A rollback:** `cli plugins export gratitude <Documents>` writes v0.1's CSV and markdown from the database, then `cli plugins mode gratitude shadow`, a shell restart, and starting v0.1's widget again.
 
 ## Actions, event and jobs
 

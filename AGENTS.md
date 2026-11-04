@@ -48,7 +48,7 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 - **Dependencies:** add shared ones to the `catalog:` in `pnpm-workspace.yaml` with an exact version, and reference them as `"catalog:"`. Only add a dependency when it clearly earns its place.
 - **TypeScript:** stays on 6.0 until typescript-eslint supports 7. Code runs directly as `.ts` under Node (type stripping), so use only erasable syntax: no `enum`, no `namespace`, no parameter properties. Import local files with their `.ts` extension.
-- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`. Such a home exports into its own `exports` folder, never Documents or OneDrive, unless its profile names export folders (ADR-0012).
+- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`. Nothing is exported anywhere unless a profile names export folders (ADR-0013).
 - **Legacy files:** core reads them only when `WIDGETBUTLER_LEGACY_ROOT` is set. It never writes them, except the shared AI ledger and cutover steps (ADR-0007).
 - **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port.
 - **Ports already taken:** 8765 (Ring server), 8766 (legacy hub), 8767 (WHOOP OAuth callback).
@@ -82,7 +82,7 @@ Always build legacy paths from `shared\paths.*` (`$WH_DATA`, `$WH_SECRETS`, `P.D
 - `data\` - runtime state, logs, caches: `hub\bot.json` (bot settings, below), `hub\webview2\` (hub window browser profile), `layout.json`, `ai-usage.jsonl` (AI cost log, shared with the new core during the migration; ADR-0008), `hub-state.json`, `meal-*.json`, `weight-backup\`, `ring\`, `whoop\`, `hub\` logs. `xai-usage.jsonl` is the old Grok-era log, still counted toward the caps. `claude-limits.json` (Claude plan 5-hour/weekly limits, read by the new `usage` plugin since its cutover) is written by `shared\claude-limits-save.mjs`, called hourly by the desktop app's scheduled task "Claude usage for widget" (`~\.claude\scheduled-tasks\claude-usage-widget`), and by `shared\claude-statusline.mjs`, the Claude Code `statusLine` command in `~\.claude\settings.json` (terminal sessions only; the desktop app doesn't run statuslines).
 - `secrets\` - tokens/keys: `hub-tokens.json`, `telegram.json`, `anthropic.key` (Claude API key), `anthropic-dev.key` (dev key for test calls, once created), `hue.json`, `ring-token.json`, `whoop-config.json`, `whoop-tokens.json`. Optional hardening, so that only your Windows account can read the folder: `icacls secrets /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"` (PowerShell, from the repo root).
 - `archive\` - old stuff, and cutover zips.
-- Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`). Since 2026-11-04, core owns the weight and gratitude ones and exports them there in v0.1's formats; v0.1 must not write them (ADR-0012).
+- Gratitude / physique / weight personal logs live in Documents (`$WH_DOCS`). Since 2026-11-04, core owns the weight and gratitude data and keeps it in its database only (ADR-0013); v0.1's copies there are left from before the cutover, and v0.1 must not write them.
 
 ### AI (Claude)
 

@@ -5,7 +5,7 @@ import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
-import { listPlugins, setPluginMode, type PluginRow } from './ops/plugins.ts'
+import { exportPlugin, listPlugins, setPluginMode, type PluginRow } from './ops/plugins.ts'
 import { importSecrets, listSecrets } from './ops/secrets.ts'
 import {
   importTelegram,
@@ -25,6 +25,8 @@ const USAGE = `Usage: cli <command>
   plugins list                         Each plugin, the v0.1 widget it replaces and its mode.
   plugins mode <id> shadow|write       Cut a plugin over from v0.1 (write) or roll it back
                                        (shadow), then restart the shell (ADR-0012).
+  plugins export <id> <folder>         Write a cut-over plugin's data into <folder>\\<name>\\ in
+                                       v0.1's formats, once: the first step of a rollback.
   layout list                          Each widget's lock and saved places.
   layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
                                        cutover), then restart the shell.
@@ -96,6 +98,22 @@ async function run(args: readonly string[]): Promise<number> {
   ) {
     showPlugin(await setPluginMode(config, id, mode))
     console.log('\nRestart the shell for it to take effect.')
+    return 0
+  }
+
+  if (
+    command === 'plugins' &&
+    sub === 'export' &&
+    id !== undefined &&
+    mode !== undefined &&
+    extra.length === 0
+  ) {
+    for (const r of await exportPlugin(config, id, mode)) {
+      console.log(`${r.file.padEnd(12)} ${r.results.join(' ')}`)
+    }
+    console.log(
+      '\nWritten from the database. Folders are numbered from 0; "written" or "unchanged" is good.',
+    )
     return 0
   }
 

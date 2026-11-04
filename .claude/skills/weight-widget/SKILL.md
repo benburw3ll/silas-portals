@@ -5,7 +5,7 @@ description: Retired 2026-11-04. The Weight desktop widget in WidgetButler (dail
 
 # Weight widget (retired)
 
-> **Retired on 2026-11-04.** The new platform's `plugins/weight` replaced this widget (`docs/migration/status.md`, ADR-0012). v0.1's hub keeps it stopped and core no longer bridges `weight_history` and `weight_log`. Rollback is possible until 2026-11-11: `cli plugins mode weight shadow`, restart the shell, then `POST /api/widgets/weight/start`. The plugin keeps `weight-log.csv` in v0.1's format, so v0.1 can read them again. After that, the widget folder is deleted.
+> **Retired on 2026-11-04.** The new platform's `plugins/weight` replaced this widget (`docs/migration/status.md`, ADR-0012). v0.1's hub keeps it stopped and core no longer bridges `weight_history` and `weight_log`. Rollback is possible until 2026-11-11. The plugin keeps the data in its database only (ADR-0013), so first `cli plugins export weight <Documents>` rebuilds v0.1's files from it; then `cli plugins mode weight shadow`, restart the shell, then `POST /api/widgets/weight/start`. After that, the widget folder is deleted.
 
 You type the morning weigh-in. Four panels show the current value and its changes, the daily series with a 7-day moving average (30d/90d/1y/All), weekly averages over 12 weeks, and a logging-consistency heatmap with a streak. No AI. It's the reference widget for storage and layout; the create-widget template is modelled on it.
 

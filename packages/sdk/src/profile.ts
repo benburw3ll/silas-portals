@@ -39,7 +39,7 @@ const Folder = z
   .refine((p) => /^(?:[A-Za-z]:[\\/]|\\\\[^\\]|\/)/.test(p), 'must be an absolute folder')
   .refine((p) => !p.split(/[\\/]/).includes('..'), 'may not contain ".."')
 
-/** Where plugins export readable copies of their data (ADR-0012); null means the default. */
+/** Where plugins also export readable copies of their data (ADR-0013); null means nowhere. */
 export const ExportFolders = z.array(Folder).min(1).max(4).nullable()
 
 export const OwnerProfile = z.object({
@@ -51,9 +51,9 @@ export const OwnerProfile = z.object({
   /** What the owner wants the AI to know about them. Sent only with requests that ask for it. */
   aboutMe: z.string().trim().max(4000),
   /**
-   * Export folders, in order: plugins write `<folder>\<plugin name>\…` in each, and read their
-   * imports from the first. Null until set: core then uses Documents, plus OneDrive when
-   * Documents isn't inside it. They name the owner's folders, so only admins see them.
+   * Optional export folders: plugins also write readable copies as `<folder>\<plugin name>\…`
+   * in each. Null until set, which means none: the database is the only copy (ADR-0013). They
+   * name the owner's folders, so only admins see them.
    */
   exportFolders: ExportFolders.default(null),
 })

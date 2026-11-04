@@ -42,8 +42,8 @@ export interface PluginContext {
   /** The database, for this plugin's own tables. */
   readonly db: PluginDb
   /**
-   * Readable copies in the owner's export folders (ADR-0012). Writing is refused in shadow mode;
-   * reading works in both, so a port reads v0.1's file from where it will export after cutover.
+   * Readable copies in the owner's export folders, if the owner set any (ADR-0013); otherwise
+   * writes go nowhere. Writing is refused in shadow mode.
    */
   readonly exports: PluginExports
   /**
@@ -57,6 +57,11 @@ export interface PluginContext {
    * null when it isn't set. Read its files only: v0.1 owns them until a plugin's cutover.
    */
   readonly legacyRoot: string | null
+  /**
+   * v0.1's Documents folder, where its widgets keep their logs and journals, while a legacy root
+   * is set; null otherwise. For shadow imports: read only (ADR-0013).
+   */
+  readonly legacyDocuments: string | null
 }
 
 export type ActionContext = PluginContext

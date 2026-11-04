@@ -14,6 +14,8 @@ import {
   type PluginDb,
 } from '@widgetbutler/sdk'
 import type { z } from 'zod'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -152,6 +154,8 @@ export class PluginHost {
       ),
       mode: () => mode,
       legacyRoot: this.#legacyRoot,
+      // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).
+      legacyDocuments: this.#legacyRoot === null ? null : join(homedir(), 'Documents'),
     }
   }
 
