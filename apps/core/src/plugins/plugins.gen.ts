@@ -4,8 +4,9 @@
 import type { PluginDef } from '@widgetbutler/sdk'
 import examplePlugin from '../../../../plugins/example/server/index.ts'
 import usagePlugin from '../../../../plugins/usage/server/index.ts'
+import weightPlugin from '../../../../plugins/weight/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [examplePlugin, usagePlugin]
+export const PLUGINS: readonly PluginDef[] = [examplePlugin, usagePlugin, weightPlugin]
 
 /** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
-export const WIDGET_IDS: ReadonlySet<string> = new Set(['example', 'usage'])
+export const WIDGET_IDS: ReadonlySet<string> = new Set(['example', 'usage', 'weight'])

@@ -5,4 +5,5 @@ import type { ComponentType } from 'react'
 export const WIDGETS: Readonly<Record<string, () => Promise<{ default: ComponentType }>>> = {
   'example': () => import('../../../plugins/example/ui/index.tsx'),
   'usage': () => import('../../../plugins/usage/ui/index.tsx'),
+  'weight': () => import('../../../plugins/weight/ui/index.tsx'),
 }

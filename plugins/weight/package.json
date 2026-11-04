@@ -1,0 +1,32 @@
+{
+  "name": "@widgetbutler/plugin-weight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daily weigh-ins: current weight and its changes, the daily trend with a 7-day average, weekly averages and a logging streak.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@widgetbutler/sdk": "workspace:*",
+    "@widgetbutler/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "react": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@widgetbutler/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
