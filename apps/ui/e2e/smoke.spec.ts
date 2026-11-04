@@ -26,13 +26,17 @@ test('settings save the owner profile in core', async ({ page }) => {
   await expect(page.getByLabel('Weight')).toHaveValue('lb')
   await expect(page.getByLabel(/Export folders/)).toHaveValue('D:\\Exports\n\\\\nas\\share')
 
-  // Empty means the default again, which the field then shows as its placeholder.
+  // Empty means the default again, which the field then shows as its placeholder: a dev home's
+  // own exports folder, never Documents.
   await page.getByLabel(/Export folders/).fill('')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Saved.')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel(/Export folders/)).toHaveValue('')
-  await expect(page.getByLabel(/Export folders/)).toHaveAttribute('placeholder', /Documents/)
+  await expect(page.getByLabel(/Export folders/)).toHaveAttribute(
+    'placeholder',
+    /\.e2e-home[\\/]exports$/,
+  )
 
   await page.getByLabel('Time zone').fill('Nowhere/Special')
   await page.getByRole('button', { name: 'Save' }).click()

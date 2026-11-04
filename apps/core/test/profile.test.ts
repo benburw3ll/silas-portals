@@ -10,7 +10,6 @@ import { settings } from '../src/db/schema/core.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
-import { defaultExportFolders } from '../src/plugins/exports.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { importProfile } from '../src/profile/import.ts'
@@ -101,13 +100,16 @@ describe('ProfileStore', () => {
       },
       updatedAt: '2026-11-02T12:00:00.000Z',
     })
-    const store = await ProfileStore.open(db, silentLogger())
+    const home = ['X:\\Home\\exports']
+    const store = await ProfileStore.open(db, silentLogger(), { defaultExports: () => home })
     expect(store.get()).toMatchObject({ name: 'Sam', exportFolders: null })
-    expect(store.exportFolders()).toEqual(defaultExportFolders())
+    expect(store.exportFolders()).toEqual(home)
     await store.update({ exportFolders: ['D:\\Exports', '\\\\nas\\share'] })
     expect(store.exportFolders()).toEqual(['D:\\Exports', '\\\\nas\\share'])
     await store.update({ exportFolders: null })
-    expect(store.exportFolders()).toEqual(defaultExportFolders())
+    expect(store.exportFolders()).toEqual(home)
+    // Without a default (cli commands, tests), nothing is exported anywhere.
+    expect((await ProfileStore.open(db, silentLogger())).exportFolders()).toEqual([])
   })
 
   it('checks export folders', () => {

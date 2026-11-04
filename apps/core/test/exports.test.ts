@@ -5,8 +5,9 @@ import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { defaultExportFolders, ExportService } from '../src/plugins/exports.ts'
-import { silentLogger, testApp } from './helpers.ts'
+import { startCore } from '../src/core.ts'
+import { defaultExportFolders, ExportService, homeExportFolders } from '../src/plugins/exports.ts'
+import { silentLogger, testApp, testConfig } from './helpers.ts'
 
 let tmp: string
 let a: string
@@ -36,6 +37,17 @@ describe('defaultExportFolders', () => {
     await mkdir(home)
     expect(defaultExportFolders({ OneDrive: home }, home)).toEqual([docs])
     expect(defaultExportFolders({ OneDrive: '' }, home)).toEqual([docs])
+  })
+
+  it('is only for the real data home: any other exports into its own folder', async () => {
+    expect(homeExportFolders(a, true)).toEqual(defaultExportFolders())
+    expect(homeExportFolders(a, false)).toEqual([join(a, 'exports')])
+    const core = await startCore(testConfig(b), { stdout: false })
+    try {
+      expect(core.profile.exportFolders()).toEqual([join(b, 'exports')])
+    } finally {
+      await core.stop('test')
+    }
   })
 })
 
@@ -124,9 +136,10 @@ describe('GET /v1/profile and export folders', () => {
       token: t.admin,
       body: { exportFolders: null },
     })
+    // The test app has no home, so nothing is exported until folders are set.
     expect(await cleared.json()).toMatchObject({
       profile: { exportFolders: null },
-      exportFoldersInUse: defaultExportFolders(),
+      exportFoldersInUse: [],
     })
   })
 })

@@ -32,6 +32,14 @@ export function defaultExportFolders(
     : [documents]
 }
 
+/**
+ * The export folders for a data home that hasn't chosen any: v0.1's rule for the real home, and
+ * the home's own exports folder for any other, so a dev or test core never writes Documents.
+ */
+export function homeExportFolders(home: string, realHome: boolean): string[] {
+  return realHome ? defaultExportFolders() : [join(home, 'exports')]
+}
+
 /** Windows refuses these in a folder name, so a plugin whose name has one can't export. */
 const BAD_NAME = /[<>:"/\\|?*]|[. ]$/
 

@@ -17,6 +17,7 @@ import { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { homeExportFolders } from '../plugins/exports.ts'
 import { PluginModes } from '../plugins/modes.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
@@ -130,7 +131,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Plugin modes', 'fail', message(err))
     }
     try {
-      await checkExports(db, exporting, add, log)
+      await checkExports(config, db, exporting, add, log)
     } catch (err) {
       add('Export folders', 'fail', message(err))
     }
@@ -155,8 +156,16 @@ type Add = (name: string, level: CheckLevel, detail: string) => void
  * Whether the export folders in use exist (ADR-0012): a warning only while a cut-over plugin
  * exports there. Read-only: nothing is created.
  */
-async function checkExports(db: Db, exporting: boolean, add: Add, log: Logger): Promise<void> {
-  const profile = await ProfileStore.open(db, log)
+async function checkExports(
+  config: Config,
+  db: Db,
+  exporting: boolean,
+  add: Add,
+  log: Logger,
+): Promise<void> {
+  const profile = await ProfileStore.open(db, log, {
+    defaultExports: () => homeExportFolders(config.home, config.realHome),
+  })
   const folders = profile.exportFolders()
   const which = profile.get().exportFolders === null ? 'the default' : 'set in Settings'
   const missing = folders.filter((f) => !existsSync(f))

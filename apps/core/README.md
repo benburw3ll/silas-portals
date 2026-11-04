@@ -148,7 +148,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
 - **Until it is saved,** neutral defaults apply and the time zone follows the machine's.
 - **The time zone** sets the owner's days everywhere: `ctx.dayOf()`, the daily and monthly AI caps, and job schedules.
 - **"About me"** goes only to admins and to AI requests that set `aboutOwner: true`; plugins never see it.
-- **Export folders:** at most four absolute folders, edited on the hub's Settings page; plugins write into each one and read imports from the first. Until they're set (`null`), core uses `<home>\Documents`, plus `%OneDrive%` when that exists and doesn't already hold Documents. They name the owner's folders, so only admins see them, and logs never do.
+- **Export folders:** at most four absolute folders, edited on the hub's Settings page; plugins write into each one and read imports from the first. Until they're set (`null`), the real data home (`%LOCALAPPDATA%\WidgetButler`, however it's given) uses `<home>\Documents`, plus `%OneDrive%` when that exists and doesn't already hold Documents. Any other data home, such as a dev or test home, exports into its own `exports` folder, so it never writes the owner's Documents. They name the owner's folders, so only admins see them, and logs never do.
 - **First setup:** write `profile.local.json` in the v0.1 checkout (it is gitignored), with any of the fields:
 
   ```json

@@ -48,7 +48,7 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 
 - **Dependencies:** add shared ones to the `catalog:` in `pnpm-workspace.yaml` with an exact version, and reference them as `"catalog:"`. Only add a dependency when it clearly earns its place.
 - **TypeScript:** stays on 6.0 until typescript-eslint supports 7. Code runs directly as `.ts` under Node (type stripping), so use only erasable syntax: no `enum`, no `namespace`, no parameter properties. Import local files with their `.ts` extension.
-- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`.
+- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`. Such a home exports into its own `exports` folder, never Documents or OneDrive, unless its profile names export folders (ADR-0012).
 - **Legacy files:** core reads them only when `WIDGETBUTLER_LEGACY_ROOT` is set. It never writes them, except the shared AI ledger and cutover steps (ADR-0007).
 - **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port.
 - **Ports already taken:** 8765 (Ring server), 8766 (legacy hub), 8767 (WHOOP OAuth callback).

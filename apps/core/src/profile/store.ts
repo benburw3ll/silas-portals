@@ -7,7 +7,6 @@ import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
-import { defaultExportFolders } from '../plugins/exports.ts'
 import { systemTimeZone } from '../time.ts'
 
 const ROW = { owner: 'core', key: 'profile' } as const
@@ -24,31 +23,38 @@ export function defaultProfile(): OwnerProfile {
 
 type Saved = { profile: OwnerProfile; updatedAt: string } | null
 
+export interface ProfileOptions {
+  /** The export folders while none are saved (homeExportFolders); none at all by default. */
+  defaultExports?: () => string[]
+}
+
 export class ProfileStore {
   readonly #db: Db
   readonly #log: Logger
+  readonly #defaultExports: () => string[]
   #saved: Saved
 
-  private constructor(db: Db, log: Logger, saved: Saved) {
+  private constructor(db: Db, log: Logger, saved: Saved, opts: ProfileOptions) {
     this.#db = db
     this.#log = log
     this.#saved = saved
+    this.#defaultExports = opts.defaultExports ?? (() => [])
   }
 
-  static async open(db: Db, log: Logger): Promise<ProfileStore> {
+  static async open(db: Db, log: Logger, opts: ProfileOptions = {}): Promise<ProfileStore> {
     const [row] = await db.orm
       .select()
       .from(settings)
       .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
-    if (row === undefined) return new ProfileStore(db, log, null)
+    if (row === undefined) return new ProfileStore(db, log, null, opts)
     const parsed = OwnerProfile.safeParse(row.value)
     if (!parsed.success) {
       // Never stop startup over it: the defaults apply until the profile is saved again.
       const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.code}`)
       log.error({ issues }, 'the stored owner profile is invalid; using the defaults')
-      return new ProfileStore(db, log, null)
+      return new ProfileStore(db, log, null, opts)
     }
-    return new ProfileStore(db, log, { profile: parsed.data, updatedAt: row.updatedAt })
+    return new ProfileStore(db, log, { profile: parsed.data, updatedAt: row.updatedAt }, opts)
   }
 
   get(): OwnerProfile {
@@ -59,9 +65,9 @@ export class ProfileStore {
     return this.get().timeZone
   }
 
-  /** The export folders in use: the saved ones, or the default (ADR-0012). */
+  /** The export folders in use: the saved ones, or the home's default (ADR-0012). */
   exportFolders(): string[] {
-    return this.get().exportFolders ?? defaultExportFolders()
+    return this.get().exportFolders ?? this.#defaultExports()
   }
 
   /** When the profile was last saved; null while the defaults apply. */
