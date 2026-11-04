@@ -1,0 +1,108 @@
+// Plugins' Telegram commands (ADR-0014): which plugin answers a slash command, which one claims a
+// whole plain message before the assistant sees it, and their replies as Telegram messages.
+// Commands of a plugin in shadow mode don't answer: v0.1 still owns them until the cutover.
+// Logs name the command, never the message, its argument or the reply.
+import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@widgetbutler/sdk'
+import { abortable, timedOut } from '../abort.ts'
+import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import type { PluginCommand } from '../plugins/registry.ts'
+import { CORE_CALLBACK, esc, md2html, type Reply } from './format.ts'
+
+/** How long a plugin may take to decide on a plain message, before it goes to the assistant. */
+export const CLAIM_TIMEOUT_MS = 2_000
+
+const utf8 = new TextEncoder()
+
+/** A command's reply as a Telegram message: its Markdown as HTML, its buttons as "wb:" data. */
+export function toTelegram(reply: CommandReply): Reply {
+  const buttons = (reply.buttons ?? [])
+    .map((row) =>
+      row.map((b) => {
+        if (!b.command.startsWith('/')) {
+          throw new Error(`a button's command must start with "/" (button "${b.text}")`)
+        }
+        const data = CORE_CALLBACK + b.command
+        if (utf8.encode(data).length > MAX_BUTTON_DATA_BYTES) {
+          throw new Error(
+            `a button's command is over ${String(MAX_BUTTON_DATA_BYTES - CORE_CALLBACK.length)} bytes (button "${b.text}")`,
+          )
+        }
+        return { text: b.text, callback_data: data }
+      }),
+    )
+    .filter((row) => row.length > 0)
+  return { text: md2html(reply.text), ...(buttons.length > 0 ? { buttons } : {}) }
+}
+
+export class PluginCommands {
+  readonly #host: PluginHost
+  readonly #log: Logger
+
+  constructor(host: PluginHost, log: Logger) {
+    this.#host = host
+    this.#log = log.child({ component: 'telegram' })
+  }
+
+  /** The commands that answer now: those of plugins in write mode. */
+  #active(): PluginCommand[] {
+    return this.#host.registry.commands.filter((c) => this.#host.mode(c.pluginId) === 'write')
+  }
+
+  /** The plugin command named "quit" for /quit, if one answers now. */
+  find(name: string): PluginCommand | undefined {
+    return this.#active().find((c) => c.def.command === name)
+  }
+
+  /**
+   * The first plugin command that claims this whole plain message, with the argument to run it
+   * with; null when none does. A claim that fails or is slow counts as no claim.
+   */
+  async claim(
+    text: string,
+    signal: AbortSignal,
+  ): Promise<{ command: PluginCommand; arg: string } | null> {
+    if (text === '') return null
+    for (const command of this.#active()) {
+      const { def, pluginId } = command
+      if (def.claim === undefined) continue
+      const limited = AbortSignal.any([AbortSignal.timeout(CLAIM_TIMEOUT_MS), signal])
+      try {
+        const claiming = def.claim(text, this.#host.context(pluginId, limited))
+        const arg = await abortable(claiming, limited)
+        if (arg !== null) return { command, arg }
+      } catch (err) {
+        if (signal.aborted) throw err
+        this.#log.warn(
+          { err: timedOut(limited) ? undefined : err, command: command.def.command },
+          timedOut(limited)
+            ? 'a plugin command was too slow to check a message'
+            : 'a plugin command failed to check a message',
+        )
+      }
+    }
+    return null
+  }
+
+  /** Runs a command under its time limit; its reply as a Telegram message. */
+  async run(command: PluginCommand, arg: string, signal: AbortSignal): Promise<Reply> {
+    const { def, pluginId } = command
+    const limited = AbortSignal.any([AbortSignal.timeout(def.timeoutMs), signal])
+    let reply: CommandReply
+    try {
+      reply = await abortable(def.run(arg, this.#host.context(pluginId, limited)), limited)
+    } catch (err) {
+      if (timedOut(limited)) {
+        throw new ActionError('timeout', `/${def.command} took too long to answer.`, 503)
+      }
+      throw err
+    }
+    return toTelegram(reply)
+  }
+
+  /** The commands for /help, as Telegram HTML; null when no plugin has one. */
+  help(): string | null {
+    const lines = this.#active().map((c) => `/${c.def.command} — ${esc(c.def.description)}`)
+    return lines.length === 0 ? null : `<b>Widgets</b>\n${lines.join('\n')}`
+  }
+}

@@ -236,6 +236,7 @@ export async function testApp(
     scrubber,
     assistant,
     log,
+    host,
     bridge: null,
     client: fakeTelegram,
   })

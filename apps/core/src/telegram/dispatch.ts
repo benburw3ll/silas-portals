@@ -1,20 +1,31 @@
-// What core does with a message or a button press from the allowed chat (ADR-0011). Plain text
-// and /ask go to the assistant; /reset, /rules, /start and /help are core's; buttons whose data
-// starts with "wb:" are core's. Everything else belongs to v0.1 until a plugin's port claims it,
-// and goes to the forwarder (M3.6). Logs record the command's name and lengths, never the text.
+// What core does with a message or a button press from the allowed chat (ADR-0011, ADR-0014).
+// - Plain text: a plugin command that claims the whole message answers it (no AI); anything else
+//   goes to the assistant, as /ask does.
+// - /reset, /rules, /start and /help are core's; then plugins' commands.
+// - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
+// Everything else belongs to v0.1 until a plugin's port claims it, and goes to the forwarder
+// (M3.6). Logs record the command's name, how it came and lengths, never the text.
 import { ActionError } from '@widgetbutler/sdk'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Logger } from '../log.ts'
 import type { TelegramClient, TgUpdate } from './client.ts'
-import { esc, md2html, sendReply, type Reply } from './format.ts'
+import type { PluginCommands } from './commands.ts'
+import { CORE_CALLBACK, esc, md2html, sendReply, type Reply } from './format.ts'
+
+export { CORE_CALLBACK }
 
 /** Hands an update core doesn't own to v0.1, which answers it with its own messages. */
 export interface Forwarder {
   forward(update: TgUpdate): Promise<void>
 }
 
-/** Button data core owns starts with this; anything else is v0.1's. */
-export const CORE_CALLBACK = 'wb:'
+/** How a message reached its handler, for the log. */
+type Via = 'text' | 'slash' | 'button' | 'claim'
+
+interface LogName {
+  command: string
+  via: Via
+}
 
 /** How often "typing…" is repeated while the assistant works (Telegram shows it for 5 s). */
 const TYPING_EVERY_MS = 4500
@@ -46,6 +57,8 @@ export interface DispatchDeps {
   forwarder: Forwarder | null
   /** Extra help, such as v0.1's commands while they still live there. */
   moreHelp?: () => Reply
+  /** Plugins' commands (ADR-0014); none when not given. */
+  commands?: PluginCommands | null
 }
 
 export class TelegramDispatch {
@@ -54,6 +67,7 @@ export class TelegramDispatch {
   readonly #log: Logger
   readonly #forwarder: Forwarder | null
   readonly #moreHelp: (() => Reply) | undefined
+  readonly #commands: PluginCommands | null
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -61,17 +75,27 @@ export class TelegramDispatch {
     this.#log = deps.log
     this.#forwarder = deps.forwarder
     this.#moreHelp = deps.moreHelp
+    this.#commands = deps.commands ?? null
   }
 
-  /** A text message from the allowed chat. */
-  async message(chat: number, update: TgUpdate, text: string, signal: AbortSignal): Promise<void> {
+  /** A text message from the allowed chat, or the command a button carries. */
+  async message(
+    chat: number,
+    update: TgUpdate,
+    text: string,
+    signal: AbortSignal,
+    from: 'text' | 'button' = 'text',
+  ): Promise<void> {
     const t0 = performance.now()
-    const name = commandName(text)
+    const name: LogName = {
+      command: commandName(text),
+      via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
+    }
     try {
-      const reply = await this.#command(chat, update, text, signal)
+      const reply = await this.#command(chat, update, text, signal, name)
       if (reply !== null) await sendReply(this.#client, chat, reply)
       this.#log.info(
-        { command: name, ok: true, ms: Math.round(performance.now() - t0), inChars: text.length },
+        { ...name, ok: true, ms: Math.round(performance.now() - t0), inChars: text.length },
         'telegram message',
       )
     } catch (err) {
@@ -91,8 +115,8 @@ export class TelegramDispatch {
       this.#log.warn({ err }, 'could not answer a Telegram button press')
     })
     if (data.startsWith(CORE_CALLBACK)) {
-      // Core's own buttons carry a command: "wb:/rules".
-      await this.message(chat, update, data.slice(CORE_CALLBACK.length), signal)
+      // Core's own buttons, and plugins', carry a command: "wb:/rules".
+      await this.message(chat, update, data.slice(CORE_CALLBACK.length), signal, 'button')
       return
     }
     const t0 = performance.now()
@@ -103,7 +127,7 @@ export class TelegramDispatch {
         'telegram button',
       )
     } catch (err) {
-      await this.#failed(chat, 'button', err, t0)
+      await this.#failed(chat, { command: 'button', via: 'button' }, err, t0)
     }
   }
 
@@ -112,19 +136,32 @@ export class TelegramDispatch {
     update: TgUpdate,
     text: string,
     signal: AbortSignal,
+    name: LogName,
   ): Promise<Reply | null> {
     const trimmed = text.trim()
-    if (!trimmed.startsWith('/')) return await this.#ask(chat, trimmed, signal)
+    const commands = this.#commands
+    if (!trimmed.startsWith('/')) {
+      // A plugin may take the whole message (a keyword of its own), so it never costs AI.
+      const claimed = commands === null ? null : await commands.claim(trimmed, signal)
+      if (commands !== null && claimed !== null) {
+        name.command = `/${claimed.command.def.command}`
+        name.via = 'claim'
+        return await commands.run(claimed.command, claimed.arg, signal)
+      }
+      return await this.#ask(chat, trimmed, signal)
+    }
     const [first = '', ...rest] = trimmed.split(/\s+/)
     const cmd = first.toLowerCase().replace(/@.*$/, '')
     const arg = rest.join(' ')
     switch (cmd) {
       case '/start':
       case '/help': {
+        const parts = [HELP]
+        const mine = commands?.help() ?? null
+        if (mine !== null) parts.push(mine)
         const more = this.#moreHelp?.()
-        return more === undefined
-          ? { text: HELP }
-          : { text: `${HELP}\n\n${more.text}`, ...(more.buttons ? { buttons: more.buttons } : {}) }
+        if (more !== undefined) parts.push(more.text)
+        return { text: parts.join('\n\n'), ...(more?.buttons ? { buttons: more.buttons } : {}) }
       }
       case '/ask':
         return arg === ''
@@ -135,9 +172,13 @@ export class TelegramDispatch {
         return { text: '🧹 Conversation memory cleared.' }
       case '/rules':
         return this.#rules()
-      default:
+      default: {
+        const plugin = commands?.find(cmd.slice(1))
+        if (commands !== null && plugin !== undefined)
+          return await commands.run(plugin, arg, signal)
         await this.#toLegacy(chat, update, 'That command')
         return null
+      }
     }
   }
 
@@ -177,14 +218,14 @@ export class TelegramDispatch {
     await this.#forwarder.forward(update)
   }
 
-  async #failed(chat: number, name: string, err: unknown, t0: number): Promise<void> {
+  async #failed(chat: number, name: LogName, err: unknown, t0: number): Promise<void> {
     const ms = Math.round(performance.now() - t0)
     let text: string
     if (err instanceof ActionError) {
-      this.#log.info({ command: name, ok: false, code: err.code, ms }, 'telegram message')
+      this.#log.info({ ...name, ok: false, code: err.code, ms }, 'telegram message')
       text = `⚠️ ${esc(err.message)}`
     } else {
-      this.#log.error({ err, command: name, ms }, 'telegram message failed')
+      this.#log.error({ err, ...name, ms }, 'telegram message failed')
       text = "⚠️ Something went wrong. The details are in core's log."
     }
     await sendReply(this.#client, chat, { text }).catch((e: unknown) => {

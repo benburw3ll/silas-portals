@@ -24,6 +24,15 @@ export {
   type AiUsageStatus,
   type PluginAi,
 } from './ai.ts'
+export {
+  COMMAND_NAME,
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  defineCommand,
+  MAX_BUTTON_DATA_BYTES,
+  type CommandButton,
+  type CommandDef,
+  type CommandReply,
+} from './command.ts'
 export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
 export { defineEvent, type EventContract } from './event.ts'
 export { exportPathSegments, type ExportResult, type PluginExports } from './exports.ts'

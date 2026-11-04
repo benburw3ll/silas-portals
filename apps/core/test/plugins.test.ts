@@ -1,6 +1,7 @@
 import {
   ActionError,
   defineAction,
+  defineCommand,
   defineEvent,
   defineJob,
   defineManifest,
@@ -55,6 +56,8 @@ describe('PluginRegistry', () => {
   const ev = (topic: string) => defineEvent({ topic, description: 'x', payload: z.object({}) })
   const job = (name: string) =>
     defineJob({ name, description: 'x', schedule: '* * * * *', run: () => undefined })
+  const cmd = (command: string) =>
+    defineCommand({ command, description: 'x', run: () => ({ text: 'x' }) })
 
   it.each<[string, PluginDef[], RegExp]>([
     ['a reserved id', [plugin('core')], /reserved/],
@@ -74,8 +77,25 @@ describe('PluginRegistry', () => {
     ],
     ['an event outside its prefix', [plugin('a', { events: [ev('b.x')] })], /start with "a\."/],
     ['a duplicate job', [plugin('a', { jobs: [job('a.x'), job('a.x')] })], /twice/],
+    ["one of core's Telegram commands", [plugin('a', { commands: [cmd('help')] })], /core's own/],
+    ['a duplicate command', [plugin('a', { commands: [cmd('x'), cmd('x')] })], /twice/],
+    [
+      "another plugin's command",
+      [plugin('a', { commands: [cmd('x')] }), plugin('b', { commands: [cmd('x')] })],
+      /already "a"'s/,
+    ],
+    [
+      'a command Telegram would refuse',
+      [plugin('a', { commands: [{ ...cmd('x'), command: 'Not-This' }] })],
+      /valid Telegram command/,
+    ],
   ])('refuses %s', (_, plugins, error) => {
     expect(() => new PluginRegistry(plugins)).toThrow(error)
+  })
+
+  it('refuses a command name defineCommand would not accept', () => {
+    expect(() => cmd('/x')).toThrow(/without the slash/)
+    expect(() => cmd('x'.repeat(33))).toThrow(/at most 32/)
   })
 
   it('indexes the example plugin and its migrations', () => {
@@ -89,6 +109,8 @@ describe('PluginRegistry', () => {
     ])
     expect(r.event('example.echoed')).toBe(echoed)
     expect(r.jobs.map((j) => j.name)).toEqual(['example.heartbeat'])
+    expect(r.commands.map((c) => [c.pluginId, c.def.command])).toEqual([['example', 'echo']])
+    expect(r.command('echo')?.pluginId).toBe('example')
     expect(r.migrationSources()).toEqual([
       {
         owner: 'example',
