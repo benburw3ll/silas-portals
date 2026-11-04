@@ -1,11 +1,11 @@
 ---
 name: whoop-widget
-description: The WHOOP desktop widget in WidgetButler (recovery, strain, sleep and stress dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, WHOOP login/tokens, whoop-fetch.ps1 or data\whoop\latest.json.
+description: The WHOOP desktop widget in WidgetButler (recovery, strain and sleep dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, its login and tokens, the fetch script whoop-fetch.ps1 or data\whoop\latest.json.
 ---
 
 # WHOOP widget
 
-Four dials (recovery, strain, sleep, stress) and a 7-day history chart. The widget never calls WHOOP on its UI thread. Every 15 minutes it starts `whoop-fetch.ps1` as a separate hidden process, which refreshes the token if needed, pulls cycles, recovery and sleep, and writes one snapshot file. The widget re-renders when that file changes.
+Three dials (recovery, strain, sleep) and a 7-day history chart. The widget never calls WHOOP on its UI thread. Every 15 minutes it starts `whoop-fetch.ps1` as a separate hidden process, which refreshes the token if needed, pulls cycles, recovery and sleep, and writes one snapshot file. The widget re-renders when that file changes.
 
 General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 
@@ -20,16 +20,17 @@ General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 ## Data
 - `secrets\whoop-config.json`: `client_id`, `client_secret`, `redirect_uri` / `callback_port`.
 - `secrets\whoop-tokens.json`: `access_token`, `refresh_token`, `expires_at`, `scope`, `saved_at`.
-- `data\whoop\latest.json`: the snapshot (latest recovery %, HRV, RHR, strain, sleep, 7-day history).
+- `data\whoop\latest.json`: the snapshot (latest recovery %, HRV, RHR, strain, sleep, 7-day history). Its `stress` entry is always `available: false` with a note, so the bot can say why it has no stress data.
 - `data\whoop\whoop.log`.
 
 ## Gotchas
 - The OAuth callback must not use port 8765 (Ring server). The planned callback is `http://localhost:8767/callback`, and it must also be registered in the WHOOP developer dashboard.
 - With no tokens the widget shows a "connect" state and fetches as soon as the tokens file appears.
+- No stress. WHOOP's developer API v2 has no stress or Stress Monitor endpoint, field or scope (data types: cycle, recovery, sleep, workout, user; checked 2026-11-03), so the widget has no stress dial. Don't add one back unless WHOOP adds it to the API.
 - The hub never calls WHOOP itself. A stale `latest.json` means the fetch is failing, so look in `whoop.log`.
 
 ## Check it
 1. `node hub\check-widgets.mjs`
 2. `powershell -NoProfile -ExecutionPolicy Bypass -File widgets\whoop\whoop-fetch.ps1 -print` (a real API call, cheap).
-3. `powershell -NoProfile -STA -ExecutionPolicy Bypass -File widgets\whoop\whoop-widget.ps1 -preview`, then look at `data\whoop-preview.png`.
+3. `powershell -NoProfile -STA -ExecutionPolicy Bypass -File widgets\whoop\whoop-widget.ps1 -preview`, then look at `archive\whoop-widget\whoop-preview.png`.
 4. Restart: `/api/widgets/whoop/restart`. Logs: `data\whoop\whoop.log`, `data\whoop-crash.log`.

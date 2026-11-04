@@ -22,11 +22,11 @@ $outer.Effect=New-Object Windows.Media.Effects.DropShadowEffect -Property @{Blur
 $root=New-Object Windows.Controls.StackPanel -Property @{Width=300}; $outer.Child=$root; $w.Content=$outer
 $hdr=New-Object Windows.Controls.StackPanel -Property @{Margin='0,0,0,8';Background=[Windows.Media.Brushes]::Transparent;Cursor='SizeAll'}
 $hdr.Children.Add((T 'WHOOP' 17 '#FFFFFFFF' $false 'Bold'))|Out-Null; $script:status=T '' 11 $PAL.muted; $hdr.Children.Add($script:status)|Out-Null; $root.Children.Add($hdr)|Out-Null
-# connected body: 4 dials row + compact info line
+# connected body: 3 dials row + compact info line (no stress dial: WHOOP's developer API v2 has no stress data)
 $script:body=New-Object Windows.Controls.StackPanel
 function ArcGeo($pct,$r,$c){ $a=[math]::Max(0.001,[math]::Min(99.999,[double]$pct))/100*2*[math]::PI; $ic=[Globalization.CultureInfo]::InvariantCulture
   $ex=$c+$r*[math]::Sin($a); $ey=$c-$r*[math]::Cos($a); [Windows.Media.Geometry]::Parse(("M {0},{1} A {2},{2} 0 {3} 1 {4},{5}" -f $c.ToString($ic),($c-$r).ToString($ic),$r.ToString($ic),$(if($a -gt [math]::PI){1}else{0}),$ex.ToString($ic),$ey.ToString($ic))) }
-function Dial($label){ $sp=New-Object Windows.Controls.StackPanel -Property @{Width=69;Margin='0,0,2,0'}
+function Dial($label){ $sp=New-Object Windows.Controls.StackPanel -Property @{Width=69;HorizontalAlignment='Center'}
   $g=New-Object Windows.Controls.Grid -Property @{Width=62;Height=62;HorizontalAlignment='Center'}
   $g.Children.Add((New-Object Windows.Shapes.Ellipse -Property @{Stroke=(Hex '#FF22252B');StrokeThickness=5}))|Out-Null
   $arc=New-Object Windows.Shapes.Path -Property @{StrokeThickness=5;StrokeStartLineCap='Round';StrokeEndLineCap='Round'}; $g.Children.Add($arc)|Out-Null
@@ -34,11 +34,10 @@ function Dial($label){ $sp=New-Object Windows.Controls.StackPanel -Property @{Wi
   $l=T $label 10 $PAL.muted $false 'SemiBold'; $l.HorizontalAlignment='Center'; $l.Margin='0,3,0,0'; $sp.Children.Add($l)|Out-Null
   $s=T '' 9 $PAL.muted; $s.HorizontalAlignment='Center'; $sp.Children.Add($s)|Out-Null; @{sp=$sp;arc=$arc;v=$v;s=$s} }
 function SetDial($dl,$txt,$frac,$col,$sub){ $dl.v.Text=$txt; $dl.v.Foreground=Hex $col; $dl.s.Text=$sub; if($frac -ne $null -and $frac -gt 0){ $dl.arc.Data=ArcGeo ($frac*100) 28.5 31; $dl.arc.Stroke=Hex $col } else { $dl.arc.Data=$null } }
-$db=New-Object Windows.Controls.Border -Property @{Background=(Hex $PAL.panel);BorderBrush=(Hex $PAL.border);BorderThickness=1;CornerRadius=3;Padding='6,8,4,6'}
-$dr=New-Object Windows.Controls.StackPanel -Property @{Orientation='Horizontal'}; $db.Child=$dr
-$script:dRec=Dial 'RECOVERY'; $script:dStr=Dial 'STRAIN'; $script:dSlp=Dial 'SLEEP'; $script:dSts=Dial 'STRESS'
-foreach($x in $script:dRec,$script:dStr,$script:dSlp,$script:dSts){ $dr.Children.Add($x.sp)|Out-Null }
-$script:dSts.sp.ToolTip="WHOOP's Stress Monitor score isn't available in the WHOOP developer API (v2), so it can't be shown here."
+$db=New-Object Windows.Controls.Border -Property @{Background=(Hex $PAL.panel);BorderBrush=(Hex $PAL.border);BorderThickness=1;CornerRadius=3;Padding='4,8,4,6'}
+$dr=New-Object Windows.Controls.Primitives.UniformGrid -Property @{Columns=3}; $db.Child=$dr
+$script:dRec=Dial 'RECOVERY'; $script:dStr=Dial 'STRAIN'; $script:dSlp=Dial 'SLEEP'
+foreach($x in $script:dRec,$script:dStr,$script:dSlp){ $dr.Children.Add($x.sp)|Out-Null }
 $script:body.Children.Add($db)|Out-Null
 $script:info=T '' 10 $PAL.text $true; $script:info.Margin='2,6,0,0'; $script:body.Children.Add($script:info)|Out-Null
 $hb=New-Object Windows.Controls.Border -Property @{Background=(Hex $PAL.panel);BorderBrush=(Hex $PAL.border);BorderThickness=1;CornerRadius=3;Padding='8,5,8,6';Margin='0,8,0,0'}
@@ -87,7 +86,6 @@ function Render { $s=$null; try{ if(Test-Path "$WH_DATA\whoop\latest.json"){ $s=
   $sv=$d.strain.day_strain; SetDial $script:dStr (N $sv '0.0') $(if($sv -ne $null){[double]$sv/21}) $PAL.strain 'of 21'
   $sl=$d.sleep.performance_pct; $h=$d.sleep.hours_slept; $hs= if($h -ne $null){ "{0}:{1:00} h" -f [math]::Floor($h),[math]::Round(($h-[math]::Floor($h))*60) }else{''}
   SetDial $script:dSlp $(if($sl -ne $null){"$(N $sl '0')%"}else{'--'}) $(if($sl -ne $null){[double]$sl/100}) $PAL.sleep $hs
-  SetDial $script:dSts 'n/a' $null $PAL.muted 'not in API'
   $dot=" $([char]0x00B7) "; $script:info.Text="HRV $(N $d.recovery.hrv_ms '0') ms${dot}RHR $(N $d.recovery.resting_hr '0') bpm${dot}SpO2 $(N $d.recovery.spo2 '0')%${dot}Skin $(N $d.recovery.skin_temp_c '0.0')$([char]0x00B0)C"
   DrawHist $d.history
   if($s.status -eq 'ok'){ $script:status.Text="$([char]0x2713) Updated $(Ago $s.updated_at)"; $script:status.Foreground=Hex $PAL.green2 } else { $script:status.Text="$([char]0x25CF) Offline - last data $(Ago $d.updated_at)"; $script:status.Foreground=Hex $PAL.orange }
