@@ -1,6 +1,16 @@
+import {
+  ActionError,
+  defineCommand,
+  defineManifest,
+  definePlugin,
+  MAX_BUTTON_DATA_BYTES,
+  SDK_API_VERSION,
+  type PluginDef,
+} from '@widgetbutler/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { TelegramNotConfigured } from '../src/telegram/client.ts'
+import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { md2html, PART_CHARS, sendReply, split } from '../src/telegram/format.ts'
@@ -253,6 +263,152 @@ describe('Telegram commands', () => {
     expect(commandName('/plan swap rice for quinoa')).toBe('/plan')
     expect(commandName('/Hue@WidgetBot off')).toBe('/hue')
     expect(commandName('lights off')).toBe('ask')
+  })
+})
+
+describe('Plugin commands (ADR-0014)', () => {
+  const manifest = (id: string, replaces?: { widget: string; actions: string[] }) =>
+    defineManifest({
+      id,
+      name: id,
+      version: '0.1.0',
+      description: 'test',
+      apiVersion: SDK_API_VERSION,
+      ...(replaces === undefined ? {} : { replaces }),
+    })
+
+  async function setup(plugins?: PluginDef[]) {
+    const t = await testApp({
+      respond: () => ({ text: 'Fine.' }),
+      ...(plugins === undefined ? {} : { plugins }),
+    })
+    const client = new FakeTelegramClient()
+    const dispatch = new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log: silentLogger(),
+      forwarder: null,
+      commands: new PluginCommands(t.host, silentLogger()),
+    })
+    const signal = new AbortController().signal
+    const say = async (s: string) => {
+      await dispatch.message(CHAT, text(s), s, signal)
+      return client.sent.at(-1)
+    }
+    const tap = async (data: string) => {
+      await dispatch.callback(CHAT, press(data), 'cb', data, signal)
+      return client.sent.at(-1)
+    }
+    return { t, client, say, tap }
+  }
+
+  it('answers a plugin’s command and its buttons, without the assistant', async () => {
+    const { t, say, tap } = await setup()
+    const reply = await say('/echo@WidgetBot a <b> & c')
+    expect(reply?.text).toBe('<b>Echo:</b> a &lt;b&gt; &amp; c')
+    expect(reply?.reply_markup).toEqual({
+      inline_keyboard: [[{ text: 'Ping', callback_data: 'wb:/echo ping' }]],
+    })
+    expect((await tap('wb:/echo ping'))?.text).toBe('<b>Echo:</b> ping')
+    expect((await say('/echo'))?.text).toBe('Usage: /echo &lt;text&gt;')
+    expect(t.fakeAi.requests).toEqual([])
+  })
+
+  it('lets a plugin claim a whole plain message, and leaves the rest to the assistant', async () => {
+    const { t, say } = await setup()
+    expect((await say('  Ping '))?.text).toBe('<b>Echo:</b> pong')
+    expect(t.fakeAi.requests).toEqual([])
+    expect((await say('ping me at noon'))?.text).toBe('Fine.')
+    expect(t.fakeAi.requests).toHaveLength(1)
+  })
+
+  it('lists plugin commands in /help', async () => {
+    const { say } = await setup()
+    expect((await say('/help'))?.text).toContain(
+      '\n\n<b>Widgets</b>\n/echo — Repeats what you send it.',
+    )
+  })
+
+  it('leaves a message to the assistant when a claim fails, and says when a command fails', async () => {
+    const broken = definePlugin({
+      manifest: manifest('broken'),
+      commands: [
+        defineCommand({
+          command: 'broken',
+          description: 'x',
+          timeoutMs: 20,
+          run: (arg) => {
+            if (arg === 'slow') return new Promise(() => undefined)
+            if (arg === 'refuse') throw new ActionError('nope', 'Not like <that>.')
+            if (arg === 'long')
+              return { text: 'x', buttons: [[{ text: 'x', command: `/${'x'.repeat(70)}` }]] }
+            throw new Error('a bug')
+          },
+          claim: () => {
+            throw new Error('a bug')
+          },
+        }),
+      ],
+    })
+    const { t, say } = await setup([broken])
+    expect((await say('anything'))?.text).toBe('Fine.')
+    expect(t.fakeAi.requests).toHaveLength(1)
+    expect((await say('/broken refuse'))?.text).toBe('⚠️ Not like &lt;that&gt;.')
+    expect((await say('/broken slow'))?.text).toBe('⚠️ /broken took too long to answer.')
+    expect((await say('/broken long'))?.text).toBe(
+      "⚠️ Something went wrong. The details are in core's log.",
+    )
+    expect((await say('/broken'))?.text).toBe(
+      "⚠️ Something went wrong. The details are in core's log.",
+    )
+  })
+
+  it('leaves the commands of a plugin in shadow mode to v0.1', async () => {
+    const port = definePlugin({
+      manifest: manifest('port', { widget: 'port', actions: ['port_get'] }),
+      commands: [
+        defineCommand({
+          command: 'port',
+          description: 'x',
+          run: () => ({ text: 'from core' }),
+          claim: () => '',
+        }),
+      ],
+    })
+    const { say } = await setup([port])
+    expect((await say('/port'))?.text).toBe(
+      "That command isn't in the new WidgetButler yet, and v0.1 isn't connected to it.",
+    )
+    expect((await say('hello'))?.text).toBe('Fine.')
+    expect((await say('/help'))?.text).not.toContain('/port')
+  })
+})
+
+describe('Plugin command replies', () => {
+  it('turns Markdown into HTML and buttons into "wb:" data', () => {
+    expect(
+      toTelegram({
+        text: '**3** today\n- one',
+        buttons: [[{ text: 'Go', command: '/x go' }], []],
+      }),
+    ).toEqual({
+      text: '<b>3</b> today\n• one',
+      buttons: [[{ text: 'Go', callback_data: 'wb:/x go' }]],
+    })
+    expect(toTelegram({ text: 'plain' })).toEqual({ text: 'plain' })
+  })
+
+  it('refuses a button Telegram or core could not handle', () => {
+    expect(() => toTelegram({ text: 'x', buttons: [[{ text: 'A', command: 'x' }]] })).toThrow(
+      /must start with "\/"/,
+    )
+    const fits = `/${'x'.repeat(MAX_BUTTON_DATA_BYTES - 4)}`
+    expect(
+      toTelegram({ text: 'x', buttons: [[{ text: 'A', command: fits }]] }).buttons,
+    ).toHaveLength(1)
+    expect(() =>
+      toTelegram({ text: 'x', buttons: [[{ text: 'A', command: `${fits}é` }]] }),
+    ).toThrow(/over 61 bytes/)
   })
 })
 

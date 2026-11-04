@@ -5,9 +5,11 @@ import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
 import type { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './client.ts'
+import { PluginCommands } from './commands.ts'
 import { TelegramDispatch } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
 import { legacyHelp, LegacyTelegramForwarder } from './forward.ts'
@@ -22,6 +24,8 @@ export function createTelegram(deps: {
   scrubber: Scrubber
   assistant: Assistant
   log: Logger
+  /** The plugins, whose Telegram commands core answers (ADR-0014). */
+  host: PluginHost
   /** v0.1's hub, which takes the commands and buttons core doesn't own; null without a legacy root. */
   bridge: LegacyBridge | null
   /** A client a test drives; otherwise the config decides. */
@@ -43,6 +47,7 @@ export function createTelegram(deps: {
       log: deps.log,
       forwarder: deps.bridge === null ? null : new LegacyTelegramForwarder(deps.bridge, deps.log),
       ...(deps.bridge === null ? {} : { moreHelp: legacyHelp }),
+      commands: new PluginCommands(deps.host, deps.log),
     }),
     log: deps.log,
     interlock: () => telegramInterlock(config),

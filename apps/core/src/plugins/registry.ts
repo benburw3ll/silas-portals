@@ -3,11 +3,13 @@
 // isn't an object) stops core from starting, so it shows up in dev and CI, not at call time.
 import { fileURLToPath } from 'node:url'
 import {
+  COMMAND_NAME,
   ownerOf,
   PLUGIN_ID,
   PLUGIN_MODES,
   SDK_API_VERSION,
   type ActionImpl,
+  type CommandDef,
   type EventContract,
   type JobDef,
   type PluginDef,
@@ -30,6 +32,21 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
 /** A v0.1 hub action name, like "weight_log". */
 const LEGACY_ACTION = /^[a-z][a-z0-9_]*$/
 
+/** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
+export const CORE_COMMANDS: ReadonlySet<string> = new Set([
+  'start',
+  'help',
+  'ask',
+  'reset',
+  'rules',
+])
+
+/** A plugin's Telegram command, with the plugin it belongs to. */
+export interface PluginCommand {
+  readonly pluginId: string
+  readonly def: CommandDef
+}
+
 export class PluginError extends Error {
   override name = 'PluginError'
 }
@@ -39,12 +56,13 @@ export class PluginRegistry {
   readonly #actions = new Map<string, ActionImpl>()
   readonly #events = new Map<string, EventContract>()
   readonly #jobs = new Map<string, JobDef>()
+  readonly #commands = new Map<string, PluginCommand>()
 
   constructor(plugins: readonly PluginDef[]) {
     this.plugins = plugins
     const ids = new Set<string>()
     const replaced = new Set<string>()
-    for (const { manifest, actions, events, jobs } of plugins) {
+    for (const { manifest, actions, events, jobs, commands } of plugins) {
       const { id } = manifest
       const fail = (problem: string): never => {
         throw new PluginError(`Plugin "${id}": ${problem}`)
@@ -100,7 +118,30 @@ export class PluginRegistry {
         }
         this.#jobs.set(job.name, job)
       }
+      for (const def of commands) {
+        const name = def.command
+        if (!COMMAND_NAME.test(name)) fail(`command "/${name}" is not a valid Telegram command`)
+        if (CORE_COMMANDS.has(name)) fail(`command "/${name}" is core's own`)
+        const taken = this.#commands.get(name)
+        if (taken !== undefined) {
+          fail(
+            taken.pluginId === id
+              ? `command "/${name}" is defined twice`
+              : `command "/${name}" is already "${taken.pluginId}"'s`,
+          )
+        }
+        this.#commands.set(name, { pluginId: id, def })
+      }
     }
+  }
+
+  /** Every plugin's Telegram commands, in plugin order. */
+  get commands(): PluginCommand[] {
+    return [...this.#commands.values()]
+  }
+
+  command(name: string): PluginCommand | undefined {
+    return this.#commands.get(name)
   }
 
   get actions(): ActionImpl[] {

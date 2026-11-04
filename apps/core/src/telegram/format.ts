@@ -7,6 +7,9 @@ import { TelegramError } from './client.ts'
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
 
+/** Button data core owns starts with this; anything else is v0.1's. */
+export const CORE_CALLBACK = 'wb:'
+
 /** A reply: HTML text, and buttons under it. */
 export interface Reply {
   text: string

@@ -1,4 +1,4 @@
-import { ActionError, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
+import { ActionError, defineCommand, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
 import { desc } from 'drizzle-orm'
 import { addNote, ask, convert, echo, echoed, heartbeat, listNotes } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -51,6 +51,19 @@ export default definePlugin({
       run: (ctx) => {
         ctx.emit(heartbeat, { at: ctx.now().toISOString() })
       },
+    }),
+  ],
+  commands: [
+    // A Telegram command (ADR-0014): "/echo <text>", its button, and the plain message "ping",
+    // which it claims from the assistant, so answering it costs no AI.
+    defineCommand({
+      command: 'echo',
+      description: 'Repeats what you send it.',
+      run: (arg) =>
+        arg.trim() === ''
+          ? { text: 'Usage: /echo <text>' }
+          : { text: `**Echo:** ${arg}`, buttons: [[{ text: 'Ping', command: '/echo ping' }]] },
+      claim: (text) => (text.toLowerCase() === 'ping' ? 'pong' : null),
     }),
   ],
   migrations: new URL('../migrations/', import.meta.url),

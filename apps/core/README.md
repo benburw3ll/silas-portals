@@ -57,7 +57,8 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 - A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `WIDGETBUTLER_DEV_PLUGINS=1`.
 - Plugins are compiled in (ADR-0006). After adding or removing one, run `pnpm gen:plugins` to rewrite `src/plugins/plugins.gen.ts`; `pnpm check` fails while it is stale.
-- At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, or a schema JSON Schema can't express.
+- At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, a schema JSON Schema can't express, or a Telegram command that is core's own or another plugin's.
+- **Telegram commands** (ADR-0014): `commands: [defineCommand({ command, description, run, claim? })]`. See "Telegram" below.
 - **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
 - **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
 - **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
@@ -131,6 +132,12 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - It handles updates one at a time in arrival order, off the polling loop.
   - It answers one chat, captured from the first private `/start` while none is set, and ignores all others.
 - **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`.
+- **Plugins' commands** (ADR-0014), in `telegram/commands.ts`:
+  - A plugin's `/<command>` runs its `run` with the plugin's context, under its time limit, before anything goes to v0.1.
+  - Before a plain message reaches the assistant, each plugin's `claim` may take the whole message (exact matches only, 2 seconds at most). Claimed messages cost no AI and don't count toward the daily question limit.
+  - Replies are light Markdown, made into HTML by core. Buttons carry a command, sent as `wb:<command>` within Telegram's 64 bytes.
+  - `/help` lists them under "Widgets".
+  - A plugin in shadow mode answers none; v0.1 keeps its commands until the cutover.
 - **Everything else goes to v0.1** (with a legacy root):
   - Core answers a button press, then hands the update to v0.1's `POST /api/telegram/update` through the bridge, with v0.1's `cli` token. v0.1 runs it through its own handlers and replies with its own messages.
   - `/help` lists v0.1's commands and buttons while they live there.
