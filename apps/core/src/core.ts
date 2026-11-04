@@ -1,4 +1,6 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
 import type { PluginDef } from '@widgetbutler/sdk'
 import type { AddressInfo } from 'node:net'
@@ -80,6 +82,9 @@ export interface StartOptions {
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
   const paths = resolvePaths(config.home)
   await ensureDirs(paths)
+  // A dev or test home's default export folder is its own, so make it; real folders (Documents,
+  // OneDrive) are never created, only reported when missing (ADR-0012).
+  if (!config.realHome) await mkdir(join(config.home, 'exports'), { recursive: true })
   await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({

@@ -2,7 +2,7 @@
 // of what the code emitted and asked Claude.
 import { ActionError } from '../action.ts'
 import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
-import type { JobContext, PluginContext, PluginDb } from '../context.ts'
+import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { PluginMode } from '../mode.ts'
 import type { OwnerInfo } from '../profile.ts'
@@ -13,9 +13,13 @@ export interface FakeContextOptions {
   legacyRoot?: string | null
   /** What ctx.ai.ask answers; a short fixed reply by default. */
   reply?: (request: AiRequest) => Partial<AiReply>
+  /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
+  json?: (request: AiRequest) => unknown
   /** What ctx.ai.usage() reports; nothing spent by default. */
   usage?: Partial<AiUsageStatus>
   signal?: AbortSignal
+  /** Where ctx.log goes; nowhere by default. A test can collect lines to check what's logged. */
+  log?: PluginLogger
   /** The plugin's database (testDb() from "@widgetbutler/sdk/testing/db"). None by default. */
   db?: PluginDb
   /** "write" by default. In "shadow", ctx.ai and ctx.exports.write refuse, as core's do. */
@@ -94,7 +98,21 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         ...opts.reply?.(request),
       })
     },
-    askJson: () => Promise.reject(new Error('fakeContext: askJson is not set up')),
+    askJson: (schema, request) => {
+      if (opts.json === undefined) {
+        return Promise.reject(new Error('fakeContext: askJson is not set up (pass json)'))
+      }
+      asked.push(request)
+      const answer = opts.json(request)
+      return Promise.resolve({
+        text: JSON.stringify(answer),
+        stopReason: 'end_turn',
+        model: request.model ?? 'claude-opus-5-5',
+        usd: 0,
+        usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+        output: schema.parse(answer),
+      })
+    },
     usage: () =>
       Promise.resolve({
         today: 0,
@@ -107,7 +125,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       }),
   }
   const ctx: PluginContext = {
-    log: { debug: noop, info: noop, warn: noop, error: noop },
+    log: opts.log ?? { debug: noop, info: noop, warn: noop, error: noop },
     signal: opts.signal ?? new AbortController().signal,
     now: () => now,
     owner: () => owner,

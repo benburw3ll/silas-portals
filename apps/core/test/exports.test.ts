@@ -45,6 +45,8 @@ describe('defaultExportFolders', () => {
     const core = await startCore(testConfig(b), { stdout: false })
     try {
       expect(core.profile.exportFolders()).toEqual([join(b, 'exports')])
+      // Core makes a dev home's own export folder, so its exports land.
+      expect((await stat(join(b, 'exports'))).isDirectory()).toBe(true)
     } finally {
       await core.stop('test')
     }
