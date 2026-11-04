@@ -30,6 +30,10 @@
   --wb-chart-grid: rgb(255 255 255 / 0.08);
   --wb-chart-empty: rgb(255 255 255 / 0.18);
   --wb-chart-fill-alpha: 0.18;
+  --wb-chart-series-1: #7be08a;
+  --wb-chart-series-2: #ffd27a;
+  --wb-chart-series-3: #8fb8ff;
+  --wb-chart-series-4: #ffb86b;
   --wb-tone-good: #34c759;
   --wb-tone-good-to: #7be08a;
   --wb-tone-warn: #ff9f0a;
@@ -70,6 +74,10 @@
   --wb-chart-grid: #262a31;
   --wb-chart-empty: #22252b;
   --wb-chart-fill-alpha: 0.13;
+  --wb-chart-series-1: #73bf69;
+  --wb-chart-series-2: #fade2a;
+  --wb-chart-series-3: #5794f2;
+  --wb-chart-series-4: #ff9830;
   --wb-tone-good: #73bf69;
   --wb-tone-good-to: #73bf69;
   --wb-tone-warn: #ff9830;

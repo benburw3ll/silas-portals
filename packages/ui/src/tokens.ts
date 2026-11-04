@@ -32,7 +32,8 @@ interface FamilyTokens {
     trackBorder: string
     fill: string
   }
-  chart: { grid: string; empty: string; fillAlpha: number }
+  /** Series colours in a fixed order: the first series always gets the first colour. */
+  chart: { grid: string; empty: string; fillAlpha: number; series: readonly string[] }
 }
 
 const SEGOE = "'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif"
@@ -78,7 +79,12 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       trackBorder: 'rgb(255 255 255 / 0.15)',
       fill: 'rgb(255 255 255 / 0.85)',
     },
-    chart: { grid: 'rgb(255 255 255 / 0.08)', empty: 'rgb(255 255 255 / 0.18)', fillAlpha: 0.18 },
+    chart: {
+      grid: 'rgb(255 255 255 / 0.08)',
+      empty: 'rgb(255 255 255 / 0.18)',
+      fillAlpha: 0.18,
+      series: ['#7be08a', '#ffd27a', '#8fb8ff', '#ffb86b'],
+    },
   },
   panel: {
     font: { ui: "'Segoe UI', system-ui, sans-serif", number: MONO },
@@ -109,7 +115,13 @@ export const tokens: Readonly<Record<Family, FamilyTokens>> = {
       trackBorder: '#2a2d35',
       fill: '#5794f2',
     },
-    chart: { grid: '#262a31', empty: '#22252b', fillAlpha: 0.13 },
+    // v0.1's weight panel: daily green, the average yellow, bars blue, then orange.
+    chart: {
+      grid: '#262a31',
+      empty: '#22252b',
+      fillAlpha: 0.13,
+      series: ['#73bf69', '#fade2a', '#5794f2', '#ff9830'],
+    },
   },
 }
 
@@ -163,6 +175,9 @@ export function cssVariables(family: Family): Record<string, string> {
     '--wb-chart-empty': t.chart.empty,
     '--wb-chart-fill-alpha': String(t.chart.fillAlpha),
   }
+  t.chart.series.forEach((color, i) => {
+    vars[`--wb-chart-series-${String(i + 1)}`] = color
+  })
   for (const tone of TONES) {
     const [from, to] = t.tone[tone]
     vars[`--wb-tone-${tone}`] = from

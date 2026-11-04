@@ -2,6 +2,11 @@
 // from them with made-up data, over a choice of backdrops to judge the glass against. The hub
 // mounts it at /gallery; `pnpm --filter @widgetbutler/ui gallery` serves it on its own.
 import { useState, type ReactNode } from 'react'
+import { BarChart } from '../charts/BarChart.tsx'
+import { Legend, RangePicker } from '../charts/ChartControls.tsx'
+import { addDays, daysBetween, shortDate, weekStart } from '../charts/days.ts'
+import { Heatmap } from '../charts/Heatmap.tsx'
+import { TimeSeries, type ChartPoint } from '../charts/TimeSeries.tsx'
 import { Button } from '../components/Button.tsx'
 import { Card } from '../components/Card.tsx'
 import { Dial } from '../components/Dial.tsx'
@@ -141,37 +146,107 @@ function WhoopWidget() {
   )
 }
 
+type Range = (typeof RANGES)[number]
+const RANGES = ['30d', '90d', '1y', 'All'] as const
+const RANGE_DAYS: Record<Range, number> = { '30d': 30, '90d': 90, '1y': 365, All: Infinity }
+
+const TODAY = '2026-11-02'
+/** 200 made-up mornings, gently falling, with a few days skipped. */
+const DAYS: ChartPoint[] = Array.from({ length: 200 }, (_, i) => ({
+  day: addDays(TODAY, i - 199),
+  value: Math.round((182 - i * 0.05 + Math.sin(i / 3) * 0.9) * 10) / 10,
+})).filter((_, i) => i % 9 !== 4)
+const AVERAGE: ChartPoint[] = DAYS.map((p) => {
+  const week = DAYS.filter((q) => q.day <= p.day && daysBetween(q.day, p.day) < 7)
+  return { day: p.day, value: week.reduce((sum, q) => sum + q.value, 0) / week.length }
+})
+
+/** v0.1's weight widget, rebuilt from the Panel charts with made-up data. */
 function WeightWidget() {
+  const [range, setRange] = useState<Range>('90d')
+  const from = range === 'All' ? (DAYS[0]?.day ?? TODAY) : addDays(TODAY, -RANGE_DAYS[range] + 1)
+  const shown = DAYS.filter((p) => p.day >= from)
+  const monday = weekStart(TODAY)
+  const weeks = Array.from({ length: 12 }, (_, i) => {
+    const start = addDays(monday, -7 * (11 - i))
+    const vs = DAYS.filter((p) => p.day >= start && daysBetween(start, p.day) < 7)
+    const avg = vs.length === 0 ? null : vs.reduce((sum, p) => sum + p.value, 0) / vs.length
+    return {
+      label: shortDate(start),
+      value: avg,
+      title:
+        avg === null
+          ? ''
+          : `Week of ${shortDate(start)}: ${avg.toFixed(1)} lbs (${String(vs.length)} days)`,
+    }
+  })
+  const lastWeek = weeks.at(-1)?.value ?? null
   return (
     <WidgetFrame
       family="panel"
       title="Weight"
       subtitle="Last weigh-in this morning"
-      width={340}
+      width={560}
       actions={
         <StaleBadge updatedAt={minutesAgo(60 * 30)} staleAfterMs={24 * 3_600_000} now={NOW} />
       }
     >
-      <div className={styles.tiles}>
+      <div className={styles.tiles4}>
         <Card title="Current">
-          <Stat value="172.4" unit="lb" sub="this morning" />
+          <Stat value="172.4" unit="lbs" sub="Nov 2" />
         </Card>
-        <Card title="7-day avg">
-          <Stat value="172.9" unit="lb" sub="-0.6 vs last week" tone="good" />
+        <Card title="Change 7d">
+          <Stat value="-0.6" unit="lbs" tone="good" sub="from 173.0" />
         </Card>
-        <Card title="30-day change">
-          <Stat value="-3.8" unit="lb" tone="good" />
+        <Card title="Change 30d">
+          <Stat value="-1.4" unit="lbs" tone="good" sub="from 173.8" />
+        </Card>
+        <Card title="Since start">
+          <Stat value="-9.6" unit="lbs" tone="good" sub="from 182.0" />
         </Card>
       </div>
-      <Card title="Trend · 90 days">
-        <Sparkline
-          values={TREND}
-          label="Weight over 90 days, falling"
-          tone="good"
-          width={300}
-          height={56}
+      <Card
+        title="Daily weight"
+        aside={
+          <span className={styles.inline}>
+            <Legend items={['daily', '7d avg']} />
+            <RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />
+          </span>
+        }
+      >
+        <TimeSeries
+          points={shown}
+          average={AVERAGE.filter((p) => p.day >= from)}
+          from={from}
+          to={TODAY}
+          label={`Daily weight over ${range}, falling`}
+          emptyText="No weigh-ins yet."
+          width={518}
+          height={132}
         />
       </Card>
+      <div className={styles.tiles2}>
+        <Card title="Weekly average (12 wks)">
+          <BarChart
+            bars={weeks}
+            label="Weekly averages over 12 weeks, falling"
+            emptyText="Weekly averages appear once you start logging."
+            {...(lastWeek === null ? {} : { valueText: lastWeek.toFixed(1) })}
+            width={248}
+            height={104}
+          />
+        </Card>
+        <Card title="Logging consistency">
+          <div className={styles.inline}>
+            <Heatmap
+              end={TODAY}
+              marked={new Set(DAYS.map((p) => p.day))}
+              label="Days logged over 12 weeks"
+            />
+            <Stat value="4" sub="day streak" tone="good" />
+          </div>
+        </Card>
+      </div>
     </WidgetFrame>
   )
 }
