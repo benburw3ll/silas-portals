@@ -2,6 +2,7 @@
 // of what the code emitted and asked Claude.
 import { ActionError } from '../action.ts'
 import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
+import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
 import { MAX_BLOB_BYTES, sniffImageType, type PluginBlobs } from '../blobs.ts'
 import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
@@ -50,6 +51,17 @@ export interface FakeContextOptions {
    * sign-in nobody finishes (a 409 "timeout"). ctx.loopback.receive rejects when unset.
    */
   loopback?: (url: string) => Record<string, string> | null
+  /** Alerts the owner switched off, by name: raise answers "off" for them. */
+  alertsOff?: readonly string[]
+  /** Alert options the owner changed, by alert name; the alert's defaults fill in the rest. */
+  alertOptions?: Record<string, Record<string, unknown>>
+}
+
+export interface FakeRaise {
+  alert: string
+  key: string
+  message: AlertMessage
+  status: AlertStatus
 }
 
 export interface FakeContext {
@@ -66,6 +78,10 @@ export interface FakeContext {
   blobs: Map<string, Uint8Array>
   /** The sign-in URLs ctx.loopback opened. */
   opened: string[]
+  /** Every ctx.alerts.raise, with what it answered. */
+  raised: FakeRaise[]
+  /** Every ctx.alerts.resolve that ended an alert. */
+  resolved: { alert: string; key: string; text: string | null }[]
 }
 
 const noop = () => undefined
@@ -186,6 +202,42 @@ function fakeLoopback(
   }
 }
 
+/**
+ * ctx.alerts as core keeps them, minus Telegram: one open alert per name and key until it's
+ * resolved, "off" for switched-off alerts and "shadow" in shadow mode. Holds (snooze, mute) come
+ * from button presses, which tests call through alert.onButton directly.
+ */
+function fakeAlerts(
+  mode: PluginMode,
+  opts: FakeContextOptions,
+  raised: FakeRaise[],
+  resolved: FakeContext['resolved'],
+): PluginAlerts {
+  const open = new Set<string>()
+  const id = (alert: string, key: string) => JSON.stringify([alert, key])
+  return {
+    raise: (alert, key, message) => {
+      const status: AlertStatus =
+        mode === 'shadow'
+          ? 'shadow'
+          : (opts.alertsOff ?? []).includes(alert.name)
+            ? 'off'
+            : open.has(id(alert.name, key))
+              ? 'open'
+              : 'sent'
+      if (status === 'sent') open.add(id(alert.name, key))
+      raised.push({ alert: alert.name, key, message, status })
+      return Promise.resolve(status)
+    },
+    resolve: (alert, key, message) => {
+      if (mode === 'shadow' || !open.delete(id(alert.name, key))) return Promise.resolve(false)
+      resolved.push({ alert: alert.name, key, text: message?.text ?? null })
+      return Promise.resolve(true)
+    },
+    options: (alert) => Promise.resolve(alert.options.parse(opts.alertOptions?.[alert.name] ?? {})),
+  }
+}
+
 export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const now = opts.now ?? new Date('2026-01-02T03:04:05.000Z')
   const mode = opts.mode ?? 'write'
@@ -201,6 +253,8 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   }
   const emitted: FakeContext['emitted'] = []
   const asked: AiRequest[] = []
+  const raised: FakeRaise[] = []
+  const resolved: FakeContext['resolved'] = []
   const ai: PluginAi = {
     ask: (request) => {
       asked.push(request)
@@ -254,6 +308,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     secrets: fakeSecrets(secrets, mode),
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened, mode),
+    alerts: fakeAlerts(mode, opts, raised, resolved),
     mode: () => mode,
     legacyRoot: opts.legacyRoot ?? null,
     legacyDocuments: opts.legacyDocuments ?? null,
@@ -267,5 +322,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     secrets,
     blobs,
     opened,
+    raised,
+    resolved,
   }
 }

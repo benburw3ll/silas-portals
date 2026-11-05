@@ -15,6 +15,7 @@ import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { pino } from 'pino'
 import { AssistantStore } from '../assistant/store.ts'
+import { NO_ALERTS } from '../alerts/service.ts'
 import type { Config } from '../config.ts'
 import { resolvePaths } from '../paths.ts'
 import { BlobService } from '../plugins/blobs.ts'
@@ -139,6 +140,7 @@ export async function exportPlugin(
       secrets: unavailable('secrets to an export'),
       blobs: new BlobService({ dir: resolvePaths(config.home).blobs, log: silent }).forPlugin(id),
       loopback: unavailable('loopback callbacks to an export'),
+      alerts: NO_ALERTS,
       mode: () => 'write',
       legacyRoot: config.legacyRoot,
       legacyDocuments: null,

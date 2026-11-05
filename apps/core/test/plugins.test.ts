@@ -106,10 +106,12 @@ describe('PluginRegistry', () => {
       'example.ask',
       'example.addNote',
       'example.notes',
+      'example.nudge',
     ])
     expect(r.event('example.echoed')).toBe(echoed)
     expect(r.jobs.map((j) => j.name)).toEqual(['example.heartbeat'])
     expect(r.commands.map((c) => [c.pluginId, c.def.command])).toEqual([['example', 'echo']])
+    expect(r.alerts.map((a) => a.name)).toEqual(['example.reminder'])
     expect(r.command('echo')?.pluginId).toBe('example')
     expect(r.migrationSources()).toEqual([
       {

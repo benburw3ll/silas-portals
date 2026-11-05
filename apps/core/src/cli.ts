@@ -1,6 +1,7 @@
 // The command line, configured from the same environment as core: `node src/cli.ts <command>`
 // in dev, `node dist/cli.mjs <command>` from a bundle.
 import { ConfigError, loadConfig } from './config.ts'
+import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
@@ -34,6 +35,10 @@ const USAGE = `Usage: cli <command>
                                        Copy v0.1's bot rules, tool switches and limits into the
                                        assistant (once by itself; --overwrite at the Telegram
                                        cutover), then restart the shell.
+  alerts list                          Each alert: on or off, its options, and how many are active.
+  alerts on|off <name>                 Switch an alert on or off; it applies at once.
+  alerts set <name> <option>=<value>...
+                                       Change an alert's options, such as hours=3.
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling refuses while v0.1 may still poll the same bot.
@@ -147,6 +152,31 @@ async function run(args: readonly string[]): Promise<number> {
         ? 'already-saved  (the assistant has settings; --overwrite replaces them with v0.1’s)'
         : `${result}  (from data\\hub\\bot.json)`,
     )
+    return 0
+  }
+
+  if (command === 'alerts' && sub === 'list' && rest.length === 0) {
+    const { telegram, alerts } = await listAlerts(config)
+    if (alerts.length === 0) console.log('No alerts are defined.')
+    for (const a of alerts) console.log(formatAlert(a).join('\n'))
+    if (!telegram.on || !telegram.chatSet) {
+      console.log("\nCore's Telegram bot is off or has no chat, so no alert can be sent yet.")
+    }
+    return 0
+  }
+  const [alertName, ...settings] = rest
+  if (
+    command === 'alerts' &&
+    (sub === 'on' || sub === 'off') &&
+    alertName !== undefined &&
+    settings.length === 0
+  ) {
+    console.log(formatAlert(await setAlert(config, alertName, { on: sub === 'on' })).join('\n'))
+    return 0
+  }
+  if (command === 'alerts' && sub === 'set' && alertName !== undefined && settings.length > 0) {
+    const options = Object.fromEntries(settings.map(parseOption))
+    console.log(formatAlert(await setAlert(config, alertName, { options })).join('\n'))
     return 0
   }
 

@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import type { AlertService } from '../alerts/service.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
@@ -14,6 +15,7 @@ import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
+import { alertRoutes } from './routes/alerts.ts'
 import { assistantRoutes } from './routes/assistant.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
@@ -36,6 +38,7 @@ export interface AppDeps {
   layout: LayoutStore
   assistant: Assistant
   telegram: TelegramService
+  alerts: AlertService
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -83,6 +86,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/layout', layoutRoutes(deps.layout))
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route('/telegram', telegramRoutes(deps.telegram))
+  v1.route('/alerts', alertRoutes(deps.alerts))
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

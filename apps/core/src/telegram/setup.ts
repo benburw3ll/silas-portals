@@ -10,12 +10,23 @@ import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './client.ts'
 import { PluginCommands } from './commands.ts'
-import { TelegramDispatch } from './dispatch.ts'
+import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
 import { legacyHelp, LegacyTelegramForwarder } from './forward.ts'
 import { telegramInterlock } from './interlock.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
+
+/** The Telegram client the config picks: the real Bot API, or the fake that reaches nothing. */
+export function createTelegramClient(
+  config: Config,
+  secrets: SecretStore,
+  scrubber: Scrubber,
+): TelegramClient {
+  return config.telegramClient === 'fake'
+    ? new FakeTelegramClient()
+    : telegramClient(secrets, TELEGRAM_KEY_SECRETS[config.telegramKey], scrubber)
+}
 
 export function createTelegram(deps: {
   config: Config
@@ -30,17 +41,17 @@ export function createTelegram(deps: {
   bridge: LegacyBridge | null
   /** A client a test drives; otherwise the config decides. */
   client?: TelegramClient
+  /** The state store, shared with the alerts; a new one when not given. */
+  store?: TelegramStore
+  /** Where alerts' button presses go (ADR-0015). */
+  alerts?: AlertButtons
 }): TelegramService {
   const { config } = deps
-  const client =
-    deps.client ??
-    (config.telegramClient === 'fake'
-      ? new FakeTelegramClient()
-      : telegramClient(deps.secrets, TELEGRAM_KEY_SECRETS[config.telegramKey], deps.scrubber))
+  const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
   return new TelegramService({
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
-    store: new TelegramStore(deps.db),
+    store: deps.store ?? new TelegramStore(deps.db),
     dispatch: new TelegramDispatch({
       client,
       assistant: deps.assistant,
@@ -48,6 +59,7 @@ export function createTelegram(deps: {
       forwarder: deps.bridge === null ? null : new LegacyTelegramForwarder(deps.bridge, deps.log),
       ...(deps.bridge === null ? {} : { moreHelp: legacyHelp }),
       commands: new PluginCommands(deps.host, deps.log),
+      ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
     }),
     log: deps.log,
     interlock: () => telegramInterlock(config),

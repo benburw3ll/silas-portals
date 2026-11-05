@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
+import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
@@ -88,6 +89,7 @@ export class PluginHost {
   readonly #secrets: SecretStore | null
   readonly #blobs: BlobService | null
   readonly #loopback: LoopbackService | null
+  readonly #alerts: AlertService | null
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -113,6 +115,8 @@ export class PluginHost {
       blobs?: BlobService
       /** OAuth callbacks; none when not given, so no test opens a browser by accident. */
       loopback?: LoopbackService
+      /** Alerts (ADR-0015); none are sent when not given. */
+      alerts?: AlertService
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       now?: () => Date
@@ -130,6 +134,7 @@ export class PluginHost {
     this.#secrets = deps.secrets ?? null
     this.#blobs = deps.blobs ?? null
     this.#loopback = deps.loopback ?? null
+    this.#alerts = deps.alerts ?? null
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
@@ -183,6 +188,7 @@ export class PluginHost {
         this.#loopback === null
           ? unavailable('loopback callbacks')
           : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], mode, signal),
+      alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       mode: () => mode,
       legacyRoot: this.#legacyRoot,
       // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).

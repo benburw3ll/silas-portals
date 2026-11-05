@@ -1,7 +1,7 @@
 // A stand-in for the Telegram Bot API, used by tests and by dev runs
 // (WIDGETBUTLER_TELEGRAM_CLIENT=fake), so neither ever reaches Telegram. Tests push updates in
 // and read every call back out; a poll waits until an update arrives or it is aborted.
-import type { SendMessage, TelegramClient, TgUpdate } from './client.ts'
+import type { EditMessage, SendMessage, SendPhoto, TelegramClient, TgUpdate } from './client.ts'
 import { TelegramError } from './client.ts'
 
 export type FakeCall =
@@ -9,6 +9,8 @@ export type FakeCall =
   | { method: 'sendMessage'; body: SendMessage }
   | { method: 'sendChatAction'; chatId: number }
   | { method: 'answerCallbackQuery'; id: string }
+  | { method: 'sendPhoto'; body: SendPhoto }
+  | { method: 'editMessage'; body: EditMessage; caption: boolean }
 
 export class FakeTelegramClient implements TelegramClient {
   /** Every call made, in order. */
@@ -84,6 +86,18 @@ export class FakeTelegramClient implements TelegramClient {
 
   answerCallbackQuery(id: string): Promise<void> {
     this.calls.push({ method: 'answerCallbackQuery', id })
+    return Promise.resolve()
+  }
+
+  sendPhoto(body: SendPhoto): Promise<{ message_id: number }> {
+    this.calls.push({ method: 'sendPhoto', body })
+    this.#failure('sendPhoto')
+    return Promise.resolve({ message_id: this.#nextMessageId++ })
+  }
+
+  editMessage(body: EditMessage, caption: boolean): Promise<void> {
+    this.calls.push({ method: 'editMessage', body, caption })
+    this.#failure('editMessage')
     return Promise.resolve()
   }
 }

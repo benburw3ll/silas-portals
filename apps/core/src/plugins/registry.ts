@@ -10,6 +10,7 @@ import {
   RESERVED_PORTS,
   SDK_API_VERSION,
   type ActionImpl,
+  type AlertDef,
   type CommandDef,
   type EventContract,
   type JobDef,
@@ -60,13 +61,14 @@ export class PluginRegistry {
   readonly #events = new Map<string, EventContract>()
   readonly #jobs = new Map<string, JobDef>()
   readonly #commands = new Map<string, PluginCommand>()
+  readonly #alerts = new Map<string, AlertDef>()
 
   constructor(plugins: readonly PluginDef[]) {
     this.plugins = plugins
     const ids = new Set<string>()
     const replaced = new Set<string>()
     const ports = new Map<number, string>()
-    for (const { manifest, actions, events, jobs, commands } of plugins) {
+    for (const { manifest, actions, events, jobs, commands, alerts } of plugins) {
       const { id } = manifest
       const fail = (problem: string): never => {
         throw new PluginError(`Plugin "${id}": ${problem}`)
@@ -151,7 +153,16 @@ export class PluginRegistry {
         }
         this.#commands.set(name, { pluginId: id, def })
       }
+      for (const alert of alerts) {
+        own('alert', alert.name, this.#alerts)
+        this.#alerts.set(alert.name, alert)
+      }
     }
+  }
+
+  /** Every plugin's alerts (ADR-0015), in plugin order. */
+  get alerts(): AlertDef[] {
+    return [...this.#alerts.values()]
   }
 
   /** Every plugin's Telegram commands, in plugin order. */

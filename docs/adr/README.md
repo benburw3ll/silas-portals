@@ -18,4 +18,5 @@ Each significant technical decision gets a short record: the context, the decisi
 | [0012](0012-plugin-data-modes-exports.md)      | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013 |
 | [0013](0013-database-is-the-only-copy.md)      | The database is the only copy; exports only to folders the owner sets     | Accepted                                     |
 | [0014](0014-plugin-telegram-commands.md)       | Plugins own Telegram commands, answered without the assistant             | Accepted                                     |
+| [0015](0015-alerts-in-core.md)                 | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted                                     |
 | [0016](0016-plugin-secrets-callbacks-blobs.md) | Plugin secrets, loopback callbacks and blobs                              | Accepted                                     |

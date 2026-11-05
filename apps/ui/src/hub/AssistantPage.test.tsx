@@ -52,6 +52,19 @@ function fakeCore() {
   let settings = structuredClone(SETTINGS)
   const patches: unknown[] = []
   const asks: unknown[] = []
+  const alertPatches: unknown[] = []
+  const alert = {
+    name: 'lights.onTooLong',
+    owner: 'lights',
+    title: 'Lights on too long',
+    description: 'A room has been on for hours.',
+    on: true,
+    defaultOn: true,
+    options: { hours: 3 } as Record<string, number | boolean>,
+    schema: { properties: { hours: { type: 'number', minimum: 0, maximum: 24 } } },
+    mode: 'write',
+    active: 0,
+  }
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -73,6 +86,16 @@ function fakeCore() {
       }
       return Promise.resolve(json(viewFor(settings)))
     }
+    if (url.pathname === '/v1/alerts' && method === 'GET') {
+      return Promise.resolve(json({ telegram: { on: true, chatSet: true }, alerts: [alert] }))
+    }
+    if (url.pathname === '/v1/alerts/lights.onTooLong' && method === 'PATCH') {
+      alertPatches.push(body)
+      const patch = body as { on?: boolean; options?: Record<string, number> }
+      if (patch.on !== undefined) alert.on = patch.on
+      alert.options = { ...alert.options, ...patch.options }
+      return Promise.resolve(json(alert))
+    }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
         json({ mode: 'off', chatSet: false, bot: { key: 'live', client: 'telegram' }, state: 'off', reason: null, lastUpdateAt: null, lastErrorCode: null }),
@@ -85,7 +108,7 @@ function fakeCore() {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, patches, asks }
+  return { client, patches, asks, alertPatches }
 }
 
 afterEach(() => {
@@ -105,6 +128,22 @@ function show() {
 const prompt = () => screen.getByLabelText('System prompt')
 
 describe('the Assistant tab', () => {
+  it('switches an alert and changes its options, saving each change at once', async () => {
+    const core = show()
+    const toggle = await screen.findByRole('switch', { name: 'Lights on too long' })
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(core.alertPatches).toEqual([{ on: false }])
+    })
+    const hours = await screen.findByLabelText('hours')
+    fireEvent.change(hours, { target: { value: '1.5' } })
+    fireEvent.keyDown(hours, { key: 'Enter' })
+    await waitFor(() => {
+      expect(core.alertPatches).toEqual([{ on: false }, { options: { hours: 1.5 } }])
+    })
+    expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
+  })
+
   it('shows the system prompt exactly as core sends it, and the message format', async () => {
     show()
     await waitFor(() => {

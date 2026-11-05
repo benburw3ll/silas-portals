@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
+import { AlertService } from './alerts/service.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { importAssistantSettings } from './assistant/import-legacy.ts'
@@ -12,7 +13,8 @@ import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import type { TelegramService } from './telegram/service.ts'
-import { createTelegram } from './telegram/setup.ts'
+import { createTelegram, createTelegramClient } from './telegram/setup.ts'
+import { TelegramStore } from './telegram/store.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
 import type { Config } from './config.ts'
@@ -62,6 +64,7 @@ export interface RunningCore {
   profile: ProfileStore
   assistant: Assistant
   telegram: TelegramService
+  alerts: AlertService
   /** The v0.1 bridge, when a legacy root is set. */
   bridge: LegacyBridge | null
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
@@ -109,6 +112,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   let plugins: PluginHost
   let assistant: Assistant
   let telegram: TelegramService
+  let alerts: AlertService
   try {
     const { applied } = await migrate(
       db.sqlite,
@@ -165,6 +169,16 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
             scrubber,
             hidden: modes.hiddenLegacyActions(),
           })
+    const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
+    const telegramStore = new TelegramStore(db)
+    alerts = new AlertService({
+      defs: registry.alerts,
+      db,
+      telegram: telegramStore,
+      client: telegramClient,
+      host: () => plugins,
+      log,
+    })
     plugins = new PluginHost(registry, {
       bus,
       log,
@@ -177,6 +191,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
+      alerts,
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
         new AssistantActions({ store: assistantStore, assistant: () => assistant }),
@@ -200,7 +215,9 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       log,
       host: plugins,
       bridge,
-      ...(opts.telegramClient === undefined ? {} : { client: opts.telegramClient }),
+      client: telegramClient,
+      store: telegramStore,
+      alerts,
     })
 
     const own = coreJobs({ db, backups: paths.backups, log, bridge })
@@ -232,6 +249,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     layout: new LayoutStore(db),
     assistant,
     telegram,
+    alerts,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -294,6 +312,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     profile,
     assistant,
     telegram,
+    alerts,
     bridge,
     stop,
   }

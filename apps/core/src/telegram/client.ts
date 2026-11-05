@@ -19,6 +19,8 @@ export const TgMessage = z.object({
   chat: Chat,
   from: From.optional(),
   text: z.string().optional(),
+  /** Present when the message is a photo; its text is then the caption. */
+  photo: z.array(z.unknown()).optional(),
 })
 export type TgMessage = z.output<typeof TgMessage>
 
@@ -49,6 +51,23 @@ export interface SendMessage {
   disable_web_page_preview?: boolean
 }
 
+export interface SendPhoto {
+  chat_id: number
+  photo: { mediaType: 'image/jpeg' | 'image/png'; data: Uint8Array }
+  /** At most 1,024 characters. */
+  caption: string
+  parse_mode?: 'HTML'
+  reply_markup?: { inline_keyboard: Button[][] }
+}
+
+/** New text for a message the bot sent; without reply_markup, its buttons go. */
+export interface EditMessage {
+  chat_id: number
+  message_id: number
+  text: string
+  parse_mode?: 'HTML'
+}
+
 /** Telegram answered `ok: false` (or not at all as JSON); `code` is its error_code, such as 409. */
 export class TelegramError extends Error {
   override name = 'TelegramError'
@@ -71,6 +90,9 @@ export interface TelegramClient {
   sendMessage(body: SendMessage): Promise<{ message_id: number }>
   sendChatAction(chatId: number, action: 'typing'): Promise<void>
   answerCallbackQuery(id: string): Promise<void>
+  sendPhoto(body: SendPhoto): Promise<{ message_id: number }>
+  /** Replaces a text message's text, or a photo's caption with `caption`. */
+  editMessage(body: EditMessage, caption: boolean): Promise<void>
 }
 
 const API = 'https://api.telegram.org'
@@ -87,8 +109,10 @@ export function telegramClient(
     scrubber.add(token)
     const res = await fetch(`${API}/bot${token}/${method}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      // A form (a photo) sets its own multipart content type.
+      ...(body instanceof FormData
+        ? { body }
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       ...(signal === undefined ? {} : { signal }),
     })
     const parsed = Reply.safeParse(await res.json().catch(() => null))
@@ -121,6 +145,28 @@ export function telegramClient(
     },
     async answerCallbackQuery(id) {
       await call('answerCallbackQuery', { callback_query_id: id })
+    },
+    async sendPhoto(body) {
+      const form = new FormData()
+      form.append('chat_id', String(body.chat_id))
+      form.append('caption', body.caption)
+      if (body.parse_mode !== undefined) form.append('parse_mode', body.parse_mode)
+      if (body.reply_markup !== undefined) {
+        form.append('reply_markup', JSON.stringify(body.reply_markup))
+      }
+      const name = body.photo.mediaType === 'image/png' ? 'photo.png' : 'photo.jpg'
+      // A copy on its own ArrayBuffer, as Blob wants.
+      const bytes = new Uint8Array(body.photo.data)
+      form.append('photo', new Blob([bytes], { type: body.photo.mediaType }), name)
+      const sent = z.object({ message_id: z.number() }).safeParse(await call('sendPhoto', form))
+      return { message_id: sent.success ? sent.data.message_id : 0 }
+    },
+    async editMessage(body, caption) {
+      const { text, ...rest } = body
+      await call(
+        caption ? 'editMessageCaption' : 'editMessageText',
+        caption ? { ...rest, caption: text } : body,
+      )
     },
   }
 }
