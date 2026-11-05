@@ -52,7 +52,6 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     logLevel: 'warn',
     lifeline: 'none',
     allowedOrigins: APP_ORIGINS,
-    legacyRoot: null,
     keyProvider: 'file',
     bootstrapToken: null,
     devPlugins: false,

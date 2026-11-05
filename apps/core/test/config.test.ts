@@ -17,7 +17,6 @@ describe('loadConfig', () => {
       logLevel: 'info',
       lifeline: 'none',
       allowedOrigins: APP_ORIGINS,
-      legacyRoot: null,
       keyProvider: 'keyring',
       bootstrapToken: null,
       devPlugins: false,
@@ -91,23 +90,20 @@ describe('loadConfig', () => {
     expect(() => loadConfig({})).toThrow(ConfigError)
   })
 
-  it('requires absolute paths', () => {
+  it('requires an absolute home, and ignores v0.1’s checkout', () => {
     expect(() => loadConfig({ WIDGETBUTLER_HOME: 'relative\\home' })).toThrow(/absolute/)
-    expect(() =>
-      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LEGACY_ROOT: 'legacy' }),
-    ).toThrow(/absolute/)
+    const c = loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LEGACY_ROOT: 'legacy' })
+    expect(c).not.toHaveProperty('legacyRoot')
   })
 
-  it('parses port, log level, lifeline and legacy root', () => {
+  it('parses port, log level and lifeline', () => {
     const c = loadConfig({
       WIDGETBUTLER_HOME: HOME,
       WIDGETBUTLER_PORT: '43210',
       WIDGETBUTLER_LOG_LEVEL: 'debug',
       WIDGETBUTLER_LIFELINE: 'stdin',
-      WIDGETBUTLER_LEGACY_ROOT: join(BASE, 'legacy'),
     })
     expect(c).toMatchObject({ port: 43210, logLevel: 'debug', lifeline: 'stdin' })
-    expect(c.legacyRoot).toBe(join(BASE, 'legacy'))
   })
 
   it('rejects bad values with a readable message', () => {
@@ -151,34 +147,32 @@ describe('config.json in the data home', () => {
   const LEGACY = join(BASE, 'wb-v01-checkout')
 
   it('fills in what the environment leaves out, and the environment wins', () => {
-    const home = homeWith(
-      String.fromCharCode(0xfeff) + JSON.stringify({ legacyRoot: LEGACY, logLevel: 'debug' }),
+    const home = homeWith(String.fromCharCode(0xfeff) + JSON.stringify({ logLevel: 'debug' }))
+    expect(loadConfig({ WIDGETBUTLER_HOME: home }).logLevel).toBe('debug')
+    expect(loadConfig({ WIDGETBUTLER_HOME: home, WIDGETBUTLER_LOG_LEVEL: 'warn' }).logLevel).toBe(
+      'warn',
     )
-    const c = loadConfig({ WIDGETBUTLER_HOME: home })
-    expect([c.legacyRoot, c.logLevel]).toEqual([LEGACY, 'debug'])
-    const other = join(BASE, 'wb-other-checkout')
-    const overridden = loadConfig({ WIDGETBUTLER_HOME: home, WIDGETBUTLER_LEGACY_ROOT: other })
-    expect([overridden.legacyRoot, overridden.logLevel]).toEqual([other, 'debug'])
   })
 
   it('is optional', () => {
     const home = mkdtempSync(join(tmpdir(), 'wb-config-'))
     homes.push(home)
-    expect(loadConfig({ WIDGETBUTLER_HOME: home }).legacyRoot).toBeNull()
+    expect(loadConfig({ WIDGETBUTLER_HOME: home }).logLevel).toBe('info')
   })
 
-  it('still loads a file that names v0.1’s hub, which nothing uses now', () => {
-    const home = homeWith(JSON.stringify({ legacyHub: 'http://127.0.0.1:8766' }))
-    expect(loadConfig({ WIDGETBUTLER_HOME: home })).not.toHaveProperty('legacyHubUrl')
+  it('still loads a file that names v0.1’s checkout and hub, and ignores them', () => {
+    const old = { legacyRoot: 'relative\\path', legacyHub: 'http://127.0.0.1:8766' }
+    const c = loadConfig({ WIDGETBUTLER_HOME: homeWith(JSON.stringify(old)) })
+    expect(c).not.toHaveProperty('legacyRoot')
+    expect(c).not.toHaveProperty('legacyHubUrl')
   })
 
   it('refuses a broken file, unknown settings and bad values, naming the file', () => {
     const cases: [string, RegExp][] = [
-      ['{ "legacyRoot": ', /config\.json is invalid/],
+      ['{ "logLevel": ', /config\.json is invalid/],
       [JSON.stringify({ legacy_root: LEGACY }), /config\.json is invalid[\s\S]*legacy_root/],
       [JSON.stringify({ bootstrapToken: 'x'.repeat(40) }), /config\.json is invalid/],
       [JSON.stringify({ logLevel: 'loud' }), /settings in .*config\.json[\s\S]*LOG_LEVEL/],
-      [JSON.stringify({ legacyRoot: 'relative\\path' }), /LEGACY_ROOT must be an absolute path/],
     ]
     for (const [content, error] of cases) {
       const home = homeWith(content)

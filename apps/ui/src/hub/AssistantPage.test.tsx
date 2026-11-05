@@ -9,7 +9,6 @@ import { AssistantPage } from './AssistantPage.tsx'
 const SETTINGS: AssistantSettings = {
   rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
   tools: {},
-  areas: {},
   limits: { asksPerDay: 50, memoryTurns: 6 },
   model: { model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096 },
   aboutMe: false,

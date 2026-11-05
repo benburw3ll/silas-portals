@@ -90,7 +90,6 @@ export const AssistantSettings = z.object({
     }),
   ),
   tools: z.record(z.string(), z.literal(false)),
-  areas: z.record(z.string(), z.enum(['legacy', 'core'])),
   limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number() }),
   model: z.object({ model: z.string(), effort: z.string(), maxTokens: z.number() }),
   aboutMe: z.boolean(),

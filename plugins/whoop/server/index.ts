@@ -179,7 +179,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
         if (client === null) {
           throw new ActionError(
             'not_set_up',
-            "WHOOP's client ID and secret aren't stored yet: run `cli secrets import-legacy`, which copies them from v0.1.",
+            "WHOOP's client ID and secret aren't stored yet: store them with `cli secrets set whoop.client` (JSON with `client_id` and `client_secret`).",
             409,
           )
         }

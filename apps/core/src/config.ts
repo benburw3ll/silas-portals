@@ -5,7 +5,6 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { parseJsonOrUndefined, stripBom } from './legacy/text.ts'
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const
 export type LogLevel = (typeof LOG_LEVELS)[number]
@@ -23,8 +22,6 @@ export interface Config {
   lifeline: 'stdin' | 'none'
   /** Browser origins allowed to call the API: the app's windows plus any dev servers. */
   allowedOrigins: readonly string[]
-  /** The v0.1 checkout, for importers and the forward bridge; null turns them off. */
-  legacyRoot: string | null
   /** Where the master key lives: Credential Manager, or a file in the home (dev and tests only). */
   keyProvider: 'keyring' | 'file'
   /** An admin token the shell passes at spawn; kept in memory only, never stored. */
@@ -75,7 +72,6 @@ const Env = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(DevOrigin)),
-  WIDGETBUTLER_LEGACY_ROOT: z.string().trim().min(1).optional(),
   WIDGETBUTLER_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
   WIDGETBUTLER_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
   WIDGETBUTLER_DEV_PLUGINS: z
@@ -93,16 +89,28 @@ export const CONFIG_FILE = 'config.json'
 
 /** What config.json may set, and the variable each stands for. The environment wins. */
 const FILE_SETTINGS = {
-  legacyRoot: 'WIDGETBUTLER_LEGACY_ROOT',
   logLevel: 'WIDGETBUTLER_LOG_LEVEL',
 } as const
 
 const HomeSettings = z.strictObject({
-  legacyRoot: z.string().optional(),
-  /** v0.1's hub, for the bridge removed in M8: still accepted, so an older file loads, and unused. */
-  legacyHub: z.string().optional(),
   logLevel: z.string().optional(),
+  // v0.1's checkout and hub, which core used until M8: still accepted, so an older file loads,
+  // and ignored whatever they hold.
+  legacyRoot: z.unknown().optional(),
+  legacyHub: z.unknown().optional(),
 })
+
+/** PowerShell and Notepad may write the file with a UTF-8 byte order mark. */
+const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+
+/** JSON.parse that returns undefined instead of throwing, for input zod checks next. */
+function parseJsonOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
 
 /** <home>\config.json as environment variables; none when there's no file. */
 function readHomeSettings(home: string): Record<string, string> {
@@ -149,21 +157,13 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     Object.keys(settings).length === 0
       ? fromEnv
       : parseEnv({ ...settings, ...env }, `settings in ${join(home, CONFIG_FILE)}`)
-  for (const [name, path] of [
-    ['WIDGETBUTLER_HOME', home],
-    ['WIDGETBUTLER_LEGACY_ROOT', e.WIDGETBUTLER_LEGACY_ROOT],
-  ] as const) {
-    if (path !== undefined && !isAbsolute(path)) {
-      throw new ConfigError(`${name} must be an absolute path.`)
-    }
-  }
+  if (!isAbsolute(home)) throw new ConfigError('WIDGETBUTLER_HOME must be an absolute path.')
   return {
     home,
     port: e.WIDGETBUTLER_PORT,
     logLevel: e.WIDGETBUTLER_LOG_LEVEL,
     lifeline: e.WIDGETBUTLER_LIFELINE,
     allowedOrigins: [...APP_ORIGINS, ...e.WIDGETBUTLER_DEV_ORIGINS],
-    legacyRoot: e.WIDGETBUTLER_LEGACY_ROOT ?? null,
     keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
     bootstrapToken: e.WIDGETBUTLER_BOOTSTRAP_TOKEN ?? null,
     devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,

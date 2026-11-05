@@ -48,7 +48,7 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `PUT /v1/layout/<widget>/position` | admin                        | Saves a widget's place for one setup: `{ setup, monitor, x, y }`.                                                                    |
 | `PUT /v1/layout/<widget>/lock`     | admin                        | Saves a widget's lock: `{ locked }`.                                                                                                 |
 | `GET /v1/assistant`                | admin                        | The assistant's settings, built-in rules, tools by area, and the exact system prompt and tools.                                      |
-| `PATCH /v1/assistant`              | admin                        | Changes its settings (strict): limits and model field by field; rules, tools and areas whole.                                        |
+| `PATCH /v1/assistant`              | admin                        | Changes its settings (strict): limits and model field by field; rules and tools whole.                                               |
 | `GET /v1/telegram`                 | admin                        | Whether core runs the Telegram bot, which bot, whether it is polling (and why not) and the last update. Never the token or the chat. |
 | `GET /v1/alerts`                   | admin                        | Every alert: its switch, options and their JSON Schema, its plugin's mode, how many are active, and whether Telegram can send.       |
 | `PATCH /v1/alerts/<name>`          | admin                        | Switches an alert (`{ on }`) or changes some of its options (`{ options }`); it applies at once.                                     |
@@ -83,7 +83,6 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
 - **Settings** (`src/assistant/settings.ts`, ported from v0.1's `hub/rules.mjs`):
   - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
   - tools switched off, by action name;
-  - `areas`, which side answered an area both systems had during the migration: nothing reads it since M8, and it goes with plugin modes;
   - limits: `asksPerDay` (1–500, default 50) and `memoryTurns` (0–20, default 6);
   - the model: Sonnet 5.5 at effort `low` with 4,096 max tokens, as in v0.1;
   - `aboutMe`: whether the profile's "about me" text goes with every message (off by default).
@@ -205,7 +204,6 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 | `WIDGETBUTLER_LOG_LEVEL`       | `info`                        | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. Logs go to `<home>\logs\core.log` and stdout.                                                                                   |
 | `WIDGETBUTLER_LIFELINE`        | `none`                        | `stdin`: exit when stdin closes. The shell sets it, so core dies with the shell.                                                                                                      |
 | `WIDGETBUTLER_DEV_ORIGINS`     | none                          | Extra allowed browser origins, comma-separated, loopback only (for example the Vite dev server).                                                                                      |
-| `WIDGETBUTLER_LEGACY_ROOT`     | none                          | The v0.1 checkout. Without it, what still reads v0.1's files, such as the shared AI ledger, is off.                                                                                   |
 | `WIDGETBUTLER_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
 | `WIDGETBUTLER_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
 | `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
@@ -214,17 +212,14 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 | `WIDGETBUTLER_TELEGRAM_CLIENT` | `telegram`                    | `fake` answers Telegram calls locally, so nothing reaches Telegram (dev runs; tests always use it).                                                                                   |
 | `WIDGETBUTLER_TELEGRAM_KEY`    | `live`                        | `dev` uses the dev bot's token (`telegram.dev-bot-token`), never the real bot.                                                                                                        |
 
-**`<home>\config.json`:** a shell started from Explorer or at login has none of these variables. So a data home can keep two of them itself, which `cli` uses too:
+**`<home>\config.json`:** a shell started from Explorer or at login has none of these variables. So a data home can keep one of them itself, which `cli` uses too:
 
 ```json
-{
-  "legacyRoot": "C:\\path\\to\\the\\v0.1\\checkout",
-  "logLevel": "info"
-}
+{ "logLevel": "info" }
 ```
 
-- Each key stands for `WIDGETBUTLER_LEGACY_ROOT` or `WIDGETBUTLER_LOG_LEVEL`, and a variable that is set wins.
-- Unknown keys and bad values stop core with an error that names the file. `legacyHub`, for v0.1's hub, is still accepted and ignored, so an older file loads.
+- `logLevel` stands for `WIDGETBUTLER_LOG_LEVEL`, and the variable wins when it is set.
+- Unknown keys and bad values stop core with an error that names the file. `legacyRoot` and `legacyHub`, which pointed at v0.1 until M8, are still accepted and ignored, so an older file loads.
 - The file is optional.
 
 ## Secrets and tokens
@@ -281,7 +276,6 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 | `src/assistant/`                       | The assistant: settings, prompt and its actions (ADR-0011)                                                |
 | `src/telegram/`                        | Telegram: the client and its fake, the poller, commands, formatting (ADR-0011)                            |
 | `src/alerts/`                          | Alerts: raising and holding back by key, button presses, switches and options (ADR-0015)                  |
-| `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                                         |
 | `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                      |
 | `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                               |
 | `src/ai/ledger.ts`, `legacy-import.ts` | Where spend is recorded: `ai_usage`, and the one-time import of v0.1's jsonl files                        |

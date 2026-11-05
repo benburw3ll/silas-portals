@@ -1,8 +1,8 @@
 // The assistant's settings (ADR-0011), ported from v0.1's hub/rules.mjs: the owner's rules, the
-// tools switched off, which side answers for an area both systems have, the limits and the model.
-// Stored rows and imports are read leniently, cleaned the way v0.1's clean() does it, so a hand
-// edit or an old file never stops the assistant. Changes over HTTP are checked strictly.
-import { AI_EFFORTS, AI_MODELS, PLUGIN_ID, QUALIFIED_NAME, type AiEffort } from '@widgetbutler/sdk'
+// tools switched off, the limits and the model. Stored rows are read leniently, cleaned the way
+// v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
+// so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
+import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort } from '@widgetbutler/sdk'
 import { z } from 'zod'
 
 export const MAX_RULES = 50
@@ -11,13 +11,6 @@ export const MAX_RULE_LEN = 300
 /** Where a rule came from: built in, typed in the hub, or taught to the assistant in a chat. */
 export const RULE_SOURCES = ['default', 'hub', 'chat'] as const
 export type RuleSource = (typeof RULE_SOURCES)[number]
-
-/**
- * Which system's tools answered for an area both had, during the migration. The prompt no longer
- * reads it since v0.1's bridge went (M8); `cli plugins mode` still writes it until plugin modes go.
- */
-export const AREA_SIDES = ['legacy', 'core'] as const
-export type AreaSide = (typeof AREA_SIDES)[number]
 
 export interface Rule {
   id: string
@@ -32,7 +25,6 @@ export interface AssistantSettings {
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
-  areas: Record<string, AreaSide>
   limits: { asksPerDay: number; memoryTurns: number }
   model: { model: (typeof AI_MODELS)[number]; effort: AiEffort; maxTokens: number }
   /** Send the profile's "about me" text with every message. */
@@ -122,12 +114,6 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
         .filter(([k, v]) => QUALIFIED_NAME.test(k) && v === false)
         .map(([k]) => [k, false as const]),
     ),
-    areas: Object.fromEntries(
-      Object.entries(obj(s.areas)).filter(
-        (e): e is [string, AreaSide] =>
-          PLUGIN_ID.test(e[0]) && AREA_SIDES.includes(e[1] as AreaSide),
-      ),
-    ),
     limits: {
       asksPerDay: Math.round(
         clamp(limits.asksPerDay, asksPerDay.min, asksPerDay.max, asksPerDay.default),
@@ -163,7 +149,7 @@ const RuleText = z
   .refine((t) => !/[\r\n]/.test(t), 'a rule is one line')
 
 /**
- * A change over HTTP. Limits and model merge field by field; rules, tools and areas are replaced
+ * A change over HTTP. Limits and model merge field by field; rules and tools are replaced
  * whole, as in v0.1. A rule without an id gets one, and one without a source is the hub's.
  */
 export const SettingsPatch = z
@@ -180,7 +166,6 @@ export const SettingsPatch = z
       )
       .max(MAX_RULES),
     tools: z.record(z.string().regex(QUALIFIED_NAME), z.literal(false)),
-    areas: z.record(z.string().regex(PLUGIN_ID), z.enum(AREA_SIDES)),
     limits: z
       .strictObject({
         asksPerDay: z.int().min(LIMITS.asksPerDay.min).max(LIMITS.asksPerDay.max),

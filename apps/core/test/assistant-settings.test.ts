@@ -139,16 +139,16 @@ describe('cleanSettings (v0.1’s clean())', () => {
     expect(c?.from).toBe('hub')
   })
 
-  it('keeps only switched-off tools with real names, and known area sides', () => {
+  it('keeps only switched-off tools with real names, and drops fields no longer used', () => {
     const s = cleanSettings(
       {
-        tools: { 'legacy.hue_mood': false, 'usage.status': true, 'Bad Name': false, nodot: false },
-        areas: { usage: 'core', hue: 'sideways', 'Bad-Id': 'core' },
+        tools: { 'hue.mood': false, 'usage.status': true, 'Bad Name': false, nodot: false },
+        areas: { usage: 'core' },
       },
       TODAY,
     )
-    expect(s.tools).toEqual({ 'legacy.hue_mood': false })
-    expect(s.areas).toEqual({ usage: 'core' })
+    expect(s.tools).toEqual({ 'hue.mood': false })
+    expect(s).not.toHaveProperty('areas')
   })
 
   it('starts with v0.1’s two style rules, with fixed ids', () => {
