@@ -18,6 +18,8 @@ export interface JobDef {
   readonly timeoutMs: number
   /** Runs only while the plugin is in this mode (ADR-0012); always when unset. */
   readonly mode?: PluginMode
+  /** A frequent job (every few seconds): its successful runs are logged at debug, not info. */
+  readonly quiet: boolean
   run(ctx: JobContext): Promise<void>
 }
 
@@ -28,6 +30,7 @@ export function defineJob(def: {
   catchUp?: boolean
   timeoutMs?: number
   mode?: PluginMode
+  quiet?: boolean
   run: (ctx: JobContext) => void | Promise<void>
 }): JobDef {
   assertQualifiedName('Job', def.name)
@@ -35,6 +38,7 @@ export function defineJob(def: {
   return {
     ...rest,
     catchUp: def.catchUp ?? true,
+    quiet: def.quiet ?? false,
     timeoutMs: def.timeoutMs ?? DEFAULT_JOB_TIMEOUT_MS,
     run: async (ctx) => {
       await run(ctx)

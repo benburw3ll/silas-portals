@@ -25,7 +25,7 @@ Ask, in one short round, about anything you can't work out:
   - what events the widget needs live.
 - **Data source**:
   - a file;
-  - an API, which needs a secret (plugins can't read secrets yet: ask before inventing a way);
+  - an API, which needs a secret: the plugin reads its own, `<id>.<name>`, with `ctx.secrets.get(name)` (read-only; `cli secrets` stores them, and `secrets import-legacy` copies v0.1's). A new secret's import is a core change, so ask first;
   - another plugin;
   - v0.1's files (read only, through `ctx.legacyRoot`).
 - **AI**: does it call Claude? Which model, and how many tokens at most? Every call counts against the $1 a day, $5 a month and $5 total caps, plus $0.50 a day per plugin.
@@ -61,7 +61,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
-- **Jobs:** `defineJob({ name, schedule, catchUp, mode, run })`. The cron schedule runs in the owner's time zone. Use `catchUp: false` for jobs that only refresh something, and `mode` for jobs that belong to one side of a cutover (step 7).
+- **Jobs:** `defineJob({ name, schedule, catchUp, mode, quiet, run })`. The cron schedule runs in the owner's time zone; a sixth field gives seconds (`*/10 * * * * *`). Use `catchUp: false` for jobs that only refresh something, `mode` for jobs that belong to one side of a cutover (step 7), and `quiet: true` for jobs that run every few seconds, so their runs log at debug.
 - **Alerts** (ADR-0015), when something should reach the owner unasked ("the kitchen has been on for 3 hours"): `defineAlert({ name, title, description, options, onButton })` in `definePlugin({ alerts })`, then `ctx.alerts.raise(alert, key, { text, buttons })` from a job and `ctx.alerts.resolve(alert, key)` once it's over. Core sends it over Telegram once per key, and holds repeats back after a press: `onButton` answers with a text and `snoozeMinutes`, `mute` or `resolve`. Keys are ids, never text. Options are numbers and switches with defaults and a `.describe()`; the owner edits them on the hub's Assistant page. In shadow mode nothing is sent: v0.1 keeps its alert until the cutover. `plugins/example` has one, and `apps/core/README.md` ("Alerts") has the details.
 - **Tables** (ADR-0012), when the plugin keeps data of its own:
   - define them in `server/schema.ts` with `drizzle-orm/sqlite-core`, each named `<id>_…` (`-` becomes `_`); `pnpm check` refuses others;

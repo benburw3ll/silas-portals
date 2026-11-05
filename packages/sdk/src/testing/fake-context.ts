@@ -36,6 +36,8 @@ export interface FakeContextOptions {
   alertsOff?: readonly string[]
   /** Alert options the owner changed, by alert name; the alert's defaults fill in the rest. */
   alertOptions?: Record<string, Record<string, unknown>>
+  /** The plugin's secrets by short name ("bridge" for "<id>.bridge"); none by default. */
+  secrets?: Record<string, string>
 }
 
 export interface FakeRaise {
@@ -193,6 +195,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     db: opts.db ?? noDb,
     exports: fakeExports(files, mode),
     alerts: fakeAlerts(mode, opts, raised, resolved),
+    secrets: { get: (name) => Promise.resolve(opts.secrets?.[name] ?? null) },
     mode: () => mode,
     legacyRoot: opts.legacyRoot ?? null,
     legacyDocuments: opts.legacyDocuments ?? null,

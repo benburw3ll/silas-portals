@@ -192,6 +192,8 @@ describe('the running core', () => {
       'example.heartbeat',
       // gratitude and weight are in shadow mode, so only their imports are scheduled (ADR-0012).
       'gratitude.import',
+      // Hue polls its bridge in both modes; with no bridge secret it only records why.
+      'hue.poll',
       'usage.refresh',
       'weight.import',
     ])

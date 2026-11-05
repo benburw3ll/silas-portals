@@ -24,6 +24,16 @@ export interface PluginLogger {
   error(obj: object, msg?: string): void
 }
 
+/**
+ * The plugin's own secrets (ADR-0004), read-only: `get('bridge')` reads "<plugin id>.bridge",
+ * and nothing outside the plugin's prefix. Core masks every value in its logs, but never put one
+ * in an error message, a URL that's logged, or an action's result.
+ */
+export interface PluginSecrets {
+  /** The secret's value, or null when none is stored. */
+  get(name: string): Promise<string | null>
+}
+
 /** What core hands a plugin's actions and jobs. */
 export interface PluginContext {
   /** Already tagged with the plugin id. */
@@ -52,6 +62,8 @@ export interface PluginContext {
    * sends nothing: v0.1 still alerts until the cutover.
    */
   readonly alerts: PluginAlerts
+  /** The plugin's own secrets, such as an API key imported from v0.1. */
+  readonly secrets: PluginSecrets
   /**
    * "shadow" until a plugin that replaces a v0.1 widget is cut over, then "write" (ADR-0012).
    * In shadow, core refuses the plugin's actions marked `mutates` and its AI calls; read v0.1's

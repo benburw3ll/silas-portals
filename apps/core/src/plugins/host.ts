@@ -12,6 +12,7 @@ import {
   type PluginAi,
   type PluginContext,
   type PluginDb,
+  type PluginSecrets,
 } from '@widgetbutler/sdk'
 import type { z } from 'zod'
 import { homedir } from 'node:os'
@@ -51,6 +52,9 @@ const NO_DB = new Proxy({} as PluginDb, {
   },
 })
 
+/** For hosts without a secret store: every secret is missing. */
+const NO_SECRETS: PluginSecrets = { get: () => Promise.resolve(null) }
+
 const readOnlyMessage = (id: string) =>
   `"${id}" is read-only until its cutover: v0.1 still owns this data (ADR-0012).`
 
@@ -74,6 +78,7 @@ export class PluginHost {
   readonly #modes: PluginModes
   readonly #exports: ExportService
   readonly #alerts: AlertService | null
+  readonly #secrets: ((pluginId: string) => PluginSecrets) | null
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -95,6 +100,8 @@ export class PluginHost {
       exports?: ExportService
       /** Alerts (ADR-0015); none are sent when not given. */
       alerts?: AlertService
+      /** Each plugin's own secrets ("<id>.<name>"); none when not given. */
+      secrets?: (pluginId: string) => PluginSecrets
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       now?: () => Date
@@ -110,6 +117,7 @@ export class PluginHost {
     this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
     this.#exports = deps.exports ?? ExportService.none(deps.log)
     this.#alerts = deps.alerts ?? null
+    this.#secrets = deps.secrets ?? null
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
@@ -158,6 +166,7 @@ export class PluginHost {
         mode,
       ),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
+      secrets: this.#secrets?.(pluginId) ?? NO_SECRETS,
       mode: () => mode,
       legacyRoot: this.#legacyRoot,
       // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).
@@ -228,6 +237,7 @@ export class PluginHost {
       description: job.description,
       schedule: job.schedule,
       catchUp: job.catchUp,
+      quiet: job.quiet,
       timeoutMs: job.timeoutMs,
       run: (signal, scheduledFor) =>
         job.run({ ...this.context(ownerOf(job.name), signal), scheduledFor }),

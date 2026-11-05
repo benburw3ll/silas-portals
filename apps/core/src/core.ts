@@ -41,6 +41,7 @@ import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
+import { pluginSecrets } from './secrets/plugin-secrets.ts'
 import { SecretStore } from './secrets/store.ts'
 import { dayKey } from './time.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
@@ -185,6 +186,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       modes,
       exports: new ExportService({ folders: () => profile.exportFolders(), log }),
       alerts,
+      secrets: (pluginId) => pluginSecrets(secrets, pluginId),
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
         new AssistantActions({ store: assistantStore, assistant: () => assistant }),

@@ -1,0 +1,188 @@
+// Hue's public contract: what its widget, the assistant and HTTP callers see. No server code
+// here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's tool names
+// (hue_status, hue_set, hue_mood) and result shapes, so the assistant reads them as before.
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+/** "#rrggbb". */
+const Hex = z.string().regex(/^#[0-9a-f]{6}$/)
+
+export const status = defineAction({
+  name: 'hue.status',
+  description:
+    'Smart lights: which rooms and lights are on, brightness, reachability, and scene names. Use it for questions about the lights.',
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    rooms: z.array(
+      z.object({
+        name: z.string(),
+        type: z.enum(['Room', 'Zone']),
+        on: z.enum(['all', 'some', 'off']),
+        bri_pct: z.number().optional(),
+      }),
+    ),
+    lights: z.array(
+      z.object({
+        name: z.string(),
+        room: z.string().optional(),
+        on: z.boolean(),
+        bri_pct: z.number().optional(),
+        reachable: z.boolean(),
+      }),
+    ),
+    scenes: z.array(z.string()),
+  }),
+})
+
+export const set = defineAction({
+  name: 'hue.set',
+  description:
+    'Smart lights: turn a room, zone or single light on/off, set brightness in percent, or apply a named scene. Use for "turn off the lights", "bedroom to 30%", "kitchen on". Use target "all" when no room is named. Returns the state re-read from the bridge.',
+  input: z.object({
+    target: z
+      .string()
+      .min(1)
+      .max(100)
+      .describe('Room, zone or light name (e.g. "Living room", "Office"), or "all"'),
+    power: z.enum(['on', 'off']).optional().describe('Turn it on or off'),
+    brightness: z.number().min(1).max(100).optional().describe('Brightness 1-100 percent'),
+    scene: z.string().min(1).max(100).optional().describe('Scene name'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    target: z.string(),
+    type: z.enum(['group', 'light']),
+    requested: z.object({
+      on: z.boolean().optional(),
+      bri: z.number().optional(),
+      scene: z.string().optional(),
+    }),
+    verified_state: z.object({
+      any_on: z.boolean().optional(),
+      all_on: z.boolean().optional(),
+      on: z.boolean().optional(),
+      bri: z.number().optional(),
+    }),
+    error: z.string().optional(),
+  }),
+  mutates: true,
+})
+
+export const mood = defineAction({
+  name: 'hue.mood',
+  description:
+    'Smart lights AI: set colors or a vibe from a free description, e.g. "cozy movie night", "make the living room blue", "sunset colors". Use hue_set instead for plain on/off, brightness or a named scene.',
+  input: z.object({
+    description: z
+      .string()
+      .min(1)
+      .max(500)
+      .describe('What the lights should look like, including the room if one was named'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    result: z.string(),
+    lights_changed: z.number(),
+    skipped_unreachable: z.number(),
+    error: z.string().optional(),
+  }),
+  mutates: true,
+  timeoutMs: 90_000,
+})
+
+export const LightKind = z.enum(['color', 'ambiance', 'dimmable'])
+
+export const Light = z.object({
+  id: z.string(),
+  name: z.string(),
+  on: z.boolean(),
+  reachable: z.boolean(),
+  /** 1–254, as the bridge counts. */
+  bri: z.number().nullable(),
+  /** Its colour as shown, while it's on and reachable. */
+  color: Hex.nullable(),
+  kind: LightKind,
+  /** Its white range in mireds, for the picker. */
+  ct: z.object({ min: z.number(), max: z.number() }),
+  /** Its picker's starting point. */
+  hue: z.number().nullable(),
+  sat: z.number().nullable(),
+  ctNow: z.number().nullable(),
+})
+export type Light = z.output<typeof Light>
+
+export const Scene = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Up to four colours of the lights it turns on. */
+  swatches: z.array(Hex),
+})
+
+export const Room = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.enum(['Room', 'Zone']),
+  anyOn: z.boolean(),
+  allOn: z.boolean(),
+  /** The average of its lights that are on, else the room's last setting; 1–254. */
+  bri: z.number().nullable(),
+  lightsOn: z.number(),
+  lightsTotal: z.number(),
+  /** When it was last seen turning on, while it's on. */
+  onSince: z.iso.datetime().nullable(),
+  /** The colours of its lights that are on, for the card. */
+  colors: z.array(Hex),
+  lights: z.array(Light),
+  scenes: z.array(Scene),
+})
+export type Room = z.output<typeof Room>
+
+export const Dashboard = z.object({
+  rooms: z.array(Room),
+  /** Over rooms only, as v0.1 counts. */
+  lightsOn: z.number(),
+  lightsTotal: z.number(),
+  /** "shadow" until the cutover: v0.1 still controls the lights and keeps the on-for times. */
+  mode: z.enum(['shadow', 'write']),
+  /** Why the bridge couldn't be read, when it couldn't. */
+  error: z.string().nullable(),
+  /** When the bridge was last read. */
+  updatedAt: z.iso.datetime().nullable(),
+})
+export type Dashboard = z.output<typeof Dashboard>
+
+export const dashboard = defineAction({
+  name: 'hue.dashboard',
+  description:
+    'Everything the Hue widget shows: rooms, their lights and scenes, colours and on-for times.',
+  input: z.object({}),
+  output: Dashboard,
+  tool: false,
+})
+
+export const apply = defineAction({
+  name: 'hue.apply',
+  description:
+    'Changes one room or light from the widget: on/off, brightness, colour, white or a scene.',
+  input: z.object({
+    kind: z.enum(['room', 'light']),
+    /** A room's or light's bridge id; room "0" is every light. */
+    id: z.string().regex(/^\d{1,4}$/),
+    on: z.boolean().optional(),
+    bri: z.int().min(1).max(254).optional(),
+    hue: z.int().min(0).max(65535).optional(),
+    sat: z.int().min(0).max(254).optional(),
+    ct: z.int().min(153).max(500).optional(),
+    scene: z.string().min(1).max(64).optional(),
+  }),
+  output: Dashboard,
+  mutates: true,
+  tool: false,
+})
+
+export const updated = defineEvent({
+  topic: 'hue.updated',
+  description: 'Sent when the lights change, with what the widget shows.',
+  payload: Dashboard,
+})
