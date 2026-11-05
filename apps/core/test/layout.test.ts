@@ -184,6 +184,28 @@ describe('importLegacyLayout', () => {
     expect(await store.lock('meal')).toBe(true)
   })
 
+  it('takes the meal widget’s place from its tracker, where v0.1 kept it', async () => {
+    const { store } = await freshStore()
+    const root = await legacyRoot(V01)
+    await writeFile(
+      join(root, 'data', 'meal-tracker.json'),
+      String.fromCharCode(0xfeff) +
+        JSON.stringify({ week: '2026-03-02', cur: 'Tue', left: 1210, top: 54.5 }),
+    )
+    expect(await importLegacyLayout(store, root, ['meal'])).toEqual([
+      { widget: 'meal', position: 'imported', lock: 'imported' },
+    ])
+    expect((await store.positions('meal'))[0]).toMatchObject({ x: 1210, y: 54.5 })
+    expect((await importLegacyLayout(store, root, ['meal']))[0]?.position).toBe('unchanged')
+    // A tracker without a place (never moved) leaves none.
+    await writeFile(
+      join(root, 'data', 'meal-tracker.json'),
+      JSON.stringify({ left: null, top: null }),
+    )
+    const { store: other } = await freshStore()
+    expect((await importLegacyLayout(other, root, ['meal']))[0]?.position).toBe('none')
+  })
+
   it('changes nothing the second time', async () => {
     const { store } = await freshStore()
     const root = await legacyRoot(V01)
