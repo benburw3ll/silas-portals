@@ -1,0 +1,7 @@
+[
+  {
+    "package": "@shinyoshiaki/jspack@0.0.6",
+    "license": "",
+    "reason": "package.json declares no licence, but its LICENSE file is the BSD-3-Clause text (Fair Oaks Labs, 2008). werift (ring-client-api's WebRTC) uses it. Reviewed 2026-11-04."
+  }
+]
