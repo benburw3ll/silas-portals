@@ -2,6 +2,7 @@
 // the wall clock at least once a minute, so it notices sleep and clock changes. Each job's
 // progress is stored, so runs missed while the PC slept or was off become one catch-up run.
 // A job that is still running when its next time comes skips that time; runs never overlap.
+import { ActionError } from '@silas/sdk'
 import { Cron } from 'croner'
 import { eq } from 'drizzle-orm'
 import { abortable, timedOut } from '../abort.ts'
@@ -234,7 +235,12 @@ export class Scheduler {
           status = 'error'
           const message = err instanceof Error ? err.message : String(err)
           error = this.#scrubber.scrubText(message).slice(0, MAX_ERROR_LENGTH)
-          this.#log.error({ err, job: name }, 'job failed')
+          // An ActionError is an expected refusal, such as a portal waiting for its connection.
+          if (err instanceof ActionError) {
+            this.#log.warn({ job: name, code: err.code }, 'job refused')
+          } else {
+            this.#log.error({ err, job: name }, 'job failed')
+          }
         }
       }
       const ms = Math.round(performance.now() - t0)

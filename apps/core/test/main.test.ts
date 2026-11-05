@@ -2,8 +2,8 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readCoreFile, type CoreFile } from '../src/core-file.ts'
-import { tempHome } from './helpers.ts'
+import { readCoreFile } from '../src/core-file.ts'
+import { tempHome, waitForCoreFile } from './helpers.ts'
 
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts')
 
@@ -13,16 +13,6 @@ beforeEach(async () => {
   ;({ home, cleanup } = await tempHome())
 })
 afterEach(() => cleanup())
-
-async function waitForCoreFile(path: string, timeoutMs: number): Promise<CoreFile> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const info = await readCoreFile(path)
-    if (info) return info
-    if (Date.now() > deadline) throw new Error('core.json never appeared')
-    await new Promise((r) => setTimeout(r, 50))
-  }
-}
 
 describe('core process', () => {
   it('starts, serves health, and exits cleanly when its stdin lifeline closes', async () => {

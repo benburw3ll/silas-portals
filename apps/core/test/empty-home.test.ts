@@ -1,0 +1,214 @@
+// A first start on a brand-new data home, end to end (#161): the real entry point as a child
+// process, the real plugin set, the real AI and Telegram clients, and nothing set up: no
+// secrets, no owner profile, no Claude key, no bot token. Every portal must either work or ask
+// for its connection, and Silas must not trip over an empty factory on his first run.
+// CI runs this file alone on Linux and Windows (.github/workflows/ci.yml, "empty home").
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { JobState } from '../src/jobs/scheduler.ts'
+import { randomToken, waitForCoreFile } from './helpers.ts'
+
+const CORE = join(import.meta.dirname, '..', 'src')
+const MAIN = join(CORE, 'main.ts')
+const CLI = join(CORE, 'cli.ts')
+
+/** Folders a process might write to besides its data home; each points into the sandbox. */
+const OUTSIDE = {
+  HOME: 'home-dir',
+  USERPROFILE: 'home-dir',
+  APPDATA: 'appdata',
+  LOCALAPPDATA: 'localappdata',
+  TEMP: 'temp',
+  TMP: 'temp',
+  TMPDIR: 'temp',
+  XDG_CONFIG_HOME: 'xdg-config',
+  XDG_DATA_HOME: 'xdg-data',
+  XDG_CACHE_HOME: 'xdg-cache',
+  XDG_STATE_HOME: 'xdg-state',
+  CODEX_HOME: 'codex',
+} as const
+
+/** pino's numeric levels. */
+const WARN = 40
+const ERROR = 50
+
+interface LogLine {
+  level: number
+  msg?: string
+  job?: string
+  action?: string
+}
+
+let sandbox = ''
+let home: string
+let env: Record<string, string>
+const admin = randomToken()
+let child: ReturnType<typeof spawn> | undefined
+let exited: Promise<number | null>
+let stdout = ''
+let stderr = ''
+let base: string
+
+/** core's complete log lines so far; a line still arriving waits for the next read. */
+const logLines = (): LogLine[] =>
+  stdout
+    .split('\n')
+    .slice(0, -1)
+    .filter((l) => l.startsWith('{'))
+    .map((l) => JSON.parse(l) as LogLine)
+
+const api = async (method: string, path: string, body?: unknown): Promise<Response> =>
+  await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${admin}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+
+/** Every file under `dir`, relative to it. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true })
+  return entries
+    .filter((e) => !e.isDirectory())
+    .map((e) => relative(dir, join(e.parentPath, e.name)))
+}
+
+beforeAll(async () => {
+  const root = await mkdtemp(join(tmpdir(), 'silas-empty-home-'))
+  sandbox = root
+  home = join(root, 'data-home')
+  // The parent's SILAS_* settings and any Claude key in the environment stay out.
+  const inherited = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (e): e is [string, string] =>
+        e[1] !== undefined && !/^(SILAS_|ANTHROPIC_|CLAUDE_)/i.test(e[0]),
+    ),
+  )
+  const outside: Record<string, string> = {}
+  for (const [name, dir] of Object.entries(OUTSIDE)) {
+    outside[name] = join(root, 'outside', dir)
+    await mkdir(outside[name], { recursive: true })
+  }
+  env = {
+    ...inherited,
+    ...outside,
+    SILAS_HOME: home,
+    SILAS_KEY_PROVIDER: 'file',
+    SILAS_AI_CLIENT: 'anthropic',
+    SILAS_TELEGRAM_CLIENT: 'telegram',
+    SILAS_LOG_LEVEL: 'info',
+  }
+
+  const core = spawn(process.execPath, [MAIN], {
+    env: { ...env, SILAS_LIFELINE: 'stdin', SILAS_BOOTSTRAP_TOKEN: admin },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  child = core
+  core.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
+  core.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+  exited = new Promise((resolve) => core.once('exit', resolve))
+  const info = await waitForCoreFile(join(home, 'core.json'), 20_000, () => `; stderr: ${stderr}`)
+  base = `http://127.0.0.1:${String(info.port)}`
+}, 30_000)
+
+afterAll(async () => {
+  // After a failed run core may still hold its database open, which Windows won't delete.
+  if (child?.exitCode === null) {
+    child.kill()
+    await exited
+  }
+  if (sandbox !== '') await rm(sandbox, { recursive: true, force: true })
+})
+
+describe('an empty data home', () => {
+  it('serves health once core.json is written', async () => {
+    const res = await fetch(`${base}/v1/health`)
+    expect(res.status).toBe(200)
+  })
+
+  it('passes cli doctor with warnings at most', async () => {
+    const doctor = spawn(process.execPath, [CLI, 'doctor'], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let out = ''
+    doctor.stdout.on('data', (d: Buffer) => (out += d.toString()))
+    doctor.stderr.on('data', (d: Buffer) => (out += d.toString()))
+    const code = await new Promise<number | null>((resolve) => doctor.once('exit', resolve))
+    expect(out).not.toContain('✗')
+    expect(code, out).toBe(0)
+  }, 30_000)
+
+  it('answers every read-only action without input cleanly, never with a 500', async () => {
+    const res = await api('GET', '/v1/actions')
+    const { actions } = (await res.json()) as {
+      actions: { name: string; mutates: boolean; input: { required?: string[] } }[]
+    }
+    const reads = actions.filter((a) => !a.mutates && (a.input.required ?? []).length === 0)
+    // The list comes from the registry, so it can't silently shrink to nothing.
+    expect(reads.length).toBeGreaterThan(5)
+    const unclean: string[] = []
+    for (const { name } of reads) {
+      const r = await api('POST', `/v1/actions/${name}`, {})
+      const body = (await r.json()) as { error?: unknown; message?: unknown }
+      const clean =
+        r.ok ||
+        (r.status >= 400 && r.status < 500 && typeof body.error === 'string') ||
+        (r.status === 503 && typeof body.error === 'string' && typeof body.message === 'string')
+      if (!clean) unclean.push(`${name}: ${String(r.status)} ${JSON.stringify(body)}`)
+    }
+    expect(unclean).toEqual([])
+  }, 60_000)
+
+  it('runs every job once, each working or asking for its connection', async () => {
+    const list = async () =>
+      ((await (await api('GET', '/v1/jobs')).json()) as { jobs: JobState[] }).jobs
+    const before = new Date().toISOString()
+    const names = (await list()).map((j) => j.name)
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of names) expect((await api('POST', `/v1/jobs/${name}/run`)).status).toBe(202)
+
+    // A failed job's log line can arrive after its state is saved, so wait for both.
+    const logged = () => new Set(logLines().flatMap((l) => (l.job === undefined ? [] : [l.job])))
+    const settled = (j: JobState) =>
+      !j.running &&
+      j.lastFinishedAt !== null &&
+      j.lastFinishedAt >= before &&
+      (j.lastStatus === 'ok' || logged().has(j.name))
+    const deadline = Date.now() + 60_000
+    let jobs = await list()
+    while (!jobs.every(settled)) {
+      if (Date.now() > deadline) {
+        const left = jobs.filter((j) => !settled(j)).map((j) => j.name)
+        throw new Error(`jobs not settled after 60 s: ${left.join(', ')}`)
+      }
+      await new Promise((r) => setTimeout(r, 200))
+      jobs = await list()
+    }
+    // An ActionError ("asks for its connection") is logged at warn; anything else is a bug.
+    const refused = new Set(
+      logLines()
+        .filter((l) => l.level === WARN && l.msg === 'job refused')
+        .map((l) => l.job),
+    )
+    const bad = jobs
+      .filter((j) => j.lastStatus !== 'ok' && !(j.lastStatus === 'error' && refused.has(j.name)))
+      .map((j) => `${j.name}: ${String(j.lastStatus)} ${String(j.lastError)}`)
+    expect(bad).toEqual([])
+  }, 90_000)
+
+  it('logs no errors, stops cleanly and writes nothing outside its home', async () => {
+    child?.stdin?.end()
+    expect(await exited).toBe(0)
+    expect(stderr).toBe('')
+    const errors = logLines().filter((l) => l.level >= ERROR)
+    expect(errors).toEqual([])
+    expect(await filesUnder(join(sandbox, 'outside'))).toEqual([])
+    expect((await readdir(sandbox)).sort()).toEqual(['data-home', 'outside'])
+  }, 30_000)
+})

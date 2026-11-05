@@ -21,6 +21,7 @@ import { LayoutStore } from '../src/layout/store.ts'
 import { ADMIN } from '../src/auth/scopes.ts'
 import { TokenRegistry } from '../src/auth/tokens.ts'
 import { APP_ORIGINS, type Config } from '../src/config.ts'
+import { readCoreFile, type CoreFile } from '../src/core-file.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
@@ -43,6 +44,21 @@ export { examplePlugin }
 export async function tempHome(): Promise<{ home: string; cleanup: () => Promise<void> }> {
   const home = await mkdtemp(join(tmpdir(), 'wb-core-test-'))
   return { home, cleanup: () => rm(home, { recursive: true, force: true }) }
+}
+
+/** Polls for core.json, which a started core writes; `detail` adds to the timeout error. */
+export async function waitForCoreFile(
+  path: string,
+  timeoutMs: number,
+  detail: () => string = () => '',
+): Promise<CoreFile> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const info = await readCoreFile(path)
+    if (info) return info
+    if (Date.now() > deadline) throw new Error(`core.json never appeared${detail()}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
 }
 
 export function testConfig(home: string, overrides: Partial<Config> = {}): Config {
