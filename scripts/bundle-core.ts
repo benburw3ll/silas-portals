@@ -2,13 +2,17 @@
 //   core.mjs, cli.mjs  the service and the command line, each one ESM file
 //   assets/            files the code finds through new URL(..., import.meta.url): migrations
 //   node_modules/      only the keyring, whose native module can't be bundled
+//   licences.json      every third-party package in the bundle and its licence
+// It fails, leaving no bundle, if any of those packages isn't permissively licensed (see
+// lib/licences.ts) and isn't a reviewed exception in scripts/licences-allowed.json.
 // Usage: node scripts/bundle-core.ts [outDir]   (default apps/core/dist)
-import { cp, mkdir, realpath, rm } from 'node:fs/promises'
+import { cp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'rolldown'
 import { rewriteAssetUrls, type Asset } from './lib/bundle.ts'
+import { checkLicences, packagesOf, readExceptions, unusedExceptions } from './lib/licences.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const coreDir = join(repo, 'apps', 'core')
@@ -30,13 +34,24 @@ const assetUrls: Plugin = {
   },
 }
 
+/** Every module whose code went into core.mjs or cli.mjs, for the licence check. */
+const bundled = new Set<string>()
+const moduleList: Plugin = {
+  name: 'widgetbutler-module-list',
+  generateBundle(_options, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type === 'chunk') for (const id of file.moduleIds) bundled.add(id)
+    }
+  },
+}
+
 await rm(out, { recursive: true, force: true })
 await build(
   (['main', 'cli'] as const).map((entry) => ({
     input: join(coreDir, 'src', `${entry}.ts`),
     platform: 'node' as const,
     external: EXTERNAL,
-    plugins: [assetUrls],
+    plugins: [assetUrls, moduleList],
     logLevel: 'warn' as const,
     output: {
       file: join(out, entry === 'main' ? 'core.mjs' : 'cli.mjs'),
@@ -57,6 +72,7 @@ const keyringPkg = fromCore(`${KEYRING}/package.json`) as {
   optionalDependencies?: Record<string, string>
 }
 const copied = [KEYRING]
+const copiedDirs = [keyringDir]
 await copyPackage(keyringDir, KEYRING)
 const fromKeyring = createRequire(join(keyringDir, 'package.json'))
 for (const name of Object.keys(keyringPkg.optionalDependencies ?? {})) {
@@ -68,7 +84,35 @@ for (const name of Object.keys(keyringPkg.optionalDependencies ?? {})) {
   }
   await copyPackage(dir, name)
   copied.push(name)
+  copiedDirs.push(dir)
 }
+
+// The licence check (ADR-0009): the bundled modules' packages plus the copied ones.
+const packages = await packagesOf(
+  [...bundled, ...copiedDirs.map((dir) => join(dir, 'package.json'))],
+  (name) => name === 'widgetbutler' || name.startsWith('@widgetbutler/'),
+)
+const exceptionsFile = join(repo, 'scripts', 'licences-allowed.json')
+const exceptions = await readExceptions(exceptionsFile)
+const problems = checkLicences(packages.values(), exceptions)
+if (problems.length > 0) {
+  await rm(out, { recursive: true, force: true })
+  console.error(
+    [
+      'Licence check failed: these packages would ship in core without a permissive licence.',
+      ...problems.map((p) => `  - ${p.name}@${p.version}: ${p.problem}`),
+      `Drop or replace them, or add a reviewed exception to ${exceptionsFile}.`,
+    ].join('\n'),
+  )
+  process.exit(1)
+}
+for (const e of unusedExceptions(packages.values(), exceptions)) {
+  console.warn(`${exceptionsFile}: ${e.package} is no longer in the bundle; remove its exception.`)
+}
+const inventory = [...packages.values()].sort((a, b) =>
+  a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name),
+)
+await writeFile(join(out, 'licences.json'), JSON.stringify(inventory, null, 2) + '\n')
 
 async function copyPackage(dir: string, name: string): Promise<void> {
   const target = join(out, 'node_modules', ...name.split('/'))
@@ -80,5 +124,6 @@ async function copyPackage(dir: string, name: string): Promise<void> {
 }
 
 console.log(
-  `Bundled core into ${out}: core.mjs, cli.mjs, ${String(assets.size)} asset folders, ${copied.join(', ')}`,
+  `Bundled core into ${out}: core.mjs, cli.mjs, ${String(assets.size)} asset folders, ${copied.join(', ')}; ` +
+    `licences checked for ${String(packages.size)} third-party packages`,
 )

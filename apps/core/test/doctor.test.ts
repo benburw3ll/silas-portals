@@ -51,8 +51,8 @@ describe('doctor', () => {
       'Master key': 'warn',
       Core: 'warn',
     })
-    // Still nothing there afterwards.
-    expect(await doctor(testConfig(fresh))).toHaveLength(6)
+    // Still nothing there afterwards. With every plugin, the doctor also lists experimental ones (ring).
+    expect(await doctor(testConfig(fresh))).toHaveLength(7)
     await expect(import('node:fs/promises').then((fs) => fs.stat(fresh))).rejects.toThrow()
   })
 
