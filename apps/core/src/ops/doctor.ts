@@ -12,7 +12,6 @@ import { readCoreFile } from '../core-file.ts'
 import { openDatabase, type Db } from '../db/client.ts'
 import { planMigrations } from '../db/migrate.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
-import { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
@@ -23,7 +22,6 @@ import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
-import { telegramInterlock } from '../telegram/interlock.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { API_VERSION } from '../version.ts'
 
@@ -151,7 +149,6 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   await checkRunningCore(paths.coreFile, add)
-  if (config.legacyRoot !== null) await checkLegacy(config, config.legacyRoot, add, log)
   return checks
 }
 
@@ -218,7 +215,7 @@ async function checkKeyAndData(
     add(
       'Claude',
       'warn',
-      `no "${keyName}" key stored, so AI calls will fail; run "cli secrets import-legacy" or add it in Settings`,
+      `no "${keyName}" key stored, so AI calls will fail; store it with "cli secrets set ${keyName}"`,
     )
   }
 
@@ -260,11 +257,8 @@ async function checkTelegram(
     return
   }
   const token = TELEGRAM_KEY_SECRETS[config.telegramKey]
-  const blocked = await telegramInterlock(config)
   if (secrets === null || !(await secrets.has(token))) {
     add('Telegram', 'fail', `on, but no "${token}" token is stored`)
-  } else if (blocked !== null) {
-    add('Telegram', 'warn', `on, but core won't poll: ${blocked}`)
   } else if (state.chatId === null) {
     add('Telegram', 'warn', `on, ${bot}; no chat yet: send /start to the bot in a private chat`)
   } else add('Telegram', 'ok', `on, ${bot}, answering one chat`)
@@ -313,26 +307,4 @@ async function checkRunningCore(coreFile: string, add: Add): Promise<void> {
       `core.json names port ${String(info.port)}, but nothing answers there (a stale file)`,
     )
   }
-}
-
-async function checkLegacy(config: Config, root: string, add: Add, log: Logger): Promise<void> {
-  if (!(await exists(root))) {
-    add('v0.1 checkout', 'fail', `${root} doesn't exist (WIDGETBUTLER_LEGACY_ROOT)`)
-    return
-  }
-  add('v0.1 checkout', 'ok', root)
-  const bridge = new LegacyBridge({
-    legacyRoot: root,
-    hubUrl: config.legacyHubUrl,
-    log,
-    scrubber: new Scrubber(),
-  })
-  if (await bridge.refresh())
-    add('v0.1 hub', 'ok', `answering; ${String(bridge.actions.length)} actions bridged as legacy.*`)
-  else
-    add(
-      'v0.1 hub',
-      'warn',
-      `not answering at ${config.legacyHubUrl}, so legacy.* actions will fail`,
-    )
 }

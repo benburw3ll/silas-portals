@@ -1,7 +1,7 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled one at a time in arrival order, off the polling loop, so a slow answer never
 // stalls the next poll. Only one chat is answered. A 409 means another poller holds the token
-// (v0.1, until its cutover): core backs off, then stops in a "conflict" state rather than fight it.
+// (another copy of core, say): core backs off, then stops in a "conflict" state rather than fight it.
 import type { Logger } from '../log.ts'
 import {
   TelegramError,
@@ -13,18 +13,17 @@ import type { TelegramDispatch } from './dispatch.ts'
 import { sendReply } from './format.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
 
-/** Long-poll length, as v0.1 uses. */
+/** Long-poll length in seconds. */
 export const POLL_TIMEOUT_SEC = 50
 /** Waits after 409 conflicts before core gives up the poll: 5, 10, 20 and 40 seconds. */
 export const CONFLICT_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
-/** Wait after any other failed poll, as v0.1 does. */
+/** Wait after any other failed poll. */
 export const ERROR_BACKOFF_MS = 5_000
 
 export const TELEGRAM_STATES = [
   'off',
   'starting',
   'polling',
-  'blocked',
   'no-token',
   'conflict',
   'error',
@@ -59,11 +58,6 @@ export interface TelegramServiceDeps {
   store: TelegramStore
   dispatch: TelegramDispatch
   log: Logger
-  /**
-   * Checked before the first poll: a reason core must not poll (v0.1 still polls the same bot),
-   * or null when it may.
-   */
-  interlock: () => Promise<string | null>
   now?: () => Date
   /** Tests shorten the waits. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
@@ -88,7 +82,6 @@ export class TelegramService {
   readonly #store: TelegramStore
   readonly #dispatch: TelegramDispatch
   readonly #log: Logger
-  readonly #interlock: () => Promise<string | null>
   readonly #now: () => Date
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
   readonly #stopping = new AbortController()
@@ -102,7 +95,6 @@ export class TelegramService {
     this.#store = deps.store
     this.#dispatch = deps.dispatch
     this.#log = deps.log.child({ component: 'telegram' })
-    this.#interlock = deps.interlock
     this.#now = deps.now ?? (() => new Date())
     this.#sleep = deps.sleep ?? realSleep
   }
@@ -116,7 +108,7 @@ export class TelegramService {
     return { mode, chatSet: chatId !== null, bot: this.#bot, ...this.status() }
   }
 
-  /** Starts polling if Telegram is switched on and nothing blocks it. Never throws. */
+  /** Starts polling if Telegram is switched on. Never throws. */
   async start(): Promise<void> {
     const { mode } = await this.#store.get()
     if (mode !== 'on') {
@@ -124,14 +116,6 @@ export class TelegramService {
       return
     }
     this.#set('starting', null)
-    const blocked = await this.#interlock().catch(
-      (err: unknown) => `the check failed: ${String(err)}`,
-    )
-    if (blocked !== null) {
-      this.#set('blocked', blocked)
-      this.#log.warn({ reason: blocked }, 'Telegram is on, but core may not poll')
-      return
-    }
     this.#loop = this.#poll()
   }
 
@@ -233,7 +217,7 @@ export class TelegramService {
     const signal = this.#stopping.signal
     if (m?.text !== undefined) {
       const text = m.text
-      this.#enqueue(() => this.#dispatch.message(chat, u, text, signal))
+      this.#enqueue(() => this.#dispatch.message(chat, text, signal))
     } else if (q !== undefined) {
       const { id, data = '' } = q
       this.#enqueue(() => this.#dispatch.callback(chat, u, id, data, signal))

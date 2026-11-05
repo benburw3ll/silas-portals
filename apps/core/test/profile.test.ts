@@ -1,6 +1,4 @@
 import { OwnerProfile, OwnerProfilePatch, type PluginContext } from '@widgetbutler/sdk'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Budget } from '../src/ai/budget.ts'
 import { startCore } from '../src/core.ts'
@@ -12,7 +10,6 @@ import { EventBus } from '../src/events/bus.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
-import { importProfile } from '../src/profile/import.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { systemTimeZone } from '../src/time.ts'
@@ -129,40 +126,6 @@ describe('ProfileStore', () => {
     })
     const store = await ProfileStore.open(db, silentLogger())
     expect([store.updatedAt, store.get().name]).toEqual([null, ''])
-  })
-})
-
-describe('importProfile', () => {
-  async function legacyWith(content: string | null) {
-    const { home, cleanup } = await tempHome()
-    if (content !== null) await writeFile(join(home, 'profile.local.json'), content)
-    const store = await ProfileStore.open(await freshDb(), silentLogger())
-    return { root: home, store, cleanup }
-  }
-
-  it('seeds an unsaved profile from profile.local.json, byte order mark and all', async () => {
-    const json = JSON.stringify({ name: 'Sam', timeZone: 'Asia/Tokyo', aboutMe: 'Runs.' })
-    const { root, store, cleanup } = await legacyWith(String.fromCharCode(0xfeff) + json)
-    expect(await importProfile(store, root, silentLogger())).toBe('imported')
-    expect(store.get()).toMatchObject({ name: 'Sam', timeZone: 'Asia/Tokyo', aboutMe: 'Runs.' })
-    // Once saved, the database wins: the file is never read again.
-    await store.update({ name: 'Sam R' })
-    expect(await importProfile(store, root, silentLogger())).toBe('already-saved')
-    expect(store.get().name).toBe('Sam R')
-    await cleanup()
-  })
-
-  it('leaves the defaults when the file is missing or invalid', async () => {
-    for (const [content, result] of [
-      [null, 'missing'],
-      ['{"name":', 'invalid'],
-      ['{"timeZone":"Nowhere/At_All"}', 'invalid'],
-    ] as const) {
-      const { root, store, cleanup } = await legacyWith(content)
-      expect(await importProfile(store, root, silentLogger())).toBe(result)
-      expect(store.updatedAt).toBeNull()
-      await cleanup()
-    }
   })
 })
 
@@ -314,21 +277,19 @@ describe('aboutOwner', () => {
 })
 
 describe('the owner profile in a running core', () => {
-  it('imports profile.local.json from the v0.1 checkout and schedules in its time zone', async () => {
+  it('is saved over HTTP, and core schedules in its time zone', async () => {
     const { home, cleanup } = await tempHome()
-    const legacy = join(home, 'legacy')
-    await mkdir(legacy)
-    await writeFile(
-      join(legacy, 'profile.local.json'),
-      JSON.stringify({ name: 'Sam', timeZone: 'Asia/Tokyo' }),
-    )
     const token = randomToken()
-    const core = await startCore(testConfig(home, { legacyRoot: legacy, bootstrapToken: token }), {
-      stdout: false,
-    })
+    const core = await startCore(testConfig(home, { bootstrapToken: token }), { stdout: false })
     try {
-      const headers = { authorization: `Bearer ${token}` }
+      const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
       const base = `http://127.0.0.1:${String(core.port)}/v1`
+      const saved = await fetch(`${base}/profile`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ name: 'Sam', timeZone: 'Asia/Tokyo' }),
+      })
+      expect(saved.status).toBe(200)
       const { profile } = (await (await fetch(`${base}/profile`, { headers })).json()) as {
         profile: { name: string; timeZone: string }
       }

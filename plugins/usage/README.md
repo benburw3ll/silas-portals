@@ -11,6 +11,7 @@ How much is left of the Claude and Codex plan limits, and of the Claude API budg
 | Claude API | `ctx.ai.usage()`: spend against the caps from core's ledger.                                                                                                                            |
 
 - **`usage.status`** (action, also a Claude tool) returns all three. A job, **`usage.refresh`**, sends **`usage.updated`** every minute; it is retained, so a new window gets the latest at once.
+- **`/usage`** in Telegram shows the Claude API spend against the caps, and today's callers, without asking the assistant. It replaces v0.1's `/usage` (M8).
 - **Like v0.1:**
   - a window whose reset time has passed counts as unused;
   - percentages round halves to even, as PowerShell does;

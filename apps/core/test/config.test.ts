@@ -18,7 +18,6 @@ describe('loadConfig', () => {
       lifeline: 'none',
       allowedOrigins: APP_ORIGINS,
       legacyRoot: null,
-      legacyHubUrl: 'http://127.0.0.1:8766',
       keyProvider: 'keyring',
       bootstrapToken: null,
       devPlugins: false,
@@ -166,6 +165,11 @@ describe('config.json in the data home', () => {
     const home = mkdtempSync(join(tmpdir(), 'wb-config-'))
     homes.push(home)
     expect(loadConfig({ WIDGETBUTLER_HOME: home }).legacyRoot).toBeNull()
+  })
+
+  it('still loads a file that names v0.1’s hub, which nothing uses now', () => {
+    const home = homeWith(JSON.stringify({ legacyHub: 'http://127.0.0.1:8766' }))
+    expect(loadConfig({ WIDGETBUTLER_HOME: home })).not.toHaveProperty('legacyHubUrl')
   })
 
   it('refuses a broken file, unknown settings and bad values, naming the file', () => {

@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { status, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { usageCommand } from './command.ts'
 import { usageStatus, type UsageSources } from './status.ts'
 
 export const defaultSources = (): UsageSources => ({
@@ -15,6 +16,7 @@ export function usagePlugin(sources: UsageSources = defaultSources()): PluginDef
     manifest,
     actions: [implement(status, (_input, ctx) => usageStatus(ctx, sources))],
     events: [updated],
+    commands: [usageCommand],
     jobs: [
       defineJob({
         name: 'usage.refresh',

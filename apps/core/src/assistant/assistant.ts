@@ -5,7 +5,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { OwnerProfile } from '@widgetbutler/sdk'
 import type { AiService } from '../ai/service.ts'
-import type { LegacyGroup } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
@@ -49,8 +48,6 @@ export interface AssistantDeps {
   host: PluginHost
   ai: AiService
   log: Logger
-  /** v0.1's areas, from the bridge; null without a legacy root or before the hub answered. */
-  legacyGroups: () => readonly LegacyGroup[] | null
   profile: () => OwnerProfile
   now?: () => Date
 }
@@ -61,7 +58,6 @@ export class Assistant {
   readonly #host: PluginHost
   readonly #ai: AiService
   readonly #log: Logger
-  readonly #legacyGroups: () => readonly LegacyGroup[] | null
   readonly #profile: () => OwnerProfile
   readonly #now: () => Date
 
@@ -71,7 +67,6 @@ export class Assistant {
     this.#host = deps.host
     this.#ai = deps.ai
     this.#log = deps.log.child({ component: 'assistant' })
-    this.#legacyGroups = deps.legacyGroups
     this.#profile = deps.profile
     this.#now = deps.now ?? (() => new Date())
   }
@@ -81,7 +76,6 @@ export class Assistant {
     const groups = toolGroups({
       plugins: this.#host.registry.plugins,
       actions: this.#host.actions(),
-      legacyGroups: this.#legacyGroups(),
       settings,
     })
     return {

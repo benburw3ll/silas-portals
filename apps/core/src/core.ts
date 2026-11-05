@@ -8,7 +8,6 @@ import { createAiService } from './ai/setup.ts'
 import { AlertService } from './alerts/service.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
-import { importAssistantSettings } from './assistant/import-legacy.ts'
 import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
 import type { TelegramClient } from './telegram/client.ts'
@@ -29,14 +28,12 @@ import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
 import { LayoutStore } from './layout/store.ts'
-import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
 import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
-import { importProfile } from './profile/import.ts'
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
@@ -64,8 +61,6 @@ export interface RunningCore {
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
-  /** The v0.1 bridge, when a legacy root is set. */
-  bridge: LegacyBridge | null
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -107,7 +102,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   let secrets: SecretStore
   let tokens: TokenRegistry
   let ai: AiService
-  let bridge: LegacyBridge | null
   let plugins: PluginHost
   let assistant: Assistant
   let telegram: TelegramService
@@ -127,16 +121,11 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     if (applied.length > 0) log.info({ applied }, 'database migrated')
 
     profile = await ProfileStore.open(db, log)
-    if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
     log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
     const timeZone = () => profile.timeZone()
     const assistantStore = await AssistantStore.open(db, log, () =>
       dayKey(new Date(), profile.timeZone()),
     )
-    if (config.legacyRoot !== null) {
-      const imported = await importAssistantSettings(assistantStore, config.legacyRoot, log)
-      log.info({ imported }, 'assistant settings')
-    }
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
     const keys =
@@ -154,15 +143,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
       'AI ready',
     )
-    bridge =
-      config.legacyRoot === null
-        ? null
-        : new LegacyBridge({
-            legacyRoot: config.legacyRoot,
-            hubUrl: config.legacyHubUrl,
-            log,
-            scrubber,
-          })
     const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     const telegramStore = new TelegramStore(db)
     alerts = new AlertService({
@@ -185,10 +165,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
       alerts,
-      extraActions: [
-        ...(bridge === null ? [] : [bridge]),
-        new AssistantActions({ store: assistantStore, assistant: () => assistant }),
-      ],
+      extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
     })
     assistant = new Assistant({
       store: assistantStore,
@@ -196,7 +173,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       host: plugins,
       ai,
       log,
-      legacyGroups: () => bridge?.groups() ?? null,
       profile: () => profile.get(),
     })
     telegram = createTelegram({
@@ -207,13 +183,12 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       assistant,
       log,
       host: plugins,
-      bridge,
       client: telegramClient,
       store: telegramStore,
       alerts,
     })
 
-    const own = coreJobs({ db, backups: paths.backups, log, bridge })
+    const own = coreJobs({ db, backups: paths.backups, log })
     for (const job of [...own, ...plugins.jobs()]) await scheduler.add(job)
   } catch (err) {
     db.close()
@@ -260,8 +235,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   port = (server.address() as AddressInfo).port
   scheduler.start()
   await telegram.start()
-  // In the background: v0.1's hub may be down, and the bridge job retries every 5 minutes.
-  void bridge?.refresh()
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -306,7 +279,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     assistant,
     telegram,
     alerts,
-    bridge,
     stop,
   }
 }

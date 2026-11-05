@@ -7,10 +7,10 @@ import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { layoutLocks, layoutPositions } from '../db/schema/core.ts'
 
-/** The setup v0.1's positions are kept under, in v0.1's own coordinates (import-legacy.ts). */
-export const LEGACY_SETUP = 'legacy'
-
-/** Setup and monitor keys are the shell's: short hashes, or "legacy". */
+/**
+ * Setup and monitor keys are the shell's: short hashes, or "legacy" for the v0.1 places imported
+ * at each widget's cutover, which the shell still reads (apps/desktop/src-tauri/src/layout.rs).
+ */
 const Key = z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/)
 /** Well past any desktop, so a bad number is refused rather than saved. */
 const Coordinate = z.number().min(-100_000).max(100_000)

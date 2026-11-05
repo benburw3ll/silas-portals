@@ -15,7 +15,6 @@ import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
-import type { LegacyGroup } from '../src/legacy/bridge.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
 import { LayoutStore } from '../src/layout/store.ts'
@@ -29,7 +28,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { createApp } from '../src/http/app.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
-import { PluginHost, type ActionSource } from '../src/plugins/host.ts'
+import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
@@ -54,8 +53,6 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     lifeline: 'none',
     allowedOrigins: APP_ORIGINS,
     legacyRoot: null,
-    // A port nothing listens on, so no test can reach a real v0.1 hub by accident.
-    legacyHubUrl: 'http://127.0.0.1:9',
     keyProvider: 'file',
     bootstrapToken: null,
     devPlugins: false,
@@ -182,10 +179,6 @@ export async function testApp(
     plugins?: readonly PluginDef[]
     /** How the fake Claude answers. */
     respond?: FakeResponder
-    /** Actions beyond the plugins', such as a bridge to a fake v0.1 hub. */
-    extraActions?: readonly ActionSource[]
-    /** v0.1's areas for the assistant's prompt, as the bridge would give them. */
-    legacyGroups?: () => readonly LegacyGroup[] | null
     /** The alerts' clock; the real one by default. */
     now?: () => Date
   } = {},
@@ -224,10 +217,7 @@ export async function testApp(
     profile: () => profile.get(),
     db: db.orm,
     alerts,
-    extraActions: [
-      ...(opts.extraActions ?? []),
-      new AssistantActions({ store: assistantStore, assistant: () => assistant }),
-    ],
+    extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
   })
   const assistant: Assistant = new Assistant({
     store: assistantStore,
@@ -235,7 +225,6 @@ export async function testApp(
     host,
     ai,
     log,
-    legacyGroups: opts.legacyGroups ?? (() => null),
     profile: () => profile.get(),
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
@@ -249,7 +238,6 @@ export async function testApp(
     assistant,
     log,
     host,
-    bridge: null,
     client: fakeTelegram,
     store: telegramStore,
     alerts,

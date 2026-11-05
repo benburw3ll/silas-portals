@@ -212,23 +212,6 @@ function ToolsCard({ view, draft, setDraft }: DraftProps & { view: AssistantView
           <div className={styles.groupHead}>
             <b>{g.name}</b>
             <span className={styles.muted}>{g.about}</span>
-            {g.shared && (
-              <label className={styles.field}>
-                Answered by
-                <select
-                  value={draft.areas[g.key] ?? 'legacy'}
-                  onChange={(e) => {
-                    setDraft({
-                      ...draft,
-                      areas: { ...draft.areas, [g.key]: e.currentTarget.value as 'legacy' | 'core' },
-                    })
-                  }}
-                >
-                  <option value="legacy">v0.1</option>
-                  <option value="core">the new platform</option>
-                </select>
-              </label>
-            )}
           </div>
           {g.experimental !== undefined && (
             <p className={styles.experimental}>experimental: {g.experimental}</p>
@@ -344,7 +327,6 @@ const STATE_TEXT: Record<string, string> = {
   off: 'Off',
   starting: 'Starting',
   polling: 'Polling',
-  blocked: 'Blocked',
   'no-token': 'No bot token',
   conflict: 'Conflict',
   error: 'Retrying after an error',
@@ -361,7 +343,7 @@ function TelegramCard() {
         <ul className={styles.list}>
           <li>
             <span>Core’s bot</span>
-            <span>{t.mode === 'on' ? (STATE_TEXT[t.state] ?? t.state) : 'Off: v0.1 runs the bot'}</span>
+            <span>{t.mode === 'on' ? (STATE_TEXT[t.state] ?? t.state) : 'Off'}</span>
           </li>
           {t.reason !== null && (
             <li>
@@ -389,8 +371,7 @@ function TelegramCard() {
         </ul>
       )}
       <p className={styles.muted}>
-        Switched with <code>cli telegram enable</code> and <code>disable</code>, at the Telegram
-        cutover.
+        Switched with <code>cli telegram enable</code> and <code>disable</code>.
       </p>
     </Card>
   )

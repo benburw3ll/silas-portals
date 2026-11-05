@@ -34,8 +34,6 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
       key: 'lights',
       name: 'Lights',
       about: 'room lights',
-      side: 'core',
-      shared: false,
       experimental: 'It uses an unofficial API.',
       tools: [
         { action: 'lights.set', tool: 'lights_set', label: 'Turn lights on or off', description: 'Sets a room.', on: s.tools['lights.set'] !== false },
@@ -156,7 +154,8 @@ describe('the Assistant tab', () => {
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the widget.")).toBeTruthy()
     expect(screen.getByText('experimental: It uses an unofficial API.')).toBeTruthy()
-    expect(await screen.findByText('Off: v0.1 runs the bot')).toBeTruthy()
+    const bot = await screen.findByText('Core’s bot')
+    expect(bot.nextElementSibling?.textContent).toBe('Off')
   })
 
   it('saves edited and new rules, and shows the prompt core sends back', async () => {

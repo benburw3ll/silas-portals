@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Config } from '../src/config.ts'
@@ -6,7 +6,7 @@ import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { doctor, type Check } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
-import { importSecrets, listSecrets } from '../src/ops/secrets.ts'
+import { listSecrets, setSecret } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
@@ -110,14 +110,6 @@ describe('doctor', () => {
     expect(detail(checks, 'Database')).toMatch(/newer version/)
     expect(detail(checks, 'Master key')).toMatch(/1 secrets need it/)
   })
-
-  it('checks the v0.1 checkout and hub when a legacy root is set', async () => {
-    const legacy = join(home, 'legacy')
-    await mkdir(join(legacy, 'hub'), { recursive: true })
-    const config = await preparedHome({ legacyRoot: legacy })
-    const checks = await run(config)
-    expect(levels(checks)).toMatchObject({ 'v0.1 checkout': 'ok', 'v0.1 hub': 'warn' })
-  })
 })
 
 describe('cli secrets', () => {
@@ -125,57 +117,20 @@ describe('cli secrets', () => {
     await expect(listSecrets(testConfig(join(home, 'fresh')))).rejects.toThrow(CliError)
   })
 
-  it('imports v0.1’s secrets and lists their names, never values', async () => {
-    const legacy = join(home, 'legacy')
-    await mkdir(join(legacy, 'secrets'), { recursive: true })
+  it('stores a secret from stdin and lists its name, never its value', async () => {
+    const config = await preparedHome()
     // Assembled at runtime so no secret-shaped string sits in the repo.
-    await writeFile(
-      join(legacy, 'secrets', 'anthropic-dev.key'),
-      ['synthetic', 'dev', 'key'].join('-'),
-    )
-    const config = await preparedHome({ legacyRoot: legacy })
+    const value = ['synthetic', 'dev', 'key'].join('-')
+    await expect(setSecret(config, 'anthropic.dev-api-key', ' \n')).rejects.toThrow(/No value/)
+    await expect(setSecret(config, 'Bad Name', value)).rejects.toThrow(CliError)
 
-    const reports = await importSecrets(config, { overwrite: false, withTelegram: false })
-    expect(reports.find((r) => r.name === 'anthropic.dev-api-key')?.status).toBe('imported')
-    expect(
-      (await importSecrets(config, { overwrite: false, withTelegram: false })).find(
-        (r) => r.name === 'anthropic.dev-api-key',
-      )?.status,
-    ).toBe('exists')
-    const names = (await listSecrets(config)).map((s) => s.name)
-    expect(names).toEqual(['anthropic.dev-api-key'])
-    expect(JSON.stringify(await listSecrets(config))).not.toContain('synthetic')
+    const stored = await setSecret(config, 'anthropic.dev-api-key', `${value}\r\n`)
+    expect(stored.name).toBe('anthropic.dev-api-key')
+    const listed = await listSecrets(config)
+    expect(listed.map((s) => s.name)).toEqual(['anthropic.dev-api-key'])
+    expect(JSON.stringify(listed)).not.toContain('synthetic')
 
     const checks = await run({ ...config, aiClient: 'anthropic' })
     expect(levels(checks).Claude).toBe('ok')
-  })
-
-  it('needs a legacy root to import from', async () => {
-    const config = await preparedHome()
-    await expect(importSecrets(config, { overwrite: false, withTelegram: false })).rejects.toThrow(
-      /WIDGETBUTLER_LEGACY_ROOT/,
-    )
-  })
-
-  it('moves Ring’s token in, renaming v0.1’s file', async () => {
-    const legacy = join(home, 'legacy')
-    await mkdir(join(legacy, 'secrets'), { recursive: true })
-    await mkdir(join(legacy, 'data'), { recursive: true })
-    const refreshToken = ['synthetic', 'ring', 'refresh'].join('-')
-    const file = join(legacy, 'secrets', 'ring-token.json')
-    await writeFile(file, JSON.stringify({ refreshToken, updatedAt: '2026-03-10T15:00:00.000Z' }))
-    await writeFile(
-      join(legacy, 'data', 'hub-state.json'),
-      JSON.stringify({ stopped: { ring: true, ringserver: true } }),
-    )
-    const config = await preparedHome({ legacyRoot: legacy })
-    const opts = { overwrite: false, withTelegram: false }
-
-    // Not without the flag; with it, moved in and v0.1's file renamed.
-    expect((await importSecrets(config, opts)).map((r) => r.name)).not.toContain('ring.token')
-    const imported = await importSecrets(config, { ...opts, withRingToken: true })
-    expect(imported.find((r) => r.name === 'ring.token')?.status).toBe('imported')
-    expect(JSON.stringify(imported)).not.toContain(refreshToken)
-    await expect(readFile(file)).rejects.toThrow()
   })
 })

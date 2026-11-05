@@ -12,7 +12,10 @@ export const MAX_RULE_LEN = 300
 export const RULE_SOURCES = ['default', 'hub', 'chat'] as const
 export type RuleSource = (typeof RULE_SOURCES)[number]
 
-/** Which system's tools answer for an area both have: v0.1's (until its cutover) or core's. */
+/**
+ * Which system's tools answered for an area both had, during the migration. The prompt no longer
+ * reads it since v0.1's bridge went (M8); `cli plugins mode` still writes it until plugin modes go.
+ */
 export const AREA_SIDES = ['legacy', 'core'] as const
 export type AreaSide = (typeof AREA_SIDES)[number]
 

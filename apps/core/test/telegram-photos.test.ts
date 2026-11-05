@@ -16,7 +16,6 @@ import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply } from '../src/ai/fake-client.ts'
-import type { TgUpdate } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -82,11 +81,6 @@ const script =
   () =>
     replies.shift() ?? { text: 'Done.' }
 
-const message = (t: string): TgUpdate => ({
-  update_id: ++ids,
-  message: { message_id: ids, chat: { id: CHAT, type: 'private' }, text: t },
-})
-
 /** The tool results in the last request's last message, as Claude got them. */
 const toolResults = (requests: Anthropic.MessageCreateParamsNonStreaming[]) =>
   ((requests.at(-1)?.messages.at(-1)?.content ?? []) as Anthropic.ToolResultBlockParam[]).map(
@@ -103,11 +97,9 @@ async function setup() {
     client,
     assistant: t.assistant,
     log: silentLogger(),
-    forwarder: null,
     commands: new PluginCommands(t.host, silentLogger()),
   })
-  const say = (text: string) =>
-    dispatch.message(CHAT, message(text), text, new AbortController().signal)
+  const say = (text: string) => dispatch.message(CHAT, text, new AbortController().signal)
   return { t, client, say }
 }
 
