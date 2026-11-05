@@ -17,7 +17,10 @@ import { pino } from 'pino'
 import { AssistantStore } from '../assistant/store.ts'
 import { NO_ALERTS } from '../alerts/service.ts'
 import type { Config } from '../config.ts'
+import { resolvePaths } from '../paths.ts'
+import { BlobService } from '../plugins/blobs.ts'
 import { ExportService } from '../plugins/exports.ts'
+import { unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginModes, saveMode } from '../plugins/modes.ts'
 import { ProfileStore } from '../profile/store.ts'
@@ -133,6 +136,10 @@ export async function exportPlugin(
         plugin.manifest.name,
         'write',
       ),
+      // An export reads the plugin's data, photos included; it never needs a secret or sign-in.
+      secrets: unavailable('secrets to an export'),
+      blobs: new BlobService({ dir: resolvePaths(config.home).blobs, log: silent }).forPlugin(id),
+      loopback: unavailable('loopback callbacks to an export'),
       alerts: NO_ALERTS,
       mode: () => 'write',
       legacyRoot: config.legacyRoot,

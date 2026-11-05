@@ -91,6 +91,7 @@ flowchart LR
 
 - An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
 - Token rotation happens in a transaction. The API never returns secret values.
+- Plugins reach only their own secrets (`<id>.<name>`), read-only in shadow mode. They also get image blobs in the data home and one-time OAuth callbacks on ports their manifest declares (ADR-0016).
 
 **AI** (ADR-0008)
 

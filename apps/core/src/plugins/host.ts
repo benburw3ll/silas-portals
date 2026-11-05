@@ -1,5 +1,5 @@
 // Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI, database,
-// mode), calls actions with checked input and output under a time limit, and turns plugin jobs
+// exports, secrets, blobs, loopback callbacks, mode), calls actions with checked input and output under a time limit, and turns plugin jobs
 // into scheduler jobs. The HTTP route, the assistant and Telegram all call actions through here.
 // A plugin in shadow mode (ADR-0012) gets its changing actions and AI calls refused here, and
 // only its jobs for that mode are scheduled.
@@ -22,10 +22,14 @@ import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
+import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
+import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
+import type { LoopbackService } from './loopback.ts'
 import { PluginModes } from './modes.ts'
 import type { PluginRegistry } from './registry.ts'
+import { pluginSecrets } from './secrets.ts'
 
 /** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
 export interface ActionSource {
@@ -44,12 +48,21 @@ export type ActionOutcome =
       issues?: z.core.$ZodIssue[]
     }
 
-/** Stands in for the database in cores and tests that give the host none. */
-const NO_DB = new Proxy({} as PluginDb, {
-  get: () => {
-    throw new Error('This core gives plugins no database.')
-  },
-})
+/**
+ * Stands in for a service a core or test gives plugins none of, so using it fails clearly.
+ * Typed never, so it fits the slot of any service.
+ */
+export const unavailable = (what: string): never =>
+  new Proxy(
+    {},
+    {
+      get: () => {
+        throw new Error(`This core gives plugins no ${what}.`)
+      },
+    },
+  ) as never
+
+const NO_DB: PluginDb = unavailable('database')
 
 const readOnlyMessage = (id: string) =>
   `"${id}" is read-only until its cutover: v0.1 still owns this data (ADR-0012).`
@@ -73,6 +86,9 @@ export class PluginHost {
   readonly #db: PluginDb
   readonly #modes: PluginModes
   readonly #exports: ExportService
+  readonly #secrets: SecretStore | null
+  readonly #blobs: BlobService | null
+  readonly #loopback: LoopbackService | null
   readonly #alerts: AlertService | null
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
@@ -93,6 +109,12 @@ export class PluginHost {
       modes?: PluginModes
       /** Where plugins export to; nowhere when not given. */
       exports?: ExportService
+      /** Core's secret store, which plugins see through ctx.secrets; none when not given. */
+      secrets?: SecretStore
+      /** Plugins' image files; none when not given. */
+      blobs?: BlobService
+      /** OAuth callbacks; none when not given, so no test opens a browser by accident. */
+      loopback?: LoopbackService
       /** Alerts (ADR-0015); none are sent when not given. */
       alerts?: AlertService
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
@@ -109,6 +131,9 @@ export class PluginHost {
     this.#db = deps.db ?? NO_DB
     this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
     this.#exports = deps.exports ?? ExportService.none(deps.log)
+    this.#secrets = deps.secrets ?? null
+    this.#blobs = deps.blobs ?? null
+    this.#loopback = deps.loopback ?? null
     this.#alerts = deps.alerts ?? null
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
@@ -135,6 +160,7 @@ export class PluginHost {
   context(pluginId: string, signal: AbortSignal): PluginContext {
     const mode = this.#modes.get(pluginId)
     const ai = this.#ai.forPlugin(pluginId, signal)
+    const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     return {
       log: this.#log.child({ plugin: pluginId }),
       signal,
@@ -152,11 +178,16 @@ export class PluginHost {
       },
       ai: mode === 'shadow' ? shadowAi(ai) : ai,
       db: this.#db,
-      exports: this.#exports.forPlugin(
-        pluginId,
-        this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest.name ?? pluginId,
-        mode,
-      ),
+      exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId, mode),
+      secrets:
+        this.#secrets === null
+          ? unavailable('secrets')
+          : pluginSecrets(this.#secrets, pluginId, mode),
+      blobs: this.#blobs === null ? unavailable('blobs') : this.#blobs.forPlugin(pluginId),
+      loopback:
+        this.#loopback === null
+          ? unavailable('loopback callbacks')
+          : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], mode, signal),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       mode: () => mode,
       legacyRoot: this.#legacyRoot,

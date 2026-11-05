@@ -25,7 +25,7 @@ Ask, in one short round, about anything you can't work out:
   - what events the widget needs live.
 - **Data source**:
   - a file;
-  - an API, which needs a secret (plugins can't read secrets yet: ask before inventing a way);
+  - an API, which needs a secret (`ctx.secrets`) and maybe an OAuth sign-in on a fixed port (`ctx.loopback`, ADR-0016);
   - another plugin;
   - v0.1's files (read only, through `ctx.legacyRoot`).
 - **AI**: does it call Claude? Which model, and how many tokens at most? Every call counts against the $1 a day, $5 a month and $5 total caps, plus $0.50 a day per plugin.
@@ -58,6 +58,9 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.emit(event, payload)`, only for this plugin's own events;
   - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
   - `ctx.exports.write(path, data)` for readable copies in the owner's export folders, if they set any; by default there are none and the database is the only copy (atomic, `.bak`, refused in shadow mode; ADR-0012, ADR-0013);
+  - `ctx.secrets` for the plugin's own secrets (`tokens` is stored as `<id>.tokens`). Use `rotate()` for tokens that change on every refresh. Changing one is refused in shadow mode, so v0.1 keeps a rotating token until the cutover (ADR-0016);
+  - `ctx.blobs` for images (photos and the like), named by their SHA-256, with what they belong to in your tables. Widgets get them through an action (ADR-0016);
+  - `ctx.loopback.receive()` for an OAuth sign-in whose redirect URI is a fixed loopback port: list the port in the manifest's `callbackPorts` (never 8765 or 8766). Core opens the page, checks the `state` and hands you the callback's query (ADR-0016);
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from `ctx.legacyRoot`, from environment variables a tool already defines (like `CODEX_HOME`), or from `os.homedir()`.
@@ -81,7 +84,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 6. Tests (`test/`)
 - **Synthetic data only:** never copy real data into fixtures.
-- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply, db, mode, files })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`. `files` is the fake export folder (`"Name/x.csv"` → bytes) that `ctx.exports` reads and writes.
+- **Server:** `fakeContext({ now, owner, legacyRoot, usage, reply, db, mode, files, secrets, blobs, loopback })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`. `files` is the fake export folder (`"Name/x.csv"` → bytes) that `ctx.exports` reads and writes. `secrets` (by short name) and `blobs` (by id) are maps the fakes read and write. `loopback` plays the OAuth provider: it gets the sign-in URL and returns the callback's query.
 - **Widget:** `// @vitest-environment jsdom`, plus `MockCore` (`handle`, `emit`, `owner`, `disconnect`) inside a `CoreProvider`. Pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` when the widget shows times.
 - **Files and logs:** use temporary folders, like `plugins/usage/test/limits.test.ts` does.
 

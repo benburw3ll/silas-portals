@@ -7,6 +7,7 @@ import {
   ownerOf,
   PLUGIN_ID,
   PLUGIN_MODES,
+  RESERVED_PORTS,
   SDK_API_VERSION,
   type ActionImpl,
   type AlertDef,
@@ -21,13 +22,15 @@ import { actionSchemas } from './tools.ts'
 
 /**
  * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
- * and Telegram, which are part of core (ADR-0011).
+ * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
+ * (ADR-0016), so "anthropic" is reserved too: core's Claude keys live under it.
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',
   'legacy',
   'assistant',
   'telegram',
+  'anthropic',
 ])
 
 /** A v0.1 hub action name, like "weight_log". */
@@ -64,6 +67,7 @@ export class PluginRegistry {
     this.plugins = plugins
     const ids = new Set<string>()
     const replaced = new Set<string>()
+    const ports = new Map<number, string>()
     for (const { manifest, actions, events, jobs, commands, alerts } of plugins) {
       const { id } = manifest
       const fail = (problem: string): never => {
@@ -93,6 +97,21 @@ export class PluginRegistry {
           if (replaced.has(key)) fail(`another plugin already replaces "${key}"`)
           replaced.add(key)
         }
+      }
+      for (const port of manifest.callbackPorts ?? []) {
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+          fail(`callback port ${String(port)} must be a whole number from 1024 to 65535`)
+        }
+        if (RESERVED_PORTS.has(port)) fail(`callback port ${String(port)} is v0.1's`)
+        const taken = ports.get(port)
+        if (taken !== undefined) {
+          fail(
+            taken === id
+              ? `callback port ${String(port)} is listed twice`
+              : `callback port ${String(port)} is already "${taken}"'s`,
+          )
+        }
+        ports.set(port, id)
       }
 
       for (const action of actions) {

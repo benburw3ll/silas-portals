@@ -16,6 +16,7 @@ import { CORE_MIGRATIONS } from '../db/sources.ts'
 import { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
+import { blobStats } from '../plugins/blobs.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginModes } from '../plugins/modes.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
@@ -91,6 +92,19 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Data home', 'ok', paths.home)
     } catch {
       add('Data home', 'fail', `${paths.home} is not writable`)
+    }
+    try {
+      const { plugins, files, bytes } = await blobStats(paths.blobs)
+      add(
+        'Plugin files',
+        'ok',
+        files === 0
+          ? 'none yet'
+          : `${String(files)} from ${String(plugins)} plugins, ${(bytes / 1e6).toFixed(1)} MB, ` +
+              `in ${paths.blobs} (the nightly backup covers the database only)`,
+      )
+    } catch (err) {
+      add('Plugin files', 'fail', message(err))
     }
   }
 
