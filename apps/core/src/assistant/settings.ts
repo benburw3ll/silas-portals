@@ -1,6 +1,6 @@
-// The assistant's settings (ADR-0011), ported from v0.1's hub/rules.mjs: the owner's rules, the
-// tools switched off, the limits and the model. Stored rows are read leniently, cleaned the way
-// v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
+// The assistant's settings (ADR-0011), ported from v0.1's hub/rules.mjs: its name and voice
+// (ADR-0018), the owner's rules, the tools switched off, the limits and the model. Stored rows
+// are read leniently, cleaned the way v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
 // so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
 import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort } from '@silas/sdk'
 import { z } from 'zod'
@@ -21,7 +21,17 @@ export interface Rule {
   added: string
 }
 
+/** The assistant's name until the owner gives it another (ADR-0018). */
+export const DEFAULT_NAME = 'Silas'
+/** Telegram's limit for a bot's name, which `cli telegram profile` sets from this one. */
+export const MAX_NAME_LEN = 64
+export const MAX_VOICE_LEN = 500
+
 export interface AssistantSettings {
+  /** What the assistant is called: in its prompt, its Telegram texts and the bot's profile. */
+  name: string
+  /** How it sounds, in the owner's words; empty for no particular voice. */
+  voice: string
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
@@ -108,6 +118,8 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   const model = obj(s.model)
   const { asksPerDay, memoryTurns, maxTokens } = LIMITS
   return {
+    name: oneLine(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
+    voice: oneLine(s.voice).slice(0, MAX_VOICE_LEN),
     rules,
     tools: Object.fromEntries(
       Object.entries(obj(s.tools))
@@ -141,12 +153,15 @@ export function defaultSettings(today: string): AssistantSettings {
   )
 }
 
-const RuleText = z
-  .string()
-  .trim()
-  .min(1)
-  .max(MAX_RULE_LEN)
-  .refine((t) => !/[\r\n]/.test(t), 'a rule is one line')
+const oneLineText = (min: number, max: number, what: string) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .refine((t) => !/[\r\n]/.test(t), `${what} is one line`)
+
+const RuleText = oneLineText(1, MAX_RULE_LEN, 'a rule')
 
 /**
  * A change over HTTP. Limits and model merge field by field; rules and tools are replaced
@@ -154,6 +169,8 @@ const RuleText = z
  */
 export const SettingsPatch = z
   .strictObject({
+    name: oneLineText(1, MAX_NAME_LEN, 'a name'),
+    voice: oneLineText(0, MAX_VOICE_LEN, 'the voice'),
     rules: z
       .array(
         z.strictObject({

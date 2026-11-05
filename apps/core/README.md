@@ -104,6 +104,7 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
     - a reply cut off at the token limit is marked as cut short.
   - Each round is one `AiService.converse()` call charged to `core:assistant`, under the per-caller cap.
 - **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
+- **Name and voice** (ADR-0018): the assistant is called Silas until the owner names it otherwise on the hub's Assistant page, and an optional voice says how it sounds. The name opens the prompt ("You are Silas, <owner>'s assistant in Silas Portals…") and core's own Telegram replies (`/start`, `/help`); the voice is added to the prompt, and shapes how it writes, never what it reports.
 - **The daily limit** counts answered questions on the owner's day, across every channel.
 - **The hub's "Try it" box** is `assistant.ask { text }` and `assistant.reset`, one chat on the `hub` channel. Neither is a tool.
 - **Logs** record tool names, ok or error, lengths, rounds, cost and durations (and a chat photo's outcome and size), never message, answer or tool text, or a photo.
@@ -255,6 +256,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
   - `alerts list` prints each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, and `alerts set <name> <option>=<value>...` changes its options. Both apply to a running core at once.
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to `ai_usage` (see "AI") and prints, for each file, what it added and skipped. Give absolute paths: `pnpm --filter` runs it in `apps/core`. Safe while core runs.
   - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch.
+  - `telegram profile` sets the bot's name, descriptions and command menu (core's commands, then every plugin's) from the assistant's settings, on the bot `SILAS_TELEGRAM_KEY` picks. Run it again after renaming the assistant.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
   - `claude-statusline.mjs` (`src/tools/claude-statusline.ts`), Claude Code's statusline and the desktop app task's writer for `<home>\claude-limits.json`, which the usage plugin reads. It imports only Node, so it starts fast (`plugins/usage/README.md`);

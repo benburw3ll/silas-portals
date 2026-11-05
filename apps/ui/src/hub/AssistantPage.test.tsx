@@ -7,6 +7,8 @@ import type { AssistantSettings, AssistantView } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
 
 const SETTINGS: AssistantSettings = {
+  name: 'Silas',
+  voice: '',
   rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
   tools: {},
   limits: { asksPerDay: 50, memoryTurns: 6 },
@@ -17,7 +19,7 @@ const SETTINGS: AssistantSettings = {
 /** Core's prompt for some settings, the way it lists rules and tools (synthetic). */
 const systemFor = (s: AssistantSettings) =>
   [
-    "You are Sam's personal assistant in Silas Portals.",
+    `You are ${s.name}, Sam's assistant in Silas Portals.`,
     `- Lights: room lights: ${s.tools['lights.set'] === false ? '' : 'lights_set, '}lights_status`,
     '',
     "Sam's own rules:",
@@ -27,7 +29,7 @@ const systemFor = (s: AssistantSettings) =>
 const viewFor = (s: AssistantSettings): AssistantView => ({
   settings: s,
   updatedAt: '2026-11-03T12:00:00.000Z',
-  coreRules: ["Sam won't name the widget."],
+  coreRules: ["Sam won't name the area."],
   groups: [
     {
       key: 'lights',
@@ -182,7 +184,7 @@ describe('the Assistant tab', () => {
       '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
-    expect(screen.getByText("Sam won't name the widget.")).toBeTruthy()
+    expect(screen.getByText("Sam won't name the area.")).toBeTruthy()
     expect(screen.getByText('experimental: It uses an unofficial API.')).toBeTruthy()
     const bot = await screen.findByText('Core’s bot')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
@@ -225,6 +227,19 @@ describe('the Assistant tab', () => {
       expect(prompt().textContent).toContain('- Lights: room lights: lights_status')
     })
     expect(core.patches).toEqual([expect.objectContaining({ tools: { 'lights.set': false } })])
+  })
+
+  it('renames the assistant and gives it a voice on one line', async () => {
+    const core = show()
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Ada' } })
+    fireEvent.change(screen.getByLabelText(/^Voice/), { target: { value: 'Dry\n and brief.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(prompt().textContent).toContain("You are Ada, Sam's assistant")
+    })
+    expect(core.patches).toEqual([
+      expect.objectContaining({ name: 'Ada', voice: 'Dry and brief.' }),
+    ])
   })
 
   it('discards a draft back to the saved settings', async () => {

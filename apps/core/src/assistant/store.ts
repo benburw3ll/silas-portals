@@ -90,7 +90,7 @@ export class AssistantStore {
     if (s.rules.length >= MAX_RULES) {
       throw new ActionError(
         'too_many_rules',
-        `There are already ${String(MAX_RULES)} rules. Remove one in the Silas Portals window first.`,
+        `There are already ${String(MAX_RULES)} rules. Remove one in the hub's Assistant page first.`,
       )
     }
     const rule: Rule = { id: newRuleId(), text: t, on: true, from, added: this.#today() }

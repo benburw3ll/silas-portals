@@ -74,6 +74,7 @@ export function AssistantPage() {
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && draft !== undefined && (
         <>
+          <NameCard draft={draft} setDraft={setDraft} />
           <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
           <ToolsCard view={view.data} draft={draft} setDraft={setDraft} />
           <LimitsCard draft={draft} setDraft={setDraft} />
@@ -116,6 +117,42 @@ export function AssistantPage() {
 interface DraftProps {
   draft: AssistantSettings
   setDraft: (next: AssistantSettings) => void
+}
+
+/** What the assistant is called and how it sounds (ADR-0018); one line each, as core keeps them. */
+function NameCard({ draft, setDraft }: DraftProps) {
+  return (
+    <Card title="Name and voice" accent="gold">
+      <div className={styles.row}>
+        <label className={styles.field}>
+          Name
+          <input
+            maxLength={64}
+            value={draft.name}
+            onChange={(e) => {
+              setDraft({ ...draft, name: e.currentTarget.value })
+            }}
+          />
+        </label>
+      </div>
+      <label className={styles.field}>
+        Voice (optional): how it sounds, in your words
+        <textarea
+          rows={2}
+          maxLength={500}
+          placeholder="Warm and brief, with a dry sense of humour."
+          value={draft.voice}
+          onChange={(e) => {
+            setDraft({ ...draft, voice: e.currentTarget.value.replace(/\s*\n\s*/g, ' ') })
+          }}
+        />
+      </label>
+      <p className={styles.muted}>
+        The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
+        profile too, run <code>cli telegram profile</code> once it’s saved.
+      </p>
+    </Card>
+  )
 }
 
 function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: string[] }) {

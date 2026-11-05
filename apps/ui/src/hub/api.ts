@@ -85,6 +85,8 @@ export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 
 
 /** The assistant's settings (core's apps/core/src/assistant/settings.ts). */
 export const AssistantSettings = z.object({
+  name: z.string(),
+  voice: z.string(),
   rules: z.array(
     z.object({
       id: z.string(),
