@@ -4,10 +4,13 @@
 // - /reset, /rules, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
+// - v0.1's buttons for a command a cut-over plugin answers ("ring:snap") run that command.
 // Everything else belongs to v0.1 until a plugin's port claims it, and goes to the forwarder
-// (M3.6). Logs record the command's name, how it came and lengths, never the text.
+// (M3.6). A tool's chat photo goes to the chat before the assistant's answer. Logs record the
+// command's name, how it came and lengths, never the text.
 import { ActionError } from '@widgetbutler/sdk'
 import type { Assistant } from '../assistant/assistant.ts'
+import type { PhotoSender } from '../assistant/chat-photo.ts'
 import type { Logger } from '../log.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
@@ -72,6 +75,11 @@ export interface DispatchDeps {
   commands?: PluginCommands | null
   /** Alerts' buttons (ADR-0015); none when not given. */
   alerts?: AlertButtons | null
+  /**
+   * The command a v0.1 button ("ring:snap", "cmd:/meal") runs in core now that a plugin answers
+   * it there, or null while it's still v0.1's (forward.ts, legacyButtonCommand).
+   */
+  legacyButton?: (data: string) => string | null
 }
 
 export class TelegramDispatch {
@@ -82,6 +90,7 @@ export class TelegramDispatch {
   readonly #moreHelp: (() => Reply) | undefined
   readonly #commands: PluginCommands | null
   readonly #alerts: AlertButtons | null
+  readonly #legacyButton: (data: string) => string | null
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -91,6 +100,7 @@ export class TelegramDispatch {
     this.#moreHelp = deps.moreHelp
     this.#commands = deps.commands ?? null
     this.#alerts = deps.alerts ?? null
+    this.#legacyButton = deps.legacyButton ?? (() => null)
   }
 
   /** A text message from the allowed chat, or the command a button carries. */
@@ -141,6 +151,12 @@ export class TelegramDispatch {
       } catch (err) {
         await this.#failed(chat, { command: 'alert', via: 'button' }, err, t0)
       }
+      return
+    }
+    // v0.1's button for a command a cut-over plugin answers in core runs that command here.
+    const command = this.#legacyButton(data)
+    if (command !== null) {
+      await this.message(chat, update, command, signal, 'button')
       return
     }
     const t0 = performance.now()
@@ -212,8 +228,14 @@ export class TelegramDispatch {
     }
     typing()
     const timer = setInterval(typing, TYPING_EVERY_MS)
+    // A tool's chat photo (a doorbell snapshot) comes here before the answer; its caption is
+    // plain text.
+    const sendPhoto: PhotoSender = (photo, caption) =>
+      sendReply(this.#client, chat, { text: caption === undefined ? '' : esc(caption), photo })
     try {
-      const result = await this.#assistant.ask('telegram', String(chat), question, signal)
+      const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
+        sendPhoto,
+      })
       return { text: md2html(result.text) }
     } finally {
       clearInterval(timer)

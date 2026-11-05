@@ -1,7 +1,7 @@
 // fakeContext's secrets, blobs and loopback behave like core's: the same checks, the same
 // shadow refusals, and records a test can read back.
 import { describe, expect, it } from 'vitest'
-import { sniffImageType } from '../blobs.ts'
+import { IMAGE_BLOB_TYPES, sniffBlobType, sniffImageType } from '../blobs.ts'
 import { fakeContext } from './fake-context.ts'
 
 const ascii = (text: string) => Array.from(new TextEncoder().encode(text))
@@ -21,6 +21,14 @@ describe('sniffImageType', () => {
   })
 })
 
+describe('sniffBlobType', () => {
+  it('takes an ISO-BMFF ftyp box as MP4, unless its brand is a still image (HEIC)', () => {
+    const box = (brand: string) => new Uint8Array([0, 0, 0, 0x18, ...ascii(`ftyp${brand}`), 0])
+    expect(sniffBlobType(box('isom'))).toBe('video/mp4')
+    expect(sniffBlobType(box('heic'))).toBeNull()
+  })
+})
+
 describe('fakeContext', () => {
   it('keeps secrets in a map, and refuses changes in shadow', async () => {
     const write = fakeContext({ secrets: new Map([['tokens', 'a']]) })
@@ -37,7 +45,7 @@ describe('fakeContext', () => {
     })
   })
 
-  it('keeps blobs by their SHA-256, images only', async () => {
+  it('keeps blobs by their SHA-256, images and MP4s only', async () => {
     const { ctx, blobs } = fakeContext()
     const info = await ctx.blobs.put(PNG)
     expect(info).toMatchObject({ type: 'image/png', bytes: PNG.length })
@@ -45,6 +53,13 @@ describe('fakeContext', () => {
     expect(blobs.get(info.id)).toBe(PNG)
     expect((await ctx.blobs.get(info.id))?.data).toBe(PNG)
     await expect(ctx.blobs.put(new Uint8Array([1, 2]))).rejects.toMatchObject({ status: 400 })
+
+    const mp4 = new Uint8Array([0, 0, 0, 0x18, ...ascii('ftypisom'), 1, 2, 3])
+    expect((await ctx.blobs.put(mp4)).type).toBe('video/mp4')
+    await expect(ctx.blobs.put(mp4, { types: IMAGE_BLOB_TYPES })).rejects.toMatchObject({
+      code: 'invalid_blob',
+      message: 'Only JPEG, PNG, GIF and WebP images can be kept.',
+    })
   })
 
   it('plays the provider for a loopback sign-in', async () => {

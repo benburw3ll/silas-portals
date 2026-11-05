@@ -80,6 +80,12 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       'ok',
       `${String(registry.plugins.length)} loaded, ${String(registry.actions.length)} actions`,
     )
+    // A plugin on an unofficial API can break without notice; the doctor says which, not a fault.
+    for (const { manifest } of registry.plugins) {
+      if (manifest.experimental !== undefined) {
+        add(`Plugin ${manifest.id}`, 'ok', `experimental: ${manifest.experimental}`)
+      }
+    }
   } catch (err) {
     add('Plugins', 'fail', message(err))
   }

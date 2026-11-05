@@ -36,6 +36,7 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
       about: 'room lights',
       side: 'core',
       shared: false,
+      experimental: 'It uses an unofficial API.',
       tools: [
         { action: 'lights.set', tool: 'lights_set', label: 'Turn lights on or off', description: 'Sets a room.', on: s.tools['lights.set'] !== false },
         { action: 'lights.status', tool: 'lights_status', label: 'See the lights', description: 'Reads them.', on: true },
@@ -154,6 +155,7 @@ describe('the Assistant tab', () => {
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the widget.")).toBeTruthy()
+    expect(screen.getByText('experimental: It uses an unofficial API.')).toBeTruthy()
     expect(await screen.findByText('Off: v0.1 runs the bot')).toBeTruthy()
   })
 

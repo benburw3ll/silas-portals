@@ -1,7 +1,8 @@
 // The hand-off to v0.1 (ADR-0011): once core polls Telegram, every command and button it doesn't
 // own goes to v0.1's hub, which runs it through its own handlers and replies with its own
-// messages. A plugin's port claims its command in core, and its line here goes. Core has already
-// answered a button press by the time it hands the update over.
+// messages. A plugin's port claims its command in core, and its line here goes, and v0.1's
+// buttons for it (under old messages too) run core's command instead. Core has already answered
+// a button press by the time it hands the update over.
 import { ActionError } from '@widgetbutler/sdk'
 import type { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
@@ -43,18 +44,43 @@ export const LEGACY_HELP_BUTTONS: readonly (readonly Button[])[] = [
 ]
 
 /**
+ * v0.1's buttons with data of their own, under its /help and its replies, and the command each
+ * runs in core once a plugin answers it there. Its "cmd:/<command>" buttons map to that command.
+ */
+export const LEGACY_BUTTON_COMMANDS: Readonly<Record<string, string>> = {
+  'ring:snap': '/ring snap',
+  'ring:snapf': '/ring snap new',
+  'ring:events': '/ring events',
+}
+
+/**
+ * The command a v0.1 button runs in core ("/ring snap" for "ring:snap", "/meal" for
+ * "cmd:/meal") when a cut-over plugin answers that command there (`inCore`); null while it is
+ * still v0.1's (shadow mode, or after a rollback), or for any other button.
+ */
+export function legacyButtonCommand(
+  data: string,
+  inCore: (command: string) => boolean,
+): string | null {
+  const command = Object.hasOwn(LEGACY_BUTTON_COMMANDS, data)
+    ? LEGACY_BUTTON_COMMANDS[data]
+    : /^cmd:(\/[a-z_]+)$/.exec(data)?.[1]
+  if (command === undefined) return null
+  const name = /^\/([a-z_]+)/.exec(command)?.[1]
+  return name !== undefined && inCore(name) ? command : null
+}
+
+/**
  * v0.1's part of /help. A command a cut-over plugin answers in core (`inCore`) leaves the list, and
- * its button runs core's command ("wb:/meal") instead of v0.1's ("cmd:/meal"), so it never
- * answers from v0.1's stale files. In shadow mode, or after a rollback, both stay v0.1's.
+ * its button runs core's command ("wb:/meal") instead of v0.1's ("cmd:/meal", "ring:snap"), so it
+ * never answers from v0.1's stale files. In shadow mode, or after a rollback, both stay v0.1's.
  */
 export function legacyHelp(inCore: (command: string) => boolean = () => false): Reply {
   const lines = LEGACY_COMMANDS.filter((c) => !inCore(c.command)).map((c) => c.line)
   const buttons = LEGACY_HELP_BUTTONS.map((row) =>
     row.map((b) => {
-      const command = /^cmd:\/([a-z_]+)$/.exec(b.callback_data)?.[1]
-      return command !== undefined && inCore(command)
-        ? { text: b.text, callback_data: `${CORE_CALLBACK}/${command}` }
-        : b
+      const command = legacyButtonCommand(b.callback_data, inCore)
+      return command === null ? b : { text: b.text, callback_data: `${CORE_CALLBACK}${command}` }
     }),
   )
   return { text: `<b>Still in v0.1</b>\n${lines.join('\n')}`, buttons }

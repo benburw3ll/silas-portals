@@ -30,13 +30,18 @@ import {
   type TgMessage,
 } from '../telegram/client.ts'
 import type { AlertButtons } from '../telegram/dispatch.ts'
-import { ALERT_CALLBACK, esc, md2html, plain, sendReply, type Reply } from '../telegram/format.ts'
+import {
+  ALERT_CALLBACK,
+  CAPTION_CHARS,
+  esc,
+  md2html,
+  plain,
+  sendReply,
+  type Reply,
+} from '../telegram/format.ts'
 import type { TelegramStore } from '../telegram/store.ts'
 import { AlertSettings, type AlertPatch, type AlertSetting } from './settings.ts'
 import { AlertStore } from './store.ts'
-
-/** Telegram's limit for a photo's caption. */
-export const CAPTION_CHARS = 1024
 
 /** The longest snooze a button may ask for: a week. */
 const MAX_SNOOZE_MINUTES = 7 * 24 * 60

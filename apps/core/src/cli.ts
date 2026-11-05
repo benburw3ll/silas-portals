@@ -7,7 +7,8 @@ import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
 import { exportPlugin, listPlugins, setPluginMode, type PluginRow } from './ops/plugins.ts'
-import { importSecrets, listSecrets } from './ops/secrets.ts'
+import { exportRingToken, importSecrets, listSecrets } from './ops/secrets.ts'
+import { RING_TOKEN_SECRET, type ExportStatus } from './secrets/import-legacy.ts'
 import {
   importTelegram,
   setTelegramMode,
@@ -20,12 +21,18 @@ const USAGE = `Usage: cli <command>
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend, the running core and v0.1. Exits 1 on a failure.
   secrets list                         Names of the stored secrets (never their values).
-  secrets import-legacy [--overwrite] [--with-telegram] [--with-whoop-tokens]
+  secrets import-legacy [--overwrite] [--with-telegram] [--with-whoop-tokens] [--with-ring-token]
                                        Copy v0.1's Claude, Hue and WHOOP client secrets and the dev
                                        bot's token. Only at their cutovers: the live bot's token
                                        (--with-telegram) and WHOOP's rotating tokens
                                        (--with-whoop-tokens: needs v0.1's WHOOP widget stopped,
-                                       and renames v0.1's file to .migrated).
+                                       and renames v0.1's file to .migrated). Ring's the same way
+                                       (--with-ring-token: needs v0.1's ring and ringserver
+                                       stopped).
+  secrets export-legacy --ring-token   Ring's rollback: write core's Ring token back to v0.1's
+                                       secrets\\ring-token.json. First "plugins mode ring shadow"
+                                       and restart the shell, so core holds no Ring client; then
+                                       start v0.1's ringserver and ring widget.
   plugins list                         Each plugin, the v0.1 widget it replaces and its mode.
   plugins mode <id> shadow|write       Cut a plugin over from v0.1 (write) or roll it back
                                        (shadow), then restart the shell (ADR-0012).
@@ -91,6 +98,7 @@ async function run(args: readonly string[]): Promise<number> {
   const showPlugin = (p: PluginRow) => {
     const replaces = p.replaces === null ? '' : `  replaces v0.1's ${p.replaces}`
     console.log(`${p.id.padEnd(12)} ${p.mode.padEnd(6)}${replaces}`)
+    if (p.experimental !== null) console.log(`${''.padEnd(13)}experimental: ${p.experimental}`)
   }
   if (command === 'plugins' && sub === 'list' && rest.length === 0) {
     for (const p of await listPlugins(config)) showPlugin(p)
@@ -134,7 +142,7 @@ async function run(args: readonly string[]): Promise<number> {
 
   const overwrite = rest.length === 1 && rest[0] === '--overwrite'
   const flags = new Set(rest)
-  const secretFlags = ['--overwrite', '--with-telegram', '--with-whoop-tokens']
+  const secretFlags = ['--overwrite', '--with-telegram', '--with-whoop-tokens', '--with-ring-token']
   if (
     command === 'secrets' &&
     sub === 'import-legacy' &&
@@ -145,19 +153,42 @@ async function run(args: readonly string[]): Promise<number> {
       overwrite: flags.has('--overwrite'),
       withTelegram: flags.has('--with-telegram'),
       withWhoopTokens: flags.has('--with-whoop-tokens'),
+      withRingToken: flags.has('--with-ring-token'),
     }
+    const rotating = new Set(['whoop.tokens', RING_TOKEN_SECRET])
     let refused = false
     for (const r of await importSecrets(config, opts)) {
       const note =
         r.status === 'running'
-          ? "; stop v0.1's widget through its hub first"
-          : r.name === 'whoop.tokens' && r.status === 'imported'
+          ? r.name === RING_TOKEN_SECRET
+            ? "; stop v0.1's ring and ringserver through its hub first"
+            : "; stop v0.1's widget through its hub first"
+          : rotating.has(r.name) && r.status === 'imported'
             ? "; v0.1's file renamed to .migrated"
             : ''
       refused ||= r.status === 'running'
       console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file}${note})`)
     }
     return refused ? 1 : 0
+  }
+
+  if (
+    command === 'secrets' &&
+    sub === 'export-legacy' &&
+    rest.length === 1 &&
+    rest[0] === '--ring-token'
+  ) {
+    const r = await exportRingToken(config)
+    const notes: Record<ExportStatus, string> = {
+      exported: "written for v0.1; now start v0.1's ringserver and ring widget through its hub",
+      missing: 'core holds no Ring token',
+      invalid: "core's Ring token has no refresh token",
+      exists: 'v0.1 already has one, which was left alone',
+      'write-mode':
+        'Ring is in write mode: run "plugins mode ring shadow" and restart the shell first',
+    }
+    console.log(`${r.status.padEnd(10)}  ${r.name}  (to secrets\\${r.file}: ${notes[r.status]})`)
+    return r.status === 'exported' ? 0 : 1
   }
 
   if (command === 'assistant' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {

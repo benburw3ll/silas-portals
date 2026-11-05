@@ -47,13 +47,25 @@ export {
   BLOB_ID,
   BLOB_TYPES,
   blobExtension,
+  blobTypesMessage,
+  IMAGE_BLOB_TYPES,
+  isImageBlobType,
   MAX_BLOB_BYTES,
+  sniffBlobType,
   sniffImageType,
   type BlobInfo,
+  type BlobPutOptions,
   type BlobType,
+  type ImageBlobType,
   type PluginBlobs,
 } from './blobs.ts'
-export { CHAT_PHOTO_FIELD, ChatPhoto } from './chat-photo.ts'
+export {
+  CHAT_PHOTO_FIELD,
+  CHAT_PHOTO_NOTES,
+  ChatPhoto,
+  MAX_CHAT_PHOTO_CAPTION,
+  type ChatPhotoNote,
+} from './chat-photo.ts'
 export {
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,
@@ -61,6 +73,7 @@ export {
   MAX_BUTTON_DATA_BYTES,
   type CommandButton,
   type CommandDef,
+  type CommandPhoto,
   type CommandReply,
 } from './command.ts'
 export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'

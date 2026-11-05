@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { TEST_HOST, testApp, type TestApp } from './helpers.ts'
+import { examplePlugin, TEST_HOST, testApp, type TestApp } from './helpers.ts'
 
 let t: TestApp
 let widget: string
@@ -54,6 +54,18 @@ describe('GET /v1/plugins', () => {
         },
       ],
     })
+
+    // A plugin on an unofficial API says so.
+    const note = 'It uses an unofficial API.'
+    const odd = await testApp({
+      plugins: [{ ...examplePlugin, manifest: { ...examplePlugin.manifest, experimental: note } }],
+    })
+    const listed = await odd.call('GET', '/v1/plugins', { token: odd.admin })
+    expect(await listed.json()).toMatchObject({ plugins: [{ id: 'example', experimental: note }] })
+    // The hub's Assistant page shows it with the plugin's tools.
+    const group = odd.assistant.view().groups.find((g) => g.key === 'example')
+    expect(group?.experimental).toBe(note)
+    expect(odd.assistant.view().system).not.toContain(note)
 
     const own = await t.call('GET', '/v1/plugins', { token: widget })
     expect(((await own.json()) as { plugins: unknown[] }).plugins).toHaveLength(1)

@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { definePlugin } from '@widgetbutler/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,8 +8,9 @@ import { openDatabase } from '../src/db/client.ts'
 import { doctor, type Check } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
 import { setPluginMode } from '../src/ops/plugins.ts'
-import { importSecrets, listSecrets } from '../src/ops/secrets.ts'
+import { exportRingToken, importSecrets, listSecrets } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
+import { saveMode } from '../src/plugins/modes.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
 
@@ -182,4 +183,49 @@ describe('cli secrets', () => {
       /WIDGETBUTLER_LEGACY_ROOT/,
     )
   })
+
+  it('moves Ring’s token in at the cutover, and back out only once Ring is in shadow mode again', async () => {
+    const legacy = join(home, 'legacy')
+    await mkdir(join(legacy, 'secrets'), { recursive: true })
+    await mkdir(join(legacy, 'data'), { recursive: true })
+    const refreshToken = ['synthetic', 'ring', 'refresh'].join('-')
+    const file = join(legacy, 'secrets', 'ring-token.json')
+    await writeFile(file, JSON.stringify({ refreshToken, updatedAt: '2026-03-10T15:00:00.000Z' }))
+    await writeFile(
+      join(legacy, 'data', 'hub-state.json'),
+      JSON.stringify({ stopped: { ring: true, ringserver: true } }),
+    )
+    const config = await preparedHome({ legacyRoot: legacy })
+    const opts = { overwrite: false, withTelegram: false }
+
+    // Not without the flag; with it, moved in and v0.1's file renamed.
+    expect((await importSecrets(config, opts)).map((r) => r.name)).not.toContain('ring.token')
+    const imported = await importSecrets(config, { ...opts, withRingToken: true })
+    expect(imported.find((r) => r.name === 'ring.token')?.status).toBe('imported')
+    expect(JSON.stringify(imported)).not.toContain(refreshToken)
+    await expect(readFile(file)).rejects.toThrow()
+
+    // Cut over: the token stays in core.
+    await saveRingMode(config, 'write')
+    expect(await exportRingToken(config)).toMatchObject({ status: 'write-mode' })
+    await expect(readFile(file)).rejects.toThrow()
+
+    // Rolled back: v0.1 gets it back in its own format, beside the .migrated copy.
+    await saveRingMode(config, 'shadow')
+    const exported = await exportRingToken(config)
+    expect(exported).toEqual({ name: 'ring.token', file: 'ring-token.json', status: 'exported' })
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ refreshToken })
+    expect(await readFile(`${file}.migrated`, 'utf8')).toContain(refreshToken)
+    expect((await exportRingToken(config)).status).toBe('exists')
+  })
 })
+
+/** Saves the Ring plugin's mode, as `cli plugins mode ring` does once the plugin exists. */
+async function saveRingMode(config: Config, mode: 'shadow' | 'write') {
+  const db = openDatabase(resolvePaths(config.home).db)
+  try {
+    await saveMode(db, 'ring', mode)
+  } finally {
+    db.close()
+  }
+}

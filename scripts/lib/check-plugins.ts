@@ -142,8 +142,26 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
 
 /** What a plugin's server entry must export, as far as these checks look. */
 interface LoadedPlugin {
-  manifest?: { id?: unknown }
+  manifest?: { id?: unknown; experimental?: unknown }
   migrations?: URL | null
+}
+
+/** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
+export const MAX_EXPERIMENTAL_CHARS = 300
+
+/** Problems with a manifest's `experimental` note, when it has one. */
+export function experimentalProblems(value: unknown): string[] {
+  if (value === undefined) return []
+  const why = 'the manifest\'s "experimental" must be one sentence on why'
+  if (typeof value !== 'string' || value.trim() === '') return [`${why}, not empty`]
+  if (value !== value.trim() || /[\r\n]/.test(value)) {
+    return [`${why}, on one line without spaces around it`]
+  }
+  if (value.length > MAX_EXPERIMENTAL_CHARS) {
+    return [`${why}, at most ${String(MAX_EXPERIMENTAL_CHARS)} characters`]
+  }
+  if (!/[.!?]$/.test(value)) return [`${why}, ending with a full stop`]
+  return []
 }
 
 /**
@@ -165,6 +183,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   if (def.manifest?.id !== id) {
     problems.push(`the manifest's id is "${String(def.manifest?.id)}", but the folder is "${id}"`)
   }
+  problems.push(...experimentalProblems(def.manifest?.experimental))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }
