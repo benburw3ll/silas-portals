@@ -1,0 +1,187 @@
+// The week's rules, ported from v0.1's meal-widget.ps1 (DayDate, PinsFor, ItemsFor, AllFor,
+// End-Day, Streak, the "check" command) and its hub's mealDay(). Dates are calendar days
+// (YYYY-MM-DD) counted in UTC, so no time zone or clock change moves them.
+import { DAYS, PINS, type Day } from '../contract.ts'
+import type { Plan, PlanPin } from './plan.ts'
+
+const DAY_MS = 86_400_000
+
+export const addDays = (date: string, n: number): string =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
+
+/** Whole days from a to b (b − a), both YYYY-MM-DD. */
+export const daysBetween = (a: string, b: string): number =>
+  Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS)
+
+/** Mon..Sun for a date. */
+export function weekdayOf(date: string): Day {
+  const js = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return DAYS[(js + 6) % 7] ?? 'Mon'
+}
+
+/** The Monday of a date's week (v0.1's WeekKey). */
+export const mondayOf = (date: string): string => addDays(date, -DAYS.indexOf(weekdayOf(date)))
+
+/** The date of a day in a week (v0.1's DayDate). */
+export const dayDate = (week: string, day: Day): string => addDays(week, DAYS.indexOf(day))
+
+/**
+ * Whether a pin is due on a day (v0.1's PinsFor): on its listed days (any case, as PowerShell's
+ * -contains), else every N days counted from its start, never before it.
+ */
+export function pinDue(pin: PlanPin, week: string, day: Day): boolean {
+  if (pin.days !== undefined && pin.days.length > 0) {
+    return pin.days.some((d) => d.toLowerCase() === day.toLowerCase())
+  }
+  if (pin.everyDays !== undefined && pin.start !== undefined) {
+    const every = Math.round(pin.everyDays)
+    if (every <= 0 || Number.isNaN(Date.parse(`${pin.start.slice(0, 10)}T00:00:00Z`))) return false
+    const n = daysBetween(pin.start.slice(0, 10), dayDate(week, day))
+    return n >= 0 && n % every === 0
+  }
+  return false
+}
+
+export interface Entry {
+  /** The meal's name, or "Pins". */
+  group: string
+  id: string
+  text: string
+  pin: boolean
+}
+
+/** Every item of every group, then every pin (what v0.1's grid lists). */
+export function allEntries(plan: Plan): Entry[] {
+  return [
+    ...plan.groups.flatMap((g) =>
+      g.items.map((i) => ({ group: g.name, id: i.id, text: i.text, pin: false })),
+    ),
+    ...plan.pins.map((p) => ({ group: PINS, id: p.id, text: p.name, pin: true })),
+  ]
+}
+
+/** What's due on a day, in v0.1's order (AllFor): every food, then the pins due. */
+export function dueOn(plan: Plan, week: string, day: Day): Entry[] {
+  const pins = new Map(plan.pins.map((p) => [p.id, p]))
+  return allEntries(plan).filter((e) => {
+    const pin = pins.get(e.id)
+    return !e.pin || (pin !== undefined && pinDue(pin, week, day))
+  })
+}
+
+/** v0.1 counts "Group|item" with "optional" anywhere in it out of a perfect day. */
+export const optionalForPerfect = (e: Entry): boolean => /optional/i.test(`${e.group}|${e.text}`)
+
+/** v0.1's history marks an item optional by its own text. */
+export const optionalItem = (text: string): boolean => /optional/i.test(text)
+
+/** The streak: perfect days in a row, back from the day before the one in progress. */
+export function streak(perfect: ReadonlySet<string>, week: string, cur: Day): number {
+  let d = addDays(dayDate(week, cur), -1)
+  let n = 0
+  while (perfect.has(d)) {
+    n++
+    d = addDays(d, -1)
+  }
+  return n
+}
+
+/** v0.1's "check": the first item due today whose text contains the words, any case. */
+export function findDue(plan: Plan, week: string, day: Day, words: string): Entry | undefined {
+  const q = words.toLowerCase()
+  return dueOn(plan, week, day).find((e) => e.text.toLowerCase().includes(q))
+}
+
+/** The local time as v0.1 writes it ((Get-Date).ToString('s')): "2026-11-04T08:12:33". */
+export function localSeconds(at: Date, timeZone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  )
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
+}
+
+export interface Tick {
+  done: boolean
+  checkedAt: string | null
+}
+
+export interface DayRecord {
+  date: string
+  weekday: Day
+  endedAt: string
+  perfect: boolean
+  dueCount: number
+  doneCount: number
+  missed: string[]
+  trained: string[]
+  items: {
+    group: string
+    item: string
+    due: boolean
+    checked: boolean
+    checkedAt: string | null
+    optional: boolean
+  }[]
+}
+
+/**
+ * Ends the meal day in progress, as v0.1's End-Day: whether it was perfect (every item due that
+ * isn't optional was ticked, and something was due), and the history line, in v0.1's field order.
+ */
+export function endOfDay(input: {
+  plan: Plan
+  week: string
+  cur: Day
+  ticks: ReadonlyMap<string, Tick>
+  trained: readonly string[]
+  endedAt: string
+}): { perfect: boolean; record: DayRecord } {
+  const { plan, week, cur, ticks } = input
+  const date = dayDate(week, cur)
+  const due = dueOn(plan, week, cur)
+  const dueIds = new Set(due.map((e) => e.id))
+  const need = due.filter((e) => !optionalForPerfect(e))
+  const done = (id: string) => ticks.get(id)?.done === true
+  const isPerfect = need.length > 0 && need.every((e) => done(e.id))
+  const items = allEntries(plan).map((e) => ({
+    group: e.group,
+    item: e.text,
+    due: dueIds.has(e.id),
+    checked: done(e.id),
+    checkedAt: ticks.get(e.id)?.checkedAt ?? null,
+    optional: optionalItem(e.text),
+  }))
+  const counted = items.filter((i) => i.due && !i.optional)
+  return {
+    perfect: isPerfect,
+    record: {
+      date,
+      weekday: cur,
+      endedAt: input.endedAt,
+      perfect: isPerfect,
+      dueCount: counted.length,
+      doneCount: counted.filter((i) => i.checked).length,
+      missed: counted.filter((i) => !i.checked).map((i) => `${i.group}: ${i.item}`),
+      trained: [...input.trained],
+      items,
+    },
+  }
+}
+
+/** The day after, and whether the week rolled over (after Sunday, as v0.1). */
+export function nextDay(week: string, cur: Day): { week: string; cur: Day; rolled: boolean } {
+  const i = DAYS.indexOf(cur)
+  if (i >= 6) return { week: addDays(week, 7), cur: 'Mon', rolled: true }
+  return { week, cur: DAYS[i + 1] ?? 'Mon', rolled: false }
+}

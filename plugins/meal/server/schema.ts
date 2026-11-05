@@ -1,0 +1,61 @@
+// Meal's tables (ADR-0012), holding what v0.1 keeps in data\meal-plan.json, meal-tracker.json and
+// meal-history.jsonl. Items and pins get stable ids, so ticks follow an item when it moves to
+// another meal or survives an AI edit, instead of v0.1's "Day|Group|Item" text keys.
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+/** Every plan the owner has had, newest last: v0.1's .bak files, kept in the database. */
+export const planVersions = sqliteTable('meal_plan_versions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** UTC. */
+  savedAt: text('saved_at').notNull(),
+  /** "legacy" (imported from v0.1), "pdf", "edit" or "move". */
+  source: text('source').notNull(),
+  /** The plan, with ids (server/plan.ts), as JSON. */
+  plan: text('plan', { mode: 'json' }).notNull(),
+})
+
+/** The week in progress (one row): v0.1's meal-tracker.json without its ticks. */
+export const state = sqliteTable('meal_state', {
+  id: integer('id').primaryKey(),
+  /** The Monday it starts on (YYYY-MM-DD). */
+  week: text('week').notNull(),
+  /** The meal day in progress, "Mon".."Sun"; it only moves on End day. */
+  cur: text('cur').notNull(),
+  /** Split chips by name, as v0.1 keeps them (false ones too). */
+  split: text('split', { mode: 'json' }).$type<Record<string, boolean>>().notNull(),
+  /** Split days trained on the meal day in progress, in order. */
+  trained: text('trained', { mode: 'json' }).$type<string[]>().notNull(),
+  /** v0.1's window place, kept for a rollback's tracker. */
+  left: real('left'),
+  top: real('top'),
+})
+
+/**
+ * Ticks for the week in progress: one row per day and item (or pin), done or not, as v0.1 keeps
+ * unticked cells too. `item` is an item or pin id; a v0.1 tick the plan no longer has keeps its
+ * text as "legacy:<Group>|<Item>". Cleared when the week rolls over.
+ */
+export const checks = sqliteTable(
+  'meal_checks',
+  {
+    day: text('day').notNull(),
+    item: text('item').notNull(),
+    done: integer('done', { mode: 'boolean' }).notNull(),
+    /** When it was ticked, in the owner's local time as v0.1 writes it ("2026-11-04T08:12:33"). */
+    checkedAt: text('checked_at'),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.item] })],
+)
+
+/** Days ended, one per line of v0.1's meal-history.jsonl, in order. */
+export const history = sqliteTable('meal_history', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  date: text('date').notNull(),
+  /** The line's record, as JSON. */
+  record: text('record', { mode: 'json' }).notNull(),
+})
+
+/** Perfect days (YYYY-MM-DD): v0.1's tracker "perfect" map, which the streak counts. */
+export const perfect = sqliteTable('meal_perfect', {
+  date: text('date').primaryKey(),
+})
