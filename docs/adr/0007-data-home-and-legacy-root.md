@@ -4,6 +4,8 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
+> **Since M8 (2026-11-05):** v0.1 is retired. The legacy root is gone: `WIDGETBUTLER_LEGACY_ROOT`, `legacyRoot` and `legacyHub` are no longer read, and core neither imports from nor writes into v0.1's files. The identity and data home decisions stand.
+
 ## Context
 
 v0.1 hard-codes `C:\Users\Ben\widgetbutler`, `C:\Users\Ben\Documents` and `America/Chicago` in many places. The repo checkout doubles as the install folder, and `data\` and `secrets\` live inside it. Parallel Claude sessions in separate worktrees need data that is isolated from Benny's real data. The app identifier and data folder are effectively permanent once an installed build exists: autostart, updater, signing and Credential Manager entries all key off them.

@@ -4,6 +4,8 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
+> **Since M8 (2026-11-05):** v0.1 is deleted, so its separate npm installs, its lint and format exclusions, its Windows syntax job in CI and its verify-from-the-main-checkout rule no longer apply. The rest stands.
+
 ## Context
 
 Until now there were no types, tests, lint, formatting or CI. Several Claude sessions committed straight to `main` in one checkout at the same time. The GitHub repository is private on the Free plan, which does not enforce branch protection on private repositories.

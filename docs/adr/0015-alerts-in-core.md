@@ -4,6 +4,8 @@
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1 is retired, so core sends every alert, and the shadow-mode rule below no longer applies. The rest stands.
+
 ## Context
 
 v0.1's hub sends every Telegram alert itself, with the shared bot token:

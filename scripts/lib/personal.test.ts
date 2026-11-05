@@ -40,8 +40,7 @@ describe('scanFile', () => {
     expect(scanFile('apps/ui/src/hello.tsx', 'samples', names)).toEqual([])
   })
 
-  it('ignores v0.1, the docs and files that are not code', () => {
-    expect(scanFile('hub/hub.mjs', `'${userFolder}'`, [])).toEqual([])
+  it('ignores the docs and files that are not code', () => {
     expect(scanFile('docs/adr/0007.md', `'${userFolder}'`, [])).toEqual([])
     expect(scanFile('apps/core/README.md', `'${zone}'`, [])).toEqual([])
   })

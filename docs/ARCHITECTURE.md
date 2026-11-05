@@ -1,6 +1,6 @@
 # WidgetButler architecture (v2)
 
-WidgetButler is a desktop companion for Windows. It puts small always-on widgets on the desktop, and an assistant (Telegram today) can read and act on everything those widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform being built to replace v0.1. Why each choice was made is in [adr/](adr/README.md). What has been ported so far is in [migration/status.md](migration/status.md). The v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md).
+WidgetButler is a desktop companion for Windows. It puts small always-on widgets on the desktop, and an assistant (Telegram today) can read and act on everything those widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
 
 ## Big picture
 
@@ -16,7 +16,7 @@ flowchart LR
   end
   subgraph Core["apps/core (Node 26, TypeScript, headless)"]
     API[HTTP /v1 + WS /v1/events]
-    Plugins[plugins: actions, jobs, importers]
+    Plugins[plugins: actions, jobs, alerts]
     AI[AI service + caps ledger]
     Asst[Assistant + Telegram]
     DB[(SQLite)]
@@ -30,7 +30,6 @@ flowchart LR
   Asst --> AI
   Asst <--> Telegram[(Telegram)]
   Plugins <--> Ext[(Hue, WHOOP, Ring...)]
-  Core -. forward bridge, during migration .-> Legacy[v0.1 hub :8766]
 ```
 
 - **Core** is the product. It's a headless TypeScript service that owns all behaviour and data. It never depends on the shell, so the same code can later run as a hosted backend.
@@ -39,18 +38,17 @@ flowchart LR
 
 ## Repository layout
 
-| Path                          | What                                                                                                                                                                          |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/core/`                  | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `legacy/` (forward bridge, importers' helpers), `profile/`, `layout/`, `cli.ts` |
-| `apps/desktop/`               | The Tauri 2 shell: `src-tauri/src/{main,core_proc,core_api,windows,tray,shortcuts,selftest}.rs`, `src-tauri/src/win/` (subclass, job object), `capabilities/`                 |
-| `apps/ui/`                    | The Vite + React app with `hub.html` and `widget.html`                                                                                                                        |
-| `packages/sdk/`               | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost`        |
-| `packages/ui/`                | Design tokens and components (below)                                                                                                                                          |
-| `packages/tsconfig/`          | Shared strict TypeScript configs                                                                                                                                              |
-| `plugins/<id>/`               | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/`                                                                               |
-| `scripts/`                    | `gen-plugins`, `check-plugins`, `bundle-core`, `guard-paths`                                                                                                                  |
-| `docs/`                       | This file, ADRs, migration status and checklists, testing checklists                                                                                                          |
-| `hub/`, `widgets/`, `shared/` | **Legacy v0.1.** Frozen: bug and security fixes only. Retired in M8.                                                                                                          |
+| Path                 | What                                                                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/core/`         | The core service: `http/`, `db/`, `secrets/`, `auth/`, `ai/`, `events/`, `jobs/`, `plugins/`, `assistant/`, `telegram/`, `alerts/`, `profile/`, `layout/`, `ops/`, `cli.ts` |
+| `apps/desktop/`      | The Tauri 2 shell: `src-tauri/src/{main,core_proc,core_api,windows,tray,shortcuts,selftest}.rs`, `src-tauri/src/win/` (subclass, job object), `capabilities/`               |
+| `apps/ui/`           | The Vite + React app with `hub.html` and `widget.html`                                                                                                                      |
+| `packages/sdk/`      | `definePlugin`, `defineAction`, `defineJob`, manifest and contract types. `sdk/react` holds the client and the hooks `useAction`, `useQuery`, `useEvent` and `useHost`      |
+| `packages/ui/`       | Design tokens and components (below)                                                                                                                                        |
+| `packages/tsconfig/` | Shared strict TypeScript configs                                                                                                                                            |
+| `plugins/<id>/`      | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/`                                                                             |
+| `scripts/`           | `gen-plugins`, `new-plugin`, `check-plugins`, `check-personal`, `bundle-core`, `dev`, `desktop`, and the guards behind the commit hooks                                     |
+| `docs/`              | This file, ADRs, testing checklists, and the migration history and v0.1 design (`migration/`, `legacy/`)                                                                    |
 
 ## Core
 
@@ -91,18 +89,19 @@ flowchart LR
 
 - An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
 - Token rotation happens in a transaction. The API never returns secret values.
-- Plugins reach only their own secrets (`<id>.<name>`), read-only in shadow mode. They also get image blobs in the data home and one-time OAuth callbacks on ports their manifest declares (ADR-0016).
+- The owner stores keys and tokens with `cli secrets set <name>`, which reads the value from stdin and prints only the name.
+- Plugins reach only their own secrets (`<id>.<name>`). They also get image blobs in the data home and one-time OAuth callbacks on ports their manifest declares (ADR-0016).
 
 **AI** (ADR-0008)
 
 - `@anthropic-ai/sdk` on the native Messages API, with task profiles (model, effort, max tokens) and prompt caching.
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
-- During the migration, the ledger is shared with v0.1's `ai-usage.jsonl`.
+- The ledger is SQLite only (the `ai_usage` table). v0.1's `ai-usage.jsonl` comes in once, through a one-time import command.
 
 **Assistant and Telegram** (ADR-0011)
 
-- **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with v0.1's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
-- **Telegram:** core owns the one `getUpdates` poller once it is cut over. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015). Commands and buttons core doesn't know go to v0.1's hub, which still sends the alerts of widgets not yet ported.
+- **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with the owner's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
+- **Telegram:** core owns the one `getUpdates` poller. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). An unknown command gets a pointer to `/help`. Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015).
 
 **Owner profile**
 
@@ -119,12 +118,11 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 - **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, permissions, settings schema;
 - **contract:** zod schemas for actions, events and settings;
-- **server:** actions, jobs, its own tables (`ctx.db`, named `<id>_...`) and migrations, and an idempotent importer from v0.1 files;
-- **replaces** (a port of a v0.1 widget): the widget and its hub actions. The plugin runs in `shadow` mode until `cli plugins mode <id> write` cuts it over (ADR-0012);
+- **server:** actions, jobs, alerts, and its own tables (`ctx.db`, named `<id>_...`) and migrations;
 - **ui:** React components rendered in a widget window;
 - **tests:** with synthetic fixtures only.
 
-`scripts/check-plugins.mjs` verifies the wiring. The `create-plugin` skill (M2) scaffolds a new plugin.
+`scripts/check-plugins.ts` verifies the wiring, and `pnpm new:plugin <id>` scaffolds a new plugin (the `create-plugin` skill).
 
 ## Shell and windows (ADR-0001, ADR-0010)
 
@@ -143,12 +141,11 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
   - A new setup borrows the newest place on a monitor it still has. A widget with no place goes down the right edge of the primary monitor.
   - Widgets are pulled fully on-screen after a drag, and placed again when monitors or the taskbar change.
   - A widget drags by its header when unlocked (v0.1's pin; widgets start locked), or from anywhere in edit mode (the tray's "Arrange widgets").
-  - v0.1's places and locks come over with `cli layout import-legacy <widget>` at each widget's cutover.
 - **Window security:**
   - Each window type has a capability file. Widget windows may only fit their own window, read and change its lock, and start a drag of it; the hub gets no shell API at all.
   - The CSP allows `connect-src` to core's loopback address only.
   - Each window gets its own token from core, kept in core's memory only (`plugin:<id>` for a widget, admin for the hub). An init script injects it, never a URL or the HTML.
-- **Hotkey:** Ctrl+Alt+Shift+W toggles all widgets while v0.1's tray still holds Win+Shift+W (until M8).
+- **Hotkey:** Win+Shift+W toggles all widgets.
 - **Checks:** a self-test (`--selftest`) checks the window behaviour from Win32 and core's restart; [testing/desktop-checklist.md](testing/desktop-checklist.md) is the full checklist.
 
 ## Design system (`packages/ui`)
@@ -175,27 +172,35 @@ Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider
 - **Consent:** body photos and health data go to the AI only after an explicit consent screen (M6).
 - **Plugin code:** AI-generated or third-party plugins will run sandboxed (iframe + postMessage + permission manifest) under a future ADR. Built-in plugins are trusted code.
 
-## Migration (ADR-0002)
+## Migration (history, ADR-0002)
 
-v0.1 keeps running beside the new platform.
+From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a time. It was retired at M8 (2026-11-05) and deleted from the repo; the tag `v0.1-final` keeps the last commit that had it, and [migration/status.md](migration/status.md) records how each piece moved.
 
-- **Forward bridge:** core exposes each legacy action as `legacy.<name>`. Porting a plugin replaces those proxies with native actions.
-- **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram move to core in M3 (ADR-0011), and until each plugin is ported, Telegram commands and buttons core doesn't know are handed to v0.1.
-- **Each port** follows [migration/cutover-template.md](migration/cutover-template.md): shadow mode, then cutover, with a 7-day rollback.
-- **Single-owner resources** are handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and Win+Shift+W.
+- **Forward bridge:** core exposed each v0.1 hub action as `legacy.<name>`, and each port replaced those proxies with native actions.
+- **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram moved to core in M3 (ADR-0011).
+- **Each port** followed [migration/cutover-template.md](migration/cutover-template.md): shadow mode with a parity check, then a cutover, with a rollback window.
+- **Single-owner resources** were handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and finally Win+Shift+W at M8.
+- **What M8 removed or changed**, once the owner waived the remaining rollback windows:
+  - plugin modes: every plugin runs in write mode, and `replaces`, `ctx.mode()`, the importers, `cli plugins mode`, `cli plugins export` and `secrets export-legacy` are gone;
+  - the forward bridge, the hand-off of Telegram commands and buttons to v0.1's hub, the poller interlock, and the legacy root (`WIDGETBUTLER_LEGACY_ROOT`, `legacyRoot`, `legacyHub`);
+  - secrets: `cli secrets set <name>` stores keys and tokens instead of copying them from v0.1;
+  - Telegram: `/usage` became the usage plugin's command; `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped;
+  - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once (it skips `core:` lines and is safe to run again);
+  - Claude's plan limits: `core\claude-statusline.mjs` (the statusline, or `--save [json]` for a scheduled task) writes `<data home>\claude-limits.json`, which plugins reach through `ctx.dataHome`;
+  - the shell: its own autostart replaced v0.1's Startup shortcut, and it took back Win+Shift+W.
 
 ## Roadmap
 
-| Milestone               | Outcome                                                                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| M0 Foundations          | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0`                                                             |
-| M1 Core                 | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle |
-| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill                                           |
-| M3 Assistant            | Telegram and the tool loop move to core                                                                                                  |
-| M4                      | Weight, Gratitude (Documents export)                                                                                                     |
-| M5                      | Hue, Meal, alerts framework                                                                                                              |
-| M6                      | WHOOP, Physique                                                                                                                          |
-| M7                      | Ring (WebRTC live view)                                                                                                                  |
-| M8                      | Retire v0.1. The finish line: everything runs on the new platform                                                                        |
-| M9 Productize           | Optional, only if the owner decides to sell: onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`              |
-| Later                   | Optional, like M9: sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                              |
+| Milestone               | Outcome                                                                                                                                  | Status          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| M0 Foundations          | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0`                                                             | Done            |
+| M1 Core                 | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle | Done            |
+| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill                                           | Done            |
+| M3 Assistant            | Telegram and the tool loop move to core                                                                                                  | Done            |
+| M4                      | Weight, Gratitude (Documents export)                                                                                                     | Done            |
+| M5                      | Hue, Meal, alerts framework                                                                                                              | Done            |
+| M6                      | WHOOP, Physique                                                                                                                          | Done            |
+| M7                      | Ring (WebRTC live view)                                                                                                                  | Done            |
+| M8                      | Retire v0.1. The finish line: everything runs on the new platform                                                                        | Done 2026-11-05 |
+| M9 Productize           | Optional, only if the owner decides to sell: onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`              | Optional        |
+| Later                   | Optional, like M9: sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                              | Optional        |

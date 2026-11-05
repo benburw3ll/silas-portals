@@ -5,6 +5,8 @@
 - Deciders: Benny, drafted by Claude
 - Supersedes: the export defaults in [ADR-0012](0012-plugin-data-modes-exports.md)
 
+> **Since M8 (2026-11-05):** v0.1 is retired, so the shadow imports, `ctx.legacyDocuments` and the rollback (`cli plugins export`) are gone. The database stays the only copy.
+
 ## Context
 
 ADR-0012 had plugins export readable copies of their data, in v0.1's formats, to Documents and to OneDrive whenever the owner hadn't chosen folders. That kept a rollback simple: v0.1 could read the copies again as they were.

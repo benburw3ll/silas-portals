@@ -4,6 +4,8 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
+> **Since M8 (2026-11-05):** v0.1 is retired, so plugins no longer have a legacy importer. The rest stands.
+
 ## Context
 
 In v0.1 a widget's code is spread across `widgets\<key>\` (UI and helpers), `tools.mjs` (bot tools), the panel and the hub. The manifests added on 2026-11-01 (`widget.json` + `hub/registry.mjs`) started gathering it together. The product needs a unit that adds a widget, its data, its integrations and its assistant tools in one place, and that a user can turn on or off.

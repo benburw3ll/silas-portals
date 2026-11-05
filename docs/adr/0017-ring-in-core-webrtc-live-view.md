@@ -4,6 +4,8 @@
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1's Ring server, shadow mode, `cli secrets import-legacy` and `secrets export-legacy` are gone, so the plugin always runs its own Ring client and gets its token from its own sign-in. The rest stands.
+
 ## Context
 
 M7 ports v0.1's Ring widget. v0.1 runs a separate Node server on 127.0.0.1:8765 (`widgets/ring/server.mjs`) that holds one `RingApi` from ring-client-api, an unofficial client for Ring's private API. The widget, the hub's tools and the hub's alerts all go through that server.

@@ -94,52 +94,23 @@ Your doorbell app has never heard of your meal plan, and your scale has never se
 | AI            | Claude, with prompt caching and a cost ledger                                                               |
 | Assistant     | A Telegram bot whose tools are the plugins' actions                                                         |
 
-WidgetButler is mid-rebuild. v0.1 (PowerShell widgets and a Node hub) still runs most widgets while each one is ported to the new platform. Usage, Weight, Gratitude and the assistant have moved so far: see [migration status](docs/migration/status.md).
+This is the second WidgetButler. The first, v0.1, was PowerShell widgets and a Node hub; every widget and the assistant moved to this platform one at a time, and v0.1 was retired on 2026-11-05 (the tag `v0.1-final` keeps it). How each piece moved is in [migration history](docs/migration/status.md).
 
 ## 🛠️ For developers
 
-| Read                                                 | For                                                                            |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------ |
-| [AGENTS.md](AGENTS.md)                               | How to work in this repo: hard rules, workflow, legacy runbook. Read it first. |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | The target design and roadmap                                                  |
-| [docs/adr/](docs/adr/README.md)                      | Why each technical decision was made                                           |
-| [docs/migration/status.md](docs/migration/status.md) | Which widgets are ported                                                       |
+| Read                                                 | For                                                                                |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [AGENTS.md](AGENTS.md)                               | How to work in this repo: hard rules, workflow, verifying a change. Read it first. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)         | The design and the roadmap                                                         |
+| [docs/adr/](docs/adr/README.md)                      | Why each technical decision was made                                               |
+| [docs/migration/status.md](docs/migration/status.md) | How each v0.1 widget moved over (history)                                          |
 
 ```bash
 pnpm install
 pnpm check
 ```
 
-- `apps/`, `packages/`, `plugins/`: the new platform, a pnpm workspace. See AGENTS.md "New platform".
-- `hub/`, `widgets/`, `shared/`: legacy v0.1. Frozen: bug and security fixes only.
-- `docs/`: architecture, ADRs, migration notes. `docs/legacy/` holds the v0.1 design.
-- `data/`, `secrets/`, `archive/`: runtime state, keys and old files. Gitignored, never committed.
+- `apps/`, `packages/`, `plugins/`: the app, a pnpm workspace. See AGENTS.md "Platform".
+- `docs/`: architecture, ADRs, testing checklists, and the migration history. `docs/legacy/` holds the v0.1 design.
+- `data/`, `secrets/`, `archive/`: gitignored and never committed. The app keeps its data in `%LOCALAPPDATA%\WidgetButler`, outside the repo.
 - `docs/readme/`: the pictures above. They're HTML mockups with made-up data (`docs/readme/src/`); `node docs/readme/src/render.mjs` re-renders them with a local Chrome or Edge.
-
-<details>
-<summary><b>v0.1 at a glance</b> (the legacy widgets, their folders and data)</summary>
-
-<br />
-
-Usage, Weight and Gratitude are cut over to the new platform; their v0.1 folders stay until rollback ends. See [migration status](docs/migration/status.md).
-
-| Widget             | Folder              | What it shows                                                                                                                                                         | Data                                                                               |
-| ------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Usage              | `widgets/usage`     | Codex limits, Claude plan limits, Claude API spend vs. the AI caps                                                                                                    | hub `GET /ai/usage` (`data/ai-usage.jsonl`), `data/claude-limits.json`             |
-| Gratitude          | `widgets/gratitude` | Daily gratitude prompts + AI reflection                                                                                                                               | `Documents/Gratitude`, `data/gratitude-prompts.json`, `data/reflection-cache.json` |
-| Physique           | `widgets/physique`  | Photo check-ins, AI "Judge me", inspiration                                                                                                                           | `Documents/Physique`                                                               |
-| Hue                | `widgets/hue`       | Rooms, colour picker, AI mood, on-for time                                                                                                                            | Hue bridge, `secrets/hue.json`, `data/hub/hue-onsince.json`                        |
-| Meal plan & split  | `widgets/meal`      | Meals/supplements/pins, split, End day, AI edit/ask                                                                                                                   | `data/meal-plan.json`, `data/meal-tracker.json`                                    |
-| Weight             | `widgets/weight`    | Daily weigh-in, 4 Grafana-style panels                                                                                                                                | `Documents/Weight/weight-log.csv`                                                  |
-| Ring               | `widgets/ring`      | Doorbell snapshot, events, live view (local server on 127.0.0.1:8765)                                                                                                 | `secrets/ring-token.json`, `data/ring/`                                            |
-| WHOOP              | `widgets/whoop`     | Recovery, strain, sleep dials + 7-day chart                                                                                                                           | `secrets/whoop-*.json`, `data/whoop/latest.json`                                   |
-| Hub / Telegram bot | `hub`               | Plain-language messages routed by Claude to the right widget's tools, `/status` `/restart` `/hue` `/ring` `/usage` `/meal` `/rules`, alerts, hub window from the tray | `data/hub/` (`bot.json` = bot settings), `secrets/telegram.json`                   |
-
-- **Startup:** the shortcut `Startup\WidgetButler.lnk` runs `hub\start-hub.vbs`, which starts `node hub\hub.mjs` hidden. The hub's supervisor then starts every widget and the Ring server.
-- **Hub window:** left-click the tray icon. It has three tabs: **Widgets** (run/show/hide), **Bot** (owner, rules, tool switches, alerts, limits, the full system prompt) and **Usage** (AI spend). Win+Shift+W toggles all widgets.
-- **AI:** Claude through the hub gateway (`POST /ai/chat`), capped at $1/day, $5/month and $5 total.
-- **After a fresh clone:** run `npm install` in `hub\` and in `widgets\ring\`.
-
-Details (layout, data files, restart, verify) are in AGENTS.md under "Legacy v0.1".
-
-</details>

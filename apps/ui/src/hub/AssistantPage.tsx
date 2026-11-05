@@ -136,8 +136,8 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
     <>
       <Card title="Your rules" accent="gold">
         <p className={styles.muted}>
-          Standing instructions it follows on every message. In a chat, say “from now on …” to
-          teach it a new one; it shows up here.
+          Standing instructions it follows on every message. In a chat, say “from now on …” to teach
+          it a new one; it shows up here.
         </p>
         <ul className={styles.rules}>
           {rules.map((r, i) => (
@@ -247,7 +247,10 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
             max={500}
             value={draft.limits.asksPerDay}
             onChange={(e) => {
-              setDraft({ ...draft, limits: { ...draft.limits, asksPerDay: num(e.currentTarget.value) } })
+              setDraft({
+                ...draft,
+                limits: { ...draft.limits, asksPerDay: num(e.currentTarget.value) },
+              })
             }}
           />
         </label>
@@ -259,7 +262,10 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
             max={20}
             value={draft.limits.memoryTurns}
             onChange={(e) => {
-              setDraft({ ...draft, limits: { ...draft.limits, memoryTurns: num(e.currentTarget.value) } })
+              setDraft({
+                ...draft,
+                limits: { ...draft.limits, memoryTurns: num(e.currentTarget.value) },
+              })
             }}
           />
         </label>
@@ -300,7 +306,10 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
             step={512}
             value={draft.model.maxTokens}
             onChange={(e) => {
-              setDraft({ ...draft, model: { ...draft.model, maxTokens: num(e.currentTarget.value) } })
+              setDraft({
+                ...draft,
+                model: { ...draft.model, maxTokens: num(e.currentTarget.value) },
+              })
             }}
           />
         </label>
@@ -532,8 +541,7 @@ function TryCard() {
       ).output,
   })
   const reset = useMutation<unknown, CoreError>({
-    mutationFn: () =>
-      client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),
+    mutationFn: () => client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),
     onSuccess: () => {
       ask.reset()
     },

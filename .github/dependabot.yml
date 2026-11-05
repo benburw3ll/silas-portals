@@ -1,5 +1,4 @@
-# Monthly, grouped updates for the new platform's npm packages and the CI actions.
-# Legacy v0.1 (hub/, widgets/ring/) is frozen and not listed here.
+# Monthly, grouped updates for the workspace's npm packages and the CI actions.
 version: 2
 updates:
   - package-ecosystem: npm

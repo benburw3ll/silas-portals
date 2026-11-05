@@ -4,6 +4,8 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
+> **Since M8 (2026-11-05):** nothing is copied from v0.1 any more. Keys and tokens are stored with `cli secrets set <name>`, which reads the value from stdin and prints only the name; rotating tokens come from their plugin's own sign-in. The rest stands.
+
 ## Context
 
 v0.1 keeps every secret as plain JSON in `secrets\`: the hub tokens, the Telegram token, the Claude key, the Hue key, the WHOOP client secret and tokens, and the Ring refresh token. Ring and WHOOP tokens rotate on every refresh. Windows Credential Manager limits each entry to 2560 bytes, and keyring libraries store text as UTF-16, so the real limit is about 1280 characters. That is too small for some rotating token pairs.

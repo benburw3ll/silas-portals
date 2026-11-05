@@ -4,6 +4,8 @@
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1 is retired. The forward bridge's `legacy.*` tools, v0.1's areas, the importers, the hand-off of commands and buttons to v0.1's hub and the poller interlock are gone; tokens are stored with `cli secrets set`. `/usage` is the usage plugin's command, `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped, and an unknown command gets a pointer to `/help`. The rest stands.
+
 ## Context
 
 v0.1's hub runs the Telegram bot (`hub/bot.mjs`):

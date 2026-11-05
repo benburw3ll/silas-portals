@@ -1,5 +1,7 @@
 ﻿# WidgetButler target architecture
 
+> **History.** This is v0.1's design, kept for reference. v0.1 was retired at M8 (2026-11-05) and its code deleted; the tag `v0.1-final` keeps it. The current design is [docs/ARCHITECTURE.md](../ARCHITECTURE.md).
+
 Maintained with Claude (Claude Code); agent instructions are in `AGENTS.md`.
 
 ## Goal

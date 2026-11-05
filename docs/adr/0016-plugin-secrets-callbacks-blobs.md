@@ -4,6 +4,8 @@
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1 is retired, so the shadow-mode rules below no longer apply, and the registry no longer refuses v0.1's ports. The rest stands.
+
 ## Context
 
 M6 ports v0.1's WHOOP and Physique widgets. Neither fits the plugin context as it stood.

@@ -1,5 +1,7 @@
 # Cutover checklist: `<plugin>`
 
+> **Historical.** This was the checklist for moving a v0.1 widget to a plugin, used from M2 to M7. v0.1 was retired at M8 (2026-11-05), so it no longer applies, and several of the commands and switches it names are gone. It is kept as the record of how each port was done ([status.md](status.md)).
+
 Copy this into the cutover PR description and tick every box. The rules are in [ADR-0002](../adr/0002-strangler-migration.md).
 
 ## Before

@@ -4,6 +4,8 @@
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** there are no plugin modes: every plugin runs in write mode. `replaces`, `ctx.mode()`, re-imports, parity checks, `cli plugins mode` and `cli plugins export` are gone. Tables, `ctx.db` and exports stand, with ADR-0013's defaults.
+
 ## Context
 
 M4 ports v0.1's Weight and Gratitude widgets. They are the first plugins that own personal records, not just a view of someone else's data:

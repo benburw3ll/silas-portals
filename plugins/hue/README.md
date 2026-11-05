@@ -4,7 +4,7 @@ Philips Hue lights through the bridge on the home network: rooms and zones with 
 
 ## Where the data comes from
 
-- **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, copied from v0.1's `secrets\hue.json` by `cli secrets import-legacy`; the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.
+- **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, JSON with `bridge` and `username`, stored with `cli secrets set hue.bridge` (the value on stdin); the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.
 - **On-for times:** `hue_onsince` (room id, name, since). The poll keeps it: a room seen on gets a time, kept until the room is seen off.
 
 ## Actions

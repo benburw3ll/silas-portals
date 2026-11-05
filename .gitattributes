@@ -1,11 +1,7 @@
-# Text is stored with LF; Windows scripts are checked out with CRLF.
+# Text is stored with LF; cmd.exe scripts are checked out with CRLF, which it needs.
 * text=auto eol=lf
-*.ps1 text eol=crlf
-*.psm1 text eol=crlf
 *.cmd text eol=crlf
 *.bat text eol=crlf
-*.vbs text eol=crlf
-*.sln text eol=crlf
 
 *.png binary
 *.jpg binary
@@ -13,9 +9,3 @@
 *.icns binary
 *.pdf binary
 *.woff2 binary
-
-# Legacy v0.1 stays byte-for-byte as committed (some files are Windows-1252 or have mixed
-# line endings). It is retired in M8 rather than normalized.
-/hub/** -text
-/widgets/** -text
-/shared/** -text

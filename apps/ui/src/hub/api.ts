@@ -47,7 +47,12 @@ export const Plugins = z.object({
 
 export const Actions = z.object({
   actions: z.array(
-    z.object({ name: z.string(), description: z.string(), mutates: z.boolean(), tool: z.boolean() }),
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      mutates: z.boolean(),
+      tool: z.boolean(),
+    }),
   ),
 })
 
@@ -177,4 +182,3 @@ export const AskOutput = z.object({
     stop: z.string(),
   }),
 })
-
