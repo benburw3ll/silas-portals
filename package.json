@@ -18,7 +18,8 @@
     "bundle:core": "node scripts/bundle-core.ts",
     "dev": "node scripts/dev.ts",
     "desktop": "node scripts/desktop.ts",
-    "check": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    "silas": "node apps/core/src/cli.ts",
+    "check": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && node scripts/check-old-name.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "catalog:",

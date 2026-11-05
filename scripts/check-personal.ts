@@ -1,32 +1,12 @@
 // pnpm check step: refuses personal values in the new platform's code (see lib/personal.ts).
 // The owner's name comes from profile.local.json in this checkout, when there is one.
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readText, repoFiles } from './lib/files.ts'
 import { ownerNameWords, scanFile } from './lib/personal.ts'
 
-const read = (file: string): string | null => {
-  try {
-    return readFileSync(file, 'utf8')
-  } catch {
-    return null
-  }
-}
+const names = ownerNameWords(readText('profile.local.json'))
 
-// Tracked files plus new ones not yet added, so a check before committing sees them too.
-const files = execFileSync(
-  'git',
-  ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-  {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  },
-)
-  .split('\0')
-  .filter(Boolean)
-const names = ownerNameWords(read('profile.local.json'))
-
-const findings = files.flatMap((f) => {
-  const text = read(f)
+const findings = repoFiles().flatMap((f) => {
+  const text = readText(f)
   return text === null ? [] : scanFile(f, text, names)
 })
 
