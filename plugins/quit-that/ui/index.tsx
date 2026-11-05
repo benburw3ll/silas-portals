@@ -1,0 +1,810 @@
+// Quit That's widget: one card per habit with today's count against the step-down limit, the last
+// use (ticking), a verdict and 14 days of history. "I want one" opens the check-in: where things
+// stand, the benefits of waiting (or a fresh AI take), then "Having one" or "I'll wait", with an
+// undo for a while. The gear edits a habit: name, Telegram aliases, plan, benefits, the fresh AI
+// switch, and archiving. + adds a habit, and has Claude draft its benefits.
+import type { CoreError } from '@widgetbutler/sdk/client'
+import { useAction, useConnection, useOwner, useQuery } from '@widgetbutler/sdk/react'
+import {
+  Button,
+  Card,
+  ProgressBar,
+  Sparkline,
+  StaleBadge,
+  Toggle,
+  WidgetFrame,
+  type Tone,
+} from '@widgetbutler/ui'
+import { useEffect, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
+import type { z } from 'zod'
+import {
+  addHabit,
+  archiveHabit,
+  checkIn,
+  dashboard,
+  draftBenefits,
+  freshTake,
+  log,
+  MAX_ALIASES,
+  MAX_BENEFITS,
+  setBenefits,
+  undo,
+  UNDO_MINUTES,
+  updated,
+  updateHabit,
+  type Benefit,
+  type LogResult,
+  type PlanSettings,
+  type Verdict,
+} from '../contract.ts'
+import {
+  benefitsFor,
+  duration,
+  lastLine,
+  limitLine,
+  minutesSince,
+  ordinal,
+  shortDay,
+  VERDICT_EMOJI,
+  VERDICT_LABEL,
+} from '../shared.ts'
+
+type Data = z.output<(typeof dashboard)['output']>
+type Row = Data['habits'][number]
+type HabitData = Row['habit']
+type StatusData = Row['status']
+type Plan = z.output<typeof PlanSettings>
+type BenefitData = z.output<typeof Benefit>
+
+const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
+
+const TONE: Record<z.output<typeof Verdict>, Tone> = {
+  measuring: 'info',
+  moderation: 'good',
+  'cutting-down': 'good',
+  excessive: 'bad',
+}
+
+const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11, margin: '4px 0' }
+const row: CSSProperties = { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }
+const field: CSSProperties = {
+  padding: '5px 8px',
+  borderRadius: 8,
+  border: '1px solid var(--wb-control-border)',
+  background: 'var(--wb-track)',
+  color: 'var(--wb-text)',
+  font: 'inherit',
+  minWidth: 0,
+}
+const number: CSSProperties = { ...field, width: 52 }
+const alert: CSSProperties = { ...muted, color: 'var(--wb-tone-warn-to)' }
+
+/** The time now, again every minute, so "ago" and "in" times move on their own. */
+function useNow(everyMs = 60_000): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date())
+    }, everyMs)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [everyMs])
+  return now
+}
+
+const splitAliases = (text: string) =>
+  text
+    .split(',')
+    .map((a) => a.trim())
+    .filter((a) => a !== '')
+
+export default function Widget() {
+  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const offline = useConnection() === 'offline'
+  const [adding, setAdding] = useState(false)
+  const data = query.data
+  const total = data?.habits.reduce((n, h) => n + h.status.count, 0) ?? 0
+  const waited = data?.habits.reduce((n, h) => n + h.status.waited, 0) ?? 0
+  return (
+    <WidgetFrame
+      family="glass"
+      title="Quit That"
+      width={340}
+      subtitle={
+        data === undefined
+          ? 'Loading…'
+          : data.habits.length === 0
+            ? 'Nothing tracked yet'
+            : `${String(total)} today · ${String(waited)} waited out`
+      }
+      actions={
+        <>
+          <Button
+            aria-label={adding ? 'Close the new habit form' : 'Add a habit'}
+            onClick={() => {
+              setAdding((a) => !a)
+            }}
+          >
+            {adding ? '×' : '+'}
+          </Button>
+          <StaleBadge
+            updatedAt={data === undefined ? null : new Date(data.updatedAt)}
+            staleAfterMs={30 * 60_000}
+            offline={offline}
+          />
+        </>
+      }
+    >
+      {query.error !== null && <p role="alert">{query.error.message}</p>}
+      {adding && (
+        <AddHabit
+          onDone={() => {
+            setAdding(false)
+          }}
+        />
+      )}
+      {data?.habits.length === 0 && !adding && (
+        <Card>
+          <p style={{ margin: 0 }}>
+            Add something you want to quit or cut down on with <b>+</b>. Then check in here, or send
+            its name to the bot, before each one.
+          </p>
+        </Card>
+      )}
+      {data?.habits.map((r) => (
+        <HabitCard key={r.habit.id} data={r} />
+      ))}
+    </WidgetFrame>
+  )
+}
+
+/** The plan under the bar: "Measuring, day 3 of 7", "Drops to 4 on Mon, Nov 10", "At your goal". */
+function planMeta(s: StatusData): string {
+  const { plan } = s
+  if (plan.phase === 'measuring') {
+    const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
+    return `Measuring your usual amount, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
+  }
+  if (plan.phase === 'goal') return plan.limit === 0 ? 'At your goal: none' : 'At your goal'
+  const next =
+    plan.nextStepOn === null || plan.nextLimit === null
+      ? ''
+      : `Drops to ${String(plan.nextLimit)} on ${shortDay(plan.nextStepOn)}`
+  return plan.held ? `${next} (last step held: over too often)` : next
+}
+
+function HabitCard({ data }: { data: Row }) {
+  const timeZone = useOwner()?.timeZone ?? 'UTC'
+  const now = useNow()
+  const [view, setView] = useState<'card' | 'check-in' | 'settings'>('card')
+  const { habit, status: s } = data
+  const tone = TONE[s.verdict]
+  const limit = s.plan.limit
+  const filled =
+    limit === null
+      ? null
+      : limit === 0
+        ? s.count > 0
+          ? 100
+          : 0
+        : Math.min(100, (s.count / limit) * 100)
+  const close = () => {
+    setView('card')
+  }
+  return (
+    <Card
+      title={habit.name}
+      accent={tone}
+      aside={
+        <span style={{ fontSize: 11 }}>
+          {VERDICT_EMOJI[s.verdict]} {VERDICT_LABEL[s.verdict]}
+        </span>
+      }
+    >
+      <ProgressBar
+        value={filled}
+        label="Today"
+        valueText={
+          limit === null ? `${String(s.count)} so far` : `${String(s.count)} of ${String(limit)}`
+        }
+        meta={planMeta(s)}
+        tone={tone}
+      />
+      <div style={{ ...row, justifyContent: 'space-between' }}>
+        <p style={muted}>{lastLine(s, timeZone, now)}</p>
+        <Sparkline
+          values={data.last14}
+          label={`${habit.name}: uses on each of the last 14 days`}
+          tone={tone}
+          width={70}
+          height={18}
+        />
+      </div>
+      {view === 'check-in' && <CheckInPanel habit={habit} onClose={close} />}
+      {view === 'settings' && <Settings habit={habit} onClose={close} />}
+      {view === 'card' && (
+        <div style={row}>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setView('check-in')
+            }}
+          >
+            I want one
+          </Button>
+          <Button
+            aria-label={`Settings for ${habit.name}`}
+            onClick={() => {
+              setView('settings')
+            }}
+          >
+            ⚙
+          </Button>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function BenefitList({
+  benefits,
+  lastAt,
+  now,
+}: {
+  benefits: readonly BenefitData[]
+  lastAt: string | null
+  now: Date
+}) {
+  const { earned, ahead } = benefitsFor(benefits, minutesSince(lastAt, now))
+  if (earned.length === 0 && ahead.length === 0) {
+    return <p style={muted}>No benefits saved yet: add them with ⚙.</p>
+  }
+  return (
+    <>
+      <p style={{ margin: '6px 0 2px', fontWeight: 600 }}>If you wait</p>
+      <ul style={{ margin: 0, paddingLeft: 16 }}>
+        {earned.map((b) => (
+          <li key={`e${String(b.afterMinutes)}${b.text}`}>
+            ✓ Already ({duration(b.afterMinutes)}): {b.text}
+          </li>
+        ))}
+        {ahead.map((b) => (
+          <li key={`a${String(b.afterMinutes)}${b.text}`}>
+            In {duration(b.inMinutes)}: {b.text}
+          </li>
+        ))}
+      </ul>
+    </>
+  )
+}
+
+function loggedMessage(r: z.output<typeof LogResult>): string {
+  if (r.alreadyLogged) return 'Already logged from this check-in.'
+  if (r.kind === 'waited') {
+    return `⏳ Waited out: ${r.waited === 1 ? '1 urge' : `${String(r.waited)} urges`} today.`
+  }
+  const where =
+    r.limit === null
+      ? ' Measuring this week, so no limit yet.'
+      : r.count < r.limit
+        ? ` ${String(r.limit - r.count)} left under today's limit.`
+        : r.count === r.limit
+          ? " That's today's limit."
+          : ` That's ${String(r.count - r.limit)} over today's limit.`
+  return `✅ Logged: your ${ordinal(r.count)} today.${where}`
+}
+
+function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => void }) {
+  const now = useNow()
+  const start = useAction(checkIn)
+  const fresh = useAction(freshTake)
+  const decide = useAction(log, { invalidates: [dashboard] })
+  const back = useAction(undo, { invalidates: [dashboard] })
+  const [logged, setLogged] = useState<{ entryId: number; text: string; at: number } | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const { mutate: begin } = start
+  const { mutate: askFresh } = fresh
+  useEffect(() => {
+    begin(
+      { habit: habit.id },
+      {
+        onSuccess: (s) => {
+          if (s.freshAi) askFresh({ habit: habit.id })
+        },
+      },
+    )
+  }, [begin, askFresh, habit.id])
+
+  const s = start.data
+  const choose = (kind: 'had' | 'waited') => {
+    if (s === undefined) return
+    decide.mutate(
+      { habit: habit.id, kind, checkInId: s.checkInId },
+      {
+        onSuccess: (r) => {
+          setLogged({ entryId: r.entryId, text: loggedMessage(r), at: Date.now() })
+        },
+        onError: (err: CoreError) => {
+          setMessage(err.message)
+        },
+      },
+    )
+  }
+  const canUndo =
+    logged !== null && now.getTime() - logged.at < UNDO_MINUTES * 60_000 && !back.isSuccess
+
+  let body: ReactNode
+  if (start.error !== null) body = <p role="alert">{start.error.message}</p>
+  else if (s === undefined) body = <p style={muted}>Checking in…</p>
+  else {
+    body = (
+      <>
+        <p style={{ margin: '6px 0 2px' }}>
+          <b>{VERDICT_LABEL[s.verdict]}:</b> {s.reason}
+        </p>
+        <p style={muted}>{limitLine(s)}</p>
+        {s.waited > 0 && <p style={muted}>Urges waited out today: {s.waited}</p>}
+        {fresh.data?.text != null ? (
+          <p style={{ margin: '6px 0', whiteSpace: 'pre-line' }}>✨ {fresh.data.text}</p>
+        ) : (
+          <BenefitList benefits={habit.benefits} lastAt={s.lastAt} now={now} />
+        )}
+        {fresh.isPending && <p style={muted}>Asking for a fresh take…</p>}
+        {fresh.data?.note != null && <p style={muted}>({fresh.data.note})</p>}
+        {fresh.error !== null && <p style={alert}>{fresh.error.message}</p>}
+      </>
+    )
+  }
+
+  return (
+    <section aria-label={`Check-in for ${habit.name}`} style={{ marginTop: 6 }}>
+      {body}
+      {message !== null && (
+        <p role="alert" style={alert}>
+          {message}
+        </p>
+      )}
+      {logged === null ? (
+        <div style={{ ...row, marginTop: 6 }}>
+          <Button
+            variant="primary"
+            disabled={s === undefined || decide.isPending}
+            onClick={() => {
+              choose('had')
+            }}
+          >
+            Having one
+          </Button>
+          <Button
+            disabled={s === undefined || decide.isPending}
+            onClick={() => {
+              choose('waited')
+            }}
+          >
+            I&apos;ll wait
+          </Button>
+          {s !== undefined && fresh.data === undefined && !fresh.isPending && (
+            <Button
+              onClick={() => {
+                askFresh({ habit: habit.id })
+              }}
+            >
+              ✨ Fresh take
+            </Button>
+          )}
+          <Button onClick={onClose}>Close</Button>
+        </div>
+      ) : (
+        <>
+          <p role="status" style={{ margin: '6px 0' }}>
+            {back.isSuccess ? (back.data.undone ? '↩ Undone.' : back.data.message) : logged.text}
+          </p>
+          <div style={row}>
+            {canUndo && (
+              <Button
+                disabled={back.isPending}
+                onClick={() => {
+                  back.mutate({ entryId: logged.entryId })
+                }}
+              >
+                ↩ Undo
+              </Button>
+            )}
+            <Button variant="primary" onClick={onClose}>
+              Done
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+/** The plan's fields: measure first or a start limit, the goal, and the steps. */
+function PlanFields({ plan, onChange }: { plan: Plan; onChange: (plan: Plan) => void }) {
+  const num = (value: string, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.round(Number(value) || 0)))
+  const measuring = plan.startLimit === null
+  return (
+    <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
+      <legend style={{ ...muted, padding: 0 }}>Step-down plan</legend>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <input
+          type="checkbox"
+          checked={measuring}
+          onChange={(e) => {
+            onChange({
+              ...plan,
+              startLimit: e.currentTarget.checked ? null : Math.max(plan.goal, 5),
+            })
+          }}
+        />
+        Measure my usual amount for a week first
+      </label>
+      {!measuring && (
+        <label style={row}>
+          Start at
+          <input
+            aria-label="Starting daily limit"
+            type="number"
+            min={0}
+            max={100}
+            style={number}
+            value={plan.startLimit ?? 0}
+            onChange={(e) => {
+              onChange({ ...plan, startLimit: num(e.currentTarget.value, 0, 100) })
+            }}
+          />
+          a day
+        </label>
+      )}
+      <div style={row}>
+        <label style={row}>
+          Drop by
+          <input
+            aria-label="Step size"
+            type="number"
+            min={1}
+            max={20}
+            style={number}
+            value={plan.stepBy}
+            onChange={(e) => {
+              onChange({ ...plan, stepBy: num(e.currentTarget.value, 1, 20) })
+            }}
+          />
+        </label>
+        <label style={row}>
+          every
+          <input
+            aria-label="Days between steps"
+            type="number"
+            min={1}
+            max={60}
+            style={number}
+            value={plan.stepEveryDays}
+            onChange={(e) => {
+              onChange({ ...plan, stepEveryDays: num(e.currentTarget.value, 1, 60) })
+            }}
+          />
+          days,
+        </label>
+        <label style={row}>
+          down to
+          <input
+            aria-label="Daily goal"
+            type="number"
+            min={0}
+            max={100}
+            style={number}
+            value={plan.goal}
+            onChange={(e) => {
+              onChange({ ...plan, goal: num(e.currentTarget.value, 0, 100) })
+            }}
+          />
+          a day
+        </label>
+      </div>
+      <p style={muted}>
+        A goal of 0 means quitting. A step is held when you go over on more than 2 days of it.
+      </p>
+    </fieldset>
+  )
+}
+
+function AddHabit({ onDone }: { onDone: () => void }) {
+  const add = useAction(addHabit, { invalidates: [dashboard] })
+  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
+  const [name, setName] = useState('')
+  const [aliases, setAliases] = useState('')
+  const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN)
+  const [error, setError] = useState<string | null>(null)
+  const submit = (e: SyntheticEvent) => {
+    e.preventDefault()
+    if (name.trim() === '') return
+    add.mutate(
+      { name, aliases: splitAliases(aliases), plan },
+      {
+        onSuccess: (habit) => {
+          // Claude drafts the benefits in the background; the card shows them once saved.
+          draft.mutate({ habit: habit.id })
+          onDone()
+        },
+        onError: (err: CoreError) => {
+          setError(err.message)
+        },
+      },
+    )
+  }
+  return (
+    <Card title="New habit">
+      <form onSubmit={submit}>
+        <input
+          aria-label="Habit name"
+          placeholder="What do you want to cut down on?"
+          maxLength={40}
+          value={name}
+          style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+          onChange={(e) => {
+            setName(e.currentTarget.value)
+          }}
+        />
+        <input
+          aria-label="Aliases"
+          placeholder={`Other words for the bot, comma-separated (up to ${String(MAX_ALIASES)})`}
+          value={aliases}
+          style={{ ...field, width: '100%', boxSizing: 'border-box', marginTop: 6 }}
+          onChange={(e) => {
+            setAliases(e.currentTarget.value)
+          }}
+        />
+        <PlanFields plan={plan} onChange={setPlan} />
+        {error !== null && (
+          <p role="alert" style={alert}>
+            {error}
+          </p>
+        )}
+        <div style={row}>
+          <Button type="submit" variant="primary" disabled={add.isPending || name.trim() === ''}>
+            Add
+          </Button>
+          <span style={muted}>Claude then drafts its benefits (under 1¢, once).</span>
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+/** Minutes as a number and a unit, for the benefits editor. */
+const UNITS = [
+  { unit: 'days', minutes: 1440 },
+  { unit: 'h', minutes: 60 },
+  { unit: 'min', minutes: 1 },
+] as const
+type Unit = (typeof UNITS)[number]['unit']
+const split = (minutes: number): { value: number; unit: Unit } => {
+  const u = UNITS.find((x) => minutes % x.minutes === 0) ?? UNITS[2]
+  return { value: minutes / u.minutes, unit: u.unit }
+}
+const toMinutes = (value: number, unit: Unit) =>
+  Math.min(
+    525_600,
+    Math.max(1, Math.round(value * (UNITS.find((x) => x.unit === unit)?.minutes ?? 1))),
+  )
+
+function BenefitEditor({
+  benefits,
+  onChange,
+}: {
+  benefits: BenefitData[]
+  onChange: (benefits: BenefitData[]) => void
+}) {
+  const set = (i: number, patch: Partial<BenefitData>) => {
+    onChange(benefits.map((b, j) => (j === i ? { ...b, ...patch } : b)))
+  }
+  return (
+    <div>
+      {benefits.map((b, i) => {
+        const after = split(b.afterMinutes)
+        // The text on its own line, so it has the widget's width; its timing and kind below.
+        return (
+          <div key={i} style={{ marginBottom: 8 }}>
+            <input
+              aria-label={`Benefit ${String(i + 1)}: text`}
+              placeholder="What waiting this long brings"
+              maxLength={200}
+              style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+              value={b.text}
+              onChange={(e) => {
+                set(i, { text: e.currentTarget.value })
+              }}
+            />
+            <div style={{ ...row, marginTop: 4 }}>
+              <span style={{ ...muted, margin: 0 }}>after</span>
+              <input
+                aria-label={`Benefit ${String(i + 1)}: after`}
+                type="number"
+                min={1}
+                style={number}
+                value={after.value}
+                onChange={(e) => {
+                  set(i, {
+                    afterMinutes: toMinutes(Number(e.currentTarget.value) || 1, after.unit),
+                  })
+                }}
+              />
+              <select
+                aria-label={`Benefit ${String(i + 1)}: unit`}
+                style={field}
+                value={after.unit}
+                onChange={(e) => {
+                  set(i, { afterMinutes: toMinutes(after.value, e.currentTarget.value as Unit) })
+                }}
+              >
+                {UNITS.map((u) => (
+                  <option key={u.unit} value={u.unit}>
+                    {u.unit}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={`Benefit ${String(i + 1)}: kind`}
+                style={field}
+                value={b.kind}
+                onChange={(e) => {
+                  set(i, { kind: e.currentTarget.value === 'physical' ? 'physical' : 'mental' })
+                }}
+              >
+                <option value="mental">mental</option>
+                <option value="physical">physical</option>
+              </select>
+              <Button
+                aria-label={`Remove benefit ${String(i + 1)}`}
+                onClick={() => {
+                  onChange(benefits.filter((_, j) => j !== i))
+                }}
+              >
+                ✕
+              </Button>
+            </div>
+          </div>
+        )
+      })}
+      {benefits.length < MAX_BENEFITS && (
+        <Button
+          onClick={() => {
+            onChange([...benefits, { afterMinutes: 60, kind: 'mental', text: '' }])
+          }}
+        >
+          + Benefit
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void }) {
+  const save = useAction(updateHabit, { invalidates: [dashboard] })
+  const saveBenefits = useAction(setBenefits, { invalidates: [dashboard] })
+  const draft = useAction(draftBenefits, { invalidates: [dashboard] })
+  const remove = useAction(archiveHabit, { invalidates: [dashboard] })
+  const [name, setName] = useState(habit.name)
+  const [aliases, setAliases] = useState(habit.aliases.join(', '))
+  const [plan, setPlan] = useState<Plan>(habit.plan)
+  const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
+  const [confirmArchive, setConfirmArchive] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
+  const busy = save.isPending || saveBenefits.isPending || draft.isPending || remove.isPending
+  const failed = (err: CoreError) => {
+    setError(err.message)
+  }
+
+  const submit = async (e: SyntheticEvent) => {
+    e.preventDefault()
+    setError(null)
+    try {
+      await save.mutateAsync({
+        habit: habit.id,
+        name,
+        aliases: splitAliases(aliases),
+        ...(planChanged ? { plan } : {}),
+      })
+      const kept = benefits.filter((b) => b.text.trim() !== '')
+      if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
+        await saveBenefits.mutateAsync({ habit: habit.id, benefits: kept })
+      }
+      onClose()
+    } catch (err) {
+      failed(err as CoreError)
+    }
+  }
+
+  return (
+    <form
+      aria-label={`Settings for ${habit.name}`}
+      style={{ marginTop: 6 }}
+      onSubmit={(e) => {
+        void submit(e)
+      }}
+    >
+      <input
+        aria-label="Habit name"
+        maxLength={40}
+        value={name}
+        style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+        onChange={(e) => {
+          setName(e.currentTarget.value)
+        }}
+      />
+      <input
+        aria-label="Aliases"
+        placeholder="Other words for the bot, comma-separated"
+        value={aliases}
+        style={{ ...field, width: '100%', boxSizing: 'border-box', marginTop: 6 }}
+        onChange={(e) => {
+          setAliases(e.currentTarget.value)
+        }}
+      />
+      <PlanFields plan={plan} onChange={setPlan} />
+      {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
+      <label style={{ ...row, justifyContent: 'space-between', margin: '6px 0' }}>
+        <span>Fresh AI take on every check-in</span>
+        <Toggle
+          label="Fresh AI take on every check-in"
+          checked={habit.freshAi}
+          disabled={busy}
+          onChange={(on) => {
+            save.mutate({ habit: habit.id, freshAi: on }, { onError: failed })
+          }}
+        />
+      </label>
+      <p style={muted}>
+        Off: ask for one with ✨ when you want it. Either way it costs a small fraction of a cent.
+      </p>
+      <p style={{ margin: '8px 0 4px', fontWeight: 600 }}>Benefits of waiting</p>
+      <BenefitEditor benefits={benefits} onChange={setList} />
+      <div style={{ ...row, marginTop: 6 }}>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            draft.mutate(
+              { habit: habit.id },
+              {
+                onSuccess: (h) => {
+                  setList(h.benefits)
+                },
+                onError: failed,
+              },
+            )
+          }}
+        >
+          {draft.isPending ? 'Drafting…' : 'Re-draft with AI'}
+        </Button>
+      </div>
+      {error !== null && (
+        <p role="alert" style={alert}>
+          {error}
+        </p>
+      )}
+      <div style={{ ...row, marginTop: 8 }}>
+        <Button type="submit" variant="primary" disabled={busy || name.trim() === ''}>
+          Save
+        </Button>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            if (!confirmArchive) {
+              setConfirmArchive(true)
+              return
+            }
+            remove.mutate({ habit: habit.id }, { onError: failed })
+          }}
+        >
+          {confirmArchive ? 'Sure? Archive' : 'Archive'}
+        </Button>
+      </div>
+    </form>
+  )
+}

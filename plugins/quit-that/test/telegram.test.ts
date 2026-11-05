@@ -1,0 +1,143 @@
+// /quit and its claimed messages, run as core runs them (ADR-0014), with synthetic habits.
+import { MAX_BUTTON_DATA_BYTES, type CommandReply, type PluginContext } from '@widgetbutler/sdk'
+import { fakeContext } from '@widgetbutler/sdk/testing'
+import { testDb } from '@widgetbutler/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import { quitThatPlugin } from '../server/index.ts'
+
+const T0 = new Date('2026-03-03T15:00:00.000Z')
+
+function setup() {
+  const instance = quitThatPlugin()
+  const db = testDb(instance.migrations)
+  const make = (now = T0, reply?: string) =>
+    fakeContext({
+      now,
+      db,
+      owner: { timeZone: 'UTC' },
+      ...(reply === undefined ? {} : { reply: () => ({ text: reply }) }),
+    })
+  const command = instance.commands[0]
+  if (command === undefined) throw new Error('no command')
+  const act = async (name: string, input: unknown, ctx: PluginContext = make().ctx) => {
+    const found = instance.actions.find((a) => a.contract.name === name)
+    if (found === undefined) throw new Error(name)
+    return (await found.run(found.contract.input.parse(input), ctx)) as { id: string }
+  }
+  const run = (arg: string, ctx: PluginContext = make().ctx) => command.run(arg, ctx)
+  return { command, make, act, run }
+}
+
+/** Every button's command, as core will send it: "wb:" plus the command, within 64 bytes. */
+function commands(reply: CommandReply): string[] {
+  const all = (reply.buttons ?? []).flat().map((b) => b.command)
+  for (const c of all) {
+    expect(new TextEncoder().encode(`wb:${c}`).length).toBeLessThanOrEqual(MAX_BUTTON_DATA_BYTES)
+  }
+  return all
+}
+
+describe('/quit', () => {
+  it('claims a habit’s name or alias sent alone, and nothing else', async () => {
+    const { command, act, make } = setup()
+    const a = await act('quit-that.addHabit', { name: 'Habit A', aliases: ['ha'] })
+    const ctx = make().ctx
+    const claim = (text: string) => command.claim?.(text, ctx)
+    expect(await claim('habit a')).toBe(`c ${a.id}`)
+    expect(await claim('  HA!! ')).toBe(`c ${a.id}`)
+    expect(await claim('had a habit a today')).toBeNull()
+    expect(await claim(a.id)).toBeNull()
+  })
+
+  it('checks in with where things stand, the benefits, and buttons that log once', async () => {
+    const { act, run } = setup()
+    const a = await act('quit-that.addHabit', { name: 'Habit A', plan: { startLimit: 3 } })
+    await act('quit-that.setBenefits', {
+      habit: a.id,
+      benefits: [
+        { afterMinutes: 30, kind: 'mental', text: 'Calmer.' },
+        { afterMinutes: 240, kind: 'physical', text: 'Steadier.' },
+      ],
+    })
+    await act('quit-that.log', { habit: a.id, at: '2026-03-03T14:00:00Z' })
+
+    const reply = await run(`c ${a.id}`)
+    expect(reply.text).toBe(
+      [
+        '🟢 **Habit A** check-in',
+        '1 of 3 today · drops to 2 on Tue, Mar 10',
+        'Last: 2:00 PM (1h ago)',
+        '**Moderation:** 1 of 3 today.',
+        '',
+        '**If you wait:**',
+        '- ✓ Already (30 min): Calmer.',
+        '- In 3h: Steadier.',
+      ].join('\n'),
+    )
+    const [had, wait, fresh] = commands(reply)
+    expect(had).toMatch(new RegExp(`^/quit had ${a.id} [\\w-]+$`))
+    expect(wait?.replace('wait', 'had')).toBe(had)
+    expect(fresh?.startsWith(`/quit fresh ${a.id} `)).toBe(true)
+
+    const logged = await run((had ?? '').replace('/quit ', ''))
+    expect(logged.text).toBe(
+      "✅ Logged: your 2nd today, at 3:00 PM. 1 left under today's limit of 3.",
+    )
+    const [undo] = commands(logged)
+    expect(undo).toMatch(/^\/quit undo \d+$/)
+    expect((await run((wait ?? '').replace('/quit ', ''))).text).toBe(
+      'Already logged from this check-in (had one).',
+    )
+    expect((await run((undo ?? '').replace('/quit ', ''))).text).toBe('↩ Undone.')
+  })
+
+  it('logs a wait, and says when a habit is over its limit', async () => {
+    const { act, run, make } = setup()
+    const a = await act('quit-that.addHabit', { name: 'Habit A', plan: { startLimit: 1 } })
+    await act('quit-that.log', { habit: a.id, at: '2026-03-03T10:00:00Z' })
+    const check = await run(`c ${a.id}`)
+    expect(check.text.split('\n')[0]).toBe('🛑 **Habit A** check-in')
+    expect(check.text).toContain("**Excessive:** You're at today's limit of 1: one more goes over.")
+    expect(check.text).toContain('No benefits saved yet. Add them in the Quit That widget.')
+    const [, wait] = commands(check)
+    expect((await run((wait ?? '').replace('/quit ', ''), make().ctx)).text).toBe(
+      "⏳ Waited out. That's 1 urge waited out today. 5h since your last one, and counting.",
+    )
+    await act('quit-that.log', { habit: a.id })
+    const over = await run(`c ${a.id}`)
+    expect(over.text).toContain("**Excessive:** 1 over today's limit of 1.")
+    expect(over.text).toContain('Urges waited out today: 1')
+  })
+
+  it('shows a fresh take instead of the benefits when the habit’s switch is on', async () => {
+    const { act, run, make } = setup()
+    const a = await act('quit-that.addHabit', { name: 'Habit A' })
+    await act('quit-that.updateHabit', { habit: a.id, freshAi: true })
+    const f = make(T0, 'Hold on a little longer.')
+    const reply = await run(`c ${a.id}`, f.ctx)
+    expect(reply.text).toContain('\n\n✨ Hold on a little longer.')
+    expect(f.asked).toHaveLength(1)
+    expect(commands(reply).some((c) => c.startsWith('/quit fresh'))).toBe(false)
+  })
+
+  it('lists the habits as buttons, by name too', async () => {
+    const { act, run } = setup()
+    expect((await run('')).text).toBe('No habits yet. Add one in the Quit That widget.')
+    const a = await act('quit-that.addHabit', { name: 'Habit A', plan: { startLimit: 2 } })
+    const b = await act('quit-that.addHabit', { name: 'Habit B' })
+    const list = await run('')
+    expect(list.text).toBe(
+      [
+        '**Quit That**: tap one to check in.',
+        '- Habit A: 0 of 2 today · drops to 1 on Tue, Mar 10',
+        '- Habit B: 0 today · measuring, day 1 of 7 · plan starts Tue, Mar 10',
+      ].join('\n'),
+    )
+    expect(commands(list)).toEqual([`/quit c ${a.id}`, `/quit c ${b.id}`])
+    expect((await run('habit b')).text.split('\n')[0]).toBe('📏 **Habit B** check-in')
+    expect((await run('nothing')).text.split('\n')[0]).toBe(
+      'No habit called "nothing". **Quit That**: tap one to check in.',
+    )
+    expect((await run('c 0000ffff')).text).toBe("That habit isn't tracked any more.")
+  })
+})

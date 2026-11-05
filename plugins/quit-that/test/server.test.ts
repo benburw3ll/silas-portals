@@ -1,0 +1,262 @@
+// Quit That on the server: its actions over an in-memory database, with synthetic habits and a
+// fake Claude.
+import { ActionError, type ActionContract, type PluginContext } from '@widgetbutler/sdk'
+import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
+import { testDb } from '@widgetbutler/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import {
+  addHabit,
+  archiveHabit,
+  checkIn,
+  dashboard,
+  draftBenefits,
+  freshTake,
+  habits,
+  history,
+  log,
+  undo,
+  updateHabit,
+} from '../contract.ts'
+import { quitThatPlugin } from '../server/index.ts'
+
+const T0 = new Date('2026-03-03T15:00:00.000Z')
+const minutes = (n: number) => new Date(T0.getTime() + n * 60_000)
+
+function setup(opts: { freshTimeoutMs?: number } = {}) {
+  const instance = quitThatPlugin(opts)
+  const db = testDb(instance.migrations)
+  const make = (now = T0, more: FakeContextOptions = {}) =>
+    fakeContext({ now, db, owner: { timeZone: 'America/New_York' }, ...more })
+  /** Runs an action as core does: input parsed (defaults applied), output checked. */
+  const call = async <C extends ActionContract>(
+    contract: C,
+    input: z.input<C['input']>,
+    ctx: PluginContext = make().ctx,
+  ): Promise<z.output<C['output']>> => {
+    const found = instance.actions.find((a) => a.contract.name === contract.name)
+    if (found === undefined) throw new Error(contract.name)
+    const out = await found.run(contract.input.parse(input), ctx)
+    return contract.output.parse(out) as z.output<C['output']>
+  }
+  return { instance, make, call }
+}
+
+describe('habits', () => {
+  it('adds habits with a default plan, and finds them by name, alias or id', async () => {
+    const { call, make } = setup()
+    const f = make()
+    const a = await call(addHabit, { name: '  Habit   A ', aliases: ['ha', 'HA', ' '] }, f.ctx)
+    expect(a).toMatchObject({
+      name: 'Habit A',
+      aliases: ['ha'],
+      plan: { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 },
+      planStart: '2026-03-03',
+      benefits: [],
+      freshAi: false,
+    })
+    expect(f.emitted).toEqual([
+      { topic: 'quit-that.updated', payload: { at: T0.toISOString(), habitId: a.id } },
+    ])
+    for (const ref of ['habit a', 'HA!', a.id]) {
+      expect((await call(checkIn, { habit: ref })).habitId).toBe(a.id)
+    }
+    await expect(call(checkIn, { habit: 'nope' })).rejects.toThrow(
+      'No habit called "nope". Yours: Habit A.',
+    )
+  })
+
+  it('refuses a name or alias another habit has, and a goal above the start', async () => {
+    const { call } = setup()
+    await call(addHabit, { name: 'Habit A', aliases: ['one'] })
+    await expect(call(addHabit, { name: 'ONE' })).rejects.toThrow(
+      '"one" already belongs to Habit A.',
+    )
+    await expect(
+      call(addHabit, { name: 'Habit B', plan: { startLimit: 2, goal: 3 } }),
+    ).rejects.toThrow('The goal must be at or below the starting limit.')
+  })
+
+  it('updates a habit: a plan change restarts the plan, and archiving hides it', async () => {
+    const { call, make } = setup()
+    const a = await call(addHabit, { name: 'Habit A', plan: { startLimit: 5 } })
+    const later = make(new Date('2026-03-10T15:00:00Z')).ctx
+    const renamed = await call(updateHabit, { habit: a.id, name: 'Habit B', freshAi: true }, later)
+    expect([renamed.name, renamed.freshAi, renamed.planStart]).toEqual([
+      'Habit B',
+      true,
+      '2026-03-03',
+    ])
+    const replanned = await call(updateHabit, { habit: a.id, plan: { goal: 1 } }, later)
+    expect([replanned.plan, replanned.planStart]).toEqual([
+      { startLimit: 5, goal: 1, stepBy: 1, stepEveryDays: 7 },
+      '2026-03-10',
+    ])
+    await call(archiveHabit, { habit: 'habit b' })
+    expect((await call(habits, {})).habits).toEqual([])
+    await expect(call(checkIn, { habit: a.id })).rejects.toThrow('There are no habits yet.')
+  })
+})
+
+describe('checking in and logging', () => {
+  it('logs a check-in once, however often its decision is sent', async () => {
+    const { call } = setup()
+    await call(addHabit, { name: 'Habit A', plan: { startLimit: 3 } })
+    const c = await call(checkIn, { habit: 'Habit A' })
+    expect(c).toMatchObject({ count: 0, verdict: 'moderation', freshAi: false })
+    const first = await call(log, { habit: 'Habit A', checkInId: c.checkInId })
+    expect(first).toMatchObject({ kind: 'had', count: 1, limit: 3, alreadyLogged: false })
+    const again = await call(log, {
+      habit: 'Habit A',
+      kind: 'waited',
+      checkInId: c.checkInId,
+    })
+    expect(again).toMatchObject({ entryId: first.entryId, kind: 'had', alreadyLogged: true })
+    const waited = await call(log, { habit: 'Habit A', kind: 'waited' })
+    expect(waited).toMatchObject({ count: 1, waited: 1 })
+  })
+
+  it('takes a time earlier today, and refuses the future and over a week back', async () => {
+    const { call } = setup()
+    await call(addHabit, { name: 'Habit A' })
+    const back = await call(log, {
+      habit: 'Habit A',
+      at: '2026-03-03T13:00:00Z',
+    })
+    expect(back.at).toBe('2026-03-03T13:00:00.000Z')
+    await expect(
+      call(log, { habit: 'Habit A', at: '2026-03-03T16:00:00Z' }),
+    ).rejects.toBeInstanceOf(ActionError)
+    await expect(call(log, { habit: 'Habit A', at: '2026-02-20T16:00:00Z' })).rejects.toThrow(
+      'Entries can be logged up to 7 days back.',
+    )
+  })
+
+  it('files an entry under the owner’s day, not the UTC one', async () => {
+    const { call, make } = setup()
+    await call(addHabit, { name: 'Habit A' })
+    // 02:00 UTC on Mar 4 is still Mar 3 in New York.
+    const late = make(new Date('2026-03-04T02:00:00Z')).ctx
+    await call(log, { habit: 'Habit A' }, late)
+    const h = await call(history, { habit: 'Habit A', from: '2026-03-03' }, late)
+    expect(h.habits[0]?.days).toEqual([{ day: '2026-03-03', had: 1, waited: 0, limit: null }])
+  })
+
+  it('undoes an entry for 30 minutes', async () => {
+    const { call, make } = setup()
+    await call(addHabit, { name: 'Habit A' })
+    const one = await call(log, { habit: 'Habit A' })
+    const two = await call(log, { habit: 'Habit A' })
+    expect(await call(undo, { entryId: one.entryId }, make(minutes(29)).ctx)).toEqual({
+      undone: true,
+      message: 'Undone.',
+    })
+    expect(await call(undo, { entryId: one.entryId })).toEqual({
+      undone: false,
+      message: 'Already undone.',
+    })
+    expect((await call(undo, { entryId: two.entryId }, make(minutes(31)).ctx)).undone).toBe(false)
+    expect((await call(checkIn, { habit: 'Habit A' })).count).toBe(1)
+  })
+})
+
+describe('history and the dashboard', () => {
+  it('gives each day with its limit, 14 days by default', async () => {
+    const { call, make } = setup()
+    await call(addHabit, { name: 'Habit A', plan: { startLimit: 4, goal: 2 } })
+    const later = (iso: string) => make(new Date(iso)).ctx
+    await call(log, { habit: 'Habit A' }, later('2026-03-09T15:00:00Z'))
+    await call(log, { habit: 'Habit A' }, later('2026-03-10T15:00:00Z'))
+    await call(log, { habit: 'Habit A', kind: 'waited' }, later('2026-03-10T16:00:00Z'))
+    const h = await call(history, {}, later('2026-03-10T17:00:00Z'))
+    expect([h.from, h.to, h.habits[0]?.had, h.habits[0]?.waited]).toEqual([
+      '2026-02-25',
+      '2026-03-10',
+      2,
+      1,
+    ])
+    expect(h.habits[0]?.days.slice(-3)).toEqual([
+      { day: '2026-03-08', had: 0, waited: 0, limit: 4 },
+      { day: '2026-03-09', had: 1, waited: 0, limit: 4 },
+      { day: '2026-03-10', had: 1, waited: 1, limit: 3 },
+    ])
+    expect(h.habits[0]?.days[0]?.limit).toBeNull()
+    await expect(call(history, { from: '2026-03-02', to: '2026-03-01' })).rejects.toThrow(
+      '"from" must be on or before "to".',
+    )
+    const d = await call(dashboard, {}, later('2026-03-10T17:00:00Z'))
+    expect(d.habits[0]?.last14).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1])
+    expect(d.habits[0]?.status.count).toBe(1)
+  })
+})
+
+describe('AI', () => {
+  it('drafts benefits once, cleaned and sorted, from the habit’s name only', async () => {
+    const { call, make } = setup()
+    await call(addHabit, { name: 'Habit A' })
+    const f = make(T0, {
+      json: () => ({
+        benefits: [
+          { afterMinutes: 1440, kind: 'physical', text: ' A day in.  ' },
+          { afterMinutes: 0, kind: 'mental', text: 'Right away.' },
+          { afterMinutes: 60, kind: 'mental', text: 'right away.' },
+          { afterMinutes: 30, kind: 'mental', text: '' },
+        ],
+      }),
+    })
+    const h = await call(draftBenefits, { habit: 'Habit A' }, f.ctx)
+    expect(h.benefits).toEqual([
+      { afterMinutes: 1, kind: 'mental', text: 'Right away.' },
+      { afterMinutes: 1440, kind: 'physical', text: 'A day in.' },
+    ])
+    expect(f.asked).toHaveLength(1)
+    expect(f.asked[0]).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      messages: [{ role: 'user', content: 'The habit: Habit A' }],
+    })
+    expect(f.asked[0]?.aboutOwner).toBeUndefined()
+    const empty = make(T0, { json: () => ({ benefits: [] }) })
+    await expect(call(draftBenefits, { habit: 'Habit A' }, empty.ctx)).rejects.toThrow(
+      'The AI gave no benefits.',
+    )
+    const garbled = make(T0, { json: () => ({ nope: true }) })
+    await expect(call(draftBenefits, { habit: 'Habit A' }, garbled.ctx)).rejects.toThrow(
+      "Claude's answer couldn't be used. Try again, or add your own.",
+    )
+  })
+
+  it('gives a fresh take, or a note when Claude refuses, fails or is slow', async () => {
+    const { call, make } = setup({ freshTimeoutMs: 20 })
+    await call(addHabit, { name: 'Habit A', plan: { startLimit: 3 } })
+    const ok = make(T0, { reply: () => ({ text: '  Two lines.\nOf advice.  ' }) })
+    expect(await call(freshTake, { habit: 'Habit A' }, ok.ctx)).toEqual({
+      text: 'Two lines.\nOf advice.',
+      note: null,
+    })
+    expect(ok.asked[0]).toMatchObject({ model: 'claude-haiku-5-5', maxTokens: 500 })
+    const content = ok.asked[0]?.messages[0]?.content
+    expect(typeof content === 'string' ? content : '').toContain(
+      "Today so far: 0; today's limit: 3",
+    )
+
+    const with_ = (ask: PluginContext['ai']['ask']) => {
+      const { ctx } = make()
+      return { ...ctx, ai: { ...ctx.ai, ask } }
+    }
+    const capped = with_(() =>
+      Promise.reject(new ActionError('ai_cap', 'The daily AI cap is reached.', 429)),
+    )
+    expect(await call(freshTake, { habit: 'Habit A' }, capped)).toEqual({
+      text: null,
+      note: 'The daily AI cap is reached.',
+    })
+    const broken = with_(() => Promise.reject(new Error('down')))
+    expect((await call(freshTake, { habit: 'Habit A' }, broken)).note).toMatch(
+      /^The AI isn't answering right now/,
+    )
+    const slow = with_(() => new Promise(() => undefined))
+    expect((await call(freshTake, { habit: 'Habit A' }, slow)).note).toMatch(
+      /^The AI took too long/,
+    )
+  })
+})

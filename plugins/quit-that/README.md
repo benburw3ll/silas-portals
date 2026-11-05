@@ -1,0 +1,83 @@
+# Quit That
+
+Habits the owner wants to quit or cut down on. The rule it supports: before each one, check in.
+
+- **The check-in** is a click in the widget, or the habit's name (or an alias) sent alone to the bot. It shows:
+  - today's count against today's limit;
+  - when the last one was, and the usual gap;
+  - a verdict, with the numbers behind it;
+  - the urges waited out today;
+  - the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
+- **Then a decision:** **Having one** logs a use; **I'll wait** logs an urge waited out. Nothing is logged until one is chosen, and each check-in logs once, however often its button is pressed. An entry can be undone for 30 minutes.
+
+It is a new plugin, not a port: it replaces nothing in v0.1 and runs in write mode from the start. It uses the Glass family.
+
+## The step-down plan
+
+Each habit has a plan, worked out from the plan and the history alone (`server/plan.ts`):
+
+- **A start:** either a daily limit, or "measure first": a 7-day baseline week of tracking only, after which the plan starts at that week's daily average, rounded up.
+- **Steps:** every `stepEveryDays` days (7 by default) the limit drops by `stepBy` (1), down to the `goal` (0, quitting).
+- **Holds:** a step is held, keeping the limit, when the limit was passed on more than 2 days of the period that just ended.
+- Changing a plan restarts it from today. The history stays.
+
+## The verdict
+
+`server/pattern.ts`, one of:
+
+| Verdict          | When                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| **Measuring**    | During the baseline week.                                                          |
+| **Excessive**    | One more now would go over today's limit (or it's already over).                   |
+| **Cutting down** | Under the limit, and the daily average over the last 7 days is below the 7 before. |
+| **Moderation**   | Under the limit, but the average isn't dropping.                                   |
+
+Averages skip days before the habit was added, and need 3 days of history.
+
+## Telegram (ADR-0014)
+
+Core answers these without the assistant, so they cost no AI unless a fresh take is on or asked for.
+
+- **A habit's name or alias, sent alone:** the check-in. Case, spacing and end punctuation don't matter. Anything longer still goes to the assistant.
+- **`/quit`:** every habit with today's count, as buttons. **`/quit <name>`:** that habit's check-in.
+- **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. They carry ids only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
+
+## AI
+
+Always through `ctx.ai`, so capped and counted as `core:quit-that`. The prompts are generic; Claude gets the habit's name and the numbers, never the owner's profile.
+
+| Action                    | When                                                                                  | Model, limits                                | Cost                   |
+| ------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------- |
+| `quit-that.draftBenefits` | Once, when a habit is added in the widget, and on "Re-draft with AI"                  | Sonnet 5.5, effort low, 1,500 tokens at most | Under 1¢ (about 0.7¢)  |
+| `quit-that.freshTake`     | On the ✨ button, or on every check-in while the habit's "Fresh AI take" switch is on | Haiku 5.5, effort low, 500 tokens at most    | A small fraction of 1¢ |
+
+A fresh take that's refused (a cap reached), fails or takes over 10 seconds falls back to the saved benefits, with a note saying why.
+
+## Actions and event
+
+| Name                                                                | What                                                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `quit-that.habits {}`                                               | Every habit with today's status, without the benefits. A Claude tool.                                              |
+| `quit-that.checkIn { habit }`                                       | The check-in, with a `checkInId`. Logs nothing. A Claude tool.                                                     |
+| `quit-that.log { habit, kind?, at?, checkInId? }`                   | Logs "had" (the default) or "waited", now or up to 7 days back; once per `checkInId`. Changes data. A Claude tool. |
+| `quit-that.history { habit?, from?, to? }`                          | Each day's uses, waits and limit: 14 days by default, 366 at most. A Claude tool.                                  |
+| `quit-that.addHabit { name, aliases?, plan? }`                      | Starts tracking a habit (default plan: measure first, then −1 every 7 days to 0). Changes data. A Claude tool.     |
+| `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan) or switches the fresh take. Changes data. A Claude tool.                   |
+| `quit-that.archiveHabit { habit }`                                  | Stops tracking; the history stays. Not a tool.                                                                     |
+| `quit-that.setBenefits { habit, benefits }`                         | Replaces the benefits (the widget's editor). Not a tool.                                                           |
+| `quit-that.draftBenefits { habit }`                                 | Has Claude draft the benefits. Not a tool.                                                                         |
+| `quit-that.freshTake { habit }`                                     | A fresh AI take, or a note. Not a tool.                                                                            |
+| `quit-that.undo { entryId }`                                        | Removes an entry logged in the last 30 minutes. Not a tool.                                                        |
+| `quit-that.dashboard {}`                                            | Everything the widget shows, with 14 days of counts per habit. Not a tool.                                         |
+| `quit-that.updated`                                                 | Sent on every change, with the habit's id and no names.                                                            |
+
+A habit is named by its name, an alias or its id. Names and aliases are unique across the tracked habits, ignoring case. There are at most 20 habits, 5 aliases each and 30 benefits each.
+
+## Data
+
+In core's database only (ADR-0013); no exports.
+
+- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take switch, and when it was added or archived.
+- `quit_that_entries`: one row per decision, with `kind` (`had` or `waited`), the time in UTC, the owner's day, the check-in it answers (unique per habit) and when it was logged.
+
+Logs carry habit ids, counts and AI costs, never names or message text.
