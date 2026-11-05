@@ -1,3 +1,4 @@
+import { defineCommand, defineManifest, definePlugin, SDK_API_VERSION } from '@widgetbutler/sdk'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -5,9 +6,14 @@ import { startCore } from '../src/core.ts'
 import { LegacyBridge } from '../src/legacy/bridge.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
+import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
-import { legacyHelp, LegacyTelegramForwarder } from '../src/telegram/forward.ts'
+import {
+  legacyButtonCommand,
+  legacyHelp,
+  LegacyTelegramForwarder,
+} from '../src/telegram/forward.ts'
 import { importTelegramState } from '../src/telegram/import-legacy.ts'
 import { telegramInterlock } from '../src/telegram/interlock.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
@@ -113,6 +119,79 @@ describe('the hand-off to v0.1', () => {
       { text: 'Meals', callback_data: 'wb:/meal' },
       { text: 'Hue', callback_data: 'cmd:/hue' },
     ])
+  })
+
+  it('points v0.1’s Ring button at core once a plugin answers /ring there', () => {
+    expect(legacyHelp().buttons?.[0]?.[1]).toEqual({
+      text: 'Ring snap',
+      callback_data: 'ring:snap',
+    })
+    const after = legacyHelp((command) => command === 'ring')
+    expect(after.text).not.toContain('/ring')
+    expect(after.buttons?.[0]).toEqual([
+      { text: 'Status', callback_data: 'cmd:/status' },
+      { text: 'Ring snap', callback_data: 'wb:/ring snap' },
+    ])
+    const ring = (command: string) => command === 'ring'
+    expect(legacyButtonCommand('ring:snap', ring)).toBe('/ring snap')
+    expect(legacyButtonCommand('ring:snapf', ring)).toBe('/ring snap new')
+    expect(legacyButtonCommand('ring:events', ring)).toBe('/ring events')
+    expect(legacyButtonCommand('cmd:/meal', (c) => c === 'meal')).toBe('/meal')
+    expect(legacyButtonCommand('ring:snap', () => false)).toBeNull()
+    expect(legacyButtonCommand('hoff:3', () => true)).toBeNull()
+    expect(legacyButtonCommand('constructor', () => true)).toBeNull()
+  })
+
+  it('runs v0.1’s Ring buttons as core’s /ring in write mode, and hands them to v0.1 in shadow', async () => {
+    const ringPlugin = (shadow: boolean) =>
+      definePlugin({
+        manifest: defineManifest({
+          id: 'ring',
+          name: 'Doorbell',
+          version: '0.1.0',
+          description: 'A test doorbell.',
+          apiVersion: SDK_API_VERSION,
+          ...(shadow ? { replaces: { widget: 'ring', actions: ['ring_events'] } } : {}),
+        }),
+        commands: [
+          defineCommand({
+            command: 'ring',
+            description: 'x',
+            run: (arg) => ({ text: `ring ${arg}` }),
+          }),
+        ],
+      })
+    const signal = new AbortController().signal
+    for (const shadow of [false, true]) {
+      const t = await testApp({ plugins: [ringPlugin(shadow)] })
+      const client = new FakeTelegramClient()
+      const commands = new PluginCommands(t.host, silentLogger())
+      const d = new TelegramDispatch({
+        client,
+        assistant: t.assistant,
+        log: silentLogger(),
+        forwarder: new LegacyTelegramForwarder(bridgeTo(hub.url), silentLogger()),
+        commands,
+        legacyButton: (data) =>
+          legacyButtonCommand(data, (command) => commands.find(command) !== undefined),
+      })
+      hub.updates.length = 0
+      const pressed = ['ring:snap', 'ring:snapf', 'ring:events'].map(press)
+      for (const p of pressed) {
+        await d.callback(CHAT, p, p.callback_query?.id ?? '', p.callback_query?.data ?? '', signal)
+      }
+      if (shadow) {
+        expect(hub.updates).toEqual(pressed)
+        expect(client.sent).toEqual([])
+      } else {
+        expect(hub.updates).toEqual([])
+        expect(client.sent.map((m) => m.text)).toEqual([
+          'ring snap',
+          'ring snap new',
+          'ring events',
+        ])
+      }
+    }
   })
 
   it('says so when v0.1 isn’t answering, or takes the update as another chat’s', async () => {

@@ -314,6 +314,14 @@ describe('write mode', () => {
         photos: [{ original: b64(new TextEncoder().encode('not an image')) }],
       }),
     ).rejects.toMatchObject({ code: 'invalid_blob' })
+    // Blobs keep MP4 videos for other plugins; Physique still takes photos only.
+    const mp4 = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode('ftypisom'), 0, 0, 2])
+    await expect(
+      s.call('physique.addCheckin', { photos: [{ original: b64(mp4) }] }),
+    ).rejects.toMatchObject({
+      code: 'invalid_blob',
+      message: 'Only JPEG, PNG, GIF and WebP images can be kept.',
+    })
   })
 
   it('adds and archives inspiration, keeping the archived image', async () => {

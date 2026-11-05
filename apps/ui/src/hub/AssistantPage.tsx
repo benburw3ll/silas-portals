@@ -230,6 +230,9 @@ function ToolsCard({ view, draft, setDraft }: DraftProps & { view: AssistantView
               </label>
             )}
           </div>
+          {g.experimental !== undefined && (
+            <p className={styles.experimental}>experimental: {g.experimental}</p>
+          )}
           {g.tools.map((t) => (
             <label key={t.action} className={styles.line} title={t.description}>
               <Toggle

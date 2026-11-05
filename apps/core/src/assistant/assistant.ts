@@ -9,6 +9,7 @@ import type { LegacyGroup } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
+import type { PhotoSender } from './chat-photo.ts'
 import { runTurn, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import {
@@ -105,13 +106,15 @@ export class Assistant {
   /**
    * Answers one message: the daily limit first, then the tool loop over this chat's memory, and
    * the question and answer remembered. AI errors other than a reached cap are thrown as they
-   * are (ActionErrors with a message for the owner).
+   * are (ActionErrors with a message for the owner). `sendPhoto` takes tools' chat photos to the
+   * chat (Telegram); without it, Claude is told there's no chat to send them to.
    */
   async ask(
     channel: Channel,
     chat: string,
     text: string,
     signal: AbortSignal,
+    opts: { sendPhoto?: PhotoSender } = {},
   ): Promise<TurnResult> {
     const settings = this.store.get()
     const profile = this.#profile()
@@ -137,6 +140,7 @@ export class Assistant {
         history: await this.#memory.recent(channel, chat, turns),
         message: userTurn(text, at, profile.timeZone),
         signal,
+        sendPhoto: opts.sendPhoto ?? null,
       },
     )
     if (result.stop !== 'cap') {

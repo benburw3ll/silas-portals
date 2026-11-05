@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkDefinition, checkFiles, createdNames, importsOf } from './check-plugins.ts'
+import {
+  checkDefinition,
+  checkFiles,
+  createdNames,
+  experimentalProblems,
+  importsOf,
+} from './check-plugins.ts'
 
 const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
 
@@ -155,5 +161,16 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
+  })
+})
+
+describe('experimentalProblems', () => {
+  it('takes one sentence of at most 300 characters, when there is one', () => {
+    expect(experimentalProblems(undefined)).toEqual([])
+    expect(experimentalProblems('Uses an unofficial API that can break without notice.')).toEqual(
+      [],
+    )
+    expect(experimentalProblems('')).toHaveLength(1)
+    expect(experimentalProblems(`${'x'.repeat(300)}.`)).toHaveLength(1)
   })
 })

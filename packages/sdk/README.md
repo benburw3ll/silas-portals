@@ -12,6 +12,15 @@ Everything a plugin needs, on both sides of core's API.
 
 Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
 
+## On the server
+
+Details are in `apps/core/README.md` ("Plugins", "The assistant", "Telegram").
+
+- **Chat photos:** give an action's output a top-level `chatPhoto: ChatPhoto` (`{ type: 'image/jpeg' | 'image/png', data: base64, caption? }`, field name `CHAT_PHOTO_FIELD`); the assistant sends it to the chat and Claude sees one of `CHAT_PHOTO_NOTES` instead.
+- **Photos in command replies:** `CommandReply.photo` (`CommandPhoto`: `{ mediaType, data: Uint8Array }`) is sent with the reply's text as its caption and the buttons under it.
+- **Blobs:** `ctx.blobs.put(bytes, { types? })` keeps JPEG, PNG, GIF and WebP images and MP4 videos (`sniffBlobType`); pass `{ types: IMAGE_BLOB_TYPES }` to take images only, and narrow a `get` with `isImageBlobType`.
+- **Experimental:** a manifest's `experimental` is one sentence on why the plugin can break without notice (an unofficial API); it's shown wherever plugins are listed.
+
 ## In a widget
 
 ```tsx

@@ -1,14 +1,16 @@
-// Plugins' own image files (ADR-0016), in "<home>\blobs\<plugin id>\<sha256>.<ext>". A blob is
-// named by the SHA-256 of its bytes, so the same image is kept once and storing it again is a
-// no-op, and its type comes from its bytes, never from a name a caller gave. Writes are atomic
-// (a .tmp beside the file, then a rename). Logs carry ids and sizes, never paths or contents.
+// Plugins' own files (ADR-0016): images and MP4 videos, in "<home>\blobs\<plugin id>\<sha256>.<ext>".
+// A blob is named by the SHA-256 of its bytes, so the same file is kept once and storing it again
+// is a no-op, and its type comes from its bytes, never from a name a caller gave. A caller that
+// takes only some types (images) says so, and anything else is refused. Writes are atomic (a .tmp
+// beside the file, then a rename). Logs carry ids and sizes, never paths or contents.
 import {
   ActionError,
   BLOB_ID,
   BLOB_TYPES,
   blobExtension,
+  blobTypesMessage,
   MAX_BLOB_BYTES,
-  sniffImageType,
+  sniffBlobType,
   type BlobInfo,
   type BlobType,
   type PluginBlobs,
@@ -50,13 +52,14 @@ export class BlobService {
       return null
     }
     return {
-      put: async (data) => {
+      put: async (data, opts) => {
         if (data.length === 0) throw refuse('The file is empty.')
         if (data.length > MAX_BLOB_BYTES) {
           throw refuse(`The file is over ${String(MAX_BLOB_BYTES / 1024 / 1024)} MB.`)
         }
-        const type = sniffImageType(data)
-        if (type === null) throw refuse('Only JPEG, PNG, GIF and WebP images can be kept.')
+        const types = opts?.types ?? BLOB_TYPES
+        const type = sniffBlobType(data)
+        if (type === null || !types.includes(type)) throw refuse(blobTypesMessage(types))
         const blob = createHash('sha256').update(data).digest('hex')
         const info: BlobInfo = { id: blob, type, bytes: data.length }
         const file = fileOf(blob, type)

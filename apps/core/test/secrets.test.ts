@@ -8,7 +8,11 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { createLogger, flushLogger } from '../src/log.ts'
 import { open, seal, SecretTamperedError } from '../src/secrets/crypto.ts'
-import { importLegacySecrets, importLegacyWhoopTokens } from '../src/secrets/import-legacy.ts'
+import {
+  importLegacyRingToken,
+  importLegacySecrets,
+  importLegacyWhoopTokens,
+} from '../src/secrets/import-legacy.ts'
 import {
   fileProvider,
   KEYRING_SERVICE,
@@ -254,6 +258,7 @@ describe('importLegacySecrets', () => {
       client_secret: 's'.repeat(30),
     })
     expect(await store.has('whoop.tokens')).toBe(false)
+    expect(await store.has('ring.token')).toBe(false)
     expect(await store.has('telegram.bot-token')).toBe(false)
     expect(await store.get('anthropic.api-key')).toBe(apiKey)
     expect(JSON.stringify(first)).not.toContain(apiKey)
@@ -320,5 +325,54 @@ describe('importLegacyWhoopTokens (WHOOP cutover)', () => {
     await stopWhoop(true)
     await writeFile(join(legacy, 'secrets', 'whoop-tokens.json'), '{"access_token":"x"}')
     expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('invalid')
+  })
+})
+
+/** A synthetic Ring refresh token, made at runtime. */
+const ringRefresh = () => 'rt-' + randomBytes(24).toString('hex')
+/** v0.1's ring-token.json as its token store writes it, with the BOM a PowerShell edit leaves. */
+const ringFile = (refreshToken: string) =>
+  `${String.fromCharCode(0xfeff)}${JSON.stringify({ refreshToken, updatedAt: '2026-03-10T15:00:00.000Z' })}`
+const NOW = new Date('2026-11-04T20:00:00.000Z')
+
+describe('importLegacyRingToken (Ring cutover)', () => {
+  let legacy: string
+  let token: string
+  let file: string
+  beforeEach(async () => {
+    legacy = join(dir, 'legacy')
+    await mkdir(join(legacy, 'secrets'), { recursive: true })
+    await mkdir(join(legacy, 'data'), { recursive: true })
+    token = ringRefresh()
+    file = join(legacy, 'secrets', 'ring-token.json')
+    await writeFile(file, ringFile(token))
+  })
+  const stop = (stopped: Record<string, boolean>) =>
+    writeFile(join(legacy, 'data', 'hub-state.json'), JSON.stringify({ hidden: {}, stopped }))
+  const run = (overwrite = false) =>
+    importLegacyRingToken(store, legacy, { overwrite, now: () => NOW })
+
+  it('refuses unless v0.1’s Ring widget and its server are both stopped, and touches nothing', async () => {
+    expect((await run()).status).toBe('running')
+    await stop({ ring: true })
+    expect((await run()).status).toBe('running')
+    await stop({ ringserver: true, whoop: true })
+    expect((await run()).status).toBe('running')
+    expect(await store.has('ring.token')).toBe(false)
+    expect(await readFile(file, 'utf8')).toBe(ringFile(token))
+  })
+
+  it('moves the token into core with the time of the move, and renames v0.1’s file .migrated', async () => {
+    await stop({ ring: true, ringserver: true })
+    const report = await run()
+    expect(report).toEqual({ name: 'ring.token', file: 'ring-token.json', status: 'imported' })
+    expect(JSON.stringify(report)).not.toContain(token)
+    expect(JSON.parse((await store.get('ring.token')) ?? '')).toEqual({
+      refreshToken: token,
+      updatedAt: NOW.toISOString(),
+    })
+    await expect(readFile(file)).rejects.toThrow()
+    expect(await readFile(`${file}.migrated`, 'utf8')).toBe(ringFile(token))
+    expect((await run()).status).toBe('missing')
   })
 })

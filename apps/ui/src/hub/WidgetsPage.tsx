@@ -1,5 +1,5 @@
 import { Card } from '@widgetbutler/ui'
-import { Actions, Jobs, useCoreGet } from './api.ts'
+import { Actions, Jobs, Plugins, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 
 const when = (iso: string | null) => (iso === null ? 'never' : new Date(iso).toLocaleString())
@@ -8,6 +8,12 @@ const when = (iso: string | null) => (iso === null ? 'never' : new Date(iso).toL
 export function WidgetsPage() {
   const actions = useCoreGet('/v1/actions', Actions)
   const jobs = useCoreGet('/v1/jobs', Jobs)
+  const loaded = useCoreGet('/v1/plugins', Plugins)
+  const experimental = new Map(
+    (loaded.data?.plugins ?? []).flatMap((p) =>
+      p.experimental === undefined ? [] : [[p.id, p.experimental] as const],
+    ),
+  )
   const plugins = new Map<string, number>()
   for (const a of actions.data?.actions ?? []) {
     const id = a.name.slice(0, a.name.indexOf('.'))
@@ -26,7 +32,14 @@ export function WidgetsPage() {
           <ul className={styles.list}>
             {[...plugins].map(([id, count]) => (
               <li key={id}>
-                <span>{id === 'legacy' ? 'v0.1 (bridged)' : id}</span>
+                <span>
+                  {id === 'legacy' ? 'v0.1 (bridged)' : id}
+                  {experimental.has(id) && (
+                    <small className={styles.experimental}>
+                      experimental: {experimental.get(id)}
+                    </small>
+                  )}
+                </span>
                 <span className={styles.muted}>
                   {count} action{count === 1 ? '' : 's'}
                 </span>

@@ -2,6 +2,7 @@
 // optionally, whole plain messages it claims. Core answers these without the assistant, so they
 // cost no AI unless the command itself calls ctx.ai. A command's reply is light Markdown that
 // core turns into Telegram's HTML, so plugins never write HTML.
+import type { AlertPhotoType } from './alert.ts'
 import type { PluginContext } from './context.ts'
 
 /** A command's name, without the slash: Telegram's own rule ("quit" for /quit). */
@@ -19,11 +20,22 @@ export interface CommandButton {
   command: string
 }
 
+/** A JPEG or PNG photo in a reply, at most 10 MB (MAX_ALERT_PHOTO_BYTES), as alerts send them. */
+export interface CommandPhoto {
+  mediaType: AlertPhotoType
+  data: Uint8Array
+}
+
 export interface CommandReply {
   /** Light Markdown: **bold**, `code` and "- " bullets. Everything else is shown as written. */
   text: string
   /** Rows of buttons under the reply. */
   buttons?: CommandButton[][]
+  /**
+   * A photo (a doorbell snapshot): sent as one photo with the text as its caption and the buttons
+   * under it. A text over Telegram's 1,024-character caption follows the photo as its own message.
+   */
+  photo?: CommandPhoto
 }
 
 export interface CommandDef {

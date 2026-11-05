@@ -35,7 +35,7 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/health`                   | anyone                       | Version and API version; the shell polls it while core starts.                                                                       |
 | `GET /v1/auth/whoami`              | any token                    | The token's name and scopes.                                                                                                         |
 | `/v1/auth/tokens`                  | admin                        | List, create (`POST`) and revoke (`DELETE /:id`) tokens.                                                                             |
-| `GET /v1/plugins`                  | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window.                                             |
+| `GET /v1/plugins`                  | any token                    | The loaded plugins its scopes cover, with `widget: true` for those with a widget window, and `experimental` where a plugin has one.  |
 | `GET /v1/actions`                  | any token                    | The actions its scopes cover, with input and output JSON Schemas.                                                                    |
 | `POST /v1/actions/<name>`          | `plugin:<id>`                | Runs an action: `{ "output": ... }`, or `{ "error", "message"?, "issues"? }` with a 4xx/5xx.                                         |
 | `GET /v1/events` (WebSocket)       | `plugin:<id>` for its topics | Live events; see the protocol at the top of `src/http/routes/events.ts`.                                                             |
@@ -64,6 +64,8 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Alerts** (ADR-0015): `alerts: [defineAlert({ name, title, description, options?, onButton })]`, raised with `ctx.alerts`. See "Alerts" below.
 - **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
 - **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
+- **Chat photos:** an action whose output has a top-level `chatPhoto` (the SDK's `ChatPhoto`: `{ type: 'image/jpeg' | 'image/png', data: base64, caption? }`) gets the photo sent to the chat the assistant is answering. See "The assistant" below.
+- **Experimental:** a manifest's `experimental` is one sentence on why the plugin can break without notice (Ring's unofficial API, ADR-0017). `check-plugins` wants one line ending in a full stop, at most 300 characters. `GET /v1/plugins`, `cli plugins list`, `cli doctor` and the hub's Widgets and Assistant pages show it as "experimental: <sentence>".
 - **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
 - **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. A sixth field gives seconds; a job that runs that often sets `quiet: true`, so its successful runs log at debug. Core's own jobs are `core.backup` (03:30) and, with a legacy root, `core.legacyActions` (every 5 minutes).
 - **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
@@ -71,7 +73,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Tables** (ADR-0012): `ctx.db` is Drizzle on core's database. A plugin defines its tables in `server/schema.ts`, named `<id>_...`, and generates migrations into `migrations/` with its own `drizzle.config.ts` (`plugins/example` has one). `check-plugins` refuses a table or index without the prefix. Server tests use `testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
 - **Exports** (ADR-0012, ADR-0013): there are none unless the owner sets export folders; the database is the only copy. `ctx.exports.write(path, data)` writes `<folder>\<plugin name>\<path>` in every export folder of the profile: atomically, with a `.bak` of the previous copy, and not at all when the bytes are the same. It answers one result per folder (`written`, `unchanged` or `failed` with a code such as `missing`), and refuses in shadow mode. `ctx.exports.read(path)` reads from the first folder in either mode. Shadow imports read v0.1's own files from `ctx.legacyDocuments` instead: v0.1's Documents folder, while a legacy root is set. Logs name folders by index, never by path. Server tests get an in-memory folder: `fakeContext({ files })`.
 - **Secrets** (ADR-0016): `ctx.secrets.get|has|set|delete|rotate(name)` reach only the plugin's own secrets. A plugin names one without its prefix (`tokens`), and core stores it as `<id>.tokens`. In shadow mode it can read them, but changing one is refused (409 `read_only`), so a rotating token has one owner until the cutover. Values never belong in results or logs. Tests: `fakeContext({ secrets })`, a map by short name.
-- **Blobs** (ADR-0016): `ctx.blobs.put(bytes)` keeps a JPEG, PNG, GIF or WebP image (told from its bytes, at most 25 MB) in `<home>\blobs\<id>\`, named by its SHA-256, so storing it again is a no-op. `get(id)` and `delete(id)` reach only the plugin's own. Allowed in shadow mode. Widgets get images through the plugin's actions. The nightly backup covers the database, not `blobs\`; `cli doctor` reports what's there. Tests: `fakeContext({ blobs })`.
+- **Blobs** (ADR-0016): `ctx.blobs.put(bytes)` keeps a JPEG, PNG, GIF or WebP image or an MP4 video (told from its bytes: an ISO-BMFF `ftyp` box at byte 4 is MP4, unless its brand is a HEIF or AVIF image; at most 25 MB) in `<home>\blobs\<id>\`, named by its SHA-256, so storing it again is a no-op. A caller that takes only some types says so: `put(bytes, { types: IMAGE_BLOB_TYPES })` refuses anything else (Physique does, so an upload is still a photo). `get(id)` and `delete(id)` reach only the plugin's own. Allowed in shadow mode. Widgets get files through the plugin's actions. The nightly backup covers the database, not `blobs\`; `cli doctor` reports what's there. Tests: `fakeContext({ blobs })`.
 - **Sign-in callbacks** (ADR-0016): `ctx.loopback.receive({ port, path, url: (state) => …, handle })` waits for one OAuth callback on a port the manifest lists in `callbackPorts`. Core listens on `127.0.0.1` and `::1` only while it waits (at most 10 minutes), makes and checks the `state`, opens the https sign-in page in the default browser, passes the first matching callback's query to `handle`, shows its `{ ok, message }` on the page, and closes the port. Refused in shadow mode. Tests: `fakeContext({ loopback: (url) => ({ code: '…' }) })` plays the provider.
 - **Modes** (ADR-0012): a plugin whose manifest `replaces` a v0.1 widget starts in `shadow`. There, core refuses its `mutates` actions (409 `read_only`) and its AI calls, and schedules only jobs without a `mode` or with `mode: 'shadow'`. `cli plugins mode <id> write` cuts it over: its writes, AI calls and `mode: 'write'` jobs work, the bridge stops offering the v0.1 actions it `replaces`, and the assistant answers that widget's area from core. Core reads modes at start, so restart the shell after a change. `ctx.mode()` tells plugin code which mode it is in.
 
@@ -116,6 +118,7 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
   - Up to 6 rounds may call tools; a 7th, if Claude still wants them, has `tool_choice: none`.
   - Claude's turns go back unchanged, thinking blocks and all, so the conversation is append-only within a message.
   - Parallel calls run together through the plugin host, and their results go back in one message, cut at 8,000 characters. A failed, switched-off or unknown tool gets an error result.
+  - **Chat photos:** a result with a top-level `chatPhoto` (`ChatPhoto`, at most 10 MB) has the photo sent to the Telegram chat being answered, with its plain-text `caption` if it has one, before the answer. Claude never gets the bytes: the field becomes `"sent to the chat"`, or why not (`"not sent: no chat"` for the hub's "Try it", `"not sent: Telegram refused it"`, `"not sent: over 10 MB"`, `"not sent: not a JPEG or PNG photo"`). HTTP callers and widgets get the photo as plain data.
   - **What the owner gets back:**
     - a refusal gets v0.1's "I can't help with that one (…)";
     - a reached cap answers "⛔" with the cap's message;
@@ -124,7 +127,7 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
 - **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
 - **The daily limit** counts answered questions on the owner's day, across every channel.
 - **The hub's "Try it" box** is `assistant.ask { text }` and `assistant.reset`, one chat on the `hub` channel. Neither is a tool.
-- **Logs** record tool names, ok or error, lengths, rounds, cost and durations, never message, answer or tool text.
+- **Logs** record tool names, ok or error, lengths, rounds, cost and durations (and a chat photo's outcome and size), never message, answer or tool text, or a photo.
 
 ## Telegram
 
@@ -142,13 +145,14 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - A plugin's `/<command>` runs its `run` with the plugin's context, under its time limit, before anything goes to v0.1.
   - Before a plain message reaches the assistant, each plugin's `claim` may take the whole message (exact matches only, 2 seconds at most). Claimed messages cost no AI and don't count toward the daily question limit.
   - Replies are light Markdown, made into HTML by core. Buttons carry a command, sent as `wb:<command>` within Telegram's 64 bytes.
+  - A reply with a `photo` (`{ mediaType: 'image/jpeg' | 'image/png', data }`, at most 10 MB) is sent as one photo, with the text as its caption and the buttons under it. A text over Telegram's 1,024-character caption follows the photo as its own message, with the buttons.
   - `/help` lists them under "Widgets".
   - A plugin in shadow mode answers none; v0.1 keeps its commands until the cutover.
 - **Everything else goes to v0.1** (with a legacy root):
   - Core answers a button press, then hands the update to v0.1's `POST /api/telegram/update` through the bridge, with v0.1's `cli` token. v0.1 runs it through its own handlers and replies with its own messages.
   - `/help` lists v0.1's commands and buttons while they live there.
   - If the hub isn't answering, the owner is told so.
-  - A plugin's port claims its command in core.
+  - A plugin's port claims its command in core. Then v0.1's buttons for it, in `/help` and under v0.1's old messages, run core's command: `cmd:/meal` runs `/meal`, and Ring's `ring:snap`, `ring:snapf` and `ring:events` run `/ring snap`, `/ring snap new` and `/ring events`. In shadow mode, or after a rollback, they stay v0.1's.
 - **Formatting, as v0.1 does it:** the assistant's Markdown becomes Telegram HTML; long answers are split under Telegram's limit, with the buttons on the last part; and a message whose HTML Telegram refuses is sent again as plain text.
 - **Safety:**
   - **The interlock:** with the live bot and a legacy root, core polls only once v0.1 says its poller is off. That is its `/api/health` `telegramPoller: false`, or, while its hub is down, `"poller": false` in its `data\hub\config.json`. Core checks at `cli telegram enable` and at every start; until then it stays `blocked`.
@@ -264,7 +268,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 - **Secrets** (ADR-0004):
   - each one is AES-256-GCM encrypted in the `secrets` table, with the master key in Credential Manager;
   - only core decrypts them, and every known value is masked in the logs;
-  - `importLegacySecrets()` copies v0.1's Claude, Telegram and Hue secrets, and never the rotating Ring or WHOOP tokens;
+  - `importLegacySecrets()` copies v0.1's Claude, Telegram, Hue and WHOOP client secrets, and never the rotating Ring or WHOOP tokens: those move only at their plugin's cutover (`importLegacyWhoopTokens()`, `importLegacyRingToken()`), and Ring's can go back for a rollback (`exportLegacyRingToken()`);
   - plugins reach their own through `ctx.secrets`, stored as `<plugin id>.<name>` (ADR-0016).
 - **Tokens** (ADR-0005):
   - `wb_…` tokens, stored as SHA-256 hashes in `tokens`, with scopes (`admin`, `plugin:<id>`, `plugin:*`);
@@ -274,11 +278,21 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 ## Command line and bundle
 
 - **`cli`** reads the same `WIDGETBUTLER_*` variables as core, so it works on the same data home (`pnpm --filter @widgetbutler/core cli <command>` in dev, `node cli.mjs <command>` from a bundle):
-  - `doctor` checks Node, the plugins, the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
+  - `doctor` checks Node, the plugins (naming any experimental one, as a ✓), the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend, the running core and, with a legacy root, the v0.1 checkout and hub. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
-  - `secrets import-legacy [--overwrite] [--with-telegram]` copies v0.1's Claude and Hue secrets and the dev bot's token from the legacy root, for example the dev key (`secrets\anthropic-dev.key`). The live bot's token comes only with `--with-telegram`, at the Telegram cutover.
+  - `secrets import-legacy [--overwrite] [--with-telegram] [--with-whoop-tokens] [--with-ring-token]` copies v0.1's Claude, Hue and WHOOP client secrets and the dev bot's token from the legacy root, for example the dev key (`secrets\anthropic-dev.key`). Only at their cutovers, and only when asked:
+    - `--with-telegram`: the live bot's token;
+    - `--with-whoop-tokens`: WHOOP's rotating tokens, refused (`running`, exit 1) unless v0.1's hub has the `whoop` widget stopped;
+    - `--with-ring-token`: Ring's refresh token, refused unless v0.1's hub has both `ring` and `ringserver` stopped (its `data\hub-state.json`). It reads `secrets\ring-token.json` (`{ "refreshToken", "updatedAt" }`), stores `ring.token` as `{"refreshToken","updatedAt":"<now>"}` through `rotate()`, and renames v0.1's file `ring-token.json.migrated` (ADR-0017).
+    - A rotating token is moved, not copied: v0.1's file is renamed `.migrated`, so only one side ever refreshes it. A token core already holds is kept unless `--overwrite`.
+  - `secrets export-legacy --ring-token` is Ring's rollback, so v0.1's server starts without a new sign-in and 2FA code. It writes core's `ring.token` to v0.1's `secrets\ring-token.json` in v0.1's format (a temporary file, then a rename), never over a file v0.1 already has (a `.migrated` one is left alone), and only while Ring's saved mode is shadow. The steps:
+    1. `cli plugins mode ring shadow`;
+    2. restart the shell, so the running core no longer holds a Ring client;
+    3. `cli secrets export-legacy --ring-token`;
+    4. start v0.1's `ringserver` and `ring` widget through its hub.
+  - Both print names and statuses only, never a value.
   - `plugins export <id> <folder>` writes a cut-over plugin's data into `<folder>\<name>\` in v0.1's formats, once (its `<id>.export` job), as the first step of a rollback (ADR-0013).
-  - `plugins list` prints each plugin, the v0.1 widget it replaces and its mode. `plugins mode <id> shadow|write` cuts a plugin over from v0.1, or rolls it back, and sets the assistant's area to match (see "Plugins"); restart the shell afterwards.
+  - `plugins list` prints each plugin, the v0.1 widget it replaces, its mode and, under it, "experimental: <sentence>" if it has one. `plugins mode <id> shadow|write` cuts a plugin over from v0.1, or rolls it back, and sets the assistant's area to match (see "Plugins"); restart the shell afterwards.
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
   - `alerts list` prints each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, and `alerts set <name> <option>=<value>...` changes its options. Both apply to a running core at once.

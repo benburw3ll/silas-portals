@@ -234,10 +234,12 @@ describe('cli plugins', () => {
 
   it("switches a mode both ways, moving the assistant's area with it", async () => {
     const config = testConfig(home)
-    const plugins = [plain('a'), replacing('b')]
+    const b = replacing('b')
+    const note = 'Uses an unofficial API.'
+    const plugins = [plain('a'), { ...b, manifest: { ...b.manifest, experimental: note } }]
     expect(await listPlugins(config, plugins)).toEqual([
-      { id: 'a', name: 'a', replaces: null, mode: 'write' },
-      { id: 'b', name: 'b', replaces: 'b', mode: 'shadow' },
+      { id: 'a', name: 'a', replaces: null, mode: 'write', experimental: null },
+      { id: 'b', name: 'b', replaces: 'b', mode: 'shadow', experimental: note },
     ])
     const areas = async () => {
       const db = openDatabase(resolvePaths(home).db)
