@@ -4,7 +4,7 @@ Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` poi
 
 ## Where things stand
 
-Silas Portals is one personal hub on a Windows PC with many portals, the ways in: always-on desktop widgets, the hub window and Telegram today. Silas, the assistant, can read and act on everything the widgets know (names: ADR-0018). It is one system:
+Silas Portals is one personal hub on an always-on Windows PC with many portals. Each portal is one area of the owner's life. The owner reaches the hub through doors: always-on desktop widgets, the hub window and Telegram today. Silas, the assistant, can read and act on everything the portals know (names: ADR-0018; the words are defined under "Terms" below). It is one system:
 
 - `apps/desktop`: the Tauri 2 shell (tray, hotkey, autostart, windows, core's lifetime).
 - `apps/core`: the headless TypeScript core. It owns all behaviour and data, the AI service, the assistant and Telegram.
@@ -14,15 +14,36 @@ Silas Portals is one personal hub on a Windows PC with many portals, the ways in
 
 Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
 
+**What's next** is the outcomes O1–O11, kept as GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
+
+## Terms
+
+Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin" and "widget" stay.
+
+- **Silas:** the assistant, the one brain. Its name and voice are owner settings.
+- **Portal:** one area of the owner's life, such as the lights, the doorbell or meals. It is a plugin with its widgets, data, actions and portal master.
+- **Door:** a way to reach Silas: Telegram, web chat, MCP, the screens.
+- **Hub / screen:** the always-on machine running core / any device showing the UI.
+- **Portal master:** a portal's charter, in six parts: knows, wants, watches, nudges, may, learns. It isn't a separate AI agent; Silas loads the charters a message or job touches (#142).
+- **Automation:** trigger → conditions → actions, run by core with no AI (#109). Portals reach each other only through core: declared events and actions, never imports or another portal's tables (#155).
+- **Silas's rules:** standing instructions in Silas's prompt ("from now on…").
+- **Nudge:** a cue a portal master starts, with a ladder (Telegram, then a light, then a repeat), quiet hours and a daily budget (#145).
+- **Proposal:** a change Silas suggests (an automation, a rule, a goal, a memory). It waits in the inbox for the owner's one-button OK; Silas never changes its own behaviour silently (#148).
+- **Memory:** facts Silas keeps long term, per portal, which the owner can see and edit (#150). "Chat memory" is only the last few turns.
+- **Daily line / daily summary:** a portal's deterministic line for a day / one row a day with every portal's line (#108).
+- **Timeline / catalog:** the shared tables of metrics and events (#105) / each portal's description of its data, with a sensitivity class (#106).
+
 ## Hard rules
 
 1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
 2. **No user-specific values in code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007): plugins use `ctx.owner()` and `ctx.dayOf()`. `pnpm check` refuses user folders, hard-coded time zones outside tests, and the owner's name in code.
-3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
+3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Benny approved $15 a month with no lifetime cap on 2026-11-05; #136 makes that change, and anything beyond it needs Benny again. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
 ## Workflow
 
+- **Picking work:** take the next issue from the current outcome's milestone, in the order in `docs/ARCHITECTURE.md` ("Roadmap"). Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the outcome's milestone, with the labels `area: *`, `adr`, `security`, `later` or `parked`. Issues are public: no personal details, only "the owner".
+- **One issue, one branch, one PR.** The PR body says `Closes #<n>`.
 - **One branch per task.** When other sessions may be active, work in your own git worktree (in Claude Code: `EnterWorktree`, under `.claude/worktrees/`). Never switch branches in the main checkout `C:\Users\Ben\widgethub` while another session may be using it.
 - **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
   - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `perf`.

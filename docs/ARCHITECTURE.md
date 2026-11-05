@@ -1,6 +1,6 @@
 # Silas Portals architecture (v2)
 
-Silas Portals is one personal hub, running on a Windows PC, with many portals: a portal is any way in, such as the always-on desktop widgets, the hub window and Telegram today, and later a phone, a web chat and MCP ([ADR-0018](adr/0018-the-product-is-silas-portals.md)). Silas, the assistant, can read and act on everything the widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
+Silas Portals is one personal hub, running on an always-on Windows PC, with many portals. A portal is one area of the owner's life, such as the lights, the doorbell or meals: a plugin with its widgets, data and actions. The ways in are doors: the always-on desktop widgets, the hub window and Telegram today, and later a phone, a web chat and MCP. [ADR-0018](adr/0018-the-product-is-silas-portals.md) named the product. Its "a portal is any way in" was narrowed on 2026-11-05 to the meaning above, and #123 records that. The words are defined under "Terms" in `AGENTS.md`. Silas, the assistant, can read and act on everything the portals know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
 
 ## Big picture
 
@@ -191,16 +191,27 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 
 ## Roadmap
 
-| Milestone               | Outcome                                                                                                                                  | Status          |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| M0 Foundations          | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0`                                                             | Done            |
-| M1 Core                 | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle | Done            |
-| M2 Shell + first plugin | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill                                           | Done            |
-| M3 Assistant            | Telegram and the tool loop move to core                                                                                                  | Done            |
-| M4                      | Weight, Gratitude (Documents export)                                                                                                     | Done            |
-| M5                      | Hue, Meal, alerts framework                                                                                                              | Done            |
-| M6                      | WHOOP, Physique                                                                                                                          | Done            |
-| M7                      | Ring (WebRTC live view)                                                                                                                  | Done            |
-| M8                      | Retire v0.1. The finish line: everything runs on the new platform                                                                        | Done 2026-11-05 |
-| M9 Productize           | Optional, only if the owner decides to sell: onboarding/Connections, installer, signing, updater, crash reporting, `v1.0.0`              | Optional        |
-| Later                   | Optional, like M9: sandboxed AI-made plugins, hosted AI proxy (SaaS), macOS                                                              | Optional        |
+| Milestone                     | Outcome                                                                                                                                   | Status                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| M0 Foundations                | Repo hygiene, ADRs, workspace, hooks, CI, v0.1 security hotfix, tag `v0.1.0`                                                              | Done                  |
+| M1 Core                       | Core service: storage, secrets, auth, plugin SDK, events, jobs, AI service with the shared ledger, owner profile, forward bridge, bundle  | Done                  |
+| M2 Shell + first plugin       | Tauri shell, design system, UI app, layout, the `usage` plugin cut over, `create-plugin` skill                                            | Done                  |
+| M3 Assistant                  | Telegram and the tool loop move to core                                                                                                   | Done                  |
+| M4                            | Weight, Gratitude (Documents export)                                                                                                      | Done                  |
+| M5                            | Hue, Meal, alerts framework                                                                                                               | Done                  |
+| M6                            | WHOOP, Physique                                                                                                                           | Done                  |
+| M7                            | Ring (WebRTC live view)                                                                                                                   | Done                  |
+| M8                            | Retire v0.1. The finish line: everything runs on the new platform                                                                         | Done 2026-11-05       |
+| O1 Decide the shape           | The decisions the rest builds on, written as ADRs: one hub with many screens, data rules, backups, Silas with many doors, the terms       | Next                  |
+| O2 A safe base                | Encrypted backups with a restore drill, the hub comes back after a restart, one async door to the database, an empty-home boot test       | Planned               |
+| O3 AI on a budget             | Caps become owner settings ($15 a month, no lifetime cap), no AI inside assistant tools, Haiku by default, lean context, free paths first | Planned               |
+| O4 Portals talk to each other | Portals listen to each other's events and call each other's actions through core; automations run with no AI                              | Planned               |
+| O5 Silas the coach            | A portal master per portal, nudges with a ladder, a morning brief and an evening wrap-up, a proposals inbox                               | Planned               |
+| O6 Silas remembers and learns | Long-term memory per portal that the owner can edit, recall, the timeline and catalog, learning from nudges, a weekly review              | Planned               |
+| O7 Mac and every screen       | The Mac and the phone as screens of the PC hub; later, a Mac can be the hub                                                               | Planned, beside O4–O6 |
+| O8 Artistic themes            | Themes as art direction: art layers, motion, type, per-portal art, living themes, a performance budget                                    | Planned               |
+| O9 Always-on Telegram         | Texting Silas works while the hub is off                                                                                                  | Later                 |
+| O10 Money in the hub          | Money totals in a portal, in chat and on the timeline, without raw bank data                                                              | Planned               |
+| O11 Ready for a second person | Onboarding, export and delete, installer, a hosted option, third-party plugins, a license                                                 | Parked                |
+
+The outcomes after M8 are GitHub milestones, and their issues are the work list: <https://github.com/benburw3ll/silas-portals/milestones>. Build in order: O1 → O2 → O3 → O4 → O5 → O6. O7 can run beside O4–O6, because it touches the shell and UI, not Silas's core. Then O8, O9 and O10. O11 stays parked until someone else wants to run it. The old M9 (productize to sell) is not planned; it would follow O11.
