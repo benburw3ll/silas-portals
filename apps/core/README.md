@@ -287,9 +287,12 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
   - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
-  - `node_modules/`, with only the keyring and this platform's native binary.
+  - `node_modules/`, with only the keyring and this platform's native binary;
+  - `licences.json`, every third-party package in the bundle with its declared licence.
 
-  `scripts/bundle-core.test.ts` builds it outside the repo, runs it and runs its `doctor` on every `pnpm check`.
+  **Licence check (ADR-0009):** the build fails, and leaves no bundle, if any package whose code lands in `core.mjs`, `cli.mjs` or the copied `node_modules/` isn't permissively licensed (MIT, ISC, BSD, Apache-2.0 and a few more; see `scripts/lib/licences.ts`). GPL, AGPL, LGPL, SSPL, MPL, `UNLICENSED`, a custom or missing licence all fail. A reviewed exception goes in `scripts/licences-allowed.json` with its exact `name@version`, the licence it declares and a reason; it lapses when either changes. This is why `ffmpeg-for-homebridge` (GPL ffmpeg builds, and no licence field) is replaced by a stub in `pnpm-workspace.yaml`.
+
+  `scripts/bundle-core.test.ts` builds it outside the repo, runs it and runs its `doctor` on every `pnpm check`, so CI runs the licence check too.
 
 ## Layout
 
