@@ -74,6 +74,12 @@ export interface PluginContext {
    */
   mode(): PluginMode
   /**
+   * Core's data home, for reading files that tools outside core leave there, like the Claude
+   * statusline's claude-limits.json; null only in tests that don't give one. Keep the plugin's
+   * own data in its tables, ctx.blobs and ctx.secrets.
+   */
+  readonly dataHome: string | null
+  /**
    * The v0.1 checkout, while v0.1 still runs beside core, for importers and shadow mode;
    * null when it isn't set. Read its files only: v0.1 owns them until a plugin's cutover.
    */

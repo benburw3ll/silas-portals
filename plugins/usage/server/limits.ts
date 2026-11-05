@@ -43,7 +43,7 @@ interface ClaudeFileWindow {
   resets_at?: unknown
 }
 
-/** data\claude-limits.json: { five_hour, seven_day } with used_percentage and resets_at (s). */
+/** <data home>\claude-limits.json: { five_hour, seven_day } with used_percentage and resets_at (s). */
 export async function readClaudeLimits(
   file: string,
   now: Date,

@@ -19,7 +19,7 @@ export const UsageStatus = z.object({
   at: z.iso.datetime(),
   /** From the newest Codex session logs. */
   codex: PlanLimits,
-  /** From data\claude-limits.json, which Claude Code and the desktop app keep current. */
+  /** From claude-limits.json in the data home, which Claude Code and the desktop app keep current. */
   claude: PlanLimits.extend({
     updatedAt: z.iso.datetime().nullable(),
     /** The file is more than 6 hours old. */

@@ -1,5 +1,4 @@
-// Usage: the status on demand, and pushed to the widget every minute. Read-only, so it runs
-// beside v0.1's usage widget until the cutover (docs/migration/cutover-template.md).
+// Usage: the status on demand, and pushed to the widget every minute. Read-only.
 import { defineJob, definePlugin, implement, type PluginDef } from '@widgetbutler/sdk'
 import { homedir } from 'node:os'
 import { join } from 'node:path'

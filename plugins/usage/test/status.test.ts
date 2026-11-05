@@ -39,10 +39,10 @@ describe('the usage plugin', () => {
   let home: string
   beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'wb-usage-plugin-'))
-    await mkdir(join(home, 'legacy', 'data'), { recursive: true })
+    await mkdir(join(home, 'data'))
     await mkdir(join(home, 'codex'))
     await writeFile(
-      join(home, 'legacy', 'data', 'claude-limits.json'),
+      join(home, 'data', 'claude-limits.json'),
       JSON.stringify({
         five_hour: { used_percentage: 20, resets_at: Date.parse('2026-11-02T14:00:00Z') / 1000 },
       }),
@@ -57,7 +57,7 @@ describe('the usage plugin', () => {
     const action = plugin.actions.find((a) => a.contract === status)
     const { ctx } = fakeContext({
       now: NOW,
-      legacyRoot: join(home, 'legacy'),
+      dataHome: join(home, 'data'),
       usage: spend(0.25, 1, 2),
     })
     const out = UsageStatus.parse(await action?.run({}, ctx))
@@ -69,9 +69,9 @@ describe('the usage plugin', () => {
     })
   })
 
-  it('leaves the Claude limits empty without a v0.1 checkout, and sends updates from its job', async () => {
+  it('leaves the Claude limits empty without a data home, and sends updates from its job', async () => {
     const plugin = usagePlugin({ codexSessions: join(home, 'codex') })
-    const { job, emitted } = fakeContext({ now: NOW, legacyRoot: null })
+    const { job, emitted } = fakeContext({ now: NOW, dataHome: null })
     await plugin.jobs[0]?.run(job)
     expect(plugin.jobs[0]).toMatchObject({
       name: 'usage.refresh',

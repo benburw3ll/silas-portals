@@ -178,6 +178,7 @@ export async function exportPlugin(
       loopback: unavailable('loopback callbacks to an export'),
       alerts: NO_ALERTS,
       mode: () => 'write',
+      dataHome: config.home,
       legacyRoot: config.legacyRoot,
       legacyDocuments: null,
       scheduledFor: now,
