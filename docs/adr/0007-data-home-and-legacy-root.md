@@ -1,6 +1,6 @@
 # 0007. Data home, app identity, legacy root
 
-- Status: Accepted
+- Status: Accepted; names superseded by [0018](0018-the-product-is-silas-portals.md)
 - Date: 2026-11-01
 - Deciders: Benny
 

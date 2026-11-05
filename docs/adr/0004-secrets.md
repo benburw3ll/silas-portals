@@ -1,6 +1,6 @@
 # 0004. Master key in Credential Manager, secrets encrypted in SQLite
 
-- Status: Accepted
+- Status: Accepted; service name superseded by [0018](0018-the-product-is-silas-portals.md)
 - Date: 2026-11-01
 - Deciders: Benny
 
