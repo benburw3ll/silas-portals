@@ -9,6 +9,22 @@ export {
   type ActionImpl,
 } from './action.ts'
 export {
+  ALERT_BUTTON_ID,
+  ALERT_PHOTO_TYPES,
+  ALERT_STATUSES,
+  DEFAULT_ALERT_BUTTON_TIMEOUT_MS,
+  defineAlert,
+  MAX_ALERT_PHOTO_BYTES,
+  type AlertAnswer,
+  type AlertButton,
+  type AlertDef,
+  type AlertMessage,
+  type AlertPhotoType,
+  type AlertPress,
+  type AlertStatus,
+  type PluginAlerts,
+} from './alert.ts'
+export {
   AI_EFFORTS,
   AI_IMAGE_TYPES,
   AI_MODELS,

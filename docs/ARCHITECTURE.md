@@ -101,7 +101,7 @@ flowchart LR
 **Assistant and Telegram** (ADR-0011)
 
 - **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with v0.1's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
-- **Telegram:** core owns the one `getUpdates` poller once it is cut over. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). Commands and buttons core doesn't know go to v0.1's hub, which still sends its own alerts.
+- **Telegram:** core owns the one `getUpdates` poller once it is cut over. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015). Commands and buttons core doesn't know go to v0.1's hub, which still sends the alerts of widgets not yet ported.
 
 **Owner profile**
 

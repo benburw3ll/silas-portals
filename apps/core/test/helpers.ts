@@ -10,6 +10,7 @@ import { Budget, type Caps } from '../src/ai/budget.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
+import { AlertService } from '../src/alerts/service.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
@@ -35,6 +36,7 @@ import { SecretStore } from '../src/secrets/store.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import type { TelegramService } from '../src/telegram/service.ts'
 import { createTelegram } from '../src/telegram/setup.ts'
+import { TelegramStore } from '../src/telegram/store.ts'
 
 export { examplePlugin }
 
@@ -161,6 +163,8 @@ export interface TestApp {
   layout: LayoutStore
   assistant: Assistant
   telegram: TelegramService
+  telegramStore: TelegramStore
+  alerts: AlertService
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -187,6 +191,8 @@ export async function testApp(
     extraActions?: readonly ActionSource[]
     /** v0.1's areas for the assistant's prompt, as the bridge would give them. */
     legacyGroups?: () => readonly LegacyGroup[] | null
+    /** The alerts' clock; the real one by default. */
+    now?: () => Date
   } = {},
 ): Promise<TestApp> {
   const log = silentLogger()
@@ -205,12 +211,24 @@ export async function testApp(
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
+  const fakeTelegram = new FakeTelegramClient()
+  const telegramStore = new TelegramStore(db)
+  const alerts: AlertService = new AlertService({
+    defs: registry.alerts,
+    db,
+    telegram: telegramStore,
+    client: fakeTelegram,
+    host: () => host,
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
     ai,
     profile: () => profile.get(),
     db: db.orm,
+    alerts,
     extraActions: [
       ...(opts.extraActions ?? []),
       new AssistantActions({ store: assistantStore, assistant: () => assistant }),
@@ -228,7 +246,6 @@ export async function testApp(
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
   const layout = new LayoutStore(db)
-  const fakeTelegram = new FakeTelegramClient()
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
     db,
@@ -239,6 +256,8 @@ export async function testApp(
     host,
     bridge: null,
     client: fakeTelegram,
+    store: telegramStore,
+    alerts,
   })
   const app = createApp({
     log,
@@ -253,6 +272,7 @@ export async function testApp(
     layout,
     assistant,
     telegram,
+    alerts,
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
@@ -280,6 +300,8 @@ export async function testApp(
     layout,
     assistant,
     telegram,
+    telegramStore,
+    alerts,
     fakeTelegram,
     admin,
     call,

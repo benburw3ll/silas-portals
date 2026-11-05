@@ -50,6 +50,8 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/assistant`                | admin                        | The assistant's settings, built-in rules, tools by area, and the exact system prompt and tools.                                      |
 | `PATCH /v1/assistant`              | admin                        | Changes its settings (strict): limits and model field by field; rules, tools and areas whole.                                        |
 | `GET /v1/telegram`                 | admin                        | Whether core runs the Telegram bot, which bot, whether it is polling (and why not) and the last update. Never the token or the chat. |
+| `GET /v1/alerts`                   | admin                        | Every alert: its switch, options and their JSON Schema, its plugin's mode, how many are active, and whether Telegram can send.       |
+| `PATCH /v1/alerts/<name>`          | admin                        | Switches an alert (`{ on }`) or changes some of its options (`{ options }`); it applies at once.                                     |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
 
@@ -59,6 +61,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - Plugins are compiled in (ADR-0006). After adding or removing one, run `pnpm gen:plugins` to rewrite `src/plugins/plugins.gen.ts`; `pnpm check` fails while it is stale.
 - At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, a schema JSON Schema can't express, or a Telegram command that is core's own or another plugin's.
 - **Telegram commands** (ADR-0014): `commands: [defineCommand({ command, description, run, claim? })]`. See "Telegram" below.
+- **Alerts** (ADR-0015): `alerts: [defineAlert({ name, title, description, options?, onButton })]`, raised with `ctx.alerts`. See "Alerts" below.
 - **Actions:** the input is checked before the handler runs and the result after it; each call has a time limit (30 s by default). Throw `ActionError(code, message, status)` for expected failures; its code and message reach the caller. Anything else becomes a generic 500 and a log line.
 - **Claude tools:** `toClaudeTool()` turns an action into a strict tool named `<id>_<name>`. Limits strict tools can't express (lengths, ranges, defaults, patterns) are written into the field's description.
 - **Events:** `ctx.emit(event, payload)` checks the payload and publishes it. A plugin can only emit its own registered events. Retained events (the default) are replayed to late subscribers.
@@ -148,6 +151,27 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - **The interlock:** with the live bot and a legacy root, core polls only once v0.1 says its poller is off. That is its `/api/health` `telegramPoller: false`, or, while its hub is down, `"poller": false` in its `data\hub\config.json`. Core checks at `cli telegram enable` and at every start; until then it stays `blocked`.
   - A 409 conflict means another poller holds the token. Core backs off for 5, 10, 20 and 40 seconds, then stops in state `conflict`.
 - **Logs** record command names, lengths and durations, never message text, the chat's id or the token, which is masked everywhere.
+
+## Alerts
+
+Messages core pushes to the owner over its Telegram bot when something needs attention, with buttons that come back to the plugin (ADR-0015). `plugins/example` has one (`example.reminder`, raised by `example.nudge`).
+
+- **Declaring:** `defineAlert({ name, title, description, options?, defaultOn?, cooldownMs?, buttonTimeoutMs?, onButton })` in `definePlugin({ alerts })`. `options` is a zod object of numbers and switches, each with a default and a `.describe()` (the hub shows it as the field's label).
+- **Raising:** `await ctx.alerts.raise(alert, key, { text, buttons?, photo? })`. The key is an id (a room's, an event's), never text. The text is light Markdown; buttons are `{ text, id }`, sent as `wa:<row>:<id>`; a JPEG or PNG photo carries the text as its caption. It answers `sent`, or why not:
+  - `open`: the last one for this key has had no press or resolve yet;
+  - `snoozed` or `muted`: a press held this key back for a while, or until it's resolved;
+  - `cooldown`: within the alert's `cooldownMs` of the last message for this key;
+  - `off`: the owner switched it off;
+  - `shadow`: the plugin isn't cut over, so v0.1 still alerts;
+  - `no-telegram`: core's bot is off or has no chat;
+  - `failed`: Telegram refused it. Nothing is recorded, so the next raise tries again.
+- **Resolving:** `await ctx.alerts.resolve(alert, key, { text? })` ends it, so the next raise sends afresh. With a text, that's sent too, if an alert was open or held back.
+- **Options:** `await ctx.alerts.options(alert)` gives the owner's values, defaults filled in.
+- **Buttons:** a press runs `onButton({ key, button }, ctx)` with the plugin's context, under `buttonTimeoutMs` (30 s). Its answer `{ text, snoozeMinutes?, mute?, resolve? }` replaces the message (or the photo's caption), and holds the key back or ends it. An `ActionError` or a failure is sent as its own message, so the buttons stay. A press on a row pruned after 30 days answers "That alert has expired."
+- **State:** the `alerts` table keeps one row per name and key (open, answered with its hold, or resolved), so a restart neither repeats an alert nor forgets a snooze.
+- **Settings:** each alert's switch and options are `settings` rows (owner `alerts`), read on every use: `GET`/`PATCH /v1/alerts`, `cli alerts list|on|off|set`, and the Alerts card on the hub's Assistant page.
+- **Tests:** `fakeContext({ alertsOff, alertOptions })` keeps one alert open per key and records `raised` and `resolved`; call `alert.onButton` directly for presses.
+- **Logs** carry the alert's name, the status and timings, never the text or the key.
 
 ## Owner profile
 
@@ -253,6 +277,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - `plugins list` prints each plugin, the v0.1 widget it replaces and its mode. `plugins mode <id> shadow|write` cuts a plugin over from v0.1, or rolls it back, and sets the assistant's area to match (see "Plugins"); restart the shell afterwards.
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
+  - `alerts list` prints each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, and `alerts set <name> <option>=<value>...` changes its options. Both apply to a running core at once.
   - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch. `telegram import-legacy` copies v0.1's chat and update offset from its `data\hub\config.json`, at the cutover.
   - `assistant import-legacy [--overwrite]` copies v0.1's bot rules, tool switches and limits (see "The assistant"); restart the shell afterwards.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
@@ -282,6 +307,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
 | `src/legacy/bridge.ts`                 | The forward bridge: v0.1's actions as `legacy.<name>`, and its tool groups                                |
 | `src/assistant/`                       | The assistant: settings, prompt, v0.1 import and its actions (ADR-0011)                                   |
 | `src/telegram/`                        | Telegram: the client and its fake, the poller, commands, formatting (ADR-0011)                            |
+| `src/alerts/`                          | Alerts: raising and holding back by key, button presses, switches and options (ADR-0015)                  |
 | `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                                         |
 | `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                      |
 | `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                               |

@@ -21,6 +21,7 @@ describe('GET /v1/actions', () => {
       'example.ask',
       'example.addNote',
       'example.notes',
+      'example.nudge',
     ])
     expect(actions[0]).toMatchObject({
       mutates: false,

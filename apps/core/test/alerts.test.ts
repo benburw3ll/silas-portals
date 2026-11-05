@@ -1,0 +1,519 @@
+// Alerts (ADR-0015): raised by plugins, sent over core's Telegram bot, held back by key, and
+// answered by the plugin when a button is pressed. Everything runs against the fake Telegram.
+import {
+  ActionError,
+  defineAction,
+  defineAlert,
+  defineManifest,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+  type AlertButton,
+  type AlertDef,
+  type AlertMessage,
+  type PluginDef,
+} from '@widgetbutler/sdk'
+import { fakeContext } from '@widgetbutler/sdk/testing'
+import { pino } from 'pino'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { AlertService } from '../src/alerts/service.ts'
+import { listAlerts, parseOption, setAlert } from '../src/ops/alerts.ts'
+import { startCore } from '../src/core.ts'
+import type { TgMessage, TgUpdate } from '../src/telegram/client.ts'
+import { examplePlugin, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
+
+const CHAT = 4242
+const T0 = new Date('2026-03-01T12:00:00.000Z')
+
+const LampOptions = z.object({
+  hours: z.number().min(0).max(24).default(3),
+  loud: z.boolean().default(true),
+})
+
+const lamp: AlertDef<typeof LampOptions> = defineAlert({
+  name: 'test.lamp',
+  title: 'Lamp left on',
+  description: 'A lamp has been on too long.',
+  options: LampOptions,
+  cooldownMs: 5 * 60_000,
+  onButton: ({ key, button }) => {
+    if (button === 'off') return { text: `✅ ${key} off.`, resolve: true }
+    if (button === 'keep') return { text: 'Keeping it on.', mute: true }
+    if (button === 'snooze') return { text: '⏰ Later.', snoozeMinutes: 60 }
+    if (button === 'refuse') throw new ActionError('bridge_down', 'The <bridge> is down.')
+    if (button === 'slow') return new Promise(() => undefined)
+    throw new Error('a bug')
+  },
+  buttonTimeoutMs: 200,
+})
+
+const buttons: AlertButton[][] = [
+  [
+    { text: 'Turn off', id: 'off' },
+    { text: 'Snooze', id: 'snooze' },
+  ],
+  [{ text: 'Keep', id: 'keep' }],
+]
+
+const raise = defineAction({
+  name: 'test.raise',
+  description: 'Raises or resolves the lamp alert.',
+  input: z.object({
+    key: z.string(),
+    resolve: z.boolean().default(false),
+    text: z.string().optional(),
+    photo: z.boolean().default(false),
+  }),
+  output: z.object({ status: z.string() }),
+})
+
+function testPlugin(opts: { replaces?: boolean; alerts?: AlertDef[] } = {}): PluginDef {
+  return definePlugin({
+    manifest: defineManifest({
+      id: 'test',
+      name: 'Test',
+      version: '0.0.0',
+      description: 'Alerts under test.',
+      apiVersion: SDK_API_VERSION,
+      ...(opts.replaces === true ? { replaces: { widget: 'test', actions: ['test_x'] } } : {}),
+    }),
+    actions: [
+      implement(raise, async ({ key, resolve, text, photo }, ctx) => {
+        if (resolve) {
+          const done = await ctx.alerts.resolve(
+            lamp,
+            key,
+            text === undefined ? undefined : { text },
+          )
+          return { status: done ? 'resolved' : 'none' }
+        }
+        const message: AlertMessage = {
+          text: text ?? `💡 **${key}** has been on for 3h 5m. Turn it off?`,
+          buttons,
+          ...(photo ? { photo: { mediaType: 'image/jpeg', data: new Uint8Array([1, 2, 3]) } } : {}),
+        }
+        return { status: await ctx.alerts.raise(lamp, key, message) }
+      }),
+    ],
+    alerts: opts.alerts ?? [lamp],
+  })
+}
+
+let clock = T0
+const now = () => clock
+
+async function app(opts: { replaces?: boolean; telegram?: boolean } = {}): Promise<TestApp> {
+  clock = T0
+  const t = await testApp({ plugins: [testPlugin(opts)], now })
+  if (opts.telegram !== false) await t.telegramStore.update({ mode: 'on', chatId: CHAT })
+  return t
+}
+
+const call = async (t: TestApp, input: Record<string, unknown>) => {
+  const out = await t.host.call('test.raise', input)
+  if (!out.ok) throw new Error(`test.raise failed: ${out.error}`)
+  return (out.output as { status: string }).status
+}
+
+const msg = (id: number, photo = false): TgMessage => ({
+  message_id: id,
+  chat: { id: CHAT, type: 'private' },
+  ...(photo ? { photo: [{}] } : {}),
+})
+
+const press = (t: TestApp, data: string, message: TgMessage | null = msg(7)) =>
+  t.alerts.press(CHAT, message ?? undefined, data, new AbortController().signal)
+
+const edits = (t: TestApp) =>
+  t.fakeTelegram.calls.flatMap((c) => (c.method === 'editMessage' ? [c] : []))
+
+describe('raising an alert', () => {
+  it('sends it once per key with its buttons, until a button or a resolve', async () => {
+    const t = await app()
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+    expect(await call(t, { key: 'kitchen' })).toBe('open')
+    expect(await call(t, { key: 'hall' })).toBe('sent')
+    expect(t.fakeTelegram.sent).toHaveLength(2)
+    const [first] = t.fakeTelegram.sent
+    expect(first).toMatchObject({
+      chat_id: CHAT,
+      parse_mode: 'HTML',
+      text: '💡 <b>kitchen</b> has been on for 3h 5m. Turn it off?',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: 'Turn off', callback_data: 'wa:1:off' },
+            { text: 'Snooze', callback_data: 'wa:1:snooze' },
+          ],
+          [{ text: 'Keep', callback_data: 'wa:1:keep' }],
+        ],
+      },
+    })
+  })
+
+  it('remembers open alerts across a restart', async () => {
+    const t = await app()
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+    const again = new AlertService({
+      defs: [lamp],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'silent' }),
+      now,
+    })
+    expect(await again.forOwner('test').raise(lamp, 'kitchen', { text: 'x' })).toBe('open')
+    expect(t.fakeTelegram.sent).toHaveLength(1)
+  })
+
+  it('sends nothing while Telegram is off, and records nothing, so a later raise sends', async () => {
+    const t = await app({ telegram: false })
+    expect(await call(t, { key: 'kitchen' })).toBe('no-telegram')
+    await t.telegramStore.update({ mode: 'on' })
+    expect(await call(t, { key: 'kitchen' })).toBe('no-telegram')
+    await t.telegramStore.update({ chatId: CHAT })
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('records nothing when Telegram refuses it, so the next raise tries again', async () => {
+    const t = await app()
+    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('keeps an older hold when a resend fails', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:snooze')
+    clock = new Date(T0.getTime() + 61 * 60_000)
+    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('stays quiet while its plugin is in shadow mode', async () => {
+    const t = await app({ replaces: true })
+    expect(await call(t, { key: 'kitchen' })).toBe('shadow')
+    expect(t.fakeTelegram.calls).toEqual([])
+  })
+
+  it('stays quiet while switched off, and uses the owner’s options', async () => {
+    const t = await app()
+    const res = await t.call('PATCH', '/v1/alerts/test.lamp', {
+      token: t.admin,
+      body: { on: false, options: { hours: 0.5 } },
+    })
+    expect(res.status).toBe(200)
+    expect(await call(t, { key: 'kitchen' })).toBe('off')
+    const ctx = t.host.context('test', new AbortController().signal)
+    expect(await ctx.alerts.options(lamp)).toEqual({ hours: 0.5, loud: true })
+  })
+
+  it('refuses keys and buttons Telegram or core couldn’t handle', async () => {
+    const t = await app()
+    const alerts = t.alerts.forOwner('test')
+    await expect(alerts.raise(lamp, '', { text: 'x' })).rejects.toThrow(/key/)
+    await expect(
+      alerts.raise(lamp, 'k', { text: 'x', buttons: [[{ text: 'Bad', id: 'Has Spaces' }]] }),
+    ).rejects.toThrow(/button id/)
+    await expect(t.alerts.forOwner('other').raise(lamp, 'k', { text: 'x' })).rejects.toThrow(
+      /isn't one of its own/,
+    )
+  })
+
+  it('sends a photo with the text as its caption', async () => {
+    const t = await app()
+    expect(await call(t, { key: 'door', photo: true })).toBe('sent')
+    const [photo] = t.fakeTelegram.calls.flatMap((c) => (c.method === 'sendPhoto' ? [c.body] : []))
+    expect(photo).toMatchObject({
+      chat_id: CHAT,
+      caption: '💡 <b>door</b> has been on for 3h 5m. Turn it off?',
+      parse_mode: 'HTML',
+      photo: { mediaType: 'image/jpeg' },
+    })
+    expect(photo?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data).toBe('wa:1:off')
+  })
+})
+
+describe('pressing an alert’s button', () => {
+  it('snoozes: the answer replaces the message, and the key waits out the snooze', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:snooze')
+    expect(edits(t)).toEqual([
+      {
+        method: 'editMessage',
+        caption: false,
+        body: { chat_id: CHAT, message_id: 7, text: '⏰ Later.', parse_mode: 'HTML' },
+      },
+    ])
+    expect(await call(t, { key: 'kitchen' })).toBe('snoozed')
+    clock = new Date(T0.getTime() + 61 * 60_000)
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+    // The same row, so buttons on the older message still work.
+    expect(t.fakeTelegram.sent[1]?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data).toBe(
+      'wa:1:off',
+    )
+  })
+
+  it('mutes until the plugin resolves it, which may say so', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:keep')
+    clock = new Date(T0.getTime() + 24 * 60 * 60_000)
+    expect(await call(t, { key: 'kitchen' })).toBe('muted')
+    expect(await call(t, { key: 'kitchen', resolve: true, text: 'Back to **normal**.' })).toBe(
+      'resolved',
+    )
+    expect(t.fakeTelegram.sent.at(-1)?.text).toBe('Back to <b>normal</b>.')
+    expect(await call(t, { key: 'kitchen', resolve: true, text: 'again' })).toBe('none')
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('resolves, and the cooldown still spaces two messages for one key', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:off')
+    expect(edits(t)[0]?.body.text).toBe('✅ kitchen off.')
+    expect(await call(t, { key: 'kitchen' })).toBe('cooldown')
+    clock = new Date(T0.getTime() + 6 * 60_000)
+    expect(await call(t, { key: 'kitchen' })).toBe('sent')
+  })
+
+  it('edits a photo’s caption', async () => {
+    const t = await app()
+    await call(t, { key: 'door', photo: true })
+    await press(t, 'wa:1:snooze', msg(9, true))
+    expect(edits(t)[0]).toMatchObject({ caption: true, body: { message_id: 9, text: '⏰ Later.' } })
+  })
+
+  it('sends the answer apart when there is no message, or the edit fails', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:snooze', null)
+    t.fakeTelegram.fail('editMessage', 400, 'Bad Request: message to edit not found')
+    await press(t, 'wa:1:keep')
+    expect(t.fakeTelegram.sent.slice(1).map((m) => m.text)).toEqual(['⏰ Later.', 'Keeping it on.'])
+  })
+
+  it('says an old or unknown button has expired', async () => {
+    const t = await app()
+    await press(t, 'wa:99:off')
+    await press(t, 'wa:x:off')
+    expect(edits(t).map((e) => e.body.text)).toEqual([
+      '⌛ That alert has expired.',
+      '⌛ That alert has expired.',
+    ])
+  })
+
+  it('passes on a refusal and keeps the buttons; hides a bug; gives up on a slow plugin', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await press(t, 'wa:1:refuse')
+    await press(t, 'wa:1:bug')
+    await press(t, 'wa:1:slow')
+    expect(edits(t)).toEqual([])
+    expect(t.fakeTelegram.sent.slice(1).map((m) => m.text)).toEqual([
+      '⚠️ The &lt;bridge&gt; is down.',
+      "⚠️ Something went wrong. The details are in core's log.",
+      '⚠️ That took too long. Try again in a moment.',
+    ])
+    expect(await call(t, { key: 'kitchen' })).toBe('open')
+  })
+
+  it('arrives from Telegram as "wa:" data, ahead of v0.1', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    await t.telegram.start()
+    const update: TgUpdate = {
+      update_id: 500,
+      callback_query: { id: 'cb1', data: 'wa:1:off', message: msg(3) },
+    }
+    t.fakeTelegram.push(update)
+    await vi.waitFor(() => {
+      expect(edits(t)).toHaveLength(1)
+    })
+    await t.telegram.stop()
+    expect(edits(t)[0]?.body).toMatchObject({ message_id: 3, text: '✅ kitchen off.' })
+    expect(t.fakeTelegram.calls.some((c) => c.method === 'answerCallbackQuery')).toBe(true)
+  })
+})
+
+describe('alert logs', () => {
+  it('name the alert and what happened, never the text or the key', async () => {
+    const t = await app()
+    const lines: string[] = []
+    const alerts = new AlertService({
+      defs: [lamp],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'debug' }, { write: (s: string) => lines.push(s) }),
+      now,
+    })
+    const own = alerts.forOwner('test')
+    await own.raise(lamp, 'secret-room', { text: 'Private words', buttons })
+    await own.raise(lamp, 'secret-room', { text: 'Private words' })
+    await alerts.press(CHAT, msg(7), 'wa:1:refuse', new AbortController().signal)
+    await alerts.press(CHAT, msg(7), 'wa:1:snooze', new AbortController().signal)
+    await own.resolve(lamp, 'secret-room', { text: 'Private words' })
+    expect(lines.length).toBeGreaterThan(4)
+    const all = lines.join('\n')
+    expect(all).toContain('test.lamp')
+    expect(all).not.toMatch(/Private|secret-room|is down/)
+  })
+})
+
+describe('alert settings', () => {
+  it('shows every alert to admins, with its options and their schema', async () => {
+    const t = await app()
+    await call(t, { key: 'kitchen' })
+    const res = await t.call('GET', '/v1/alerts', { token: t.admin })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { telegram: unknown; alerts: Record<string, unknown>[] }
+    expect(body.telegram).toEqual({ on: true, chatSet: true })
+    expect(body.alerts).toEqual([
+      expect.objectContaining({
+        name: 'test.lamp',
+        owner: 'test',
+        title: 'Lamp left on',
+        on: true,
+        defaultOn: true,
+        options: { hours: 3, loud: true },
+        mode: 'write',
+        active: 1,
+        schema: expect.objectContaining({
+          properties: expect.objectContaining({
+            hours: expect.objectContaining({ type: 'number' }) as unknown,
+          }) as unknown,
+        }) as unknown,
+      }),
+    ])
+  })
+
+  it('refuses unknown alerts and options, bad values, and non-admins', async () => {
+    const t = await app()
+    const patch = (name: string, body: unknown, token = t.admin) =>
+      t.call('PATCH', `/v1/alerts/${name}`, { token, body })
+    expect((await patch('test.nope', { on: false })).status).toBe(404)
+    expect((await patch('test.lamp', { options: { volume: 3 } })).status).toBe(400)
+    expect((await patch('test.lamp', { options: { hours: 99 } })).status).toBe(400)
+    expect((await patch('test.lamp', { on: 'yes' })).status).toBe(400)
+    const token = await t.tokens.create('widget', ['plugin:test'])
+    expect((await patch('test.lamp', { on: false }, token.token)).status).toBe(403)
+    expect((await t.call('GET', '/v1/alerts', { token: token.token })).status).toBe(403)
+  })
+
+  it('falls back to defaults for a stored option that no longer fits', async () => {
+    const t = await app()
+    await t.alerts.update('test.lamp', { options: { hours: 5 } })
+    t.db.sqlite.exec(
+      `UPDATE settings SET value = '{"on":true,"options":{"hours":"lots","loud":false}}' WHERE owner = 'alerts'`,
+    )
+    const ctx = t.host.context('test', new AbortController().signal)
+    expect(await ctx.alerts.options(lamp)).toEqual({ hours: 3, loud: false })
+  })
+})
+
+describe('defining alerts', () => {
+  it('refuses options that aren’t numbers or switches, or have no default', () => {
+    expect(() =>
+      defineAlert({
+        name: 'test.a',
+        title: 'A',
+        description: 'A.',
+        options: z.object({ s: z.string().default('x') }),
+      }),
+    ).toThrow(/number or a boolean/)
+    expect(() =>
+      defineAlert({
+        name: 'test.a',
+        title: 'A',
+        description: 'A.',
+        options: z.object({ n: z.number() }),
+      }),
+    ).toThrow(/default/)
+    expect(() => defineAlert({ name: 'nodot', title: 'A', description: 'A.' })).toThrow()
+  })
+
+  it('refuses an alert outside the plugin’s prefix, or one defined twice', async () => {
+    const other = defineAlert({ name: 'other.x', title: 'X', description: 'X.' })
+    const plugin = (alerts: AlertDef[]) => testPlugin({ alerts })
+    await expect(testApp({ plugins: [plugin([other])] })).rejects.toThrow(
+      /must start with "test\."/,
+    )
+    await expect(testApp({ plugins: [plugin([lamp, lamp])] })).rejects.toThrow(/twice/)
+  })
+
+  it('gives plugin tests a fake that keeps one alert open per key', async () => {
+    const f = fakeContext({ alertsOff: [] })
+    expect(await f.ctx.alerts.raise(lamp, 'k', { text: 'x' })).toBe('sent')
+    expect(await f.ctx.alerts.raise(lamp, 'k', { text: 'x' })).toBe('open')
+    expect(await f.ctx.alerts.resolve(lamp, 'k')).toBe(true)
+    expect(f.raised.map((r) => r.status)).toEqual(['sent', 'open'])
+    expect(await fakeContext({ mode: 'shadow' }).ctx.alerts.raise(lamp, 'k', { text: 'x' })).toBe(
+      'shadow',
+    )
+    expect(
+      await fakeContext({ alertsOff: ['test.lamp'] }).ctx.alerts.raise(lamp, 'k', { text: 'x' }),
+    ).toBe('off')
+  })
+})
+
+describe('the example plugin and the command line', () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+  })
+
+  it('cli: lists alerts, switches one and sets its options', async () => {
+    const home = await tempHome()
+    cleanup = home.cleanup
+    const config = testConfig(home.home, { devPlugins: true })
+    const core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    await core.stop('test')
+    const listed = await listAlerts(config, [examplePlugin])
+    expect(listed.alerts.map((a) => [a.name, a.on, a.options])).toEqual([
+      ['example.reminder', true, { snoozeMinutes: 10 }],
+    ])
+    expect(listed.telegram).toEqual({ on: false, chatSet: false })
+    expect((await setAlert(config, 'example.reminder', { on: false }, [examplePlugin])).on).toBe(
+      false,
+    )
+    const set = await setAlert(
+      config,
+      'example.reminder',
+      { options: Object.fromEntries([parseOption('snoozeMinutes=30')]) },
+      [examplePlugin],
+    )
+    expect(set.options).toEqual({ snoozeMinutes: 30 })
+    await expect(
+      setAlert(config, 'example.reminder', { options: { snoozeMinutes: 0 } }, [examplePlugin]),
+    ).rejects.toThrow(/snoozeMinutes/)
+    await expect(setAlert(config, 'example.nope', { on: true }, [examplePlugin])).rejects.toThrow(
+      /No alert/,
+    )
+    expect(parseOption('loud=false')).toEqual(['loud', false])
+    expect(() => parseOption('nonsense')).toThrow()
+  })
+
+  it('the example reminder snoozes and ends', async () => {
+    clock = T0
+    const t = await testApp({ now })
+    await t.telegramStore.update({ mode: 'on', chatId: CHAT })
+    const nudge = (input: object) => t.host.call('example.nudge', input)
+    expect(await nudge({ key: 'demo' })).toEqual({ ok: true, output: { status: 'sent' } })
+    await press(t, 'wa:1:snooze')
+    expect(edits(t)[0]?.body.text).toBe('⏰ Snoozed for 10 min.')
+    expect(await nudge({ key: 'demo' })).toEqual({ ok: true, output: { status: 'snoozed' } })
+    expect(await nudge({ key: 'demo', done: true })).toEqual({
+      ok: true,
+      output: { status: 'resolved' },
+    })
+  })
+})

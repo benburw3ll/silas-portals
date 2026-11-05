@@ -1,6 +1,7 @@
 import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
+import type { PluginAlerts } from './alert.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginMode } from './mode.ts'
@@ -46,6 +47,11 @@ export interface PluginContext {
    * writes go nowhere. Writing is refused in shadow mode.
    */
   readonly exports: PluginExports
+  /**
+   * The plugin's own alerts, sent to the owner over Telegram (ADR-0015). In shadow mode raise
+   * sends nothing: v0.1 still alerts until the cutover.
+   */
+  readonly alerts: PluginAlerts
   /**
    * "shadow" until a plugin that replaces a v0.1 widget is cut over, then "write" (ADR-0012).
    * In shadow, core refuses the plugin's actions marked `mutates` and its AI calls; read v0.1's

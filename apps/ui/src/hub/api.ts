@@ -124,6 +124,38 @@ export const TelegramView = z.object({
   lastErrorCode: z.number().nullable(),
 })
 
+/** One alert (GET /v1/alerts, ADR-0015): its switch, options and their JSON Schema. */
+export const AlertView = z.object({
+  name: z.string(),
+  owner: z.string(),
+  title: z.string(),
+  description: z.string(),
+  on: z.boolean(),
+  defaultOn: z.boolean(),
+  options: z.record(z.string(), z.union([z.number(), z.boolean()])),
+  schema: z.object({
+    properties: z
+      .record(
+        z.string(),
+        z.object({
+          type: z.string().optional(),
+          minimum: z.number().optional(),
+          maximum: z.number().optional(),
+          description: z.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
+  mode: z.enum(['shadow', 'write']),
+  active: z.number(),
+})
+export type AlertView = z.output<typeof AlertView>
+
+export const AlertsView = z.object({
+  telegram: z.object({ on: z.boolean(), chatSet: z.boolean() }),
+  alerts: z.array(AlertView),
+})
+
 /** What assistant.ask answers (POST /v1/actions/assistant.ask). */
 export const AskOutput = z.object({
   output: z.object({
