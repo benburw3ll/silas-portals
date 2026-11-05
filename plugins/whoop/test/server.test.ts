@@ -1,0 +1,424 @@
+// The WHOOP plugin on the server. The golden tests run the same synthetic WHOOP API answers that
+// v0.1's own PowerShell turned into test/golden/*.expected.json (make-golden.ps1), and expect
+// the same snapshot and the same requests. The rest covers the token: refreshing, a 401,
+// a refused grant, shadow mode never touching it, and signing in again. Synthetic data only.
+import type { ActionImpl, PluginMode } from '@widgetbutler/sdk'
+import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
+import { testDb } from '@widgetbutler/sdk/testing/db'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Dashboard, Snapshot } from '../contract.ts'
+import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
+import { whoopPlugin } from '../server/index.ts'
+import { normalizeLegacy, roundHalfEven } from '../server/snapshot.ts'
+
+const NOW = new Date('2026-03-10T15:00:00.000Z')
+const golden = (file: string) =>
+  JSON.parse(readFileSync(new URL(`./golden/${file}`, import.meta.url), 'utf8')) as unknown
+
+// Assembled at runtime so no token-shaped literal sits in the repo.
+const fake = (what: string) => ['fake', what, 'value'].join('-')
+
+const farTokens = () =>
+  JSON.stringify({
+    access_token: fake('access'),
+    refresh_token: fake('refresh'),
+    expires_at: '2026-03-10T16:00:00.000Z',
+    scope: 'offline',
+    saved_at: '2026-03-10T14:00:00.000Z',
+  })
+const CLIENT = JSON.stringify({ client_id: 'test-client', client_secret: fake('client') })
+
+interface ApiScenario {
+  latestRecovery: unknown
+  latestCycle: unknown
+  sleeps: unknown
+  cyclePages: unknown[]
+  recoveryPages: unknown[]
+}
+
+interface Call {
+  url: string
+  method: string
+  auth: string | null
+  body: string | null
+}
+
+/** Plays WHOOP: the API from a scenario (as make-golden.ps1's stub), and the token endpoint. */
+function fakeWhoop(
+  api: ApiScenario,
+  opts: {
+    token?: (form: URLSearchParams) => Response
+    /** Answers instead of the scenario while it returns a response. */
+    before?: (path: string, auth: string | null) => Response | null
+  } = {},
+) {
+  const calls: Call[] = []
+  const http: Fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    const headers = new Headers(init?.headers)
+    const body = typeof init?.body === 'string' ? init.body : null
+    calls.push({ url, method: init?.method ?? 'GET', auth: headers.get('authorization'), body })
+    if (url === TOKEN_URL) {
+      const reply = opts.token?.(new URLSearchParams(body ?? ''))
+      return Promise.resolve(reply ?? new Response('{}', { status: 500 }))
+    }
+    const path = url.slice(API.length)
+    const early = opts.before?.(path, headers.get('authorization'))
+    if (early !== null && early !== undefined) return Promise.resolve(early)
+    const pageNo = /nextToken=([^&]+)/.exec(path)?.[1]
+    const index =
+      pageNo === undefined ? 0 : Number(decodeURIComponent(pageNo).replace(/\D/g, '')) - 1
+    const body2 = path.startsWith('/v2/recovery?limit=1')
+      ? api.latestRecovery
+      : path.startsWith('/v2/cycle?limit=1')
+        ? api.latestCycle
+        : path.startsWith('/v2/activity/sleep?limit=5')
+          ? api.sleeps
+          : path.startsWith('/v2/cycle?start=')
+            ? api.cyclePages[index]
+            : path.startsWith('/v2/recovery?start=')
+              ? api.recoveryPages[index]
+              : undefined
+    if (body2 === undefined) return Promise.resolve(new Response('{}', { status: 404 }))
+    return Promise.resolve(Response.json(body2))
+  }
+  const apiPaths = () =>
+    calls
+      .filter((c) => c.url.startsWith(API))
+      .map((c) => c.url.slice(API.length).replace(/start=[^&]+/, 'start=<start>'))
+  return { http, calls, apiPaths }
+}
+
+const tokenReply = (extra: Record<string, unknown> = {}) =>
+  Response.json({
+    access_token: fake('access2'),
+    refresh_token: fake('refresh2'),
+    expires_in: 3600,
+    scope: 'offline',
+    token_type: 'bearer',
+    ...extra,
+  })
+
+let legacy: string
+beforeEach(() => {
+  legacy = mkdtempSync(join(tmpdir(), 'wb-whoop-legacy-'))
+})
+afterEach(() => {
+  rmSync(legacy, { recursive: true, force: true })
+})
+
+function setup(
+  http: Fetch,
+  opts: { mode?: PluginMode; seed?: Record<string, string> } & Pick<
+    FakeContextOptions,
+    'loopback'
+  > = {},
+) {
+  const plugin = whoopPlugin({ fetch: http })
+  const db = testDb(plugin.migrations)
+  const secrets = new Map(Object.entries(opts.seed ?? { tokens: farTokens(), client: CLIENT }))
+  const lines: string[] = []
+  const log = (obj: object, msg?: string) => {
+    lines.push(JSON.stringify({ obj, msg }))
+  }
+  const make = (mode: PluginMode = opts.mode ?? 'write', now = NOW) =>
+    fakeContext({
+      now,
+      db,
+      mode,
+      secrets,
+      legacyRoot: legacy,
+      log: { debug: log, info: log, warn: log, error: log },
+      ...(opts.loopback === undefined ? {} : { loopback: opts.loopback }),
+    })
+  const action = (name: string): ActionImpl => {
+    const found = plugin.actions.find((a) => a.contract.name === name)
+    if (found === undefined) throw new Error(name)
+    return found
+  }
+  const call = async (name: string, mode?: PluginMode, now?: Date) => {
+    const a = action(name)
+    return a.contract.output.parse(await a.run(a.contract.input.parse({}), make(mode, now).ctx))
+  }
+  const job = async (name: string, mode?: PluginMode) => {
+    const j = plugin.jobs.find((x) => x.name === name)
+    if (j === undefined) throw new Error(name)
+    const c = make(mode)
+    await j.run(c.job)
+    return c
+  }
+  return { plugin, secrets, lines, make, call, job }
+}
+
+/** A snapshot as the assistant reads it, without the fetch time. */
+const withoutTime = (s: unknown) => {
+  const rest = { ...(s as Record<string, unknown>) }
+  delete rest.updated_at
+  return rest
+}
+
+describe('roundHalfEven, as PowerShell 5.1 rounds', () => {
+  it.each([
+    [12.25, 1, 12.2],
+    [10.75, 1, 10.8],
+    [15.05, 1, 15],
+    [0.05, 1, 0],
+    [7.125, 2, 7.12],
+    [55.55, 1, 55.6],
+    [-2.5, 0, -2],
+    [3.14159, 2, 3.14],
+  ])('%d to %d places is %d', (value, digits, expected) => {
+    expect(roundHalfEven(value, digits)).toBe(expected)
+  })
+})
+
+describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => {
+  it.each(['typical', 'empty', 'pending'])('%s', async (name) => {
+    const whoop = fakeWhoop(golden(`${name}.api.json`) as ApiScenario)
+    const { job, call } = setup(whoop.http)
+    await job('whoop.fetch')
+    const out = (await call('whoop.data')) as Record<string, unknown>
+
+    const expected = normalizeLegacy(golden(`${name}.expected.json`))
+    expect(withoutTime(out)).toEqual({ ok: true, ...withoutTime(expected) })
+    expect(out.updated_at).toBe(NOW.toISOString())
+    expect(whoop.apiPaths()).toEqual(golden(`${name}.requests.json`))
+    // No refresh: the token had an hour left.
+    expect(whoop.calls.filter((c) => c.url === TOKEN_URL)).toEqual([])
+    expect(whoop.calls.every((c) => c.auth === `Bearer ${fake('access')}`)).toBe(true)
+  })
+})
+
+describe('the token', () => {
+  const typical = () => golden('typical.api.json') as ApiScenario
+
+  it('is refreshed when it expires within 5 minutes, keeping the old refresh token if none comes', async () => {
+    const soon = JSON.stringify({
+      ...JSON.parse(farTokens()),
+      expires_at: '2026-03-10T15:04:00.000Z',
+    })
+    let form: URLSearchParams | undefined
+    const whoop = fakeWhoop(typical(), {
+      token: (f) => {
+        form = f
+        return tokenReply({ refresh_token: undefined })
+      },
+    })
+    const { job, secrets } = setup(whoop.http, { seed: { tokens: soon, client: CLIENT } })
+    await job('whoop.fetch')
+
+    expect(Object.fromEntries(form ?? [])).toEqual({
+      grant_type: 'refresh_token',
+      refresh_token: fake('refresh'),
+      client_id: 'test-client',
+      client_secret: fake('client'),
+      scope: 'offline',
+    })
+    const saved = JSON.parse(secrets.get('tokens') ?? '{}') as Record<string, unknown>
+    expect(saved).toMatchObject({
+      access_token: fake('access2'),
+      refresh_token: fake('refresh'),
+      expires_at: '2026-03-10T16:00:00.000Z',
+    })
+    expect(
+      whoop.calls
+        .filter((c) => c.url.startsWith(API))
+        .every((c) => c.auth === `Bearer ${fake('access2')}`),
+    ).toBe(true)
+  })
+
+  it('is refreshed once after a 401, and the request retried', async () => {
+    const whoop = fakeWhoop(typical(), {
+      token: () => tokenReply(),
+      before: (_path, auth) =>
+        auth === `Bearer ${fake('access')}` ? new Response('', { status: 401 }) : null,
+    })
+    const { job, call, secrets } = setup(whoop.http)
+    await job('whoop.fetch')
+    expect((await call('whoop.data')) as Record<string, unknown>).toMatchObject({ status: 'ok' })
+    expect(whoop.calls.filter((c) => c.url === TOKEN_URL)).toHaveLength(1)
+    expect(JSON.parse(secrets.get('tokens') ?? '{}')).toMatchObject({
+      refresh_token: fake('refresh2'),
+    })
+  })
+
+  /** A good fetch, then WHOOP answering `later` (half an hour on, so the snapshot is stale). */
+  async function goodThen(later: Fetch) {
+    let current = fakeWhoop(typical()).http
+    const s = setup((input, init) => current(input, init))
+    await s.job('whoop.fetch')
+    current = later
+    await s.job('whoop.fetch')
+    return s
+  }
+  const LATER = new Date('2026-03-10T15:30:00.000Z')
+
+  it('asks for a new sign-in when WHOOP refuses the grant, keeping the last good data', async () => {
+    const refused = fakeWhoop(typical(), {
+      token: () => Response.json({ error: 'invalid_grant' }, { status: 400 }),
+      before: () => new Response('', { status: 401 }),
+    })
+    const s = await goodThen(refused.http)
+    const dash = Dashboard.parse(await s.call('whoop.dashboard', 'write', LATER))
+    expect(dash.connected).toBe(false)
+    expect(dash.snapshot).toMatchObject({
+      status: 'reauth_needed',
+      error: 'WHOOP refused the token request (400, invalid_grant)',
+      last_good: { status: 'ok' },
+    })
+  })
+
+  it('keeps the last good data and says why when WHOOP is down', async () => {
+    const down = fakeWhoop(typical(), { before: () => new Response('busy', { status: 503 }) })
+    const s = await goodThen(down.http)
+    const snap = Snapshot.parse(
+      JSON.parse(JSON.stringify(await s.call('whoop.data', 'write', LATER))),
+    )
+    expect(snap).toMatchObject({
+      status: 'error',
+      error: 'WHOOP answered 503 for /v2/recovery',
+      last_good: { status: 'ok' },
+    })
+  })
+
+  it('without tokens, says WHOOP isn’t connected and calls nobody', async () => {
+    const whoop = fakeWhoop(typical())
+    const { job, call } = setup(whoop.http, { seed: { client: CLIENT } })
+    await job('whoop.fetch')
+    expect(await call('whoop.dashboard')).toMatchObject({
+      connected: false,
+      snapshot: { status: 'not_connected' },
+    })
+    expect(whoop.calls).toEqual([])
+  })
+
+  it('never reaches the logs', async () => {
+    const whoop = fakeWhoop(typical(), {
+      token: () => tokenReply(),
+      before: (_p, auth) =>
+        auth === `Bearer ${fake('access')}` ? new Response('', { status: 401 }) : null,
+    })
+    const { job, lines } = setup(whoop.http)
+    await job('whoop.fetch')
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.join('\n')).not.toMatch(/fake-(access|refresh|client)/)
+  })
+})
+
+describe('shadow mode', () => {
+  const writeV01 = (content: string) => {
+    mkdirSync(join(legacy, 'data', 'whoop'), { recursive: true })
+    writeFileSync(join(legacy, 'data', 'whoop', 'latest.json'), content)
+  }
+  const v01File = () =>
+    readFileSync(new URL('./golden/typical.expected.json', import.meta.url), 'utf8')
+
+  it('shows v0.1’s snapshot, with its {} as null, and never calls WHOOP or touches the token', async () => {
+    writeV01(`\uFEFF${v01File()}`)
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario)
+    const { call, secrets } = setup(whoop.http, { mode: 'shadow' })
+    const out = (await call('whoop.data')) as Record<string, unknown>
+    expect(out).toEqual({ ok: true, ...(normalizeLegacy(JSON.parse(v01File())) as object) })
+    expect(await call('whoop.dashboard')).toMatchObject({
+      mode: 'shadow',
+      source: 'v0.1',
+      connected: true,
+    })
+    expect(whoop.calls).toEqual([])
+    expect(secrets.get('tokens')).toBe(farTokens())
+  })
+
+  it('imports a changed file only, and keeps the last one through a bad write', async () => {
+    writeV01(v01File())
+    const { job } = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
+      mode: 'shadow',
+    })
+    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(1)
+    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(0)
+    writeV01('{"status": "ok", "upd')
+    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(0)
+    writeV01(JSON.stringify({ status: 'not_connected', updated_at: '2026-03-10T14:00:00Z' }))
+    const c = await job('whoop.import', 'shadow')
+    expect(c.emitted).toEqual([
+      { topic: 'whoop.updated', payload: { at: NOW.toISOString(), status: 'not_connected' } },
+    ])
+  })
+
+  it('refuses to sign in', async () => {
+    const { call } = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
+      mode: 'shadow',
+      loopback: () => ({ code: 'abc' }),
+    })
+    await expect(call('whoop.connect')).rejects.toMatchObject({ code: 'read_only' })
+  })
+})
+
+describe('signing in (whoop.connect)', () => {
+  it('opens WHOOP’s page with v0.1’s scopes and port 8767, stores the tokens and fetches', async () => {
+    let form: URLSearchParams | undefined
+    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario, {
+      token: (f) => {
+        form = f
+        return tokenReply()
+      },
+    })
+    const s = setup(whoop.http, {
+      seed: { client: CLIENT },
+      loopback: () => ({ code: 'code-123' }),
+    })
+    const c = s.make()
+    const connectAction = s.plugin.actions.find((a) => a.contract.name === 'whoop.connect')
+    expect(await connectAction?.run({}, c.ctx)).toEqual({
+      connected: true,
+      message: 'WHOOP is connected. You can close this tab: the widget updates shortly.',
+    })
+    const opened = new URL(c.opened[0] ?? '')
+    expect(opened.origin + opened.pathname).toBe('https://api.prod.whoop.com/oauth/oauth2/auth')
+    expect(Object.fromEntries(opened.searchParams)).toEqual({
+      response_type: 'code',
+      client_id: 'test-client',
+      redirect_uri: 'http://localhost:8767/callback',
+      scope:
+        'read:recovery read:cycles read:sleep read:workout read:profile read:body_measurement offline',
+      state: 'fake-state',
+    })
+    expect(Object.fromEntries(form ?? [])).toEqual({
+      grant_type: 'authorization_code',
+      code: 'code-123',
+      redirect_uri: 'http://localhost:8767/callback',
+      client_id: 'test-client',
+      client_secret: fake('client'),
+    })
+    expect(JSON.parse(s.secrets.get('tokens') ?? '{}')).toMatchObject({
+      access_token: fake('access2'),
+      refresh_token: fake('refresh2'),
+    })
+    expect(await s.call('whoop.dashboard')).toMatchObject({
+      connected: true,
+      snapshot: { status: 'ok' },
+    })
+  })
+
+  it('reports what WHOOP said when the sign-in is refused', async () => {
+    const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
+      seed: { client: CLIENT },
+      loopback: () => ({ error: 'access_denied', error_description: 'The user denied' }),
+    })
+    expect(await s.call('whoop.connect')).toEqual({
+      connected: false,
+      message: 'WHOOP said: access_denied (The user denied)',
+    })
+    expect(s.secrets.has('tokens')).toBe(false)
+  })
+
+  it('needs the client settings first', async () => {
+    const s = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
+      seed: {},
+      loopback: () => ({ code: 'x' }),
+    })
+    await expect(s.call('whoop.connect')).rejects.toMatchObject({ code: 'not_set_up' })
+  })
+})

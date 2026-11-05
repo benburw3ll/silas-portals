@@ -17,6 +17,7 @@ export {
   weekdayIndex,
   weekStart,
 } from './charts/days.ts'
+export { ComboChart, type ComboChartProps, type ComboDay } from './charts/ComboChart.tsx'
 export { Heatmap, heatmapDays, type HeatmapCell, type HeatmapProps } from './charts/Heatmap.tsx'
 export {
   niceRange,

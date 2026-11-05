@@ -9,8 +9,9 @@ import mealPlugin from '../../../../plugins/meal/server/index.ts'
 import quitThatPlugin from '../../../../plugins/quit-that/server/index.ts'
 import usagePlugin from '../../../../plugins/usage/server/index.ts'
 import weightPlugin from '../../../../plugins/weight/server/index.ts'
+import whoopPlugin from '../../../../plugins/whoop/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [examplePlugin, gratitudePlugin, huePlugin, mealPlugin, quitThatPlugin, usagePlugin, weightPlugin]
+export const PLUGINS: readonly PluginDef[] = [examplePlugin, gratitudePlugin, huePlugin, mealPlugin, quitThatPlugin, usagePlugin, weightPlugin, whoopPlugin]
 
 /** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
-export const WIDGET_IDS: ReadonlySet<string> = new Set(['example', 'gratitude', 'hue', 'meal', 'quit-that', 'usage', 'weight'])
+export const WIDGET_IDS: ReadonlySet<string> = new Set(['example', 'gratitude', 'hue', 'meal', 'quit-that', 'usage', 'weight', 'whoop'])

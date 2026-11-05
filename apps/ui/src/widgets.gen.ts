@@ -10,4 +10,5 @@ export const WIDGETS: Readonly<Record<string, () => Promise<{ default: Component
   'quit-that': () => import('../../../plugins/quit-that/ui/index.tsx'),
   'usage': () => import('../../../plugins/usage/ui/index.tsx'),
   'weight': () => import('../../../plugins/weight/ui/index.tsx'),
+  'whoop': () => import('../../../plugins/whoop/ui/index.tsx'),
 }

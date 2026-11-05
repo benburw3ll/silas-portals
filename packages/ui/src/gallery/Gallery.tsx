@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from 'react'
 import { BarChart } from '../charts/BarChart.tsx'
 import { Legend, RangePicker } from '../charts/ChartControls.tsx'
+import { ComboChart, type ComboDay } from '../charts/ComboChart.tsx'
 import { addDays, daysBetween, shortDate, weekStart } from '../charts/days.ts'
 import { Heatmap } from '../charts/Heatmap.tsx'
 import { TimeSeries, type ChartPoint } from '../charts/TimeSeries.tsx'
@@ -131,16 +132,39 @@ function HueWidget() {
   )
 }
 
+/** A made-up week: recovery by zone, with strain over it. */
+const WEEK = [
+  { label: 'Tue', bar: 66, line: 9.4 },
+  { label: 'Wed', bar: null, line: null },
+  { label: 'Thu', bar: 45, line: 15.0 },
+  { label: 'Fri', bar: 21, line: 18.1 },
+  { label: 'Sat', bar: 58, line: 10.8 },
+  { label: 'Sun', bar: 74, line: 12.2 },
+  { label: 'Mon', bar: 82, line: 14.2 },
+].map((d): ComboDay =>
+  d.bar === null ? d : { ...d, tone: d.bar >= 67 ? 'good' : d.bar >= 34 ? 'warn' : 'bad' },
+)
+
 function WhoopWidget() {
   return (
-    <WidgetFrame family="panel" title="WHOOP" subtitle="Synced 8 min ago" width={300}>
+    <WidgetFrame family="panel" title="WHOOP" subtitle="✓ Updated 8 min ago" width={300}>
       <Card>
         <div className={styles.dials}>
-          <Dial label="Recovery" fraction={0.82} display="82%" tone="good" sub="HRV 64" />
+          <Dial label="Recovery" fraction={0.82} display="82%" tone="good" sub="green" />
           <Dial label="Strain" fraction={14.2 / 21} display="14.2" tone="info" sub="of 21" />
-          <Dial label="Sleep" fraction={0.91} display="91%" tone="info" sub="7 h 40" />
-          <Dial label="Stress" fraction={null} display="--" sub="no data" />
+          <Dial label="Sleep" fraction={0.91} display="91%" tone="info" sub="7:40 h" />
         </div>
+      </Card>
+      <Card title="Last 7 days">
+        <ComboChart
+          days={WEEK}
+          label="Recovery and strain over the last 7 days"
+          emptyText="No history yet"
+          barMax={100}
+          barTicks={[0, 50, 100]}
+          lineMax={21}
+          lineTicks={[0, 7, 14, 21]}
+        />
       </Card>
     </WidgetFrame>
   )

@@ -8,7 +8,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { createLogger, flushLogger } from '../src/log.ts'
 import { open, seal, SecretTamperedError } from '../src/secrets/crypto.ts'
-import { importLegacySecrets } from '../src/secrets/import-legacy.ts'
+import { importLegacySecrets, importLegacyWhoopTokens } from '../src/secrets/import-legacy.ts'
 import {
   fileProvider,
   KEYRING_SERVICE,
@@ -199,6 +199,16 @@ describe('key providers', () => {
   )
 })
 
+/** v0.1's whoop-tokens.json, synthetic. */
+const whoopTokens = () =>
+  JSON.stringify({
+    access_token: 'a'.repeat(30),
+    refresh_token: 'b'.repeat(30),
+    expires_at: '2026-03-10T16:00:00.0000000Z',
+    scope: 'offline',
+    saved_at: '2026-03-10T09:00:00.0000000-06:00',
+  })
+
 describe('importLegacySecrets', () => {
   it('copies static secrets once, the live bot token only when asked, and never rotating tokens', async () => {
     const legacy = join(dir, 'legacy')
@@ -219,6 +229,15 @@ describe('importLegacySecrets', () => {
       join(legacy, 'secrets', 'ring-token.json'),
       JSON.stringify({ refreshToken: 'r'.repeat(30) }),
     )
+    await writeFile(
+      join(legacy, 'secrets', 'whoop-config.json'),
+      JSON.stringify({
+        redirect_uri: 'http://localhost:8765/callback',
+        client_id: 'client-1',
+        client_secret: 's'.repeat(30),
+      }),
+    )
+    await writeFile(join(legacy, 'secrets', 'whoop-tokens.json'), whoopTokens())
 
     const first = await importLegacySecrets(store, legacy)
     expect(Object.fromEntries(first.map((r) => [r.name, r.status]))).toEqual({
@@ -227,7 +246,14 @@ describe('importLegacySecrets', () => {
       'telegram.bot-token': 'skipped',
       'telegram.dev-bot-token': 'imported',
       'hue.bridge': 'invalid',
+      'whoop.client': 'imported',
     })
+    // The client without v0.1's redirect URI; the rotating tokens stay with v0.1.
+    expect(JSON.parse((await store.get('whoop.client')) ?? '')).toEqual({
+      client_id: 'client-1',
+      client_secret: 's'.repeat(30),
+    })
+    expect(await store.has('whoop.tokens')).toBe(false)
     expect(await store.has('telegram.bot-token')).toBe(false)
     expect(await store.get('anthropic.api-key')).toBe(apiKey)
     expect(JSON.stringify(first)).not.toContain(apiKey)
@@ -236,5 +262,63 @@ describe('importLegacySecrets', () => {
     const second = await importLegacySecrets(store, legacy, { withTelegram: true })
     expect(second.find((r) => r.name === 'anthropic.api-key')?.status).toBe('exists')
     expect(second.find((r) => r.name === 'telegram.bot-token')?.status).toBe('imported')
+  })
+})
+
+describe('importLegacyWhoopTokens (WHOOP cutover)', () => {
+  let legacy: string
+  beforeEach(async () => {
+    legacy = join(dir, 'legacy')
+    await mkdir(join(legacy, 'secrets'), { recursive: true })
+    await mkdir(join(legacy, 'data'), { recursive: true })
+    await writeFile(join(legacy, 'secrets', 'whoop-tokens.json'), whoopTokens())
+  })
+  const stopWhoop = (stopped: boolean) =>
+    writeFile(
+      join(legacy, 'data', 'hub-state.json'),
+      JSON.stringify({
+        hidden: {},
+        stopped: stopped ? { weight: true, whoop: true } : { weight: true },
+      }),
+    )
+
+  it('refuses while v0.1’s WHOOP widget isn’t stopped, and touches nothing', async () => {
+    expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('running')
+    await stopWhoop(false)
+    expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('running')
+    expect(await store.has('whoop.tokens')).toBe(false)
+    expect(await readFile(join(legacy, 'secrets', 'whoop-tokens.json'), 'utf8')).toBe(whoopTokens())
+  })
+
+  it('moves the tokens into core and renames v0.1’s file .migrated', async () => {
+    await stopWhoop(true)
+    expect(await importLegacyWhoopTokens(store, legacy)).toEqual({
+      name: 'whoop.tokens',
+      file: 'whoop-tokens.json',
+      status: 'imported',
+    })
+    expect(JSON.parse((await store.get('whoop.tokens')) ?? '')).toEqual(JSON.parse(whoopTokens()))
+    await expect(readFile(join(legacy, 'secrets', 'whoop-tokens.json'))).rejects.toThrow()
+    expect(await readFile(join(legacy, 'secrets', 'whoop-tokens.json.migrated'), 'utf8')).toBe(
+      whoopTokens(),
+    )
+    // Done once: v0.1's file is gone now.
+    expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('missing')
+  })
+
+  it('keeps tokens core already holds, unless told to overwrite', async () => {
+    await stopWhoop(true)
+    await store.set('whoop.tokens', '{"access_token":"newer"}')
+    expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('exists')
+    expect(await readFile(join(legacy, 'secrets', 'whoop-tokens.json'), 'utf8')).toBe(whoopTokens())
+    expect((await importLegacyWhoopTokens(store, legacy, { overwrite: true })).status).toBe(
+      'imported',
+    )
+  })
+
+  it('refuses a token file without a refresh token', async () => {
+    await stopWhoop(true)
+    await writeFile(join(legacy, 'secrets', 'whoop-tokens.json'), '{"access_token":"x"}')
+    expect((await importLegacyWhoopTokens(store, legacy)).status).toBe('invalid')
   })
 })
