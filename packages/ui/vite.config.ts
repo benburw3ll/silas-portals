@@ -1,4 +1,4 @@
-// Serves the gallery on its own: `pnpm --filter @widgetbutler/ui gallery`.
+// Serves the gallery on its own: `pnpm --filter @silas/ui gallery`.
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 

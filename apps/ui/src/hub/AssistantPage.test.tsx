@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider } from '@widgetbutler/sdk/react'
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
@@ -17,7 +17,7 @@ const SETTINGS: AssistantSettings = {
 /** Core's prompt for some settings, the way it lists rules and tools (synthetic). */
 const systemFor = (s: AssistantSettings) =>
   [
-    "You are Sam's personal assistant in WidgetButler.",
+    "You are Sam's personal assistant in Silas Portals.",
     `- Lights: room lights: ${s.tools['lights.set'] === false ? '' : 'lights_set, '}lights_status`,
     '',
     "Sam's own rules:",

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ownerNameWords, scanFile } from './personal.ts'
 
 // Assembled at runtime, so this file doesn't trip its own check.
-const userFolder = ['C:', 'Users', 'someone', 'widgetbutler'].join('\\')
+const userFolder = ['C:', 'Users', 'someone', 'silas-portals'].join('\\')
 const zone = ['Europe', 'Paris'].join('/')
 
 describe('scanFile', () => {

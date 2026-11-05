@@ -1,8 +1,8 @@
 // The gratitude plugin on the server: entries, exports, prompts and the reflection. Synthetic
 // entries only; the export folder is fakeContext's in-memory one.
-import type { ActionImpl, AiRequest, PluginDb, PluginLogger } from '@widgetbutler/sdk'
-import { fakeContext } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import type { ActionImpl, AiRequest, PluginDb, PluginLogger } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { reflect, today } from '../contract.ts'
 import { gratitudePlugin } from '../server/index.ts'

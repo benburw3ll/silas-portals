@@ -1,4 +1,4 @@
-import { OwnerProfile, OwnerProfilePatch, type PluginContext } from '@widgetbutler/sdk'
+import { OwnerProfile, OwnerProfilePatch, type PluginContext } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { Budget } from '../src/ai/budget.ts'
 import { startCore } from '../src/core.ts'

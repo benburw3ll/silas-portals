@@ -1,8 +1,8 @@
 // The example plugin's widget: sends an echo and shows the echoed event arrive live. It shows
 // the whole path a real widget takes: an action through useAction, an event through useLatest,
 // and the connection through a StaleBadge.
-import { useAction, useConnection, useLatest } from '@widgetbutler/sdk/react'
-import { Button, Card, Stat, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
+import { useAction, useConnection, useLatest } from '@silas/sdk/react'
+import { Button, Card, Stat, StaleBadge, WidgetFrame } from '@silas/ui'
 import { useState } from 'react'
 import { echo, echoed } from '../contract.ts'
 

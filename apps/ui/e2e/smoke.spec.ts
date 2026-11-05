@@ -58,14 +58,16 @@ test('an unknown widget says so', async ({ page }) => {
 
 test('the design gallery is in the hub', async ({ page }) => {
   await page.goto('/hub.html#/gallery')
-  await expect(page.getByRole('heading', { name: 'WidgetButler design system' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Silas Portals design system' })).toBeVisible()
 })
 
 test('the Assistant tab shows the exact prompt, and “Try it” answers through core', async ({
   page,
 }) => {
   await page.goto('/hub.html#/assistant')
-  await expect(page.getByLabel('System prompt')).toContainText('personal assistant in WidgetButler')
+  await expect(page.getByLabel('System prompt')).toContainText(
+    'personal assistant in Silas Portals',
+  )
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )

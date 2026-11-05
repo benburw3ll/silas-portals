@@ -1,4 +1,4 @@
-import type { PluginDef } from '@widgetbutler/sdk'
+import type { PluginDef } from '@silas/sdk'
 import { Hono } from 'hono'
 import { hasScope, pluginScope } from '../../auth/scopes.ts'
 import type { AuthVariables } from '../middleware/auth.ts'

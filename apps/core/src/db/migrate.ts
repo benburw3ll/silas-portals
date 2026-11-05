@@ -95,7 +95,7 @@ export async function planMigrations(
       const m = knownById.get(row.id)
       if (m === undefined) {
         throw new DatabaseNewerError(
-          `The database has migration ${source.owner}/${row.id}, which this version of WidgetButler doesn't know. ` +
+          `The database has migration ${source.owner}/${row.id}, which this version of Silas Portals doesn't know. ` +
             'It was probably written by a newer version: update the app, or restore a backup.',
         )
       }

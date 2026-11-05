@@ -2,7 +2,7 @@
 // code here, so the widget imports it too. Names are public: once released, renaming an action
 // or event needs an alias. Journal text is personal: it goes to the widget, the assistant and
 // (bounded) to the reflection, never to logs.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 const Day = z.iso.date()

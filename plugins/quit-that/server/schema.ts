@@ -1,5 +1,5 @@
 // Quit That's tables (ADR-0012, ADR-0013: the database is the only copy). After a change run
-// `pnpm --filter @widgetbutler/plugin-quit-that db:generate --name <what-changed>` and commit the
+// `pnpm --filter @silas/plugin-quit-that db:generate --name <what-changed>` and commit the
 // new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 

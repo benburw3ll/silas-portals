@@ -1,6 +1,6 @@
 // Where AI spend is recorded and summed, behind one interface (ADR-0008). Core's own table is the
 // only ledger; v0.1's spend came in once through `cli ai import-ledger` (legacy-import.ts).
-import type { AiUsage } from '@widgetbutler/sdk'
+import type { AiUsage } from '@silas/sdk'
 import { count, eq, like, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { aiUsage } from '../db/schema/core.ts'

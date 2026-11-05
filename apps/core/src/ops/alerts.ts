@@ -1,7 +1,7 @@
 // `cli alerts list|on|off|set` (ADR-0015): each alert's switch and options, the same ones the
 // hub's Assistant page edits. Settings are read on every use, so a change applies to a running
 // core at once.
-import type { PluginDef } from '@widgetbutler/sdk'
+import type { PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import { AlertService, type AlertView, type AlertsView } from '../alerts/service.ts'
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'

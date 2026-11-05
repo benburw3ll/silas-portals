@@ -2,7 +2,7 @@
 // memory so time zone lookups stay synchronous. Until it is first saved, the defaults apply and
 // the time zone follows the machine's. Everything that needs the time zone asks for it each
 // time, so a change applies at once.
-import { OwnerProfile, type OwnerProfilePatch } from '@widgetbutler/sdk'
+import { OwnerProfile, type OwnerProfilePatch } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'

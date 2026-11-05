@@ -1,7 +1,7 @@
 // A plugin's view of core's secret store (ADR-0004, ADR-0016). It names its secrets without
 // its prefix, and core stores them as "<id>.<name>", so a plugin reaches only its own: never
 // another plugin's, or core's Claude and Telegram keys.
-import { SECRET_NAME, type PluginSecrets } from '@widgetbutler/sdk'
+import { SECRET_NAME, type PluginSecrets } from '@silas/sdk'
 import type { SecretStore } from '../secrets/store.ts'
 
 /** Leaves room for the plugin id within the store's 100-character names. */

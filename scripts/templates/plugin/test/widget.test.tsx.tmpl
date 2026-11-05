@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react'
-import type { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider } from '@widgetbutler/sdk/react'
-import { MockCore } from '@widgetbutler/sdk/testing'
+import type { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, it } from 'vitest'
 import { status, updated } from '../contract.ts'
 import Widget from '../ui/index.tsx'

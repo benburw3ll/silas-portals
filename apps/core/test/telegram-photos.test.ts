@@ -11,7 +11,7 @@ import {
   definePlugin,
   implement,
   SDK_API_VERSION,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'

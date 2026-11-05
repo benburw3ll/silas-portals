@@ -1,4 +1,4 @@
-/* Import once per window: `import '@widgetbutler/ui/styles.css'`. */
+/* Import once per window: `import '@silas/ui/styles.css'`. */
 @import './tokens.css';
 
 [data-wb-family],

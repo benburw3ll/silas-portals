@@ -17,7 +17,7 @@ import {
   implement,
   type CommandReply,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { and, desc, eq, inArray, lt, ne, notInArray } from 'drizzle-orm'
 import {
   clip,

@@ -1,6 +1,6 @@
-# WidgetButler architecture (v2)
+# Silas Portals architecture (v2)
 
-WidgetButler is a desktop companion for Windows. It puts small always-on widgets on the desktop, and an assistant (Telegram today) can read and act on everything those widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
+Silas Portals is one personal hub, running on a Windows PC, with many portals: a portal is any way in, such as the always-on desktop widgets, the hub window and Telegram today, and later a phone, a web chat and MCP ([ADR-0018](adr/0018-the-product-is-silas-portals.md)). Silas, the assistant, can read and act on everything the widgets know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
 
 ## Big picture
 
@@ -47,7 +47,7 @@ flowchart LR
 | `packages/ui/`       | Design tokens and components (below)                                                                                                                                        |
 | `packages/tsconfig/` | Shared strict TypeScript configs                                                                                                                                            |
 | `plugins/<id>/`      | One plugin: `manifest.ts`, `contract.ts`, `server/`, `ui/`, `migrations/`, `fixtures/`, `test/`                                                                             |
-| `scripts/`           | `gen-plugins`, `new-plugin`, `check-plugins`, `check-personal`, `bundle-core`, `dev`, `desktop`, and the guards behind the commit hooks                                     |
+| `scripts/`           | `gen-plugins`, `new-plugin`, `check-plugins`, `check-personal`, `check-old-name`, `bundle-core`, `dev`, `desktop`, and the guards behind the commit hooks                   |
 | `docs/`              | This file, ADRs, testing checklists, and the migration history and v0.1 design (`migration/`, `legacy/`)                                                                    |
 
 ## Core
@@ -56,7 +56,7 @@ flowchart LR
 
 - Core binds `127.0.0.1` on a free port and writes `{port, pid, apiVersion}` atomically to `<data home>\core.json`.
 - It exits when its stdin closes. The shell holds the other end, so core dies with the shell.
-- Data home: `%LOCALAPPDATA%\WidgetButler`, or `WIDGETBUTLER_HOME` in dev and tests (ADR-0007).
+- Data home: `%LOCALAPPDATA%\SilasPortals`, or `SILAS_HOME` in dev and tests (ADR-0007, ADR-0018).
 
 **API** (ADR-0005)
 
@@ -182,7 +182,7 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 - **Single-owner resources** were handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and finally Win+Shift+W at M8.
 - **What M8 removed or changed**, once the owner waived the remaining rollback windows:
   - plugin modes: every plugin runs in write mode, and `replaces`, `ctx.mode()`, the importers, `cli plugins mode`, `cli plugins export` and `secrets export-legacy` are gone;
-  - the forward bridge, the hand-off of Telegram commands and buttons to v0.1's hub, the poller interlock, and the legacy root (`WIDGETBUTLER_LEGACY_ROOT`, `legacyRoot`, `legacyHub`);
+  - the forward bridge, the hand-off of Telegram commands and buttons to v0.1's hub, the poller interlock, and the legacy root (its environment variable, and `legacyRoot` and `legacyHub` in `config.json`);
   - secrets: `cli secrets set <name>` stores keys and tokens instead of copying them from v0.1;
   - Telegram: `/usage` became the usage plugin's command; `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped;
   - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once (it skips `core:` lines and is safe to run again);

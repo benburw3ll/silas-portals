@@ -43,9 +43,9 @@ describe('the licence check', () => {
       join(dir, 'app', 'src', 'main.ts'), // first party: nearest package.json is the app's
     ]
     await mkdir(join(dir, 'app'), { recursive: true })
-    await writeFile(join(dir, 'app', 'package.json'), '{"name":"@widgetbutler/app"}')
+    await writeFile(join(dir, 'app', 'package.json'), '{"name":"@silas/app"}')
 
-    const packages = await packagesOf(modules, (name) => name.startsWith('@widgetbutler/'))
+    const packages = await packagesOf(modules, (name) => name.startsWith('@silas/'))
     const exceptions = [
       { package: 'reviewed@1.0.0', license: 'SEE LICENSE IN LICENSE.txt', reason: 'reviewed' },
     ]

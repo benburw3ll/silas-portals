@@ -13,7 +13,7 @@ export interface PluginManifest {
   /** One sentence on what it does. */
   description: string
   apiVersion: number
-  /** Examples and fixtures: only loaded when core runs with WIDGETBUTLER_DEV_PLUGINS=1. */
+  /** Examples and fixtures: only loaded when core runs with SILAS_DEV_PLUGINS=1. */
   devOnly?: boolean
   /**
    * Fixed loopback ports for OAuth callbacks (`ctx.loopback`, ADR-0016), such as 8767 for

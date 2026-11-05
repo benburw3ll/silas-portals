@@ -4,13 +4,7 @@
 // WHOOP asks for it.
 // The snapshot lives in the database only (ADR-0013). Logs carry statuses and HTTP codes, never
 // health values or tokens.
-import {
-  ActionError,
-  defineJob,
-  definePlugin,
-  implement,
-  type PluginContext,
-} from '@widgetbutler/sdk'
+import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {

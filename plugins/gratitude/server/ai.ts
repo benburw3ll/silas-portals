@@ -2,7 +2,7 @@
 // owner's background written into them; these are neutral (AGENTS.md hard rule 2), and anything
 // personal comes from the profile's "about me" text (aboutOwner). The reflection reads a bounded
 // summary (journal.ts), not the whole history.
-import type { AiRequest } from '@widgetbutler/sdk'
+import type { AiRequest } from '@silas/sdk'
 import { z } from 'zod'
 import { lineOf, REFLECTION_BUDGET, type ReflectionInput } from './journal.ts'
 

@@ -1,6 +1,6 @@
 ---
 name: create-plugin
-description: How to build a WidgetButler plugin (plugins/<id>/ with a contract, server actions, events and jobs, a React widget and tests). Use whenever asked to add a widget, a plugin or a feature area.
+description: How to build a Silas Portals plugin (plugins/<id>/ with a contract, server actions, events and jobs, a React widget and tests). Use whenever asked to add a widget, a plugin or a feature area.
 ---
 
 # Create a plugin
@@ -68,12 +68,12 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 - **Tables** (ADR-0012), when the plugin keeps data of its own:
   - define them in `server/schema.ts` with `drizzle-orm/sqlite-core`, each named `<id>_…` (`-` becomes `_`); `pnpm check` refuses others;
   - copy `plugins/example/drizzle.config.ts`, add its `"db:generate": "drizzle-kit generate"` script and the `drizzle-orm` and `drizzle-kit` catalog entries to `package.json`;
-  - run `pnpm --filter @widgetbutler/plugin-<id> db:generate --name <what>` and commit `migrations/`. Never edit a merged migration;
+  - run `pnpm --filter @silas/plugin-<id> db:generate --name <what>` and commit `migrations/`. Never edit a merged migration;
   - pass `migrations: new URL('../migrations/', import.meta.url)` to `definePlugin`, and query through `ctx.db`.
 - **Make sources testable:** export a factory, like `usagePlugin({ codexSessions })`, and keep the default export as the instance core loads.
 
 ## 5. Widget (`ui/index.tsx`)
-- **Default export:** one component, inside `<WidgetFrame family="…" title="…">`. Use the design system (`@widgetbutler/ui`: `Card`, `Stat`, `ProgressBar`, `Dial`, `Sparkline`, `Toggle`, `Slider`, `Button`, `StaleBadge`), not hand-made styles.
+- **Default export:** one component, inside `<WidgetFrame family="…" title="…">`. Use the design system (`@silas/ui`: `Card`, `Stat`, `ProgressBar`, `Dial`, `Sparkline`, `Toggle`, `Slider`, `Button`, `StaleBadge`), not hand-made styles.
 - **Data:**
   - `useQuery(action, input, { refreshOn: [event] })` to load;
   - `useLatest(event)` for live values;
@@ -83,13 +83,13 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 6. Tests (`test/`)
 - **Synthetic data only:** never copy real data into fixtures.
-- **Server:** `fakeContext({ now, owner, usage, reply, json, db, files, secrets, blobs, loopback, alertsOff, dataHome })` from `@widgetbutler/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`. `files` is the fake export folder (`"Name/x.csv"` → bytes) that `ctx.exports` reads and writes. `secrets` (by short name) and `blobs` (by id) are maps the fakes read and write. `loopback` plays the OAuth provider: it gets the sign-in URL and returns the callback's query.
+- **Server:** `fakeContext({ now, owner, usage, reply, json, db, files, secrets, blobs, loopback, alertsOff, dataHome })` from `@silas/sdk/testing`. Run actions and jobs directly, and parse their output with the contract. For tables, pass `db: testDb(plugin.migrations)` from `@silas/sdk/testing/db`. `files` is the fake export folder (`"Name/x.csv"` → bytes) that `ctx.exports` reads and writes. `secrets` (by short name) and `blobs` (by id) are maps the fakes read and write. `loopback` plays the OAuth provider: it gets the sign-in URL and returns the callback's query.
 - **Widget:** `// @vitest-environment jsdom`, plus `MockCore` (`handle`, `emit`, `owner`, `disconnect`) inside a `CoreProvider`. Pin the clock with `vi.useFakeTimers({ toFake: ['Date'] })` when the widget shows times.
 - **Files and logs:** use temporary folders, like `plugins/usage/test/limits.test.ts` does.
 
 ## 7. Check, try, ship
 1. `pnpm check`. It runs the plugin checks (`scripts/check-plugins.ts`), the plugin lists, personal values, format, lint, types and tests.
 2. `pnpm dev`, then open `http://127.0.0.1:5173/widget.html#/<id>`. Try the widget against a real dev core, and call actions with the bootstrap token if needed.
-3. If the hub or app pages changed, also run `pnpm --filter @widgetbutler/app e2e`.
+3. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
 4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
 5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.

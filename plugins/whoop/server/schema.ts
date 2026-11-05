@@ -1,5 +1,5 @@
 // WHOOP's table (ADR-0012). After a change run
-// `pnpm --filter @widgetbutler/plugin-whoop db:generate --name <what-changed>` and commit the new
+// `pnpm --filter @silas/plugin-whoop db:generate --name <what-changed>` and commit the new
 // folder under migrations/. Never edit a migration that has been merged.
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 

@@ -1,4 +1,4 @@
-// `@widgetbutler/sdk/react`: hooks for widget and hub UIs.
+// `@silas/sdk/react`: hooks for widget and hub UIs.
 export {
   actionKey,
   useAction,

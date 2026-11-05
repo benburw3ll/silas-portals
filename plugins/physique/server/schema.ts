@@ -1,5 +1,5 @@
 // Physique's tables (ADR-0012). After a change run
-// `pnpm --filter @widgetbutler/plugin-physique db:generate --name <what-changed>` and commit the
+// `pnpm --filter @silas/plugin-physique db:generate --name <what-changed>` and commit the
 // new folder under migrations/. Never edit a migration that has been merged.
 //
 // Check-ins and inspiration entries are kept in v0.1's own JSON shape (its checkins.json and

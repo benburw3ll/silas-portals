@@ -5,7 +5,7 @@ import {
   implement,
   ActionError,
   type ActionImpl,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AssistantActions } from '../src/assistant/actions.ts'
@@ -186,7 +186,7 @@ describe('AssistantStore', () => {
     const full = await store.addRule('One more', 'chat').catch((e: unknown) => e)
     expect(full).toBeInstanceOf(ActionError)
     expect((full as Error).message).toBe(
-      'There are already 50 rules. Remove one in the WidgetButler window first.',
+      'There are already 50 rules. Remove one in the Silas Portals window first.',
     )
   })
 
@@ -363,7 +363,7 @@ describe('buildSystem', () => {
     })
     const groups = toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings })
     const system = buildSystem(groups, settings, owner)
-    expect(system).toMatch(/^You are Sam's personal assistant in WidgetButler/)
+    expect(system).toMatch(/^You are Sam's personal assistant in Silas Portals/)
     expect(system).not.toContain('- Lamp:')
     expect(system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(system).not.toContain('assistant_rules')

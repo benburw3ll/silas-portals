@@ -40,7 +40,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         default_home && app.autolaunch().is_enabled().unwrap_or(false),
         None::<&str>,
     )?;
-    let exit = MenuItem::with_id(app, "quit", "Quit WidgetButler", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, "quit", "Quit Silas Portals", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
@@ -55,7 +55,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         ],
     )?;
     let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip("WidgetButler")
+        .tooltip("Silas Portals")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, e| match e.id.as_ref() {

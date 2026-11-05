@@ -14,7 +14,7 @@ import {
   type BlobInfo,
   type BlobType,
   type PluginBlobs,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

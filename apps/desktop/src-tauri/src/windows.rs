@@ -246,7 +246,7 @@ fn open_widget(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String>
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}").into());
     let w = builder(app, &label, url, core, &minted.token)
-        .title(format!("WidgetButler: {plugin}"))
+        .title(format!("Silas Portals: {plugin}"))
         .inner_size(320.0, 200.0)
         .decorations(false)
         .transparent(true)
@@ -614,7 +614,7 @@ fn open_hub_window(app: &AppHandle, core: &Core, focus: bool) -> Result<(), Stri
         core,
         &minted.token,
     )
-    .title("WidgetButler")
+    .title("Silas Portals")
     .inner_size(1100.0, 760.0)
     .min_inner_size(720.0, 480.0)
     .center()

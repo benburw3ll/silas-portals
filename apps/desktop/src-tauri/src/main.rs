@@ -1,20 +1,21 @@
-// WidgetButler's desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
+// The Silas Portals desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
 // single-instance, the windows and core's lifetime, and nothing else: all behaviour and data live
 // in core, which it starts and keeps running.
 //
-//   widgetbutler [--selftest <report.json>]
+//   silas-portals [--selftest <report.json>]
 //
 // Environment (everything is also passed on to core; see apps/core/src/config.ts):
-//   WIDGETBUTLER_HOME             data home (default %LOCALAPPDATA%\WidgetButler)
-//   WIDGETBUTLER_NODE             node.exe (default: next to this exe, else on the PATH)
-//   WIDGETBUTLER_CORE             core's entry file (default core\core.mjs next to this exe)
-//   WIDGETBUTLER_SHARED_RENDERER  "0" gives each window its own renderer process
+//   SILAS_HOME             data home (default %LOCALAPPDATA%\SilasPortals)
+//   SILAS_NODE             node.exe (default: next to this exe, else on the PATH)
+//   SILAS_CORE             core's entry file (default core\core.mjs next to this exe)
+//   SILAS_SHARED_RENDERER  "0" gives each window its own renderer process
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
 mod core_api;
 mod core_proc;
 mod layout;
+mod legacy_home;
 mod log;
 mod selftest;
 mod shortcuts;
@@ -36,11 +37,22 @@ fn main() {
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
-            win::error_box("WidgetButler can't start", &e);
+            win::error_box("Silas Portals can't start", &e);
+            std::process::exit(1);
+        }
+    };
+    // Before the log opens a file in the home: a home from before the rename moves first.
+    let moved = match legacy_home::adopt_home(&config) {
+        Ok(moved) => moved,
+        Err(e) => {
+            win::error_box("Silas Portals can't start", &e);
             std::process::exit(1);
         }
     };
     log::init(&config.logs_dir());
+    if moved {
+        info!("rename migration: data home folder moved");
+    }
     info!(
         "shell {} starting: home {}, core {}",
         env!("CARGO_PKG_VERSION"),
@@ -65,7 +77,7 @@ fn main() {
         }))
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                .app_name("WidgetButler")
+                .app_name("Silas Portals")
                 .build(),
         )
         .plugin(shortcuts::plugin())
@@ -79,6 +91,7 @@ fn main() {
             windows::widget_drag
         ])
         .setup(move |app| {
+            legacy_home::adopt_autostart(app);
             tray::create(app)?;
             shortcuts::register(app.handle());
             windows::watch(app.handle());
@@ -93,7 +106,7 @@ fn main() {
         Ok(app) => app,
         Err(e) => {
             error!("the shell could not start: {e}");
-            win::error_box("WidgetButler can't start", &e.to_string());
+            win::error_box("Silas Portals can't start", &e.to_string());
             std::process::exit(1);
         }
     };

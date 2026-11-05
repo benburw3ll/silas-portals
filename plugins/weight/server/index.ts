@@ -1,13 +1,7 @@
 // Weight on the server. weight.log saves weigh-ins into the database, which is the only copy
 // (ADR-0013). Only if the owner set export folders is the log also written there, in v0.1's
 // CSV format, after each log and nightly. Logs carry counts and states only, never weights.
-import {
-  ActionError,
-  defineJob,
-  definePlugin,
-  implement,
-  type PluginContext,
-} from '@widgetbutler/sdk'
+import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { dashboard, history, log, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'

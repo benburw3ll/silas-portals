@@ -1,5 +1,5 @@
 {
-  "name": "@widgetbutler/plugin-physique",
+  "name": "@silas/plugin-physique",
   "version": "0.1.0",
   "private": true,
   "description": "Progress photo check-ins with an AI review and scores, plus an inspiration board.",
@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@widgetbutler/sdk": "workspace:*",
-    "@widgetbutler/ui": "workspace:*",
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
@@ -22,7 +22,7 @@
     "@testing-library/user-event": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@widgetbutler/tsconfig": "workspace:*",
+    "@silas/tsconfig": "workspace:*",
     "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",

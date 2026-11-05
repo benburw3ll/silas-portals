@@ -11,7 +11,7 @@ import {
   implement,
   type AiJsonReply,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import type { z } from 'zod'
 import {
   addHabit,

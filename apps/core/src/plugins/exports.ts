@@ -3,7 +3,7 @@
 // "<folder>\<plugin name>\". Each write is atomic (a .tmp beside the file, then a rename), keeps
 // the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
 // folder is reported and logged by its index, never its path, and doesn't stop the others.
-import { exportPathSegments, type ExportResult, type PluginExports } from '@widgetbutler/sdk'
+import { exportPathSegments, type ExportResult, type PluginExports } from '@silas/sdk'
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Logger } from '../log.ts'

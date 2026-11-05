@@ -4,7 +4,7 @@
 // - /quit lists the habits as buttons; /quit <name> checks in.
 // - The check-in's buttons log the decision once ("had" or "wait"), ask for a fresh take, and
 //   undo. They carry ids only: "/quit had <habit id> <check-in id>", "/quit undo <entry id>".
-import { defineCommand, type CommandButton, type PluginContext } from '@widgetbutler/sdk'
+import { defineCommand, type CommandButton, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { Status } from '../contract.ts'
 import {

@@ -1,7 +1,7 @@
 // How a window finds core. The shell injects window.__WB__ with an init script before any page
 // script runs, so the token is never in a URL or the HTML (ADR-0005); in dev, the Vite server
 // answers /__wb/boot instead. Each window's token covers only what that window may do.
-import { CoreClient } from '@widgetbutler/sdk/client'
+import { CoreClient } from '@silas/sdk/client'
 import { z } from 'zod'
 
 /** The core API this UI was built for; core.json and /v1/health report core's. */
@@ -34,12 +34,12 @@ export async function readBoot(): Promise<Boot> {
         (raw as { error?: string }).error ?? 'The dev server has no core to offer.',
       )
   }
-  if (raw === undefined) throw new BootError('Open this page from the WidgetButler app.')
+  if (raw === undefined) throw new BootError('Open this page from the Silas Portals app.')
   const boot = Boot.safeParse(raw)
   if (!boot.success) throw new BootError('The app gave this window an unreadable configuration.')
   if (boot.data.apiVersion !== UI_API_VERSION) {
     throw new BootError(
-      `Core speaks API version ${String(boot.data.apiVersion)}, but this window needs ${String(UI_API_VERSION)}. Update WidgetButler.`,
+      `Core speaks API version ${String(boot.data.apiVersion)}, but this window needs ${String(UI_API_VERSION)}. Update Silas Portals.`,
     )
   }
   return boot.data

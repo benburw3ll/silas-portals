@@ -4,7 +4,7 @@
 //   (Haiku, a small fraction of a cent).
 // The prompts are generic: Claude gets the habit's name and the numbers, never the owner's
 // profile. A fresh take that fails or is slow falls back to the saved benefits.
-import { ActionError, type AiRequest, type PluginContext } from '@widgetbutler/sdk'
+import { ActionError, type AiRequest, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { MAX_BENEFITS, type Status } from '../contract.ts'
 import { duration, perDay, VERDICT_LABEL } from '../shared.ts'

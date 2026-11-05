@@ -1,9 +1,9 @@
 // Gratitude's widget, laid out as v0.1's: the day, the tracker, three slots with today's prompts
 // (a saved one can be rewritten, which saves a correction), the done card, the reflection and
 // a day from the past, and the countdown to the next day.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
-import { Button, Card, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+import { Button, Card, StaleBadge, WidgetFrame } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { add, pastDay, reflect, today, updated, type SavedReflection } from '../contract.ts'

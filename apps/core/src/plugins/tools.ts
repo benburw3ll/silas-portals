@@ -4,7 +4,7 @@
 // (lengths, ranges, defaults, patterns) move into the field's description, and the server
 // re-checks every input with zod either way.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { ActionContract } from '@widgetbutler/sdk'
+import type { ActionContract } from '@silas/sdk'
 import { z } from 'zod'
 
 export type JsonSchema = Record<string, unknown>

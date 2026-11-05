@@ -4,7 +4,7 @@
 //
 // Ring ids (cameras, events) are kept as strings: Ring's event ids are 64-bit numbers, which a
 // JavaScript number can't hold exactly.
-import { ChatPhoto, defineAction, defineEvent } from '@widgetbutler/sdk'
+import { ChatPhoto, defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 const RingId = z.string().regex(/^[0-9]{1,24}$/)

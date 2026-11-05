@@ -1,6 +1,6 @@
 // The hub window: one page per hash route, so the shell opens hub.html and links work without
 // a server-side router.
-import { Gallery } from '@widgetbutler/ui/gallery'
+import { Gallery } from '@silas/ui/gallery'
 import { useEffect, useState } from 'react'
 import { AssistantPage } from './AssistantPage.tsx'
 import styles from './Hub.module.css'
@@ -37,7 +37,7 @@ export function Hub() {
   return (
     <div className={styles.hub}>
       <header className={styles.top}>
-        <span className={styles.brand}>WidgetButler</span>
+        <span className={styles.brand}>Silas Portals</span>
         <nav className={styles.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a key={id} href={`#/${id}`} aria-current={id === page ? 'page' : undefined}>

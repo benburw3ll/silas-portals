@@ -5,7 +5,7 @@
 // The owner keeps habits to quit or cut down on. Before each use they check in (the widget, or
 // the habit's name sent alone to the bot), see where they stand, then log "had" or "waited".
 // Each habit has a step-down plan: a daily limit that drops on a schedule down to a goal.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_HABITS = 20

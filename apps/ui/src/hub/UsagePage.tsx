@@ -1,4 +1,4 @@
-import { Card, ProgressBar, Stat } from '@widgetbutler/ui'
+import { Card, ProgressBar, Stat } from '@silas/ui'
 import { AiUsage, useCoreGet, usd } from './api.ts'
 import styles from './Hub.module.css'
 

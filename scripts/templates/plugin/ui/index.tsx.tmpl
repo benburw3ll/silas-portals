@@ -1,7 +1,7 @@
 // __NAME__'s widget. It loads __ID__.status once, then follows __ID__.updated live; the
 // StaleBadge says when the data is old or core can't be reached.
-import { useConnection, useLatest, useQuery } from '@widgetbutler/sdk/react'
-import { Card, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
+import { useConnection, useLatest, useQuery } from '@silas/sdk/react'
+import { Card, StaleBadge, WidgetFrame } from '@silas/ui'
 import { status, updated } from '../contract.ts'
 
 export default function Widget() {

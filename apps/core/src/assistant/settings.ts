@@ -2,7 +2,7 @@
 // tools switched off, the limits and the model. Stored rows are read leniently, cleaned the way
 // v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
 // so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
-import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort } from '@widgetbutler/sdk'
+import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort } from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_RULES = 50

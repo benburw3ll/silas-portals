@@ -5,7 +5,7 @@
 // (chat-photo.ts), and Claude gets a note in its place. Logs record names, counts, costs and
 // durations, never message or tool text.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'

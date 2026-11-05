@@ -1,4 +1,4 @@
-// The design system. Import the styles once per window (`@widgetbutler/ui/styles.css`), then
+// The design system. Import the styles once per window (`@silas/ui/styles.css`), then
 // wrap each widget in a WidgetFrame of its family; everything inside follows that family.
 // The components import CSS modules, so whatever compiles them needs Vite's types for those.
 /// <reference types="vite/client" />

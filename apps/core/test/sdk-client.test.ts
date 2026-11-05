@@ -1,6 +1,6 @@
-// The UI client (@widgetbutler/sdk/client) against a real core, over real HTTP and WebSockets,
+// The UI client (@silas/sdk/client) against a real core, over real HTTP and WebSockets,
 // so the client and the server can't drift apart.
-import { CoreClient, CoreError } from '@widgetbutler/sdk/client'
+import { CoreClient, CoreError } from '@silas/sdk/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { echo, echoed } from '../../../plugins/example/contract.ts'
 import { startCore, type RunningCore } from '../src/core.ts'

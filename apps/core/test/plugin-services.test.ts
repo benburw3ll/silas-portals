@@ -9,7 +9,7 @@ import {
   SDK_API_VERSION,
   type LoopbackRequest,
   type PluginManifest,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { createHash, randomBytes } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'

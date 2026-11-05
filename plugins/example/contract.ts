@@ -1,6 +1,6 @@
 // The example plugin's public contract: what widgets, the assistant and HTTP callers see.
 // No server code here, so a widget UI can import it.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 export const echo = defineAction({

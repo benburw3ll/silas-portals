@@ -2,10 +2,10 @@
 // assistant may do, its limits and model, Telegram's state, the exact prompt Claude gets, and a
 // "Try it" box. Edits are a draft until saved; the prompt shown is always the saved one.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AI_EFFORTS, AI_MODELS } from '@widgetbutler/sdk'
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useCore } from '@widgetbutler/sdk/react'
-import { Button, Card, Toggle } from '@widgetbutler/ui'
+import { AI_EFFORTS, AI_MODELS } from '@silas/sdk'
+import type { CoreError } from '@silas/sdk/client'
+import { useCore } from '@silas/sdk/react'
+import { Button, Card, Toggle } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import {

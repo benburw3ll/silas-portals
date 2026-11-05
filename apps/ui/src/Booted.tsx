@@ -1,5 +1,5 @@
-import type { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider, createQueryClient } from '@widgetbutler/sdk/react'
+import type { CoreClient } from '@silas/sdk/client'
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { clientFor, readBoot } from './boot.ts'
 import { SHOWN_EVENT } from './shell.ts'
@@ -41,7 +41,7 @@ export function Booted({ plugin, children }: { plugin: string | null; children: 
   if ('error' in state) {
     return (
       <div className={styles.error} role="alert">
-        <strong>WidgetButler can’t start this window.</strong>
+        <strong>Silas Portals can’t start this window.</strong>
         <p>{state.error}</p>
       </div>
     )

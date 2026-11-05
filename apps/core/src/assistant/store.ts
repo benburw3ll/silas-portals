@@ -1,7 +1,7 @@
 // The assistant's settings, kept as one row in `settings` (owner "assistant", key "settings") and
 // cached in memory. Until they are first saved, the defaults apply. Adding and switching rules
 // follows v0.1's addRule() and setRule(), so the assistant_rules tool behaves as bot_rules did.
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
@@ -90,7 +90,7 @@ export class AssistantStore {
     if (s.rules.length >= MAX_RULES) {
       throw new ActionError(
         'too_many_rules',
-        `There are already ${String(MAX_RULES)} rules. Remove one in the WidgetButler window first.`,
+        `There are already ${String(MAX_RULES)} rules. Remove one in the Silas Portals window first.`,
       )
     }
     const rule: Rule = { id: newRuleId(), text: t, on: true, from, added: this.#today() }

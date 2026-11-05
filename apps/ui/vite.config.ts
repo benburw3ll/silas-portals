@@ -1,7 +1,7 @@
 // Two pages: hub.html (the hub window) and widget.html#/<plugin> (every widget window). In the
 // app the shell injects window.__WB__ (core's address and the window's token) before any script
 // runs. In dev there is no shell, so /__wb/boot serves the same from the dev core's core.json
-// and WIDGETBUTLER_BOOTSTRAP_TOKEN; see README.md.
+// and SILAS_BOOTSTRAP_TOKEN; see README.md.
 import react from '@vitejs/plugin-react'
 import { readFile } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
-const DEV_PORT = Number(process.env.WIDGETBUTLER_UI_PORT ?? 5173)
+const DEV_PORT = Number(process.env.SILAS_UI_PORT ?? 5173)
 
 function devBoot(): Plugin {
   const send = (res: ServerResponse, status: number, body: object) => {
@@ -19,16 +19,16 @@ function devBoot(): Plugin {
     res.end(JSON.stringify(body))
   }
   return {
-    name: 'widgetbutler-dev-boot',
+    name: 'silas-dev-boot',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use('/__wb/boot', (_req, res) => {
         void (async () => {
-          const home = process.env.WIDGETBUTLER_HOME ?? join(repo, '.dev-home')
-          const token = process.env.WIDGETBUTLER_BOOTSTRAP_TOKEN
+          const home = process.env.SILAS_HOME ?? join(repo, '.dev-home')
+          const token = process.env.SILAS_BOOTSTRAP_TOKEN
           if (token === undefined || token === '') {
             send(res, 503, {
-              error: 'Set WIDGETBUTLER_BOOTSTRAP_TOKEN to the token the dev core uses.',
+              error: 'Set SILAS_BOOTSTRAP_TOKEN to the token the dev core uses.',
             })
             return
           }

@@ -1,6 +1,6 @@
 // The narrow slice of the Anthropic API core uses, so tests and dev runs can swap in a fake.
 import Anthropic from '@anthropic-ai/sdk'
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import type { SecretStore } from '../secrets/store.ts'
 
 export interface AiClient {

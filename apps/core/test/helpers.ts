@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { OwnerProfile, PluginDef } from '@widgetbutler/sdk'
+import type { OwnerProfile, PluginDef } from '@silas/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
@@ -48,6 +48,7 @@ export async function tempHome(): Promise<{ home: string; cleanup: () => Promise
 export function testConfig(home: string, overrides: Partial<Config> = {}): Config {
   return {
     home,
+    localAppData: null,
     port: 0,
     logLevel: 'warn',
     lifeline: 'none',

@@ -2,7 +2,7 @@
 // habit is found from a name, an alias or an id, and the changes the actions and the Telegram
 // command share. Every change emits quit-that.updated, so the widget follows live. Logs carry
 // habit ids and counts only, never names.
-import { ActionError, type PluginContext } from '@widgetbutler/sdk'
+import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { z } from 'zod'

@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { OwnerProfile } from '@widgetbutler/sdk'
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useCore } from '@widgetbutler/sdk/react'
-import { Button, Card } from '@widgetbutler/ui'
+import type { OwnerProfile } from '@silas/sdk'
+import type { CoreError } from '@silas/sdk/client'
+import { useCore } from '@silas/sdk/react'
+import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { coreKey, Profile, useCoreGet } from './api.ts'
@@ -15,7 +15,9 @@ export function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
-      <p className={styles.lead}>Who WidgetButler is for. Stored in core, never in code.</p>
+      <p className={styles.lead}>
+        Who you are, the same in every portal. Stored in core, never in code.
+      </p>
       {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
       {/* The form starts from the first profile loaded and keeps its own edits from there. */}
       {profile.data !== undefined && (
@@ -133,8 +135,8 @@ function ProfileForm({
           />
         </label>
         <label className={styles.field}>
-          Export folders (optional), one per line. Everything is kept in WidgetButler's database; a
-          folder here also gets readable copies, under each plugin's name. Leave it empty to keep
+          Export folders (optional), one per line. Everything is kept in the Silas Portals database;
+          a folder here also gets readable copies, under each plugin's name. Leave it empty to keep
           the database as the only copy.
           <textarea
             value={folders}

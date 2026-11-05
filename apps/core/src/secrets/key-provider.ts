@@ -5,7 +5,8 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { AsyncEntry } from '@napi-rs/keyring'
 
 export const KEY_BYTES = 32
-export const KEYRING_SERVICE = 'WidgetButler'
+/** Before ADR-0018 it was the old product name; ops/legacy-home.ts copies the key over once. */
+export const KEYRING_SERVICE = 'SilasPortals'
 
 export interface KeyProvider {
   readonly kind: 'keyring' | 'file'
@@ -19,7 +20,7 @@ export class MasterKeyError extends Error {
   override name = 'MasterKeyError'
 }
 
-function decodeKey(encoded: string, where: string): Buffer {
+export function decodeKey(encoded: string, where: string): Buffer {
   const key = Buffer.from(encoded.trim(), 'base64')
   if (key.length !== KEY_BYTES) {
     throw new MasterKeyError(`The master key in ${where} is not ${String(KEY_BYTES)} bytes.`)
@@ -28,11 +29,15 @@ function decodeKey(encoded: string, where: string): Buffer {
 }
 
 /**
- * Windows Credential Manager (or the platform keyring). The account name is derived from the
- * data home, so a dev or test home never shares the real home's key.
+ * The Credential Manager account for a data home. It is derived from the home's path, so a dev
+ * or test home never shares the real home's key.
  */
+export const keyringAccount = (home: string): string =>
+  `master-key-${createHash('sha256').update(home.toLowerCase()).digest('hex').slice(0, 16)}`
+
+/** Windows Credential Manager (or the platform keyring), one account per data home. */
 export function keyringProvider(home: string): KeyProvider {
-  const account = `master-key-${createHash('sha256').update(home.toLowerCase()).digest('hex').slice(0, 16)}`
+  const account = keyringAccount(home)
   const entry = new AsyncEntry(KEYRING_SERVICE, account)
   const loadKey = async () => {
     const stored = await entry.getPassword()

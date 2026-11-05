@@ -1,5 +1,5 @@
-// The command line, configured from the same environment as core: `node src/cli.ts <command>`
-// in dev, `node dist/cli.mjs <command>` from a bundle.
+// The command line, configured from the same environment as core: `pnpm silas <command>` (or
+// `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
 import { formatUsd } from './ai/budget.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { importLedger } from './ops/ai.ts'
@@ -7,11 +7,12 @@ import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { listLayout } from './ops/layout.ts'
+import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
 import { listPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
 
-const USAGE = `Usage: cli <command>
+const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
 
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend and the running core. Exits 1 on a failure.
@@ -32,13 +33,15 @@ const USAGE = `Usage: cli <command>
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling needs the bot's token stored.
 
-The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
+The data home and the rest come from the same SILAS_* variables as core.`
 
 const MARK: Record<CheckLevel, string> = { ok: '✓', warn: '!', fail: '✗' }
 
 async function run(args: readonly string[]): Promise<number> {
   const [command, sub, ...rest] = args
   const config = loadConfig(process.env)
+  // A home from before the rename (ADR-0018) is adopted before any command opens it.
+  for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
 
   if (command === 'doctor' && sub === undefined) {
     const checks = await doctor(config)
@@ -157,7 +160,8 @@ run(process.argv.slice(2)).then(
     process.exitCode = code
   },
   (err: unknown) => {
-    const expected = err instanceof ConfigError || err instanceof CliError
+    const expected =
+      err instanceof ConfigError || err instanceof CliError || err instanceof LegacyHomeError
     console.error(expected ? err.message : err)
     process.exitCode = 1
   },

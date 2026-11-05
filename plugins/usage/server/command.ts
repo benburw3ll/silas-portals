@@ -1,6 +1,6 @@
 // /usage in Telegram: Claude API spend against the caps, without asking the assistant (and so
 // without spending any). It replaces v0.1's /usage, which its hub answered until M8.
-import { defineCommand, type AiUsageStatus } from '@widgetbutler/sdk'
+import { defineCommand, type AiUsageStatus } from '@silas/sdk'
 
 /** "$0.0123" under a dollar, "$1.84" above, as v0.1 shows spend; caps as they are set ("$5"). */
 const spent = (v: number) => `$${v.toFixed(v < 1 ? 4 : 2)}`

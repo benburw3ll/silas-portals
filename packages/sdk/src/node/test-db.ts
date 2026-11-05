@@ -1,4 +1,4 @@
-// `@widgetbutler/sdk/testing/db`: an in-memory database for plugin server tests, with the plugin's own migrations applied in
+// `@silas/sdk/testing/db`: an in-memory database for plugin server tests, with the plugin's own migrations applied in
 // order, the way core applies them at startup (apps/core/src/db/migrate.ts).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

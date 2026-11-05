@@ -2,9 +2,9 @@
 // header; the training split as chips; the week as a grid, one row per food and pin, a tick per
 // day it's due, with "End <day>"; drag a food onto another meal to move it; and the AI box that
 // changes the plan. Widget windows can't open windows, so Ask opens inside the widget.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
-import { Button, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+import { Button, StaleBadge, WidgetFrame } from '@silas/ui'
 import { useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import {
   ask,

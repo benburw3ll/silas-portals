@@ -2,7 +2,7 @@
 // connects on the first subscription, re-subscribes after every reconnect (core may restart),
 // and backs off with jitter while core is down. See apps/core/src/http/routes/events.ts.
 
-export const EVENTS_PROTOCOL = 'widgetbutler.v1'
+export const EVENTS_PROTOCOL = 'silas.v1'
 
 /** The slice of the browser WebSocket this uses, so tests can pass a fake. */
 export interface WebSocketLike {

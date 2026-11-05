@@ -3,7 +3,7 @@
 // deterministic, so the cached prompt prefix only changes when the settings or the set of
 // actions do.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ownerOf, type ActionImpl, type OwnerProfile, type PluginDef } from '@widgetbutler/sdk'
+import { ownerOf, type ActionImpl, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import { ownerSection } from '../ai/service.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
 import type { AssistantSettings } from './settings.ts'
@@ -142,7 +142,7 @@ export function buildSystem(
   const mine = settings.rules.filter((r) => r.on).map((r) => r.text)
   const about = settings.aboutMe ? ownerSection({ name: owner.name, aboutMe: owner.aboutMe }) : null
   return (
-    `You are ${o}'s personal assistant in WidgetButler, reached over Telegram. Each of ${o}'s desktop widgets owns one area of their life, and you reach a widget only through its tools:
+    `You are ${o}'s personal assistant in Silas Portals, reached over Telegram. Each of ${o}'s desktop widgets owns one area of their life, and you reach a widget only through its tools:
 ${areas.join('\n')}
 
 How to work:

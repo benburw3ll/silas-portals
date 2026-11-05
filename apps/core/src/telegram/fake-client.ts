@@ -1,5 +1,5 @@
 // A stand-in for the Telegram Bot API, used by tests and by dev runs
-// (WIDGETBUTLER_TELEGRAM_CLIENT=fake), so neither ever reaches Telegram. Tests push updates in
+// (SILAS_TELEGRAM_CLIENT=fake), so neither ever reaches Telegram. Tests push updates in
 // and read every call back out; a poll waits until an update arrives or it is aborted.
 import type { EditMessage, SendMessage, SendPhoto, TelegramClient, TgUpdate } from './client.ts'
 import { TelegramError } from './client.ts'

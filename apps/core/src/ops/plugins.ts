@@ -1,5 +1,5 @@
 // `cli plugins list`: the compiled-in plugins core loads with this configuration.
-import type { PluginDef } from '@widgetbutler/sdk'
+import type { PluginDef } from '@silas/sdk'
 import type { Config } from '../config.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 

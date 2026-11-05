@@ -3,12 +3,12 @@
 //          data home with a file master key, dev plugins and the fake AI client (like `pnpm dev`).
 //          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead.
 //   build  bundles core and the UI, builds the shell for release and puts a runnable copy in
-//          apps/desktop/dist/: WidgetButler.exe, core\ (the bundle) and node.exe (this Node).
+//          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle) and node.exe (this Node).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 // Rust builds share one target folder across worktrees: CARGO_TARGET_DIR, by default
-// %LOCALAPPDATA%\cargo-target\widgetbutler.
-//   WIDGETBUTLER_HOME       dev's data home (default <repo>/.dev-home)
-//   WIDGETBUTLER_AI_CLIENT  dev's AI client: "anthropic" for real calls (default "fake")
+// %LOCALAPPDATA%\cargo-target\silas-portals.
+//   SILAS_HOME       dev's data home (default <repo>/.dev-home)
+//   SILAS_AI_CLIENT  dev's AI client: "anthropic" for real calls (default "fake")
 import { spawnSync } from 'node:child_process'
 import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -22,7 +22,7 @@ const targetDir =
   process.env.CARGO_TARGET_DIR ??
   (localAppData === undefined
     ? join(tauriDir, 'target')
-    : join(localAppData, 'cargo-target', 'widgetbutler'))
+    : join(localAppData, 'cargo-target', 'silas-portals'))
 const cargoEnv = { ...process.env, CARGO_TARGET_DIR: targetDir }
 
 function cargo(args: string[], env: NodeJS.ProcessEnv = cargoEnv): void {
@@ -42,12 +42,12 @@ switch (command) {
     await buildUi()
     cargo(['run', '--', ...shellArgs], {
       ...cargoEnv,
-      WIDGETBUTLER_HOME: process.env.WIDGETBUTLER_HOME ?? join(repo, '.dev-home'),
-      WIDGETBUTLER_NODE: process.execPath,
-      WIDGETBUTLER_CORE: join(repo, 'apps', 'core', 'src', 'main.ts'),
-      WIDGETBUTLER_KEY_PROVIDER: 'file',
-      WIDGETBUTLER_DEV_PLUGINS: '1',
-      WIDGETBUTLER_AI_CLIENT: process.env.WIDGETBUTLER_AI_CLIENT ?? 'fake',
+      SILAS_HOME: process.env.SILAS_HOME ?? join(repo, '.dev-home'),
+      SILAS_NODE: process.execPath,
+      SILAS_CORE: join(repo, 'apps', 'core', 'src', 'main.ts'),
+      SILAS_KEY_PROVIDER: 'file',
+      SILAS_DEV_PLUGINS: '1',
+      SILAS_AI_CLIENT: process.env.SILAS_AI_CLIENT ?? 'fake',
     })
     break
   }
@@ -61,10 +61,10 @@ switch (command) {
     const out = join(repo, 'apps', 'desktop', 'dist')
     await rm(out, { recursive: true, force: true })
     await mkdir(out, { recursive: true })
-    await copyFile(join(targetDir, 'release', 'widgetbutler.exe'), join(out, 'WidgetButler.exe'))
+    await copyFile(join(targetDir, 'release', 'silas-portals.exe'), join(out, 'SilasPortals.exe'))
     await cp(join(repo, 'apps', 'core', 'dist'), join(out, 'core'), { recursive: true })
     await copyFile(process.execPath, join(out, 'node.exe'))
-    console.log(`Built ${join(out, 'WidgetButler.exe')}, with core\\ and node.exe beside it.`)
+    console.log(`Built ${join(out, 'SilasPortals.exe')}, with core\\ and node.exe beside it.`)
     break
   }
   case 'check': {

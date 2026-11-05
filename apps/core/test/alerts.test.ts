@@ -12,8 +12,8 @@ import {
   type AlertDef,
   type AlertMessage,
   type PluginDef,
-} from '@widgetbutler/sdk'
-import { fakeContext } from '@widgetbutler/sdk/testing'
+} from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
 import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'

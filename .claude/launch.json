@@ -10,7 +10,7 @@
     {
       "name": "ui-gallery",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@widgetbutler/ui", "gallery"],
+      "runtimeArgs": ["--filter", "@silas/ui", "gallery"],
       "port": 5180
     }
   ]

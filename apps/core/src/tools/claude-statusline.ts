@@ -5,8 +5,7 @@
 //                                             JSON on stdin, saves rate_limits, prints one line.
 //   node claude-statusline.mjs --save [json]  For the desktop app's scheduled task: saves its
 //                                             get_usage result (the argument, or stdin).
-// It finds the data home as core does (config.ts): WIDGETBUTLER_HOME, else
-// %LOCALAPPDATA%\WidgetButler.
+// It finds the data home as core does (config.ts): SILAS_HOME, else %LOCALAPPDATA%\SilasPortals.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
@@ -46,7 +45,7 @@ export function dataHome(env: Readonly<Record<string, string | undefined>>): str
   }
   const local = value('LOCALAPPDATA')
   const home =
-    value('WIDGETBUTLER_HOME') ?? (local === undefined ? undefined : join(local, 'WidgetButler'))
+    value('SILAS_HOME') ?? (local === undefined ? undefined : join(local, 'SilasPortals'))
   return home !== undefined && isAbsolute(home) ? home : null
 }
 
@@ -145,7 +144,7 @@ async function main(args: readonly string[]): Promise<number> {
     return 0
   }
   if (home === null) {
-    console.error('Set WIDGETBUTLER_HOME (or LOCALAPPDATA) to choose the data home.')
+    console.error('Set SILAS_HOME (or LOCALAPPDATA) to choose the data home.')
     return 1
   }
   try {

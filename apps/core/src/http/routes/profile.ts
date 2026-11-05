@@ -1,4 +1,4 @@
-import { OwnerProfilePatch } from '@widgetbutler/sdk'
+import { OwnerProfilePatch } from '@silas/sdk'
 import { Hono } from 'hono'
 import { ADMIN, hasScope } from '../../auth/scopes.ts'
 import type { ProfileStore } from '../../profile/store.ts'

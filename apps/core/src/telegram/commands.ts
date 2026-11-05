@@ -2,7 +2,7 @@
 // whole plain message before the assistant sees it, and their replies as Telegram messages.
 // Commands of a plugin in shadow mode don't answer: v0.1 still owns them until the cutover.
 // Logs name the command, never the message, its argument or the reply.
-import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@widgetbutler/sdk'
+import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'

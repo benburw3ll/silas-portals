@@ -1,8 +1,8 @@
 // Weight's widget, laid out as v0.1's: today's status and the weigh-in box, four stat tiles, the
 // daily chart with its 7-day average and range buttons, then weekly averages and the logging
 // heatmap with the streak.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   addDays,
   BarChart,
@@ -18,7 +18,7 @@ import {
   TimeSeries,
   WidgetFrame,
   type Tone,
-} from '@widgetbutler/ui'
+} from '@silas/ui'
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { dashboard, log, updated, type Dashboard } from '../contract.ts'

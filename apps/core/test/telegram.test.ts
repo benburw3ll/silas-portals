@@ -6,7 +6,7 @@ import {
   MAX_BUTTON_DATA_BYTES,
   SDK_API_VERSION,
   type PluginDef,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { TelegramNotConfigured } from '../src/telegram/client.ts'
@@ -87,8 +87,8 @@ describe('Telegram polling', () => {
     })
     expect((await store.get()).chatId).toBe(CHAT)
     expect(client.sent.map((m) => m.text.split('\n')[0])).toEqual([
-      'WidgetButler is online ✅ This chat is now the only one allowed to control it.',
-      '<b>WidgetButler</b>',
+      'Silas Portals is online ✅ This chat is now the only one allowed to control it.',
+      '<b>Silas Portals</b>',
       'The <b>kitchen</b> is on.',
       '<b>Your rules</b>',
     ])
@@ -212,7 +212,7 @@ describe('Telegram commands', () => {
     expect(await say('/rules')).toMatch(
       /^<b>Your rules<\/b>\n✅ 1\. Be &lt;brief&gt;\.\n⏸ 2\. Off\.\n/,
     )
-    expect(await say('/help')).toMatch(/^<b>WidgetButler<\/b>\n/)
+    expect(await say('/help')).toMatch(/^<b>Silas Portals<\/b>\n/)
   })
 
   it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {

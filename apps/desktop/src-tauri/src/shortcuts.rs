@@ -26,7 +26,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Another app (or another WidgetButler, on a dev home) may hold the keys; the tray still works.
+/// Another app (or another Silas Portals, on a dev home) may hold the keys; the tray still works.
 pub fn register(app: &AppHandle) {
     if let Err(e) = app.global_shortcut().register(toggle()) {
         warn!(

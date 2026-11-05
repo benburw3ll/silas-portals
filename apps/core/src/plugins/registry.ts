@@ -13,7 +13,7 @@ import {
   type EventContract,
   type JobDef,
   type PluginDef,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { z } from 'zod'
 import type { MigrationSource } from '../db/migrate.ts'
 import { actionSchemas } from './tools.ts'

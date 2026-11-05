@@ -4,7 +4,7 @@
 // The email, password and code are never logged or stored; the half-done sign-in waits in memory
 // for 10 minutes at most.
 import { randomUUID } from 'node:crypto'
-import type { PluginContext } from '@widgetbutler/sdk'
+import type { PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { signIn } from '../contract.ts'
 import { short } from './format.ts'

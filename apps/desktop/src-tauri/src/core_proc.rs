@@ -135,9 +135,9 @@ fn spawn(config: &Config, token: &str) -> std::io::Result<Child> {
     // there (apps/core/src/config.ts).
     Command::new(&config.node)
         .arg(&config.core)
-        .env("WIDGETBUTLER_HOME", &config.home)
-        .env("WIDGETBUTLER_LIFELINE", "stdin")
-        .env("WIDGETBUTLER_BOOTSTRAP_TOKEN", token)
+        .env("SILAS_HOME", &config.home)
+        .env("SILAS_LIFELINE", "stdin")
+        .env("SILAS_BOOTSTRAP_TOKEN", token)
         .current_dir(&config.home)
         .stdin(Stdio::piped())
         // Core logs to its own file; stdout would only repeat it.

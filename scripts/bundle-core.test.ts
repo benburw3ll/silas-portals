@@ -27,13 +27,13 @@ describe('the core bundle', () => {
     const home = join(tmp, 'home')
     const env = {
       ...process.env,
-      WIDGETBUTLER_HOME: home,
-      WIDGETBUTLER_KEY_PROVIDER: 'file',
-      WIDGETBUTLER_AI_CLIENT: 'fake',
-      WIDGETBUTLER_DEV_PLUGINS: '1',
-      WIDGETBUTLER_LIFELINE: 'stdin',
-      WIDGETBUTLER_LOG_LEVEL: 'warn',
-      WIDGETBUTLER_BOOTSTRAP_TOKEN: token,
+      SILAS_HOME: home,
+      SILAS_KEY_PROVIDER: 'file',
+      SILAS_AI_CLIENT: 'fake',
+      SILAS_DEV_PLUGINS: '1',
+      SILAS_LIFELINE: 'stdin',
+      SILAS_LOG_LEVEL: 'warn',
+      SILAS_BOOTSTRAP_TOKEN: token,
     }
     const core = spawn(process.execPath, [join(tmp, 'app', 'core.mjs')], { env, cwd: tmp })
     const exited = new Promise<number | null>((resolve) => core.once('exit', resolve))
@@ -78,7 +78,7 @@ describe('the core bundle', () => {
   it('ships the Claude statusline, which writes into the data home', async () => {
     const home = join(tmp, 'statusline-home')
     await mkdir(home)
-    const env = { ...process.env, WIDGETBUTLER_HOME: home }
+    const env = { ...process.env, SILAS_HOME: home }
     const script = join(tmp, 'app', 'claude-statusline.mjs')
     const line = spawnSync(process.execPath, [script], {
       env,

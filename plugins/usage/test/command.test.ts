@@ -1,4 +1,4 @@
-import { fakeContext } from '@widgetbutler/sdk/testing'
+import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { usagePlugin } from '../server/index.ts'
 

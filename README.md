@@ -1,13 +1,14 @@
 ﻿<p align="center">
-  <img src="docs/readme/logo.svg" width="96" alt="WidgetButler logo, a gold bow tie" />
+  <img src="docs/readme/logo.svg" width="96" alt="Silas Portals logo, a gold bow tie" />
 </p>
 
-<h1 align="center">WidgetButler</h1>
+<h1 align="center">Silas Portals</h1>
 
 <p align="center">
-  <b>Your desktop, with a butler.</b><br />
+  <b>One personal hub, many portals.</b><br />
   Glanceable widgets for your lights, doorbell, sleep, meals, weight and journal,<br />
-  and an AI assistant on Telegram that can see and run all of them.
+  and Silas, an AI assistant on Telegram that can see and run all of them.<br />
+  <sub>A portal is any way in: the widgets, the hub window and Telegram today, then a phone, a web chat and MCP (<a href="docs/adr/0018-the-product-is-silas-portals.md">why the name</a>).</sub>
 </p>
 
 <p align="center">
@@ -20,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/readme/desktop.png" alt="A Windows desktop with WidgetButler's widgets (gratitude, weight, lights, WHOOP, meal plan, front door) and a notification: someone's at the front door, so the porch light went on" />
+  <img src="docs/readme/desktop.png" alt="A Windows desktop with the Silas Portals widgets (gratitude, weight, lights, WHOOP, meal plan, front door) and a notification: someone's at the front door, so the porch light went on" />
 </p>
 <p align="center"><sub>Mockups with made-up data.</sub></p>
 
@@ -50,19 +51,19 @@ They sit behind your windows, stay out of Alt+Tab, lock in place, and one hotkey
 ## 📱 Just ask
 
 <p align="center">
-  <img src="docs/readme/telegram.png" alt="Two phone chats with the WidgetButler bot. Left: logging a weight, asking about sleep and the meal plan, and setting the lights for a movie. Right: a doorbell photo with buttons, the meal plan asking about the pizza, and a new rule set in plain English" />
+  <img src="docs/readme/telegram.png" alt="Two phone chats with Silas, the Telegram bot. Left: logging a weight, asking about sleep and the meal plan, and setting the lights for a movie. Right: a doorbell photo with buttons, the meal plan asking about the pizza, and a new rule set in plain English" />
 </p>
 
-The assistant is Claude with a tool for everything the widgets can do. No commands to learn:
+Silas, the assistant, is Claude with a tool for everything the widgets can do. No commands to learn:
 
 > _"turn everything off, I'm heading out"_ · _"who came to the door today?"_ · _"show me the front door"_ ·
 > _"what did I weigh a month ago?"_ · _"add a banana to breakfast"_ · _"how much have I spent on AI this month?"_
 
 ## 🤖 It doesn't wait to be asked
 
-Your doorbell app has never heard of your meal plan, and your scale has never seen your progress photos. WidgetButler sees every widget at once, so it can do things none of their own apps can do alone.
+Your doorbell app has never heard of your meal plan, and your scale has never seen your progress photos. Silas Portals sees every widget at once, so it can do things none of their own apps can do alone.
 
-| When…                                           | WidgetButler…                                                                                                                           | Combines                        |
+| When…                                           | Silas Portals…                                                                                                                          | Combines                        |
 | :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------ |
 | 🛎️ **Someone rings after dark**                 | turns on the porch light, sends the snapshot to your phone, and tells you who it looks like: _"delivery driver with a pizza box"_.      | Front&nbsp;door, Lights         |
 | ⚖️ **It's 11 AM and you haven't weighed in**    | turns the office lights on, bright red, until you step on the scale.                                                                    | Weight, Lights                  |
@@ -94,7 +95,7 @@ Your doorbell app has never heard of your meal plan, and your scale has never se
 | AI            | Claude, with prompt caching and a cost ledger                                                               |
 | Assistant     | A Telegram bot whose tools are the plugins' actions                                                         |
 
-This is the second WidgetButler. The first, v0.1, was PowerShell widgets and a Node hub; every widget and the assistant moved to this platform one at a time, and v0.1 was retired on 2026-11-05 (the tag `v0.1-final` keeps it). How each piece moved is in [migration history](docs/migration/status.md).
+This is the app's second version. The first, v0.1, was PowerShell widgets and a Node hub; every widget and the assistant moved to this platform one at a time, and v0.1 was retired on 2026-11-05 (the tag `v0.1-final` keeps it). How each piece moved is in [migration history](docs/migration/status.md).
 
 ## 🛠️ For developers
 
@@ -112,5 +113,5 @@ pnpm check
 
 - `apps/`, `packages/`, `plugins/`: the app, a pnpm workspace. See AGENTS.md "Platform".
 - `docs/`: architecture, ADRs, testing checklists, and the migration history. `docs/legacy/` holds the v0.1 design.
-- `data/`, `secrets/`, `archive/`: gitignored and never committed. The app keeps its data in `%LOCALAPPDATA%\WidgetButler`, outside the repo.
+- `data/`, `secrets/`, `archive/`: gitignored and never committed. The app keeps its data in `%LOCALAPPDATA%\SilasPortals`, outside the repo.
 - `docs/readme/`: the pictures above. They're HTML mockups with made-up data (`docs/readme/src/`); `node docs/readme/src/render.mjs` re-renders them with a local Chrome or Edge.

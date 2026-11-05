@@ -6,7 +6,7 @@
 // What worked on a real doorbell (the M7 spike, Chromium): audio transceiver first, then video,
 // both receive-only; gathering completes well within 3 s; Ring answers in about 0.2 s with OPUS
 // audio and H.264 video (848x480, ~15 fps); the tracks arrive as two track events, audio first.
-import type { CoreClient } from '@widgetbutler/sdk/client'
+import type { CoreClient } from '@silas/sdk/client'
 import { liveEnd, liveStart } from '../contract.ts'
 
 export const ICE_SERVERS: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302'] }]

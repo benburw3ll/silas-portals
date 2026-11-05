@@ -1,5 +1,5 @@
 // Usage: the status on demand, and pushed to the widget every minute. Read-only.
-import { defineJob, definePlugin, implement, type PluginDef } from '@widgetbutler/sdk'
+import { defineJob, definePlugin, implement, type PluginDef } from '@silas/sdk'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { status, updated } from '../contract.ts'

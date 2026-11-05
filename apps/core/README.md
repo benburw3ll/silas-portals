@@ -1,26 +1,26 @@
-# @widgetbutler/core
+# @silas/core
 
-The headless TypeScript service that owns all of WidgetButler's behaviour and data. The design is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md), and the decisions behind it in [docs/adr/](../../docs/adr/README.md).
+The headless TypeScript service that owns all of the behaviour and data of Silas Portals. The design is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md), and the decisions behind it in [docs/adr/](../../docs/adr/README.md).
 
 ## Run it in development
 
 From the repo root, in PowerShell:
 
 ```powershell
-$env:WIDGETBUTLER_HOME = "$PWD\.dev-home"   # never your real data home
-$env:WIDGETBUTLER_KEY_PROVIDER = 'file'     # dev master key in .dev-home, not Credential Manager
-$env:WIDGETBUTLER_BOOTSTRAP_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:WIDGETBUTLER_DEV_PLUGINS = '1'         # also load plugins/example
-$env:WIDGETBUTLER_AI_CLIENT = 'fake'        # answer AI calls locally, never spending money
-pnpm --filter @widgetbutler/core dev        # node --watch src/main.ts
-pnpm --filter @widgetbutler/core cli doctor # in another terminal with the same variables
+$env:SILAS_HOME = "$PWD\.dev-home"   # never your real data home
+$env:SILAS_KEY_PROVIDER = 'file'     # dev master key in .dev-home, not Credential Manager
+$env:SILAS_BOOTSTRAP_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:SILAS_DEV_PLUGINS = '1'         # also load plugins/example
+$env:SILAS_AI_CLIENT = 'fake'        # answer AI calls locally, never spending money
+pnpm --filter @silas/core dev        # node --watch src/main.ts
+pnpm --filter @silas/core cli doctor # in another terminal with the same variables
 ```
 
 Core binds a free port on `127.0.0.1` and writes it to `<home>\core.json`. Only `/v1/health` is open; everything else needs a bearer token, such as the bootstrap token above:
 
 ```powershell
 $port = (Get-Content .dev-home\core.json | ConvertFrom-Json).port
-$auth = @{ Authorization = "Bearer $env:WIDGETBUTLER_BOOTSTRAP_TOKEN" }
+$auth = @{ Authorization = "Bearer $env:SILAS_BOOTSTRAP_TOKEN" }
 irm "http://127.0.0.1:$port/v1/health"
 irm "http://127.0.0.1:$port/v1/auth/whoami" -Headers $auth
 irm "http://127.0.0.1:$port/v1/actions/example.echo" -Method Post -Headers $auth -ContentType 'application/json' -Body '{"text":"hi","times":2}'
@@ -53,11 +53,11 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/alerts`                   | admin                        | Every alert: its switch, options and their JSON Schema, its plugin's mode, how many are active, and whether Telegram can send.       |
 | `PATCH /v1/alerts/<name>`          | admin                        | Switches an alert (`{ on }`) or changes some of its options (`{ options }`); it applies at once.                                     |
 
-Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['widgetbutler.v1', 'bearer.' + token])`. Core answers with `widgetbutler.v1` only.
+Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 
 ## Plugins
 
-- A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `WIDGETBUTLER_DEV_PLUGINS=1`.
+- A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `SILAS_DEV_PLUGINS=1`.
 - Plugins are compiled in (ADR-0006). After adding or removing one, run `pnpm gen:plugins` to rewrite `src/plugins/plugins.gen.ts`; `pnpm check` fails while it is stale.
 - At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`, `assistant`, `telegram`, `anthropic`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, a schema JSON Schema can't express, a Telegram command that is core's own or another plugin's, or a callback port outside 1024–65535 or another plugin's.
 - **Telegram commands** (ADR-0014): `commands: [defineCommand({ command, description, run, claim? })]`. See "Telegram" below.
@@ -70,7 +70,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - **Jobs:** cron schedules in the owner's time zone, so a change to it moves them at once. Runs never overlap, and missed runs (sleep, shutdown) are caught up once unless the job sets `catchUp: false`. A sixth field gives seconds; a job that runs that often sets `quiet: true`, so its successful runs log at debug. Core's own job is `core.backup` (03:30).
 - **Owner:** `ctx.owner()` gives the owner's name, time zone and units as they are now; `ctx.dayOf(at?)` gives the owner's calendar day (`YYYY-MM-DD`), the key for daily records. Store times in UTC alongside it.
 - **AI:** `ctx.ai.ask({ model, system, messages, maxTokens, effort, cache, aboutOwner })` for text, and `ctx.ai.askJson(schema, request)` for JSON checked against a zod schema (structured outputs). See "AI" below.
-- **Tables** (ADR-0012): `ctx.db` is Drizzle on core's database. A plugin defines its tables in `server/schema.ts`, named `<id>_...`, and generates migrations into `migrations/` with its own `drizzle.config.ts` (`plugins/example` has one). `check-plugins` refuses a table or index without the prefix. Server tests use `testDb(plugin.migrations)` from `@widgetbutler/sdk/testing/db`.
+- **Tables** (ADR-0012): `ctx.db` is Drizzle on core's database. A plugin defines its tables in `server/schema.ts`, named `<id>_...`, and generates migrations into `migrations/` with its own `drizzle.config.ts` (`plugins/example` has one). `check-plugins` refuses a table or index without the prefix. Server tests use `testDb(plugin.migrations)` from `@silas/sdk/testing/db`.
 - **Exports** (ADR-0012, ADR-0013): there are none unless the owner sets export folders; the database is the only copy. `ctx.exports.write(path, data)` writes `<folder>\<plugin name>\<path>` in every export folder of the profile: atomically, with a `.bak` of the previous copy, and not at all when the bytes are the same. It answers one result per folder (`written`, `unchanged` or `failed` with a code such as `missing`). `ctx.exports.read(path)` reads from the first folder. Logs name folders by index, never by path. Server tests get an in-memory folder: `fakeContext({ files })`.
 - **Secrets** (ADR-0016): `ctx.secrets.get|has|set|delete|rotate(name)` reach only the plugin's own secrets. A plugin names one without its prefix (`tokens`), and core stores it as `<id>.tokens`. Values never belong in results or logs. Tests: `fakeContext({ secrets })`, a map by short name.
 - **Blobs** (ADR-0016): `ctx.blobs.put(bytes)` keeps a JPEG, PNG, GIF or WebP image or an MP4 video (told from its bytes: an ISO-BMFF `ftyp` box at byte 4 is MP4, unless its brand is a HEIF or AVIF image; at most 25 MB) in `<home>\blobs\<id>\`, named by its SHA-256, so storing it again is a no-op. A caller that takes only some types says so: `put(bytes, { types: IMAGE_BLOB_TYPES })` refuses anything else (Physique does, so an upload is still a photo). `get(id)` and `delete(id)` reach only the plugin's own. Widgets get files through the plugin's actions. The nightly backup covers the database, not `blobs\`; `cli doctor` reports what's there. Tests: `fakeContext({ blobs })`.
@@ -112,8 +112,8 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
 
 Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUpdates` poller can run per bot token.
 
-- **Which bot:** `WIDGETBUTLER_TELEGRAM_KEY=live` uses `telegram.bot-token`, the real bot. `dev` uses `telegram.dev-bot-token`, a separate bot from @BotFather, which dev core can poll without touching the real one.
-- **Never in dev or tests:** `WIDGETBUTLER_TELEGRAM_CLIENT=fake` answers locally and reaches nothing. `pnpm dev` sets it, and tests always use the fake.
+- **Which bot:** `SILAS_TELEGRAM_KEY=live` uses `telegram.bot-token`, the real bot. `dev` uses `telegram.dev-bot-token`, a separate bot from @BotFather, which dev core can poll without touching the real one.
+- **Never in dev or tests:** `SILAS_TELEGRAM_CLIENT=fake` answers locally and reaches nothing. `pnpm dev` sets it, and tests always use the fake.
 - **Tokens** are stored with `cli secrets set telegram.bot-token` (or `telegram.dev-bot-token`), which reads the token from stdin.
 - **The poller:**
   - It long-polls messages and button presses, and saves the offset after each batch, so a restart neither loses nor repeats an update.
@@ -193,24 +193,24 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - Lines whose `source` starts with `core:` are skipped: core wrote them while v0.1 shared the caps, and `ai_usage` already has them.
   - Imported rows keep v0.1's caller names (`telegram`, `meal`...), so they never count toward a plugin's own daily cap.
   - Running it again adds nothing: a line matching a row already there (time, source, model and tokens) is reported as "already there". Every file is read before anything is added, in one transaction.
-- **Keys:** the secret `anthropic.api-key`, or `anthropic.dev-api-key` with `WIDGETBUTLER_AI_KEY=dev`. `WIDGETBUTLER_AI_CLIENT=fake` needs neither. Logs record ids, token counts, costs and durations, never prompts or replies.
+- **Keys:** the secret `anthropic.api-key`, or `anthropic.dev-api-key` with `SILAS_AI_KEY=dev`. `SILAS_AI_CLIENT=fake` needs neither. Logs record ids, token counts, costs and durations, never prompts or replies.
 
 ## Environment
 
-| Variable                       | Default                       | Meaning                                                                                                                                                                               |
-| ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WIDGETBUTLER_HOME`            | `%LOCALAPPDATA%\WidgetButler` | Data home: database, logs, blobs, backups, `core.json`. Must be absolute.                                                                                                             |
-| `WIDGETBUTLER_PORT`            | `0` (any free port)           | Port on `127.0.0.1`.                                                                                                                                                                  |
-| `WIDGETBUTLER_LOG_LEVEL`       | `info`                        | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. Logs go to `<home>\logs\core.log` and stdout.                                                                                   |
-| `WIDGETBUTLER_LIFELINE`        | `none`                        | `stdin`: exit when stdin closes. The shell sets it, so core dies with the shell.                                                                                                      |
-| `WIDGETBUTLER_DEV_ORIGINS`     | none                          | Extra allowed browser origins, comma-separated, loopback only (for example the Vite dev server).                                                                                      |
-| `WIDGETBUTLER_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
-| `WIDGETBUTLER_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
-| `WIDGETBUTLER_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
-| `WIDGETBUTLER_AI_CLIENT`       | `anthropic`                   | `fake` answers AI calls locally without spending anything (dev runs).                                                                                                                 |
-| `WIDGETBUTLER_AI_KEY`          | `live`                        | `dev` uses the stored dev key (`anthropic.dev-api-key`), which has its own spend limit in the Claude Console.                                                                         |
-| `WIDGETBUTLER_TELEGRAM_CLIENT` | `telegram`                    | `fake` answers Telegram calls locally, so nothing reaches Telegram (dev runs; tests always use it).                                                                                   |
-| `WIDGETBUTLER_TELEGRAM_KEY`    | `live`                        | `dev` uses the dev bot's token (`telegram.dev-bot-token`), never the real bot.                                                                                                        |
+| Variable                | Default                       | Meaning                                                                                                                                                                               |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SILAS_HOME`            | `%LOCALAPPDATA%\SilasPortals` | Data home: database, logs, blobs, backups, `core.json`. Must be absolute.                                                                                                             |
+| `SILAS_PORT`            | `0` (any free port)           | Port on `127.0.0.1`.                                                                                                                                                                  |
+| `SILAS_LOG_LEVEL`       | `info`                        | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. Logs go to `<home>\logs\core.log` and stdout.                                                                                   |
+| `SILAS_LIFELINE`        | `none`                        | `stdin`: exit when stdin closes. The shell sets it, so core dies with the shell.                                                                                                      |
+| `SILAS_DEV_ORIGINS`     | none                          | Extra allowed browser origins, comma-separated, loopback only (for example the Vite dev server).                                                                                      |
+| `SILAS_KEY_PROVIDER`    | `keyring`                     | Where the master key lives: `keyring` (Windows Credential Manager, one entry per data home) or `file` (`<home>\dev-master.key`, dev and tests only).                                  |
+| `SILAS_BOOTSTRAP_TOKEN` | none                          | An admin token, at least 32 characters, held in memory only. The shell generates one at each start. Core removes it from its environment once read, so nothing it spawns inherits it. |
+| `SILAS_DEV_PLUGINS`     | `0`                           | `1` also loads dev-only plugins such as `plugins/example`.                                                                                                                            |
+| `SILAS_AI_CLIENT`       | `anthropic`                   | `fake` answers AI calls locally without spending anything (dev runs).                                                                                                                 |
+| `SILAS_AI_KEY`          | `live`                        | `dev` uses the stored dev key (`anthropic.dev-api-key`), which has its own spend limit in the Claude Console.                                                                         |
+| `SILAS_TELEGRAM_CLIENT` | `telegram`                    | `fake` answers Telegram calls locally, so nothing reaches Telegram (dev runs; tests always use it).                                                                                   |
+| `SILAS_TELEGRAM_KEY`    | `live`                        | `dev` uses the dev bot's token (`telegram.dev-bot-token`), never the real bot.                                                                                                        |
 
 **`<home>\config.json`:** a shell started from Explorer or at login has none of these variables. So a data home can keep one of them itself, which `cli` uses too:
 
@@ -218,7 +218,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 { "logLevel": "info" }
 ```
 
-- `logLevel` stands for `WIDGETBUTLER_LOG_LEVEL`, and the variable wins when it is set.
+- `logLevel` stands for `SILAS_LOG_LEVEL`, and the variable wins when it is set.
 - Unknown keys and bad values stop core with an error that names the file. `legacyRoot` and `legacyHub`, which pointed at v0.1 until M8, are still accepted and ignored, so an older file loads.
 - The file is optional.
 
@@ -234,9 +234,19 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - admin tokens manage them at `/v1/auth/tokens`, and `/v1/auth/whoami` says who a token is;
   - `POST /v1/auth/tokens` with `"ephemeral": true` makes a token that lives in memory only and ends with this core. The desktop shell makes one per window this way: `plugin:<id>` for a widget, admin for the hub.
 
+## A data home from before ADR-0018
+
+ADR-0018 renamed the data home's folder, the database and the Credential Manager service. A home made before that is adopted once (`src/ops/legacy-home.ts`), first thing in core's start and in the CLI before any command. The shell does the same folder move before it opens its log, so it works whichever starts first.
+
+1. **Folder:** on the default home only, the old folder becomes `%LOCALAPPDATA%\SilasPortals` when that doesn't exist yet. A dev or test home keeps its path.
+2. **Database:** the old database file becomes `silas-portals.db`: its `-wal`, `-shm` and `-journal` files first and the database last, so the next run finishes a rename that stopped half way. Backups take the new prefix, so retention still prunes them.
+3. **Master key:** when the new entry (`SilasPortals`, this home's account) is missing, core checks that the old entry's key opens a stored secret, writes it to the new entry, reads it back and proves it again. The old entry is never deleted: it is the rollback.
+
+Core never makes a new key over existing secrets: if no stored key opens them, it refuses to start and says why. If the old app still holds the files, it asks to quit that first, and nothing has moved. The log says which steps did something (`rename migration: ...`), with ids and counts only.
+
 ## Command line and bundle
 
-- **`cli`** reads the same `WIDGETBUTLER_*` variables as core, so it works on the same data home (`pnpm --filter @widgetbutler/core cli <command>` in dev, `node cli.mjs <command>` from a bundle):
+- **`cli`** reads the same `SILAS_*` variables as core, so it works on the same data home (in dev, `pnpm silas <command>` from the repo root or `pnpm --filter @silas/core cli <command>`; from a bundle, `node cli.mjs <command>`):
   - `doctor` checks Node, the plugins (naming any experimental one, as a ✓), the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend and the running core. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
   - `secrets set <name>` stores a secret, such as `anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token` or a plugin's `<id>.<name>`, replacing any value it had. It reads the value from stdin (a pipe, or typed and ended with Ctrl+Z), never from an argument, which other processes can see, and prints only the name. Restart the shell afterwards.
@@ -299,10 +309,10 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 
 ## Database
 
-- One SQLite file, `<home>\widgetbutler.db`, in WAL mode. It is the source of truth (ADR-0003).
+- One SQLite file, `<home>\silas-portals.db`, in WAL mode. It is the source of truth (ADR-0003).
 - **Changing the schema:**
   1. Edit `src/db/schema/core.ts`.
-  2. Run `pnpm --filter @widgetbutler/core db:generate --name <what-changed>`.
+  2. Run `pnpm --filter @silas/core db:generate --name <what-changed>`.
   3. Commit the new folder under `migrations/core/`.
 - **Applying migrations:** at startup, core applies pending migrations, each in its own transaction, and records it with a checksum in `_migrations`.
 - **What core refuses:** a database that has migrations this version doesn't know (it was written by a newer app), and a merged migration that was edited afterwards.

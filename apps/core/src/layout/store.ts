@@ -1,7 +1,7 @@
 // Widget layout (M2.5): where each widget window sits and whether it's locked. The shell owns the
 // geometry (which monitors exist, what a setup is, what to do when one goes); core only keeps
 // what it's given, so the arrangement survives restarts and lives with the rest of the data.
-import { PLUGIN_ID } from '@widgetbutler/sdk'
+import { PLUGIN_ID } from '@silas/sdk'
 import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'

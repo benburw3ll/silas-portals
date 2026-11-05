@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WidgetButler",
+  "productName": "Silas Portals",
   "version": "0.1.0",
-  "identifier": "com.widgetbutler.app",
+  "identifier": "com.silasportals.app",
   "build": {
     "frontendDist": "../../ui/dist"
   },
