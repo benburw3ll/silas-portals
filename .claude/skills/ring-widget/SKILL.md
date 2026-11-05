@@ -1,9 +1,11 @@
 ---
 name: ring-widget
-description: The Ring doorbell desktop widget in WidgetButler and its local Ring server (Node, 127.0.0.1:8765, ring-client-api) - snapshots, event history, live view, clips - plus the hub's Ring code (ring_events / ring_snapshot bot tools, /ring command, doorbell/person/motion and server-down Telegram alerts). Use when changing, debugging or answering questions about the Ring widget, the Ring server, Ring login/tokens or Ring alerts.
+description: Retired 2026-11-05. The Ring doorbell desktop widget in WidgetButler and its local Ring server (Node, 127.0.0.1:8765, ring-client-api) - snapshots, event history, live view, clips - plus the hub's Ring code (ring_events / ring_snapshot bot tools, /ring command, doorbell/person/motion and server-down Telegram alerts). Use when changing, debugging or answering questions about the Ring widget, the Ring server, Ring login/tokens or Ring alerts.
 ---
 
-# Ring widget
+# Ring widget (retired)
+
+> **Retired on 2026-11-05.** The new platform's `plugins/ring` replaced this widget, its Ring server and the hub's Ring code (`docs/migration/status.md`, its README, ADR-0017). Core holds Ring's token (`ring.token`, rotated by core) and runs the Ring client itself; live view is WebRTC in the widget, so ffmpeg is no longer used. v0.1's `secrets\ring-token.json` was renamed `.migrated`, its hub keeps `ring` and `ringserver` stopped and its four Ring alerts off, and core answers `/ring`, `ring_events` and `ring_snapshot`. Rollback is possible until 2026-11-12: `cli plugins mode ring shadow`, restart the shell, `cli secrets export-legacy --ring-token` (writes core's current token back, so no new 2FA sign-in), then start `ringserver` and `ring` through the hub and switch v0.1's Ring alerts back on. After that, the widget folder is deleted.
 
 The only widget with a daemon. `ring-widget.ps1` is the window (latest snapshot, recent events, opens live view). `server.mjs` is a small local server that holds the Ring session and serves cameras, history, snapshots, live video and clips on 127.0.0.1:8765. The widget, the hub's tools and the hub's doorbell alerts all go through that server.
 
