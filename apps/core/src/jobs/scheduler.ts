@@ -19,6 +19,8 @@ export interface ScheduledJob {
   /** Run once after missed times instead of waiting for the next one. */
   catchUp: boolean
   timeoutMs: number
+  /** Successful runs are logged at debug, not info (jobs that run every few seconds). */
+  quiet?: boolean
   run: (signal: AbortSignal, scheduledFor: Date) => Promise<void>
 }
 
@@ -236,7 +238,11 @@ export class Scheduler {
         }
       }
       const ms = Math.round(performance.now() - t0)
-      this.#log.info({ job: name, status, ms }, 'job finished')
+      if (status === 'ok' && entry.job.quiet === true) {
+        this.#log.debug({ job: name, status, ms }, 'job finished')
+      } else {
+        this.#log.info({ job: name, status, ms }, 'job finished')
+      }
       this.#write(name, {
         lastFinishedAt: this.#now().toISOString(),
         lastStatus: status,

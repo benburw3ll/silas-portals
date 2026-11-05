@@ -70,9 +70,36 @@ export async function setPluginMode(
     const profile = await ProfileStore.open(db, log)
     const store = await AssistantStore.open(db, log, () => dayKey(new Date(), profile.timeZone()))
     const side = mode === 'write' ? 'core' : 'legacy'
-    await store.update({ areas: { ...store.get().areas, [replaces.widget]: side } })
+    const { areas, tools } = store.get()
+    await store.update({
+      areas: { ...areas, [replaces.widget]: side },
+      tools: carryToolSwitches(plugin, tools, mode),
+    })
   })
   return { id, name: plugin.manifest.name, replaces: replaces.widget, mode }
+}
+
+/**
+ * The assistant's switched-off tools, carried across a cutover: a v0.1 tool the owner switched
+ * off ("legacy.hue_mood") switches its native action off too ("hue.mood"), and back on rollback.
+ * A v0.1 action "<id>_<name>" maps to "<id>.<name>" when the plugin has that action.
+ */
+export function carryToolSwitches(
+  plugin: PluginDef,
+  tools: Readonly<Record<string, false>>,
+  mode: PluginMode,
+): Record<string, false> {
+  const out = { ...tools }
+  const { id, replaces } = plugin.manifest
+  const native = new Set(plugin.actions.map((a) => a.contract.name))
+  for (const legacy of replaces?.actions ?? []) {
+    if (!legacy.startsWith(`${id}_`)) continue
+    const own = `${id}.${legacy.slice(id.length + 1)}`
+    if (!native.has(own)) continue
+    const [from, to] = mode === 'write' ? [`legacy.${legacy}`, own] : [own, `legacy.${legacy}`]
+    if (tools[from] === false) out[to] = false
+  }
+  return out
 }
 
 /** What an export job reports: one result per folder for each file it wrote. */
