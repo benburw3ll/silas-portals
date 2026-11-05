@@ -9,7 +9,8 @@ pub mod run_key;
 pub mod subclass;
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON};
 
 pub type Hwnd = isize;
 
@@ -31,5 +32,21 @@ pub fn error_box(title: &str, text: &str) {
             title.as_ptr(),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+/// A small icon's size at the system's scale, such as the tray's: 16 px at 100%, 24 at 150%.
+pub fn small_icon_size() -> u32 {
+    let px = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    u32::try_from(px).ok().filter(|&n| n > 0).unwrap_or(16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_small_icon_is_at_least_16_px() {
+        assert!(small_icon_size() >= 16);
     }
 }
