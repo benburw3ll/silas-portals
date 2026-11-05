@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Silas Portals mark, tuned for 32 px: the ring and door edges sit on whole pixels. -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2b3a" />
+      <stop offset="1" stop-color="#121219" />
+    </linearGradient>
+    <radialGradient id="light" cx="0.5" cy="0.55" r="0.65">
+      <stop offset="0" stop-color="#fff1cf" />
+      <stop offset="0.55" stop-color="#ffd27a" />
+      <stop offset="1" stop-color="#ff9f52" />
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity="0.8" />
+      <stop offset="1" stop-color="#ffd27a" stop-opacity="0.22" />
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="1" y="1" width="30" height="30" rx="7" />
+    </clipPath>
+  </defs>
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="url(#wall)" />
+  <g clip-path="url(#tile)">
+    <path d="M7 33V15A9 9 0 0 1 25 15V33" fill="none" stroke="url(#ring)" stroke-width="2" />
+    <path d="M10 33V16A6 6 0 0 1 22 16V33Z" fill="url(#light)" />
+  </g>
+  <path d="M18.9 17.09A3.2 2.75 0 1 0 16 21A3.2 2.75 0 1 1 13.1 24.91" fill="none" stroke="#17171f" stroke-width="2.6" />
+</svg>

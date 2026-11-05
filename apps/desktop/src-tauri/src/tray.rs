@@ -1,6 +1,7 @@
 // The tray icon. Left-click opens the hub; the menu shows core's state and holds the switches.
 use std::thread;
 
+use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager, Wry};
@@ -8,7 +9,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 use crate::config::Config;
 use crate::log::{info, warn};
-use crate::{core_proc, shortcuts, windows};
+use crate::{core_proc, shortcuts, win, windows};
 
 pub struct Tray {
     status: MenuItem<Wry>,
@@ -77,8 +78,13 @@ pub fn create(app: &App) -> tauri::Result<()> {
                 windows::open_hub(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    // The icon file's own small picture for this scale (16, 24 and 32 px are each drawn for
+    // their size). The default window icon is the 256 px one, which Windows shrinks badly here.
+    let icon = Image::from_app_icon_resource(win::small_icon_size())
+        .ok()
+        .or_else(|| app.default_window_icon().cloned());
+    if let Some(icon) = icon {
+        tray = tray.icon(icon);
     }
     tray.build(app)?;
     app.manage(Tray { status });

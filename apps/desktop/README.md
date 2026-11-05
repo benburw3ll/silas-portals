@@ -74,5 +74,5 @@ A shell on any home other than the real one has its own app identifier, so it do
 | `src-tauri/src/log.rs`         | `shell.log`                                                                                                                                |
 | `src-tauri/src/win/`           | Win32: the subclass (and drag-end and display-change events), the monitors, the job object, focus, probes for the self-test, random tokens |
 | `src-tauri/capabilities/`      | What each window type may call in the shell                                                                                                |
-| `src-tauri/icons/icon.ico`     | A generated placeholder, until the M9 design work                                                                                          |
+| `src-tauri/icons/icon.ico`     | The Silas Portals mark, 16 to 256 px; its sources are the SVGs beside it (`icons/README.md`)                                               |
 | `scripts/measure-tree.ps1`     | Memory of a process tree                                                                                                                   |

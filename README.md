@@ -1,5 +1,5 @@
 ﻿<p align="center">
-  <img src="docs/readme/logo.svg" width="96" alt="Silas Portals logo, a gold bow tie" />
+  <img src="docs/readme/logo.svg" width="96" alt="Silas Portals logo, a lit gold doorway with an S in it" />
 </p>
 
 <h1 align="center">Silas Portals</h1>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <!-- Silas, the assistant: the Silas Portals mark without its tile, for round avatars. -->
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2b3a" />
+      <stop offset="1" stop-color="#121219" />
+    </linearGradient>
+    <radialGradient id="light" cx="0.5" cy="0.55" r="0.65">
+      <stop offset="0" stop-color="#fff1cf" />
+      <stop offset="0.55" stop-color="#ffd27a" />
+      <stop offset="1" stop-color="#ff9f52" />
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a" stop-opacity="0.8" />
+      <stop offset="1" stop-color="#ffd27a" stop-opacity="0.22" />
+    </linearGradient>
+    <radialGradient id="warmth" cx="0.5" cy="0.62" r="0.5">
+      <stop offset="0" stop-color="#ffb867" stop-opacity="0.18" />
+      <stop offset="1" stop-color="#ffb867" stop-opacity="0" />
+    </radialGradient>
+    <filter id="halo" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6.4" />
+    </filter>
+  </defs>
+  <rect width="128" height="128" fill="url(#wall)" />
+  <rect width="128" height="128" fill="url(#warmth)" />
+  <path d="M37 130V58A27 27 0 0 1 91 58V130Z" fill="#ffb867" opacity="0.45" filter="url(#halo)" />
+  <path d="M26 130V56A38 38 0 0 1 102 56V130" fill="none" stroke="url(#ring)" stroke-width="5" />
+  <path d="M37 130V58A27 27 0 0 1 91 58V130Z" fill="url(#light)" />
+  <path d="M73.97 64.49A11 9.5 0 1 0 64 78A11 9.5 0 1 1 54.03 91.51" fill="none" stroke="#17171f" stroke-width="9" />
+</svg>
