@@ -59,7 +59,6 @@ export {
   type ImageBlobType,
   type PluginBlobs,
 } from './blobs.ts'
-export { CHAT_PHOTO_FIELD, ChatPhoto } from './chat-photo.ts'
 export {
   CHAT_PHOTO_FIELD,
   CHAT_PHOTO_NOTES,
