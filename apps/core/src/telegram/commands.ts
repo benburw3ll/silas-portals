@@ -14,7 +14,10 @@ export const CLAIM_TIMEOUT_MS = 2_000
 
 const utf8 = new TextEncoder()
 
-/** A command's reply as a Telegram message: its Markdown as HTML, its buttons as "wb:" data. */
+/**
+ * A command's reply as a Telegram message: its Markdown as HTML, its buttons as "wb:" data, and
+ * its photo, if any (sendReply sends the text as its caption).
+ */
 export function toTelegram(reply: CommandReply): Reply {
   const buttons = (reply.buttons ?? [])
     .map((row) =>
@@ -32,7 +35,11 @@ export function toTelegram(reply: CommandReply): Reply {
       }),
     )
     .filter((row) => row.length > 0)
-  return { text: md2html(reply.text), ...(buttons.length > 0 ? { buttons } : {}) }
+  return {
+    text: md2html(reply.text),
+    ...(buttons.length > 0 ? { buttons } : {}),
+    ...(reply.photo === undefined ? {} : { photo: reply.photo }),
+  }
 }
 
 export class PluginCommands {

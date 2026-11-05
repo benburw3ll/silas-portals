@@ -15,7 +15,9 @@ import {
   blobExtension,
   defineJob,
   definePlugin,
+  IMAGE_BLOB_TYPES,
   implement,
+  isImageBlobType,
   type PluginContext,
 } from '@widgetbutler/sdk'
 import { asc, eq, notInArray } from 'drizzle-orm'
@@ -101,6 +103,8 @@ async function imagesIn(dir: string): Promise<string[]> {
 }
 
 const decode = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'))
+/** Physique keeps photos only: blobs would also take an MP4. */
+const IMAGES_ONLY = { types: IMAGE_BLOB_TYPES }
 
 export function physiquePlugin() {
   // Per core process: how the last shadow import compared.
@@ -195,7 +199,7 @@ export function physiquePlugin() {
       const bytes = await readFile(join(dir, ...img.path.split('/')))
       let id: string
       try {
-        id = (await ctx.blobs.put(new Uint8Array(bytes))).id
+        id = (await ctx.blobs.put(new Uint8Array(bytes), IMAGES_ONLY)).id
       } catch (err) {
         if (err instanceof ActionError && err.code === 'invalid_blob') {
           skipped++
@@ -299,9 +303,10 @@ export function physiquePlugin() {
     base: string,
     upload: { original: string; view?: string | undefined; thumb?: string | undefined },
   ): Promise<string> {
-    const original = await ctx.blobs.put(decode(upload.original))
-    const view = upload.view === undefined ? null : (await ctx.blobs.put(decode(upload.view))).id
-    const thumb = upload.thumb === undefined ? null : (await ctx.blobs.put(decode(upload.thumb))).id
+    const put = async (b64: string) => await ctx.blobs.put(decode(b64), IMAGES_ONLY)
+    const original = await put(upload.original)
+    const view = upload.view === undefined ? null : (await put(upload.view)).id
+    const thumb = upload.thumb === undefined ? null : (await put(upload.thumb)).id
     let name = `${base}.${blobExtension(original.type)}`
     for (let n = 2; fileRow(ctx, `${folder}/${name}`) !== undefined; n++) {
       name = `${base}-${String(n)}.${blobExtension(original.type)}`
@@ -579,7 +584,9 @@ export function physiquePlugin() {
           const row = fileRow(ctx, path)
           if (row === undefined) return null
           const blob = await ctx.blobs.get(row.view ?? row.original)
-          return blob === null ? null : { type: blob.type, data: blob.data }
+          return blob === null || !isImageBlobType(blob.type)
+            ? null
+            : { type: blob.type, data: blob.data }
         }
         const photos: JudgeImage[] = []
         for (const name of photosOf(entry)) {

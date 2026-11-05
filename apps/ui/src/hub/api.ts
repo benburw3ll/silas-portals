@@ -32,6 +32,19 @@ export const Profile = z.object({
   updatedAt: z.string().nullable(),
 })
 
+/** GET /v1/plugins: the plugins core loaded. */
+export const Plugins = z.object({
+  plugins: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      widget: z.boolean(),
+      /** One sentence on why it may break without notice (an unofficial API). */
+      experimental: z.string().optional(),
+    }),
+  ),
+})
+
 export const Actions = z.object({
   actions: z.array(
     z.object({ name: z.string(), description: z.string(), mutates: z.boolean(), tool: z.boolean() }),
@@ -96,6 +109,8 @@ export const AssistantView = z.object({
       about: z.string(),
       side: z.enum(['legacy', 'core']),
       shared: z.boolean(),
+      /** A plugin on an unofficial API: one sentence on why it may break. */
+      experimental: z.string().optional(),
       tools: z.array(
         z.object({
           action: z.string(),

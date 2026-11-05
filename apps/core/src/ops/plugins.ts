@@ -33,6 +33,8 @@ export interface PluginRow {
   /** The v0.1 widget it replaces, if any. */
   replaces: string | null
   mode: PluginMode
+  /** Why it may break without notice (an unofficial API), if it might. */
+  experimental: string | null
 }
 
 const loaded = (config: Config, plugins: readonly PluginDef[]) =>
@@ -47,6 +49,7 @@ export function listPlugins(config: Config, plugins: readonly PluginDef[] = PLUG
       name: p.manifest.name,
       replaces: p.manifest.replaces?.widget ?? null,
       mode: modes.get(p.manifest.id),
+      experimental: p.manifest.experimental ?? null,
     }))
   })
 }
@@ -76,7 +79,13 @@ export async function setPluginMode(
       tools: carryToolSwitches(plugin, tools, mode),
     })
   })
-  return { id, name: plugin.manifest.name, replaces: replaces.widget, mode }
+  return {
+    id,
+    name: plugin.manifest.name,
+    replaces: replaces.widget,
+    mode,
+    experimental: plugin.manifest.experimental ?? null,
+  }
 }
 
 /**

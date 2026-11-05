@@ -12,7 +12,7 @@ import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './cli
 import { PluginCommands } from './commands.ts'
 import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
-import { legacyHelp, LegacyTelegramForwarder } from './forward.ts'
+import { legacyButtonCommand, legacyHelp, LegacyTelegramForwarder } from './forward.ts'
 import { telegramInterlock } from './interlock.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
@@ -49,6 +49,7 @@ export function createTelegram(deps: {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
   const commands = new PluginCommands(deps.host, deps.log)
+  const inCore = (command: string) => commands.find(command) !== undefined
   return new TelegramService({
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
@@ -58,9 +59,9 @@ export function createTelegram(deps: {
       assistant: deps.assistant,
       log: deps.log,
       forwarder: deps.bridge === null ? null : new LegacyTelegramForwarder(deps.bridge, deps.log),
-      ...(deps.bridge === null
-        ? {}
-        : { moreHelp: () => legacyHelp((command) => commands.find(command) !== undefined) }),
+      ...(deps.bridge === null ? {} : { moreHelp: () => legacyHelp(inCore) }),
+      // Even without v0.1, its old messages' buttons run core's command once a plugin has it.
+      legacyButton: (data) => legacyButtonCommand(data, inCore),
       commands,
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
     }),

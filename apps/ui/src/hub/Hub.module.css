@@ -268,3 +268,11 @@
 .savebar > span:first-child {
   margin-right: auto;
 }
+
+/* A plugin's "experimental: <why>" note (an unofficial API that can break without notice). */
+.experimental {
+  display: block;
+  margin: 2px 0 6px;
+  color: var(--wb-tone-warn);
+  font-size: 12px;
+}

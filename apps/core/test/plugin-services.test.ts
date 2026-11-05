@@ -1,10 +1,11 @@
 // Plugins' secrets, blobs and loopback callbacks (ADR-0016): a plugin reaches only its own
-// secrets and can't change them in shadow mode; blobs are images named by their SHA-256; a
+// secrets and can't change them in shadow mode; blobs are images and MP4s named by their SHA-256; a
 // sign-in listens on a declared port only while it waits, checks its state and frees the port.
 // Synthetic values only.
 import {
   defineManifest,
   definePlugin,
+  IMAGE_BLOB_TYPES,
   SDK_API_VERSION,
   type LoopbackRequest,
   type PluginManifest,
@@ -42,6 +43,8 @@ const manifest = (id: string, extra: Partial<PluginManifest> = {}) =>
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...randomBytes(32)])
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...randomBytes(32)])
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+/** An ISO-BMFF box header (size, "ftyp", the major brand), as an MP4 starts. */
+const MP4 = new Uint8Array([0, 0, 0, 0x18, ...Buffer.from('ftypisom'), ...randomBytes(32)])
 
 let home: string
 let cleanup: () => Promise<void>
@@ -178,6 +181,18 @@ describe('ctx.blobs', () => {
     expect(got?.type).toBe('image/png')
     expect(Buffer.from(got?.data ?? []).equals(Buffer.from(PNG))).toBe(true)
     expect((await b.put(JPEG)).type).toBe('image/jpeg')
+  })
+
+  it('keeps an MP4 video too, unless the caller takes images only', async () => {
+    const b = blobs()
+    const info = await b.put(MP4)
+    expect(info).toEqual({ id: sha(MP4), type: 'video/mp4', bytes: MP4.length })
+    expect(await readdir(join(home, 'blobs', 'notes'))).toEqual([`${sha(MP4)}.mp4`])
+    expect((await b.get(info.id))?.type).toBe('video/mp4')
+    await expect(b.put(MP4, { types: IMAGE_BLOB_TYPES })).rejects.toMatchObject({
+      code: 'invalid_blob',
+      message: 'Only JPEG, PNG, GIF and WebP images can be kept.',
+    })
   })
 
   it.each([

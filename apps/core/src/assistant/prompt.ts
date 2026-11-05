@@ -33,6 +33,8 @@ export interface ToolGroup {
   /** Both systems have this area, and the settings pick which side answers for it. */
   shared: boolean
   tools: GroupTool[]
+  /** A core plugin's note that it can break without notice, for the hub (not the prompt). */
+  experimental?: string
 }
 
 /** v0.1's built-in rules, worded for core's tool results; {owner} is the owner's name. */
@@ -117,6 +119,7 @@ export function toolGroups(input: {
     tools: (byOwner.get(p.manifest.id) ?? []).map((a) =>
       sourceTool(a, undefined, on(a.contract.name)),
     ),
+    ...(p.manifest.experimental === undefined ? {} : { experimental: p.manifest.experimental }),
   })
 
   const groups: ToolGroup[] = []

@@ -1,6 +1,8 @@
 // Telegram messages, as v0.1's bot sends them: the assistant's light Markdown turned into
 // Telegram's HTML, long texts split under Telegram's 4,096-character limit with the buttons on
-// the last part, and a resend as plain text when Telegram can't parse the HTML.
+// the last part, a photo with the text as its caption, and a resend as plain text when Telegram
+// can't parse the HTML.
+import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@widgetbutler/sdk'
 import type { Button, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
 
@@ -13,10 +15,14 @@ export const CORE_CALLBACK = 'wb:'
 /** Button data of core's alerts (ADR-0015): "wa:<alert row>:<button>". */
 export const ALERT_CALLBACK = 'wa:'
 
-/** A reply: HTML text, and buttons under it. */
+/** Telegram's limit for a photo's caption, counted on the text it shows. */
+export const CAPTION_CHARS = 1024
+
+/** A reply: HTML text, and buttons under it; with a photo, the text is its caption. */
 export interface Reply {
   text: string
   buttons?: Button[][]
+  photo?: CommandPhoto
 }
 
 export const esc = (s: string): string =>
@@ -52,13 +58,38 @@ export function split(text: string): string[] {
   return parts.map((p) => (p === '' ? '…' : p))
 }
 
-/** Sends a reply to a chat, in parts, with its buttons on the last one. */
+/**
+ * Sends a reply to a chat, in parts, with its buttons on the last one. A photo goes first: with
+ * the text as its caption and the buttons under it when the text fits Telegram's caption, else
+ * on its own, followed by the text.
+ */
 export async function sendReply(client: TelegramClient, chat: number, reply: Reply): Promise<void> {
-  const parts = split(reply.text)
   const keyboard =
     reply.buttons === undefined || reply.buttons.length === 0
       ? undefined
       : { inline_keyboard: reply.buttons }
+  if (reply.photo !== undefined) {
+    if (!(ALERT_PHOTO_TYPES as readonly string[]).includes(reply.photo.mediaType)) {
+      throw new Error('a reply photo must be a JPEG or PNG')
+    }
+    if (reply.photo.data.length > MAX_ALERT_PHOTO_BYTES) {
+      throw new Error('a reply photo must be at most 10 MB')
+    }
+    const base = { chat_id: chat, photo: reply.photo }
+    if (plain(reply.text).length > CAPTION_CHARS) {
+      await client.sendPhoto({ ...base, caption: '' })
+    } else {
+      const captioned = { ...base, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) }
+      try {
+        await client.sendPhoto({ ...captioned, caption: reply.text, parse_mode: 'HTML' })
+      } catch (err) {
+        if (!(err instanceof TelegramError && /parse entities/i.test(err.message))) throw err
+        await client.sendPhoto({ ...captioned, caption: plain(reply.text) })
+      }
+      return
+    }
+  }
+  const parts = split(reply.text)
   for (const [i, text] of parts.entries()) {
     const base = {
       chat_id: chat,
