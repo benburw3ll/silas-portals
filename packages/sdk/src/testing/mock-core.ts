@@ -1,4 +1,4 @@
-// A stand-in for core in UI tests (`@widgetbutler/sdk/testing`). It answers actions from
+// A stand-in for core in UI tests (`@silas/sdk/testing`). It answers actions from
 // handlers, checked against their contracts the way core checks them, and plays the event
 // socket's protocol in memory, with switches to drop connections or stay down.
 import type { z } from 'zod'

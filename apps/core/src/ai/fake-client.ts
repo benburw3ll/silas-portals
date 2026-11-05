@@ -1,7 +1,7 @@
-// A stand-in for the Anthropic API, used by tests and by dev runs (WIDGETBUTLER_AI_CLIENT=fake),
+// A stand-in for the Anthropic API, used by tests and by dev runs (SILAS_AI_CLIENT=fake),
 // so neither ever spends money. Token counts are a rough length / 4.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AiUsage } from '@widgetbutler/sdk'
+import type { AiUsage } from '@silas/sdk'
 import type { AiClient } from './client.ts'
 
 export interface FakeReply {

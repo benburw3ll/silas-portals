@@ -1,13 +1,13 @@
 // /v1/events: a WebSocket that streams plugin events, so widgets don't poll.
 //
-// Connect with subprotocols ["widgetbutler.v1", "bearer.<token>"], then send
+// Connect with subprotocols ["silas.v1", "bearer.<token>"], then send
 //   {"type":"subscribe","topics":["usage.*"]}  or  {"type":"unsubscribe","topics":[...]}
 // The server answers {"type":"subscribed","topics":[...]} (the full current list), then sends
 // retained events for the new topics with "retained": true, then live ones as
 //   {"type":"event","topic","payload","at","seq"}
 // Mistakes come back as {"type":"error","error":"invalid_message"|"forbidden"|"too_many_topics"}.
 import { upgradeWebSocket } from '@hono/node-server'
-import { ownerOf } from '@widgetbutler/sdk'
+import { ownerOf } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
@@ -16,7 +16,7 @@ import { TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts
 import type { Logger } from '../../log.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
-export const EVENTS_PROTOCOL = 'widgetbutler.v1'
+export const EVENTS_PROTOCOL = 'silas.v1'
 export const MAX_TOPICS = 50
 
 const Topics = z.array(z.string().regex(TOPIC_PATTERN)).min(1).max(MAX_TOPICS)

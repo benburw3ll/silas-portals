@@ -1,6 +1,6 @@
 # example
 
-A fixture plugin that exercises every part of the plugin SDK. It is `devOnly`, so it loads only with `WIDGETBUTLER_DEV_PLUGINS=1` (dev runs and tests), never in the app.
+A fixture plugin that exercises every part of the plugin SDK. It is `devOnly`, so it loads only with `SILAS_DEV_PLUGINS=1` (dev runs and tests), never in the app.
 
 - **Actions:**
   - `example.echo`: repeats text, refuses blank text with an `ActionError`, and emits `example.echoed`;

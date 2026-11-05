@@ -1,4 +1,4 @@
-import { WidgetChromeContext, type WidgetChrome } from '@widgetbutler/ui'
+import { WidgetChromeContext, type WidgetChrome } from '@silas/ui'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { setLocked, startDrag, watchLayout, type WindowLayout } from '../shell.ts'
 

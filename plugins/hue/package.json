@@ -1,5 +1,5 @@
 {
-  "name": "@widgetbutler/plugin-hue",
+  "name": "@silas/plugin-hue",
   "version": "0.1.0",
   "private": true,
   "description": "Hue lights: rooms, brightness, colour, scenes, AI mood lighting and on-for timers, with an alert when a room has been on too long.",
@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@widgetbutler/sdk": "workspace:*",
-    "@widgetbutler/ui": "workspace:*",
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
@@ -22,7 +22,7 @@
     "@testing-library/user-event": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@widgetbutler/tsconfig": "workspace:*",
+    "@silas/tsconfig": "workspace:*",
     "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",

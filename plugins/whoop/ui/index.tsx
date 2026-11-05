@@ -1,7 +1,7 @@
 // WHOOP's widget, laid out as v0.1's: a status line, the recovery, strain and sleep dials, a line
 // of HRV, resting heart rate, SpO2 and skin temperature, and the last 7 days (recovery bars by
 // zone, with the strain line). Without a WHOOP sign-in it shows Connect instead.
-import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
+import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -11,7 +11,7 @@ import {
   StaleBadge,
   WidgetFrame,
   type Tone,
-} from '@widgetbutler/ui'
+} from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard } from '../contract.ts'

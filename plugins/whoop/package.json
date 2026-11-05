@@ -1,5 +1,5 @@
 {
-  "name": "@widgetbutler/plugin-whoop",
+  "name": "@silas/plugin-whoop",
   "version": "0.1.0",
   "private": true,
   "description": "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@widgetbutler/sdk": "workspace:*",
-    "@widgetbutler/ui": "workspace:*",
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
@@ -22,7 +22,7 @@
     "@testing-library/user-event": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@widgetbutler/tsconfig": "workspace:*",
+    "@silas/tsconfig": "workspace:*",
     "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",

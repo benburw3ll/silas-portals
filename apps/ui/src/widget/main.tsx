@@ -1,6 +1,6 @@
 // Every widget window loads widget.html#/<plugin>; this picks the plugin's UI from the
 // generated list and loads only that one. The window takes the size of whatever renders.
-import '@widgetbutler/ui/styles.css'
+import '@silas/ui/styles.css'
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'

@@ -1,8 +1,8 @@
 // Quit That on the server: its actions over an in-memory database, with synthetic habits and a
 // fake Claude.
-import { ActionError, type ActionContract, type PluginContext } from '@widgetbutler/sdk'
-import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import { ActionError, type ActionContract, type PluginContext } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {

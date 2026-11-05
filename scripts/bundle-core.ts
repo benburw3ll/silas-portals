@@ -27,7 +27,7 @@ const EXTERNAL = [KEYRING, 'bufferutil', 'utf-8-validate']
 
 const assets = new Map<string, Asset>()
 const assetUrls: Plugin = {
-  name: 'widgetbutler-asset-urls',
+  name: 'silas-asset-urls',
   transform(code, id) {
     if (id.includes('node_modules')) return null
     const rewritten = rewriteAssetUrls(code, id, repo)
@@ -47,7 +47,7 @@ const ENTRIES = [
 /** Every module whose code went into one of those files, for the licence check. */
 const bundled = new Set<string>()
 const moduleList: Plugin = {
-  name: 'widgetbutler-module-list',
+  name: 'silas-module-list',
   generateBundle(_options, bundle) {
     for (const file of Object.values(bundle)) {
       if (file.type === 'chunk') for (const id of file.moduleIds) bundled.add(id)
@@ -100,7 +100,7 @@ for (const name of Object.keys(keyringPkg.optionalDependencies ?? {})) {
 // The licence check (ADR-0009): the bundled modules' packages plus the copied ones.
 const packages = await packagesOf(
   [...bundled, ...copiedDirs.map((dir) => join(dir, 'package.json'))],
-  (name) => name === 'widgetbutler' || name.startsWith('@widgetbutler/'),
+  (name) => name === 'silas-portals' || name.startsWith('@silas/'),
 )
 const exceptionsFile = join(repo, 'scripts', 'licences-allowed.json')
 const exceptions = await readExceptions(exceptionsFile)

@@ -1,5 +1,5 @@
 {
-  "name": "@widgetbutler/plugin-example",
+  "name": "@silas/plugin-example",
   "version": "0.1.0",
   "private": true,
   "description": "A fixture plugin that exercises the SDK: actions, an expected error, events, a job and a widget. Dev and tests only.",
@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@widgetbutler/sdk": "workspace:*",
-    "@widgetbutler/ui": "workspace:*",
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
@@ -21,7 +21,7 @@
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@widgetbutler/tsconfig": "workspace:*",
+    "@silas/tsconfig": "workspace:*",
     "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",

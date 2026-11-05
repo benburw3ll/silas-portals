@@ -1,4 +1,4 @@
-import { Card } from '@widgetbutler/ui'
+import { Card } from '@silas/ui'
 import { Actions, Jobs, Plugins, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 

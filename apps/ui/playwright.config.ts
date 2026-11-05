@@ -19,9 +19,9 @@ export default defineConfig({
     command: 'node ../../scripts/dev.ts',
     url: `http://127.0.0.1:${String(PORT)}/hub.html`,
     env: {
-      WIDGETBUTLER_HOME: join(import.meta.dirname, '.e2e-home'),
-      WIDGETBUTLER_UI_PORT: String(PORT),
-      WIDGETBUTLER_DEV_FRESH: '1',
+      SILAS_HOME: join(import.meta.dirname, '.e2e-home'),
+      SILAS_UI_PORT: String(PORT),
+      SILAS_DEV_FRESH: '1',
     },
     reuseExistingServer: false,
     timeout: 60_000,

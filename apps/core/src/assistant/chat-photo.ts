@@ -9,7 +9,7 @@ import {
   MAX_ALERT_PHOTO_BYTES,
   type ChatPhotoNote,
   type CommandPhoto,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 
 /** Sends a photo, with an optional plain-text caption, to the chat being answered. */
 export type PhotoSender = (photo: CommandPhoto, caption: string | undefined) => Promise<void>

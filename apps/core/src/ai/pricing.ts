@@ -1,7 +1,7 @@
 // What each Claude call costs, in US dollars, worked out from the usage the API reports.
 // Prices are per million tokens, from Anthropic's published pricing (checked 2026-11-02).
 // Cache reads and 5-minute cache writes have their own rates; core never asks for 1-hour writes.
-import type { AiModel, AiUsage } from '@widgetbutler/sdk'
+import type { AiModel, AiUsage } from '@silas/sdk'
 
 interface Rates {
   input: number

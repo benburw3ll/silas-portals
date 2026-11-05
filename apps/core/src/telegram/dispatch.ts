@@ -7,7 +7,7 @@
 // Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
 // reply. A tool's chat photo goes to the chat before the assistant's answer. Logs record the
 // command's name, how it came and lengths, never the text.
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
 import type { Logger } from '../log.ts'
@@ -38,12 +38,12 @@ interface LogName {
 /** How often "typing…" is repeated while the assistant works (Telegram shows it for 5 s). */
 const TYPING_EVERY_MS = 4500
 
-const WHERE = 'Edit them in the WidgetButler hub (open it from the tray, then Assistant).'
+const WHERE = 'Edit them in the Silas Portals hub (open it from the tray, then Assistant).'
 
 const UNKNOWN_COMMAND = 'Unknown command. /help lists what I can do.'
 const UNKNOWN_BUTTON = 'That button no longer works. /help lists what I can do.'
 
-const HELP = `<b>WidgetButler</b>
+const HELP = `<b>Silas Portals</b>
 Just type what you want; I'll work out which widget it's for. For example:
 • turn off the lights · make the living room cozy
 • how much has my weight changed this month

@@ -3,7 +3,7 @@
 // (imported from v0.1's secrets\hue.json). The key is part of every URL, so URLs and fetch
 // errors never reach an error message or a log: failures say only what went wrong.
 // Why v1 and polling, not v2's event stream: see the README.
-import { ActionError, type PluginContext } from '@widgetbutler/sdk'
+import { ActionError, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 
 /** v0.1's limit for one bridge call. */
@@ -109,7 +109,7 @@ export interface HueBridge {
 }
 
 export const NOT_SET_UP =
-  "The Hue bridge isn't set up in WidgetButler yet: store it with `cli secrets set hue.bridge` (JSON with `bridge` and `username`)."
+  "The Hue bridge isn't set up in Silas Portals yet: store it with `cli secrets set hue.bridge` (JSON with `bridge` and `username`)."
 
 /** The bridge, from the plugin's secret. */
 export async function openBridge(ctx: PluginContext, fetchFn: Fetch): Promise<HueBridge> {

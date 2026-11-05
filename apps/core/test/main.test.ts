@@ -29,9 +29,9 @@ describe('core process', () => {
     const child = spawn(process.execPath, [MAIN], {
       env: {
         ...process.env,
-        WIDGETBUTLER_HOME: home,
-        WIDGETBUTLER_LIFELINE: 'stdin',
-        WIDGETBUTLER_KEY_PROVIDER: 'file',
+        SILAS_HOME: home,
+        SILAS_LIFELINE: 'stdin',
+        SILAS_KEY_PROVIDER: 'file',
       },
       stdio: ['pipe', 'ignore', 'pipe'],
     })
@@ -53,13 +53,13 @@ describe('core process', () => {
 
   it('refuses to start without a data home, with a clear message', async () => {
     const env = { ...process.env }
-    delete env.WIDGETBUTLER_HOME
+    delete env.SILAS_HOME
     delete env.LOCALAPPDATA
     const child = spawn(process.execPath, [MAIN], { env, stdio: ['ignore', 'ignore', 'pipe'] })
     let stderr = ''
     child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
     const code = await new Promise<number | null>((resolve) => child.once('exit', resolve))
     expect(code).toBe(1)
-    expect(stderr).toMatch(/Set WIDGETBUTLER_HOME/)
+    expect(stderr).toMatch(/Set SILAS_HOME/)
   }, 20_000)
 })

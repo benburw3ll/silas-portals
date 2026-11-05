@@ -1,11 +1,11 @@
 # Sums the memory of a process tree: the given root pids, or every process named -Name (default
-# WidgetButler, the shell), plus all their descendants: core, WebView2's browser, renderer and GPU
+# Silas Portals, the shell), plus all their descendants: core, WebView2's browser, renderer and GPU
 # processes. Prints one JSON object. This is how ADR-0010 measured the shell against v0.1; the
 # working set is the 1.7 GB baseline's metric, and the private working set is Task Manager's
 # "Memory" column. It never prints command lines.
 #   powershell -File apps\desktop\scripts\measure-tree.ps1
 #   powershell -File apps\desktop\scripts\measure-tree.ps1 -RootPid 1234,5678
-param([int[]]$RootPid = @(), [string]$Name = 'WidgetButler')
+param([int[]]$RootPid = @(), [string]$Name = 'SilasPortals')
 
 $procs = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name
 $perf = @{}

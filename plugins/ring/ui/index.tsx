@@ -4,9 +4,9 @@
 // snapshot's place, and the widget widens while one plays (the shell fits its window to it). The
 // menu (⋯, or a right-click) has Refresh, which wakes the camera for a new snapshot. When Ring
 // refuses the token, a sign-in card takes Ring's email, password and 2FA code.
-import { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useCore, useOwner, useQuery } from '@widgetbutler/sdk/react'
-import { Button, Card, StaleBadge, WidgetFrame, type Tone } from '@widgetbutler/ui'
+import { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
+import { Button, Card, StaleBadge, WidgetFrame, type Tone } from '@silas/ui'
 import {
   useEffect,
   useRef,

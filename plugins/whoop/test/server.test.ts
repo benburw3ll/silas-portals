@@ -2,9 +2,9 @@
 // v0.1's own PowerShell once turned into test/golden/*.expected.json, and expect the same
 // snapshot and the same requests. The rest covers the token: refreshing, a 401, a refused grant,
 // and signing in again. Synthetic data only.
-import type { ActionImpl } from '@widgetbutler/sdk'
-import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import type { ActionImpl } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'

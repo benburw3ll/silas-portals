@@ -1,6 +1,6 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
-import type { PluginDef } from '@widgetbutler/sdk'
+import type { PluginDef } from '@silas/sdk'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import type { AiService } from './ai/service.ts'

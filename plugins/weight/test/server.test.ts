@@ -1,8 +1,8 @@
 // The weight plugin on the server: weigh-ins and exports. Synthetic weigh-ins only; the export
 // folder is fakeContext's in-memory one.
-import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
-import { fakeContext } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import { ActionError, type ActionImpl } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { Dashboard, History } from '../contract.ts'
 import { localIso, weightPlugin } from '../server/index.ts'

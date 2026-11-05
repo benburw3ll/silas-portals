@@ -5,9 +5,9 @@ What to check on the desktop shell (`apps/desktop`) before a release, after chan
 Run everything on a test data home, never the real one. For example, in PowerShell, after `pnpm desktop build`:
 
 ```powershell
-$env:WIDGETBUTLER_HOME = "$env:TEMP\wb-check-home"; $env:WIDGETBUTLER_KEY_PROVIDER = 'file'; $env:WIDGETBUTLER_AI_CLIENT = 'fake'
-apps\desktop\dist\WidgetButler.exe --selftest "$env:TEMP\wb-selftest.json"   # the self-test; exit code 0 = pass
-apps\desktop\dist\WidgetButler.exe                                          # for the checks by hand
+$env:SILAS_HOME = "$env:TEMP\wb-check-home"; $env:SILAS_KEY_PROVIDER = 'file'; $env:SILAS_AI_CLIENT = 'fake'
+apps\desktop\dist\SilasPortals.exe --selftest "$env:TEMP\wb-selftest.json"   # the self-test; exit code 0 = pass
+apps\desktop\dist\SilasPortals.exe                                          # for the checks by hand
 ```
 
 `pnpm desktop dev` (and `pnpm desktop dev --selftest <report.json>`) does the same from source on `.dev-home`.
@@ -31,10 +31,10 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 3. **Hotkey:** Win+Shift+W hides every widget, and again shows them, without taking the focus.
 4. **Tray:** a left-click opens the hub; the menu shows "Core: running", and Open hub, Show/hide widgets and Quit work. Quit closes everything, and `shell.log` says core exited with code 0.
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
-6. **Killed shell:** end `WidgetButler.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.
+6. **Killed shell:** end `SilasPortals.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.
 7. **Crashed renderer:** end the `msedgewebview2.exe` renderer processes (`--type=renderer` on the command line). Every window reloads, and `shell.log` says so.
 8. **Size and DPI:** each widget shows all of its content, with no scrollbars, and its text is sharp, on every monitor (drag one across to check).
-9. **Start with Windows** (on the real data home only): the tray's switch adds and removes `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+9. **Start with Windows** (on the real data home only): the tray's switch adds and removes `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 10. **Memory:** `powershell -File apps\desktop\scripts\measure-tree.ps1` with the shell running. ADR-0010 has the numbers to compare against.
 11. **Lock and drag:**
     - A widget starts locked: its pin is dark, and dragging its header does nothing.
@@ -52,10 +52,10 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 ### 2026-11-03, M2.7 (the installed release build on the real data home; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 
 - **By hand:**
-  - 9 (Start with Windows): ticking the tray's switch added `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at the installed `WidgetButler.exe`. Unticking it, and a reboot to see the shell come back on its own, are left for Benny: he chose not to reboot that day.
+  - 9 (Start with Windows): ticking the tray's switch added `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at the installed `SilasPortals.exe`. Unticking it, and a reboot to see the shell come back on its own, are left for Benny: he chose not to reboot that day.
   - 6 (killed shell), again: core and every WebView2 process of the shell were gone within 2 s, and the shell started again through Explorer with core ready in 209 ms.
   - v0.1 import at usage's cutover: after `cli layout import-legacy usage` and a shell restart, the usage window was at 2156, 2 on the primary monitor, 402×567, where v0.1's had been.
-- **Watch out:** both tray icons are called "WidgetButler" until M8. The new shell's menu starts with "Core: running" and ends with "Quit WidgetButler"; v0.1's ends with "Exit tray".
+- **Watch out:** both tray icons are called "Silas Portals" until M8. The new shell's menu starts with "Core: running" and ends with "Quit Silas Portals"; v0.1's ends with "Exit tray".
 
 ### 2026-11-03, M2.5 (from source; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 

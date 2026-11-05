@@ -1,5 +1,5 @@
 // Core's own tables. Plugins keep theirs in plugins/<id>/ with a "<plugin>_" prefix (ADR-0003).
-// After changing this file run `pnpm --filter @widgetbutler/core db:generate` and commit the
+// After changing this file run `pnpm --filter @silas/core db:generate` and commit the
 // new folder under migrations/core/. Never edit a migration that has been merged.
 import {
   blob,

@@ -10,11 +10,11 @@ import {
   SDK_API_VERSION,
   type PluginContext,
   type PluginDef,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { echoed } from '../../../plugins/example/contract.ts'

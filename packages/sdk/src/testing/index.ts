@@ -1,4 +1,4 @@
-// `@widgetbutler/sdk/testing`: a mock core for UI tests, and a fake context for server tests.
+// `@silas/sdk/testing`: a mock core for UI tests, and a fake context for server tests.
 export {
   fakeContext,
   type FakeContext,

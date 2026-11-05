@@ -1,7 +1,7 @@
 // Core configuration comes from the environment, and a few settings from <home>\config.json;
 // nothing user-specific is hard-coded (ADR-0007). The shell passes its environment on when it
 // spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
-// has no WIDGETBUTLER_* variables, so a data home can keep those few settings itself.
+// has no SILAS_* variables, so a data home can keep those few settings itself.
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
@@ -62,12 +62,12 @@ const DevOrigin = z.string().refine(
 )
 
 const Env = z.object({
-  WIDGETBUTLER_HOME: z.string().trim().min(1).optional(),
+  SILAS_HOME: z.string().trim().min(1).optional(),
   LOCALAPPDATA: z.string().trim().min(1).optional(),
-  WIDGETBUTLER_PORT: z.coerce.number().int().min(0).max(65535).default(0),
-  WIDGETBUTLER_LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
-  WIDGETBUTLER_LIFELINE: z.enum(['stdin', 'none']).default('none'),
-  WIDGETBUTLER_DEV_ORIGINS: z
+  SILAS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
+  SILAS_LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+  SILAS_LIFELINE: z.enum(['stdin', 'none']).default('none'),
+  SILAS_DEV_ORIGINS: z
     .string()
     .default('')
     .transform((s) =>
@@ -77,16 +77,16 @@ const Env = z.object({
         .filter(Boolean),
     )
     .pipe(z.array(DevOrigin)),
-  WIDGETBUTLER_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
-  WIDGETBUTLER_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
-  WIDGETBUTLER_DEV_PLUGINS: z
+  SILAS_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
+  SILAS_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
+  SILAS_DEV_PLUGINS: z
     .enum(['0', '1', 'false', 'true'])
     .default('0')
     .transform((v) => v === '1' || v === 'true'),
-  WIDGETBUTLER_AI_CLIENT: z.enum(['anthropic', 'fake']).default('anthropic'),
-  WIDGETBUTLER_AI_KEY: z.enum(['live', 'dev']).default('live'),
-  WIDGETBUTLER_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
-  WIDGETBUTLER_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
+  SILAS_AI_CLIENT: z.enum(['anthropic', 'fake']).default('anthropic'),
+  SILAS_AI_KEY: z.enum(['live', 'dev']).default('live'),
+  SILAS_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
+  SILAS_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
 })
 
 /** The settings file in the data home. */
@@ -94,7 +94,7 @@ export const CONFIG_FILE = 'config.json'
 
 /** What config.json may set, and the variable each stands for. The environment wins. */
 const FILE_SETTINGS = {
-  logLevel: 'WIDGETBUTLER_LOG_LEVEL',
+  logLevel: 'SILAS_LOG_LEVEL',
 } as const
 
 const HomeSettings = z.strictObject({
@@ -152,33 +152,33 @@ function parseEnv(env: Readonly<Record<string, string | undefined>>, source: str
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
   const fromEnv = parseEnv(env, 'environment')
   const home =
-    fromEnv.WIDGETBUTLER_HOME ??
+    fromEnv.SILAS_HOME ??
     (fromEnv.LOCALAPPDATA === undefined ? undefined : join(fromEnv.LOCALAPPDATA, DEFAULT_HOME_DIR))
   if (home === undefined) {
-    throw new ConfigError('Set WIDGETBUTLER_HOME (or LOCALAPPDATA) to choose the data home.')
+    throw new ConfigError('Set SILAS_HOME (or LOCALAPPDATA) to choose the data home.')
   }
   const settings = readHomeSettings(home)
   const e =
     Object.keys(settings).length === 0
       ? fromEnv
       : parseEnv({ ...settings, ...env }, `settings in ${join(home, CONFIG_FILE)}`)
-  if (!isAbsolute(home)) throw new ConfigError('WIDGETBUTLER_HOME must be an absolute path.')
+  if (!isAbsolute(home)) throw new ConfigError('SILAS_HOME must be an absolute path.')
   return {
     home,
     localAppData: fromEnv.LOCALAPPDATA ?? null,
-    port: e.WIDGETBUTLER_PORT,
-    logLevel: e.WIDGETBUTLER_LOG_LEVEL,
-    lifeline: e.WIDGETBUTLER_LIFELINE,
-    allowedOrigins: [...APP_ORIGINS, ...e.WIDGETBUTLER_DEV_ORIGINS],
-    keyProvider: e.WIDGETBUTLER_KEY_PROVIDER,
-    bootstrapToken: e.WIDGETBUTLER_BOOTSTRAP_TOKEN ?? null,
-    devPlugins: e.WIDGETBUTLER_DEV_PLUGINS,
-    aiClient: e.WIDGETBUTLER_AI_CLIENT,
-    aiKey: e.WIDGETBUTLER_AI_KEY,
-    telegramClient: e.WIDGETBUTLER_TELEGRAM_CLIENT,
-    telegramKey: e.WIDGETBUTLER_TELEGRAM_KEY,
+    port: e.SILAS_PORT,
+    logLevel: e.SILAS_LOG_LEVEL,
+    lifeline: e.SILAS_LIFELINE,
+    allowedOrigins: [...APP_ORIGINS, ...e.SILAS_DEV_ORIGINS],
+    keyProvider: e.SILAS_KEY_PROVIDER,
+    bootstrapToken: e.SILAS_BOOTSTRAP_TOKEN ?? null,
+    devPlugins: e.SILAS_DEV_PLUGINS,
+    aiClient: e.SILAS_AI_CLIENT,
+    aiKey: e.SILAS_AI_KEY,
+    telegramClient: e.SILAS_TELEGRAM_CLIENT,
+    telegramKey: e.SILAS_TELEGRAM_KEY,
   }
 }
 
 /** Environment variables core reads but must not pass on to anything it spawns. */
-export const SENSITIVE_ENV = ['WIDGETBUTLER_BOOTSTRAP_TOKEN'] as const
+export const SENSITIVE_ENV = ['SILAS_BOOTSTRAP_TOKEN'] as const

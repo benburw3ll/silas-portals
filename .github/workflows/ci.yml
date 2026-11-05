@@ -46,8 +46,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @widgetbutler/app exec playwright install --with-deps chromium
-      - run: pnpm --filter @widgetbutler/app e2e
+      - run: pnpm --filter @silas/app exec playwright install --with-deps chromium
+      - run: pnpm --filter @silas/app e2e
 
   secrets:
     name: gitleaks (full history)

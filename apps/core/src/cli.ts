@@ -33,7 +33,7 @@ const USAGE = `Usage: cli <command>
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling needs the bot's token stored.
 
-The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
+The data home and the rest come from the same SILAS_* variables as core.`
 
 const MARK: Record<CheckLevel, string> = { ok: '✓', warn: '!', fail: '✗' }
 

@@ -4,7 +4,7 @@
 //
 // The snapshot keeps v0.1's data\whoop\latest.json shape and field names exactly, so the
 // assistant reads the same thing it did through v0.1's whoop_data tool.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 const num = z.number().nullable()

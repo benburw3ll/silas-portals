@@ -7,7 +7,7 @@ import {
   type AiContent,
   type AiImageType,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { z } from 'zod'
 import { CATEGORIES } from '../contract.ts'
 

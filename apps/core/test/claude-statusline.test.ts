@@ -73,7 +73,7 @@ describe('the Claude statusline', () => {
 
   it('finds the data home as core does', () => {
     for (const env of [
-      { WIDGETBUTLER_HOME: join(home, 'dev'), LOCALAPPDATA: home },
+      { SILAS_HOME: join(home, 'dev'), LOCALAPPDATA: home },
       { LOCALAPPDATA: home },
     ]) {
       expect(dataHome(env)).toBe(loadConfig(env).home)

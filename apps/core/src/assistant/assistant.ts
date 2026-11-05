@@ -3,7 +3,7 @@
 // shows exactly the prompt the tool loop sends. Telegram and the hub's "Try it" box are channels;
 // each chat in a channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { OwnerProfile } from '@widgetbutler/sdk'
+import type { OwnerProfile } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'

@@ -205,7 +205,7 @@ export class TelegramService {
       this.#log.info('Telegram chat captured')
       this.#enqueue(() =>
         sendReply(this.#client, chat, {
-          text: 'WidgetButler is online ✅ This chat is now the only one allowed to control it.',
+          text: 'Silas Portals is online ✅ This chat is now the only one allowed to control it.',
         }),
       )
     }

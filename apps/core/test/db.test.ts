@@ -155,7 +155,7 @@ describe('backups', () => {
     await migrate(db.sqlite, [CORE_MIGRATIONS])
     db.sqlite.exec("INSERT INTO settings VALUES ('core', 'k', '\"v\"', 'now')")
     const file = await backupDatabase(db.sqlite, dir, 'manual', new Date('2026-11-02T07:37:16Z'))
-    expect(file.endsWith('widgetbutler-20261102T073716Z-manual.db')).toBe(true)
+    expect(file.endsWith('silas-portals-20261102T073716Z-manual.db')).toBe(true)
     const copy = new DatabaseSync(file)
     expect(copy.prepare('SELECT value FROM settings').get()).toEqual({ value: '"v"' })
     copy.close()

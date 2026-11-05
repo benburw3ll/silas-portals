@@ -1,4 +1,4 @@
-import type { AiUsageStatus, PluginContext } from '@widgetbutler/sdk'
+import type { AiUsageStatus, PluginContext } from '@silas/sdk'
 import { join } from 'node:path'
 import type { UsageStatus } from '../contract.ts'
 import { readClaudeLimits, readCodexLimits, roundHalfEven } from './limits.ts'

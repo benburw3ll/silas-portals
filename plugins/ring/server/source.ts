@@ -1,6 +1,6 @@
 // Where the plugin reads Ring from: core's own ring-client-api client (ring-client.ts), or a fake
 // one in tests.
-import type { PluginContext } from '@widgetbutler/sdk'
+import type { PluginContext } from '@silas/sdk'
 
 export type Fetch = typeof fetch
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@widgetbutler/tsconfig/react.json",
+  "extends": "@silas/tsconfig/react.json",
   "compilerOptions": {
     "types": ["vite/client"]
   },

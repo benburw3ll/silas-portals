@@ -1,6 +1,6 @@
-import type { ActionImpl } from '@widgetbutler/sdk'
-import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import type { ActionImpl } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import {
   dashboard as dashboardContract,

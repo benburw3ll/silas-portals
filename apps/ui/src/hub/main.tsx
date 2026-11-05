@@ -1,4 +1,4 @@
-import '@widgetbutler/ui/styles.css'
+import '@silas/ui/styles.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'

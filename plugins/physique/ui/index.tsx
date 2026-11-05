@@ -3,8 +3,8 @@
 // check-in, judge it and add inspiration, and the Compare switch; then folds for the advice,
 // the history, the inspiration board and the judge prompt. Before photos first go to Claude, a
 // consent screen says what is sent and where.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -14,7 +14,7 @@ import {
   Toggle,
   WidgetFrame,
   type Tone,
-} from '@widgetbutler/ui'
+} from '@silas/ui'
 import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
 import type { z } from 'zod'
 import {

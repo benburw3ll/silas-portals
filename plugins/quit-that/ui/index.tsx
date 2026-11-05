@@ -3,8 +3,8 @@
 // stand, the benefits of waiting (or a fresh AI take), then "Having one" or "I'll wait", with an
 // undo for a while. The gear edits a habit: name, Telegram aliases, plan, benefits, the fresh AI
 // switch, and archiving. + adds a habit, and has Claude draft its benefits.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useOwner, useQuery } from '@widgetbutler/sdk/react'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -14,7 +14,7 @@ import {
   Toggle,
   WidgetFrame,
   type Tone,
-} from '@widgetbutler/ui'
+} from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import {

@@ -1,10 +1,10 @@
-# AGENTS.md - WidgetButler
+# AGENTS.md - Silas Portals
 
 Guidance for AI coding agents (and humans) working in this repo. `CLAUDE.md` points here.
 
 ## Where things stand
 
-WidgetButler is a Windows desktop companion: always-on widgets plus a Telegram assistant that can read and act on everything they know. It is one system:
+Silas Portals is a Windows desktop companion: always-on widgets plus a Telegram assistant that can read and act on everything they know. It is one system:
 
 - `apps/desktop`: the Tauri 2 shell (tray, hotkey, autostart, windows, core's lifetime).
 - `apps/core`: the headless TypeScript core. It owns all behaviour and data, the AI service, the assistant and Telegram.
@@ -18,7 +18,7 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 
 1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
 2. **No user-specific values in code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007): plugins use `ctx.owner()` and `ctx.dayOf()`. `pnpm check` refuses user folders, hard-coded time zones outside tests, and the owner's name in code.
-3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `WIDGETBUTLER_AI_KEY=dev`).
+3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
 ## Workflow
@@ -38,8 +38,8 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 - **Setup:** Node 26 LTS (`.node-version`) and pnpm 12 (`npm i -g pnpm@12`; Node no longer ships Corepack). Then run `pnpm install` at the repo root. Dependency install scripts are blocked, and versions published less than 3 days ago are refused (`minimumReleaseAge` in `pnpm-workspace.yaml`). Don't add exceptions without saying why in the PR.
 - **Gate:** `pnpm check` checks the generated plugin lists, the plugin rules (`scripts/check-plugins.ts`) and for personal values in code (`scripts/check-personal.ts`), then runs format check, lint (type-aware; floating promises are errors), typecheck and tests. Lint runs with an 8 GB heap: one TypeScript program per tsconfig outgrew Node's default 4 GB. It must pass before every PR. `pnpm format` fixes formatting.
 - **Plugins:** follow the `create-plugin` skill (`.claude/skills/create-plugin/SKILL.md`). Start one with `pnpm new:plugin <id>`; `pnpm check` runs `scripts/check-plugins.ts` on every plugin folder. Run `pnpm gen:plugins` after removing one. Action, event and job names are `<id>.<name>` and are public contracts: renaming one needs an alias. Plugins call Claude only through `ctx.ai`, never the Anthropic SDK directly, so every call is capped and counted. More in `apps/core/README.md` ("Plugins", "AI").
-- **Desktop shell** (`apps/desktop`, Windows only; needs rustup and the VS Build Tools C++ workload): `pnpm desktop dev` runs it on the dev home with core from source, `pnpm desktop check` runs rustfmt, clippy and the Rust tests, and `pnpm desktop build` stages a release in `apps/desktop/dist/`. Set `WIDGETBUTLER_HOME` to a test home before running a staged build. Widget places and locks live in core (`/v1/layout`). Rust builds share `CARGO_TARGET_DIR` (default `%LOCALAPPDATA%\cargo-target\widgetbutler`) and run at most 8 jobs with no fat LTO (ADR-0010). Details in `apps/desktop/README.md`.
-- **Core ops** (`pnpm --filter @widgetbutler/core cli <command>`; details in `apps/core/README.md`, "Command line and bundle"):
+- **Desktop shell** (`apps/desktop`, Windows only; needs rustup and the VS Build Tools C++ workload): `pnpm desktop dev` runs it on the dev home with core from source, `pnpm desktop check` runs rustfmt, clippy and the Rust tests, and `pnpm desktop build` stages a release in `apps/desktop/dist/`. Set `SILAS_HOME` to a test home before running a staged build. Widget places and locks live in core (`/v1/layout`). Rust builds share `CARGO_TARGET_DIR` (default `%LOCALAPPDATA%\cargo-target\silas-portals`) and run at most 8 jobs with no fat LTO (ADR-0010). Details in `apps/desktop/README.md`.
+- **Core ops** (`pnpm --filter @silas/core cli <command>`; details in `apps/core/README.md`, "Command line and bundle"):
   - `doctor` checks a data home end to end (read-only, safe while core runs);
   - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
@@ -60,22 +60,22 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 
 ## Data, secrets and the real machine
 
-- **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home. Nothing is exported anywhere unless a profile names export folders (ADR-0013).
-- **The real data home** is `%LOCALAPPDATA%\WidgetButler`: the database (every plugin's data, the AI ledger, chat memory), its backups, logs, blobs, `core.json` and `claude-limits.json`. Secrets are encrypted in the database, with the master key in Windows Credential Manager (ADR-0004); `cli secrets list` prints names only. The installed app lives in `%LOCALAPPDATA%\Programs\WidgetButler`.
+- **Dev data:** every dev and test run sets `SILAS_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home. Nothing is exported anywhere unless a profile names export folders (ADR-0013).
+- **The real data home** is `%LOCALAPPDATA%\SilasPortals`: the database (every plugin's data, the AI ledger, chat memory), its backups, logs, blobs, `core.json` and `claude-limits.json`. Secrets are encrypted in the database, with the master key in Windows Credential Manager (ADR-0004); `cli secrets list` prints names only. The installed app lives in `%LOCALAPPDATA%\Programs\SilasPortals`.
 - **The real machine goes through Benny.** Don't change the real data home, the installed app or Credential Manager from a session, and don't restart the installed shell yourself. When a step needs them, give Benny the exact commands to run in his own terminal.
 - **The repo root's `data/`, `secrets/` and `archive/`** are gitignored and stay that way; they held v0.1's state and may still exist in the main checkout.
 - **Claude's plan limits:** `core\claude-statusline.mjs`, next to the shell's bundled core, is Claude Code's `statusLine` command, and `--save [json]` is its save mode for the desktop app's scheduled task. Both write `<data home>\claude-limits.json`, which the usage plugin reads through `ctx.dataHome` (`plugins/usage/README.md`).
 
 ## Start and restart
 
-- **At login:** the shell starts itself, from `WidgetButler` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
+- **At login:** the shell starts itself, from `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
 - **Hotkey:** Win+Shift+W shows or hides every widget.
-- **Restart:** the tray's Quit, then start WidgetButler again. The shell restarts core by itself whenever core exits, so a crashed core comes back with every window. A plugin or setting change that says "restart the shell" means this.
+- **Restart:** the tray's Quit, then start Silas Portals again. The shell restarts core by itself whenever core exits, so a crashed core comes back with every window. A plugin or setting change that says "restart the shell" means this.
 
 ## Verify a change
 
 1. `pnpm check` (always).
 2. **Core and plugins:** run the change on a dev home with `pnpm dev` or `pnpm desktop dev`. Both use the fake AI client unless told otherwise, and `pnpm dev` the fake Telegram client too (`scripts/dev.ts`, `scripts/desktop.ts`). `cli doctor` on that home should show no ✗. A real AI check uses the dev key and costs real (capped) money: one call is enough.
-3. **UI:** `pnpm --filter @widgetbutler/app e2e` runs the Playwright smoke test against a dev core (CI runs it too).
+3. **UI:** `pnpm --filter @silas/app e2e` runs the Playwright smoke test against a dev core (CI runs it too).
 4. **Shell:** after changing its window or layout code, run `pnpm desktop check`, the self-test (`pnpm desktop dev --selftest <report.json>`) and `docs/testing/desktop-checklist.md`.
 5. **On the real machine:** only Benny, after the PR merges and he installs the new build (see "Data, secrets and the real machine").

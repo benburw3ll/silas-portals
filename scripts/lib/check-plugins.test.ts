@@ -31,11 +31,11 @@ async function goodPlugin() {
   await write(
     'package.json',
     JSON.stringify({
-      name: '@widgetbutler/plugin-notes',
+      name: '@silas/plugin-notes',
       private: true,
       type: 'module',
       scripts: { typecheck: 'tsc' },
-      dependencies: { '@widgetbutler/sdk': 'workspace:*' },
+      dependencies: { '@silas/sdk': 'workspace:*' },
     }),
   )
   for (const f of [
@@ -49,7 +49,7 @@ async function goodPlugin() {
   }
   await write(
     'contract.ts',
-    "import { z } from 'zod'\nimport { defineAction } from '@widgetbutler/sdk'\n",
+    "import { z } from 'zod'\nimport { defineAction } from '@silas/sdk'\n",
   )
 }
 
@@ -67,10 +67,10 @@ describe('checkFiles', () => {
       'contract.ts is missing',
       'server/index.ts is missing',
       'README.md is missing',
-      'package.json "name" must be "@widgetbutler/plugin-notes"',
+      'package.json "name" must be "@silas/plugin-notes"',
       'package.json must be "private": true',
       'package.json must be "type": "module"',
-      'package.json must depend on "@widgetbutler/sdk": "workspace:*"',
+      'package.json must depend on "@silas/sdk": "workspace:*"',
       'package.json needs a "typecheck" script',
       'test/ has no *.test.ts or *.test.tsx files',
     ])

@@ -1,7 +1,7 @@
 // The Usage widget: v0.1's three sections (Codex, Claude, Claude API), fed by usage.status
 // and kept live by usage.updated every minute.
-import { useConnection, useLatest, useOwner, useQuery } from '@widgetbutler/sdk/react'
-import { Card, ProgressBar, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
+import { useConnection, useLatest, useOwner, useQuery } from '@silas/sdk/react'
+import { Card, ProgressBar, StaleBadge, WidgetFrame } from '@silas/ui'
 import { useEffect, useState } from 'react'
 import { status, updated, type PlanWindow, type UsageStatus } from '../contract.ts'
 import { formatCountdown, formatWhen, usd } from './format.ts'

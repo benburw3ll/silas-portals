@@ -5,7 +5,7 @@ import {
   defineManifest,
   definePlugin,
   implement,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

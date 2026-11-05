@@ -9,8 +9,8 @@ const BASE = tmpdir()
 const HOME = join(BASE, 'wb-test-home')
 
 describe('loadConfig', () => {
-  it('uses WIDGETBUTLER_HOME and safe defaults', () => {
-    const c = loadConfig({ WIDGETBUTLER_HOME: HOME })
+  it('uses SILAS_HOME and safe defaults', () => {
+    const c = loadConfig({ SILAS_HOME: HOME })
     expect(c).toEqual({
       home: HOME,
       port: 0,
@@ -29,60 +29,60 @@ describe('loadConfig', () => {
 
   it('picks the fake Telegram client or the dev bot only when asked', () => {
     const c = loadConfig({
-      WIDGETBUTLER_HOME: HOME,
-      WIDGETBUTLER_TELEGRAM_CLIENT: 'fake',
-      WIDGETBUTLER_TELEGRAM_KEY: 'dev',
+      SILAS_HOME: HOME,
+      SILAS_TELEGRAM_CLIENT: 'fake',
+      SILAS_TELEGRAM_KEY: 'dev',
     })
     expect([c.telegramClient, c.telegramKey]).toEqual(['fake', 'dev'])
-    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_TELEGRAM_KEY: 'x' })).toThrow(
-      /WIDGETBUTLER_TELEGRAM_KEY/,
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_TELEGRAM_KEY: 'x' })).toThrow(
+      /SILAS_TELEGRAM_KEY/,
     )
   })
 
   it('picks the fake AI client or the dev key only when asked', () => {
     const c = loadConfig({
-      WIDGETBUTLER_HOME: HOME,
-      WIDGETBUTLER_AI_CLIENT: 'fake',
-      WIDGETBUTLER_AI_KEY: 'dev',
+      SILAS_HOME: HOME,
+      SILAS_AI_CLIENT: 'fake',
+      SILAS_AI_KEY: 'dev',
     })
     expect([c.aiClient, c.aiKey]).toEqual(['fake', 'dev'])
-    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_AI_CLIENT: 'openai' })).toThrow(
-      /WIDGETBUTLER_AI_CLIENT/,
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_AI_CLIENT: 'openai' })).toThrow(
+      /SILAS_AI_CLIENT/,
     )
   })
 
   it('loads dev-only plugins only when asked', () => {
-    const dev = (v: string) => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_DEV_PLUGINS: v })
+    const dev = (v: string) => loadConfig({ SILAS_HOME: HOME, SILAS_DEV_PLUGINS: v })
     expect([dev('1').devPlugins, dev('true').devPlugins, dev('0').devPlugins]).toEqual([
       true,
       true,
       false,
     ])
-    expect(() => dev('yes')).toThrow(/WIDGETBUTLER_DEV_PLUGINS/)
+    expect(() => dev('yes')).toThrow(/SILAS_DEV_PLUGINS/)
   })
 
   it('accepts a bootstrap token only if it is long enough', () => {
     const token = 'b'.repeat(43)
     expect(
-      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_BOOTSTRAP_TOKEN: token }).bootstrapToken,
+      loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: token }).bootstrapToken,
     ).toBe(token)
     expect(() =>
-      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_BOOTSTRAP_TOKEN: 'short' }),
-    ).toThrow(/WIDGETBUTLER_BOOTSTRAP_TOKEN/)
+      loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: 'short' }),
+    ).toThrow(/SILAS_BOOTSTRAP_TOKEN/)
   })
 
   it('lets dev and tests keep the master key in a file', () => {
     expect(
-      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_KEY_PROVIDER: 'file' }).keyProvider,
+      loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'file' }).keyProvider,
     ).toBe('file')
     expect(() =>
-      loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_KEY_PROVIDER: 'vault' }),
-    ).toThrow(/WIDGETBUTLER_KEY_PROVIDER/)
+      loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'vault' }),
+    ).toThrow(/SILAS_KEY_PROVIDER/)
   })
 
-  it('falls back to LOCALAPPDATA\\WidgetButler', () => {
+  it('falls back to LOCALAPPDATA\\SilasPortals', () => {
     expect(loadConfig({ LOCALAPPDATA: join(BASE, 'AppData') }).home).toBe(
-      join(BASE, 'AppData', 'WidgetButler'),
+      join(BASE, 'AppData', 'SilasPortals'),
     )
   })
 
@@ -91,34 +91,34 @@ describe('loadConfig', () => {
   })
 
   it('requires an absolute home, and ignores v0.1’s checkout', () => {
-    expect(() => loadConfig({ WIDGETBUTLER_HOME: 'relative\\home' })).toThrow(/absolute/)
-    const c = loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LEGACY_ROOT: 'legacy' })
+    expect(() => loadConfig({ SILAS_HOME: 'relative\\home' })).toThrow(/absolute/)
+    const c = loadConfig({ SILAS_HOME: HOME, SILAS_LEGACY_ROOT: 'legacy' })
     expect(c).not.toHaveProperty('legacyRoot')
   })
 
   it('parses port, log level and lifeline', () => {
     const c = loadConfig({
-      WIDGETBUTLER_HOME: HOME,
-      WIDGETBUTLER_PORT: '43210',
-      WIDGETBUTLER_LOG_LEVEL: 'debug',
-      WIDGETBUTLER_LIFELINE: 'stdin',
+      SILAS_HOME: HOME,
+      SILAS_PORT: '43210',
+      SILAS_LOG_LEVEL: 'debug',
+      SILAS_LIFELINE: 'stdin',
     })
     expect(c).toMatchObject({ port: 43210, logLevel: 'debug', lifeline: 'stdin' })
   })
 
   it('rejects bad values with a readable message', () => {
-    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_PORT: '70000' })).toThrow(
-      /WIDGETBUTLER_PORT/,
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_PORT: '70000' })).toThrow(
+      /SILAS_PORT/,
     )
-    expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_LOG_LEVEL: 'loud' })).toThrow(
-      /WIDGETBUTLER_LOG_LEVEL/,
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_LOG_LEVEL: 'loud' })).toThrow(
+      /SILAS_LOG_LEVEL/,
     )
   })
 
   it('accepts loopback dev origins only', () => {
     const c = loadConfig({
-      WIDGETBUTLER_HOME: HOME,
-      WIDGETBUTLER_DEV_ORIGINS: 'http://localhost:5173, http://127.0.0.1:5174',
+      SILAS_HOME: HOME,
+      SILAS_DEV_ORIGINS: 'http://localhost:5173, http://127.0.0.1:5174',
     })
     expect(c.allowedOrigins).toEqual([
       ...APP_ORIGINS,
@@ -126,8 +126,8 @@ describe('loadConfig', () => {
       'http://127.0.0.1:5174',
     ])
     for (const bad of ['https://evil.test', 'http://localhost:5173/path', 'not a url']) {
-      expect(() => loadConfig({ WIDGETBUTLER_HOME: HOME, WIDGETBUTLER_DEV_ORIGINS: bad })).toThrow(
-        /WIDGETBUTLER_DEV_ORIGINS/,
+      expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_DEV_ORIGINS: bad })).toThrow(
+        /SILAS_DEV_ORIGINS/,
       )
     }
   })
@@ -148,8 +148,8 @@ describe('config.json in the data home', () => {
 
   it('fills in what the environment leaves out, and the environment wins', () => {
     const home = homeWith(String.fromCharCode(0xfeff) + JSON.stringify({ logLevel: 'debug' }))
-    expect(loadConfig({ WIDGETBUTLER_HOME: home }).logLevel).toBe('debug')
-    expect(loadConfig({ WIDGETBUTLER_HOME: home, WIDGETBUTLER_LOG_LEVEL: 'warn' }).logLevel).toBe(
+    expect(loadConfig({ SILAS_HOME: home }).logLevel).toBe('debug')
+    expect(loadConfig({ SILAS_HOME: home, SILAS_LOG_LEVEL: 'warn' }).logLevel).toBe(
       'warn',
     )
   })
@@ -157,12 +157,12 @@ describe('config.json in the data home', () => {
   it('is optional', () => {
     const home = mkdtempSync(join(tmpdir(), 'wb-config-'))
     homes.push(home)
-    expect(loadConfig({ WIDGETBUTLER_HOME: home }).logLevel).toBe('info')
+    expect(loadConfig({ SILAS_HOME: home }).logLevel).toBe('info')
   })
 
   it('still loads a file that names v0.1’s checkout and hub, and ignores them', () => {
     const old = { legacyRoot: 'relative\\path', legacyHub: 'http://127.0.0.1:8766' }
-    const c = loadConfig({ WIDGETBUTLER_HOME: homeWith(JSON.stringify(old)) })
+    const c = loadConfig({ SILAS_HOME: homeWith(JSON.stringify(old)) })
     expect(c).not.toHaveProperty('legacyRoot')
     expect(c).not.toHaveProperty('legacyHubUrl')
   })
@@ -176,8 +176,8 @@ describe('config.json in the data home', () => {
     ]
     for (const [content, error] of cases) {
       const home = homeWith(content)
-      expect(() => loadConfig({ WIDGETBUTLER_HOME: home })).toThrow(ConfigError)
-      expect(() => loadConfig({ WIDGETBUTLER_HOME: home })).toThrow(error)
+      expect(() => loadConfig({ SILAS_HOME: home })).toThrow(ConfigError)
+      expect(() => loadConfig({ SILAS_HOME: home })).toThrow(error)
     }
   })
 })

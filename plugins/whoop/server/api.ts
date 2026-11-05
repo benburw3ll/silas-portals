@@ -3,7 +3,7 @@
 // own secrets (ADR-0016): `tokens` rotates on every refresh, so it goes through
 // ctx.secrets.rotate().
 // Errors carry an HTTP status and a short message, never a token or a response body.
-import type { PluginContext } from '@widgetbutler/sdk'
+import type { PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 
 export const API = 'https://api.prod.whoop.com/developer'

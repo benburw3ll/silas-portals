@@ -3,9 +3,9 @@
 // · % · on for", its lights (switch and colour dot each) and its scenes; a colour picker for a room
 // or a light (colour pad, white temperature, brightness); and the AI mood box. It follows
 // hue.updated live.
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useAction, useConnection, useOwner, useQuery } from '@widgetbutler/sdk/react'
-import { Button, Slider, StaleBadge, Toggle, WidgetFrame } from '@widgetbutler/ui'
+import type { CoreError } from '@silas/sdk/client'
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
+import { Button, Slider, StaleBadge, Toggle, WidgetFrame } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type PointerEvent } from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'

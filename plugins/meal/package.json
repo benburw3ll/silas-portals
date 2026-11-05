@@ -1,5 +1,5 @@
 {
-  "name": "@widgetbutler/plugin-meal",
+  "name": "@silas/plugin-meal",
   "version": "0.1.0",
   "private": true,
   "description": "The coach's meal plan as a daily checklist: meals, supplement and medication pins, the training split, End day and streaks, with AI plan import, edits and adherence questions.",
@@ -9,8 +9,8 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@widgetbutler/sdk": "workspace:*",
-    "@widgetbutler/ui": "workspace:*",
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
     "react": "catalog:",
     "zod": "catalog:"
@@ -21,7 +21,7 @@
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
-    "@widgetbutler/tsconfig": "workspace:*",
+    "@silas/tsconfig": "workspace:*",
     "drizzle-kit": "catalog:",
     "jsdom": "catalog:",
     "react-dom": "catalog:",

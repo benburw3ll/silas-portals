@@ -2,7 +2,7 @@
   "name": "ffmpeg-for-homebridge",
   "version": "0.0.0-none",
   "private": true,
-  "description": "Stands in for ffmpeg-for-homebridge (GPL builds of ffmpeg), which ring-client-api pulls in through @homebridge/camera-utils. WidgetButler's Ring plugin never runs ffmpeg: live view is WebRTC in the widget, so the path is always undefined.",
+  "description": "Stands in for ffmpeg-for-homebridge (GPL builds of ffmpeg), which ring-client-api pulls in through @homebridge/camera-utils. Silas Portals' Ring plugin never runs ffmpeg: live view is WebRTC in the widget, so the path is always undefined.",
   "license": "MIT",
   "type": "module",
   "main": "index.js",

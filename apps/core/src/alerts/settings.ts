@@ -2,7 +2,7 @@
 // alert's name). Read from the database on every use, so `cli alerts` and the hub change a
 // running core at once. Stored values are read leniently: an option that no longer fits the
 // alert's schema falls back to its default. Changes are strict.
-import type { AlertDef } from '@widgetbutler/sdk'
+import type { AlertDef } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'

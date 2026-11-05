@@ -1,4 +1,4 @@
-import { ownerOf, type ActionImpl } from '@widgetbutler/sdk'
+import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import { hasScope, pluginScope } from '../../auth/scopes.ts'
 import type { PluginHost } from '../../plugins/host.ts'

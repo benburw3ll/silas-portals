@@ -1,6 +1,6 @@
 # apps/desktop: the desktop shell
 
-WidgetButler's Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime, and nothing else. Everything the widgets show and do comes from core (`apps/core`), and the windows are the UI app (`apps/ui`).
+Silas Portals' Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime, and nothing else. Everything the widgets show and do comes from core (`apps/core`), and the windows are the UI app (`apps/ui`).
 
 ## What it does
 
@@ -33,10 +33,10 @@ Needs rustup and the VS Build Tools C++ workload. The Rust version is pinned in 
 
 - **`pnpm desktop dev`** builds the UI and runs the shell from source against core from source, on `.dev-home` with a file master key, dev plugins and the fake AI client (like `pnpm dev`).
 - **`pnpm desktop dev --selftest <report.json>`** runs the self-test instead (below).
-- **`pnpm desktop build`** bundles core and the UI, builds the release shell and puts a runnable copy in `apps/desktop/dist/`: `WidgetButler.exe`, `core\` and `node.exe`. Set `WIDGETBUTLER_HOME` to a test home before running it, or it uses the real one.
+- **`pnpm desktop build`** bundles core and the UI, builds the release shell and puts a runnable copy in `apps/desktop/dist/`: `SilasPortals.exe`, `core\` and `node.exe`. Set `SILAS_HOME` to a test home before running it, or it uses the real one.
 - **`pnpm desktop check`** runs `cargo fmt --check`, clippy with warnings as errors, and the Rust tests. CI runs it on Windows when the shell changes.
 
-Rust builds share one target folder across worktrees (`CARGO_TARGET_DIR`, default `%LOCALAPPDATA%\cargo-target\widgetbutler`) and use at most 8 jobs (`src-tauri/.cargo/config.toml`). The release profile has no fat LTO: the PC hard-reset once at the end of such a link during the spike (ADR-0010).
+Rust builds share one target folder across worktrees (`CARGO_TARGET_DIR`, default `%LOCALAPPDATA%\cargo-target\silas-portals`) and use at most 8 jobs (`src-tauri/.cargo/config.toml`). The release profile has no fat LTO: the PC hard-reset once at the end of such a link during the spike (ADR-0010).
 
 ## Environment
 
@@ -44,10 +44,10 @@ The shell reads these, and passes its whole environment on to core (`apps/core/s
 
 | Variable                       | Default                                   | What                                                                 |
 | ------------------------------ | ----------------------------------------- | -------------------------------------------------------------------- |
-| `WIDGETBUTLER_HOME`            | `%LOCALAPPDATA%\WidgetButler`             | The data home, shared with core. The shell logs to `logs\shell.log`. |
-| `WIDGETBUTLER_NODE`            | `node.exe` next to the exe, else the PATH | The Node that runs core                                              |
-| `WIDGETBUTLER_CORE`            | `core\core.mjs` next to the exe           | Core's entry: the bundle, or `apps/core/src/main.ts` in a checkout   |
-| `WIDGETBUTLER_SHARED_RENDERER` | on                                        | `0` gives each window its own renderer process                       |
+| `SILAS_HOME`            | `%LOCALAPPDATA%\SilasPortals`             | The data home, shared with core. The shell logs to `logs\shell.log`. |
+| `SILAS_NODE`            | `node.exe` next to the exe, else the PATH | The Node that runs core                                              |
+| `SILAS_CORE`            | `core\core.mjs` next to the exe           | Core's entry: the bundle, or `apps/core/src/main.ts` in a checkout   |
+| `SILAS_SHARED_RENDERER` | on                                        | `0` gives each window its own renderer process                       |
 
 A shell on any home other than the real one has its own app identifier, so it doesn't count as a second launch of the real app.
 

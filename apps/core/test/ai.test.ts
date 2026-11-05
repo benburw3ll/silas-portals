@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import { Writable } from 'node:stream'
 import { pino } from 'pino'
 import { describe, expect, it, vi } from 'vitest'

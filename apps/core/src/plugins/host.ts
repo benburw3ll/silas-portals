@@ -10,7 +10,7 @@ import {
   type OwnerProfile,
   type PluginContext,
   type PluginDb,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'

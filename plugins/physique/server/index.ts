@@ -13,7 +13,7 @@ import {
   implement,
   isImageBlobType,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { asc, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {

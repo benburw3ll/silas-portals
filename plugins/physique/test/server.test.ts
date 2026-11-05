@@ -1,9 +1,9 @@
 // The Physique plugin on the server: the tool in v0.1's shape, check-ins and inspiration, the
 // export, and "Judge me" with its consent and its retry without references. Synthetic data only:
 // every "photo" is a few random bytes behind an image header, made here.
-import { ActionError, type ActionImpl, type AiRequest, type PluginDb } from '@widgetbutler/sdk'
-import { fakeContext } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import { ActionError, type ActionImpl, type AiRequest, type PluginDb } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { CONSENT_VERSION, Dashboard } from '../contract.ts'

@@ -1,4 +1,4 @@
-// `@widgetbutler/sdk/client`: core's API for UIs, with no React in it.
+// `@silas/sdk/client`: core's API for UIs, with no React in it.
 export { CoreClient, CoreError, type CoreClientOptions, type EventInfo } from './client.ts'
 export {
   EVENTS_PROTOCOL,

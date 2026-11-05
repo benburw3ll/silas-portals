@@ -1,7 +1,7 @@
 // Hue's public contract: what its widget, the assistant and HTTP callers see. No server code
 // here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's tool names
 // (hue_status, hue_set, hue_mood) and result shapes, so the assistant reads them as before.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 /** "#rrggbb". */

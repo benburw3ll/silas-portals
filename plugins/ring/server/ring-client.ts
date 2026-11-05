@@ -14,7 +14,7 @@
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
 // - Its log lines go to the plugin log, without tokens, emails, URLs or camera names.
-import type { PluginContext, PluginLogger } from '@widgetbutler/sdk'
+import type { PluginContext, PluginLogger } from '@silas/sdk'
 import { scrub, short } from './format.ts'
 import {
   CameraError,

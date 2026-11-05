@@ -1,7 +1,7 @@
 // The AI caps (ADR-0008). Before a call, its worst-case cost is reserved against every cap, so
 // calls running at the same time can't overshoot together; afterwards the real cost is recorded
 // and the reservation freed. Raising a cap is the owner's decision, never a code change's.
-import { ActionError } from '@widgetbutler/sdk'
+import { ActionError } from '@silas/sdk'
 import type { Logger } from '../log.ts'
 import { Semaphore } from '../semaphore.ts'
 import { dayKey } from '../time.ts'

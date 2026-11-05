@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider } from '@widgetbutler/sdk/react'
-import { MockCore } from '@widgetbutler/sdk/testing'
+import type { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { MockCore } from '@silas/sdk/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { apply, dashboard, mood, updated } from '../contract.ts'

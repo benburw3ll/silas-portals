@@ -3,7 +3,7 @@
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
 // standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
 // "Try it" box; they are not tools, so the assistant can't call itself.
-import { ActionError, defineAction, implement, type ActionImpl } from '@widgetbutler/sdk'
+import { ActionError, defineAction, implement, type ActionImpl } from '@silas/sdk'
 import { z } from 'zod'
 import type { ActionSource } from '../plugins/host.ts'
 import type { Assistant } from './assistant.ts'

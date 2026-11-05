@@ -30,7 +30,7 @@ export interface FakeContextOptions {
   signal?: AbortSignal
   /** Where ctx.log goes; nowhere by default. A test can collect lines to check what's logged. */
   log?: PluginLogger
-  /** The plugin's database (testDb() from "@widgetbutler/sdk/testing/db"). None by default. */
+  /** The plugin's database (testDb() from "@silas/sdk/testing/db"). None by default. */
   db?: PluginDb
   /**
    * The plugin's export folder, as a map from "/"-separated path to bytes: ctx.exports reads

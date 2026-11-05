@@ -2,9 +2,9 @@
 // The Quit That widget against a mock core, with synthetic habits.
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import type { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider } from '@widgetbutler/sdk/react'
-import { MockCore } from '@widgetbutler/sdk/testing'
+import type { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {

@@ -1,4 +1,4 @@
-import { ActionError, defineCommand, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
+import { ActionError, defineCommand, defineJob, definePlugin, implement } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import { addNote, ask, convert, echo, echoed, heartbeat, listNotes, nudge } from '../contract.ts'
 import { manifest } from '../manifest.ts'

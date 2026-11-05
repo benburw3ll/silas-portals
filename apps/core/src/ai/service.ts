@@ -18,7 +18,7 @@ import {
   type AiUsage,
   type OwnerProfile,
   type PluginAi,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { z } from 'zod'
 import type { Logger } from '../log.ts'
 import { strictSchema, toJsonSchema } from '../plugins/tools.ts'

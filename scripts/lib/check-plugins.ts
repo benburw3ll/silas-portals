@@ -81,13 +81,13 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
     .then((s) => JSON.parse(s) as PackageJson)
     .catch(() => null)
   if (pkg !== null) {
-    if (pkg.name !== `@widgetbutler/plugin-${id}`) {
-      problems.push(`package.json "name" must be "@widgetbutler/plugin-${id}"`)
+    if (pkg.name !== `@silas/plugin-${id}`) {
+      problems.push(`package.json "name" must be "@silas/plugin-${id}"`)
     }
     if (pkg.private !== true) problems.push('package.json must be "private": true')
     if (pkg.type !== 'module') problems.push('package.json must be "type": "module"')
-    if (pkg.dependencies?.['@widgetbutler/sdk'] !== 'workspace:*') {
-      problems.push('package.json must depend on "@widgetbutler/sdk": "workspace:*"')
+    if (pkg.dependencies?.['@silas/sdk'] !== 'workspace:*') {
+      problems.push('package.json must depend on "@silas/sdk": "workspace:*"')
     }
     if (typeof pkg.scripts?.typecheck !== 'string') {
       problems.push('package.json needs a "typecheck" script')

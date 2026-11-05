@@ -8,7 +8,7 @@ import {
   definePlugin,
   implement,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { asc, desc, eq, gte } from 'drizzle-orm'
 import {
   add,

@@ -1,4 +1,4 @@
-// The window self-test (ADR-0010). `widgetbutler --selftest <report.json>` checks from Win32 that
+// The window self-test (ADR-0010). `SilasPortals.exe --selftest <report.json>` checks from Win32 that
 // the widgets stay desktop widgets through what users and other apps do to windows, and that core
 // comes back after a crash with every widget in its place; then it writes a JSON report and
 // quits (exit code 1 if anything failed). It's the check for win/subclass.rs: run it after

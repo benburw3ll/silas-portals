@@ -14,7 +14,7 @@ export interface Paths {
   backups: string
   /** Written once core listens: port, pid and API version, for the shell and dev tools. */
   coreFile: string
-  /** Master key for WIDGETBUTLER_KEY_PROVIDER=file (dev and tests only). */
+  /** Master key for SILAS_KEY_PROVIDER=file (dev and tests only). */
   devMasterKey: string
 }
 

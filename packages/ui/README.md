@@ -1,4 +1,4 @@
-# @widgetbutler/ui
+# @silas/ui
 
 The design system: v0.1's look, measured from its WPF widgets and made into tokens and React components. Dark only for now.
 
@@ -14,8 +14,8 @@ The design system: v0.1's look, measured from its WPF widgets and made into toke
 ## Use
 
 ```tsx
-import '@widgetbutler/ui/styles.css' // once per window
-import { Card, ProgressBar, WidgetFrame } from '@widgetbutler/ui'
+import '@silas/ui/styles.css' // once per window
+import { Card, ProgressBar, WidgetFrame } from '@silas/ui'
 
 ;<WidgetFrame family="glass" title="Usage" subtitle="Updated just now" width={340}>
   <Card title="Claude" accent="warn">
@@ -42,4 +42,4 @@ Without the context (the gallery, a browser, tests) there is no pin and nothing 
 
 ## Gallery
 
-`pnpm --filter @widgetbutler/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, every component in both families, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@widgetbutler/ui/gallery`).
+`pnpm --filter @silas/ui gallery` serves http://127.0.0.1:5180. It shows v0.1's widgets rebuilt with made-up data, every component in both families, and the tokens, over a choice of backdrops for judging the glass. The hub will mount the same `Gallery` at `/gallery` (`@silas/ui/gallery`).

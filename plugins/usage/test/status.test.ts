@@ -1,4 +1,4 @@
-import { fakeContext } from '@widgetbutler/sdk/testing'
+import { fakeContext } from '@silas/sdk/testing'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

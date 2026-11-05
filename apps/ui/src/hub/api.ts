@@ -1,9 +1,9 @@
 // The core endpoints the hub reads with its admin token, and their shapes. Actions go through
 // the SDK's hooks; these are core's own routes (apps/core/README.md, "API").
 import { useQuery } from '@tanstack/react-query'
-import { OwnerProfile } from '@widgetbutler/sdk'
-import type { CoreError } from '@widgetbutler/sdk/client'
-import { useCore } from '@widgetbutler/sdk/react'
+import { OwnerProfile } from '@silas/sdk'
+import type { CoreError } from '@silas/sdk/client'
+import { useCore } from '@silas/sdk/react'
 import { z } from 'zod'
 
 export const AiUsage = z.object({

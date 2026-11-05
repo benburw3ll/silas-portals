@@ -1,14 +1,14 @@
-# @widgetbutler/sdk
+# @silas/sdk
 
 Everything a plugin needs, on both sides of core's API.
 
 | Import                         | For                 | What                                                                                                                                                                                                                                                                                        |
 | ------------------------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@widgetbutler/sdk`            | contracts, server   | `defineManifest`, `defineAction`, `defineEvent`, `defineJob`, `defineCommand` (Telegram, ADR-0014), `definePlugin`, `ActionError`, `PluginContext` (`ctx.ai`, `ctx.db`, `ctx.exports`, `ctx.secrets`, `ctx.blobs`, `ctx.loopback`, `ctx.owner()`, `ctx.dayOf()`), the owner profile schemas |
-| `@widgetbutler/sdk/client`     | UIs, without React  | `CoreClient`: typed action calls and events over one shared, reconnecting socket; `CoreError`                                                                                                                                                                                               |
-| `@widgetbutler/sdk/react`      | UIs                 | `CoreProvider` and the hooks below                                                                                                                                                                                                                                                          |
-| `@widgetbutler/sdk/testing`    | tests               | `MockCore` for UI tests: answers actions from handlers and plays the event protocol in memory. `fakeContext()` for server tests                                                                                                                                                             |
-| `@widgetbutler/sdk/testing/db` | server tests (Node) | `testDb(migrations)`: an in-memory database with a plugin's migrations applied, for `fakeContext({ db })`                                                                                                                                                                                   |
+| `@silas/sdk`            | contracts, server   | `defineManifest`, `defineAction`, `defineEvent`, `defineJob`, `defineCommand` (Telegram, ADR-0014), `definePlugin`, `ActionError`, `PluginContext` (`ctx.ai`, `ctx.db`, `ctx.exports`, `ctx.secrets`, `ctx.blobs`, `ctx.loopback`, `ctx.owner()`, `ctx.dayOf()`), the owner profile schemas |
+| `@silas/sdk/client`     | UIs, without React  | `CoreClient`: typed action calls and events over one shared, reconnecting socket; `CoreError`                                                                                                                                                                                               |
+| `@silas/sdk/react`      | UIs                 | `CoreProvider` and the hooks below                                                                                                                                                                                                                                                          |
+| `@silas/sdk/testing`    | tests               | `MockCore` for UI tests: answers actions from handlers and plays the event protocol in memory. `fakeContext()` for server tests                                                                                                                                                             |
+| `@silas/sdk/testing/db` | server tests (Node) | `testDb(migrations)`: an in-memory database with a plugin's migrations applied, for `fakeContext({ db })`                                                                                                                                                                                   |
 
 Contracts have no Node or server code in them, so a widget imports the very contract its plugin's server implements.
 
@@ -24,8 +24,8 @@ Details are in `apps/core/README.md` ("Plugins", "The assistant", "Telegram").
 ## In a widget
 
 ```tsx
-import { CoreClient } from '@widgetbutler/sdk/client'
-import { CoreProvider, useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider, useAction, useConnection, useQuery } from '@silas/sdk/react'
 import { history, logWeight, logged } from '../contract.ts'
 
 const client = new CoreClient({ baseUrl, token, plugin: 'weight' }) // from the shell

@@ -1,5 +1,5 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@widgetbutler/tsconfig/react.json",
+  "extends": "@silas/tsconfig/react.json",
   "include": [".", "../contract.ts", "../manifest.ts", "../colour.ts"]
 }

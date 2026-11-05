@@ -1,5 +1,5 @@
 // The example alert (ADR-0015): a reminder with Snooze and Done buttons, raised by example.nudge.
-import { defineAlert, type AlertDef } from '@widgetbutler/sdk'
+import { defineAlert, type AlertDef } from '@silas/sdk'
 import { z } from 'zod'
 
 const ReminderOptions = z.object({

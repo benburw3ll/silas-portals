@@ -1,5 +1,5 @@
 // A synthetic plan and tracker in v0.1's shapes (no one's real plan), and the tables they make.
-import type { PluginDb } from '@widgetbutler/sdk'
+import type { PluginDb } from '@silas/sdk'
 import { PINS, type Day, type LegacyPlan } from '../contract.ts'
 import type { TickRow, TrackerFile } from '../server/export.ts'
 import { fromLegacy, type Plan } from '../server/plan.ts'

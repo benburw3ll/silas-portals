@@ -10,7 +10,7 @@ import {
   definePlugin,
   implement,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {

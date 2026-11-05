@@ -1,6 +1,6 @@
-# @widgetbutler/app
+# @silas/app
 
-WidgetButler's web UI, served to the desktop shell's windows:
+Silas Portals' web UI, served to the desktop shell's windows:
 
 - **`hub.html`:** the hub window, with pages on hash routes:
   - `#/widgets`: the plugins and scheduled jobs core has loaded;
@@ -15,7 +15,7 @@ WidgetButler's web UI, served to the desktop shell's windows:
 A window needs core's address and its own token:
 
 - **In the app,** the shell injects `window.__WB__ = { coreUrl, token, apiVersion }` with an init script before any page script runs. The token is never in a URL or the HTML, and each widget's token covers only its plugin.
-- **In dev,** there is no shell, so the Vite server answers `/__wb/boot` from the dev core's `core.json` and `WIDGETBUTLER_BOOTSTRAP_TOKEN` (`vite.config.ts`).
+- **In dev,** there is no shell, so the Vite server answers `/__wb/boot` from the dev core's `core.json` and `SILAS_BOOTSTRAP_TOKEN` (`vite.config.ts`).
 - **Either way,** `src/boot.ts` checks the shape and that core speaks this UI's API version, and a window shows why when it can't start.
 
 ## The shell's side
@@ -28,7 +28,7 @@ A window needs core's address and its own token:
   - `watchLayout()` asks the shell whether edit mode is on and the widget is locked (`widget_layout`), then follows `wb:layout` events.
   - The pin calls `setLocked()` (`widget_lock`), and a mouse-down where the widget can be dragged calls `startDrag()` (`widget_drag`). Windows runs the drag, and the shell saves where it ends.
 
-Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `WIDGETBUTLER_DEV_ORIGINS`).
+Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `SILAS_DEV_ORIGINS`).
 
 ## Run it
 
@@ -42,4 +42,4 @@ Open them on 127.0.0.1, not localhost: only that origin is allowed.
 ## Tests
 
 - **Unit:** `pnpm test` runs `src/**/*.test.ts` with the rest of the repo.
-- **Smoke:** `pnpm --filter @widgetbutler/app e2e` runs Playwright (`e2e/`) against `pnpm dev` on a fresh `.e2e-home`. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).
+- **Smoke:** `pnpm --filter @silas/app e2e` runs Playwright (`e2e/`) against `pnpm dev` on a fresh `.e2e-home`. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).

@@ -1,7 +1,7 @@
 // Meal's public contract: what its widget, the assistant and HTTP callers see. No server code
 // here, so the widget imports it too. The six tools keep v0.1's names (meal_today … meal_ask) and
 // result shapes, so the assistant reads them as before.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const

@@ -1,4 +1,4 @@
-import { defineManifest, SDK_API_VERSION } from '@widgetbutler/sdk'
+import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: 'example',

@@ -2,7 +2,7 @@
 // Telegram's HTML, long texts split under Telegram's 4,096-character limit with the buttons on
 // the last part, a photo with the text as its caption, and a resend as plain text when Telegram
 // can't parse the HTML.
-import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@widgetbutler/sdk'
+import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@silas/sdk'
 import type { Button, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
 

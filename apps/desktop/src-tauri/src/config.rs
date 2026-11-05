@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     /// Core's data home; the shell's log and WebView2 profile live in it too.
     pub home: PathBuf,
-    /// True for the real home (%LOCALAPPDATA%\WidgetButler), false for a dev or test home.
+    /// True for the real home (%LOCALAPPDATA%\SilasPortals), false for a dev or test home.
     pub default_home: bool,
     pub node: PathBuf,
     /// core.mjs from the bundle, or apps/core/src/main.ts in a checkout.
     pub core: PathBuf,
-    /// All windows share one renderer process (ADR-0010); WIDGETBUTLER_SHARED_RENDERER=0 gives
+    /// All windows share one renderer process (ADR-0010); SILAS_SHARED_RENDERER=0 gives
     /// each its own, in case one widget's scripts ever slow the others.
     pub shared_renderer: bool,
     /// --selftest <report.json>: run the window checks, write the report and quit.
@@ -26,16 +26,16 @@ impl Config {
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_default();
         let default = env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("SilasPortals"));
-        let home = match path_var("WIDGETBUTLER_HOME") {
+        let home = match path_var("SILAS_HOME") {
             Some(home) => home,
             None => default
                 .clone()
-                .ok_or("Set WIDGETBUTLER_HOME (or LOCALAPPDATA) to choose the data home.")?,
+                .ok_or("Set SILAS_HOME (or LOCALAPPDATA) to choose the data home.")?,
         };
         if !home.is_absolute() {
-            return Err("WIDGETBUTLER_HOME must be an absolute path.".into());
+            return Err("SILAS_HOME must be an absolute path.".into());
         }
-        let node = path_var("WIDGETBUTLER_NODE").unwrap_or_else(|| {
+        let node = path_var("SILAS_NODE").unwrap_or_else(|| {
             let bundled = exe_dir.join("node.exe");
             if bundled.is_file() {
                 bundled
@@ -44,10 +44,10 @@ impl Config {
             }
         });
         let core =
-            path_var("WIDGETBUTLER_CORE").unwrap_or_else(|| exe_dir.join("core").join("core.mjs"));
+            path_var("SILAS_CORE").unwrap_or_else(|| exe_dir.join("core").join("core.mjs"));
         if !core.is_file() {
             return Err(format!(
-                "Core isn't at {}. Set WIDGETBUTLER_CORE to core.mjs, or to apps/core/src/main.ts in a checkout.",
+                "Core isn't at {}. Set SILAS_CORE to core.mjs, or to apps/core/src/main.ts in a checkout.",
                 core.display()
             ));
         }
@@ -56,7 +56,7 @@ impl Config {
             home,
             node,
             core,
-            shared_renderer: env::var("WIDGETBUTLER_SHARED_RENDERER").map_or(true, |v| v != "0"),
+            shared_renderer: env::var("SILAS_SHARED_RENDERER").map_or(true, |v| v != "0"),
             selftest: selftest_arg(env::args_os().skip(1))?,
         })
     }
@@ -140,10 +140,10 @@ mod tests {
 
     #[test]
     fn the_real_home_keeps_the_app_identifier() {
-        let id = "com.widgetbutler.app";
-        assert_eq!(config(r"C:\Data\WidgetButler", true).identifier(id), id);
+        let id = "com.silasportals.app";
+        assert_eq!(config(r"C:\Data\Silas Portals", true).identifier(id), id);
         let dev = config(r"C:\Repo\.dev-home", false).identifier(id);
-        assert!(dev.starts_with("com.widgetbutler.app.dev-"));
+        assert!(dev.starts_with("com.silasportals.app.dev-"));
         assert_eq!(dev, config(r"c:\repo\.dev-home\", false).identifier(id));
         assert_ne!(dev, config(r"C:\Repo\.e2e-home", false).identifier(id));
     }

@@ -1,6 +1,6 @@
 // The design-system gallery: every component in both families, then v0.1's widgets rebuilt
 // from them with made-up data, over a choice of backdrops to judge the glass against. The hub
-// mounts it at /gallery; `pnpm --filter @widgetbutler/ui gallery` serves it on its own.
+// mounts it at /gallery; `pnpm --filter @silas/ui gallery` serves it on its own.
 import { useState, type ReactNode } from 'react'
 import { BarChart } from '../charts/BarChart.tsx'
 import { Legend, RangePicker } from '../charts/ChartControls.tsx'
@@ -40,7 +40,7 @@ export function Gallery() {
   return (
     <div className={styles.page} style={{ background: BACKDROPS[backdrop] }}>
       <header className={styles.bar}>
-        <h1>WidgetButler design system</h1>
+        <h1>Silas Portals design system</h1>
         <label>
           Backdrop{' '}
           <select

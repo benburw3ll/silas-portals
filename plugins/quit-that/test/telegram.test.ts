@@ -1,7 +1,7 @@
 // /quit and its claimed messages, run as core runs them (ADR-0014), with synthetic habits.
-import { MAX_BUTTON_DATA_BYTES, type CommandReply, type PluginContext } from '@widgetbutler/sdk'
-import { fakeContext } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import { MAX_BUTTON_DATA_BYTES, type CommandReply, type PluginContext } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { quitThatPlugin } from '../server/index.ts'
 

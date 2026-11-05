@@ -20,7 +20,7 @@ How much is left of the Claude and Codex plan limits, and of the Claude API budg
 
 ## The Claude limits writer
 
-Only Claude Code and the Claude desktop app know the plan limits, so a small script outside core saves them: `apps/core/src/tools/claude-statusline.ts`, shipped in the install as `core\claude-statusline.mjs`. It imports only Node, so it adds nothing to core's startup, and it finds the data home as core does (`WIDGETBUTLER_HOME`, else `%LOCALAPPDATA%\WidgetButler`). It writes the file through a temporary file and a rename.
+Only Claude Code and the Claude desktop app know the plan limits, so a small script outside core saves them: `apps/core/src/tools/claude-statusline.ts`, shipped in the install as `core\claude-statusline.mjs`. It imports only Node, so it adds nothing to core's startup, and it finds the data home as core does (`SILAS_HOME`, else `%LOCALAPPDATA%\SilasPortals`). It writes the file through a temporary file and a rename.
 
 - **Claude Code's statusline** (terminal sessions; `statusLine` in Claude Code's `settings.json`): `node.exe core\claude-statusline.mjs` with the install's own Node. It saves `rate_limits` from Claude Code's status JSON, keeping a window it lacks from the last save, and prints `Model · ctx 41% · 5h 12% · wk 30%`.
 - **The desktop app's hourly scheduled task:** pipe its `get_usage` result (the whole result or just `plan`) into `node.exe core\claude-statusline.mjs --save`, or pass it as the argument after `--save`. It exits 1 when the app has no plan limits to give.

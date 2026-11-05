@@ -13,7 +13,7 @@ import {
   implement,
   type AlertDef,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { apply, dashboard, mood, set, status, updated, type Dashboard } from '../contract.ts'

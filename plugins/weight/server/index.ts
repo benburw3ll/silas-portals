@@ -7,7 +7,7 @@ import {
   definePlugin,
   implement,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { dashboard, history, log, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'

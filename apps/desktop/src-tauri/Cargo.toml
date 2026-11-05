@@ -1,7 +1,7 @@
 [package]
-name = "widgetbutler"
+name = "silas-portals"
 version = "0.1.0"
-description = "WidgetButler's desktop shell: tray, hotkey, widget and hub windows, and core's lifetime"
+description = "Silas Portals' desktop shell: tray, hotkey, widget and hub windows, and core's lifetime"
 edition = "2024"
 publish = false
 

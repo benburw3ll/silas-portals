@@ -17,7 +17,7 @@ import {
   type AlertStatus,
   type PluginAlerts,
   type PluginContext,
-} from '@widgetbutler/sdk'
+} from '@silas/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { Db } from '../db/client.ts'

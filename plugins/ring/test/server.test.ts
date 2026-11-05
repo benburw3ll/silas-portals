@@ -1,8 +1,8 @@
 // Ring's server, with synthetic data only: a fake Ring cloud in place of ring-client-api.
 // Nothing here reaches Ring.
-import type { ActionImpl, JobDef } from '@widgetbutler/sdk'
-import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
-import { testDb } from '@widgetbutler/sdk/testing/db'
+import type { ActionImpl, JobDef } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
 import { ringPlugin } from '../server/index.ts'

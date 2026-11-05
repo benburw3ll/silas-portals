@@ -1,6 +1,6 @@
 // The usage plugin's public contract. The widget, the assistant and HTTP callers all see the
 // same status: plan limits left for Codex and Claude, and Claude API spend against the caps.
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 const Window = z.object({

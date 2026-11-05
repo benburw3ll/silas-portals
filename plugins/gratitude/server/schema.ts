@@ -1,5 +1,5 @@
 // Gratitude's tables (ADR-0012). After a change run
-// `pnpm --filter @widgetbutler/plugin-gratitude db:generate --name <what-changed>` and commit the
+// `pnpm --filter @silas/plugin-gratitude db:generate --name <what-changed>` and commit the
 // new folder under migrations/. Never edit a migration that has been merged.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 

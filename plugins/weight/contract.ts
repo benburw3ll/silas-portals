@@ -1,7 +1,7 @@
 // Weight's public contract: what its widget, the assistant and HTTP callers see. No server code
 // here, so the widget imports it too. Names are public: once released, renaming an action or
 // event needs an alias. Weights are in the owner's unit (the profile's units.weight).
-import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 export const Unit = z.enum(['kg', 'lb'])
