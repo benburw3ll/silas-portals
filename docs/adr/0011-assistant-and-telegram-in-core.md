@@ -4,6 +4,8 @@
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1 is retired. The parts about it (the `legacy.*` tools through the forward bridge, v0.1's areas in the prompt, the hand-off of commands and buttons to v0.1's hub, and v0.1's poller switch) describe the migration: core answers everything itself. The rest stands.
+
 ## Context
 
 v0.1's hub runs the Telegram bot (`hub/bot.mjs`):

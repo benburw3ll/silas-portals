@@ -1,1 +1,0 @@
-{"name":"widgetbutler-bot","version":"1.0.0","type":"module","private":true,"main":"bot.mjs","dependencies":{"@anthropic-ai/sdk":"^1.3.0"}}

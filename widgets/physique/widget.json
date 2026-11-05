@@ -1,9 +1,0 @@
-{
-  "name": "Physique",
-  "order": 3,
-  "entry": "physique-widget.ps1",
-  "about": "progress check-ins",
-  "callers": [
-    "physique"
-  ]
-}

@@ -1,8 +1,10 @@
 # 0002. Migrate incrementally beside v0.1 (strangler)
 
-- Status: Accepted
+- Status: Accepted; completed at M8 (2026-11-05)
 - Date: 2026-11-01
 - Deciders: Benny
+
+> **Superseded by M8 (2026-11-05).** The migration this describes is finished. v0.1 is retired and deleted from the repo (the tag `v0.1-final` keeps it), the forward bridge and shadow mode are gone, and there is one system. This record stays as the history of how the migration ran.
 
 ## Context
 

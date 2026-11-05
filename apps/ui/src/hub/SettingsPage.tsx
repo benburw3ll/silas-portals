@@ -133,12 +133,14 @@ function ProfileForm({
           />
         </label>
         <label className={styles.field}>
-          Export folders (optional), one per line. Everything is kept in WidgetButler's database;
-          a folder here also gets readable copies, under each plugin's name. Leave it empty to keep
+          Export folders (optional), one per line. Everything is kept in WidgetButler's database; a
+          folder here also gets readable copies, under each plugin's name. Leave it empty to keep
           the database as the only copy.
           <textarea
             value={folders}
-            placeholder={foldersInUse.length === 0 ? 'None: database only' : foldersInUse.join('\n')}
+            placeholder={
+              foldersInUse.length === 0 ? 'None: database only' : foldersInUse.join('\n')
+            }
             rows={3}
             onChange={(e) => {
               setFolders(e.currentTarget.value)

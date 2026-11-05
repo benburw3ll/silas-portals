@@ -1,4 +1,4 @@
-# The new platform's packages. Legacy v0.1 (hub/, widgets/ring/) keeps its own npm installs.
+# The workspace's packages.
 packages:
   - apps/*
   - packages/*

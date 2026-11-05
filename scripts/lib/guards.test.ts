@@ -39,7 +39,7 @@ describe('forbiddenPaths', () => {
   })
 
   it('allows normal source files, docs and the env example', () => {
-    const ok = ['apps/core/src/main.ts', 'docs/adr/README.md', '.env.example', 'hub/hub.mjs']
+    const ok = ['apps/core/src/main.ts', 'docs/adr/README.md', '.env.example']
     expect(forbiddenPaths(ok)).toEqual([])
   })
 
@@ -74,7 +74,7 @@ describe('scanAddedLines', () => {
     expect(scanAddedLines(diff)).toEqual([])
   })
 
-  it('does not flag the legacy redaction regexes', () => {
+  it('does not flag a redaction regex', () => {
     expect(scanAddedLines(diffAdding('w.ps1', ["-replace 'sk-ant-[A-Za-z0-9_-]+','***'"]))).toEqual(
       [],
     )
@@ -84,7 +84,7 @@ describe('scanAddedLines', () => {
 describe('checkCommitMessage', () => {
   it.each([
     'feat(usage): add the usage plugin',
-    'fix(v0.1): close hub auth holes',
+    'fix(core): close auth holes',
     'docs: ADRs',
     'refactor(core)!: rename actions',
     'Merge branch main',

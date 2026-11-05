@@ -4,6 +4,8 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
+> **Since M8 (2026-11-05):** the shared ledger is over. Core's ledger is SQLite only, and v0.1's `ai-usage.jsonl` comes in once through an import command, as planned below. The caps and the reservation rule stand.
+
 ## Context
 
 Benny's AI spending caps are **$1/day, $5/month and $5 total**, plus caps per caller. They must not be raised or bypassed without his OK.

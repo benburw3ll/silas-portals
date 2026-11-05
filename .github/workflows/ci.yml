@@ -71,7 +71,6 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      legacy: ${{ steps.filter.outputs.legacy }}
       desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,11 +80,6 @@ jobs:
         id: filter
         with:
           filters: |
-            legacy:
-              - 'hub/**'
-              - 'widgets/**'
-              - 'shared/**'
-              - '.github/workflows/ci.yml'
             desktop:
               - 'apps/desktop/**'
               - 'scripts/desktop.ts'
@@ -119,43 +113,3 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: pnpm desktop check
-
-  # Legacy v0.1 only runs on Windows and reads C:\Users\Ben\widgetbutler, so CI can check syntax only.
-  # Windows minutes cost more, so this job runs only when legacy files change.
-  legacy:
-    name: legacy v0.1 syntax
-    needs: changes
-    if: needs.changes.outputs.legacy == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - name: node --check every legacy module
-        shell: pwsh
-        run: |
-          $failed = 0
-          Get-ChildItem hub, widgets, shared -Recurse -File -Include *.mjs |
-            Where-Object FullName -notmatch '\\node_modules\\' |
-            ForEach-Object {
-              node --check $_.FullName
-              if ($LASTEXITCODE -ne 0) { $failed++ }
-            }
-          if ($failed) { throw "$failed module(s) failed node --check" }
-      - name: Parse every PowerShell script with Windows PowerShell 5.1
-        shell: powershell
-        run: |
-          $failed = 0
-          Get-ChildItem hub, widgets, shared -Recurse -File -Include *.ps1 | ForEach-Object {
-            $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
-            if ($errors) {
-              $failed++
-              $errors | ForEach-Object { Write-Output "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" }
-            }
-          }
-          if ($failed) { throw "$failed script(s) failed to parse" }

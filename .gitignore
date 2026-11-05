@@ -23,8 +23,6 @@ dist/
 coverage/
 target/
 *.tsbuildinfo
-hub/tray/bin/
-hub/tray/obj/
 
 # Dev data homes, test results, local worktrees and local agent settings
 .dev-home/

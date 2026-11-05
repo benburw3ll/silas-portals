@@ -3,7 +3,11 @@
   min-height: 100vh;
   background: #141418;
   color: #eeeeee;
-  font: 14px 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  font:
+    14px 'Segoe UI Variable Display',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
 }
 
 .top {
@@ -243,7 +247,10 @@
   border-radius: 8px;
   background: #0e0e12;
   color: #d6d6e0;
-  font: 12px / 1.5 'Cascadia Mono', Consolas, monospace;
+  font:
+    12px / 1.5 'Cascadia Mono',
+    Consolas,
+    monospace;
   white-space: pre-wrap;
   word-break: break-word;
 }

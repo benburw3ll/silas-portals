@@ -10,7 +10,7 @@ export interface PersonalFinding {
   kind: PersonalKind
 }
 
-/** The new platform's code. v0.1 (hub/, widgets/, shared/) and the docs are out of scope. */
+/** The code. The docs are out of scope. */
 const SCANNED = /^(apps|packages|plugins|scripts)\//
 const CODE = /\.(ts|tsx|js|mjs|cjs|json|css|html|rs|toml|ps1)$/
 const TEST = /(^|\/)(test|e2e)\/|\.(test|spec)\.tsx?$/

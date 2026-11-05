@@ -7,10 +7,6 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig(
   globalIgnores([
-    // Legacy v0.1 is frozen and retired in M8; it is checked with node --check instead.
-    'hub/',
-    'widgets/',
-    'shared/',
     'data/',
     'secrets/',
     'archive/',

@@ -1,9 +1,0 @@
-{
-  "name": "Hue",
-  "order": 4,
-  "entry": "hue-widget.ps1",
-  "about": "smart lights (rooms, lamps, brightness, scenes, colors, moods)",
-  "callers": [
-    "hue"
-  ]
-}

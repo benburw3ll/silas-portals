@@ -4,6 +4,8 @@
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 
+> **Since M8 (2026-11-05):** v0.1 is retired: nothing is handed to its hub any more, and there is no shadow mode. Plugins own their commands as below.
+
 ## Context
 
 Since the Telegram cutover (ADR-0011), core answers the bot.

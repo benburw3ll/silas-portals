@@ -35,8 +35,20 @@ const viewFor = (s: AssistantSettings): AssistantView => ({
       about: 'room lights',
       experimental: 'It uses an unofficial API.',
       tools: [
-        { action: 'lights.set', tool: 'lights_set', label: 'Turn lights on or off', description: 'Sets a room.', on: s.tools['lights.set'] !== false },
-        { action: 'lights.status', tool: 'lights_status', label: 'See the lights', description: 'Reads them.', on: true },
+        {
+          action: 'lights.set',
+          tool: 'lights_set',
+          label: 'Turn lights on or off',
+          description: 'Sets a room.',
+          on: s.tools['lights.set'] !== false,
+        },
+        {
+          action: 'lights.status',
+          tool: 'lights_status',
+          label: 'See the lights',
+          description: 'Reads them.',
+          on: true,
+        },
       ],
     },
   ],
@@ -69,7 +81,8 @@ function fakeCore() {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const method = init?.method ?? 'GET'
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
-    if (url.pathname === '/v1/assistant' && method === 'GET') return Promise.resolve(json(viewFor(settings)))
+    if (url.pathname === '/v1/assistant' && method === 'GET')
+      return Promise.resolve(json(viewFor(settings)))
     if (url.pathname === '/v1/assistant' && method === 'PATCH') {
       patches.push(body)
       const patch = body as AssistantSettings
@@ -96,12 +109,30 @@ function fakeCore() {
     }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
-        json({ mode: 'off', chatSet: false, bot: { key: 'live', client: 'telegram' }, state: 'off', reason: null, lastUpdateAt: null, lastErrorCode: null }),
+        json({
+          mode: 'off',
+          chatSet: false,
+          bot: { key: 'live', client: 'telegram' },
+          state: 'off',
+          reason: null,
+          lastUpdateAt: null,
+          lastErrorCode: null,
+        }),
       )
     }
     if (url.pathname === '/v1/actions/assistant.ask') {
       asks.push(body)
-      return Promise.resolve(json({ output: { text: 'The kitchen is on.', tools: ['lights_status'], rounds: 2, usd: 0.0123, stop: 'answered' } }))
+      return Promise.resolve(
+        json({
+          output: {
+            text: 'The kitchen is on.',
+            tools: ['lights_status'],
+            rounds: 2,
+            usd: 0.0123,
+            stop: 'answered',
+          },
+        }),
+      )
     }
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
@@ -163,7 +194,9 @@ describe('the Assistant tab', () => {
     fireEvent.change(first, { target: { value: 'Keep it very short.' } })
     fireEvent.change(screen.getByLabelText('New rule'), { target: { value: 'Use bullets.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    expect(screen.getByText('This is the saved version. Save to see your changes here.')).toBeTruthy()
+    expect(
+      screen.getByText('This is the saved version. Save to see your changes here.'),
+    ).toBeTruthy()
     const bar = screen.getByRole('region', { name: 'Unsaved changes' })
     fireEvent.click(within(bar).getByRole('button', { name: 'Save' }))
     await waitFor(() => {
@@ -199,13 +232,17 @@ describe('the Assistant tab', () => {
     const first = await screen.findByLabelText('Rule 1')
     fireEvent.click(screen.getByRole('switch', { name: 'Rule 1 on' }))
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    expect(screen.getByRole('switch', { name: 'Rule 1 on' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('switch', { name: 'Rule 1 on' }).getAttribute('aria-checked')).toBe(
+      'true',
+    )
     expect((first as HTMLInputElement).value).toBe('Keep it short.')
   })
 
   it('asks the assistant from “Try it”, and shows the answer, tools and cost', async () => {
     const core = show()
-    fireEvent.change(await screen.findByLabelText('Message to the assistant'), { target: { value: 'Kitchen?' } })
+    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
+      target: { value: 'Kitchen?' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     const answer = await screen.findByRole('region', { name: 'Answer' })
     expect(answer.textContent).toContain('The kitchen is on.')

@@ -6,7 +6,8 @@ import styles from './Hub.module.css'
 export function UsagePage() {
   const usage = useCoreGet('/v1/ai/usage', AiUsage)
   const u = usage.data
-  const left = (spent: number, cap: number) => (cap > 0 ? Math.max(0, 100 - (spent / cap) * 100) : 0)
+  const left = (spent: number, cap: number) =>
+    cap > 0 ? Math.max(0, 100 - (spent / cap) * 100) : 0
   return (
     <>
       <h1>Usage</h1>

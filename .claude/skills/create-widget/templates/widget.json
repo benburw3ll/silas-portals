@@ -1,7 +1,0 @@
-{
-  "name": "__NAME__",
-  "order": 99,
-  "entry": "__KEY__-widget.ps1",
-  "about": "<a few words the bot's prompt uses to route messages here>",
-  "callers": []
-}
