@@ -159,11 +159,18 @@ export function huePlugin(opts: HueOptions = {}) {
       const t = Date.parse(g.since)
       return Number.isNaN(t) ? [] : [{ room, name: g.name, since: new Date(t).toISOString() }]
     })
+    legacyHash = hash
+    // v0.1's hub rewrites the file every 2 minutes (its "updated" stamp), mostly with the same
+    // rooms and times: only a real change is written and logged.
+    const key = (r: { room: string; name: string; since: string }) =>
+      `${r.room}|${r.name}|${r.since}`
+    const before = roomRows(ctx).map(key).sort()
+    const after = rows.map(key).sort()
+    if (before.length === after.length && before.every((k, i) => k === after[i])) return
     ctx.db.transaction((tx) => {
       tx.delete(onSince).run()
       if (rows.length > 0) tx.insert(onSince).values(rows).run()
     })
-    legacyHash = hash
     ctx.log.info({ rooms: rows.length }, 'imported v0.1’s on-since times')
   }
 
