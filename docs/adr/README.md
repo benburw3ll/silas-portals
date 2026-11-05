@@ -20,3 +20,4 @@ Each significant technical decision gets a short record: the context, the decisi
 | [0014](0014-plugin-telegram-commands.md)       | Plugins own Telegram commands, answered without the assistant             | Accepted                                     |
 | [0015](0015-alerts-in-core.md)                 | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted                                     |
 | [0016](0016-plugin-secrets-callbacks-blobs.md) | Plugin secrets, loopback callbacks and blobs                              | Accepted                                     |
+| [0017](0017-ring-in-core-webrtc-live-view.md)  | Ring runs in core, with live view over WebRTC                             | Accepted                                     |
