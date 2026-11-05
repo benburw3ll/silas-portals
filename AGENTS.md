@@ -93,6 +93,9 @@ Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin"
 - **At login:** the shell starts itself, from `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
 - **Hotkey:** Win+Shift+W shows or hides every widget.
 - **Restart:** the tray's Quit, then start Silas Portals again. The shell restarts core by itself whenever core exits, so a crashed core comes back with every window. A plugin or setting change that says "restart the shell" means this.
+- **Start it through Explorer, never as a child of a terminal:** from the Start menu, or from a shell with `explorer.exe "$env:LOCALAPPDATA\Programs\SilasPortals\SilasPortals.exe"`.
+  - Don't use `Start-Process` or `& …\SilasPortals.exe` from a Claude session's Terminal panel tab. The shell then runs as a child of that tab, and it ends, taking core with it, when the tab is closed or the session that owns the tab shuts down.
+  - Nothing is logged when that happens, so it looks like the shell quit by itself. It happened twice during the 2026-11 cutovers.
 
 ## Verify a change
 
