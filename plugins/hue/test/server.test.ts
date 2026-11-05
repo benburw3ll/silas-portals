@@ -339,6 +339,32 @@ describe('the poll, on-for times and the alert', () => {
     expect(f.raised).toEqual([])
     expect(f.emitted.filter((e) => e.topic === 'hue.updated')).toHaveLength(1)
   })
+
+  it('shadow mode: logs v0.1’s every-2-minute rewrite only when its times change', async () => {
+    tmp = await mkdtemp(join(tmpdir(), 'wb-hue-'))
+    await mkdir(join(tmp, 'data', 'hub'), { recursive: true })
+    const path = join(tmp, 'data', 'hub', 'hue-onsince.json')
+    const write = (updated: string, since: string) =>
+      writeFile(
+        path,
+        JSON.stringify({ groups: { '1': { name: 'Den', since } }, lights: {}, updated }),
+      )
+    const lines: string[] = []
+    const log = {
+      debug: () => undefined,
+      info: (_o: object, msg?: string) => lines.push(msg ?? ''),
+      warn: () => undefined,
+      error: () => undefined,
+    }
+    const s = setup({ mode: 'shadow', legacyRoot: tmp, log })
+    await write('2026-03-01T11:58:00.000Z', '2026-03-01T06:00:00.000Z')
+    await s.poll()
+    await write('2026-03-01T12:00:00.000Z', '2026-03-01T06:00:00.000Z')
+    await s.poll()
+    await write('2026-03-01T12:02:00.000Z', '2026-03-01T11:59:00.000Z')
+    await s.poll()
+    expect(lines.filter((l) => l.startsWith('imported'))).toHaveLength(2)
+  })
 })
 
 describe('hue.dashboard', () => {
