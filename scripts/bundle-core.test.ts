@@ -1,8 +1,8 @@
 // Builds the core bundle outside the repo and runs it, so a change that breaks bundling (a file
 // found at runtime, a module that can't be bundled) fails here rather than at packaging time.
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -74,4 +74,25 @@ describe('the core bundle', () => {
       expect(await exited).toBe(0)
     }
   }, 60_000)
+
+  it('ships the Claude statusline, which writes into the data home', async () => {
+    const home = join(tmp, 'statusline-home')
+    await mkdir(home)
+    const env = { ...process.env, WIDGETBUTLER_HOME: home }
+    const script = join(tmp, 'app', 'claude-statusline.mjs')
+    const line = spawnSync(process.execPath, [script], {
+      env,
+      cwd: tmp,
+      input: '{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1}}}',
+      encoding: 'utf8',
+    })
+    expect(line.stdout.trim()).toBe('Claude · 5h 12% · wk -')
+    const plan = '{"status":"ok","windows":[{"label":"Weekly","percentUsed":7,"resetsAt":"x"}]}'
+    await run(process.execPath, [script, '--save', plan], { env, cwd: tmp })
+    expect(JSON.parse(await readFile(join(home, 'claude-limits.json'), 'utf8'))).toMatchObject({
+      five_hour: null,
+      seven_day: { used_percentage: 7 },
+      source: 'desktop-app',
+    })
+  })
 })

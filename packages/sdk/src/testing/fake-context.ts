@@ -20,6 +20,8 @@ import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
 export interface FakeContextOptions {
   now?: Date
   owner?: Partial<OwnerInfo>
+  /** ctx.dataHome; null by default. */
+  dataHome?: string | null
   legacyRoot?: string | null
   /** v0.1's Documents folder for shadow imports; null by default. */
   legacyDocuments?: string | null
@@ -322,6 +324,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     loopback: fakeLoopback(opts.loopback, opened, mode),
     alerts: fakeAlerts(mode, opts, raised, resolved),
     mode: () => mode,
+    dataHome: opts.dataHome ?? null,
     legacyRoot: opts.legacyRoot ?? null,
     legacyDocuments: opts.legacyDocuments ?? null,
   }

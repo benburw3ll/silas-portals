@@ -1,6 +1,9 @@
 // Builds core into one folder a plain node.exe can run with nothing else installed:
 //   core.mjs, cli.mjs  the service and the command line, each one ESM file
-//   assets/            files the code finds through new URL(..., import.meta.url): migrations
+//   claude-statusline.mjs
+//                      Claude Code's statusline, which saves Claude's plan limits for the usage
+//                      plugin (src/tools/claude-statusline.ts); Node built-ins only, so it's quick
+//   assets/           files the code finds through new URL(..., import.meta.url): migrations
 //   node_modules/      only the keyring, whose native module can't be bundled
 //   licences.json      every third-party package in the bundle and its licence
 // It fails, leaving no bundle, if any of those packages isn't permissively licensed (see
@@ -34,7 +37,14 @@ const assetUrls: Plugin = {
   },
 }
 
-/** Every module whose code went into core.mjs or cli.mjs, for the licence check. */
+/** Each entry in apps/core/src, and the file it becomes. */
+const ENTRIES = [
+  ['main.ts', 'core.mjs'],
+  ['cli.ts', 'cli.mjs'],
+  ['tools/claude-statusline.ts', 'claude-statusline.mjs'],
+] as const
+
+/** Every module whose code went into one of those files, for the licence check. */
 const bundled = new Set<string>()
 const moduleList: Plugin = {
   name: 'widgetbutler-module-list',
@@ -47,14 +57,14 @@ const moduleList: Plugin = {
 
 await rm(out, { recursive: true, force: true })
 await build(
-  (['main', 'cli'] as const).map((entry) => ({
-    input: join(coreDir, 'src', `${entry}.ts`),
+  ENTRIES.map(([entry, file]) => ({
+    input: join(coreDir, 'src', entry),
     platform: 'node' as const,
     external: EXTERNAL,
     plugins: [assetUrls, moduleList],
     logLevel: 'warn' as const,
     output: {
-      file: join(out, entry === 'main' ? 'core.mjs' : 'cli.mjs'),
+      file: join(out, file),
       format: 'esm' as const,
       codeSplitting: false,
     },
@@ -124,6 +134,6 @@ async function copyPackage(dir: string, name: string): Promise<void> {
 }
 
 console.log(
-  `Bundled core into ${out}: core.mjs, cli.mjs, ${String(assets.size)} asset folders, ${copied.join(', ')}; ` +
+  `Bundled core into ${out}: ${ENTRIES.map(([, file]) => file).join(', ')}, ${String(assets.size)} asset folders, ${copied.join(', ')}; ` +
     `licences checked for ${String(packages.size)} third-party packages`,
 )

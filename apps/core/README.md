@@ -300,6 +300,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - `assistant import-legacy [--overwrite]` copies v0.1's bot rules, tool switches and limits (see "The assistant"); restart the shell afterwards.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
+  - `claude-statusline.mjs` (`src/tools/claude-statusline.ts`), Claude Code's statusline and the desktop app task's writer for `<home>\claude-limits.json`, which the usage plugin reads. It imports only Node, so it starts fast (`plugins/usage/README.md`);
   - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
   - `node_modules/`, with only the keyring and this platform's native binary;
   - `licences.json`, every third-party package in the bundle with its declared licence.

@@ -82,6 +82,7 @@ export class PluginHost {
   readonly #log: Logger
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
+  readonly #home: string | null
   readonly #legacyRoot: string | null
   readonly #db: PluginDb
   readonly #modes: PluginModes
@@ -101,6 +102,8 @@ export class PluginHost {
       log: Logger
       ai: AiService
       profile: () => OwnerProfile
+      /** The data home, handed to plugins as ctx.dataHome; null when not given. */
+      home?: string
       /** The v0.1 checkout, handed to plugins for importers and shadow mode. */
       legacyRoot?: string | null
       /** The database plugins' tables live in; none in tests that don't need one. */
@@ -127,6 +130,7 @@ export class PluginHost {
     this.#log = deps.log
     this.#ai = deps.ai
     this.#profile = deps.profile
+    this.#home = deps.home ?? null
     this.#legacyRoot = deps.legacyRoot ?? null
     this.#db = deps.db ?? NO_DB
     this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
@@ -190,6 +194,7 @@ export class PluginHost {
           : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], mode, signal),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       mode: () => mode,
+      dataHome: this.#home,
       legacyRoot: this.#legacyRoot,
       // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).
       legacyDocuments: this.#legacyRoot === null ? null : join(homedir(), 'Documents'),
