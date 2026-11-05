@@ -27,6 +27,11 @@ export interface PluginManifest {
    * WHOOP's registered redirect URI. Each port belongs to one plugin; 8765 and 8766 are v0.1's.
    */
   callbackPorts?: readonly number[]
+  /**
+   * Set when the plugin depends on something unofficial that can break without notice (Ring's
+   * private API): one sentence on why, shown wherever plugins are listed.
+   */
+  experimental?: string
 }
 
 export interface LegacyWidget {

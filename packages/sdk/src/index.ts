@@ -53,6 +53,7 @@ export {
   type BlobType,
   type PluginBlobs,
 } from './blobs.ts'
+export { CHAT_PHOTO_FIELD, ChatPhoto } from './chat-photo.ts'
 export {
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,
