@@ -144,17 +144,10 @@ export class Budget {
     return { ledger: this.#ledger.kind, spend, caps, reservedUsd }
   }
 
-  /** Spend so far, and core's caps lowered to any stricter shared ones. */
+  /** Spend so far, and the caps. */
   async #state(): Promise<{ spend: Spend; caps: Caps }> {
-    const [spend, shared] = await Promise.all([
-      this.#ledger.spend(this.#now(), this.#timeZone()),
-      this.#ledger.sharedCaps(),
-    ])
+    const spend = await this.#ledger.spend(this.#now(), this.#timeZone())
     const caps = { ...this.#caps }
-    for (const key of ['dailyUsd', 'monthlyUsd', 'totalUsd'] as const) {
-      const other = shared[key]
-      if (other !== undefined) caps[key] = Math.min(caps[key], other)
-    }
     spend.today += this.#unrecorded
     spend.month += this.#unrecorded
     spend.total += this.#unrecorded

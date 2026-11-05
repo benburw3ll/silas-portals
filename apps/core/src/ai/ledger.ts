@@ -1,17 +1,14 @@
-// Where AI spend is recorded and summed, behind one interface (ADR-0008). While v0.1 still calls
-// Claude, the legacy ledger is the one that counts, so both systems share the same caps; after
-// that, core's own table is the only one.
+// Where AI spend is recorded and summed, behind one interface (ADR-0008). Core's own table is the
+// only ledger; v0.1's spend came in once through `cli ai import-ledger` (legacy-import.ts).
 import type { AiUsage } from '@widgetbutler/sdk'
 import { count, eq, like, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { aiUsage } from '../db/schema/core.ts'
-import type { Logger } from '../log.ts'
 import { dayKey } from '../time.ts'
-import type { Caps } from './budget.ts'
 
 export interface UsageEntry {
   at: Date
-  /** "core:<plugin>" for core's calls. */
+  /** "core:<plugin>" for core's calls; lines imported from v0.1 keep their own names. */
   source: string
   model: string
   usage: AiUsage
@@ -33,11 +30,9 @@ export interface Spend {
 }
 
 export interface Ledger {
-  readonly kind: 'core' | 'legacy'
+  readonly kind: 'core'
   spend(now: Date, timeZone: string): Promise<Spend>
   record(entry: UsageEntry, timeZone: string): Promise<void>
-  /** Caps set outside core that also apply; core enforces the lower of each. */
-  sharedCaps(): Promise<Partial<Caps>>
 }
 
 export const coreSource = (pluginId: string): string => `core:${pluginId}`
@@ -86,29 +81,5 @@ export class SqliteLedger implements Ledger {
       stop: e.stop,
       estimated: e.estimated,
     })
-  }
-
-  sharedCaps(): Promise<Partial<Caps>> {
-    return Promise.resolve({})
-  }
-}
-
-/**
- * Sums and caps from `primary`, and records to both. A failed mirror write is logged and
- * otherwise ignored: the mirror is a detailed copy, not what the caps count.
- */
-export function mirrored(primary: Ledger, mirror: Ledger, log: Logger): Ledger {
-  return {
-    kind: primary.kind,
-    spend: (now, timeZone) => primary.spend(now, timeZone),
-    sharedCaps: () => primary.sharedCaps(),
-    async record(entry, timeZone) {
-      try {
-        await mirror.record(entry, timeZone)
-      } catch (err) {
-        log.error({ err, ledger: mirror.kind }, 'could not mirror an AI usage entry')
-      }
-      await primary.record(entry, timeZone)
-    },
   }
 }

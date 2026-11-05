@@ -1,6 +1,8 @@
 // The command line, configured from the same environment as core: `node src/cli.ts <command>`
 // in dev, `node dist/cli.mjs <command>` from a bundle.
+import { formatUsd } from './ai/budget.ts'
 import { ConfigError, loadConfig } from './config.ts'
+import { importLedger } from './ops/ai.ts'
 import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
@@ -49,6 +51,9 @@ const USAGE = `Usage: cli <command>
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
                                        Change an alert's options, such as hours=3.
+  ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
+                                       data\\xai-usage.jsonl) to core's ledger, so the caps keep
+                                       counting them. Running it again adds nothing.
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling refuses while v0.1 may still poll the same bot.
@@ -249,6 +254,16 @@ async function run(args: readonly string[]): Promise<number> {
       console.log('\nRestart the shell for it to take effect.')
       return 0
     }
+  }
+
+  if (command === 'ai' && sub === 'import-ledger' && rest.length > 0) {
+    for (const r of await importLedger(config, rest)) {
+      console.log(
+        `${r.file}\n  imported ${String(r.imported)} (${formatUsd(r.usd)}), already there ` +
+          `${String(r.already)}, core's own ${String(r.core)}, unreadable ${String(r.unreadable)}`,
+      )
+    }
+    return 0
   }
 
   console.error(USAGE)

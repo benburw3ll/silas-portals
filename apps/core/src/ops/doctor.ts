@@ -6,8 +6,7 @@ import { access, constants, stat } from 'node:fs/promises'
 import { pino } from 'pino'
 import { Budget, formatUsd } from '../ai/budget.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
-import { LegacyLedger } from '../ai/legacy-ledger.ts'
-import { SqliteLedger, type Ledger } from '../ai/ledger.ts'
+import { SqliteLedger } from '../ai/ledger.ts'
 import type { Config } from '../config.ts'
 import { readCoreFile } from '../core-file.ts'
 import { openDatabase, type Db } from '../db/client.ts'
@@ -246,8 +245,7 @@ async function checkKeyAndData(
   } else add('Owner profile', 'ok', `saved; time zone ${profile.timeZone()}`)
 
   try {
-    const ledger: Ledger =
-      config.legacyRoot === null ? new SqliteLedger(db) : new LegacyLedger(config.legacyRoot, log)
+    const ledger = new SqliteLedger(db)
     const budget = new Budget({ ledger, log, timeZone: () => profile.timeZone() })
     const { spend, caps } = await budget.status()
     const detail = `${formatUsd(spend.today)} of ${formatUsd(caps.dailyUsd)} today, ${formatUsd(spend.total)} of ${formatUsd(caps.totalUsd)} in total`
@@ -337,16 +335,7 @@ async function checkLegacy(config: Config, root: string, add: Add, log: Logger):
     add('v0.1 checkout', 'fail', `${root} doesn't exist (WIDGETBUTLER_LEGACY_ROOT)`)
     return
   }
-  try {
-    const caps = await new LegacyLedger(root, log).sharedCaps()
-    add(
-      'v0.1 checkout',
-      'ok',
-      `${root}; its AI caps are read (${formatUsd(caps.dailyUsd ?? 0)} a day)`,
-    )
-  } catch (err) {
-    add('v0.1 checkout', 'fail', `${message(err)}; core refuses AI calls without it`)
-  }
+  add('v0.1 checkout', 'ok', root)
   const bridge = new LegacyBridge({
     legacyRoot: root,
     hubUrl: config.legacyHubUrl,

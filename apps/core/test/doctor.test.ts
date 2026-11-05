@@ -131,17 +131,6 @@ describe('doctor', () => {
     const legacy = join(home, 'legacy')
     await mkdir(join(legacy, 'hub'), { recursive: true })
     const config = await preparedHome({ legacyRoot: legacy })
-    const missingConfig = await run(config)
-    expect(levels(missingConfig)['v0.1 checkout']).toBe('fail')
-
-    await writeFile(
-      join(legacy, 'hub', 'ai-config.json'),
-      JSON.stringify({
-        default_model: 'claude-sonnet-5-5',
-        caps: { daily_usd: 1, monthly_usd: 5, total_usd: 5 },
-        prices_per_million_usd: {},
-      }),
-    )
     const checks = await run(config)
     expect(levels(checks)).toMatchObject({ 'v0.1 checkout': 'ok', 'v0.1 hub': 'warn' })
   })

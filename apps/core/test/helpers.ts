@@ -74,7 +74,6 @@ export const silentLogger = (): Logger => pino({ level: 'silent' })
 export class MemoryLedger implements Ledger {
   readonly kind = 'core'
   readonly entries: UsageEntry[] = []
-  shared: Partial<Caps> = {}
 
   spend(now: Date, timeZone: string): Promise<Spend> {
     const today = dayKey(now, timeZone)
@@ -96,10 +95,6 @@ export class MemoryLedger implements Ledger {
   record(entry: UsageEntry): Promise<void> {
     this.entries.push(entry)
     return Promise.resolve()
-  }
-
-  sharedCaps(): Promise<Partial<Caps>> {
-    return Promise.resolve(this.shared)
   }
 }
 
