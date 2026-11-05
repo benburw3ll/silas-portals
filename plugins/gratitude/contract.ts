@@ -56,21 +56,11 @@ export const add = defineAction({
   mutates: true,
 })
 
-/** Whether the plugin's exports, rendered from its tables, match v0.1's files (shadow mode). */
-export const Parity = z.object({
-  state: z.enum(['match', 'differs', 'missing']),
-  /** Up to 20 days whose lines differ; empty when only the layout differs. */
-  days: z.array(Day),
-  checkedAt: z.iso.datetime(),
-})
-
 export const today = defineAction({
   name: 'gratitude.today',
   description: "Everything the Gratitude widget shows for the owner's today.",
   input: z.object({}),
   output: z.object({
-    mode: z.enum(['shadow', 'write']),
-    parity: Parity.nullable(),
     today: Day,
     /** When the owner's next day starts, for the countdown. */
     nextDayAt: z.iso.datetime(),

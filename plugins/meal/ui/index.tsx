@@ -1,8 +1,7 @@
 // Meal's widget, laid out as v0.1's (meal-widget.ps1): the streak, PDF import and Ask in the
 // header; the training split as chips; the week as a grid, one row per food and pin, a tick per
 // day it's due, with "End <day>"; drag a food onto another meal to move it; and the AI box that
-// changes the plan. Widget windows can't open windows, so Ask opens inside the widget. In shadow
-// mode v0.1 still owns the plan, so the controls are off and the footer shows the parity.
+// changes the plan. Widget windows can't open windows, so Ask opens inside the widget.
 import type { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
 import { Button, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
@@ -23,7 +22,6 @@ import {
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 const label: CSSProperties = { ...muted, fontWeight: 700, letterSpacing: 0.4 }
-const gold = 'rgba(255,210,122,.25)'
 const link: CSSProperties = {
   all: 'unset',
   cursor: 'pointer',
@@ -46,7 +44,7 @@ export default function Widget() {
       width={600}
       actions={
         <>
-          {data !== undefined && <ImportPdf writable={data.mode === 'write'} />}
+          {data !== undefined && <ImportPdf />}
           <button
             type="button"
             style={link}
@@ -82,7 +80,6 @@ export default function Widget() {
       {asking && data !== undefined && (
         <AskPanel
           days={data.loggedDays}
-          writable={data.mode === 'write'}
           onClose={() => {
             setAsking(false)
           }}
@@ -90,13 +87,11 @@ export default function Widget() {
       )}
       {data !== undefined && <Week data={data} />}
       {data !== undefined && <EditBox data={data} />}
-      {data?.mode === 'shadow' && <Shadow data={data} />}
     </WidgetFrame>
   )
 }
 
 function Week({ data }: { data: Dashboard }) {
-  const writable = data.mode === 'write'
   const tick = useAction(toggle, { invalidates: [dashboard] })
   const chip = useAction(split, { invalidates: [dashboard] })
   const end = useAction(endDay, { invalidates: [dashboard] })
@@ -116,7 +111,6 @@ function Week({ data }: { data: Dashboard }) {
         <button
           type="button"
           style={{ ...link, color: 'var(--wb-text-muted)', fontWeight: 400 }}
-          disabled={!writable}
           onClick={() => {
             chip.mutate({ reset: true })
           }}
@@ -130,7 +124,6 @@ function Week({ data }: { data: Dashboard }) {
             key={s.name}
             type="button"
             aria-pressed={s.on}
-            disabled={!writable}
             onClick={() => {
               chip.mutate({ name: s.name })
             }}
@@ -143,7 +136,7 @@ function Week({ data }: { data: Dashboard }) {
               background: s.on ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.13)',
               color: s.on ? '#1e1e22' : 'rgba(255,255,255,.9)',
               textDecoration: s.on ? 'line-through' : 'none',
-              cursor: writable ? 'pointer' : 'default',
+              cursor: 'pointer',
             }}
           >
             {s.on ? '✔' : '○'} {i + 1}. {s.name}
@@ -156,7 +149,7 @@ function Week({ data }: { data: Dashboard }) {
           <Button
             variant="primary"
             title="Lock in today and move to the next day"
-            disabled={!writable || end.isPending}
+            disabled={end.isPending}
             onClick={() => {
               end.mutate({})
             }}
@@ -185,7 +178,7 @@ function Week({ data }: { data: Dashboard }) {
           key={g.name}
           aria-label={g.name}
           onDragOver={
-            g.pins || !writable
+            g.pins
               ? undefined
               : (e) => {
                   e.preventDefault()
@@ -195,7 +188,7 @@ function Week({ data }: { data: Dashboard }) {
           onDragLeave={() => {
             setOver(null)
           }}
-          onDrop={g.pins || !writable ? undefined : drop(g.name)}
+          onDrop={g.pins ? undefined : drop(g.name)}
           style={{
             margin: '2px 0',
             borderRadius: 8,
@@ -208,7 +201,7 @@ function Week({ data }: { data: Dashboard }) {
           {g.rows.map((r) => (
             <div key={r.id} style={{ display: 'flex', alignItems: 'center', margin: '1px 0' }}>
               <div
-                draggable={!g.pins && writable}
+                draggable={!g.pins}
                 onDragStart={(e) => {
                   e.dataTransfer.setData('text/plain', r.id)
                 }}
@@ -221,7 +214,7 @@ function Week({ data }: { data: Dashboard }) {
                   fontSize: 12,
                   fontWeight: 600,
                   background: 'rgba(255,255,255,.09)',
-                  cursor: !g.pins && writable ? 'grab' : 'default',
+                  cursor: g.pins ? 'default' : 'grab',
                 }}
               >
                 {r.text}
@@ -233,7 +226,6 @@ function Week({ data }: { data: Dashboard }) {
                     type="button"
                     aria-label={`${r.text} on ${c.day}`}
                     aria-pressed={c.done}
-                    disabled={!writable}
                     onClick={() => {
                       tick.mutate({ day: c.day, id: r.id, done: !c.done })
                     }}
@@ -250,7 +242,7 @@ function Week({ data }: { data: Dashboard }) {
                           : 'rgba(255,255,255,.08)',
                       color: '#1e1e22',
                       fontWeight: 700,
-                      cursor: writable ? 'pointer' : 'default',
+                      cursor: 'pointer',
                     }}
                   >
                     {c.done ? '✔' : ''}
@@ -276,7 +268,6 @@ function Week({ data }: { data: Dashboard }) {
 }
 
 function EditBox({ data }: { data: Dashboard }) {
-  const writable = data.mode === 'write'
   const run = useAction(editPlan, { invalidates: [dashboard] })
   const [text, setText] = useState('')
   const [status, setStatus] = useState<string | null>(null)
@@ -310,7 +301,6 @@ function EditBox({ data }: { data: Dashboard }) {
         <input
           aria-label="Change the plan"
           value={text}
-          disabled={!writable}
           maxLength={1000}
           title='e.g. "put all the rice together" or "make it oats and rice in meal 1"'
           onChange={(e) => {
@@ -327,7 +317,7 @@ function EditBox({ data }: { data: Dashboard }) {
             font: 'inherit',
           }}
         />
-        <Button type="submit" variant="primary" disabled={!writable || busy || text.trim() === ''}>
+        <Button type="submit" variant="primary" disabled={busy || text.trim() === ''}>
           {busy ? 'Working...' : 'Apply'}
         </Button>
       </form>
@@ -341,7 +331,7 @@ function EditBox({ data }: { data: Dashboard }) {
 }
 
 /** v0.1's "Import new plan PDF": the coach's PDF goes to Claude, and becomes the plan. */
-function ImportPdf({ writable }: { writable: boolean }) {
+function ImportPdf() {
   const input = useRef<HTMLInputElement>(null)
   const run = useAction(importPdf, { invalidates: [dashboard] })
   const [text, setText] = useState('Import new plan PDF')
@@ -372,7 +362,7 @@ function ImportPdf({ writable }: { writable: boolean }) {
       <button
         type="button"
         style={link}
-        disabled={!writable || run.isPending}
+        disabled={run.isPending}
         onClick={() => input.current?.click()}
       >
         {text}
@@ -393,7 +383,7 @@ function ImportPdf({ writable }: { writable: boolean }) {
   )
 }
 
-function AskPanel(props: { days: number; writable: boolean; onClose: () => void }) {
+function AskPanel(props: { days: number; onClose: () => void }) {
   const run = useAction(ask)
   const [q, setQ] = useState('What have I been missing most, and any patterns?')
   return (
@@ -424,7 +414,6 @@ function AskPanel(props: { days: number; writable: boolean; onClose: () => void 
         <input
           aria-label="Your question"
           value={q}
-          disabled={!props.writable}
           maxLength={1000}
           onChange={(e) => {
             setQ(e.currentTarget.value)
@@ -440,7 +429,7 @@ function AskPanel(props: { days: number; writable: boolean; onClose: () => void 
             font: 'inherit',
           }}
         />
-        <Button type="submit" variant="primary" disabled={!props.writable || run.isPending}>
+        <Button type="submit" variant="primary" disabled={run.isPending}>
           {run.isPending ? 'Thinking...' : 'Ask'}
         </Button>
       </form>
@@ -463,30 +452,5 @@ function AskPanel(props: { days: number; writable: boolean; onClose: () => void 
         </p>
       )}
     </div>
-  )
-}
-
-function Shadow({ data }: { data: Dashboard }) {
-  const p = data.parity
-  const line =
-    p === null
-      ? 'Checking against v0.1…'
-      : p.state === 'match'
-        ? 'Matches v0.1'
-        : p.state === 'missing'
-          ? "v0.1's meal plan wasn't found"
-          : `Differs from v0.1: ${p.parts.join(', ')}`
-  return (
-    <p
-      style={{
-        ...muted,
-        margin: '12px 2px 0',
-        background: gold,
-        padding: '6px 8px',
-        borderRadius: 8,
-      }}
-    >
-      Read-only until the cutover: v0.1 still owns the plan. {line}
-    </p>
   )
 }

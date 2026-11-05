@@ -1,11 +1,9 @@
-// Ring's server, with synthetic data only: a fake v0.1 Ring server on a random local port, and a
-// fake Ring cloud in place of ring-client-api. Nothing here reaches Ring or v0.1's real server.
+// Ring's server, with synthetic data only: a fake Ring cloud in place of ring-client-api.
+// Nothing here reaches Ring.
 import type { ActionImpl, JobDef } from '@widgetbutler/sdk'
 import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { dashboard as dashboardContract } from '../contract.ts'
 import { ringPlugin } from '../server/index.ts'
 import {
@@ -29,56 +27,6 @@ const TOKEN_2 = ['synthetic', 'refresh', 'two'].join('-')
 /** A tiny JPEG-looking byte array (the blob store tells images by their first bytes). */
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, n, 1, 2, 3])
 const ago = (minutes: number) => new Date(T0.getTime() - minutes * 60_000).toISOString()
-
-// ---- a fake v0.1 Ring server ----
-
-interface FakeV01 {
-  url: string
-  requests: string[]
-  snapshot: { data: Uint8Array; time: string }
-  close(): Promise<void>
-}
-
-async function fakeV01(): Promise<FakeV01> {
-  const state = {
-    requests: [] as string[],
-    snapshot: { data: jpeg(1), time: ago(30) },
-  }
-  const history = [
-    { id: '7000000000000000002', kind: 'ding', cv: null, time: ago(5), recording: 'ready' },
-    { id: '7000000000000000001', kind: 'motion', cv: 'human', time: ago(9), recording: 'ready' },
-  ]
-  const server: Server = createServer((req, res) => {
-    const path = req.url ?? '/'
-    state.requests.push(path)
-    const json = (body: unknown) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(body))
-    }
-    if (path === '/api/cameras') {
-      json([{ id: Number(CAMERA_ID), name: CAMERA_NAME, model: 'Doorbell Test', battery: 80 }])
-    } else if (path.startsWith(`/api/history/${CAMERA_ID}`)) {
-      json(history)
-    } else if (path.startsWith(`/api/snapshot/${CAMERA_ID}`)) {
-      res.writeHead(200, { 'content-type': 'image/jpeg', 'x-snapshot-time': state.snapshot.time })
-      res.end(state.snapshot.data)
-    } else {
-      res.writeHead(404)
-      res.end()
-    }
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  return Object.assign(state, {
-    url: `http://127.0.0.1:${String(port)}`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve()
-        })
-      }),
-  })
-}
 
 // ---- a fake Ring cloud ----
 
@@ -182,17 +130,13 @@ class FakeApi implements RingApiLike {
 
 // ---- setup ----
 
-function setup(mode: 'shadow' | 'write', opts: { legacyUrl?: string } = {}) {
+function setup() {
   const ring = new FakeRing()
-  const plugin = ringPlugin({
-    ringApiFactory: ring.factory,
-    ...(opts.legacyUrl === undefined ? {} : { legacyUrl: opts.legacyUrl }),
-  })
+  const plugin = ringPlugin({ ringApiFactory: ring.factory })
   const db = testDb(plugin.migrations)
-  const secrets = new Map(mode === 'write' ? [['token', tokenJson(TOKEN_1, T0)]] : [])
+  const secrets = new Map([['token', tokenJson(TOKEN_1, T0)]])
   const blobs = new Map<string, Uint8Array>()
-  const make = (o: FakeContextOptions = {}) =>
-    fakeContext({ now: T0, mode, db, secrets, blobs, legacyRoot: '/v01', ...o })
+  const make = (o: FakeContextOptions = {}) => fakeContext({ now: T0, db, secrets, blobs, ...o })
   const job = (name: string): JobDef => {
     const j = plugin.jobs.find((x) => x.name === name)
     if (j === undefined) throw new Error(`no job ${name}`)
@@ -206,66 +150,9 @@ function setup(mode: 'shadow' | 'write', opts: { legacyUrl?: string } = {}) {
   return { ring, plugin, db, secrets, blobs, make, job, action }
 }
 
-let v01: FakeV01 | null = null
-afterEach(async () => {
-  await v01?.close()
-  v01 = null
-})
-
-describe('shadow mode', () => {
-  it("imports v0.1's server once, keeps its snapshot, and never makes a Ring client", async () => {
-    v01 = await fakeV01()
-    const s = setup('shadow', { legacyUrl: v01.url })
-    const first = s.make()
-    await s.job('ring.import').run(first.job)
-
-    expect(s.db.select().from(t.cameras).all()).toMatchObject([
-      { id: CAMERA_ID, name: CAMERA_NAME, battery: 80, onBattery: true },
-    ])
-    const events = s.db.select().from(t.events).all()
-    expect(events.map((e) => [e.id, e.kind, e.detection, e.source])).toEqual([
-      ['7000000000000000002', 'ding', null, 'v0.1'],
-      ['7000000000000000001', 'motion', 'human', 'v0.1'],
-    ])
-    const snap = s.db.select().from(t.snapshots).get()
-    expect(snap?.takenAt).toBe(v01.snapshot.time)
-    expect(s.blobs.size).toBe(1)
-    expect(first.emitted.map((e) => (e.payload as { what: string }).what).sort()).toEqual([
-      'cameras',
-      'connection',
-      'events',
-      'snapshot',
-    ])
-    expect(v01.requests.some((r) => r.includes('force'))).toBe(false)
-
-    // Again, a minute later: v0.1 answers the same, so nothing changes.
-    const second = s.make({ now: new Date(T0.getTime() + 60_000) })
-    await s.job('ring.import').run(second.job)
-    expect(second.emitted).toEqual([])
-    expect(s.db.select().from(t.events).all()).toHaveLength(2)
-    expect(s.blobs.size).toBe(1)
-
-    // The widget's view, and the refusals: still no Ring client of core's own.
-    const view = dashboardContract.output.parse(
-      await s.action('ring.dashboard').run({}, second.ctx),
-    )
-    expect(view).toMatchObject({ mode: 'shadow', connection: { status: 'ok' } })
-    expect(view.cameras[0]?.snapshot?.id).toBe(snap?.blobId)
-    await expect(
-      s.action('ring.liveStart').run({ offer: 'v=0 synthetic offer' }, second.ctx),
-    ).rejects.toMatchObject({ code: 'read_only', status: 409 })
-    await expect(
-      s.action('ring.signIn').run({ email: 'a@b.test', password: 'pw' }, second.ctx),
-    ).rejects.toMatchObject({ code: 'read_only', status: 409 })
-    expect(s.ring.made).toEqual([])
-    expect(s.ring.calls).toBe(0)
-    expect(second.raised).toEqual([])
-  })
-})
-
-describe('write mode', () => {
+describe('the Ring plugin', () => {
   it('raises one doorbell alert, with a fresh snapshot, for a fresh ding only', async () => {
-    const s = setup('write')
+    const s = setup()
     s.ring.events = [
       { id: '7000000000000000012', kind: 'ding', detection: null, at: ago(1) },
       { id: '7000000000000000011', kind: 'ding', detection: null, at: ago(20) },
@@ -296,7 +183,7 @@ describe('write mode', () => {
   })
 
   it('stores each new refresh token Ring hands out, and keeps its client', async () => {
-    const s = setup('write')
+    const s = setup()
     await s.job('ring.poll').run(s.make().job)
     expect(s.ring.made).toEqual([TOKEN_1])
 
@@ -312,7 +199,7 @@ describe('write mode', () => {
   })
 
   it('asks for a new sign-in when Ring refuses the token, and stops calling Ring', async () => {
-    const s = setup('write')
+    const s = setup()
     const ctx = s.make()
     await s.job('ring.poll').run(ctx.job)
     s.ring.mode = 'refused'
@@ -345,7 +232,7 @@ describe('write mode', () => {
   it("drops a client Ring doesn't answer, and makes a new one next time", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      const s = setup('write')
+      const s = setup()
       s.ring.mode = 'hang'
       const ctx = s.make()
       const poll = s.job('ring.poll').run(ctx.job)

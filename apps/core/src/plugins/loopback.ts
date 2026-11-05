@@ -9,7 +9,6 @@ import {
   type LoopbackRequest,
   type LoopbackResult,
   type PluginLoopback,
-  type PluginMode,
 } from '@widgetbutler/sdk'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -103,26 +102,17 @@ export class LoopbackService {
     this.#hosts = opts.hosts ?? ['127.0.0.1', '::1']
   }
 
-  forPlugin(
-    id: string,
-    ports: readonly number[],
-    mode: PluginMode,
-    signal: AbortSignal,
-  ): PluginLoopback {
-    return { receive: (request) => this.#receive(id, ports, mode, signal, request) }
+  forPlugin(id: string, ports: readonly number[], signal: AbortSignal): PluginLoopback {
+    return { receive: (request) => this.#receive(id, ports, signal, request) }
   }
 
   async #receive(
     id: string,
     ports: readonly number[],
-    mode: PluginMode,
     signal: AbortSignal,
     request: LoopbackRequest,
   ): Promise<LoopbackResult> {
     const { port, path } = request
-    if (mode === 'shadow') {
-      throw new ActionError('read_only', 'Sign-ins are off until this plugin is cut over.', 409)
-    }
     if (!ports.includes(port)) {
       throw new Error(`Port ${String(port)} isn't one of "${id}"'s callbackPorts.`)
     }

@@ -17,7 +17,6 @@ import {
   type AlertStatus,
   type PluginAlerts,
   type PluginContext,
-  type PluginMode,
 } from '@widgetbutler/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
@@ -54,7 +53,6 @@ const utf8 = new TextEncoder()
 
 /** What core and plugin code need of the plugin host, without importing it (no cycle). */
 export interface AlertHost {
-  mode(pluginId: string): PluginMode
   context(pluginId: string, signal: AbortSignal): PluginContext
 }
 
@@ -70,8 +68,6 @@ export interface AlertView {
   options: Record<string, unknown>
   /** JSON Schema of the options, for the hub's fields. */
   schema: unknown
-  /** "shadow" while its plugin isn't cut over: v0.1 still sends it. */
-  mode: PluginMode
   /** Keys open, or held back after a press. */
   active: number
 }
@@ -205,8 +201,6 @@ export class AlertService implements AlertButtons {
 
   /** Why nothing should be sent now, or null to send. */
   async #decide(def: AlertDef, key: string): Promise<AlertStatus | null> {
-    const owner = ownerOf(def.name)
-    if (owner !== 'core' && this.#host().mode(owner) === 'shadow') return 'shadow'
     if (!(await this.#settings.get(def)).on) return 'off'
     const row = await this.#store.find(def.name, key)
     if (row === undefined) return null
@@ -275,8 +269,6 @@ export class AlertService implements AlertButtons {
 
   async #resolve(def: AlertDef, key: string, message?: { text: string }): Promise<boolean> {
     checkKey(key)
-    const owner = ownerOf(def.name)
-    if (owner !== 'core' && this.#host().mode(owner) === 'shadow') return false
     const row = await this.#store.find(def.name, key)
     if (row === undefined || row.state === 'resolved') return false
     await this.#store.resolve(row.id, this.#now())
@@ -423,7 +415,6 @@ export class AlertService implements AlertButtons {
       defaultOn: def.defaultOn,
       options: setting.options,
       schema: z.toJSONSchema(def.options, { io: 'input' }),
-      mode: owner === 'core' ? 'write' : this.#host().mode(owner),
       active,
     }
   }

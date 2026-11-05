@@ -1,6 +1,6 @@
 // Plugins' secrets, blobs and loopback callbacks (ADR-0016): a plugin reaches only its own
-// secrets and can't change them in shadow mode; blobs are images and MP4s named by their SHA-256; a
-// sign-in listens on a declared port only while it waits, checks its state and frees the port.
+// secrets; blobs are images and MP4s named by their SHA-256; a sign-in listens on a declared port
+// only while it waits, checks its state and frees the port.
 // Synthetic values only.
 import {
   defineManifest,
@@ -9,7 +9,6 @@ import {
   SDK_API_VERSION,
   type LoopbackRequest,
   type PluginManifest,
-  type PluginMode,
 } from '@widgetbutler/sdk'
 import { createHash, randomBytes } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
@@ -108,22 +107,6 @@ describe('ctx.secrets', () => {
     },
   )
 
-  it('can be read but not changed in shadow mode', async () => {
-    await store.set('notes.tokens', 'v0.1 owns this')
-    const host = hostWith([
-      { manifest: manifest('notes', { replaces: { widget: 'notes', actions: ['notes_get'] } }) },
-    ])
-    const { secrets } = host.context('notes', signal())
-    expect(await secrets.get('tokens')).toBe('v0.1 owns this')
-    const readOnly = { code: 'read_only', status: 409 }
-    await expect(secrets.set('tokens', 'x')).rejects.toMatchObject(readOnly)
-    await expect(secrets.rotate('tokens', () => Promise.resolve('x'))).rejects.toMatchObject(
-      readOnly,
-    )
-    await expect(secrets.delete('tokens')).rejects.toMatchObject(readOnly)
-    expect(await store.get('notes.tokens')).toBe('v0.1 owns this')
-  })
-
   it('is unavailable in a host given no secret store', () => {
     const { ai } = fakeAi()
     const host = new PluginHost(new PluginRegistry([definePlugin({ manifest: manifest('n') })]), {
@@ -145,8 +128,6 @@ describe('callback ports and reserved ids', () => {
   })
 
   it.each([
-    [[8765], /v0.1's/],
-    [[8766], /v0.1's/],
     [[80], /1024 to 65535/],
     [[70000], /1024 to 65535/],
     [[8767.5], /whole number/],
@@ -214,13 +195,6 @@ describe('ctx.blobs', () => {
     expect(await blobs('a').delete(id)).toBe(false)
   })
 
-  it('works in shadow mode: the folder is the plugin’s own', async () => {
-    const host = hostWith([
-      { manifest: manifest('notes', { replaces: { widget: 'notes', actions: ['notes_get'] } }) },
-    ])
-    expect((await host.context('notes', signal()).blobs.put(PNG)).id).toBe(sha(PNG))
-  })
-
   it('counts what the folder holds, for the doctor', async () => {
     expect(await blobStats(join(home, 'blobs'))).toEqual({ plugins: 0, files: 0, bytes: 0 })
     await blobs('a').put(PNG)
@@ -285,8 +259,8 @@ describe('ctx.loopback', () => {
     handle: (q) => Promise.resolve({ ok: true, message: `code ${q.get('code') ?? 'none'}` }),
     ...over,
   })
-  const receive = (over: Partial<LoopbackRequest> = {}, mode: PluginMode = 'write') =>
-    loopback().forPlugin('notes', [port], mode, signal()).receive(request(over))
+  const receive = (over: Partial<LoopbackRequest> = {}) =>
+    loopback().forPlugin('notes', [port], signal()).receive(request(over))
 
   /** Plays the provider: sends the browser back with this query once the page opens. */
   const callBack = (query: (state: string) => string) => {
@@ -345,7 +319,7 @@ describe('ctx.loopback', () => {
 
   it('stops when the call is aborted', async () => {
     const abort = new AbortController()
-    const waiting = loopback().forPlugin('notes', [port], 'write', abort.signal).receive(request())
+    const waiting = loopback().forPlugin('notes', [port], abort.signal).receive(request())
     abort.abort(new Error('core is stopping'))
     await expect(waiting).rejects.toThrow('core is stopping')
     expect(await freePortIsFree(port)).toBe(true)
@@ -354,9 +328,9 @@ describe('ctx.loopback', () => {
   it('refuses a second sign-in on the same port while one waits', async () => {
     const service = loopback()
     const abort = new AbortController()
-    const first = service.forPlugin('notes', [port], 'write', abort.signal).receive(request())
+    const first = service.forPlugin('notes', [port], abort.signal).receive(request())
     await expect(
-      service.forPlugin('notes', [port], 'write', signal()).receive(request()),
+      service.forPlugin('notes', [port], signal()).receive(request()),
     ).rejects.toMatchObject({ code: 'busy', status: 409 })
     abort.abort(new Error('done'))
     await expect(first).rejects.toThrow('done')
@@ -373,10 +347,7 @@ describe('ctx.loopback', () => {
     }
   })
 
-  it('refuses shadow mode, undeclared ports, plain http and bad waits', async () => {
-    await expect(receive({}, 'shadow')).rejects.toMatchObject({
-      code: 'read_only',
-    })
+  it('refuses undeclared ports, plain http and bad waits', async () => {
     await expect(receive({ port: port + 1 })).rejects.toThrow(/callbackPorts/)
     await expect(receive({ url: () => 'http://sign-in.example/' })).rejects.toThrow(/https/)
     await expect(receive({ timeoutMs: 11 * 60_000 })).rejects.toThrow(/at most/)
@@ -392,13 +363,13 @@ describe('ctx.loopback', () => {
       },
     })
     const pages = callBack((state) => `code=v4&state=${state}`)
-    const result = await service.forPlugin('notes', [port], 'write', signal()).receive(request())
+    const result = await service.forPlugin('notes', [port], signal()).receive(request())
     expect(result.message).toBe('code v4')
     expect((await pages[0])?.status).toBe(200)
     expect(await freePortIsFree(port)).toBe(true)
   })
 
-  it('comes through ctx with the manifest’s ports and the plugin’s mode', async () => {
+  it('comes through ctx with the manifest’s ports', async () => {
     const host = hostWith([{ manifest: manifest('notes', { callbackPorts: [port] }) }], {
       loopback: loopback(),
     })

@@ -29,8 +29,6 @@ const pic = (name: string) => ({ name, original: ID, view: null, thumb: null })
 
 function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
   return {
-    mode: 'write',
-    parity: null,
     unit: 'lb',
     checkins: [
       {
@@ -174,21 +172,6 @@ describe('the Physique widget', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save check-in' }))
     await screen.findByText('Check-in saved.')
     expect(added).toEqual([{ weight: 180.6, note: '', photos: [] }])
-  })
-
-  it('in shadow mode changes nothing and shows the parity', async () => {
-    show(
-      new MockCore().handle(dashboard, () =>
-        data({
-          mode: 'shadow',
-          parity: { state: 'match', differs: [], checkedAt: '2026-03-05T14:00:00.000Z' },
-        }),
-      ),
-    )
-    await screen.findByText("Shadow mode: matches v0.1's files.")
-    for (const name of ['+ Add check-in', 'Judge me', '+ Add inspiration']) {
-      expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
-    }
   })
 })
 

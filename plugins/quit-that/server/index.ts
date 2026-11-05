@@ -1,8 +1,7 @@
 // Quit That on the server: habits to quit or cut down on, each with a step-down daily limit.
 // - The owner checks in before each use (the widget, or the habit's name sent to the bot), sees
 //   where they stand, and logs "had" or "waited".
-// - Its data is in core's database only (ADR-0013); it replaces nothing in v0.1, so it runs in
-//   write mode from the start.
+// - Its data is in core's database only (ADR-0013).
 // - Claude is called only to draft a habit's benefits once, and for a fresh take when asked or
 //   when the habit's switch is on (ai.ts). Check-ins themselves never call it.
 // Logs carry habit ids, counts and costs, never names.

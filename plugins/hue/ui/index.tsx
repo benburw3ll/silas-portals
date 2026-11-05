@@ -2,7 +2,7 @@
 // per room or zone, tinted by its lights' colours, with a switch, a brightness slider, "N of M on
 // · % · on for", its lights (switch and colour dot each) and its scenes; a colour picker for a room
 // or a light (colour pad, white temperature, brightness); and the AI mood box. It follows
-// hue.updated live. In shadow mode v0.1 still controls the lights, so the controls are off.
+// hue.updated live.
 import type { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@widgetbutler/sdk/react'
 import { Button, Slider, StaleBadge, Toggle, WidgetFrame } from '@widgetbutler/ui'
@@ -84,7 +84,6 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const change = useAction(apply, { invalidates: [dashboard] })
   const data = query.data
-  const writable = data?.mode === 'write'
   const set = (input: ApplyInput) => {
     change.mutate(input)
   }
@@ -108,7 +107,7 @@ export default function Widget() {
           <Toggle
             checked={anyOn}
             label="All lights"
-            disabled={!writable || change.isPending}
+            disabled={change.isPending}
             onChange={(on) => {
               set({ kind: 'room', id: '0', on })
             }}
@@ -133,25 +132,15 @@ export default function Widget() {
         </p>
       )}
       {data?.rooms.map((r) => (
-        <RoomCard key={r.id} room={r} writable={writable} busy={change.isPending} set={set} />
+        <RoomCard key={r.id} room={r} busy={change.isPending} set={set} />
       ))}
-      {data !== undefined && <MoodBox writable={writable} />}
-      {data?.mode === 'shadow' && (
-        <p style={{ ...muted, margin: '10px 4px 0' }}>
-          Read-only until the cutover: v0.1 still controls the lights.
-        </p>
-      )}
+      {data !== undefined && <MoodBox />}
     </WidgetFrame>
   )
 }
 
-function RoomCard(props: {
-  room: Room
-  writable: boolean
-  busy: boolean
-  set: (input: ApplyInput) => void
-}) {
-  const { room: r, writable, set } = props
+function RoomCard(props: { room: Room; busy: boolean; set: (input: ApplyInput) => void }) {
+  const { room: r, set } = props
   const owner = useOwner()
   const now = useNow()
   const [open, setOpen] = useState(false)
@@ -170,11 +159,10 @@ function RoomCard(props: {
           <button
             type="button"
             title="Room colour"
-            disabled={!writable}
             onClick={() => {
               setPicking(picking?.kind === 'room' ? null : { kind: 'room', id: r.id })
             }}
-            style={{ all: 'unset', cursor: writable ? 'pointer' : 'default', flex: 1, minWidth: 0 }}
+            style={{ all: 'unset', cursor: 'pointer', flex: 1, minWidth: 0 }}
           >
             <div style={{ fontSize: 16, fontWeight: 700, textShadow: '0 0 4px rgba(0,0,0,.5)' }}>
               {r.name}
@@ -187,7 +175,6 @@ function RoomCard(props: {
           <Toggle
             checked={r.anyOn}
             label={`${r.name} on`}
-            disabled={!writable}
             onChange={(on) => {
               set({ kind: 'room', id: r.id, on })
             }}
@@ -199,7 +186,6 @@ function RoomCard(props: {
             min={1}
             max={254}
             value={dragged ?? r.bri ?? 254}
-            disabled={!writable}
             onChange={setDragged}
             onCommit={(v) => {
               setDragged(null)
@@ -243,7 +229,6 @@ function RoomCard(props: {
             <LightRow
               key={l.id}
               light={l}
-              writable={writable}
               onPick={() => {
                 setPicking({ kind: 'light', id: l.id })
               }}
@@ -285,7 +270,6 @@ function RoomCard(props: {
               {r.scenes.map((s) => (
                 <Button
                   key={s.id}
-                  disabled={!writable}
                   onClick={() => {
                     set({ kind: 'room', id: r.id, scene: s.id })
                   }}
@@ -316,13 +300,8 @@ function RoomCard(props: {
   )
 }
 
-function LightRow(props: {
-  light: Light
-  writable: boolean
-  onPick: () => void
-  set: (input: ApplyInput) => void
-}) {
-  const { light: l, writable } = props
+function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyInput) => void }) {
+  const { light: l } = props
   return (
     <div
       style={{
@@ -340,7 +319,7 @@ function LightRow(props: {
         type="button"
         title="Colour"
         aria-label={`${l.name} colour`}
-        disabled={!writable || !l.reachable}
+        disabled={!l.reachable}
         onClick={props.onPick}
         style={{
           all: 'unset',
@@ -359,7 +338,7 @@ function LightRow(props: {
       <Toggle
         checked={l.on && l.reachable}
         label={`${l.name} on`}
-        disabled={!writable || !l.reachable}
+        disabled={!l.reachable}
         onChange={(on) => {
           props.set({ kind: 'light', id: l.id, on })
         }}
@@ -514,7 +493,7 @@ function Picker(props: {
 }
 
 /** v0.1's AI box: a description becomes colours for every light. */
-function MoodBox({ writable }: { writable: boolean }) {
+function MoodBox() {
   const run = useAction(mood, { invalidates: [dashboard] })
   const [text, setText] = useState('')
   const [said, setSaid] = useState<string | null>(null)
@@ -545,7 +524,6 @@ function MoodBox({ writable }: { writable: boolean }) {
           aria-label="Describe a mood"
           placeholder="Describe a mood: cozy movie night…"
           value={text}
-          disabled={!writable}
           maxLength={500}
           onChange={(e) => {
             setText(e.currentTarget.value)
@@ -561,11 +539,7 @@ function MoodBox({ writable }: { writable: boolean }) {
             font: 'inherit',
           }}
         />
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={!writable || run.isPending || text.trim() === ''}
-        >
+        <Button type="submit" variant="primary" disabled={run.isPending || text.trim() === ''}>
           {run.isPending ? '…' : 'Set'}
         </Button>
       </form>

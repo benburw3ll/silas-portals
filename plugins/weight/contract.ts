@@ -58,21 +58,10 @@ export const log = defineAction({
   mutates: true,
 })
 
-/** Whether the plugin's export, rendered from its table, matches v0.1's file (shadow mode). */
-export const Parity = z.object({
-  state: z.enum(['match', 'differs', 'missing']),
-  /** Up to 20 days whose line differs; empty when only the layout differs. */
-  days: z.array(Day),
-  checkedAt: z.iso.datetime(),
-})
-
 const Delta = z.object({ delta: z.number(), from: WeightPoint }).nullable()
 
 export const Dashboard = z.object({
   unit: Unit,
-  mode: z.enum(['shadow', 'write']),
-  /** Shadow mode only. */
-  parity: Parity.nullable(),
   /** The owner's day. */
   today: Day,
   /** Today's weigh-in, if there is one. */
@@ -101,6 +90,6 @@ export const dashboard = defineAction({
 
 export const updated = defineEvent({
   topic: 'weight.updated',
-  description: 'Sent when the weigh-ins change (a log or a re-import). Carries no weights.',
+  description: 'Sent when the weigh-ins change. Carries no weights.',
   payload: z.object({ at: z.iso.datetime(), count: z.number().int() }),
 })

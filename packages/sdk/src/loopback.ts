@@ -4,9 +4,6 @@
 // checks it, opens the sign-in page in the owner's browser, and shows a "you can close this
 // tab" page when the provider sends the browser back.
 
-/** Ports no plugin may declare: v0.1's Ring server (8765) and hub (8766). */
-export const RESERVED_PORTS: ReadonlySet<number> = new Set([8765, 8766])
-
 /** How long a sign-in waits at most, and by default: 10 minutes. */
 export const MAX_LOOPBACK_WAIT_MS = 10 * 60_000
 
@@ -36,8 +33,7 @@ export interface PluginLoopback {
   /**
    * Opens the sign-in page and waits for its callback. Rejects with an ActionError when the
    * port is taken or another sign-in already waits on it (409), when nobody signs in in time
-   * (409 "timeout"), and in shadow mode (409 "read_only"); and with the plugin's own error if
-   * `handle` throws.
+   * (409 "timeout"); and with the plugin's own error if `handle` throws.
    */
   receive(request: LoopbackRequest): Promise<LoopbackResult>
 }

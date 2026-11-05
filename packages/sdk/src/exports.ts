@@ -1,6 +1,6 @@
 // One-way exports (ADR-0012): readable copies of a plugin's data in the owner's export folders,
 // under "<folder>\<plugin name>\". Core writes them atomically, keeps a .bak of the previous
-// copy, skips unchanged files, and refuses while the plugin is in shadow mode.
+// copy, and skips unchanged files.
 
 /** What happened in one export folder, by its place in the owner's list (0 is the first). */
 export interface ExportResult {
@@ -14,8 +14,7 @@ export interface PluginExports {
   /**
    * Writes `path` (relative, "/"-separated, such as "Weight/weight-log.csv" without the plugin
    * folder) in every export folder. Resolves with one result per folder; a failing folder
-   * doesn't stop the others. Rejects with a 409 "read_only" ActionError in shadow mode, and
-   * throws for a path that isn't relative.
+   * doesn't stop the others. Throws for a path that isn't relative.
    */
   write(path: string, data: string | Uint8Array): Promise<ExportResult[]>
   /** The file's bytes from the first export folder, or null when it isn't there (or none is set). */

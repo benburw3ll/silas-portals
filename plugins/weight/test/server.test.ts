@@ -1,53 +1,27 @@
-// The weight plugin on the server: shadow imports with parity, weigh-ins and exports in write
-// mode. Synthetic weigh-ins only; the export folder is fakeContext's in-memory one.
+// The weight plugin on the server: weigh-ins and exports. Synthetic weigh-ins only; the export
+// folder is fakeContext's in-memory one.
 import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
 import { fakeContext } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Dashboard, History, log } from '../contract.ts'
-import plugin, { localIso, weightPlugin } from '../server/index.ts'
+import { describe, expect, it } from 'vitest'
+import { Dashboard, History } from '../contract.ts'
+import { localIso, weightPlugin } from '../server/index.ts'
 
 const NOW = new Date('2026-03-05T14:00:00.000Z')
 const FILE = 'weight-log.csv'
-const V01 = [
-  'date,weight_lbs,logged_at',
-  '2026-03-01,180.0,2026-03-01T07:10:11.1234567-06:00',
-  '2026-03-02,179.6,2026-03-02T07:05:00.123-06:00',
-  '2026-03-04,179.1,',
-  '',
-].join('\n')
 
 const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b)
 
-/** v0.1's Documents folder, as ctx.legacyDocuments: a fresh temporary one per test. */
-let docs: string
-beforeEach(() => {
-  docs = mkdtempSync(join(tmpdir(), 'wb-weight-docs-'))
-})
-afterEach(() => {
-  rmSync(docs, { recursive: true, force: true })
-})
-const writeV01 = (content: string) => {
-  mkdirSync(join(docs, 'Weight'), { recursive: true })
-  writeFileSync(join(docs, 'Weight', FILE), content)
-}
-
-function setup(opts: { mode?: 'shadow' | 'write'; file?: string; unit?: 'kg' | 'lb' } = {}) {
+function setup(opts: { unit?: 'kg' | 'lb' } = {}) {
   const instance = weightPlugin()
   // An export folder the owner chose: only the plugin's own exports land in it.
   const files = new Map<string, Uint8Array>()
-  if (opts.file !== undefined) writeV01(opts.file)
   const db = testDb(instance.migrations)
-  const make = (mode = opts.mode ?? 'shadow') =>
+  const make = () =>
     fakeContext({
       now: NOW,
       db,
       files,
-      mode,
-      legacyDocuments: docs,
       owner: {
         timeZone: 'America/Chicago',
         units: { weight: opts.unit ?? 'lb', length: 'cm', temperature: 'c' },
@@ -66,85 +40,30 @@ function setup(opts: { mode?: 'shadow' | 'write'; file?: string; unit?: 'kg' | '
   return { instance, files, db, make, action, job }
 }
 
-describe('shadow mode', () => {
-  it("mirrors v0.1's file, and a second import changes nothing", async () => {
-    const t = setup({ file: V01 })
-    const f = t.make()
-    await t.job('weight.import').run(f.job)
-    await t.job('weight.import').run(f.job)
-    expect(f.emitted).toEqual([
-      { topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 3 } },
-    ])
-
-    // A new core process (no memory of the last import) finds the table already the same.
-    const again = weightPlugin()
-    const g = fakeContext({
-      now: NOW,
-      db: t.db,
-      files: t.files,
-      mode: 'shadow',
-      legacyDocuments: docs,
-    })
-    await again.jobs[0]?.run(g.job)
-    expect(g.emitted).toEqual([])
-
-    const d = Dashboard.parse(await t.action('weight.dashboard').run({}, t.make().ctx))
-    expect(d.mode).toBe('shadow')
-    expect(d.parity).toEqual({ state: 'match', days: [], checkedAt: NOW.toISOString() })
-    expect(d.series.map((p) => p.date)).toEqual(['2026-03-01', '2026-03-02', '2026-03-04'])
-  })
-
-  it('follows edits v0.1 makes, deletions included, and reports days that differ', async () => {
-    const t = setup({ file: V01 })
-    await t.job('weight.import').run(t.make().job)
-    writeV01(`${V01.replace('2026-03-04,179.1,\n', '')}2026-03-02,179.4,again\n`)
-    const d = Dashboard.parse(await t.action('weight.dashboard').run({}, t.make().ctx))
-    expect(d.series.map((p) => [p.date, p.weight])).toEqual([
-      ['2026-03-01', 180],
-      ['2026-03-02', 179.4],
-    ])
-    expect(d.parity).toMatchObject({ state: 'differs', days: ['2026-03-02'] })
-  })
-
-  it("says so when v0.1's file isn't there", async () => {
-    const t = setup()
-    const d = Dashboard.parse(await t.action('weight.dashboard').run({}, t.make().ctx))
-    expect(d.parity?.state).toBe('missing')
-    expect(d.series).toEqual([])
-    expect(History.parse(await t.action('weight.history').run({}, t.make().ctx))).toEqual({
-      unit: 'lb',
-      count: 0,
-      message: 'No weigh-ins logged yet.',
-    })
-  })
-
-  it('writes nothing: weight.log changes data, which core refuses in shadow, and exports refuse', async () => {
-    expect(log.mutates).toBe(true)
-    const t = setup({ file: V01 })
-    await expect(t.job('weight.export').run(t.make().job)).rejects.toMatchObject({
-      code: 'read_only',
-    })
-    expect(t.files.size).toBe(0)
-    expect(plugin.jobs.map((j) => [j.name, j.mode])).toEqual([
-      ['weight.import', 'shadow'],
-      ['weight.export', 'write'],
-    ])
-  })
-})
-
-describe('write mode', () => {
+describe('the weight plugin', () => {
   it('logs a weigh-in, exports the file in v0.1’s format and announces it', async () => {
-    const t = setup({ file: V01 })
-    await t.job('weight.import').run(t.make('shadow').job) // the final import at the cutover
-    const f = t.make('write')
+    const t = setup()
+    const f = t.make()
+    expect(await t.action('weight.log').run({ weight: 179.6, date: '2026-03-02' }, f.ctx)).toEqual({
+      unit: 'lb',
+      saved: { date: '2026-03-02', weight: 179.6 },
+    })
     expect(await t.action('weight.log').run({ weight: 178.84 }, f.ctx)).toEqual({
       unit: 'lb',
       saved: { date: '2026-03-05', weight: 178.8 },
     })
-    expect(text(t.files.get(FILE))).toBe(`${V01}2026-03-05,178.8,2026-03-05T08:00:00.000-06:00\n`)
-    expect(f.emitted).toEqual([
-      { topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 4 } },
-    ])
+    expect(text(t.files.get(FILE))).toBe(
+      [
+        'date,weight_lbs,logged_at',
+        '2026-03-02,179.6,2026-03-05T08:00:00.000-06:00',
+        '2026-03-05,178.8,2026-03-05T08:00:00.000-06:00',
+        '',
+      ].join('\n'),
+    )
+    expect(f.emitted.at(-1)).toEqual({
+      topic: 'weight.updated',
+      payload: { at: NOW.toISOString(), count: 2 },
+    })
 
     expect(await t.action('weight.log').run({ weight: 178.5, date: '2026-03-02' }, f.ctx)).toEqual({
       unit: 'lb',
@@ -152,12 +71,21 @@ describe('write mode', () => {
       replaced: 179.6,
     })
     const d = Dashboard.parse(await t.action('weight.dashboard').run({}, f.ctx))
-    expect(d.parity).toBeNull()
     expect(d.todayEntry).toEqual({ weight: 178.8, loggedAt: NOW.toISOString() })
+    expect(d.series.map((p) => p.date)).toEqual(['2026-03-02', '2026-03-05'])
+  })
+
+  it('says so when nothing is logged yet', async () => {
+    const t = setup()
+    expect(History.parse(await t.action('weight.history').run({}, t.make().ctx))).toEqual({
+      unit: 'lb',
+      count: 0,
+      message: 'No weigh-ins logged yet.',
+    })
   })
 
   it("refuses v0.1's out-of-range weights and future days", async () => {
-    const t = setup({ mode: 'write' })
+    const t = setup()
     const run = (input: object) => t.action('weight.log').run(input, t.make().ctx)
     await expect(run({ weight: 49.9 })).rejects.toThrow(ActionError)
     await expect(run({ weight: 700.1 })).rejects.toThrow('between 50 and 700 lbs')
@@ -168,7 +96,7 @@ describe('write mode', () => {
   })
 
   it("takes and shows the owner's unit, keeping lbs in the file", async () => {
-    const t = setup({ mode: 'write', unit: 'kg' })
+    const t = setup({ unit: 'kg' })
     const f = t.make()
     expect(await t.action('weight.log').run({ weight: 80 }, f.ctx)).toEqual({
       unit: 'kg',
@@ -180,12 +108,12 @@ describe('write mode', () => {
     )
   })
 
-  it('exports nightly, and only rewrites a changed file', async () => {
-    const t = setup({ file: V01 })
-    await t.job('weight.import').run(t.make('shadow').job)
+  it('exports nightly', async () => {
+    const t = setup()
+    await t.action('weight.log').run({ weight: 180 }, t.make().ctx)
     t.files.clear()
-    await t.job('weight.export').run(t.make('write').job)
-    expect(text(t.files.get(FILE))).toBe(V01)
+    await t.job('weight.export').run(t.make().job)
+    expect(text(t.files.get(FILE))).toMatch(/^date,weight_lbs,logged_at\n2026-03-05,180\.0,/)
   })
 })
 

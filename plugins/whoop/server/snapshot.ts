@@ -224,17 +224,3 @@ export async function snapshot(get: WhoopGet, now: Date): Promise<Data> {
     },
   }
 }
-
-/**
- * v0.1's latest.json as the plugin keeps it: `{}` (PowerShell's "nothing" where a rounded value
- * is missing) becomes null. Everything else is left as it is.
- */
-export function normalizeLegacy(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(normalizeLegacy)
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value)
-    if (entries.length === 0) return null
-    return Object.fromEntries(entries.map(([k, v]) => [k, normalizeLegacy(v)]))
-  }
-  return value
-}

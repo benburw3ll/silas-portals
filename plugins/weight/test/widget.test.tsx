@@ -20,8 +20,6 @@ const TODAY = '2026-03-05'
 function data(overrides: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
   return {
     unit: 'lb',
-    mode: 'shadow',
-    parity: { state: 'match', days: [], checkedAt: '2026-03-05T14:00:00.000Z' },
     today: TODAY,
     todayEntry: null,
     series: [
@@ -55,7 +53,7 @@ function show(mock: MockCore) {
 }
 
 describe('the Weight widget', () => {
-  it("shows v0.1's tiles, and in shadow mode no weigh-in box but the parity check", async () => {
+  it("shows v0.1's tiles", async () => {
     show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('● Log today - no weigh-in yet')
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
@@ -63,26 +61,13 @@ describe('the Weight widget', () => {
     expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
       'need 30+ days',
     )
-    expect(screen.getByText('Shadow mode: read-only until cutover · matches v0.1')).toBeTruthy()
-    expect(screen.queryByLabelText('Weight in lbs')).toBeNull()
     expect(screen.getByRole('img', { name: 'Daily weight over 90d' })).toBeTruthy()
   })
 
-  it('names the days that differ from v0.1', async () => {
-    show(
-      new MockCore().handle(dashboard, () =>
-        data({
-          parity: { state: 'differs', days: ['2026-03-02'], checkedAt: '2026-03-05T14:00:00.000Z' },
-        }),
-      ),
-    )
-    expect(await screen.findByText(/1 day differ from v0\.1: 3\/2$/)).toBeTruthy()
-  })
-
-  it("logs a weigh-in in write mode, asking before replacing today's", async () => {
+  it("logs a weigh-in, asking before replacing today's", async () => {
     const today = { weight: 179.4, loggedAt: '2026-03-05T13:10:00.000Z' }
     const mock = new MockCore()
-      .handle(dashboard, () => data({ mode: 'write', parity: null, todayEntry: today }))
+      .handle(dashboard, () => data({ todayEntry: today }))
       .handle(log, ({ weight }) => ({
         unit: 'lb' as const,
         saved: { date: TODAY, weight },

@@ -11,8 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard, type Data } from '../contract.ts'
-import { normalizeLegacy } from '../server/snapshot.ts'
 import Widget, { hoursText, recoveryTone } from '../ui/index.tsx'
+import { normalized } from './golden/normalized.ts'
 
 let client: CoreClient | undefined
 afterEach(() => {
@@ -25,14 +25,14 @@ const NOW = new Date('2026-03-10T15:00:00.000Z')
 // jsdom replaces URL, which node:fs then refuses: read the fixture by path.
 const HERE = dirname(fileURLToPath(import.meta.url))
 const typical = (): Data => ({
-  ...(normalizeLegacy(
+  ...(normalized(
     JSON.parse(readFileSync(join(HERE, 'golden', 'typical.expected.json'), 'utf8')),
   ) as Data),
   updated_at: new Date(NOW.getTime() - 8 * 60_000).toISOString(),
 })
 
 function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
-  return { mode: 'write', snapshot: typical(), source: 'core', connected: true, ...over }
+  return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
 function show(mock: MockCore) {
@@ -108,26 +108,6 @@ describe('the WHOOP widget', () => {
     show(new MockCore().handle(dashboard, () => view({ snapshot, connected: false })))
     await screen.findByText('● Login expired: reconnect')
     expect(screen.getByRole('button', { name: 'Connect WHOOP' })).toBeTruthy()
-  })
-
-  it('in shadow mode shows v0.1’s data, with no Connect or Refresh', async () => {
-    show(new MockCore().handle(dashboard, () => view({ mode: 'shadow', source: 'v0.1' })))
-    await screen.findByText("Showing v0.1's data until the cutover.")
-    expect(screen.queryByRole('button')).toBeNull()
-
-    cleanup()
-    client?.close()
-    show(
-      new MockCore().handle(dashboard, () =>
-        view({
-          mode: 'shadow',
-          connected: false,
-          snapshot: { status: 'not_connected', updated_at: NOW.toISOString() },
-        }),
-      ),
-    )
-    await screen.findByText('v0.1 signs in to WHOOP until this widget is cut over.')
-    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('refreshes on demand, and again when the snapshot changes', async () => {

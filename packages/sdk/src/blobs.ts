@@ -1,7 +1,6 @@
 // A plugin's own files (ADR-0016): images and MP4 videos kept in its folder of the data home's
 // blobs\, with what they belong to in its tables. Blobs are named by the SHA-256 of their bytes,
-// so storing the same file twice keeps one copy, and an importer that runs again changes nothing.
-// Allowed in every mode: like its tables, the folder is the plugin's own (ADR-0012).
+// so storing the same file twice keeps one copy. Like its tables, the folder is the plugin's own.
 
 /** The images core keeps; a caller that takes only these says so with `put(data, { types })`. */
 export const IMAGE_BLOB_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const

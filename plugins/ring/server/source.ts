@@ -1,7 +1,15 @@
-// Where the plugin reads Ring from. In shadow mode that's v0.1's Ring server (legacy.ts), which
-// holds the only Ring client until the cutover; in write mode it's core's own ring-client-api
-// client (ring-client.ts).
+// Where the plugin reads Ring from: core's own ring-client-api client (ring-client.ts), or a fake
+// one in tests.
 import type { PluginContext } from '@widgetbutler/sdk'
+
+export type Fetch = typeof fetch
+
+/** A time as UTC ISO, or null when it isn't one. */
+export function isoOrNull(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null
+  const t = Date.parse(value)
+  return Number.isNaN(t) ? null : new Date(t).toISOString()
+}
 
 export interface SourceCamera {
   id: string
@@ -34,24 +42,14 @@ export interface LiveSession {
 }
 
 export interface RingSource {
-  /** What events it reads are marked with. */
-  readonly name: 'v0.1' | 'core'
   cameras(ctx: PluginContext): Promise<SourceCamera[]>
   /** The camera's latest events, newest first. */
   history(ctx: PluginContext, camera: SourceCamera, limit: number): Promise<SourceEvent[]>
-  /**
-   * A snapshot. With `force`, a fresh one from the camera; without, v0.1's server answers with
-   * its cached one, and core's client asks the camera (the plugin decides when it's due).
-   * Null when there's none to be had (v0.1 has none yet).
-   */
-  snapshot(
-    ctx: PluginContext,
-    camera: SourceCamera,
-    opts: { force: boolean },
-  ): Promise<SourcePhoto | null>
+  /** A fresh snapshot from the camera (the plugin decides when it's due); null when there's none. */
+  snapshot(ctx: PluginContext, camera: SourceCamera): Promise<SourcePhoto | null>
   /** The event's recorded clip (MP4), or null when Ring has none (no Ring Protect). */
   clip(ctx: PluginContext, cameraId: string, eventId: string): Promise<Uint8Array | null>
-  /** Live view over WebRTC; core's client only. */
+  /** Live view over WebRTC. */
   liveStart?(ctx: PluginContext, cameraId: string, offer: string): Promise<LiveSession>
   liveEnd?(ctx: PluginContext, session: string): Promise<void>
   /** Ends live sessions left over for too long. */

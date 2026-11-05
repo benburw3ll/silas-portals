@@ -7,7 +7,6 @@ import { AlertService, type AlertView, type AlertsView } from '../alerts/service
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'
 import type { Config } from '../config.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
-import { PluginModes } from '../plugins/modes.ts'
 import { FakeTelegramClient } from '../telegram/fake-client.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { CliError, withDatabase } from './database.ts'
@@ -17,15 +16,13 @@ const loaded = (config: Config, plugins: readonly PluginDef[]) =>
   plugins.filter((p) => config.devPlugins || p.manifest.devOnly !== true)
 
 /** The alert service over the data home, for reading and changing settings; it sends nothing. */
-async function service(db: Db, plugins: readonly PluginDef[]): Promise<AlertService> {
-  const modes = await PluginModes.open(db, plugins)
+function service(db: Db, plugins: readonly PluginDef[]): AlertService {
   return new AlertService({
     defs: plugins.flatMap((p) => p.alerts),
     db,
     telegram: new TelegramStore(db),
     client: new FakeTelegramClient(),
     host: () => ({
-      mode: (id) => modes.get(id),
       context: () => {
         throw new Error('the command line runs no alert buttons')
       },
@@ -39,7 +36,7 @@ export function listAlerts(
   plugins: readonly PluginDef[] = PLUGINS,
 ): Promise<AlertsView> {
   const list = loaded(config, plugins)
-  return withDatabase(config, async (db) => (await service(db, list)).view())
+  return withDatabase(config, (db) => service(db, list).view())
 }
 
 export function setAlert(
@@ -52,7 +49,7 @@ export function setAlert(
   return withDatabase(config, async (db) => {
     let view: AlertView | null
     try {
-      view = await (await service(db, list)).update(name, patch)
+      view = await service(db, list).update(name, patch)
     } catch (err) {
       if (err instanceof AlertSettingError) throw new CliError(err.message)
       throw err
@@ -79,7 +76,7 @@ export function formatAlert(a: AlertView): string[] {
     .map(([k, v]) => `${k}=${String(v)}`)
     .join(' ')
   return [
-    `${a.name}  ${a.on ? 'on' : 'off'}${a.mode === 'shadow' ? ' (v0.1 sends it until the cutover)' : ''}${a.active > 0 ? `  ${String(a.active)} active` : ''}`,
+    `${a.name}  ${a.on ? 'on' : 'off'}${a.active > 0 ? `  ${String(a.active)} active` : ''}`,
     `  ${a.title}: ${a.description}`,
     ...(options === '' ? [] : [`  ${options}`]),
   ]

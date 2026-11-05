@@ -1,6 +1,6 @@
 // Weight's widget, laid out as v0.1's: today's status and the weigh-in box, four stat tiles, the
 // daily chart with its 7-day average and range buttons, then weekly averages and the logging
-// heatmap with the streak. In shadow mode the box is off and the footer shows the parity check.
+// heatmap with the streak.
 import type { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
 import {
@@ -94,7 +94,7 @@ function Body({ data }: { data: Data }) {
   const lastWeek = data.weeks.filter((w) => w.avg !== null).at(-1)
   return (
     <>
-      {data.mode === 'write' && <LogBox data={data} />}
+      <LogBox data={data} />
       <div style={tiles(4)}>
         <Card title="Current">
           {data.current === null ? (
@@ -194,7 +194,6 @@ function Body({ data }: { data: Data }) {
           </div>
         </Card>
       </div>
-      {data.mode === 'shadow' && <ShadowLine parity={data.parity} />}
     </>
   )
 }
@@ -334,24 +333,5 @@ function LogBox({ data }: { data: Data }) {
         </span>
       )}
     </form>
-  )
-}
-
-/** Shadow mode: read-only until the cutover, and how the parity check stands. */
-function ShadowLine({ parity }: { parity: Data['parity'] }) {
-  const state =
-    parity === null
-      ? 'not checked yet'
-      : parity.state === 'match'
-        ? 'matches v0.1'
-        : parity.state === 'missing'
-          ? "v0.1's weight log isn't there"
-          : parity.days.length === 0
-            ? 'differs from v0.1 in layout only'
-            : `${String(parity.days.length)} day${parity.days.length === 1 ? '' : 's'} differ from v0.1: ${parity.days.map(shortDate).join(', ')}`
-  return (
-    <p role="status" style={{ margin: '8px 0 0', color: 'var(--wb-text-muted)', fontSize: 10 }}>
-      Shadow mode: read-only until cutover · {state}
-    </p>
   )
 }

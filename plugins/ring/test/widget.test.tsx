@@ -9,7 +9,7 @@ import { MockCore } from '@widgetbutler/sdk/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { dashboard, image, liveEnd, liveStart, type Dashboard } from '../contract.ts'
-import Widget, { SHADOW_HINT } from '../ui/index.tsx'
+import Widget from '../ui/index.tsx'
 
 type DashboardIn = z.input<typeof Dashboard>
 
@@ -37,7 +37,6 @@ function events(): DashboardIn['events'] {
 
 function data(over: Partial<DashboardIn> = {}): DashboardIn {
   return {
-    mode: 'write',
     connection: { status: 'ok', since: ago(600), message: null },
     cameras: [
       {
@@ -137,15 +136,6 @@ describe('the Ring widget', () => {
     ])
     // 8:00 AM on Mar 10 in Tokyo is still Mar 9 in UTC.
     expect(items[14]?.textContent).toBe('🏃MotionMar 10, 8:00 AM')
-  })
-
-  it('in shadow mode leaves live view to v0.1, with a hint', async () => {
-    show(new MockCore().handle(dashboard, () => data({ mode: 'shadow' })))
-    await screen.findByText('Side Gate')
-    const live = screen.getByRole<HTMLButtonElement>('button', { name: 'Go live' })
-    expect(live.disabled).toBe(true)
-    expect(live.title).toBe(SHADOW_HINT)
-    expect(screen.getByText(SHADOW_HINT)).toBeTruthy()
   })
 
   it('sends the offer for live view, applies the answer, and ends the session on Stop', async () => {

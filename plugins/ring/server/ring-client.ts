@@ -1,5 +1,4 @@
-// Write mode (after the cutover): core's own Ring client, ring-client-api, as v0.1's
-// widgets\ring\server.mjs and token-store.mjs ran it.
+// Core's own Ring client, ring-client-api, as v0.1's Ring server and token store ran it.
 // - One RingApi per core run, made lazily from the secret `token` ({ refreshToken, updatedAt },
 //   v0.1's ring-token.json), with v0.1's options: cameras re-read every 5 minutes, debug off.
 // - Ring rotates the refresh token on every sign-in refresh; each new one is stored at once with
@@ -7,20 +6,21 @@
 //   client is captured for it.
 // - A refused token ("Refresh token is not valid", which ring-client-api throws once Ring has
 //   answered the refresh with an error) sets reauth_needed: the client is dropped and Ring isn't
-//   called again until a different token is stored (ring.signIn or the cutover's import).
+//   called again until a different token is stored (ring.signIn).
 // - ring-client-api retries a request that gets no answer forever, so every call here has its own
 //   time limit; after a timeout (or repeated failures) the client is disconnected, which stops
 //   the retries it left behind, and the next call makes a new one. It's only ever imported
-//   lazily, in write mode: loading it costs memory and runs system probes.
+//   lazily: loading it costs memory and runs system probes.
 // - Its push receiver is switched off (it fails on Node 26, and v0.1 never used it): alerts come
 //   from the minute poll of the event history, as v0.1's did.
 // - Its log lines go to the plugin log, without tokens, emails, URLs or camera names.
 import type { PluginContext, PluginLogger } from '@widgetbutler/sdk'
-import { isoOrNull, type Fetch } from './legacy.ts'
 import { scrub, short } from './format.ts'
 import {
   CameraError,
+  isoOrNull,
   SourceError,
+  type Fetch,
   type LiveSession,
   type RingSource,
   type SourceCamera,
@@ -208,7 +208,6 @@ function describe(part: unknown): string {
 }
 
 export class CoreRing implements RingSource {
-  readonly name = 'core'
   /** Camera names, which the log never carries. */
   readonly names = new Set<string>()
   readonly #factory: RingApiFactory

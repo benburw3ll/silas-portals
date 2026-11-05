@@ -102,9 +102,9 @@ export function trailingAverage(rows: readonly WeightRow[]): number[] {
 const atOrBefore = (rows: readonly WeightRow[], day: string) =>
   rows.filter((r) => r.day <= day).at(-1)
 
-type DashboardData = Omit<z.input<typeof Dashboard>, 'mode' | 'parity' | 'updatedAt'>
+type DashboardData = Omit<z.input<typeof Dashboard>, 'updatedAt'>
 
-/** Everything the widget draws; the plugin adds its mode, parity and updatedAt. */
+/** Everything the widget draws; the plugin adds updatedAt. */
 export function dashboard(
   rows: readonly WeightRow[],
   opts: { today: string; unit: Unit; loggedAtUtc: (row: WeightRow) => string | null },

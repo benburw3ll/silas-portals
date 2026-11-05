@@ -8,9 +8,9 @@ import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { importLayout, listLayout } from './ops/layout.ts'
-import { exportPlugin, listPlugins, setPluginMode, type PluginRow } from './ops/plugins.ts'
-import { exportRingToken, importSecrets, listSecrets } from './ops/secrets.ts'
-import { RING_TOKEN_SECRET, type ExportStatus } from './secrets/import-legacy.ts'
+import { listPlugins } from './ops/plugins.ts'
+import { importSecrets, listSecrets } from './ops/secrets.ts'
+import { RING_TOKEN_SECRET } from './secrets/import-legacy.ts'
 import {
   importTelegram,
   setTelegramMode,
@@ -31,15 +31,7 @@ const USAGE = `Usage: cli <command>
                                        and renames v0.1's file to .migrated). Ring's the same way
                                        (--with-ring-token: needs v0.1's ring and ringserver
                                        stopped).
-  secrets export-legacy --ring-token   Ring's rollback: write core's Ring token back to v0.1's
-                                       secrets\\ring-token.json. First "plugins mode ring shadow"
-                                       and restart the shell, so core holds no Ring client; then
-                                       start v0.1's ringserver and ring widget.
-  plugins list                         Each plugin, the v0.1 widget it replaces and its mode.
-  plugins mode <id> shadow|write       Cut a plugin over from v0.1 (write) or roll it back
-                                       (shadow), then restart the shell (ADR-0012).
-  plugins export <id> <folder>         Write a cut-over plugin's data into <folder>\\<name>\\ in
-                                       v0.1's formats, once: the first step of a rollback.
+  plugins list                         Each plugin, and whether it's experimental.
   layout list                          Each widget's lock and saved places.
   layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
                                        cutover), then restart the shell.
@@ -100,41 +92,11 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
 
-  const showPlugin = (p: PluginRow) => {
-    const replaces = p.replaces === null ? '' : `  replaces v0.1's ${p.replaces}`
-    console.log(`${p.id.padEnd(12)} ${p.mode.padEnd(6)}${replaces}`)
-    if (p.experimental !== null) console.log(`${''.padEnd(13)}experimental: ${p.experimental}`)
-  }
   if (command === 'plugins' && sub === 'list' && rest.length === 0) {
-    for (const p of await listPlugins(config)) showPlugin(p)
-    return 0
-  }
-  const [id, mode, ...extra] = rest
-  if (
-    command === 'plugins' &&
-    sub === 'mode' &&
-    id !== undefined &&
-    (mode === 'shadow' || mode === 'write') &&
-    extra.length === 0
-  ) {
-    showPlugin(await setPluginMode(config, id, mode))
-    console.log('\nRestart the shell for it to take effect.')
-    return 0
-  }
-
-  if (
-    command === 'plugins' &&
-    sub === 'export' &&
-    id !== undefined &&
-    mode !== undefined &&
-    extra.length === 0
-  ) {
-    for (const r of await exportPlugin(config, id, mode)) {
-      console.log(`${r.file.padEnd(12)} ${r.results.join(' ')}`)
+    for (const p of listPlugins(config)) {
+      console.log(`${p.id.padEnd(12)} ${p.name}`)
+      if (p.experimental !== null) console.log(`${''.padEnd(13)}experimental: ${p.experimental}`)
     }
-    console.log(
-      '\nWritten from the database. Folders are numbered from 0; "written" or "unchanged" is good.',
-    )
     return 0
   }
 
@@ -175,25 +137,6 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file}${note})`)
     }
     return refused ? 1 : 0
-  }
-
-  if (
-    command === 'secrets' &&
-    sub === 'export-legacy' &&
-    rest.length === 1 &&
-    rest[0] === '--ring-token'
-  ) {
-    const r = await exportRingToken(config)
-    const notes: Record<ExportStatus, string> = {
-      exported: "written for v0.1; now start v0.1's ringserver and ring widget through its hub",
-      missing: 'core holds no Ring token',
-      invalid: "core's Ring token has no refresh token",
-      exists: 'v0.1 already has one, which was left alone',
-      'write-mode':
-        'Ring is in write mode: run "plugins mode ring shadow" and restart the shell first',
-    }
-    console.log(`${r.status.padEnd(10)}  ${r.name}  (to secrets\\${r.file}: ${notes[r.status]})`)
-    return r.status === 'exported' ? 0 : 1
   }
 
   if (command === 'assistant' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {

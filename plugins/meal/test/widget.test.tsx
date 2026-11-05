@@ -15,14 +15,13 @@ import {
   move,
   split,
   toggle,
-  type Dashboard,
 } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const cells = (due: (d: string) => boolean, done: string[] = []) =>
   DAYS.map((day) => ({ day, due: due(day), done: done.includes(day) }))
 
-function data(mode: Dashboard['mode'] = 'write'): z.input<typeof dashboard.output> {
+function data(): z.input<typeof dashboard.output> {
   return {
     week: '2026-03-02',
     cur: 'Wed',
@@ -61,11 +60,6 @@ function data(mode: Dashboard['mode'] = 'write'): z.input<typeof dashboard.outpu
     ],
     loggedDays: 4,
     editing: false,
-    mode,
-    parity:
-      mode === 'shadow'
-        ? { state: 'match', parts: [], checkedAt: '2026-03-04T18:00:00.000Z' }
-        : null,
     updatedAt: new Date().toISOString(),
   }
 }
@@ -76,13 +70,13 @@ afterEach(() => {
   client?.close()
 })
 
-function show(mode: Dashboard['mode'] = 'write') {
+function show() {
   const mock = new MockCore()
-    .handle(dashboard, () => data(mode))
-    .handle(toggle, () => data(mode))
-    .handle(split, () => data(mode))
-    .handle(move, () => data(mode))
-    .handle(importPdf, () => data(mode))
+    .handle(dashboard, () => data())
+    .handle(toggle, () => data())
+    .handle(split, () => data())
+    .handle(move, () => data())
+    .handle(importPdf, () => data())
     .handle(endDay, () => ({ ok: true, result: 'Ended Wed.' }))
     .handle(editPlan, () => ({ ok: true, result: 'Swapped oats for toast.' }))
     .handle(ask, () => ({ ok: true, answer: 'You skip eggs.' }))
@@ -174,18 +168,5 @@ describe('the meal widget', () => {
     fireEvent.change(await screen.findByLabelText('Plan PDF'), { target: { files: [file] } })
     expect(await screen.findByText('New plan loaded ✔')).toBeTruthy()
     expect(inputs(mock, 'meal.import_pdf')).toEqual([{ pdf: btoa('%PDF-1.7 synthetic') }])
-  })
-
-  it('is read-only in shadow mode, and shows the parity', async () => {
-    show('shadow')
-    expect(
-      await screen.findByText(
-        /Read-only until the cutover: v0.1 still owns the plan\. Matches v0.1/,
-      ),
-    ).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'End Wed' }).disabled).toBe(true)
-    expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Eggs (3) on Wed' }).disabled,
-    ).toBe(true)
   })
 })

@@ -1,21 +1,17 @@
 // Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI, database,
-// exports, secrets, blobs, loopback callbacks, mode), calls actions with checked input and output under a time limit, and turns plugin jobs
-// into scheduler jobs. The HTTP route, the assistant and Telegram all call actions through here.
-// A plugin in shadow mode (ADR-0012) gets its changing actions and AI calls refused here, and
-// only its jobs for that mode are scheduled.
+// exports, secrets, blobs, loopback callbacks, alerts), calls actions with checked input and
+// output under a time limit, and turns plugin jobs into scheduler jobs. The HTTP route, the
+// assistant and Telegram all call actions through here.
 import {
   ActionError,
   ownerOf,
   type ActionImpl,
   type EventContract,
   type OwnerProfile,
-  type PluginAi,
   type PluginContext,
   type PluginDb,
 } from '@widgetbutler/sdk'
 import type { z } from 'zod'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
@@ -27,7 +23,6 @@ import { dayKey } from '../time.ts'
 import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
-import { PluginModes } from './modes.ts'
 import type { PluginRegistry } from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
@@ -64,18 +59,6 @@ export const unavailable = (what: string): never =>
 
 const NO_DB: PluginDb = unavailable('database')
 
-const readOnlyMessage = (id: string) =>
-  `"${id}" is read-only until its cutover: v0.1 still owns this data (ADR-0012).`
-
-/** A shadow plugin's AI: refused, so nothing is charged while v0.1 still does the work. */
-function shadowAi(ai: PluginAi): PluginAi {
-  const refuse = () =>
-    Promise.reject(
-      new ActionError('read_only', 'AI calls are off until this plugin is cut over.', 409),
-    )
-  return { ...ai, ask: refuse, askJson: refuse }
-}
-
 export class PluginHost {
   readonly registry: PluginRegistry
   readonly #bus: EventBus
@@ -83,9 +66,7 @@ export class PluginHost {
   readonly #ai: AiService
   readonly #profile: () => OwnerProfile
   readonly #home: string | null
-  readonly #legacyRoot: string | null
   readonly #db: PluginDb
-  readonly #modes: PluginModes
   readonly #exports: ExportService
   readonly #secrets: SecretStore | null
   readonly #blobs: BlobService | null
@@ -104,12 +85,8 @@ export class PluginHost {
       profile: () => OwnerProfile
       /** The data home, handed to plugins as ctx.dataHome; null when not given. */
       home?: string
-      /** The v0.1 checkout, handed to plugins for importers and shadow mode. */
-      legacyRoot?: string | null
       /** The database plugins' tables live in; none in tests that don't need one. */
       db?: PluginDb
-      /** Each plugin's mode; the defaults when not given. */
-      modes?: PluginModes
       /** Where plugins export to; nowhere when not given. */
       exports?: ExportService
       /** Core's secret store, which plugins see through ctx.secrets; none when not given. */
@@ -131,9 +108,7 @@ export class PluginHost {
     this.#ai = deps.ai
     this.#profile = deps.profile
     this.#home = deps.home ?? null
-    this.#legacyRoot = deps.legacyRoot ?? null
     this.#db = deps.db ?? NO_DB
-    this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
     this.#exports = deps.exports ?? ExportService.none(deps.log)
     this.#secrets = deps.secrets ?? null
     this.#blobs = deps.blobs ?? null
@@ -155,15 +130,8 @@ export class PluginHost {
     )
   }
 
-  /** "shadow" or "write" (ADR-0012); "write" for anything that isn't a plugin. */
-  mode(pluginId: string): 'shadow' | 'write' {
-    return this.#modes.get(pluginId)
-  }
-
   /** The context one plugin's code runs with. */
   context(pluginId: string, signal: AbortSignal): PluginContext {
-    const mode = this.#modes.get(pluginId)
-    const ai = this.#ai.forPlugin(pluginId, signal)
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     return {
       log: this.#log.child({ plugin: pluginId }),
@@ -180,24 +148,18 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
       },
-      ai: mode === 'shadow' ? shadowAi(ai) : ai,
+      ai: this.#ai.forPlugin(pluginId, signal),
       db: this.#db,
-      exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId, mode),
+      exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
       secrets:
-        this.#secrets === null
-          ? unavailable('secrets')
-          : pluginSecrets(this.#secrets, pluginId, mode),
+        this.#secrets === null ? unavailable('secrets') : pluginSecrets(this.#secrets, pluginId),
       blobs: this.#blobs === null ? unavailable('blobs') : this.#blobs.forPlugin(pluginId),
       loopback:
         this.#loopback === null
           ? unavailable('loopback callbacks')
-          : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], mode, signal),
+          : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], signal),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
-      mode: () => mode,
       dataHome: this.#home,
-      legacyRoot: this.#legacyRoot,
-      // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).
-      legacyDocuments: this.#legacyRoot === null ? null : join(homedir(), 'Documents'),
     }
   }
 
@@ -215,10 +177,6 @@ export class PluginHost {
       return { ok: false, status: 400, error: 'invalid_input', issues: parsed.error.issues }
     }
     const owner = ownerOf(name)
-    if (contract.mutates && this.#modes.get(owner) === 'shadow') {
-      this.#log.info({ action: name }, 'action refused in shadow mode')
-      return { ok: false, status: 409, error: 'read_only', message: readOnlyMessage(owner) }
-    }
 
     const signal = AbortSignal.any([
       AbortSignal.timeout(contract.timeoutMs),
@@ -257,9 +215,7 @@ export class PluginHost {
 
   /** The plugins' jobs, ready for the scheduler. */
   jobs(): ScheduledJob[] {
-    const runsNow = (job: { name: string; mode?: string }) =>
-      job.mode === undefined || job.mode === this.#modes.get(ownerOf(job.name))
-    return this.registry.jobs.filter(runsNow).map((job) => ({
+    return this.registry.jobs.map((job) => ({
       name: job.name,
       description: job.description,
       schedule: job.schedule,

@@ -7,6 +7,4 @@ export const manifest = defineManifest({
   description:
     'Smart lights: rooms, lamps, brightness, scenes, colours and AI moods, with how long each room has been on.',
   apiVersion: SDK_API_VERSION,
-  // Ports v0.1's Hue widget (ADR-0012): shadow mode until `cli plugins mode hue write`.
-  replaces: { widget: 'hue', actions: ['hue_status', 'hue_set', 'hue_mood'] },
 })

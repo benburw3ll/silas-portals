@@ -5,7 +5,7 @@ import { CoreProvider } from '@widgetbutler/sdk/react'
 import { MockCore } from '@widgetbutler/sdk/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { apply, dashboard, mood, updated, type Dashboard } from '../contract.ts'
+import { apply, dashboard, mood, updated } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const NOW = new Date('2026-03-01T12:00:00.000Z')
@@ -25,7 +25,7 @@ const light = (id: string, name: string, on: boolean, extra: object = {}) => ({
   ...extra,
 })
 
-function data(mode: Dashboard['mode'] = 'write'): z.input<typeof dashboard.output> {
+function data(): z.input<typeof dashboard.output> {
   return {
     rooms: [
       {
@@ -62,7 +62,6 @@ function data(mode: Dashboard['mode'] = 'write'): z.input<typeof dashboard.outpu
     ],
     lightsOn: 1,
     lightsTotal: 3,
-    mode,
     error: null,
     updatedAt: NOW.toISOString(),
   }
@@ -79,10 +78,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function show(mode: Dashboard['mode'] = 'write') {
+function show() {
   const mock = new MockCore()
-    .handle(dashboard, () => data(mode))
-    .handle(apply, () => data(mode))
+    .handle(dashboard, () => data())
+    .handle(apply, () => data())
     .handle(mood, () => ({
       ok: true,
       result: 'Warm and low.',
@@ -155,14 +154,10 @@ describe('the Hue widget', () => {
     })
   })
 
-  it('is read-only in shadow mode, and follows live updates', async () => {
-    const mock = show('shadow')
-    const den = await screen.findByRole('region', { name: 'Den' })
-    expect(within(den).getByRole<HTMLButtonElement>('switch', { name: 'Den on' }).disabled).toBe(
-      true,
-    )
-    expect(screen.getByText(/v0.1 still controls the lights/)).toBeTruthy()
-    const next = data('shadow')
+  it('follows live updates', async () => {
+    const mock = show()
+    await screen.findByRole('region', { name: 'Den' })
+    const next = data()
     const room = next.rooms[0]
     if (room !== undefined) room.name = 'Den (renamed)'
     mock.handle(dashboard, () => next)

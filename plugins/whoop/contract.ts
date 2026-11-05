@@ -90,10 +90,9 @@ export const data = defineAction({
 })
 
 export const Dashboard = z.object({
-  mode: z.enum(['shadow', 'write']),
-  /** What the widget shows; null before the first fetch or import. */
+  /** What the widget shows; null before the first fetch. */
   snapshot: Snapshot.nullable(),
-  /** Where the snapshot came from: v0.1's file (shadow mode) or core's own fetch. */
+  /** Where the snapshot came from: core's own fetch, or v0.1's file before the cutover. */
   source: z.enum(['v0.1', 'core']).nullable(),
   /** False when a sign-in is needed: no tokens, or WHOOP refused them. */
   connected: z.boolean(),

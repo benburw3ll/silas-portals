@@ -88,17 +88,7 @@ export const Inspiration = z.object({
   photo: Photo,
 })
 
-/** Whether the plugin's export matches v0.1's files (shadow mode). Names only, never values. */
-export const Parity = z.object({
-  state: z.enum(['match', 'differs', 'missing']),
-  /** Up to 20 v0.1 files that differ, such as "checkins.json" or "photos/x.jpg". */
-  differs: z.array(z.string()),
-  checkedAt: z.iso.datetime(),
-})
-
 export const Dashboard = z.object({
-  mode: z.enum(['shadow', 'write']),
-  parity: Parity.nullable(),
   unit: Unit,
   checkins: z.array(Checkin),
   /** The focus list shown before any judgement (v0.1's default, or the owner's). */

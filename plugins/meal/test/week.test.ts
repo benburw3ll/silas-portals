@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fromLegacy, toLegacy } from '../server/plan.ts'
-import { parseHistory, renderHistory, ticksFromLegacy, trackerOf } from '../server/legacy.ts'
+import { renderHistory, trackerOf } from '../server/export.ts'
 import {
   addDays,
   dueOn,
@@ -14,7 +14,7 @@ import {
   weekdayOf,
   type Tick,
 } from '../server/week.ts'
-import { PLAN, TRACKER } from './fixtures.ts'
+import { PLAN, ticksOf, TRACKER } from './fixtures.ts'
 
 const plan = fromLegacy(PLAN, null)
 const [vitD, fishOil] = plan.pins
@@ -194,16 +194,9 @@ describe('the plan’s ids', () => {
   })
 })
 
-describe('v0.1’s tracker and history', () => {
-  it('turns ticks, unticked cells, times and stale ticks into rows and back', () => {
-    const rows = ticksFromLegacy(plan, TRACKER)
-    expect(rows).toContainEqual({ day: 'Mon', item: id('Eggs (3)'), done: false, checkedAt: null })
-    expect(rows).toContainEqual({
-      day: 'Tue',
-      item: 'legacy:Meal 9|Gone (1)',
-      done: true,
-      checkedAt: '2026-03-03T09:00:00',
-    })
+describe('the tracker and history exports', () => {
+  it('writes ticks, unticked cells, times and stale ticks in v0.1’s tracker', () => {
+    const rows = ticksOf(plan)
     const back = trackerOf(
       plan,
       {
@@ -220,13 +213,11 @@ describe('v0.1’s tracker and history', () => {
     expect(back).toEqual(TRACKER)
   })
 
-  it('reads history lines with a byte order mark and CRLF, and writes them back', () => {
+  it('writes history lines with CRLF', () => {
     const records = [
       { date: '2026-03-02', perfect: true },
       { date: '2026-03-03', perfect: false },
     ]
-    const text = `\uFEFF${renderHistory(records)}\r\n`
-    expect(parseHistory(text)).toEqual(records)
     expect(renderHistory(records)).toBe(
       '{"date":"2026-03-02","perfect":true}\r\n{"date":"2026-03-03","perfect":false}\r\n',
     )

@@ -1,7 +1,6 @@
 // Gratitude's widget, laid out as v0.1's: the day, the tracker, three slots with today's prompts
 // (a saved one can be rewritten, which saves a correction), the done card, the reflection and
-// a day from the past, and the countdown to the next day. In shadow mode nothing can be saved
-// and the footer shows the parity check.
+// a day from the past, and the countdown to the next day.
 import type { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
 import { Button, Card, StaleBadge, WidgetFrame } from '@widgetbutler/ui'
@@ -70,7 +69,6 @@ export default function Widget() {
 }
 
 function Body({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
-  const writable = data.mode === 'write'
   const done = data.slots.every((s) => s !== null)
   const t = data.tracker
   return (
@@ -91,27 +89,17 @@ function Body({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
         </Card>
       ) : (
         data.slots.map((s, i) => (
-          <Slot key={i} n={i + 1} saved={s} prompt={data.prompts[i] ?? ''} writable={writable} />
+          <Slot key={i} n={i + 1} saved={s} prompt={data.prompts[i] ?? ''} />
         ))
       )}
-      <ReflectionArea data={data} writable={writable} />
+      <ReflectionArea data={data} />
       <Footer data={data} onNewDay={onNewDay} />
     </>
   )
 }
 
 /** One slot: a saved entry (click to rewrite it) or the prompt with a box to answer it. */
-function Slot({
-  n,
-  saved,
-  prompt,
-  writable,
-}: {
-  n: number
-  saved: string | null
-  prompt: string
-  writable: boolean
-}) {
+function Slot({ n, saved, prompt }: { n: number; saved: string | null; prompt: string }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   const save = useAction(add, { invalidates: [today] })
@@ -121,13 +109,12 @@ function Slot({
       <Card accent="good">
         <button
           type="button"
-          disabled={!writable}
           aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
           onClick={() => {
             setText(saved)
             setEditing(true)
           }}
-          style={{ all: 'unset', cursor: writable ? 'text' : 'default', display: 'block' }}
+          style={{ all: 'unset', cursor: 'text', display: 'block' }}
         >
           {n}. {saved}
         </button>
@@ -159,17 +146,13 @@ function Slot({
           aria-label={`Entry ${String(n)}`}
           placeholder={prompt}
           value={text}
-          disabled={!writable || save.isPending}
+          disabled={save.isPending}
           style={input}
           onChange={(e) => {
             setText(e.currentTarget.value)
           }}
         />
-        <Button
-          type="submit"
-          disabled={!writable || save.isPending}
-          aria-label={`Save entry ${String(n)}`}
-        >
+        <Button type="submit" disabled={save.isPending} aria-label={`Save entry ${String(n)}`}>
           ✓
         </Button>
       </form>
@@ -183,24 +166,17 @@ function Slot({
 }
 
 /** v0.1's "Reflect on my journey": shown inside the widget instead of a second window. */
-function ReflectionArea({ data, writable }: { data: Today; writable: boolean }) {
+function ReflectionArea({ data }: { data: Today }) {
   const [open, setOpen] = useState(false)
   const run = useAction(reflect, { invalidates: [today] })
   const done = data.slots.every((s) => s !== null)
   const reflectedToday = data.reflection?.date === data.today
   // As v0.1: once the third entry is in, reflect by itself once a day.
   useEffect(() => {
-    if (
-      writable &&
-      done &&
-      !reflectedToday &&
-      !run.isPending &&
-      run.data === undefined &&
-      run.error === null
-    ) {
+    if (done && !reflectedToday && !run.isPending && run.data === undefined && run.error === null) {
       run.mutate({})
     }
-  }, [writable, done, reflectedToday, run])
+  }, [done, reflectedToday, run])
 
   const label = run.isPending
     ? '✨ Reflecting on your entries…'
@@ -213,9 +189,9 @@ function ReflectionArea({ data, writable }: { data: Today; writable: boolean }) 
   return (
     <>
       <Button
-        disabled={run.isPending || (!writable && data.reflection === null)}
+        disabled={run.isPending}
         onClick={() => {
-          if (reflectedToday || (!writable && data.reflection !== null)) setOpen((o) => !o)
+          if (reflectedToday) setOpen((o) => !o)
           else
             run.mutate(
               {},
@@ -233,7 +209,7 @@ function ReflectionArea({ data, writable }: { data: Today; writable: boolean }) 
       {open && shown !== null && (
         <ReflectionView
           saved={shown}
-          canReflect={writable && !run.isPending}
+          canReflect={!run.isPending}
           onAgain={() => {
             run.mutate({})
           }}
@@ -350,7 +326,6 @@ function Footer({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
           )}
         </Card>
       )}
-      {data.mode === 'shadow' && <ShadowLine parity={data.parity} />}
     </>
   )
 }
@@ -376,25 +351,5 @@ function Countdown({ nextDayAt, onNewDay }: { nextDayAt: string; onNewDay: () =>
   const two = (n: number) => String(n).padStart(2, '0')
   return (
     <span>⏳ New day in {h >= 1 ? `${String(h)}h ${two(m)}m` : `${String(m)}m ${two(s)}s`}</span>
-  )
-}
-
-/** Shadow mode: read-only until the cutover, and how the parity check stands. */
-function ShadowLine({ parity }: { parity: Today['parity'] }) {
-  const state =
-    parity === null
-      ? 'not checked yet'
-      : parity.state === 'match'
-        ? 'matches v0.1'
-        : parity.state === 'missing'
-          ? "v0.1's journal isn't there"
-          : parity.days.length === 0
-            ? 'differs from v0.1 in layout only'
-            : `${String(parity.days.length)} day${parity.days.length === 1 ? '' : 's'} differ from v0.1: ${parity.days.join(', ')}`
-  return (
-    <p style={{ ...muted, fontSize: 10, margin: '8px 4px 0' }}>
-      Shadow mode: read-only until cutover{DOT}
-      {state}
-    </p>
   )
 }

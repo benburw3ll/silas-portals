@@ -68,7 +68,7 @@ const raise = defineAction({
   output: z.object({ status: z.string() }),
 })
 
-function testPlugin(opts: { replaces?: boolean; alerts?: AlertDef[] } = {}): PluginDef {
+function testPlugin(opts: { alerts?: AlertDef[] } = {}): PluginDef {
   return definePlugin({
     manifest: defineManifest({
       id: 'test',
@@ -76,7 +76,6 @@ function testPlugin(opts: { replaces?: boolean; alerts?: AlertDef[] } = {}): Plu
       version: '0.0.0',
       description: 'Alerts under test.',
       apiVersion: SDK_API_VERSION,
-      ...(opts.replaces === true ? { replaces: { widget: 'test', actions: ['test_x'] } } : {}),
     }),
     actions: [
       implement(raise, async ({ key, resolve, text, photo }, ctx) => {
@@ -103,9 +102,9 @@ function testPlugin(opts: { replaces?: boolean; alerts?: AlertDef[] } = {}): Plu
 let clock = T0
 const now = () => clock
 
-async function app(opts: { replaces?: boolean; telegram?: boolean } = {}): Promise<TestApp> {
+async function app(opts: { telegram?: boolean } = {}): Promise<TestApp> {
   clock = T0
-  const t = await testApp({ plugins: [testPlugin(opts)], now })
+  const t = await testApp({ plugins: [testPlugin()], now })
   if (opts.telegram !== false) await t.telegramStore.update({ mode: 'on', chatId: CHAT })
   return t
 }
@@ -192,12 +191,6 @@ describe('raising an alert', () => {
     t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
     expect(await call(t, { key: 'kitchen' })).toBe('failed')
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
-  })
-
-  it('stays quiet while its plugin is in shadow mode', async () => {
-    const t = await app({ replaces: true })
-    expect(await call(t, { key: 'kitchen' })).toBe('shadow')
-    expect(t.fakeTelegram.calls).toEqual([])
   })
 
   it('stays quiet while switched off, and uses the owner’s options', async () => {
@@ -408,7 +401,6 @@ describe('alert settings', () => {
         on: true,
         defaultOn: true,
         options: { hours: 3, loud: true },
-        mode: 'write',
         active: 1,
         schema: expect.objectContaining({
           properties: expect.objectContaining({
@@ -479,9 +471,6 @@ describe('defining alerts', () => {
     expect(await f.ctx.alerts.raise(lamp, 'k', { text: 'x' })).toBe('open')
     expect(await f.ctx.alerts.resolve(lamp, 'k')).toBe(true)
     expect(f.raised.map((r) => r.status)).toEqual(['sent', 'open'])
-    expect(await fakeContext({ mode: 'shadow' }).ctx.alerts.raise(lamp, 'k', { text: 'x' })).toBe(
-      'shadow',
-    )
     expect(
       await fakeContext({ alertsOff: ['test.lamp'] }).ctx.alerts.raise(lamp, 'k', { text: 'x' }),
     ).toBe('off')

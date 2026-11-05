@@ -82,18 +82,11 @@ export { exportPathSegments, type ExportResult, type PluginExports } from './exp
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
 export {
   MAX_LOOPBACK_WAIT_MS,
-  RESERVED_PORTS,
   type LoopbackRequest,
   type LoopbackResult,
   type PluginLoopback,
 } from './loopback.ts'
-export {
-  defineManifest,
-  SDK_API_VERSION,
-  type LegacyWidget,
-  type PluginManifest,
-} from './manifest.ts'
-export { defaultMode, PLUGIN_MODES, type PluginMode } from './mode.ts'
+export { defineManifest, SDK_API_VERSION, type PluginManifest } from './manifest.ts'
 export {
   assertQualifiedName,
   MAX_NAME_LENGTH,

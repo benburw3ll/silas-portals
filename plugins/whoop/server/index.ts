@@ -1,11 +1,7 @@
-// WHOOP on the server (a port of v0.1's WHOOP widget, ADR-0012).
-// - Shadow mode: v0.1 still holds the rotating refresh token, so this plugin never calls WHOOP.
-//   whoop.import re-reads v0.1's data\whoop\latest.json every 5 minutes (and before each read)
-//   and keeps it as the snapshot. Core refuses the plugin's token writes and sign-ins (ADR-0016).
-// - Write mode (after the cutover moved the token into core's secrets): whoop.fetch refreshes
-//   the token when it is about to expire and builds the snapshot from WHOOP's API every 15
-//   minutes, exactly as v0.1's whoop-fetch.ps1 did. whoop.connect signs in again through
-//   core's callback on port 8767 when WHOOP asks for it.
+// WHOOP on the server (a port of v0.1's WHOOP widget). whoop.fetch refreshes the token when it
+// is about to expire and builds the snapshot from WHOOP's API every 15 minutes, exactly as v0.1's
+// whoop-fetch.ps1 did. whoop.connect signs in again through core's callback on port 8767 when
+// WHOOP asks for it.
 // The snapshot lives in the database only (ADR-0013). Logs carry statuses and HTTP codes, never
 // health values or tokens.
 import {
@@ -16,9 +12,6 @@ import {
   type PluginContext,
 } from '@widgetbutler/sdk'
 import { eq } from 'drizzle-orm'
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { z } from 'zod'
 import {
   connect,
@@ -45,7 +38,7 @@ import {
   type Fetch,
 } from './api.ts'
 import { snapshots } from './schema.ts'
-import { normalizeLegacy, snapshot } from './snapshot.ts'
+import { snapshot } from './snapshot.ts'
 
 /** v0.1 fetched every 15 minutes; a snapshot older than that is fetched again on read. */
 const STALE_MS = 15 * 60_000
@@ -53,9 +46,9 @@ const ROW = 1
 
 interface Stored {
   snapshot: Snapshot
+  /** "v0.1" for a snapshot imported before the cutover, until the next fetch. */
   source: 'v0.1' | 'core'
   savedAt: string
-  legacyHash: string | null
 }
 
 function readStored(ctx: PluginContext): Stored | null {
@@ -67,21 +60,15 @@ function readStored(ctx: PluginContext): Stored | null {
     snapshot: parsed.data,
     source: row.source === 'core' ? 'core' : 'v0.1',
     savedAt: row.savedAt,
-    legacyHash: row.legacyHash,
   }
 }
 
-function store(
-  ctx: PluginContext,
-  snap: Snapshot,
-  source: Stored['source'],
-  legacyHash: string | null = null,
-): void {
+function store(ctx: PluginContext, snap: Snapshot): void {
   const row = {
     json: JSON.stringify(snap),
-    source,
+    source: 'core',
     savedAt: ctx.now().toISOString(),
-    legacyHash,
+    legacyHash: null,
   }
   ctx.db
     .insert(snapshots)
@@ -103,49 +90,20 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   /** One fetch at a time, like v0.1's WhoopWidgetFetch mutex. */
   let inflight: Promise<void> | null = null
 
-  /** Shadow mode: keep v0.1's latest.json, when it changed. */
-  async function importShadow(ctx: PluginContext): Promise<void> {
-    if (ctx.legacyRoot === null) return
-    let bytes: Buffer
-    try {
-      bytes = await readFile(join(ctx.legacyRoot, 'data', 'whoop', 'latest.json'))
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw err
-    }
-    const hash = createHash('sha256').update(bytes).digest('hex')
-    if (readStored(ctx)?.legacyHash === hash) return
-    let parsed: z.ZodSafeParseResult<Snapshot>
-    try {
-      const text = bytes.toString('utf8').replace(/^\uFEFF/, '')
-      parsed = Snapshot.safeParse(normalizeLegacy(JSON.parse(text)))
-    } catch {
-      ctx.log.warn({}, "v0.1's WHOOP snapshot isn't JSON (mid-write?); kept the last one")
-      return
-    }
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) => `${i.path.join('.')}:${i.code}`)
-      ctx.log.warn({ issues }, "v0.1's WHOOP snapshot has an unexpected shape; kept the last one")
-      return
-    }
-    store(ctx, parsed.data, 'v0.1', hash)
-    ctx.log.info({ status: parsed.data.status }, 'imported v0.1 WHOOP snapshot')
-  }
-
-  /** Write mode: WFetch. A failure keeps the last good data, as v0.1 does. */
+  /** WFetch. A failure keeps the last good data, as v0.1 does. */
   async function fetchOnce(ctx: PluginContext): Promise<void> {
     const now = ctx.now().toISOString()
     const prev = readStored(ctx)?.snapshot ?? null
     const tokens = await readTokens(ctx)
     if (tokens?.refresh_token === null || tokens?.refresh_token === undefined) {
-      store(ctx, { status: 'not_connected', updated_at: now }, 'core')
+      store(ctx, { status: 'not_connected', updated_at: now })
       return
     }
     try {
       const api = apiGetter(ctx, http, tokens)
       await api.ready()
       const snap = await snapshot((path) => api.get(path), ctx.now())
-      store(ctx, snap, 'core')
+      store(ctx, snap)
       ctx.log.info({ days: snap.history.length }, 'WHOOP fetched')
     } catch (err) {
       if (ctx.signal.aborted) throw err
@@ -156,16 +114,12 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
           ? 'WHOOP sent data in an unexpected shape'
           : "Couldn't reach WHOOP")
       const good = lastGood(prev)
-      store(
-        ctx,
-        {
-          status: whoop?.reauth === true ? 'reauth_needed' : 'error',
-          error: message,
-          error_at: now,
-          ...(good === undefined ? {} : { last_good: good }),
-        },
-        'core',
-      )
+      store(ctx, {
+        status: whoop?.reauth === true ? 'reauth_needed' : 'error',
+        error: message,
+        error_at: now,
+        ...(good === undefined ? {} : { last_good: good }),
+      })
       ctx.log.warn(
         { http: whoop?.status ?? null, reauth: whoop?.reauth ?? false, kind: (err as Error).name },
         'WHOOP fetch failed',
@@ -180,11 +134,9 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     return inflight
   }
 
-  /** Brings the snapshot up to date before a read: v0.1's file in shadow, WHOOP when stale. */
+  /** Brings the snapshot up to date before a read, from WHOOP when it's stale. */
   async function fresh(ctx: PluginContext): Promise<void> {
-    if (ctx.mode() === 'shadow') {
-      await importShadow(ctx)
-    } else if (isStale(readStored(ctx), ctx.now()) && (await ctx.secrets.has(TOKENS_SECRET))) {
+    if (isStale(readStored(ctx), ctx.now()) && (await ctx.secrets.has(TOKENS_SECRET))) {
       await fetchNow(ctx)
     }
   }
@@ -192,9 +144,8 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   async function view(ctx: PluginContext): Promise<z.input<typeof Dashboard>> {
     const s = readStored(ctx)
     const status = s?.snapshot.status
-    const signedIn = ctx.mode() === 'shadow' ? s !== null : await ctx.secrets.has(TOKENS_SECRET)
+    const signedIn = await ctx.secrets.has(TOKENS_SECRET)
     return {
-      mode: ctx.mode(),
       snapshot: s?.snapshot ?? null,
       source: s?.source ?? null,
       connected: signedIn && status !== 'not_connected' && status !== 'reauth_needed',
@@ -277,20 +228,11 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     events: [updated],
     jobs: [
       defineJob({
-        name: 'whoop.import',
-        description: "Re-imports v0.1's WHOOP snapshot (shadow mode only).",
-        schedule: '*/5 * * * *',
-        catchUp: false,
-        mode: 'shadow',
-        run: importShadow,
-      }),
-      defineJob({
         name: 'whoop.fetch',
         description:
-          'Refreshes the WHOOP token when needed and fetches recovery, strain and sleep (after the cutover).',
+          'Refreshes the WHOOP token when needed and fetches recovery, strain and sleep.',
         schedule: '*/15 * * * *',
         catchUp: false,
-        mode: 'write',
         run: fetchNow,
       }),
     ],

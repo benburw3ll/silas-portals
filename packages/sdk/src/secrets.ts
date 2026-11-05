@@ -9,15 +9,13 @@ export const SECRET_NAME = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/
 export interface PluginSecrets {
   get(name: string): Promise<string | null>
   has(name: string): Promise<boolean>
-  /** Refused (409 "read_only") in shadow mode: v0.1 still owns the plugin's secrets then. */
   set(name: string, value: string): Promise<void>
-  /** True if there was one. Refused in shadow mode. */
+  /** True if there was one. */
   delete(name: string): Promise<boolean>
   /**
    * Reads, refreshes and writes one secret with no other rotation of it in between, for tokens
    * that change on every refresh. `refresh` gets the current value (null if none) and returns
    * the new one, which is saved the moment it returns, so a rotated token is never lost.
-   * Refused in shadow mode, so a rotating token has one owner until the cutover.
    */
   rotate(name: string, refresh: (current: string | null) => Promise<string>): Promise<string>
 }

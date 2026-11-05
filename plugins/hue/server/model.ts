@@ -165,7 +165,6 @@ export interface DashboardInput {
   scenes: Scenes
   /** Room id → since (UTC). */
   onSince: ReadonlyMap<string, string>
-  mode: Dashboard['mode']
   updatedAt: string | null
   error: string | null
 }
@@ -214,7 +213,6 @@ export function dashboardOf(input: DashboardInput): Dashboard {
     rooms,
     lightsOn,
     lightsTotal,
-    mode: input.mode,
     error: input.error,
     updatedAt: input.updatedAt,
   }
