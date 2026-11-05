@@ -9,10 +9,10 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0001](0001-platform-tauri-typescript.md)      | Tauri 2 shell + TypeScript core service + web widgets                     | Accepted                                                             |
 | [0002](0002-strangler-migration.md)            | Migrate incrementally beside v0.1 (strangler)                             | Accepted; completed at M8                                            |
 | [0003](0003-storage-sqlite-drizzle.md)         | SQLite through node:sqlite + Drizzle; the database is the source of truth | Accepted                                                             |
-| [0004](0004-secrets.md)                        | Master key in Credential Manager, secrets encrypted in SQLite             | Accepted; v0.1 parts ended at M8                                     |
+| [0004](0004-secrets.md)                        | Master key in Credential Manager, secrets encrypted in SQLite             | Accepted; v0.1 parts ended at M8; service name superseded by 0018    |
 | [0005](0005-api-and-contracts.md)              | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted                                                             |
 | [0006](0006-build-time-plugins.md)             | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8                                     |
-| [0007](0007-data-home-and-legacy-root.md)      | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8                                     |
+| [0007](0007-data-home-and-legacy-root.md)      | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018           |
 | [0008](0008-ai-ledger-bridge.md)               | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8                                     |
 | [0009](0009-tooling-and-workflow.md)           | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                     |
 | [0010](0010-shell-spike-results.md)            | Shell spike results (memory, windows, z-order)                            | Accepted                                                             |
@@ -23,3 +23,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0015](0015-alerts-in-core.md)                 | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted; v0.1 parts ended at M8                                     |
 | [0016](0016-plugin-secrets-callbacks-blobs.md) | Plugin secrets, loopback callbacks and blobs                              | Accepted; v0.1 parts ended at M8                                     |
 | [0017](0017-ring-in-core-webrtc-live-view.md)  | Ring runs in core, with live view over WebRTC                             | Accepted; v0.1 parts ended at M8                                     |
+| [0018](0018-the-product-is-silas-portals.md)   | The product is Silas Portals; the assistant is Silas                      | Accepted                                                             |
