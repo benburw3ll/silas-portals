@@ -48,6 +48,7 @@ export function createTelegram(deps: {
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
+  const commands = new PluginCommands(deps.host, deps.log)
   return new TelegramService({
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
@@ -57,8 +58,10 @@ export function createTelegram(deps: {
       assistant: deps.assistant,
       log: deps.log,
       forwarder: deps.bridge === null ? null : new LegacyTelegramForwarder(deps.bridge, deps.log),
-      ...(deps.bridge === null ? {} : { moreHelp: legacyHelp }),
-      commands: new PluginCommands(deps.host, deps.log),
+      ...(deps.bridge === null
+        ? {}
+        : { moreHelp: () => legacyHelp((command) => commands.find(command) !== undefined) }),
+      commands,
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
     }),
     log: deps.log,
