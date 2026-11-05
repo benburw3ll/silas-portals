@@ -24,4 +24,5 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0016](0016-plugin-secrets-callbacks-blobs.md) | Plugin secrets, loopback callbacks and blobs                              | Accepted; v0.1 parts ended at M8                                     |
 | [0017](0017-ring-in-core-webrtc-live-view.md)  | Ring runs in core, with live view over WebRTC                             | Accepted; v0.1 parts ended at M8                                     |
 | [0018](0018-the-product-is-silas-portals.md)   | The product is Silas Portals; the assistant is Silas                      | Accepted                                                             |
+| [0019](0019-one-hub-many-screens.md)           | One hub, many screens                                                     | Accepted                                                             |
 | [0021](0021-encrypted-backups-recovery-key.md) | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted                                                             |

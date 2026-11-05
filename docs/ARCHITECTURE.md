@@ -36,6 +36,34 @@ flowchart LR
 - **Shell** is thin. It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime. It contains no business logic.
 - **UI** is one React app. It renders the hub window and every widget window, and talks only to core.
 
+### One hub, many screens (ADR-0019)
+
+Core runs on one always-on machine, the hub. It holds the one database, the one Silas and every job. Every device showing the UI is a screen. Screens on other devices have no core and no data, and load the UI from the hub; the hub's own windows keep the UI built into its shell. Today those windows are the only screens. The rest of this picture is decided in [ADR-0019](adr/0019-one-hub-many-screens.md) and built in O7.
+
+```mermaid
+flowchart LR
+  subgraph HubPC["The hub: one always-on PC"]
+    Own["Its own windows and the cli"]
+    Admin["Loopback listener: admin allowed"]
+    Scr["Screens listener: loopback, no admin, serves the UI"]
+    Core["Core: database, Silas, jobs"]
+    Own --> Admin --> Core
+    Scr --> Core
+  end
+  subgraph Net["Private network"]
+    Mac["Mac app in remote mode"]
+    Phone["Phone browser"]
+    TS["tailscale serve: HTTPS"]
+  end
+  Mac & Phone -- "paired device token" --> TS --> Scr
+```
+
+- **Core stays on loopback.** Other devices come in over a private network (Tailscale), which serves HTTPS and passes requests to the screens listener only.
+- **Admin stays on the hub.** The screens listener refuses admin tokens, so secrets, AI caps, tokens and pairing change only on the hub machine itself.
+- **Two locks:** the private network, and a token per device from a pairing code. The hub can revoke any device.
+- **When the hub is down,** screens show their last data as stale, turn buttons off and reconnect by themselves. Nothing is written offline.
+- **The Mac** is a screen first; later a Mac can be the hub (#73).
+
 ## Repository layout
 
 | Path                 | What                                                                                                                                                                        |
@@ -166,7 +194,7 @@ Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider
 
 ## Security and privacy model
 
-- **Network:** everything is local. Core listens on loopback only, with Host/Origin checks and scoped tokens. Personal data leaves the machine only to Claude (for AI features) and Telegram (for the assistant).
+- **Network:** everything is local. Core listens on loopback only, with Host/Origin checks and scoped tokens. Personal data leaves the machine only to Claude (for AI features) and Telegram (for the assistant). When other devices become screens (O7), they reach the hub only over a private network, with a token per paired device, on a listener that refuses admin tokens (ADR-0019). #103 reviews that path before it ships.
 - **Secrets:** they never touch disk unencrypted and never reach the UI or the logs.
 - **Repository:** no personal data ever. Tests use synthetic fixtures, and hooks plus CI block `data/`, `secrets/`, `archive/` and secret-shaped strings.
 - **Consent:** body photos and health data go to the AI only after an explicit consent screen (M6).
