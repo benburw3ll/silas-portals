@@ -259,6 +259,7 @@ export class PluginHost {
       description: job.description,
       schedule: job.schedule,
       catchUp: job.catchUp,
+      quiet: job.quiet,
       timeoutMs: job.timeoutMs,
       run: (signal, scheduledFor) =>
         job.run({ ...this.context(ownerOf(job.name), signal), scheduledFor }),

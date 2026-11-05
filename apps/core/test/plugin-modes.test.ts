@@ -22,7 +22,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
 import weightPlugin from '../../../plugins/weight/server/index.ts'
-import { exportPlugin, listPlugins, setPluginMode } from '../src/ops/plugins.ts'
+import { carryToolSwitches, exportPlugin, listPlugins, setPluginMode } from '../src/ops/plugins.ts'
 import { resolvePaths } from '../src/paths.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginModes, saveMode } from '../src/plugins/modes.ts'
@@ -253,6 +253,23 @@ describe('cli plugins', () => {
     await setPluginMode(config, 'b', 'shadow', plugins)
     expect((await listPlugins(config, plugins))[1]?.mode).toBe('shadow')
     expect(await areas()).toEqual({ b: 'legacy' })
+  })
+
+  it('carries switched-off v0.1 tools over to their native actions, and back', () => {
+    const lamp = definePlugin({
+      manifest: manifest('lamp', {
+        widget: 'lamp',
+        actions: ['lamp_read', 'lamp_write', 'lamp_gone'],
+      }),
+      actions: [read('lamp'), write('lamp')],
+    })
+    const off = { 'legacy.lamp_read': false, 'legacy.lamp_gone': false, 'other.x': false } as const
+    expect(carryToolSwitches(lamp, off, 'write')).toEqual({ ...off, 'lamp.read': false })
+    expect(carryToolSwitches(lamp, { 'lamp.write': false }, 'shadow')).toEqual({
+      'lamp.write': false,
+      'legacy.lamp_write': false,
+    })
+    expect(carryToolSwitches(lamp, {}, 'write')).toEqual({})
   })
 
   it('refuses unknown plugins and plugins that replace nothing', async () => {
