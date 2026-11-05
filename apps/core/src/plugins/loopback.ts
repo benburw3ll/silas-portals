@@ -1,4 +1,4 @@
-// One-time OAuth callbacks on fixed loopback ports (ADR-0015). Only while a plugin's sign-in
+// One-time OAuth callbacks on fixed loopback ports (ADR-0016). Only while a plugin's sign-in
 // waits, core listens on that port on 127.0.0.1 and ::1, answers only to a loopback Host, and
 // hands the plugin the first callback whose `state` matches the one it made. Then it answers
 // the browser with a short page and stops listening. Logs carry the port and the sign-in host,

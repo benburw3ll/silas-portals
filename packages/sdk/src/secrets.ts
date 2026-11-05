@@ -1,4 +1,4 @@
-// A plugin's own secrets (ADR-0004, ADR-0015): API tokens, client keys and the like, encrypted
+// A plugin's own secrets (ADR-0004, ADR-0016): API tokens, client keys and the like, encrypted
 // in core's store. A plugin names them without its prefix ("tokens"), and core stores them as
 // "<id>.<name>" ("whoop.tokens"), so no plugin can reach another's or core's. Values never
 // leave core except to the plugin's own code, and never belong in logs or action results.

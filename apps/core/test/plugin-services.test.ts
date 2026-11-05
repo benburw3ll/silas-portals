@@ -1,4 +1,4 @@
-// Plugins' secrets, blobs and loopback callbacks (ADR-0015): a plugin reaches only its own
+// Plugins' secrets, blobs and loopback callbacks (ADR-0016): a plugin reaches only its own
 // secrets and can't change them in shadow mode; blobs are images named by their SHA-256; a
 // sign-in listens on a declared port only while it waits, checks its state and frees the port.
 // Synthetic values only.

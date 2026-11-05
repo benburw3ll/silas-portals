@@ -22,7 +22,7 @@ import { actionSchemas } from './tools.ts'
 /**
  * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
  * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
- * (ADR-0015), so "anthropic" is reserved too: core's Claude keys live under it.
+ * (ADR-0016), so "anthropic" is reserved too: core's Claude keys live under it.
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',

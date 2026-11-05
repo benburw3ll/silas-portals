@@ -1,4 +1,4 @@
-# 0015. Plugin secrets, loopback callbacks and blobs
+# 0016. Plugin secrets, loopback callbacks and blobs
 
 - Status: Accepted
 - Date: 2026-11-04

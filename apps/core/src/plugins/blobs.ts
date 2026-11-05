@@ -1,4 +1,4 @@
-// Plugins' own image files (ADR-0015), in "<home>\blobs\<plugin id>\<sha256>.<ext>". A blob is
+// Plugins' own image files (ADR-0016), in "<home>\blobs\<plugin id>\<sha256>.<ext>". A blob is
 // named by the SHA-256 of its bytes, so the same image is kept once and storing it again is a
 // no-op, and its type comes from its bytes, never from a name a caller gave. Writes are atomic
 // (a .tmp beside the file, then a rename). Logs carry ids and sizes, never paths or contents.

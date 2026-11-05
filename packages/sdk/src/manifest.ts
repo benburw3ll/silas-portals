@@ -23,7 +23,7 @@ export interface PluginManifest {
    */
   replaces?: LegacyWidget
   /**
-   * Fixed loopback ports for OAuth callbacks (`ctx.loopback`, ADR-0015), such as 8767 for
+   * Fixed loopback ports for OAuth callbacks (`ctx.loopback`, ADR-0016), such as 8767 for
    * WHOOP's registered redirect URI. Each port belongs to one plugin; 8765 and 8766 are v0.1's.
    */
   callbackPorts?: readonly number[]

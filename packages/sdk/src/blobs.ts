@@ -1,4 +1,4 @@
-// A plugin's own files (ADR-0015): images kept in its folder of the data home's blobs\, with
+// A plugin's own files (ADR-0016): images kept in its folder of the data home's blobs\, with
 // what they belong to in its tables. Blobs are named by the SHA-256 of their bytes, so storing
 // the same image twice keeps one copy, and an importer that runs again changes nothing.
 // Allowed in every mode: like its tables, the folder is the plugin's own (ADR-0012).

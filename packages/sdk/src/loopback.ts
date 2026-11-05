@@ -1,4 +1,4 @@
-// A one-time OAuth callback on a fixed loopback port (ADR-0015), for sign-ins whose redirect
+// A one-time OAuth callback on a fixed loopback port (ADR-0016), for sign-ins whose redirect
 // URI has to be registered with the provider, like WHOOP's http://localhost:8767/callback.
 // Core listens on 127.0.0.1 and ::1 only while one sign-in waits, makes the OAuth `state` and
 // checks it, opens the sign-in page in the owner's browser, and shows a "you can close this

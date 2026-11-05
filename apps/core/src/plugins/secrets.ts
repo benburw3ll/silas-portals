@@ -1,4 +1,4 @@
-// A plugin's view of core's secret store (ADR-0004, ADR-0015). It names its secrets without
+// A plugin's view of core's secret store (ADR-0004, ADR-0016). It names its secrets without
 // its prefix, and core stores them as "<id>.<name>", so a plugin reaches only its own: never
 // another plugin's, or core's Claude and Telegram keys. In shadow mode it can read them but not
 // change them, so a token that rotates has one owner until the plugin's cutover.

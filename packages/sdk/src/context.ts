@@ -51,13 +51,13 @@ export interface PluginContext {
   readonly exports: PluginExports
   /**
    * The plugin's own secrets ("tokens" is stored as "<id>.tokens"), encrypted in core's store.
-   * Changing them is refused in shadow mode, so a rotating token has one owner (ADR-0015).
+   * Changing them is refused in shadow mode, so a rotating token has one owner (ADR-0016).
    */
   readonly secrets: PluginSecrets
-  /** The plugin's own image files in the data home, named by their SHA-256 (ADR-0015). */
+  /** The plugin's own image files in the data home, named by their SHA-256 (ADR-0016). */
   readonly blobs: PluginBlobs
   /**
-   * A one-time OAuth callback on a port the manifest declares in `callbackPorts` (ADR-0015).
+   * A one-time OAuth callback on a port the manifest declares in `callbackPorts` (ADR-0016).
    * Refused in shadow mode.
    */
   readonly loopback: PluginLoopback
