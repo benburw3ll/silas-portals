@@ -38,6 +38,11 @@ catalog:
   vitest: 5.0.5
   zod: 4.6.7
 
+# ring-client-api pulls in ffmpeg-for-homebridge (GPL ffmpeg builds) through @homebridge/camera-utils.
+# The Ring plugin never runs ffmpeg (live view is WebRTC), so a stub stands in for it.
+overrides:
+  ffmpeg-for-homebridge: link:./plugins/ring/vendor/no-ffmpeg
+
 engineStrict: true
 savePrefix: ''
 # Supply-chain guard: refuse any package version published less than 3 days ago.
@@ -46,3 +51,5 @@ minimumReleaseAge: 4320
 # "prepare" script installs the hooks.
 allowBuilds:
   lefthook: false
+  # ring-client-api's push receiver: its postinstall only checks versions.
+  protobufjs: false

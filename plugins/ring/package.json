@@ -1,0 +1,33 @@
+{
+  "name": "@widgetbutler/plugin-ring",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ring doorbell: the latest snapshot, recent events and their clips, live view over WebRTC, and doorbell, person and motion alerts.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@widgetbutler/sdk": "workspace:*",
+    "@widgetbutler/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "react": "catalog:",
+    "ring-client-api": "14.3.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@widgetbutler/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
