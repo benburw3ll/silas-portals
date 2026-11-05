@@ -783,7 +783,16 @@ function Activity(props: {
       ) : (
         <ul
           aria-label="Recent activity"
-          style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 300, overflowY: 'auto' }}
+          style={{
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            maxHeight: 300,
+            overflowY: 'auto',
+            // WebView2 draws a bright white scrollbar on the dark card otherwise.
+            scrollbarWidth: 'thin',
+            scrollbarColor: 'rgba(255, 255, 255, 0.25) transparent',
+          }}
         >
           {props.events.slice(0, 15).map((e) => (
             <li key={e.id} style={{ marginBottom: 6 }}>
