@@ -212,26 +212,69 @@ ${mine.map((r) => '- ' + r).join('\n')}`
   )
 }
 
-/** The API refuses a request with more strict tools than this. */
+/**
+ * The API refuses a request whose strict tools, together, pass any of these: 20 tools, 24
+ * optional parameters, or 16 parameters with a union type (structured outputs' grammar limits).
+ */
 export const MAX_STRICT_TOOLS = 20
+export const MAX_STRICT_OPTIONAL = 24
+export const MAX_STRICT_UNIONS = 16
+
+/** A strict schema's optional parameters (left out of `required`) and union-typed ones, nested included. */
+export function strictCost(schema: unknown): { optional: number; unions: number } {
+  const cost = { optional: 0, unions: 0 }
+  const walk = (s: unknown) => {
+    if (typeof s !== 'object' || s === null || Array.isArray(s)) return
+    const node = s as Record<string, unknown>
+    if (Array.isArray(node.anyOf) || Array.isArray(node.type)) cost.unions++
+    const props = node.properties
+    if (typeof props === 'object' && props !== null) {
+      const required = new Set(Array.isArray(node.required) ? node.required : [])
+      for (const [key, value] of Object.entries(props)) {
+        if (!required.has(key)) cost.optional++
+        walk(value)
+      }
+    }
+    for (const key of ['items', 'anyOf', 'allOf', '$defs'] as const) {
+      const v = node[key]
+      if (Array.isArray(v)) v.forEach(walk)
+      else if (key === '$defs' && typeof v === 'object' && v !== null)
+        Object.values(v).forEach(walk)
+      else walk(v)
+    }
+  }
+  walk(schema)
+  return cost
+}
 
 /**
  * The Claude tools for the switched-on actions, in prompt order. Strict mode only guarantees
- * schema-valid input, so it goes to the tools that take input, the first 20 of them; the rest are
- * sent as plain tools. The plugin host re-checks every input with zod either way.
+ * schema-valid input, so it goes to the tools that take input, as many as fit the API's limits
+ * on strict tools (MAX_STRICT_*); the rest are sent as plain tools. The plugin host re-checks
+ * every input with zod either way.
  */
 export function claudeTools(
   groups: readonly ToolGroup[],
   action: (name: string) => ActionImpl | undefined,
 ): Anthropic.Tool[] {
   let strict = 0
+  let optional = 0
+  let unions = 0
   return offeredTools(groups).flatMap((t) => {
     const a = action(t.action)
     if (a === undefined) return []
     const tool = toClaudeTool(a.contract)
     const takesInput = Object.keys(tool.input_schema.properties ?? {}).length > 0
-    if (takesInput && strict < MAX_STRICT_TOOLS) {
+    const cost = strictCost(tool.input_schema)
+    if (
+      takesInput &&
+      strict < MAX_STRICT_TOOLS &&
+      optional + cost.optional <= MAX_STRICT_OPTIONAL &&
+      unions + cost.unions <= MAX_STRICT_UNIONS
+    ) {
       strict++
+      optional += cost.optional
+      unions += cost.unions
       return [tool]
     }
     const { name, description, input_schema } = tool
