@@ -23,7 +23,7 @@ WidgetButler is being rebuilt from v0.1 into a product platform: a Tauri 2 shell
 - **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
   - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `perf`.
   - Scope: the plugin, app or package, or `v0.1` for legacy.
-- **Merging:** squash-merge once the checks pass (`gh pr merge --squash --delete-branch`). If you're in the main checkout, then run `git switch main; git pull --ff-only`. Benny reviews at the end of each milestone.
+- **Merging:** right after opening the PR, turn on auto-merge: `gh pr merge <n> --auto --squash --delete-branch`. GitHub squash-merges it once the required checks pass (the ruleset "main: CI must pass"), so there's no need to wait or ask. A failing check blocks it: fix the cause. Once merged, if you're in the main checkout, run `git switch main; git pull --ff-only`. Benny reviews at the end of each milestone.
 - **Before opening a PR:**
   1. Run the checks for what you touched: `pnpm check` for the new platform (from M0.4), and "Verify a legacy change" for v0.1.
   2. Run `git status`, and make sure `git diff --cached --name-only` lists nothing under `data/`, `secrets/` or `archive/`.
