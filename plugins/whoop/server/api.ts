@@ -144,7 +144,9 @@ async function refreshTokens(ctx: PluginContext, http: Fetch, force: boolean): P
     }
     const client = await readClient(ctx)
     if (client === null) {
-      throw new WhoopError("WHOOP's client ID and secret aren't stored (cli secrets import-legacy)")
+      throw new WhoopError(
+        "WHOOP's client ID and secret aren't stored (cli secrets set whoop.client)",
+      )
     }
     const reply = await tokenRequest(ctx, http, {
       grant_type: 'refresh_token',

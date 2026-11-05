@@ -67,7 +67,7 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
   await page.goto('/hub.html#/assistant')
   await expect(page.getByLabel('System prompt')).toContainText('personal assistant in WidgetButler')
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
-    'Off: v0.1 runs the bot',
+    'Switched with cli telegram enable and disable.',
   )
   // The dev core answers with the fake AI client, so nothing is spent.
   await page.getByLabel('Message to the assistant').fill('Hello?')

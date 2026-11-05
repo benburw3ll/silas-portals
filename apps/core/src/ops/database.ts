@@ -29,10 +29,3 @@ export async function withDatabase<T>(config: Config, use: (db: Db) => Promise<T
     db.close()
   }
 }
-
-export function legacyRootOf(config: Config): string {
-  if (config.legacyRoot === null) {
-    throw new CliError('Set WIDGETBUTLER_LEGACY_ROOT to the v0.1 checkout first.')
-  }
-  return config.legacyRoot
-}

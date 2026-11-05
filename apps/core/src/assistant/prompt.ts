@@ -1,23 +1,21 @@
-// What the assistant is told (ADR-0011): its tools grouped by area, and the system prompt, ported
-// from v0.1's buildSystem() and CORE_RULES. Areas come from the native plugins and from v0.1's
-// own groups (its GET /api/bot); an area both systems have is listed once, from the side its
-// setting names. Everything here is deterministic, so the cached prompt prefix only changes
-// when the settings or the set of actions do.
+// What the assistant is told (ADR-0011): its tools grouped by area, one area per plugin, and the
+// system prompt, ported from v0.1's buildSystem() and CORE_RULES. Everything here is
+// deterministic, so the cached prompt prefix only changes when the settings or the set of
+// actions do.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ownerOf, type ActionImpl, type OwnerProfile, type PluginDef } from '@widgetbutler/sdk'
 import { ownerSection } from '../ai/service.ts'
-import { LEGACY_PLUGIN, type LegacyGroup } from '../legacy/bridge.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
-import type { AreaSide, AssistantSettings } from './settings.ts'
+import type { AssistantSettings } from './settings.ts'
 
-/** The assistant's own actions are filed under this id (reserved, like "legacy"). */
+/** The assistant's own actions are filed under this id (reserved). */
 export const ASSISTANT_PLUGIN = 'assistant'
 export const RULES_ACTION = 'assistant.rules'
 
 export interface GroupTool {
-  /** The action, such as "legacy.hue_set". */
+  /** The action, such as "hue.set". */
   action: string
-  /** The name Claude sees, such as "legacy_hue_set". */
+  /** The name Claude sees, such as "hue_set". */
   tool: string
   label: string
   description: string
@@ -25,13 +23,10 @@ export interface GroupTool {
 }
 
 export interface ToolGroup {
+  /** The plugin's id, or "assistant" for its own. */
   key: string
   name: string
   about: string
-  /** Whose tools these are. */
-  side: AreaSide
-  /** Both systems have this area, and the settings pick which side answers for it. */
-  shared: boolean
   tools: GroupTool[]
   /** A core plugin's note that it can break without notice, for the hub (not the prompt). */
   experimental?: string
@@ -76,104 +71,51 @@ export function coreRules(owner: Owner): string[] {
   ]
 }
 
-const sourceTool = (a: ActionImpl, label: string | undefined, on: boolean): GroupTool => ({
-  action: a.contract.name,
-  tool: toolName(a.contract.name),
-  label: label ?? a.contract.label ?? a.contract.name,
-  description: a.contract.description,
-  on,
-})
-
 /**
- * The assistant's tools by area, in a fixed order: v0.1's areas in its own order (each replaced
- * in place by the native plugin when the area is shared and switched to core), then v0.1's
- * ungrouped actions, then native plugins v0.1 doesn't have, then the assistant's own.
+ * The assistant's tools by area, in a fixed order: each plugin with tools, in the plugins'
+ * order, then the assistant's own.
  */
 export function toolGroups(input: {
   plugins: readonly PluginDef[]
   /** Every action core offers; only those with `tool: true` become tools. */
   actions: readonly ActionImpl[]
-  /** v0.1's groups, or null when the hub has never been reached. */
-  legacyGroups: readonly LegacyGroup[] | null
   settings: AssistantSettings
 }): ToolGroup[] {
   const { settings } = input
-  const on = (action: string) => settings.tools[action] !== false
-  const tools = input.actions.filter((a) => a.contract.tool)
   const byOwner = new Map<string, ActionImpl[]>()
-  for (const a of tools) {
+  for (const a of input.actions.filter((x) => x.contract.tool)) {
     const owner = ownerOf(a.contract.name)
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), a])
   }
-  const legacy = new Map((byOwner.get(LEGACY_PLUGIN) ?? []).map((a) => [a.contract.name, a]))
-  // A plugin answers for v0.1's area of the same key as its id.
-  const areaOf = (p: PluginDef) => p.manifest.id
-  const native = new Map(input.plugins.map((p) => [areaOf(p), p]))
+  const toolsOf = (owner: string): GroupTool[] =>
+    (byOwner.get(owner) ?? []).map((a) => ({
+      action: a.contract.name,
+      tool: toolName(a.contract.name),
+      label: a.contract.label ?? a.contract.name,
+      description: a.contract.description,
+      on: settings.tools[a.contract.name] !== false,
+    }))
 
-  const nativeGroup = (p: PluginDef, shared: boolean): ToolGroup => ({
-    key: areaOf(p),
-    name: p.manifest.name,
-    about: p.manifest.description.replace(/\.$/, ''),
-    side: 'core',
-    shared,
-    tools: (byOwner.get(p.manifest.id) ?? []).map((a) =>
-      sourceTool(a, undefined, on(a.contract.name)),
-    ),
-    ...(p.manifest.experimental === undefined ? {} : { experimental: p.manifest.experimental }),
+  const groups = input.plugins.flatMap((p): ToolGroup[] => {
+    const tools = toolsOf(p.manifest.id)
+    if (tools.length === 0) return []
+    return [
+      {
+        key: p.manifest.id,
+        name: p.manifest.name,
+        about: p.manifest.description.replace(/\.$/, ''),
+        tools,
+        ...(p.manifest.experimental === undefined ? {} : { experimental: p.manifest.experimental }),
+      },
+    ]
   })
-
-  const groups: ToolGroup[] = []
-  const placed = new Set<string>()
-  const grouped = new Set<string>()
-  for (const g of input.legacyGroups ?? []) {
-    const plugin = native.get(g.key)
-    if (plugin !== undefined && (settings.areas[g.key] ?? 'legacy') === 'core') {
-      groups.push(nativeGroup(plugin, true))
-      placed.add(g.key)
-      for (const t of g.tools) grouped.add(`${LEGACY_PLUGIN}.${t.name}`)
-      continue
-    }
-    const members = g.tools.flatMap((t) => {
-      const action = `${LEGACY_PLUGIN}.${t.name}`
-      const a = legacy.get(action)
-      if (a === undefined) return []
-      grouped.add(action)
-      return [sourceTool(a, t.label, on(action))]
-    })
-    if (plugin !== undefined) placed.add(g.key)
-    if (members.length === 0) continue
-    groups.push({
-      key: g.key,
-      name: g.name,
-      about: g.about,
-      side: 'legacy',
-      shared: plugin !== undefined,
-      tools: members,
-    })
-  }
-  const rest = [...legacy.values()].filter((a) => !grouped.has(a.contract.name))
-  if (rest.length > 0) {
-    groups.push({
-      key: LEGACY_PLUGIN,
-      name: 'v0.1',
-      about: "v0.1's other actions",
-      side: 'legacy',
-      shared: false,
-      tools: rest.map((a) => sourceTool(a, undefined, on(a.contract.name))),
-    })
-  }
-  for (const p of input.plugins) {
-    if (!placed.has(areaOf(p)) && byOwner.has(p.manifest.id)) groups.push(nativeGroup(p, false))
-  }
-  const own = byOwner.get(ASSISTANT_PLUGIN) ?? []
+  const own = toolsOf(ASSISTANT_PLUGIN)
   if (own.length > 0) {
     groups.push({
       key: ASSISTANT_PLUGIN,
       name: 'Assistant rules',
       about: 'the standing rules you follow, which the owner can teach you',
-      side: 'core',
-      shared: false,
-      tools: own.map((a) => sourceTool(a, undefined, on(a.contract.name))),
+      tools: own,
     })
   }
   return groups

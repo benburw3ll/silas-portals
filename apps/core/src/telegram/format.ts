@@ -9,7 +9,7 @@ import { TelegramError } from './client.ts'
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
 
-/** Button data core owns starts with this; anything else is v0.1's. */
+/** Button data of core's and plugins' commands starts with this, then the command. */
 export const CORE_CALLBACK = 'wb:'
 
 /** Button data of core's alerts (ADR-0015): "wa:<alert row>:<button>". */

@@ -7,7 +7,7 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 /**
  * /v1/assistant (admins only): the assistant's settings, its built-in rules, its tools by area,
  * and the system prompt and tool definitions exactly as Claude gets them. PATCH changes the
- * settings: limits and model field by field, rules, tools and areas whole.
+ * settings: limits and model field by field, rules and tools whole.
  */
 export function assistantRoutes(assistant: Assistant): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()

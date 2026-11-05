@@ -4,18 +4,14 @@ import {
   defineAction,
   implement,
   ActionError,
+  type ActionImpl,
 } from '@widgetbutler/sdk'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AssistantActions } from '../src/assistant/actions.ts'
-import { importAssistantSettings, legacyBotFile } from '../src/assistant/import-legacy.ts'
 import {
   buildSystem,
   claudeTools,
-  coreRules,
   MAX_STRICT_OPTIONAL,
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
@@ -33,36 +29,37 @@ import { AssistantStore } from '../src/assistant/store.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import type { LegacyGroup } from '../src/legacy/bridge.ts'
-import { silentLogger, tempHome, testApp, testProfile } from './helpers.ts'
+import { silentLogger, testApp, testProfile } from './helpers.ts'
 
 const TODAY = '2026-11-03'
 
-/** v0.1-shaped actions for the bridge's side of the groups, synthetic. */
-const legacyAction = (name: string, description = `v0.1's ${name}.`) =>
+/** A synthetic plugin's action, "lamp.<name>". */
+const lampAction = (name: string, input: z.ZodObject = z.object({}), label?: string) =>
   implement(
     defineAction({
-      name: `legacy.${name}`,
-      description,
-      input: z.object({}),
+      name: `lamp.${name}`,
+      ...(label === undefined ? {} : { label }),
+      description: `The lamp's ${name}.`,
+      input,
       output: z.unknown(),
       mutates: true,
     }),
     () => ({ ok: true }),
   )
 
-const HUE: LegacyGroup = {
-  key: 'hue',
-  name: 'Hue',
-  about: 'smart lights',
-  tools: [{ name: 'hue_set', label: 'Lights' }, { name: 'hue_mood' }],
-}
-
-const LEGACY_GROUPS: LegacyGroup[] = [
-  HUE,
-  { key: 'usage', name: 'Usage', about: 'AI spend', tools: [{ name: 'ai_usage' }] },
-  { key: 'bot', name: 'Bot rules', about: 'the standing rules', tools: [{ name: 'bot_rules' }] },
-]
+/** A synthetic plugin with these actions. */
+const lampPlugin = (actions: readonly ActionImpl[]) =>
+  definePlugin({
+    manifest: defineManifest({
+      id: 'lamp',
+      name: 'Lamp',
+      version: '0.1.0',
+      description: 'A desk lamp.',
+      apiVersion: 1,
+      experimental: 'It uses an unofficial API.',
+    }),
+    actions,
+  })
 
 const usagePlugin = definePlugin({
   manifest: defineManifest({
@@ -142,16 +139,16 @@ describe('cleanSettings (v0.1’s clean())', () => {
     expect(c?.from).toBe('hub')
   })
 
-  it('keeps only switched-off tools with real names, and known area sides', () => {
+  it('keeps only switched-off tools with real names, and drops fields no longer used', () => {
     const s = cleanSettings(
       {
-        tools: { 'legacy.hue_mood': false, 'usage.status': true, 'Bad Name': false, nodot: false },
-        areas: { usage: 'core', hue: 'sideways', 'Bad-Id': 'core' },
+        tools: { 'hue.mood': false, 'usage.status': true, 'Bad Name': false, nodot: false },
+        areas: { usage: 'core' },
       },
       TODAY,
     )
-    expect(s.tools).toEqual({ 'legacy.hue_mood': false })
-    expect(s.areas).toEqual({ usage: 'core' })
+    expect(s.tools).toEqual({ 'hue.mood': false })
+    expect(s).not.toHaveProperty('areas')
   })
 
   it('starts with v0.1’s two style rules, with fixed ids', () => {
@@ -223,87 +220,66 @@ const settingsWith = (patch: Partial<AssistantSettings> = {}): AssistantSettings
   ...patch,
 })
 
-const ACTIONS = [
-  legacyAction('hue_set'),
-  legacyAction('hue_mood'),
-  legacyAction('ai_usage'),
-  legacyAction('get_status'),
-  ...usagePlugin.actions,
-]
+const LAMP = lampPlugin([lampAction('set', z.object({}), 'Lights'), lampAction('mood')])
+const PLUGINS = [LAMP, usagePlugin]
+const ACTIONS = PLUGINS.flatMap((p) => p.actions)
 
 describe('toolGroups', () => {
-  it('lists v0.1’s areas in its order, an area both have once, and v0.1’s strays last', () => {
-    const groups = toolGroups({
-      plugins: [usagePlugin],
-      actions: ACTIONS,
-      legacyGroups: LEGACY_GROUPS,
-      settings: settingsWith(),
+  it('lists each plugin with tools in the plugins’ order, then the assistant’s own', async () => {
+    const own = new AssistantActions({
+      store: await openStore(),
+      assistant: () => {
+        throw new Error('not used')
+      },
+    }).actions
+    const empty = definePlugin({
+      manifest: defineManifest({
+        id: 'empty',
+        name: 'Empty',
+        version: '0.1.0',
+        description: 'No tools.',
+        apiVersion: 1,
+      }),
     })
-    expect(groups.map((g) => [g.key, g.side, g.shared, g.tools.map((t) => t.action)])).toEqual([
-      ['hue', 'legacy', false, ['legacy.hue_set', 'legacy.hue_mood']],
-      ['usage', 'legacy', true, ['legacy.ai_usage']],
-      // get_status is in no v0.1 group here; bot_rules isn't bridged, so "bot" is left out.
-      ['legacy', 'legacy', false, ['legacy.get_status']],
+    const groups = toolGroups({
+      plugins: [...PLUGINS, empty],
+      actions: [...ACTIONS, ...own],
+      settings: settingsWith({ tools: { 'lamp.mood': false } }),
+    })
+    expect(groups.map((g) => [g.key, g.tools.map((t) => [t.action, t.on])])).toEqual([
+      [
+        'lamp',
+        [
+          ['lamp.set', true],
+          ['lamp.mood', false],
+        ],
+      ],
+      ['usage', [['usage.status', true]]],
+      ['assistant', [['assistant.rules', true]]],
     ])
+    expect(groups[0]).toMatchObject({
+      name: 'Lamp',
+      about: 'A desk lamp',
+      experimental: 'It uses an unofficial API.',
+    })
     expect(groups[0]?.tools[0]).toEqual({
-      action: 'legacy.hue_set',
-      tool: 'legacy_hue_set',
+      action: 'lamp.set',
+      tool: 'lamp_set',
       label: 'Lights',
-      description: "v0.1's hue_set.",
+      description: "The lamp's set.",
       on: true,
     })
-  })
-
-  it('puts the native plugin in the area’s place once it is switched to core', () => {
-    const groups = toolGroups({
-      plugins: [usagePlugin],
-      actions: ACTIONS,
-      legacyGroups: LEGACY_GROUPS,
-      settings: settingsWith({ areas: { usage: 'core' }, tools: { 'legacy.hue_mood': false } }),
-    })
-    expect(groups.map((g) => [g.key, g.side, g.shared])).toEqual([
-      ['hue', 'legacy', false],
-      ['usage', 'core', true],
-      ['legacy', 'legacy', false],
-    ])
-    expect(groups[1]).toMatchObject({
-      name: 'Usage',
-      about: 'Claude and Codex limits and API spend',
-    })
-    expect(groups[1]?.tools).toEqual([
-      expect.objectContaining({ action: 'usage.status', label: 'Read usage', on: true }),
-    ])
-    expect(groups[0]?.tools.map((t) => t.on)).toEqual([true, false])
-  })
-
-  it('without v0.1, lists every bridged action together and each native plugin', () => {
-    const groups = toolGroups({
-      plugins: [usagePlugin],
-      actions: ACTIONS,
-      legacyGroups: null,
-      settings: settingsWith(),
-    })
-    expect(groups.map((g) => g.key)).toEqual(['legacy', 'usage'])
+    expect(groups[1]).not.toHaveProperty('experimental')
   })
 })
 
 describe('claudeTools', () => {
   it('marks at most 20 tools strict, the ones that take input, in prompt order', () => {
-    const withInput = (i: number) =>
-      implement(
-        defineAction({
-          name: `legacy.set_${String(i)}`,
-          description: 'Takes input.',
-          input: z.object({ value: z.string() }),
-          output: z.unknown(),
-        }),
-        () => ({}),
-      )
-    const actions = [legacyAction('status'), ...Array.from({ length: 24 }, (_, i) => withInput(i))]
+    const withInput = (i: number) => lampAction(`set_${String(i)}`, z.object({ value: z.string() }))
+    const actions = [lampAction('status'), ...Array.from({ length: 24 }, (_, i) => withInput(i))]
     const groups = toolGroups({
-      plugins: [],
+      plugins: [lampPlugin(actions)],
       actions,
-      legacyGroups: null,
       settings: settingsWith(),
     })
     const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
@@ -321,40 +297,29 @@ describe('claudeTools', () => {
   it('keeps strict tools within 24 optional and 16 union-typed parameters in all', () => {
     // Each takes 5 optional fields, 2 of them nullable (unions): 4 fit the optional budget.
     const optional = (i: number) =>
-      implement(
-        defineAction({
-          name: `legacy.opt_${String(i)}`,
-          description: 'Optional input.',
-          input: z.object({
-            a: z.string().optional(),
-            b: z.number().optional(),
-            c: z.boolean().optional(),
-            d: z.string().nullable().optional(),
-            e: z.number().nullable().optional(),
-          }),
-          output: z.unknown(),
+      lampAction(
+        `opt_${String(i)}`,
+        z.object({
+          a: z.string().optional(),
+          b: z.number().optional(),
+          c: z.boolean().optional(),
+          d: z.string().nullable().optional(),
+          e: z.number().nullable().optional(),
         }),
-        () => ({}),
       )
     // Each has 2 required nullable fields: unions without optionals.
     const nullable = (i: number) =>
-      implement(
-        defineAction({
-          name: `legacy.null_${String(i)}`,
-          description: 'Nullable input.',
-          input: z.object({ x: z.string().nullable(), y: z.number().nullable() }),
-          output: z.unknown(),
-        }),
-        () => ({}),
+      lampAction(
+        `null_${String(i)}`,
+        z.object({ x: z.string().nullable(), y: z.number().nullable() }),
       )
     const actions = [
       ...Array.from({ length: 6 }, (_, i) => optional(i)),
       ...Array.from({ length: 6 }, (_, i) => nullable(i)),
     ]
     const groups = toolGroups({
-      plugins: [],
+      plugins: [lampPlugin(actions)],
       actions,
-      legacyGroups: null,
       settings: settingsWith(),
     })
     const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
@@ -368,11 +333,11 @@ describe('claudeTools', () => {
     )
     expect(total.optional).toBeLessThanOrEqual(MAX_STRICT_OPTIONAL)
     expect(total.unions).toBeLessThanOrEqual(MAX_STRICT_UNIONS)
-    expect(strictCost(toolsByName(tools, 'legacy_opt_0'))).toEqual({ optional: 5, unions: 2 })
+    expect(strictCost(toolsByName(tools, 'lamp_opt_0'))).toEqual({ optional: 5, unions: 2 })
     // 4 optional tools (20 optional, 8 unions), then 4 nullable ones (8 more unions).
     expect(strict.map((t) => t.name)).toEqual([
-      ...[0, 1, 2, 3].map((i) => `legacy_opt_${String(i)}`),
-      ...[0, 1, 2, 3].map((i) => `legacy_null_${String(i)}`),
+      ...[0, 1, 2, 3].map((i) => `lamp_opt_${String(i)}`),
+      ...[0, 1, 2, 3].map((i) => `lamp_null_${String(i)}`),
     ])
     expect(tools).toHaveLength(12)
   })
@@ -388,89 +353,23 @@ describe('buildSystem', () => {
     units: { weight: 'lb', length: 'in', temperature: 'f' },
   })
 
-  it('matches v0.1’s buildSystem() for the same settings, apart from the documented changes', async () => {
-    // v0.1's own code: hub/rules.mjs only reads its file when called without settings.
-    const rulesUrl = pathToFileURL(join(import.meta.dirname, '../../../hub/rules.mjs')).href
-    const legacy = (await import(rulesUrl)) as {
-      buildSystem: (groups: unknown[], s: unknown) => string
-    }
-    const v01 = legacy.buildSystem(
-      [
-        { name: 'Hue', about: 'smart lights', tools: ['hue_set', 'hue_mood'] },
-        { name: 'Widget programs', about: 'the widgets themselves', tools: ['get_status'] },
-        {
-          name: 'Bot rules',
-          about: 'the standing rules you follow, which the owner can teach you',
-          tools: ['bot_rules'],
-        },
+  it('lists the areas and rules, and leaves out switched-off tools, empty areas, and the rules rule without its tool', () => {
+    const settings = settingsWith({
+      tools: { 'lamp.set': false, 'lamp.mood': false },
+      rules: [
+        { id: 'a', text: 'Keep it short.', on: true, from: 'hub', added: TODAY },
+        { id: 'b', text: 'Off one.', on: false, from: 'hub', added: TODAY },
       ],
-      {
-        owner: 'Sam',
-        rules: [
-          { id: 'a', text: 'Keep it short.', on: true },
-          { id: 'b', text: 'Off one.', on: false },
-        ],
-        tools: { hue_mood: false },
-      },
-    )
-    const groups = toolGroups({
-      plugins: [],
-      actions: [
-        ...ACTIONS.filter((a) => a.contract.name !== 'legacy.ai_usage'),
-        ...new AssistantActions({
-          store: await openStore(),
-          assistant: () => {
-            throw new Error('not used')
-          },
-        }).actions,
-      ],
-      legacyGroups: [
-        HUE,
-        {
-          key: 'programs',
-          name: 'Widget programs',
-          about: 'the widgets themselves',
-          tools: [{ name: 'get_status' }],
-        },
-      ],
-      settings: settingsWith({ tools: { 'legacy.hue_mood': false } }),
     })
-    const core = buildSystem(
-      groups,
-      settingsWith({
-        rules: [
-          { id: 'a', text: 'Keep it short.', on: true, from: 'hub', added: TODAY },
-          { id: 'b', text: 'Off one.', on: false, from: 'hub', added: TODAY },
-        ],
-      }),
-      owner,
-    )
-    const [profileLine] = coreRules(owner).slice(-1)
-    const documented = core
-      // Tools are actions: v0.1's are bridged as legacy.<name>, and bot_rules is assistant.rules.
-      .replaceAll('legacy_', '')
-      .replaceAll('assistant_rules', 'bot_rules')
-      .replace('- Assistant rules: ', '- Bot rules: ')
-      // Core's results have no ok field: a call succeeds or fails.
-      .replace('its tool call succeeded', 'its tool returned ok:true')
-      // The profile's time zone and units, which v0.1 kept as default rules.
-      .replace(`\n- ${profileLine ?? ''}`, '')
-    expect(documented).toBe(v01)
-  })
-
-  it('leaves out switched-off tools, empty areas, and the rules rule without its tool', () => {
-    const settings = settingsWith({ tools: { 'legacy.hue_set': false, 'legacy.hue_mood': false } })
-    const groups = toolGroups({
-      plugins: [],
-      actions: ACTIONS,
-      legacyGroups: LEGACY_GROUPS,
-      settings,
-    })
+    const groups = toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings })
     const system = buildSystem(groups, settings, owner)
-    expect(system).not.toContain('- Hue:')
-    expect(system).toContain('- Usage: AI spend: legacy_ai_usage')
+    expect(system).toMatch(/^You are Sam's personal assistant in WidgetButler/)
+    expect(system).not.toContain('- Lamp:')
+    expect(system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(system).not.toContain('assistant_rules')
-    expect(system).not.toContain('own rules')
+    expect(system).toContain("\n\nSam's own rules (follow these too")
+    expect(system).toContain('- Keep it short.')
+    expect(system).not.toContain('Off one.')
     expect(system).toContain(
       "- Give times in Sam's time zone (Europe/Oslo) and use their units: weight in lb, length in in, temperature in °F.",
     )
@@ -478,12 +377,7 @@ describe('buildSystem', () => {
 
   it('names "the owner" until the profile has a name, and adds the about-me only when asked', () => {
     const nameless = testProfile({ name: '', aboutMe: 'Likes tea.' })
-    const groups = toolGroups({
-      plugins: [],
-      actions: ACTIONS,
-      legacyGroups: null,
-      settings: settingsWith(),
-    })
+    const groups = toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings: settingsWith() })
     const plain = buildSystem(
       groups,
       settingsWith({ rules: [{ id: 'a', text: 'Be kind.', on: true, from: 'hub', added: TODAY }] }),
@@ -505,65 +399,6 @@ describe('buildSystem', () => {
   })
 })
 
-describe('importAssistantSettings', () => {
-  let root: string
-  let cleanup: () => Promise<void>
-  beforeEach(async () => {
-    ;({ home: root, cleanup } = await tempHome())
-    await mkdir(join(root, 'data', 'hub'), { recursive: true })
-  })
-  afterEach(async () => {
-    await cleanup()
-  })
-
-  const BOT = {
-    owner: 'Sam',
-    rules: [
-      { id: 'r1', text: 'Keep it short.', on: true, from: 'default', added: '2026-11-01' },
-      { id: 'r2', text: 'Say hi.', on: false, from: 'panel', added: '2026-11-02' },
-      { id: 'r3', text: 'Use metric.', on: true, from: 'telegram', added: '2026-11-02' },
-    ],
-    tools: { hue_mood: false, bot_rules: false, ai_usage: true },
-    alerts: { hue_on_hours: 3 },
-    limits: { asks_per_day: 900, memory_turns: 4 },
-  }
-
-  it('brings over rules, switches and limits once, and again only when asked', async () => {
-    await writeFile(legacyBotFile(root), '﻿' + JSON.stringify(BOT))
-    const store = await openStore()
-    await store.update({ model: { effort: 'medium' } })
-    expect(await importAssistantSettings(store, root, silentLogger())).toBe('already-saved')
-
-    expect(await importAssistantSettings(store, root, silentLogger(), { overwrite: true })).toBe(
-      'imported',
-    )
-    const s = store.get()
-    expect(s.rules.map((r) => [r.id, r.on, r.from, r.added])).toEqual([
-      ['r1', true, 'default', '2026-11-01'],
-      ['r2', false, 'hub', '2026-11-02'],
-      ['r3', true, 'chat', '2026-11-02'],
-    ])
-    expect(s.tools).toEqual({ 'legacy.hue_mood': false, 'assistant.rules': false })
-    expect(s.limits).toEqual({ asksPerDay: 500, memoryTurns: 4 })
-    // Core's own fields stay as they were.
-    expect(s.model.effort).toBe('medium')
-
-    await importAssistantSettings(store, root, silentLogger(), { overwrite: true })
-    expect(store.get()).toEqual(s)
-  })
-
-  it('imports by itself into settings never saved, and says when the file is missing or broken', async () => {
-    const store = await openStore()
-    expect(await importAssistantSettings(store, root, silentLogger())).toBe('missing')
-    await writeFile(legacyBotFile(root), '{ not json')
-    expect(await importAssistantSettings(store, root, silentLogger())).toBe('invalid')
-    expect(store.updatedAt).toBeNull()
-    await writeFile(legacyBotFile(root), JSON.stringify(BOT))
-    expect(await importAssistantSettings(store, root, silentLogger())).toBe('imported')
-    expect(await importAssistantSettings(store, root, silentLogger())).toBe('already-saved')
-  })
-})
-
 describe('/v1/assistant and assistant.rules', () => {
   it('shows admins the settings, groups and exact prompt, and refuses everyone else', async () => {
     const t = await testApp({ plugins: [usagePlugin] })
@@ -577,8 +412,8 @@ describe('/v1/assistant and assistant.rules', () => {
       userTurn: string
       coreRules: string[]
     }
-    // Without v0.1, usage is core's own area, and the rules tool comes last. A tool that takes
-    // no input gains nothing from strict mode.
+    // The plugin's area, then the rules tool. A tool that takes no input gains nothing from
+    // strict mode.
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
       ['usage_status', undefined],
       ['assistant_rules', true],

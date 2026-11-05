@@ -1,17 +1,11 @@
 // Core's own scheduled jobs.
 import type { Db } from '../db/client.ts'
 import { runScheduledBackup } from '../db/backup.ts'
-import type { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import type { ScheduledJob } from './scheduler.ts'
 
-export function coreJobs(deps: {
-  db: Db
-  backups: string
-  log: Logger
-  bridge: LegacyBridge | null
-}): ScheduledJob[] {
-  const jobs: ScheduledJob[] = [
+export function coreJobs(deps: { db: Db; backups: string; log: Logger }): ScheduledJob[] {
+  return [
     {
       name: 'core.backup',
       description: 'Backs up the database every night, keeping 7 daily and 4 weekly copies.',
@@ -24,18 +18,4 @@ export function coreJobs(deps: {
       },
     },
   ]
-  const { bridge } = deps
-  if (bridge !== null) {
-    jobs.push({
-      name: 'core.legacyActions',
-      description: 'Re-reads the v0.1 hub’s actions, so new or removed ones show up as legacy.*.',
-      schedule: '*/5 * * * *',
-      catchUp: false,
-      timeoutMs: 30_000,
-      run: async (signal) => {
-        await bridge.refresh(signal)
-      },
-    })
-  }
-  return jobs
 }

@@ -90,7 +90,6 @@ export const AssistantSettings = z.object({
     }),
   ),
   tools: z.record(z.string(), z.literal(false)),
-  areas: z.record(z.string(), z.enum(['legacy', 'core'])),
   limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number() }),
   model: z.object({ model: z.string(), effort: z.string(), maxTokens: z.number() }),
   aboutMe: z.boolean(),
@@ -107,8 +106,6 @@ export const AssistantView = z.object({
       key: z.string(),
       name: z.string(),
       about: z.string(),
-      side: z.enum(['legacy', 'core']),
-      shared: z.boolean(),
       /** A plugin on an unofficial API: one sentence on why it may break. */
       experimental: z.string().optional(),
       tools: z.array(

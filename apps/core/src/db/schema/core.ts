@@ -90,7 +90,7 @@ export const aiUsage = sqliteTable(
  * Where each widget window sits (M2.5), saved by the shell when one is dragged. One row per
  * widget for each set of connected monitors (a "setup"), so docked and undocked each keep their
  * own arrangement. x and y are logical pixels from the top-left of the monitor's work area. The
- * setup "legacy" holds v0.1's position instead, in v0.1's coordinates (layout/import-legacy.ts).
+ * setup "legacy" holds v0.1's position instead, in v0.1's coordinates, imported at the cutover.
  */
 export const layoutPositions = sqliteTable(
   'layout_positions',

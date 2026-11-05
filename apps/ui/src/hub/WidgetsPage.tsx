@@ -33,7 +33,7 @@ export function WidgetsPage() {
             {[...plugins].map(([id, count]) => (
               <li key={id}>
                 <span>
-                  {id === 'legacy' ? 'v0.1 (bridged)' : id}
+                  {id}
                   {experimental.has(id) && (
                     <small className={styles.experimental}>
                       experimental: {experimental.get(id)}

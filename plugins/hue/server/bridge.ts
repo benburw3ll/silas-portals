@@ -109,7 +109,7 @@ export interface HueBridge {
 }
 
 export const NOT_SET_UP =
-  "The Hue bridge isn't set up in WidgetButler yet: run `cli secrets import-legacy` to copy it from v0.1."
+  "The Hue bridge isn't set up in WidgetButler yet: store it with `cli secrets set hue.bridge` (JSON with `bridge` and `username`)."
 
 /** The bridge, from the plugin's secret. */
 export async function openBridge(ctx: PluginContext, fetchFn: Fetch): Promise<HueBridge> {

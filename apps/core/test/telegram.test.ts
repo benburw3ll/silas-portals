@@ -39,10 +39,7 @@ const press = (data: string, chat = CHAT): TgUpdate => ({
 const noWait = () => Promise.resolve()
 
 /** A service over a test app's fake client and store, switched on, with the waits removed. */
-async function serviceFor(
-  t: TestApp,
-  opts: { interlock?: () => Promise<string | null>; client?: FakeTelegramClient } = {},
-) {
+async function serviceFor(t: TestApp, opts: { client?: FakeTelegramClient } = {}) {
   const client = opts.client ?? t.fakeTelegram
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on' })
@@ -50,14 +47,8 @@ async function serviceFor(
     bot: { key: 'dev', client: 'fake' },
     client,
     store,
-    dispatch: new TelegramDispatch({
-      client,
-      assistant: t.assistant,
-      log: silentLogger(),
-      forwarder: null,
-    }),
+    dispatch: new TelegramDispatch({ client, assistant: t.assistant, log: silentLogger() }),
     log: silentLogger(),
-    interlock: opts.interlock ?? (() => Promise.resolve(null)),
     sleep: noWait,
   })
   return { service, store, client }
@@ -179,16 +170,6 @@ describe('Telegram polling', () => {
     expect(service.status().state).toBe('polling')
   })
 
-  it('refuses to poll while the interlock says another poller may hold the token', async () => {
-    const t = await testApp()
-    const { service, client } = await serviceFor(t, {
-      interlock: () => Promise.resolve('v0.1 still polls'),
-    })
-    await started(service)
-    expect(service.status()).toMatchObject({ state: 'blocked', reason: 'v0.1 still polls' })
-    expect(client.calls).toEqual([])
-  })
-
   it('stops when no bot token is stored', async () => {
     const t = await testApp()
     const client = new FakeTelegramClient()
@@ -210,9 +191,9 @@ describe('Telegram commands', () => {
     ;({ client } = await serviceFor(t))
   })
   const dispatch = () =>
-    new TelegramDispatch({ client, assistant: t.assistant, log: silentLogger(), forwarder: null })
+    new TelegramDispatch({ client, assistant: t.assistant, log: silentLogger() })
   const say = async (s: string) => {
-    await dispatch().message(CHAT, text(s), s, new AbortController().signal)
+    await dispatch().message(CHAT, s, new AbortController().signal)
     return client.sent.at(-1)?.text
   }
 
@@ -234,14 +215,11 @@ describe('Telegram commands', () => {
     expect(await say('/help')).toMatch(/^<b>WidgetButler<\/b>\n/)
   })
 
-  it('says a v0.1 command or button isn’t here while v0.1 isn’t connected', async () => {
-    expect(await say('/hue off')).toBe(
-      "That command isn't in the new WidgetButler yet, and v0.1 isn't connected to it.",
-    )
+  it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {
+    expect(await say('/status')).toBe('Unknown command. /help lists what I can do.')
     await dispatch().callback(CHAT, press('hoff:3'), 'cb1', 'hoff:3', new AbortController().signal)
-    expect(client.sent.at(-1)?.text).toBe(
-      "That button isn't in the new WidgetButler yet, and v0.1 isn't connected to it.",
-    )
+    expect(client.sent.at(-1)?.text).toBe('That button no longer works. /help lists what I can do.')
+    expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)
   })
 
   it('passes an error the owner can act on, and hides one that is a bug', async () => {
@@ -254,8 +232,7 @@ describe('Telegram commands', () => {
       client,
       assistant: failing.assistant,
       log: silentLogger(),
-      forwarder: null,
-    }).message(CHAT, text('hi'), 'hi', new AbortController().signal)
+    }).message(CHAT, 'hi', new AbortController().signal)
     expect(client.sent.at(-1)?.text).toBe("⚠️ Something went wrong. The details are in core's log.")
   })
 
@@ -286,12 +263,11 @@ describe('Plugin commands (ADR-0014)', () => {
       client,
       assistant: t.assistant,
       log: silentLogger(),
-      forwarder: null,
       commands: new PluginCommands(t.host, silentLogger()),
     })
     const signal = new AbortController().signal
     const say = async (s: string) => {
-      await dispatch.message(CHAT, text(s), s, signal)
+      await dispatch.message(CHAT, s, signal)
       return client.sent.at(-1)
     }
     const tap = async (data: string) => {
@@ -476,25 +452,18 @@ describe('Telegram in a running core', () => {
     })
   })
 
-  it('cli: enables only with a token, and never the live bot while v0.1 may poll it', async () => {
+  it('cli: enables only with a token', async () => {
     const config = testConfig(home)
     const core = await startCore(config, { stdout: false })
     await core.stop('prepared')
     await expect(setTelegramMode(config, 'on')).rejects.toThrow(
-      /No "telegram\.dev-bot-token" bot token is stored/,
+      /No "telegram\.dev-bot-token" bot token is stored\. Run "cli secrets set telegram\.dev-bot-token"/,
     )
+    expect((await telegramStatus(config)).mode).toBe('off')
 
     const again = await startCore(config, { stdout: false })
     await again.secrets.set('telegram.dev-bot-token', ['synthetic', 'bot', 'token'].join('-'))
-    await again.secrets.set('telegram.bot-token', ['synthetic', 'live', 'token'].join('-'))
     await again.stop('prepared')
-    const live = { ...config, telegramKey: 'live' as const, legacyRoot: home }
-    await expect(setTelegramMode(live, 'on')).rejects.toThrow(
-      // No hub answers in tests, and the legacy root has no config.json switching it off.
-      /Telegram stays off: v0\.1’s hub isn’t answering/,
-    )
-    expect((await telegramStatus(live)).mode).toBe('off')
-
     expect(await setTelegramMode(config, 'on')).toEqual({
       mode: 'on',
       key: 'dev',

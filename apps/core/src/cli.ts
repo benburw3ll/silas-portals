@@ -4,41 +4,23 @@ import { formatUsd } from './ai/budget.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { importLedger } from './ops/ai.ts'
 import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
-import { importAssistant } from './ops/assistant.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
-import { importLayout, listLayout } from './ops/layout.ts'
+import { listLayout } from './ops/layout.ts'
 import { listPlugins } from './ops/plugins.ts'
-import { importSecrets, listSecrets } from './ops/secrets.ts'
-import { RING_TOKEN_SECRET } from './secrets/import-legacy.ts'
-import {
-  importTelegram,
-  setTelegramMode,
-  telegramStatus,
-  type TelegramReport,
-} from './ops/telegram.ts'
+import { listSecrets, setSecret } from './ops/secrets.ts'
+import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
 
 const USAGE = `Usage: cli <command>
 
   doctor                               Check the data home, database, keys, secrets, profile,
-                                       AI spend, the running core and v0.1. Exits 1 on a failure.
+                                       AI spend and the running core. Exits 1 on a failure.
   secrets list                         Names of the stored secrets (never their values).
-  secrets import-legacy [--overwrite] [--with-telegram] [--with-whoop-tokens] [--with-ring-token]
-                                       Copy v0.1's Claude, Hue and WHOOP client secrets and the dev
-                                       bot's token. Only at their cutovers: the live bot's token
-                                       (--with-telegram) and WHOOP's rotating tokens
-                                       (--with-whoop-tokens: needs v0.1's WHOOP widget stopped,
-                                       and renames v0.1's file to .migrated). Ring's the same way
-                                       (--with-ring-token: needs v0.1's ring and ringserver
-                                       stopped).
+  secrets set <name>                   Store a secret, such as anthropic.api-key or
+                                       telegram.bot-token, read from stdin (never an argument),
+                                       then restart the shell.
   plugins list                         Each plugin, and whether it's experimental.
   layout list                          Each widget's lock and saved places.
-  layout import-legacy <widget>...     Bring widgets' places and locks over from v0.1 (at their
-                                       cutover), then restart the shell.
-  assistant import-legacy [--overwrite]
-                                       Copy v0.1's bot rules, tool switches and limits into the
-                                       assistant (once by itself; --overwrite at the Telegram
-                                       cutover), then restart the shell.
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
@@ -48,8 +30,7 @@ const USAGE = `Usage: cli <command>
                                        counting them. Running it again adds nothing.
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
-                                       Enabling refuses while v0.1 may still poll the same bot.
-  telegram import-legacy               Copy v0.1's chat and update offset (at the cutover).
+                                       Enabling needs the bot's token stored.
 
 The data home and the rest come from the same WIDGETBUTLER_* variables as core.`
 
@@ -80,6 +61,12 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
 
+  if (command === 'secrets' && sub === 'set' && rest.length === 1 && rest[0] !== undefined) {
+    const s = await setSecret(config, rest[0], await readStdin())
+    console.log(`${s.name}  stored (updated ${s.updatedAt}); restart the shell to use it.`)
+    return 0
+  }
+
   if (command === 'layout' && sub === 'list' && rest.length === 0) {
     const widgets = await listLayout(config)
     if (widgets.length === 0) console.log('No layout saved yet.')
@@ -97,55 +84,6 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`${p.id.padEnd(12)} ${p.name}`)
       if (p.experimental !== null) console.log(`${''.padEnd(13)}experimental: ${p.experimental}`)
     }
-    return 0
-  }
-
-  if (command === 'layout' && sub === 'import-legacy') {
-    for (const r of await importLayout(config, rest)) {
-      console.log(`${r.widget}  place: ${r.position}  lock: ${r.lock}`)
-    }
-    return 0
-  }
-
-  const overwrite = rest.length === 1 && rest[0] === '--overwrite'
-  const flags = new Set(rest)
-  const secretFlags = ['--overwrite', '--with-telegram', '--with-whoop-tokens', '--with-ring-token']
-  if (
-    command === 'secrets' &&
-    sub === 'import-legacy' &&
-    rest.every((f) => secretFlags.includes(f)) &&
-    flags.size === rest.length
-  ) {
-    const opts = {
-      overwrite: flags.has('--overwrite'),
-      withTelegram: flags.has('--with-telegram'),
-      withWhoopTokens: flags.has('--with-whoop-tokens'),
-      withRingToken: flags.has('--with-ring-token'),
-    }
-    const rotating = new Set(['whoop.tokens', RING_TOKEN_SECRET])
-    let refused = false
-    for (const r of await importSecrets(config, opts)) {
-      const note =
-        r.status === 'running'
-          ? r.name === RING_TOKEN_SECRET
-            ? "; stop v0.1's ring and ringserver through its hub first"
-            : "; stop v0.1's widget through its hub first"
-          : rotating.has(r.name) && r.status === 'imported'
-            ? "; v0.1's file renamed to .migrated"
-            : ''
-      refused ||= r.status === 'running'
-      console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file}${note})`)
-    }
-    return refused ? 1 : 0
-  }
-
-  if (command === 'assistant' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {
-    const result = await importAssistant(config, overwrite)
-    console.log(
-      result === 'already-saved'
-        ? 'already-saved  (the assistant has settings; --overwrite replaces them with v0.1’s)'
-        : `${result}  (from data\\hub\\bot.json)`,
-    )
     return 0
   }
 
@@ -186,12 +124,6 @@ async function run(args: readonly string[]): Promise<number> {
       show(await telegramStatus(config))
       return 0
     }
-    if (sub === 'import-legacy') {
-      const { result, report } = await importTelegram(config)
-      console.log(`${result}  (from data\\hub\\config.json)`)
-      show(report)
-      return 0
-    }
     if (sub === 'enable' || sub === 'disable') {
       show(await setTelegramMode(config, sub === 'enable' ? 'on' : 'off'))
       console.log('\nRestart the shell for it to take effect.')
@@ -211,6 +143,13 @@ async function run(args: readonly string[]): Promise<number> {
 
   console.error(USAGE)
   return 2
+}
+
+/** All of stdin: a pipe, or what is typed up to Ctrl+Z (Windows) or Ctrl+D. */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 run(process.argv.slice(2)).then(
