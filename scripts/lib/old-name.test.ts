@@ -6,7 +6,12 @@ const old = ['Widget', 'Butler'].join('')
 
 describe('scanOldName', () => {
   it('finds the old name in any spelling, in code and docs alike', () => {
-    const text = ['fine', `the ${old} hub`, `${old.toLowerCase()}.db`, 'widget butler'].join('\n')
+    const text = [
+      'fine',
+      `the ${old} hub`,
+      `${old.toLowerCase()}.db`,
+      ['widget', 'butler'].join(' '),
+    ].join('\n')
     expect(scanOldName('apps/core/src/x.ts', text).map((f) => f.line)).toEqual([2, 3, 4])
     expect(scanOldName('README.md', old)).toEqual([{ file: 'README.md', line: 1 }])
   })
