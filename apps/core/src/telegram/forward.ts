@@ -7,20 +7,29 @@ import type { LegacyBridge } from '../legacy/bridge.ts'
 import type { Logger } from '../log.ts'
 import type { Button, TgUpdate } from './client.ts'
 import type { Forwarder } from './dispatch.ts'
-import type { Reply } from './format.ts'
+import { CORE_CALLBACK, type Reply } from './format.ts'
 
-/** v0.1's commands, for /help while they still live there (its own HELP's lines). */
-export const LEGACY_COMMANDS: readonly string[] = [
-  '/status — which widgets are running',
-  '/restart &lt;widget&gt; — restart a widget',
-  '/hue on|off|&lt;scene&gt; — Hue lights',
-  '/ring snap — latest doorbell snapshot · /ring events — recent Ring events',
-  '/usage — AI usage summary',
-  '/meal — today’s meal checklist · /check &lt;item&gt; · /endday · /plan &lt;change&gt;',
-  '/show [widget|all], /hide [widget|all] — show or hide widgets',
+/**
+ * v0.1's commands, for /help while they still live there (its own HELP's lines), each with the
+ * command a plugin answers in core once it's cut over (ADR-0014).
+ */
+export const LEGACY_COMMANDS: readonly { command: string; line: string }[] = [
+  { command: 'status', line: '/status — which widgets are running' },
+  { command: 'restart', line: '/restart &lt;widget&gt; — restart a widget' },
+  { command: 'hue', line: '/hue on|off|&lt;scene&gt; — Hue lights' },
+  {
+    command: 'ring',
+    line: '/ring snap — latest doorbell snapshot · /ring events — recent Ring events',
+  },
+  { command: 'usage', line: '/usage — AI usage summary' },
+  {
+    command: 'meal',
+    line: '/meal — today’s meal checklist · /check &lt;item&gt; · /endday · /plan &lt;change&gt;',
+  },
+  { command: 'show', line: '/show [widget|all], /hide [widget|all] — show or hide widgets' },
 ]
 
-/** v0.1's /help buttons; their presses are v0.1's too. */
+/** v0.1's /help buttons; their presses are v0.1's too, unless a plugin took the command over. */
 export const LEGACY_HELP_BUTTONS: readonly (readonly Button[])[] = [
   [
     { text: 'Status', callback_data: 'cmd:/status' },
@@ -33,10 +42,23 @@ export const LEGACY_HELP_BUTTONS: readonly (readonly Button[])[] = [
   ],
 ]
 
-export const legacyHelp = (): Reply => ({
-  text: `<b>Still in v0.1</b>\n${LEGACY_COMMANDS.join('\n')}`,
-  buttons: LEGACY_HELP_BUTTONS.map((row) => [...row]),
-})
+/**
+ * v0.1's part of /help. A command a cut-over plugin answers in core (`inCore`) leaves the list, and
+ * its button runs core's command ("wb:/meal") instead of v0.1's ("cmd:/meal"), so it never
+ * answers from v0.1's stale files. In shadow mode, or after a rollback, both stay v0.1's.
+ */
+export function legacyHelp(inCore: (command: string) => boolean = () => false): Reply {
+  const lines = LEGACY_COMMANDS.filter((c) => !inCore(c.command)).map((c) => c.line)
+  const buttons = LEGACY_HELP_BUTTONS.map((row) =>
+    row.map((b) => {
+      const command = /^cmd:\/([a-z_]+)$/.exec(b.callback_data)?.[1]
+      return command !== undefined && inCore(command)
+        ? { text: b.text, callback_data: `${CORE_CALLBACK}/${command}` }
+        : b
+    }),
+  )
+  return { text: `<b>Still in v0.1</b>\n${lines.join('\n')}`, buttons }
+}
 
 export class LegacyTelegramForwarder implements Forwarder {
   readonly #bridge: LegacyBridge

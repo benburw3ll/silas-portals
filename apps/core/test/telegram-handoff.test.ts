@@ -102,6 +102,19 @@ describe('the hand-off to v0.1', () => {
     })
   })
 
+  it('leaves a cut-over plugin’s command out of v0.1’s /help, and points its button at core', () => {
+    const before = legacyHelp()
+    expect(before.text).toContain('/meal — today’s meal checklist')
+    const after = legacyHelp((command) => command === 'meal')
+    expect(after.text).not.toContain('/meal')
+    expect(after.text).toContain('/hue on|off')
+    expect(after.buttons?.[1]).toEqual([
+      { text: 'Usage', callback_data: 'cmd:/usage' },
+      { text: 'Meals', callback_data: 'wb:/meal' },
+      { text: 'Hue', callback_data: 'cmd:/hue' },
+    ])
+  })
+
   it('says so when v0.1 isn’t answering, or takes the update as another chat’s', async () => {
     const t = await testApp()
     const client = new FakeTelegramClient()

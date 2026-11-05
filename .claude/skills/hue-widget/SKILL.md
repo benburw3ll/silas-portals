@@ -1,9 +1,11 @@
 ---
 name: hue-widget
-description: The Hue smart-lights desktop widget in WidgetButler (rooms, colour picker, scenes, AI "mood" lighting, on-for timers) and the hub's Hue code (hue_status / hue_set / hue_mood bot tools, /hue command, "room has been on for N hours" Telegram alerts). Use when changing, debugging or answering questions about the Hue widget, the Hue bridge, hue-ai.ps1 or the Hue alerts.
+description: Retired 2026-11-04. The Hue smart-lights desktop widget in WidgetButler (rooms, colour picker, scenes, AI "mood" lighting, on-for timers) and the hub's Hue code (hue_status / hue_set / hue_mood bot tools, /hue command, "room has been on for N hours" Telegram alerts). Use when changing, debugging or answering questions about the Hue widget, the Hue bridge, hue-ai.ps1 or the Hue alerts.
 ---
 
-# Hue widget
+# Hue widget (retired)
+
+> **Retired on 2026-11-04.** The new platform's `plugins/hue` replaced this widget and the hub's Hue code (`docs/migration/status.md`, ADR-0012); core's `hue.onTooLong` alert (ADR-0015) replaced `hueTick`'s, whose `alerts.hue_on_hours` is now 0. v0.1's hub keeps the widget stopped and core no longer bridges `hue_status`, `hue_set` and `hue_mood`. Rollback is possible until 2026-11-11: `cli plugins mode hue shadow`, restart the shell, set `hue_on_hours` back to 3 (`PUT /api/bot`), then `POST /api/widgets/hue/start`. After that, the widget folder is deleted.
 
 Controls Philips Hue lights through the local bridge: rooms with on/off and brightness, a colour picker, scenes, and an AI box that turns a description ("cozy movie night") into per-light colours. Each room shows how long it has been on. The hub also watches the lights and asks over Telegram whether to turn off a room that has been on too long.
 

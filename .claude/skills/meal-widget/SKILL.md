@@ -1,9 +1,11 @@
 ---
 name: meal-widget
-description: The Meal plan & split desktop widget in WidgetButler (the coach's meal plan as a daily checklist with supplement/medication pins, End day, streaks, AI plan import from PDF, AI plan edits and AI adherence questions) and its hub tools (meal_today, meal_plan, meal_check, meal_edit_plan, meal_end_day, meal_ask, /meal /check /endday /plan). Use when changing, debugging or answering questions about the Meal widget or its files.
+description: Retired 2026-11-04. The Meal plan & split desktop widget in WidgetButler (the coach's meal plan as a daily checklist with supplement/medication pins, End day, streaks, AI plan import from PDF, AI plan edits and AI adherence questions) and its hub tools (meal_today, meal_plan, meal_check, meal_edit_plan, meal_end_day, meal_ask, /meal /check /endday /plan). Use when changing, debugging or answering questions about the Meal widget or its files.
 ---
 
-# Meal widget
+# Meal widget (retired)
+
+> **Retired on 2026-11-04.** The new platform's `plugins/meal` replaced this widget and its hub tools (`docs/migration/status.md`, ADR-0012). v0.1's hub keeps it stopped, core no longer bridges the six `meal_*` tools, and nothing uses `data\meal-cmds`. Rollback is possible until 2026-11-11. The plugin keeps the data in its database only (ADR-0013), so first `cli plugins export meal <folder>` rebuilds v0.1's three files from it; copy them into v0.1's `data\`, then `cli plugins mode meal shadow`, restart the shell, then `POST /api/widgets/meal/start`. After that, the widget folder is deleted.
 
 The coach's meal plan as a checklist for the meal day in progress: meal groups with foods and amounts, the training split, and pinned items (supplements, medication) on their own schedules. "End day" logs the day (perfect or not, streak) and moves on. AI can import a plan from the coach's PDF, edit the plan from a plain-language request, and answer adherence questions over the history.
 
