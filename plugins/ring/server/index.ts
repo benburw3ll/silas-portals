@@ -1,12 +1,9 @@
-// Ring on the server: a port of v0.1's Ring widget, its Ring server (widgets\ring\server.mjs) and
-// the hub's Ring code (ring_events, ring_snapshot, /ring, watchRing), ADR-0012.
-// - Shadow mode: v0.1's Ring server holds the only Ring client (the refresh token rotates), so
-//   ring.import reads its API every minute: cameras, history and its cached snapshot. Core never
-//   makes a Ring client then, refuses live view and sign-in, and sends no alert.
-// - Write mode (after the cutover): core's own ring-client-api client (ring-client.ts). ring.poll
-//   reads cameras and history every minute and raises the doorbell, person and motion alerts for
-//   new events, with a fresh snapshot (ADR-0015), and ring.connectionDown while Ring can't be
-//   reached or wants a new sign-in.
+// Ring on the server: a port of v0.1's Ring widget, its Ring server and the hub's Ring code
+// (ring_events, ring_snapshot, /ring, watchRing).
+// - Core's own ring-client-api client (ring-client.ts). ring.poll reads cameras and history every
+//   minute and raises the doorbell, person and motion alerts for new events, with a fresh
+//   snapshot (ADR-0015), and ring.connectionDown while Ring can't be reached or wants a new
+//   sign-in.
 // - Snapshots follow v0.1's battery rule: a battery camera gets a fresh one at most once an hour
 //   counted from the last try, a wired one every 25 s; only a forced one (Refresh, /ring snap new,
 //   ring.snapshot, an alert) skips the wait. Photos and clips are blobs (ADR-0016).
@@ -37,13 +34,13 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
-import { LEGACY_URL, LegacyRing, type Fetch } from './legacy.ts'
 import { CoreRing, createRingApi, type RingApiFactory } from './ring-client.ts'
 import * as t from './schema.ts'
 import { createRestClient, SignIns, type RestClientFactory } from './sign-in.ts'
 import {
   CameraError,
   SourceError,
+  type Fetch,
   type RingSource,
   type SourceCamera,
   type SourceEvent,
@@ -56,7 +53,7 @@ const DASHBOARD_EVENTS = 15
 /** v0.1's snapshot cache: a battery camera at most hourly, a wired one every 25 s. */
 export const BATTERY_MS = 60 * 60_000
 export const WIRED_MS = 25_000
-/** Only events younger than this alert, so the first poll after the cutover sends nothing old. */
+/** Only events younger than this alert, so a first poll sends nothing old. */
 export const FRESH_MS = 15 * 60_000
 /** ring.events and /ring read Ring first when the last read is older than this. */
 const STALE_MS = 90_000
@@ -74,13 +71,11 @@ type SnapRow = typeof t.snapshots.$inferSelect
 type Connection = Dashboard['connection']
 
 export interface RingOptions {
-  /** Reads Ring from this in every mode; tests use it for the plugin's own logic. */
+  /** Reads Ring from this; tests use it for the plugin's own logic. */
   source?: RingSource
-  /** v0.1's Ring server (shadow mode); tests pass a local test server. */
-  legacyUrl?: string
-  /** HTTP for v0.1's server and clip downloads; tests pass their own. */
+  /** HTTP for clip downloads; tests pass their own. */
   fetch?: Fetch
-  /** Makes core's Ring client (write mode); tests pass a fake Ring. */
+  /** Makes core's Ring client; tests pass a fake Ring. */
   ringApiFactory?: RingApiFactory
   /** Makes the sign-in client (ring.signIn); tests pass a fake. */
   restClientFactory?: RestClientFactory
@@ -116,18 +111,14 @@ function actionError(err: unknown, code: string): unknown {
 
 export function ringPlugin(opts: RingOptions = {}) {
   const fetchFn: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
-  const legacy = new LegacyRing(opts.legacyUrl ?? LEGACY_URL, fetchFn)
   const core = new CoreRing({ factory: opts.ringApiFactory ?? createRingApi, fetch: fetchFn })
   const signIns = new SignIns(opts.restClientFactory ?? createRestClient, core)
-  const sourceFor = (ctx: PluginContext): RingSource =>
-    opts.source ?? (ctx.mode() === 'shadow' ? legacy : core)
+  const source: RingSource = opts.source ?? core
 
   // Per core run.
   let polling: Promise<void> | null = null
   /** Failed reads in a row: the connection shows "down" from the second (one blip isn't). */
   let failedReads = 0
-  /** Shadow mode: when v0.1 was last asked for each camera's snapshot. */
-  const askedV01 = new Map<string, number>()
   const snapping = new Map<string, Promise<SnapRow | null>>()
   let prunedAt = -Infinity
 
@@ -228,7 +219,6 @@ export function ringPlugin(opts: RingOptions = {}) {
   function storeEvents(
     ctx: PluginContext,
     list: SourceEvent[],
-    source: RingSource['name'],
   ): { added: SourceEvent[]; changed: boolean } {
     if (list.length === 0) return { added: [], changed: false }
     const known = new Map(
@@ -250,7 +240,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       for (const e of list) {
         if (!known.has(e.id)) {
           tx.insert(t.events)
-            .values({ ...e, source })
+            .values({ ...e, source: 'core' })
             .onConflictDoNothing()
             .run()
           known.set(e.id, e.recording)
@@ -290,8 +280,6 @@ export function ringPlugin(opts: RingOptions = {}) {
       emit(ctx, 'connection')
       if (cur.status !== status) ctx.log.info({ status }, 'Ring connection changed')
     }
-    // Shadow mode: v0.1 still alerts (core would answer "shadow" anyway).
-    if (ctx.mode() !== 'write') return
     if (status === 'ok') {
       if (cur.status !== 'ok') {
         await ctx.alerts.resolve(connectionDown, 'server', { text: 'Ring is reachable again.' })
@@ -350,12 +338,9 @@ export function ringPlugin(opts: RingOptions = {}) {
     ctx: PluginContext,
     cam: SourceCamera,
     photo: { data: Uint8Array; takenAt: Date },
-    source: RingSource['name'],
   ): Promise<SnapRow | null> {
     const row = snapRow(ctx, cam.id)
     const takenAt = photo.takenAt.toISOString()
-    // v0.1 answers with its cached photo until it takes a new one: keep it once.
-    if (source === 'v0.1' && row?.blobId != null && row.takenAt === takenAt) return row
     let blobId: string
     try {
       blobId = (await ctx.blobs.put(photo.data)).id
@@ -367,9 +352,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       cameraId: cam.id,
       blobId,
       takenAt,
-      // In shadow mode v0.1 decides when to try; its photo's time stands in for its last try,
-      // so the hour after the cutover counts from it.
-      triedAt: source === 'v0.1' ? takenAt : (row?.triedAt ?? ctx.now().toISOString()),
+      triedAt: row?.triedAt ?? ctx.now().toISOString(),
     }
     upsertSnap(ctx, next)
     const old = row?.blobId
@@ -383,42 +366,30 @@ export function ringPlugin(opts: RingOptions = {}) {
    * A camera's snapshot:
    * - "force": a fresh one now (v0.1's ?force=1);
    * - "due": a fresh one only when the battery rule allows, else the latest;
-   * - "latest": the latest, or "due" when there's none;
-   * - "import": shadow mode's minute import, v0.1's cached photo.
+   * - "latest": the latest, or "due" when there's none.
    * Fails only when forced; otherwise a failure answers the latest.
    */
   async function snapshot(
     ctx: PluginContext,
     cam: SourceCamera,
-    how: 'force' | 'due' | 'latest' | 'import',
+    how: 'force' | 'due' | 'latest',
   ): Promise<SnapRow | null> {
-    const source = sourceFor(ctx)
     const row = snapRow(ctx, cam.id)
     if (how === 'latest' && row?.blobId != null) return row
-    const now = ctx.now().getTime()
-    if (how === 'due' || how === 'latest') {
-      // v0.1 applies the battery rule itself; it's asked at most as often as for a wired camera.
-      const due =
-        source.name === 'v0.1'
-          ? now - (askedV01.get(cam.id) ?? -Infinity) > WIRED_MS
-          : isDue(cam, row, now)
-      if (!due) return row
-    }
+    if (how !== 'force' && !isDue(cam, row, ctx.now().getTime())) return row
     const force = how === 'force'
     const key = `${cam.id}:${force ? 'force' : 'cached'}`
     const running = snapping.get(key)
     if (running !== undefined) return await running
     const task = (async () => {
-      if (source.name === 'v0.1') askedV01.set(cam.id, now)
-      else
-        upsertSnap(ctx, {
-          ...(row ?? { cameraId: cam.id, blobId: null, takenAt: null }),
-          triedAt: ctx.now().toISOString(),
-        })
+      upsertSnap(ctx, {
+        ...(row ?? { cameraId: cam.id, blobId: null, takenAt: null }),
+        triedAt: ctx.now().toISOString(),
+      })
       try {
-        const photo = await source.snapshot(ctx, cam, { force: force || source.name === 'core' })
+        const photo = await source.snapshot(ctx, cam)
         if (photo === null) return row
-        return await keepPhoto(ctx, cam, photo, source.name)
+        return await keepPhoto(ctx, cam, photo)
       } catch (err) {
         if (force || !(err instanceof SourceError || err instanceof CameraError)) throw err
         ctx.log.warn({ camera: cam.id, kind: err.name }, 'Ring snapshot failed')
@@ -513,9 +484,8 @@ export function ringPlugin(opts: RingOptions = {}) {
     ctx.log.info({ events: ids.length, clips: gone.length }, 'dropped old Ring events')
   }
 
-  /** One read: cameras, history, the connection, and (by mode) the snapshot import or alerts. */
+  /** One read: cameras, history, the connection, and alerts for new events. */
   async function pollOnce(ctx: PluginContext): Promise<void> {
-    const source = sourceFor(ctx)
     let cams: SourceCamera[]
     const added: SourceEvent[] = []
     let eventsChanged = false
@@ -523,7 +493,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       cams = await source.cameras(ctx)
       if (await storeCameras(ctx, cams)) emit(ctx, 'cameras')
       for (const cam of cams) {
-        const r = storeEvents(ctx, await source.history(ctx, cam, HISTORY), source.name)
+        const r = storeEvents(ctx, await source.history(ctx, cam, HISTORY))
         added.push(...r.added)
         eventsChanged ||= r.changed
       }
@@ -536,13 +506,8 @@ export function ringPlugin(opts: RingOptions = {}) {
     writeState(ctx, { readAt: ctx.now().toISOString() })
     await setConnection(ctx, 'ok', null)
     if (eventsChanged) emit(ctx, 'events')
-    if (added.length > 0)
-      ctx.log.info({ added: added.length, source: source.name }, 'new Ring events')
-    if (source.name === 'v0.1') {
-      for (const cam of cams) await snapshot(ctx, cam, 'import')
-    } else if (ctx.mode() === 'write') {
-      await alertNew(ctx, added, cams)
-    }
+    if (added.length > 0) ctx.log.info({ added: added.length }, 'new Ring events')
+    await alertNew(ctx, added, cams)
     await source.sweep?.(ctx)
     await prune(ctx)
   }
@@ -583,7 +548,6 @@ export function ringPlugin(opts: RingOptions = {}) {
   function view(ctx: PluginContext): Dashboard {
     const state = readState(ctx)
     return {
-      mode: ctx.mode(),
       connection: state.connection,
       cameras: cameraRows(ctx).map((c) => {
         const s = snapRow(ctx, c.id)
@@ -604,16 +568,6 @@ export function ringPlugin(opts: RingOptions = {}) {
         recording: e.recording,
       })),
       updatedAt: state.readAt,
-    }
-  }
-
-  const refuseInShadow = (ctx: PluginContext, what: string) => {
-    if (ctx.mode() === 'shadow') {
-      throw new ActionError(
-        'read_only',
-        `${what} works after the cutover: v0.1's Ring server holds the Ring sign-in until then.`,
-        409,
-      )
     }
   }
 
@@ -758,7 +712,7 @@ export function ringPlugin(opts: RingOptions = {}) {
         if (event === undefined) throw new ActionError('not_found', 'No such event.', 404)
         let bytes: Uint8Array | null
         try {
-          bytes = await sourceFor(ctx).clip(ctx, event.cameraId, eventId)
+          bytes = await source.clip(ctx, event.cameraId, eventId)
         } catch (err) {
           throw actionError(err, 'clip_failed')
         }
@@ -784,8 +738,6 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
 
       implement(liveStart, async ({ cameraId, offer }, ctx) => {
-        refuseInShadow(ctx, 'Live view')
-        const source = sourceFor(ctx)
         if (source.liveStart === undefined) {
           throw new ActionError('unsupported', 'Live view needs core’s own Ring client.', 409)
         }
@@ -798,13 +750,11 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
 
       implement(liveEnd, async ({ session }, ctx) => {
-        refuseInShadow(ctx, 'Live view')
-        await sourceFor(ctx).liveEnd?.(ctx, session)
+        await source.liveEnd?.(ctx, session)
         return { ok: true as const }
       }),
 
       implement(signIn, async (input, ctx) => {
-        refuseInShadow(ctx, 'Signing in to Ring')
         const result = await signIns.run(ctx, input)
         if (result.status === 'signed_in') {
           failedReads = 0
@@ -817,22 +767,11 @@ export function ringPlugin(opts: RingOptions = {}) {
     events: [updated],
     jobs: [
       defineJob({
-        name: 'ring.import',
-        description: "Reads v0.1's Ring server: cameras, events and its snapshot (shadow mode).",
-        schedule: '* * * * *',
-        catchUp: false,
-        quiet: true,
-        mode: 'shadow',
-        timeoutMs: 120_000,
-        run: pollNow,
-      }),
-      defineJob({
         name: 'ring.poll',
         description: 'Reads Ring: cameras and events, and sends doorbell and motion alerts.',
         schedule: '* * * * *',
         catchUp: false,
         quiet: true,
-        mode: 'write',
         timeoutMs: 120_000,
         run: pollNow,
       }),

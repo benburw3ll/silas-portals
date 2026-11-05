@@ -13,7 +13,6 @@ import {
 import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { PluginLoopback } from '../loopback.ts'
-import type { PluginMode } from '../mode.ts'
 import type { OwnerInfo } from '../profile.ts'
 import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
 
@@ -22,9 +21,6 @@ export interface FakeContextOptions {
   owner?: Partial<OwnerInfo>
   /** ctx.dataHome; null by default. */
   dataHome?: string | null
-  legacyRoot?: string | null
-  /** v0.1's Documents folder for shadow imports; null by default. */
-  legacyDocuments?: string | null
   /** What ctx.ai.ask answers; a short fixed reply by default. */
   reply?: (request: AiRequest) => Partial<AiReply>
   /** What ctx.ai.askJson answers, before the schema checks it; askJson rejects when unset. */
@@ -37,18 +33,13 @@ export interface FakeContextOptions {
   /** The plugin's database (testDb() from "@widgetbutler/sdk/testing/db"). None by default. */
   db?: PluginDb
   /**
-   * "write" by default. In "shadow", ctx.ai, ctx.exports.write, changing a secret and
-   * ctx.loopback refuse, as core's do.
-   */
-  mode?: PluginMode
-  /**
    * The plugin's export folder, as a map from "/"-separated path to bytes: ctx.exports reads
    * from it and writes into it. A new, empty one by default (FakeContext.files).
    */
   files?: Map<string, Uint8Array>
   /**
    * The plugin's secrets, by their short name ("tokens"): ctx.secrets reads and writes this map.
-   * A new, empty one by default (FakeContext.secrets). Changing one is refused in shadow.
+   * A new, empty one by default (FakeContext.secrets).
    */
   secrets?: Map<string, string>
   /** The plugin's blobs, by id: ctx.blobs reads and writes this map. Empty by default. */
@@ -101,18 +92,12 @@ const noDb = new Proxy({} as PluginDb, {
   },
 })
 
-const readOnly = () =>
-  Promise.reject(new ActionError('read_only', 'Shadow mode: AI calls are off.', 409))
-
-/** ctx.exports over a map, with one folder, the same checks and the same shadow refusal. */
-function fakeExports(files: Map<string, Uint8Array>, mode: PluginMode): PluginExports {
+/** ctx.exports over a map, with one folder and the same checks. */
+function fakeExports(files: Map<string, Uint8Array>): PluginExports {
   const key = (path: string) => exportPathSegments(path).join('/')
   return {
     write: (path, data) => {
       const k = key(path)
-      if (mode === 'shadow') {
-        return Promise.reject(new ActionError('read_only', 'Shadow mode: no exports.', 409))
-      }
       const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
       const old = files.get(k)
       if (old?.length === bytes.length && old.every((b, i) => b === bytes[i])) {
@@ -125,21 +110,13 @@ function fakeExports(files: Map<string, Uint8Array>, mode: PluginMode): PluginEx
   }
 }
 
-const shadowRefusal = (what: string) =>
-  new ActionError('read_only', `Shadow mode: ${what} are read-only.`, 409)
-
-/** ctx.secrets over a map, with core's name check and shadow refusal. */
-function fakeSecrets(secrets: Map<string, string>, mode: PluginMode): PluginSecrets {
+/** ctx.secrets over a map, with core's name check. */
+function fakeSecrets(secrets: Map<string, string>): PluginSecrets {
   const named = (name: string) => {
     if (!SECRET_NAME.test(name)) throw new Error(`"${name}" is not a valid secret name.`)
     return name
   }
-  const writable = (name: string) => {
-    named(name)
-    if (mode === 'shadow') throw shadowRefusal('secrets')
-    return name
-  }
-  // A bad name or a shadow refusal rejects, as core's async methods do, rather than throwing.
+  // A bad name rejects, as core's async methods do, rather than throwing.
   const later = <T>(run: () => T) =>
     new Promise<T>((resolve) => {
       resolve(run())
@@ -149,11 +126,11 @@ function fakeSecrets(secrets: Map<string, string>, mode: PluginMode): PluginSecr
     has: (name) => later(() => secrets.has(named(name))),
     set: (name, value) =>
       later(() => {
-        secrets.set(writable(name), value)
+        secrets.set(named(name), value)
       }),
-    delete: (name) => later(() => secrets.delete(writable(name))),
+    delete: (name) => later(() => secrets.delete(named(name))),
     rotate: async (name, refresh) => {
-      const next = await refresh(secrets.get(writable(name)) ?? null)
+      const next = await refresh(secrets.get(named(name)) ?? null)
       secrets.set(name, next)
       return next
     },
@@ -195,11 +172,9 @@ function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
 function fakeLoopback(
   provider: FakeContextOptions['loopback'],
   opened: string[],
-  mode: PluginMode,
 ): PluginLoopback {
   return {
     receive: async (request) => {
-      if (mode === 'shadow') throw shadowRefusal('sign-ins')
       if (provider === undefined) {
         throw new Error('fakeContext: loopback is not set up (pass loopback)')
       }
@@ -218,11 +193,10 @@ function fakeLoopback(
 
 /**
  * ctx.alerts as core keeps them, minus Telegram: one open alert per name and key until it's
- * resolved, "off" for switched-off alerts and "shadow" in shadow mode. Holds (snooze, mute) come
- * from button presses, which tests call through alert.onButton directly.
+ * resolved, and "off" for switched-off alerts. Holds (snooze, mute) come from button presses,
+ * which tests call through alert.onButton directly.
  */
 function fakeAlerts(
-  mode: PluginMode,
   opts: FakeContextOptions,
   raised: FakeRaise[],
   resolved: FakeContext['resolved'],
@@ -231,20 +205,17 @@ function fakeAlerts(
   const id = (alert: string, key: string) => JSON.stringify([alert, key])
   return {
     raise: (alert, key, message) => {
-      const status: AlertStatus =
-        mode === 'shadow'
-          ? 'shadow'
-          : (opts.alertsOff ?? []).includes(alert.name)
-            ? 'off'
-            : open.has(id(alert.name, key))
-              ? 'open'
-              : 'sent'
+      const status: AlertStatus = (opts.alertsOff ?? []).includes(alert.name)
+        ? 'off'
+        : open.has(id(alert.name, key))
+          ? 'open'
+          : 'sent'
       if (status === 'sent') open.add(id(alert.name, key))
       raised.push({ alert: alert.name, key, message, status })
       return Promise.resolve(status)
     },
     resolve: (alert, key, message) => {
-      if (mode === 'shadow' || !open.delete(id(alert.name, key))) return Promise.resolve(false)
+      if (!open.delete(id(alert.name, key))) return Promise.resolve(false)
       resolved.push({ alert: alert.name, key, text: message?.text ?? null })
       return Promise.resolve(true)
     },
@@ -254,7 +225,6 @@ function fakeAlerts(
 
 export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const now = opts.now ?? new Date('2026-01-02T03:04:05.000Z')
-  const mode = opts.mode ?? 'write'
   const files = opts.files ?? new Map<string, Uint8Array>()
   const secrets = opts.secrets ?? new Map<string, string>()
   const blobs = opts.blobs ?? new Map<string, Uint8Array>()
@@ -316,17 +286,14 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     emit: (event, payload) => {
       emitted.push({ topic: event.topic, payload: event.payload.parse(payload) })
     },
-    ai: mode === 'shadow' ? { ...ai, ask: readOnly, askJson: readOnly } : ai,
+    ai,
     db: opts.db ?? noDb,
-    exports: fakeExports(files, mode),
-    secrets: fakeSecrets(secrets, mode),
+    exports: fakeExports(files),
+    secrets: fakeSecrets(secrets),
     blobs: fakeBlobs(blobs),
-    loopback: fakeLoopback(opts.loopback, opened, mode),
-    alerts: fakeAlerts(mode, opts, raised, resolved),
-    mode: () => mode,
+    loopback: fakeLoopback(opts.loopback, opened),
+    alerts: fakeAlerts(opts, raised, resolved),
     dataHome: opts.dataHome ?? null,
-    legacyRoot: opts.legacyRoot ?? null,
-    legacyDocuments: opts.legacyDocuments ?? null,
   }
   return {
     ctx,

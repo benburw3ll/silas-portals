@@ -267,14 +267,13 @@ describe('Telegram commands', () => {
 })
 
 describe('Plugin commands (ADR-0014)', () => {
-  const manifest = (id: string, replaces?: { widget: string; actions: string[] }) =>
+  const manifest = (id: string) =>
     defineManifest({
       id,
       name: id,
       version: '0.1.0',
       description: 'test',
       apiVersion: SDK_API_VERSION,
-      ...(replaces === undefined ? {} : { replaces }),
     })
 
   async function setup(plugins?: PluginDef[]) {
@@ -361,26 +360,6 @@ describe('Plugin commands (ADR-0014)', () => {
     expect((await say('/broken'))?.text).toBe(
       "⚠️ Something went wrong. The details are in core's log.",
     )
-  })
-
-  it('leaves the commands of a plugin in shadow mode to v0.1', async () => {
-    const port = definePlugin({
-      manifest: manifest('port', { widget: 'port', actions: ['port_get'] }),
-      commands: [
-        defineCommand({
-          command: 'port',
-          description: 'x',
-          run: () => ({ text: 'from core' }),
-          claim: () => '',
-        }),
-      ],
-    })
-    const { say } = await setup([port])
-    expect((await say('/port'))?.text).toBe(
-      "That command isn't in the new WidgetButler yet, and v0.1 isn't connected to it.",
-    )
-    expect((await say('hello'))?.text).toBe('Fine.')
-    expect((await say('/help'))?.text).not.toContain('/port')
   })
 })
 

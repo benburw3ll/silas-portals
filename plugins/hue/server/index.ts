@@ -1,11 +1,8 @@
 // Hue on the server (a port of v0.1's Hue widget and the hub's Hue code, ADR-0012).
 // - hue.poll reads the bridge every 10 seconds, as v0.1's widget did, and sends hue.updated when
 //   anything the widget shows has changed. Scenes, with their swatches, are read every 10 minutes.
-// - Shadow mode: v0.1 still controls the lights and keeps the on-for times
-//   (data\hub\hue-onsince.json, written by its hub). The poll mirrors that file; core refuses
-//   hue.set, hue.mood and hue.apply, and sends no alert.
-// - Write mode (after the cutover): the poll keeps the on-for times itself, and raises
-//   hue.onTooLong for a room that has been on longer than the owner's hours (ADR-0015).
+// - The poll keeps the on-for times, and raises hue.onTooLong for a room that has been on
+//   longer than the owner's hours (ADR-0015).
 // Logs carry counts and states only, never room or light names.
 import {
   ActionError,
@@ -18,9 +15,6 @@ import {
   type PluginContext,
 } from '@widgetbutler/sdk'
 import { eq } from 'drizzle-orm'
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { z } from 'zod'
 import { apply, dashboard, mood, set, status, updated, type Dashboard } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -74,14 +68,6 @@ const MoodReply = z.object({
   ),
 })
 
-/** v0.1's hub file of on-since times (data\hub\hue-onsince.json); only rooms are read. */
-const LegacyOnSince = z.object({
-  groups: z
-    .record(z.string(), z.object({ name: z.string(), since: z.string() }).loose())
-    .catch({})
-    .default({}),
-})
-
 const utf8 = new TextEncoder()
 
 /** A button's command within Telegram's 64 bytes ("wb:" + it), cut at a character boundary. */
@@ -102,11 +88,10 @@ export function huePlugin(opts: HueOptions = {}) {
   const fetchFn: Fetch = opts.fetch ?? ((url, init) => fetch(url, init))
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
 
-  // Per core process: the scene list with swatches, the last dashboard, the last v0.1 file read.
+  // Per core process: the scene list with swatches and the last dashboard.
   let scenes: { list: Scenes; at: number } | null = null
   let last: Dashboard | null = null
   let lastJson = ''
-  let legacyHash: string | null = null
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
 
@@ -136,46 +121,8 @@ export function huePlugin(opts: HueOptions = {}) {
 
   const roomRows = (ctx: PluginContext) => ctx.db.select().from(onSince).all()
 
-  /** Shadow mode: mirror v0.1's on-since file into the table, when it has changed. */
-  async function importLegacy(ctx: PluginContext): Promise<void> {
-    if (ctx.legacyRoot === null) return
-    let raw: string
-    try {
-      raw = await readFile(join(ctx.legacyRoot, 'data', 'hub', 'hue-onsince.json'), 'utf8')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-      raw = ''
-    }
-    const hash = createHash('sha256').update(raw).digest('hex')
-    if (hash === legacyHash) return
-    let groups: Record<string, { name: string; since: string }>
-    try {
-      groups = raw === '' ? {} : LegacyOnSince.parse(JSON.parse(raw.replace(/^\uFEFF/, ''))).groups
-    } catch {
-      ctx.log.warn({}, 'v0.1’s on-since file could not be read; keeping the last copy')
-      return
-    }
-    const rows = Object.entries(groups).flatMap(([room, g]) => {
-      const t = Date.parse(g.since)
-      return Number.isNaN(t) ? [] : [{ room, name: g.name, since: new Date(t).toISOString() }]
-    })
-    legacyHash = hash
-    // v0.1's hub rewrites the file every 2 minutes (its "updated" stamp), mostly with the same
-    // rooms and times: only a real change is written and logged.
-    const key = (r: { room: string; name: string; since: string }) =>
-      `${r.room}|${r.name}|${r.since}`
-    const before = roomRows(ctx).map(key).sort()
-    const after = rows.map(key).sort()
-    if (before.length === after.length && before.every((k, i) => k === after[i])) return
-    ctx.db.transaction((tx) => {
-      tx.delete(onSince).run()
-      if (rows.length > 0) tx.insert(onSince).values(rows).run()
-    })
-    ctx.log.info({ rooms: rows.length }, 'imported v0.1’s on-since times')
-  }
-
   /**
-   * Write mode: a room seen on gets an on-since time, kept until it's seen off; then its alert
+   * A room seen on gets an on-since time, kept until it's seen off; then its alert
    * ends, so the next time it's on the timer (and any "keep on") starts afresh, as in v0.1.
    */
   async function track(ctx: PluginContext, groups: Groups): Promise<void> {
@@ -196,7 +143,7 @@ export function huePlugin(opts: HueOptions = {}) {
     }
   }
 
-  /** Write mode: asks about each room on longer than the owner's hours (rooms, not zones). */
+  /** Asks about each room on longer than the owner's hours (rooms, not zones). */
   async function checkAlerts(ctx: PluginContext, groups: Groups): Promise<void> {
     const { hours, snoozeMinutes } = await ctx.alerts.options(onTooLong)
     if (hours <= 0) return
@@ -221,7 +168,6 @@ export function huePlugin(opts: HueOptions = {}) {
 
   /** Reads the bridge, keeps the on-for times, and sends hue.updated if anything changed. */
   async function refresh(ctx: PluginContext, opts: { scenes?: boolean } = {}): Promise<Dashboard> {
-    const mode = ctx.mode()
     let next: Dashboard
     let groups: Groups | null = null
     try {
@@ -229,14 +175,12 @@ export function huePlugin(opts: HueOptions = {}) {
       const [g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       groups = g
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
-      if (mode === 'shadow') await importLegacy(ctx)
-      else await track(ctx, g)
+      await track(ctx, g)
       next = dashboardOf({
         groups: g,
         lights,
         scenes: sceneList,
         onSince: new Map(roomRows(ctx).map((r) => [r.room, r.since])),
-        mode,
         updatedAt: ctx.now().toISOString(),
         error: null,
       })
@@ -251,7 +195,6 @@ export function huePlugin(opts: HueOptions = {}) {
                 lights: {},
                 scenes: {},
                 onSince: new Map(),
-                mode,
                 updatedAt: null,
                 error: null,
               }),
@@ -269,7 +212,7 @@ export function huePlugin(opts: HueOptions = {}) {
         'lights changed',
       )
     }
-    if (mode === 'write' && groups !== null) await checkAlerts(ctx, groups)
+    if (groups !== null) await checkAlerts(ctx, groups)
     return next
   }
 
@@ -463,8 +406,7 @@ export function huePlugin(opts: HueOptions = {}) {
     jobs: [
       defineJob({
         name: 'hue.poll',
-        description:
-          'Reads the lights every 10 seconds; in write mode, keeps on-for times and alerts.',
+        description: 'Reads the lights every 10 seconds, keeps on-for times and alerts.',
         schedule: '*/10 * * * * *',
         catchUp: false,
         quiet: true,

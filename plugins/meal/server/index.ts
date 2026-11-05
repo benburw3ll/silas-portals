@@ -1,11 +1,6 @@
-// Meal on the server (a port of v0.1's meal widget and its hub tools, ADR-0012).
-// - Shadow mode: v0.1 still owns data\meal-plan.json, meal-tracker.json and meal-history.jsonl.
-//   meal.import re-reads them every 5 minutes (and before each read) into the tables, giving items
-//   ids, and checks parity: the files the tables would write against v0.1's, as data.
-// - Write mode (after the cutover): the actions change the tables, which are the only copy
-//   (ADR-0013). There's no command mailbox any more (v0.1's data\meal-cmds). If the owner set
-//   export folders, the three files are written there in v0.1's shapes; `cli plugins export meal
-//   <folder>` writes them once, for a rollback.
+// Meal on the server (a port of v0.1's meal widget and its hub tools). The actions change the
+// tables, which are the only copy (ADR-0013). If the owner set export folders, the plan, the week
+// and the history are written there in v0.1's shapes.
 // Logs carry counts and states only, never plan items or answers.
 import {
   ActionError,
@@ -16,9 +11,6 @@ import {
   type PluginContext,
 } from '@widgetbutler/sdk'
 import { asc, desc, eq } from 'drizzle-orm'
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { z } from 'zod'
 import {
   ask,
@@ -41,18 +33,13 @@ import {
 import { manifest } from '../manifest.ts'
 import {
   HISTORY_FILE,
-  parityParts,
-  parseHistory,
-  parsePlan,
-  parseTracker,
   PLAN_FILE,
   renderHistory,
-  ticksFromLegacy,
   TRACKER_FILE,
   trackerOf,
   type StateRow,
   type TickRow,
-} from './legacy.ts'
+} from './export.ts'
 import { fromLegacy, idsOf, newId, toLegacy, type Plan } from './plan.ts'
 import { checks, history, perfect, planVersions, state } from './schema.ts'
 import {
@@ -74,8 +61,6 @@ import {
 const ASK_DAYS = 120
 
 const EMPTY: Plan = { split: [], groups: [], pins: [] }
-
-type Parity = NonNullable<Dashboard['parity']>
 
 /** The plan as Claude sees it for an edit: with ids, every pin field present. */
 const PlanWithIds = z.object({
@@ -124,28 +109,6 @@ Skip workouts and exercise lists, macro lines and phone numbers. Days are Mon Tu
 
 const ASK_SYSTEM = `You analyze adherence to a coach's meal plan. Data: the plan JSON; a day-by-day history log (JSON lines, one per ended day: each item with group, due, checked, optional and the local time it was checked, plus which split days were trained, whether the day was perfect, and when the day was ended); and the in-progress week state. Answer the question directly and concretely, citing dates, items and counts from the data. Look for misses, patterns (weekday, meal timing, pins skipped, late eating), and streaks. Never invent data; if history is thin, say so. You are not a doctor: for medication questions, stick to adherence facts and suggest asking the coach. Plain text, short paragraphs or brief bullet lists, under 250 words.`
 
-const hash = (parts: readonly (string | null)[]) =>
-  createHash('sha256')
-    .update(parts.map((p) => p ?? '\u0000missing').join('\u0001'))
-    .digest('hex')
-
-/** One of v0.1's meal files, or null when it isn't there. */
-async function readLegacy(ctx: PluginContext, file: string): Promise<string | null> {
-  if (ctx.legacyRoot === null) return null
-  try {
-    return await readFile(join(ctx.legacyRoot, 'data', file), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
-
-/** A history record's date, as text; "" when it has none. */
-const dateOf = (record: unknown): string => {
-  const date = (record as { date?: unknown } | null)?.date
-  return typeof date === 'string' ? date : ''
-}
-
 /** Claude's edited plan with ids: known ids kept once each, everything else given a new one. */
 export function applyEdit(current: Plan, edited: PlanWithIds): Plan {
   const known = idsOf(current)
@@ -185,9 +148,7 @@ const withIds = (plan: Plan): PlanWithIds => ({
 })
 
 export function mealPlugin() {
-  // Per core process: the last v0.1 files imported, how they compared, and an edit in progress.
-  let legacyHash: string | null = null
-  let parity: Parity | null = null
+  // Per core process: whether an edit is in progress.
   let editing = false
 
   const readPlan = (ctx: PluginContext): Plan => {
@@ -278,107 +239,8 @@ export function mealPlugin() {
       .all()
       .map((r) => r.record)
 
-  /** Shadow mode: mirror v0.1's three files into the tables, if they changed, and check parity. */
-  async function importShadow(ctx: PluginContext): Promise<void> {
-    const [planText, trackerText, historyText] = await Promise.all([
-      readLegacy(ctx, PLAN_FILE),
-      readLegacy(ctx, TRACKER_FILE),
-      readLegacy(ctx, HISTORY_FILE),
-    ])
-    const h = hash([planText, trackerText, historyText])
-    if (h === legacyHash) return
-    if (planText === null) {
-      legacyHash = h
-      parity = { state: 'missing', parts: [], checkedAt: ctx.now().toISOString() }
-      return
-    }
-    let legacy
-    try {
-      legacy = {
-        plan: parsePlan(planText),
-        tracker: trackerText === null ? null : parseTracker(trackerText),
-        history: historyText === null ? [] : parseHistory(historyText),
-      }
-    } catch {
-      // v0.1 may be mid-write; try again next time.
-      ctx.log.warn({}, 'v0.1’s meal files could not be read; keeping the last copy')
-      return
-    }
-    const current = readPlan(ctx)
-    const same = JSON.stringify(toLegacy(current)) === JSON.stringify(legacy.plan)
-    const plan = same ? current : fromLegacy(legacy.plan, current === EMPTY ? null : current)
-    ctx.db.transaction((tx) => {
-      if (!same) {
-        tx.insert(planVersions)
-          .values({ savedAt: ctx.now().toISOString(), source: 'legacy', plan })
-          .run()
-      }
-      const t = legacy.tracker
-      if (t !== null) {
-        const values = {
-          week: t.week,
-          cur: t.cur,
-          split: t.split,
-          trained: t.trained,
-          left: t.left,
-          top: t.top,
-        }
-        tx.insert(state)
-          .values({ id: 1, ...values })
-          .onConflictDoUpdate({ target: state.id, set: values })
-          .run()
-        tx.delete(checks).run()
-        const rows = ticksFromLegacy(plan, t)
-        if (rows.length > 0) tx.insert(checks).values(rows).run()
-        tx.delete(perfect).run()
-        const days = Object.keys(t.perfect).filter((d) => t.perfect[d] === true)
-        if (days.length > 0)
-          tx.insert(perfect)
-            .values(days.map((date) => ({ date })))
-            .run()
-      }
-      tx.delete(history).run()
-      const lines = legacy.history.map((record) => ({
-        date: dateOf(record),
-        record,
-      }))
-      if (lines.length > 0) tx.insert(history).values(lines).run()
-    })
-    legacyHash = h
-    const parts = parityParts(
-      {
-        plan: toLegacy(plan),
-        tracker: trackerOf(plan, readState(ctx), readTicks(ctx), readPerfect(ctx)),
-        history: readHistory(ctx),
-      },
-      legacy,
-    )
-    parity = {
-      state: parts.length === 0 ? 'match' : 'differs',
-      parts,
-      checkedAt: ctx.now().toISOString(),
-    }
-    ctx.log.info(
-      {
-        planChanged: !same,
-        items: plan.groups.reduce((n, g) => n + g.items.length, 0),
-        pins: plan.pins.length,
-        days: legacy.history.length,
-        parity: parity.state,
-        differing: parts,
-      },
-      'imported v0.1 meal files',
-    )
-    ctx.emit(updated, { at: ctx.now().toISOString() })
-  }
-
-  const fresh = async (ctx: PluginContext) => {
-    if (ctx.mode() === 'shadow') await importShadow(ctx)
-  }
-
-  /** Write mode: v0.1's three files in every export folder (none unless the owner set some). */
+  /** v0.1's three files in every export folder (none unless the owner set some). */
   async function exportFiles(ctx: PluginContext): Promise<void> {
-    if (ctx.mode() !== 'write') return
     const plan = readPlan(ctx)
     const files: [string, string][] = [
       [PLAN_FILE, `${JSON.stringify(toLegacy(plan), null, 2)}\r\n`],
@@ -435,8 +297,6 @@ export function mealPlugin() {
       ],
       loggedDays: ctx.db.select({ id: history.id }).from(history).all().length,
       editing,
-      mode: ctx.mode(),
-      parity,
       updatedAt: ctx.now().toISOString(),
     }
   }
@@ -534,15 +394,9 @@ export function mealPlugin() {
   return definePlugin({
     manifest,
     actions: [
-      implement(today, async (_input, ctx) => {
-        await fresh(ctx)
-        return { ok: true, ...mealDay(ctx) }
-      }),
+      implement(today, (_input, ctx) => ({ ok: true, ...mealDay(ctx) })),
 
-      implement(planAction, async (_input, ctx) => {
-        await fresh(ctx)
-        return { ok: true, plan: toLegacy(readPlan(ctx)) }
-      }),
+      implement(planAction, (_input, ctx) => ({ ok: true, plan: toLegacy(readPlan(ctx)) })),
 
       implement(check, async ({ item }, ctx) => {
         const result = checkText(ctx, item)
@@ -562,7 +416,6 @@ export function mealPlugin() {
       }),
 
       implement(ask, async ({ question }, ctx) => {
-        await fresh(ctx)
         const plan = readPlan(ctx)
         const lines = readHistory(ctx)
           .slice(-ASK_DAYS)
@@ -585,10 +438,7 @@ export function mealPlugin() {
         return { ok: true, answer: reply.text }
       }),
 
-      implement(dashboard, async (_input, ctx) => {
-        await fresh(ctx)
-        return dashboardOf(ctx)
-      }),
+      implement(dashboard, (_input, ctx) => dashboardOf(ctx)),
 
       implement(toggle, async ({ day, id, done }, ctx) => {
         const s = readState(ctx)
@@ -708,19 +558,10 @@ export function mealPlugin() {
     events: [updated],
     jobs: [
       defineJob({
-        name: 'meal.import',
-        description: "Re-reads v0.1's meal files every 5 minutes and checks parity (shadow mode).",
-        schedule: '*/5 * * * *',
-        catchUp: false,
-        mode: 'shadow',
-        run: (ctx) => importShadow(ctx),
-      }),
-      defineJob({
         name: 'meal.export',
         description:
           "Writes the plan, the week and the history in v0.1's formats to the owner's export folders, nightly.",
         schedule: '10 3 * * *',
-        mode: 'write',
         run: (ctx) => exportFiles(ctx),
       }),
     ],

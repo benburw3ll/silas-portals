@@ -14,14 +14,16 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { testDb } from '@widgetbutler/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { echoed } from '../../../plugins/example/contract.ts'
 import { EventBus } from '../src/events/bus.ts'
+import { listPlugins } from '../src/ops/plugins.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { strictSchema, toClaudeTool, toolName } from '../src/plugins/tools.ts'
-import { examplePlugin, fakeAi, silentLogger, testProfile } from './helpers.ts'
+import { examplePlugin, fakeAi, silentLogger, testConfig, testProfile } from './helpers.ts'
 
 const manifest = (id: string) =>
   defineManifest({
@@ -339,5 +341,41 @@ describe('strictSchema', () => {
     })
     expect(props.meta).toMatchObject({ type: 'object', additionalProperties: false })
     expect(schema.additionalProperties).toBe(false)
+  })
+})
+
+describe('ctx.db', () => {
+  it("reaches the plugin's own tables through the host", async () => {
+    const { ai } = fakeAi()
+    const host = new PluginHost(new PluginRegistry([examplePlugin]), {
+      bus: new EventBus(silentLogger()),
+      log: silentLogger(),
+      ai,
+      profile: () => testProfile(),
+      db: testDb(examplePlugin.migrations),
+    })
+    expect(await host.call('example.addNote', { text: 'hi' })).toEqual({
+      ok: true,
+      output: { id: 1 },
+    })
+    expect(await host.call('example.notes', {})).toMatchObject({
+      ok: true,
+      output: { notes: [{ id: 1, text: 'hi' }] },
+    })
+  })
+})
+
+describe('cli plugins list', () => {
+  it('lists the plugins core loads, with why one is experimental', () => {
+    const a = plugin('a')
+    const note = 'Uses an unofficial API.'
+    const plugins = [examplePlugin, { ...a, manifest: { ...a.manifest, experimental: note } }]
+    const home = join(tmpdir(), 'unused')
+    expect(listPlugins(testConfig(home), plugins)).toEqual([
+      { id: 'a', name: 'a', experimental: note },
+    ])
+    expect(listPlugins(testConfig(home, { devPlugins: true }), plugins).map((p) => p.id)).toEqual(
+      ['example', 'a'],
+    )
   })
 })

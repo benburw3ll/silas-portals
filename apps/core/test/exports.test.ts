@@ -1,6 +1,5 @@
 // Plugins' one-way exports (ADR-0012): atomic writes into every export folder with a .bak, no
-// rewrite when nothing changed, nothing in shadow mode, and a failing folder that doesn't stop
-// the others. Synthetic content only.
+// rewrite when nothing changed, and a failing folder that doesn't stop the others. Synthetic content only.
 import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +39,7 @@ describe('export folders by default', () => {
 
 describe('ExportService', () => {
   it('writes into every folder, under the plugin’s name, and skips unchanged files', async () => {
-    const ex = service([a, b]).forPlugin('notes', 'Notes', 'write')
+    const ex = service([a, b]).forPlugin('notes', 'Notes')
     expect(await ex.write('log/notes.csv', 'one\n')).toEqual([
       { folder: 0, status: 'written' },
       { folder: 1, status: 'written' },
@@ -61,31 +60,25 @@ describe('ExportService', () => {
     await expect(stat(join(a, 'Notes', 'log', 'notes.csv.tmp'))).rejects.toThrow()
   })
 
-  it('reads from the first folder only, in any mode', async () => {
-    await service([a, b]).forPlugin('notes', 'Notes', 'write').write('x.txt', 'hi')
-    const shadow = service([a, b]).forPlugin('notes', 'Notes', 'shadow')
-    expect(new TextDecoder().decode((await shadow.read('x.txt')) ?? undefined)).toBe('hi')
-    expect(await shadow.read('missing.txt')).toBeNull()
-    expect(await service([]).forPlugin('notes', 'Notes', 'write').read('x.txt')).toBeNull()
-  })
-
-  it('refuses to write in shadow mode', async () => {
-    const ex = service([a]).forPlugin('notes', 'Notes', 'shadow')
-    await expect(ex.write('x.txt', 'hi')).rejects.toMatchObject({ code: 'read_only', status: 409 })
-    await expect(stat(join(a, 'Notes'))).rejects.toThrow()
+  it('reads from the first folder only', async () => {
+    const ex = service([a, b]).forPlugin('notes', 'Notes')
+    await ex.write('x.txt', 'hi')
+    expect(new TextDecoder().decode((await ex.read('x.txt')) ?? undefined)).toBe('hi')
+    expect(await ex.read('missing.txt')).toBeNull()
+    expect(await service([]).forPlugin('notes', 'Notes').read('x.txt')).toBeNull()
   })
 
   it.each(['../x.txt', 'a/../../x.txt', 'C:\\x.txt', '/x.txt', '', 'a//b', 'con:x', 'a./b'])(
     'refuses the path %j',
     async (path) => {
-      const ex = service([a]).forPlugin('notes', 'Notes', 'write')
+      const ex = service([a]).forPlugin('notes', 'Notes')
       await expect(ex.write(path, 'hi')).rejects.toThrow(/Export path/)
     },
   )
 
   it('reports a missing folder and still writes the others', async () => {
     const gone = join(tmp, 'gone')
-    const ex = service([gone, b]).forPlugin('notes', 'Notes', 'write')
+    const ex = service([gone, b]).forPlugin('notes', 'Notes')
     expect(await ex.write('x.txt', 'hi')).toEqual([
       { folder: 0, status: 'failed', error: 'missing' },
       { folder: 1, status: 'written' },
@@ -95,7 +88,7 @@ describe('ExportService', () => {
   })
 
   it('writes nothing anywhere with no folders', async () => {
-    expect(await service([]).forPlugin('notes', 'Notes', 'write').write('x.txt', 'hi')).toEqual([])
+    expect(await service([]).forPlugin('notes', 'Notes').write('x.txt', 'hi')).toEqual([])
   })
 })
 

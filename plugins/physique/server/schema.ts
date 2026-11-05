@@ -3,7 +3,7 @@
 // new folder under migrations/. Never edit a migration that has been merged.
 //
 // Check-ins and inspiration entries are kept in v0.1's own JSON shape (its checkins.json and
-// inspiration.json entries), so the export for a rollback is those entries as they are, and
+// inspiration.json entries), so the export is those entries as they are, and
 // fields this port doesn't know survive. Photos are blobs (ADR-0016), found by v0.1's file name.
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -46,6 +46,6 @@ export const settings = sqliteTable('physique_settings', {
   consentVersion: integer('consent_version'),
   /** When consent was given, in UTC. */
   consentAt: text('consent_at'),
-  /** What the last shadow import read, so an unchanged folder is skipped. */
+  /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),
 })

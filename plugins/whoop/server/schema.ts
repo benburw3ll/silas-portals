@@ -8,10 +8,10 @@ export const snapshots = sqliteTable('whoop_snapshot', {
   /** Always 1. */
   id: integer('id').primaryKey(),
   json: text('json').notNull(),
-  /** "v0.1" (shadow mode: imported from v0.1's file) or "core" (fetched by the plugin). */
+  /** "core" (fetched by the plugin), or "v0.1" (imported from v0.1's file before the cutover). */
   source: text('source').notNull(),
   /** When it was stored, in UTC. */
   savedAt: text('saved_at').notNull(),
-  /** SHA-256 of v0.1's file when imported, so an unchanged file is skipped. */
+  /** Unused since v0.1's retirement; kept because dropping a column needs a migration. */
   legacyHash: text('legacy_hash'),
 })

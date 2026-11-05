@@ -1,5 +1,6 @@
-// Writes the synthetic WHOOP API responses the golden tests run through both v0.1's PowerShell
-// (make-golden.ps1) and the plugin. Every value is made up. Run: node make-inputs.ts
+// Writes the synthetic WHOOP API responses the golden tests run through the plugin; v0.1's
+// PowerShell made the expected outputs from them before it was retired. Every value is made up.
+// Run: node make-inputs.ts
 // The numbers are chosen to catch porting mistakes: halves that PowerShell rounds to even, a
 // day with no cycle, a cycle in another time zone, a cycle that starts the evening before its
 // "day", two cycles on one day, a cycle still being scored, a nap before the main sleep, and a

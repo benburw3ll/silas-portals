@@ -39,7 +39,6 @@ export interface AlertMessage {
  * - "snoozed" and "muted": a button press held this key back (for a while, or until resolved);
  * - "cooldown": the last message for this key was sent too recently;
  * - "off": the owner switched the alert off;
- * - "shadow": the plugin isn't cut over yet, so v0.1 still alerts (ADR-0012);
  * - "no-telegram": core's Telegram bot is off or has no chat yet;
  * - "failed": Telegram refused it. Nothing is recorded, so the next raise tries again.
  */
@@ -50,7 +49,6 @@ export const ALERT_STATUSES = [
   'muted',
   'cooldown',
   'off',
-  'shadow',
   'no-telegram',
   'failed',
 ] as const

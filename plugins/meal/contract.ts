@@ -91,13 +91,6 @@ export const ask = defineAction({
   timeoutMs: 120_000,
 })
 
-export const Parity = z.object({
-  state: z.enum(['match', 'differs', 'missing']),
-  /** Which of v0.1's files differ: "plan", "tracker" or "history". Never values. */
-  parts: z.array(z.string()),
-  checkedAt: z.iso.datetime(),
-})
-
 export const Cell = z.object({
   day: Day,
   /** Whether the item is on that day's list (pins have schedules; foods are every day). */
@@ -125,8 +118,6 @@ export const Dashboard = z.object({
   /** Logged days so far, for the Ask panel. */
   loggedDays: z.number(),
   editing: z.boolean(),
-  mode: z.enum(['shadow', 'write']),
-  parity: Parity.nullable(),
   updatedAt: z.iso.datetime(),
 })
 export type Dashboard = z.output<typeof Dashboard>

@@ -30,8 +30,6 @@ const REFLECTION = {
 }
 function data(overrides: Partial<Today> = {}): Today {
   return {
-    mode: 'shadow',
-    parity: { state: 'match', days: [], checkedAt: '2026-01-02T22:00:00.000Z' },
     today: '2026-01-02',
     nextDayAt: new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString(),
     slots: ['A long nap', null, null],
@@ -54,21 +52,20 @@ function show(mock: MockCore) {
 }
 
 describe('the Gratitude widget', () => {
-  it("shows the day, the tracker and today's prompts; in shadow mode nothing can be saved", async () => {
+  it("shows the day, the tracker and today's prompts", async () => {
     show(new MockCore().handle(today, () => data()))
     await screen.findByText('Enter your 3 ✨')
     expect(screen.getByText(/Friday, January 2 · ✨ today's prompts/)).toBeTruthy()
     expect(screen.getByText(/3 lists · 4 things · 0 full · 🔥 2-day streak/)).toBeTruthy()
     expect(screen.getByText('1. A long nap')).toBeTruthy()
     const slot2 = screen.getByLabelText<HTMLInputElement>('Entry 2')
-    expect([slot2.placeholder, slot2.disabled]).toEqual(['Two…', true])
-    expect(screen.getByText(/Shadow mode: read-only until cutover · matches v0.1/)).toBeTruthy()
+    expect(slot2.placeholder).toBe('Two…')
     expect(screen.getByText(/New day in 3h 0[45]m/)).toBeTruthy()
   })
 
-  it('saves an entry into its slot in write mode', async () => {
+  it('saves an entry into its slot', async () => {
     const mock = new MockCore()
-      .handle(today, () => data({ mode: 'write', parity: null }))
+      .handle(today, () => data())
       .handle(add, ({ text, number }) => ({
         saved: { date: '2026-01-02', number: number ?? 2, text },
       }))
@@ -82,7 +79,7 @@ describe('the Gratitude widget', () => {
 
   it('reflects by itself once the third entry is in, and shows the reflection inside', async () => {
     const mock = new MockCore()
-      .handle(today, () => data({ mode: 'write', parity: null, slots: ['a', 'b', 'c'] }))
+      .handle(today, () => data({ slots: ['a', 'b', 'c'] }))
       .handle(reflect, () => REFLECTION)
     show(mock)
     await screen.findByText('Done for today 💛')

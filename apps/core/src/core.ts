@@ -36,7 +36,6 @@ import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
 import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
-import { PluginModes } from './plugins/modes.ts'
 import { importProfile } from './profile/import.ts'
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
@@ -126,10 +125,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       },
     )
     if (applied.length > 0) log.info({ applied }, 'database migrated')
-    const modes = await PluginModes.open(db, registry.plugins)
-    for (const { plugin, mode } of modes.replacing()) {
-      log.info({ plugin: plugin.manifest.id, mode }, 'plugin mode')
-    }
 
     profile = await ProfileStore.open(db, log)
     if (config.legacyRoot !== null) await importProfile(profile, config.legacyRoot, log)
@@ -167,7 +162,6 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
             hubUrl: config.legacyHubUrl,
             log,
             scrubber,
-            hidden: modes.hiddenLegacyActions(),
           })
     const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     const telegramStore = new TelegramStore(db)
@@ -185,9 +179,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       ai,
       profile: () => profile.get(),
       home: config.home,
-      legacyRoot: config.legacyRoot,
       db: db.orm,
-      modes,
       exports: new ExportService({ folders: () => profile.exportFolders(), log }),
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),

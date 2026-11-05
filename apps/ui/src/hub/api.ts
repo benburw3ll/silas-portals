@@ -161,7 +161,6 @@ export const AlertView = z.object({
       )
       .optional(),
   }),
-  mode: z.enum(['shadow', 'write']),
   active: z.number(),
 })
 export type AlertView = z.output<typeof AlertView>

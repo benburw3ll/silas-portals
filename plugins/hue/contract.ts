@@ -143,8 +143,6 @@ export const Dashboard = z.object({
   /** Over rooms only, as v0.1 counts. */
   lightsOn: z.number(),
   lightsTotal: z.number(),
-  /** "shadow" until the cutover: v0.1 still controls the lights and keeps the on-for times. */
-  mode: z.enum(['shadow', 'write']),
   /** Why the bridge couldn't be read, when it couldn't. */
   error: z.string().nullable(),
   /** When the bridge was last read. */

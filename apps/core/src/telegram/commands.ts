@@ -51,9 +51,9 @@ export class PluginCommands {
     this.#log = log.child({ component: 'telegram' })
   }
 
-  /** The commands that answer now: those of plugins in write mode. */
+  /** The commands that answer: every plugin's. */
   #active(): PluginCommand[] {
-    return this.#host.registry.commands.filter((c) => this.#host.mode(c.pluginId) === 'write')
+    return this.#host.registry.commands
   }
 
   /** The plugin command named "quit" for /quit, if one answers now. */

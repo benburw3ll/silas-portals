@@ -1,22 +1,31 @@
 // The WHOOP plugin on the server. The golden tests run the same synthetic WHOOP API answers that
-// v0.1's own PowerShell turned into test/golden/*.expected.json (make-golden.ps1), and expect
-// the same snapshot and the same requests. The rest covers the token: refreshing, a 401,
-// a refused grant, shadow mode never touching it, and signing in again. Synthetic data only.
-import type { ActionImpl, PluginMode } from '@widgetbutler/sdk'
+// v0.1's own PowerShell once turned into test/golden/*.expected.json, and expect the same
+// snapshot and the same requests. The rest covers the token: refreshing, a 401, a refused grant,
+// and signing in again. Synthetic data only.
+import type { ActionImpl } from '@widgetbutler/sdk'
 import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { whoopPlugin } from '../server/index.ts'
-import { normalizeLegacy, roundHalfEven } from '../server/snapshot.ts'
+import { roundHalfEven } from '../server/snapshot.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
 const golden = (file: string) =>
   JSON.parse(readFileSync(new URL(`./golden/${file}`, import.meta.url), 'utf8')) as unknown
+
+/** v0.1's output as the plugin makes it: `{}` (PowerShell's "nothing") is null. */
+function normalized(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalized)
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value)
+    if (entries.length === 0) return null
+    return Object.fromEntries(entries.map(([k, v]) => [k, normalized(v)]))
+  }
+  return value
+}
 
 // Assembled at runtime so no token-shaped literal sits in the repo.
 const fake = (what: string) => ['fake', what, 'value'].join('-')
@@ -46,7 +55,7 @@ interface Call {
   body: string | null
 }
 
-/** Plays WHOOP: the API from a scenario (as make-golden.ps1's stub), and the token endpoint. */
+/** Plays WHOOP: the API from a scenario, and the token endpoint. */
 function fakeWhoop(
   api: ApiScenario,
   opts: {
@@ -102,17 +111,9 @@ const tokenReply = (extra: Record<string, unknown> = {}) =>
     ...extra,
   })
 
-let legacy: string
-beforeEach(() => {
-  legacy = mkdtempSync(join(tmpdir(), 'wb-whoop-legacy-'))
-})
-afterEach(() => {
-  rmSync(legacy, { recursive: true, force: true })
-})
-
 function setup(
   http: Fetch,
-  opts: { mode?: PluginMode; seed?: Record<string, string> } & Pick<
+  opts: { seed?: Record<string, string> } & Pick<
     FakeContextOptions,
     'loopback'
   > = {},
@@ -124,13 +125,11 @@ function setup(
   const log = (obj: object, msg?: string) => {
     lines.push(JSON.stringify({ obj, msg }))
   }
-  const make = (mode: PluginMode = opts.mode ?? 'write', now = NOW) =>
+  const make = (now = NOW) =>
     fakeContext({
       now,
       db,
-      mode,
       secrets,
-      legacyRoot: legacy,
       log: { debug: log, info: log, warn: log, error: log },
       ...(opts.loopback === undefined ? {} : { loopback: opts.loopback }),
     })
@@ -139,14 +138,14 @@ function setup(
     if (found === undefined) throw new Error(name)
     return found
   }
-  const call = async (name: string, mode?: PluginMode, now?: Date) => {
+  const call = async (name: string, now?: Date) => {
     const a = action(name)
-    return a.contract.output.parse(await a.run(a.contract.input.parse({}), make(mode, now).ctx))
+    return a.contract.output.parse(await a.run(a.contract.input.parse({}), make(now).ctx))
   }
-  const job = async (name: string, mode?: PluginMode) => {
+  const job = async (name: string) => {
     const j = plugin.jobs.find((x) => x.name === name)
     if (j === undefined) throw new Error(name)
-    const c = make(mode)
+    const c = make()
     await j.run(c.job)
     return c
   }
@@ -182,7 +181,7 @@ describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => 
     await job('whoop.fetch')
     const out = (await call('whoop.data')) as Record<string, unknown>
 
-    const expected = normalizeLegacy(golden(`${name}.expected.json`))
+    const expected = normalized(golden(`${name}.expected.json`))
     expect(withoutTime(out)).toEqual({ ok: true, ...withoutTime(expected) })
     expect(out.updated_at).toBe(NOW.toISOString())
     expect(whoop.apiPaths()).toEqual(golden(`${name}.requests.json`))
@@ -262,7 +261,7 @@ describe('the token', () => {
       before: () => new Response('', { status: 401 }),
     })
     const s = await goodThen(refused.http)
-    const dash = Dashboard.parse(await s.call('whoop.dashboard', 'write', LATER))
+    const dash = Dashboard.parse(await s.call('whoop.dashboard', LATER))
     expect(dash.connected).toBe(false)
     expect(dash.snapshot).toMatchObject({
       status: 'reauth_needed',
@@ -275,7 +274,7 @@ describe('the token', () => {
     const down = fakeWhoop(typical(), { before: () => new Response('busy', { status: 503 }) })
     const s = await goodThen(down.http)
     const snap = Snapshot.parse(
-      JSON.parse(JSON.stringify(await s.call('whoop.data', 'write', LATER))),
+      JSON.parse(JSON.stringify(await s.call('whoop.data', LATER))),
     )
     expect(snap).toMatchObject({
       status: 'error',
@@ -305,54 +304,6 @@ describe('the token', () => {
     await job('whoop.fetch')
     expect(lines.length).toBeGreaterThan(0)
     expect(lines.join('\n')).not.toMatch(/fake-(access|refresh|client)/)
-  })
-})
-
-describe('shadow mode', () => {
-  const writeV01 = (content: string) => {
-    mkdirSync(join(legacy, 'data', 'whoop'), { recursive: true })
-    writeFileSync(join(legacy, 'data', 'whoop', 'latest.json'), content)
-  }
-  const v01File = () =>
-    readFileSync(new URL('./golden/typical.expected.json', import.meta.url), 'utf8')
-
-  it('shows v0.1’s snapshot, with its {} as null, and never calls WHOOP or touches the token', async () => {
-    writeV01(`\uFEFF${v01File()}`)
-    const whoop = fakeWhoop(golden('typical.api.json') as ApiScenario)
-    const { call, secrets } = setup(whoop.http, { mode: 'shadow' })
-    const out = (await call('whoop.data')) as Record<string, unknown>
-    expect(out).toEqual({ ok: true, ...(normalizeLegacy(JSON.parse(v01File())) as object) })
-    expect(await call('whoop.dashboard')).toMatchObject({
-      mode: 'shadow',
-      source: 'v0.1',
-      connected: true,
-    })
-    expect(whoop.calls).toEqual([])
-    expect(secrets.get('tokens')).toBe(farTokens())
-  })
-
-  it('imports a changed file only, and keeps the last one through a bad write', async () => {
-    writeV01(v01File())
-    const { job } = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
-      mode: 'shadow',
-    })
-    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(1)
-    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(0)
-    writeV01('{"status": "ok", "upd')
-    expect((await job('whoop.import', 'shadow')).emitted).toHaveLength(0)
-    writeV01(JSON.stringify({ status: 'not_connected', updated_at: '2026-03-10T14:00:00Z' }))
-    const c = await job('whoop.import', 'shadow')
-    expect(c.emitted).toEqual([
-      { topic: 'whoop.updated', payload: { at: NOW.toISOString(), status: 'not_connected' } },
-    ])
-  })
-
-  it('refuses to sign in', async () => {
-    const { call } = setup(fakeWhoop(golden('empty.api.json') as ApiScenario).http, {
-      mode: 'shadow',
-      loopback: () => ({ code: 'abc' }),
-    })
-    await expect(call('whoop.connect')).rejects.toMatchObject({ code: 'read_only' })
   })
 })
 

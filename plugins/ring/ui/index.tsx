@@ -1,10 +1,9 @@
-// Ring's widget, laid out as v0.1's (widgets/ring/ring-widget.ps1): a header with Go live, the
+// Ring's widget, laid out as v0.1's (its ring-widget.ps1): a header with Go live, the
 // first camera's latest snapshot with its name, time and battery, and the recent activity, whose
 // clips play on a click. Live view (WebRTC, ./live.ts) and clips play inside the widget, in the
 // snapshot's place, and the widget widens while one plays (the shell fits its window to it). The
 // menu (⋯, or a right-click) has Refresh, which wakes the camera for a new snapshot. When Ring
-// refuses the token after the cutover, a sign-in card takes Ring's email, password and 2FA code.
-// In shadow mode live view stays with v0.1's widget.
+// refuses the token, a sign-in card takes Ring's email, password and 2FA code.
 import { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useCore, useOwner, useQuery } from '@widgetbutler/sdk/react'
 import { Button, Card, StaleBadge, WidgetFrame, type Tone } from '@widgetbutler/ui'
@@ -36,9 +35,6 @@ const WIDTH = 340
 const WIDE = 640
 /** Live view and clips are 16:9 (Ring's live view comes at 848x480). */
 const videoHeight = (width: number) => Math.round((width * 9) / 16)
-
-export const SHADOW_HINT =
-  "Live view moves here at the cutover; v0.1's Ring widget has it until then."
 
 const muted: CSSProperties = { margin: '6px 4px 0', fontSize: 11, color: 'var(--wb-text-muted)' }
 const toneText = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)` })
@@ -195,9 +191,8 @@ export default function Widget() {
   const data = query.data
   const camera = data?.cameras[0]
   const status = data?.connection.status
-  const shadow = data?.mode === 'shadow'
   const liveOn = live.state.status === 'starting' || live.state.status === 'on'
-  const canLive = data?.mode === 'write' && camera !== undefined && status === 'ok' && !liveOn
+  const canLive = data !== undefined && camera !== undefined && status === 'ok' && !liveOn
   const playing = live.state.status !== 'off' || clipOf !== null
   const width = playing && large ? WIDE : WIDTH
   const line = statusLine(data, timeZone)
@@ -244,7 +239,7 @@ export default function Widget() {
               offline={offline}
               now={now}
             />
-            <Button disabled={!canLive} title={shadow ? SHADOW_HINT : undefined} onClick={goLive}>
+            <Button disabled={!canLive} onClick={goLive}>
               <span
                 aria-hidden
                 style={{ width: 8, height: 8, borderRadius: 4, background: '#ff4d4d' }}
@@ -313,7 +308,6 @@ export default function Widget() {
             {failureText(refresh.error, 'The camera could not take a snapshot.')}
           </p>
         )}
-        {shadow && <p style={muted}>{SHADOW_HINT}</p>}
         {data !== undefined && (
           <Activity
             events={data.events}
@@ -338,13 +332,6 @@ function ConnectionNote({ data }: { data: Dashboard }) {
     )
   }
   if (status !== 'reauth_needed' && status !== 'signed_out') return null
-  if (data.mode === 'shadow') {
-    return (
-      <p role="status" style={{ ...muted, margin: '0 4px 8px' }}>
-        Ring needs a new sign-in. v0.1 signs in to Ring until the cutover.
-      </p>
-    )
-  }
   return <SignInCard />
 }
 

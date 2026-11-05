@@ -2,8 +2,7 @@
 // six scores, the top 3 focus, the last 5 weights, its photos and note; buttons to add a
 // check-in, judge it and add inspiration, and the Compare switch; then folds for the advice,
 // the history, the inspiration board and the judge prompt. Before photos first go to Claude, a
-// consent screen says what is sent and where. In shadow mode everything that changes data is
-// off, and the footer shows the parity with v0.1's files.
+// consent screen says what is sent and where.
 import type { CoreError } from '@widgetbutler/sdk/client'
 import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
 import {
@@ -133,7 +132,6 @@ function Main(props: {
   onSelect: (i: number) => void
 }) {
   const { data, current, index, note, setNote } = props
-  const shadow = data.mode === 'shadow'
   const [asking, setAsking] = useState(false)
   const run = useAction(judge, { invalidates: [dashboard] })
   const agree = useAction(consent, { invalidates: [dashboard] })
@@ -262,7 +260,6 @@ function Main(props: {
       </Card>
       <div style={row}>
         <Button
-          disabled={shadow}
           onClick={() => {
             props.onAdd('checkin')
           }}
@@ -271,13 +268,12 @@ function Main(props: {
         </Button>
         <Button
           variant="primary"
-          disabled={shadow || run.isPending || current === undefined}
+          disabled={run.isPending || current === undefined}
           onClick={judgeClicked}
         >
           {run.isPending ? 'Judging...' : 'Judge me'}
         </Button>
         <Button
-          disabled={shadow}
           onClick={() => {
             props.onAdd('inspo')
           }}
@@ -288,7 +284,7 @@ function Main(props: {
           <Toggle
             label="Compare to inspiration"
             checked={data.compare}
-            disabled={shadow || compare.isPending}
+            disabled={compare.isPending}
             onChange={(on) => {
               compare.mutate({ on })
             }}
@@ -332,7 +328,6 @@ function Main(props: {
       <Fold title="Judge prompt">
         <PromptEditor key={data.prompt} data={data} />
       </Fold>
-      {shadow && <ShadowFooter data={data} />}
       <ConsentFooter data={data} />
     </>
   )
@@ -471,23 +466,21 @@ function InspirationBoard({ data }: { data: Data }) {
               photo={e.photo}
               title={[e.label, e.note].filter((x) => x !== '').join(' - ') || e.photo.name}
             />
-            {data.mode === 'write' && (
-              <Button
-                aria-label={`Archive ${e.label === '' ? e.photo.name : e.label}`}
-                disabled={archive.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Remove inspiration ${e.label === '' ? e.photo.name : `'${e.label}'`}?\nThe photo will be moved to the archive, not deleted.`,
-                    )
-                  ) {
-                    archive.mutate({ id: e.id })
-                  }
-                }}
-              >
-                ✕
-              </Button>
-            )}
+            <Button
+              aria-label={`Archive ${e.label === '' ? e.photo.name : e.label}`}
+              disabled={archive.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Remove inspiration ${e.label === '' ? e.photo.name : `'${e.label}'`}?\nThe photo will be moved to the archive, not deleted.`,
+                  )
+                ) {
+                  archive.mutate({ id: e.id })
+                }
+              }}
+            >
+              ✕
+            </Button>
           </div>
         ))}
       </div>
@@ -509,14 +502,13 @@ function PromptEditor({ data }: { data: Data }) {
         value={text}
         rows={6}
         style={{ width: '100%', fontSize: 11 }}
-        disabled={data.mode === 'shadow'}
         onChange={(e) => {
           setText(e.target.value)
         }}
       />
       <div style={row}>
         <Button
-          disabled={data.mode === 'shadow' || save.isPending || text.trim() === ''}
+          disabled={save.isPending || text.trim() === ''}
           onClick={() => {
             save.mutate({ prompt: text })
           }}
@@ -524,7 +516,6 @@ function PromptEditor({ data }: { data: Data }) {
           Save prompt
         </Button>
         <Button
-          disabled={data.mode === 'shadow'}
           onClick={() => {
             setText(data.defaultPrompt)
           }}
@@ -603,19 +594,6 @@ function ConsentFooter({ data }: { data: Data }) {
       </Button>
     </p>
   )
-}
-
-function ShadowFooter({ data }: { data: Data }) {
-  const p = data.parity
-  const text =
-    p === null
-      ? "Shadow mode: showing v0.1's data."
-      : p.state === 'match'
-        ? "Shadow mode: matches v0.1's files."
-        : p.state === 'missing'
-          ? "Shadow mode: v0.1's check-ins file isn't there."
-          : `Shadow mode: ${String(p.differs.length)} file(s) differ from v0.1: ${p.differs.join(', ')}`
-  return <p style={tone(p?.state === 'differs' ? 'warn' : 'neutral')}>{text}</p>
 }
 
 /** Adding a check-in or inspiration: choose or paste images, then a weight or a label, and a note. */

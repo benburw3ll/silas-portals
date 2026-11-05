@@ -1,16 +1,13 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { definePlugin } from '@widgetbutler/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { doctor, type Check } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
-import { setPluginMode } from '../src/ops/plugins.ts'
-import { exportRingToken, importSecrets, listSecrets } from '../src/ops/secrets.ts'
+import { importSecrets, listSecrets } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
-import { saveMode } from '../src/plugins/modes.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
 
@@ -70,27 +67,14 @@ describe('doctor', () => {
     expect(detail(await run(config), 'Plugin files')).toMatch(/^1 from 1 plugins, 0\.0 MB, in /)
   })
 
-  it('warns about a missing export folder only once a cut-over plugin exports there', async () => {
+  it('warns about a missing export folder', async () => {
     const config = await preparedHome()
     const db = openDatabase(resolvePaths(home).db)
     const profile = await ProfileStore.open(db, silentLogger())
     await profile.update({ exportFolders: [join(home, 'no-such-folder')] })
     db.close()
-    const port = definePlugin({
-      manifest: {
-        ...examplePlugin.manifest,
-        id: 'port',
-        devOnly: false,
-        replaces: { widget: 'port', actions: ['port_x'] },
-      },
-    })
-    const withPort = () =>
-      doctor(config, { plugins: [examplePlugin, port], nodeVersion: '26.13.0' })
-    expect(levels(await withPort())['Export folders']).toBe('ok')
-    await setPluginMode(config, 'port', 'write', [port])
-    const checks = await withPort()
+    const checks = await doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
     expect(levels(checks)['Export folders']).toBe('warn')
-    expect(detail(checks, 'Plugin modes')).toMatch(/^port write/)
   })
 
   it('warns when core isn’t running, the profile isn’t saved or no Claude key is stored', async () => {
@@ -173,7 +157,7 @@ describe('cli secrets', () => {
     )
   })
 
-  it('moves Ring’s token in at the cutover, and back out only once Ring is in shadow mode again', async () => {
+  it('moves Ring’s token in, renaming v0.1’s file', async () => {
     const legacy = join(home, 'legacy')
     await mkdir(join(legacy, 'secrets'), { recursive: true })
     await mkdir(join(legacy, 'data'), { recursive: true })
@@ -193,28 +177,5 @@ describe('cli secrets', () => {
     expect(imported.find((r) => r.name === 'ring.token')?.status).toBe('imported')
     expect(JSON.stringify(imported)).not.toContain(refreshToken)
     await expect(readFile(file)).rejects.toThrow()
-
-    // Cut over: the token stays in core.
-    await saveRingMode(config, 'write')
-    expect(await exportRingToken(config)).toMatchObject({ status: 'write-mode' })
-    await expect(readFile(file)).rejects.toThrow()
-
-    // Rolled back: v0.1 gets it back in its own format, beside the .migrated copy.
-    await saveRingMode(config, 'shadow')
-    const exported = await exportRingToken(config)
-    expect(exported).toEqual({ name: 'ring.token', file: 'ring-token.json', status: 'exported' })
-    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ refreshToken })
-    expect(await readFile(`${file}.migrated`, 'utf8')).toContain(refreshToken)
-    expect((await exportRingToken(config)).status).toBe('exists')
   })
 })
-
-/** Saves the Ring plugin's mode, as `cli plugins mode ring` does once the plugin exists. */
-async function saveRingMode(config: Config, mode: 'shadow' | 'write') {
-  const db = openDatabase(resolvePaths(config.home).db)
-  try {
-    await saveMode(db, 'ring', mode)
-  } finally {
-    db.close()
-  }
-}

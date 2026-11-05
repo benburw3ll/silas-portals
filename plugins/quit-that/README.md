@@ -10,7 +10,7 @@ Habits the owner wants to quit or cut down on. The rule it supports: before each
   - the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
 - **Then a decision:** **Having one** logs a use; **I'll wait** logs an urge waited out. Nothing is logged until one is chosen, and each check-in logs once, however often its button is pressed. An entry can be undone for 30 minutes.
 
-It is a new plugin, not a port: it replaces nothing in v0.1 and runs in write mode from the start. It uses the Glass family.
+It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 
 ## The step-down plan
 

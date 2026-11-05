@@ -25,7 +25,7 @@ export const state = sqliteTable('meal_state', {
   split: text('split', { mode: 'json' }).$type<Record<string, boolean>>().notNull(),
   /** Split days trained on the meal day in progress, in order. */
   trained: text('trained', { mode: 'json' }).$type<string[]>().notNull(),
-  /** v0.1's window place, kept for a rollback's tracker. */
+  /** v0.1's window place, kept for the tracker export. */
   left: real('left'),
   top: real('top'),
 })

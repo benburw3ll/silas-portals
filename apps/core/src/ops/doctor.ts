@@ -17,7 +17,6 @@ import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
-import { PluginModes } from '../plugins/modes.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
@@ -136,20 +135,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   if (db !== null && registry !== null) {
-    // Cut-over ports export, so a missing export folder only matters once one is in write mode.
-    let exporting = false
     try {
-      const replacing = (await PluginModes.open(db, registry.plugins)).replacing()
-      exporting = replacing.some((r) => r.mode === 'write')
-      if (replacing.length > 0) {
-        const list = replacing.map((r) => `${r.plugin.manifest.id} ${r.mode}`).join(', ')
-        add('Plugin modes', 'ok', `${list} (cli plugins mode <id> shadow|write)`)
-      }
-    } catch (err) {
-      add('Plugin modes', 'fail', message(err))
-    }
-    try {
-      await checkExports(db, exporting, add, log)
+      await checkExports(db, add, log)
     } catch (err) {
       add('Export folders', 'fail', message(err))
     }
@@ -171,10 +158,10 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
 type Add = (name: string, level: CheckLevel, detail: string) => void
 
 /**
- * The export folders (ADR-0013): none means plugins keep their data in the database only. A
- * missing folder warns only while a cut-over plugin exports there. Read-only: nothing is created.
+ * The export folders (ADR-0013): none means plugins keep their data in the database only.
+ * Read-only: nothing is created.
  */
-async function checkExports(db: Db, exporting: boolean, add: Add, log: Logger): Promise<void> {
+async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   const folders = (await ProfileStore.open(db, log)).exportFolders()
   if (folders.length === 0) {
     add('Export folders', 'ok', 'none: plugins keep their data in the database only')
@@ -182,9 +169,7 @@ async function checkExports(db: Db, exporting: boolean, add: Add, log: Logger): 
   }
   const missing = folders.filter((f) => !existsSync(f))
   if (missing.length === 0) add('Export folders', 'ok', folders.join(', '))
-  else if (!exporting) {
-    add('Export folders', 'ok', `${folders.join(', ')} (not all there; nothing exports yet)`)
-  } else {
+  else {
     add('Export folders', 'warn', `missing: ${missing.join(', ')}; exports there fail`)
   }
 }

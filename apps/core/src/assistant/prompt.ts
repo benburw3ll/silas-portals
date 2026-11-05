@@ -106,8 +106,8 @@ export function toolGroups(input: {
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), a])
   }
   const legacy = new Map((byOwner.get(LEGACY_PLUGIN) ?? []).map((a) => [a.contract.name, a]))
-  // A plugin answers for v0.1's area of the widget it replaces, which is usually its own id.
-  const areaOf = (p: PluginDef) => p.manifest.replaces?.widget ?? p.manifest.id
+  // A plugin answers for v0.1's area of the same key as its id.
+  const areaOf = (p: PluginDef) => p.manifest.id
   const native = new Map(input.plugins.map((p) => [areaOf(p), p]))
 
   const nativeGroup = (p: PluginDef, shared: boolean): ToolGroup => ({

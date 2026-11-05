@@ -142,56 +142,43 @@ describe('the hand-off to v0.1', () => {
     expect(legacyButtonCommand('constructor', () => true)).toBeNull()
   })
 
-  it('runs v0.1’s Ring buttons as core’s /ring in write mode, and hands them to v0.1 in shadow', async () => {
-    const ringPlugin = (shadow: boolean) =>
-      definePlugin({
-        manifest: defineManifest({
-          id: 'ring',
-          name: 'Doorbell',
-          version: '0.1.0',
-          description: 'A test doorbell.',
-          apiVersion: SDK_API_VERSION,
-          ...(shadow ? { replaces: { widget: 'ring', actions: ['ring_events'] } } : {}),
+  it('runs v0.1’s Ring buttons as core’s /ring', async () => {
+    const ringPlugin = definePlugin({
+      manifest: defineManifest({
+        id: 'ring',
+        name: 'Doorbell',
+        version: '0.1.0',
+        description: 'A test doorbell.',
+        apiVersion: SDK_API_VERSION,
+      }),
+      commands: [
+        defineCommand({
+          command: 'ring',
+          description: 'x',
+          run: (arg) => ({ text: `ring ${arg}` }),
         }),
-        commands: [
-          defineCommand({
-            command: 'ring',
-            description: 'x',
-            run: (arg) => ({ text: `ring ${arg}` }),
-          }),
-        ],
-      })
+      ],
+    })
     const signal = new AbortController().signal
-    for (const shadow of [false, true]) {
-      const t = await testApp({ plugins: [ringPlugin(shadow)] })
-      const client = new FakeTelegramClient()
-      const commands = new PluginCommands(t.host, silentLogger())
-      const d = new TelegramDispatch({
-        client,
-        assistant: t.assistant,
-        log: silentLogger(),
-        forwarder: new LegacyTelegramForwarder(bridgeTo(hub.url), silentLogger()),
-        commands,
-        legacyButton: (data) =>
-          legacyButtonCommand(data, (command) => commands.find(command) !== undefined),
-      })
-      hub.updates.length = 0
-      const pressed = ['ring:snap', 'ring:snapf', 'ring:events'].map(press)
-      for (const p of pressed) {
-        await d.callback(CHAT, p, p.callback_query?.id ?? '', p.callback_query?.data ?? '', signal)
-      }
-      if (shadow) {
-        expect(hub.updates).toEqual(pressed)
-        expect(client.sent).toEqual([])
-      } else {
-        expect(hub.updates).toEqual([])
-        expect(client.sent.map((m) => m.text)).toEqual([
-          'ring snap',
-          'ring snap new',
-          'ring events',
-        ])
-      }
+    const t = await testApp({ plugins: [ringPlugin] })
+    const client = new FakeTelegramClient()
+    const commands = new PluginCommands(t.host, silentLogger())
+    const d = new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log: silentLogger(),
+      forwarder: new LegacyTelegramForwarder(bridgeTo(hub.url), silentLogger()),
+      commands,
+      legacyButton: (data) =>
+        legacyButtonCommand(data, (command) => commands.find(command) !== undefined),
+    })
+    hub.updates.length = 0
+    const pressed = ['ring:snap', 'ring:snapf', 'ring:events'].map(press)
+    for (const p of pressed) {
+      await d.callback(CHAT, p, p.callback_query?.id ?? '', p.callback_query?.data ?? '', signal)
     }
+    expect(hub.updates).toEqual([])
+    expect(client.sent.map((m) => m.text)).toEqual(['ring snap', 'ring snap new', 'ring events'])
   })
 
   it('says so when v0.1 isn’t answering, or takes the update as another chat’s', async () => {

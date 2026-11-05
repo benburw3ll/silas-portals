@@ -32,7 +32,7 @@ const typical = (): Data => ({
 })
 
 function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
-  return { mode: 'write', snapshot: typical(), source: 'core', connected: true, ...over }
+  return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
 function show(mock: MockCore) {
@@ -108,26 +108,6 @@ describe('the WHOOP widget', () => {
     show(new MockCore().handle(dashboard, () => view({ snapshot, connected: false })))
     await screen.findByText('● Login expired: reconnect')
     expect(screen.getByRole('button', { name: 'Connect WHOOP' })).toBeTruthy()
-  })
-
-  it('in shadow mode shows v0.1’s data, with no Connect or Refresh', async () => {
-    show(new MockCore().handle(dashboard, () => view({ mode: 'shadow', source: 'v0.1' })))
-    await screen.findByText("Showing v0.1's data until the cutover.")
-    expect(screen.queryByRole('button')).toBeNull()
-
-    cleanup()
-    client?.close()
-    show(
-      new MockCore().handle(dashboard, () =>
-        view({
-          mode: 'shadow',
-          connected: false,
-          snapshot: { status: 'not_connected', updated_at: NOW.toISOString() },
-        }),
-      ),
-    )
-    await screen.findByText('v0.1 signs in to WHOOP until this widget is cut over.')
-    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('refreshes on demand, and again when the snapshot changes', async () => {

@@ -1,10 +1,7 @@
 import { ActionError, type ActionImpl } from '@widgetbutler/sdk'
 import { fakeContext, type FakeContextOptions } from '@widgetbutler/sdk/testing'
 import { testDb } from '@widgetbutler/sdk/testing/db'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ctRgb, hsRgb, stateHex, xyRgb } from '../colour.ts'
 import {
   dashboard as dashboardContract,
@@ -38,12 +35,6 @@ function setup(opts: FakeContextOptions & { bridge?: FakeBridge } = {}) {
   }
   return { bridge, plugin, db, make, action, command, alert, poll }
 }
-
-let tmp: string | null = null
-afterEach(async () => {
-  if (tmp !== null) await rm(tmp, { recursive: true, force: true })
-  tmp = null
-})
 
 describe('hue.status (v0.1’s hue_status)', () => {
   it('lists rooms and zones, lights with their room, and scene names with their room', async () => {
@@ -144,10 +135,6 @@ describe('hue.set (v0.1’s hue_set)', () => {
       error: 'Bridge accepted the command but state did not change',
     })
   })
-
-  it('is refused in shadow mode, by core', () => {
-    expect(setContract.mutates).toBe(true)
-  })
 })
 
 describe('hue.mood', () => {
@@ -208,15 +195,6 @@ describe('hue.mood', () => {
       .action('hue.mood')
       .run({ description: 'x' }, s.make({ json: () => ({ summary: 'Hm.', lights: [] }) }).ctx)
     expect(out).toMatchObject({ ok: false, error: 'No reachable lights were changed' })
-  })
-
-  it('makes no AI call in shadow mode', async () => {
-    const s = setup()
-    const f = s.make({ mode: 'shadow', json: () => reply })
-    await expect(s.action('hue.mood').run({ description: 'x' }, f.ctx)).rejects.toMatchObject({
-      code: 'read_only',
-    })
-    expect(f.asked).toEqual([])
   })
 })
 
@@ -313,58 +291,6 @@ describe('the poll, on-for times and the alert', () => {
       message: "Couldn't turn off Room 77: resource, /groups/77, not available",
     })
   })
-
-  it('shadow mode: mirrors v0.1’s on-since file, idempotently, and never alerts', async () => {
-    tmp = await mkdtemp(join(tmpdir(), 'wb-hue-'))
-    await mkdir(join(tmp, 'data', 'hub'), { recursive: true })
-    const file = {
-      groups: {
-        '1': { name: 'Den', since: '2026-03-01T06:00:00.000Z', alerted: true, msgId: 12 },
-        '2': { name: 'Studio', since: 'not a date' },
-      },
-      lights: { '1': { name: 'Desk lamp', since: '2026-03-01T06:00:00.000Z' } },
-      updated: '2026-03-01T11:58:00.000Z',
-    }
-    await writeFile(join(tmp, 'data', 'hub', 'hue-onsince.json'), `\uFEFF${JSON.stringify(file)}`)
-    const s = setup({ mode: 'shadow', legacyRoot: tmp })
-    const f = await s.poll()
-    await s.poll()
-    const dash = dashboardContract.output.parse(await s.action('hue.dashboard').run({}, f.ctx))
-    expect(dash.mode).toBe('shadow')
-    expect(dash.rooms.map((r) => [r.name, r.onSince])).toEqual([
-      ['Den', '2026-03-01T06:00:00.000Z'],
-      ['Studio', null],
-      ['Reading corner', null],
-    ])
-    expect(f.raised).toEqual([])
-    expect(f.emitted.filter((e) => e.topic === 'hue.updated')).toHaveLength(1)
-  })
-
-  it('shadow mode: logs v0.1’s every-2-minute rewrite only when its times change', async () => {
-    tmp = await mkdtemp(join(tmpdir(), 'wb-hue-'))
-    await mkdir(join(tmp, 'data', 'hub'), { recursive: true })
-    const path = join(tmp, 'data', 'hub', 'hue-onsince.json')
-    const write = (updated: string, since: string) =>
-      writeFile(
-        path,
-        JSON.stringify({ groups: { '1': { name: 'Den', since } }, lights: {}, updated }),
-      )
-    const lines: string[] = []
-    const log = {
-      debug: () => undefined,
-      info: (_o: object, msg?: string) => lines.push(msg ?? ''),
-      warn: () => undefined,
-      error: () => undefined,
-    }
-    const s = setup({ mode: 'shadow', legacyRoot: tmp, log })
-    await write('2026-03-01T11:58:00.000Z', '2026-03-01T06:00:00.000Z')
-    await s.poll()
-    await write('2026-03-01T12:00:00.000Z', '2026-03-01T06:00:00.000Z')
-    await s.poll()
-    await write('2026-03-01T12:02:00.000Z', '2026-03-01T11:59:00.000Z')
-    await s.poll()
-    expect(lines.filter((l) => l.startsWith('imported'))).toHaveLength(2)
-  })
 })
 
 describe('hue.dashboard', () => {
@@ -373,7 +299,7 @@ describe('hue.dashboard', () => {
     const dash = dashboardContract.output.parse(
       await s.action('hue.dashboard').run({}, s.make().ctx),
     )
-    expect(dash).toMatchObject({ lightsOn: 2, lightsTotal: 5, mode: 'write', error: null })
+    expect(dash).toMatchObject({ lightsOn: 2, lightsTotal: 5, error: null })
     const den = dash.rooms[0]
     expect(den).toMatchObject({
       id: '1',

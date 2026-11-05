@@ -1,7 +1,7 @@
 // Talking to WHOOP: its OAuth token endpoint and the developer API v2, as v0.1's whoop-lib.ps1
 // does (WRefresh, WSaveTokens, WhoopGet). The tokens and the client settings are the plugin's
 // own secrets (ADR-0016): `tokens` rotates on every refresh, so it goes through
-// ctx.secrets.rotate(), which core refuses in shadow mode while v0.1 still holds it.
+// ctx.secrets.rotate().
 // Errors carry an HTTP status and a short message, never a token or a response body.
 import type { PluginContext } from '@widgetbutler/sdk'
 import { z } from 'zod'
@@ -27,7 +27,7 @@ export const TOKENS_SECRET = 'tokens'
 export const Client = z.object({ client_id: z.string().min(1), client_secret: z.string().min(1) })
 export type Client = z.infer<typeof Client>
 
-/** v0.1's secrets\whoop-tokens.json, field for field, so the cutover copies it as it is. */
+/** The tokens, in v0.1's secrets\whoop-tokens.json shape, field for field. */
 export const Tokens = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().nullish(),

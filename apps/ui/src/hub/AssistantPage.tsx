@@ -430,7 +430,6 @@ function AlertsCard() {
               }}
             />
             {a.title}
-            {a.mode === 'shadow' && <span className={styles.muted}> (v0.1 sends it for now)</span>}
           </label>
           <p className={styles.muted}>{a.description}</p>
           <div className={styles.row}>

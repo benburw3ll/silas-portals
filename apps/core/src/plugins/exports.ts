@@ -3,13 +3,7 @@
 // "<folder>\<plugin name>\". Each write is atomic (a .tmp beside the file, then a rename), keeps
 // the previous copy as .bak, and is skipped when the bytes haven't changed. A missing or failing
 // folder is reported and logged by its index, never its path, and doesn't stop the others.
-import {
-  ActionError,
-  exportPathSegments,
-  type ExportResult,
-  type PluginExports,
-  type PluginMode,
-} from '@widgetbutler/sdk'
+import { exportPathSegments, type ExportResult, type PluginExports } from '@widgetbutler/sdk'
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Logger } from '../log.ts'
@@ -51,7 +45,7 @@ export class ExportService {
     return new ExportService({ folders: () => [], log })
   }
 
-  forPlugin(id: string, name: string, mode: PluginMode): PluginExports {
+  forPlugin(id: string, name: string): PluginExports {
     const log = this.#log.child({ plugin: id })
     const target = (folder: string, path: string) => {
       if (BAD_NAME.test(name)) throw new Error(`"${name}" can't be a folder name for exports.`)
@@ -60,13 +54,6 @@ export class ExportService {
     return {
       write: async (path, data) => {
         exportPathSegments(path)
-        if (mode === 'shadow') {
-          throw new ActionError(
-            'read_only',
-            'Exports are off until this plugin is cut over: v0.1 still writes these files.',
-            409,
-          )
-        }
         const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
         const results: ExportResult[] = []
         for (const [folder, root] of this.#folders().entries()) {

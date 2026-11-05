@@ -1,7 +1,6 @@
 // WHOOP's widget, laid out as v0.1's: a status line, the recovery, strain and sleep dials, a line
 // of HRV, resting heart rate, SpO2 and skin temperature, and the last 7 days (recovery bars by
-// zone, with the strain line). Without a WHOOP sign-in it shows Connect instead. In shadow mode
-// the data is v0.1's and signing in is v0.1's job, so Connect and Refresh are off.
+// zone, with the strain line). Without a WHOOP sign-in it shows Connect instead.
 import { useAction, useConnection, useQuery } from '@widgetbutler/sdk/react'
 import {
   Button,
@@ -52,10 +51,7 @@ const shown = (s: Snap | null): Good | null =>
 const statusLine = (view: View, now: number): { text: string; tone: Tone } => {
   const s = view.snapshot
   if (s === null) {
-    return {
-      text: view.mode === 'shadow' ? "Waiting for v0.1's data" : 'Loading…',
-      tone: 'neutral',
-    }
+    return { text: 'Loading…', tone: 'neutral' }
   }
   if (s.status === 'reauth_needed') return { text: '● Login expired: reconnect', tone: 'warn' }
   if (!view.connected || s.status === 'not_connected') {
@@ -105,9 +101,7 @@ export default function Widget() {
   const data = view === undefined ? null : shown(view.snapshot)
   const signIn =
     view !== undefined &&
-    (view.snapshot === null
-      ? view.mode === 'write'
-      : !view.connected || view.snapshot.status === 'not_connected')
+    (view.snapshot === null || !view.connected || view.snapshot.status === 'not_connected')
   return (
     <WidgetFrame
       family="panel"
@@ -129,9 +123,9 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {view !== undefined && signIn && <ConnectCard mode={view.mode} />}
+      {signIn && <ConnectCard />}
       {data !== null && !signIn && <Body data={data} />}
-      {view !== undefined && !signIn && <Footer view={view} />}
+      {view !== undefined && !signIn && <Footer />}
     </WidgetFrame>
   )
 }
@@ -193,17 +187,9 @@ function Body({ data }: { data: Good }) {
   )
 }
 
-function ConnectCard({ mode }: { mode: View['mode'] }) {
+function ConnectCard() {
   const signIn = useAction(connect, { invalidates: [dashboard] })
   const [message, setMessage] = useState<string | null>(null)
-  if (mode === 'shadow') {
-    return (
-      <Card>
-        <p>Not connected to WHOOP.</p>
-        <p style={note}>v0.1 signs in to WHOOP until this widget is cut over.</p>
-      </Card>
-    )
-  }
   return (
     <Card>
       <p>Not connected to WHOOP yet.</p>
@@ -236,11 +222,8 @@ function ConnectCard({ mode }: { mode: View['mode'] }) {
   )
 }
 
-function Footer({ view }: { view: View }) {
+function Footer() {
   const now = useAction(refresh, { invalidates: [dashboard] })
-  if (view.mode === 'shadow') {
-    return <p style={note}>Showing v0.1's data until the cutover.</p>
-  }
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
       <Button

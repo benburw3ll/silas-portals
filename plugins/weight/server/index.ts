@@ -1,12 +1,6 @@
-// Weight on the server (a port of v0.1's weight widget, ADR-0012).
-// - Shadow mode: v0.1 still owns `Documents\Weight\weight-log.csv`. weight.import re-reads it
-//   every 5 minutes (and before each read) from ctx.legacyDocuments, mirrors it into
-//   weight_entries, and checks parity: the file rendered from the table against v0.1's bytes.
-// - Write mode (after the cutover): weight.log saves weigh-ins into the database, which is the
-//   only copy (ADR-0013). Only if the owner set export folders is the log also written there in
-//   v0.1's format, after each log and nightly; `cli plugins export weight <folder>` writes it
-//   once, for a rollback.
-// Logs carry counts and states only, never weights.
+// Weight on the server. weight.log saves weigh-ins into the database, which is the only copy
+// (ADR-0013). Only if the owner set export folders is the log also written there, in v0.1's
+// CSV format, after each log and nightly. Logs carry counts and states only, never weights.
 import {
   ActionError,
   defineJob,
@@ -15,19 +9,14 @@ import {
   type PluginContext,
 } from '@widgetbutler/sdk'
 import { asc } from 'drizzle-orm'
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import type { z } from 'zod'
-import { dashboard, history, log, updated, type Parity } from '../contract.ts'
+import { dashboard, history, log, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { compareLog, LOG_FILE, parseLog, renderLog, type WeightRow } from './csv.ts'
+import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
 import { entries } from './schema.ts'
 import * as stats from './stats.ts'
 
 const MIN_LBS = 50
 const MAX_LBS = 700
-const CHUNK = 500
 
 /** "2026-11-03T07:12:34.567-06:00": local time in the zone, as v0.1's hub writes logged_at. */
 export function localIso(at: Date, timeZone: string): string {
@@ -54,27 +43,7 @@ export function localIso(at: Date, timeZone: string): string {
   return `${local}.${ms}${offset < 0 ? '-' : '+'}${pad(offset / 60)}:${pad(offset % 60)}`
 }
 
-/** One of v0.1's files in its Documents folder, or null when it isn't there (shadow imports). */
-async function readLegacy(ctx: PluginContext, ...parts: string[]): Promise<Uint8Array | null> {
-  if (ctx.legacyDocuments === null) return null
-  try {
-    return new Uint8Array(await readFile(join(ctx.legacyDocuments, ...parts)))
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
-
-const utcOf = (text: string): string | null => {
-  const t = Date.parse(text)
-  return Number.isNaN(t) ? null : new Date(t).toISOString()
-}
-
 export function weightPlugin() {
-  // Per core process: the last v0.1 file imported, and how it compared.
-  let lastHash: string | null = null
-  let parity: z.input<typeof Parity> | null = null
-
   const unitOf = (ctx: PluginContext) => ctx.owner().units.weight
 
   function readRows(ctx: PluginContext): WeightRow[] {
@@ -97,50 +66,7 @@ export function weightPlugin() {
     return (row: WeightRow) => utc.get(row.day) ?? null
   }
 
-  function replaceAll(ctx: PluginContext, rows: readonly WeightRow[]) {
-    ctx.db.transaction((tx) => {
-      tx.delete(entries).run()
-      for (let i = 0; i < rows.length; i += CHUNK) {
-        const chunk = rows.slice(i, i + CHUNK).map((r) => ({
-          day: r.day,
-          lbs: r.lbs,
-          loggedAt: utcOf(r.loggedAt),
-          loggedAtText: r.loggedAt,
-        }))
-        if (chunk.length > 0) tx.insert(entries).values(chunk).run()
-      }
-    })
-  }
-
-  const same = (a: readonly WeightRow[], b: readonly WeightRow[]) =>
-    a.length === b.length &&
-    a.every((r, i) => r.day === b[i]?.day && r.lbs === b[i].lbs && r.loggedAt === b[i].loggedAt)
-
-  /** Shadow mode: mirror v0.1's file into the table, if it changed, and check parity. */
-  async function importShadow(ctx: PluginContext): Promise<void> {
-    const bytes = await readLegacy(ctx, 'Weight', LOG_FILE)
-    const hash = bytes === null ? 'missing' : createHash('sha256').update(bytes).digest('hex')
-    if (hash === lastHash) return
-    // Keep a BOM in the text, so parity sees it as v0.1's file has it.
-    const text = bytes === null ? '' : new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
-    const rows = parseLog(text)
-    const changed = !same(readRows(ctx), rows)
-    if (changed) replaceAll(ctx, rows)
-    lastHash = hash
-    const cmp = compareLog(text, rows)
-    parity = {
-      state: bytes === null ? 'missing' : cmp.same ? 'match' : 'differs',
-      days: bytes === null ? [] : cmp.days,
-      checkedAt: ctx.now().toISOString(),
-    }
-    ctx.log.info(
-      { rows: rows.length, changed, parity: parity.state, differing: parity.days.length },
-      'imported v0.1 weight log',
-    )
-    if (changed) ctx.emit(updated, { at: ctx.now().toISOString(), count: rows.length })
-  }
-
-  /** Write mode: the file in every export folder, in v0.1's format. */
+  /** The file in every export folder, in v0.1's format. */
   async function exportLog(ctx: PluginContext): Promise<void> {
     const results = await ctx.exports.write(LOG_FILE, renderLog(readRows(ctx)))
     const failed = results.filter((r) => r.status === 'failed')
@@ -148,17 +74,12 @@ export function weightPlugin() {
     log({ results: results.map((r) => `${String(r.folder)}:${r.status}`) }, 'exported weight log')
   }
 
-  const fresh = async (ctx: PluginContext) => {
-    if (ctx.mode() === 'shadow') await importShadow(ctx)
-  }
-
   return definePlugin({
     manifest,
     actions: [
-      implement(history, async ({ from, to }, ctx) => {
-        await fresh(ctx)
-        return stats.history(readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) })
-      }),
+      implement(history, ({ from, to }, ctx) =>
+        stats.history(readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),
+      ),
 
       implement(log, async ({ weight, date }, ctx) => {
         const unit = unitOf(ctx)
@@ -200,37 +121,21 @@ export function weightPlugin() {
         }
       }),
 
-      implement(dashboard, async (_input, ctx) => {
-        await fresh(ctx)
-        const mode = ctx.mode()
-        return {
-          ...stats.dashboard(readRows(ctx), {
-            today: ctx.dayOf(),
-            unit: unitOf(ctx),
-            loggedAtUtc: loggedAtUtc(ctx),
-          }),
-          mode,
-          parity: mode === 'shadow' ? parity : null,
-          updatedAt: ctx.now().toISOString(),
-        }
-      }),
+      implement(dashboard, (_input, ctx) => ({
+        ...stats.dashboard(readRows(ctx), {
+          today: ctx.dayOf(),
+          unit: unitOf(ctx),
+          loggedAtUtc: loggedAtUtc(ctx),
+        }),
+        updatedAt: ctx.now().toISOString(),
+      })),
     ],
     events: [updated],
     jobs: [
       defineJob({
-        name: 'weight.import',
-        description: "Re-imports v0.1's weight log and checks parity (shadow mode only).",
-        schedule: '*/5 * * * *',
-        catchUp: false,
-        mode: 'shadow',
-        run: importShadow,
-      }),
-      defineJob({
         name: 'weight.export',
-        description:
-          "Writes the weight log in v0.1's format to the owner's export folders, if any (after cutover).",
+        description: "Writes the weight log in v0.1's format to the owner's export folders, if any.",
         schedule: '45 3 * * *',
-        mode: 'write',
         run: exportLog,
       }),
     ],

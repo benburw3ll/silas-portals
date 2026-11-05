@@ -1,5 +1,5 @@
 // __NAME__ on the server: its actions, events and jobs. Everything a plugin uses comes from ctx:
-// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.log and ctx.legacyRoot.
+// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.db and ctx.log.
 import { defineJob, definePlugin, implement, type PluginContext } from '@widgetbutler/sdk'
 import { status, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'

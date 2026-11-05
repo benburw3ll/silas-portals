@@ -1,5 +1,5 @@
-// v0.1's journal files in `Documents\Gratitude`, read and written as its SaveEntry and the hub's
-// gratitudeAdd write them, byte for byte:
+// The journal's exports, in v0.1's formats, as its SaveEntry and the hub's gratitudeAdd wrote
+// them:
 // - gratitude-all.csv: "date,number,text,saved_at", append-only, the text always quoted, a
 //   rewritten slot saved again with a "(correction) " prefix;
 // - gratitude-<year>.md: "# Gratitude <year>", then per day "## YYYY-MM-DD Ddd" and "n. text";
@@ -14,7 +14,7 @@ export interface Row {
   /** Without the "(correction) " prefix. */
   text: string
   correction: boolean
-  /** saved_at exactly as v0.1 wrote it: the widget's 'o' format, the hub's, or empty. */
+  /** saved_at as written: the local time, v0.1's widget or hub format, or empty. */
   savedAt: string
 }
 
@@ -26,66 +26,9 @@ const CSV_HEADER = 'date,number,text,saved_at'
 const CORRECTION = '(correction) '
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
-/** One CSV record's fields; quotes may wrap a field and "" is a quote, as Import-Csv reads. */
-export function csvFields(line: string): string[] {
-  const out: string[] = []
-  let field = ''
-  let quoted = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line.charAt(i)
-    if (quoted) {
-      if (ch === '"' && line.charAt(i + 1) === '"') {
-        field += '"'
-        i++
-      } else if (ch === '"') quoted = false
-      else field += ch
-    } else if (ch === '"') quoted = true
-    else if (ch === ',') {
-      out.push(field)
-      field = ''
-    } else field += ch
-  }
-  out.push(field)
-  return out
-}
-
-export function isDay(s: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
-  const d = new Date(`${s}T00:00:00Z`)
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
-}
-
 /** "Mon", as .NET's invariant 'ddd' writes the weekday. */
 export const weekday = (day: string): string =>
   WEEKDAYS[new Date(`${day}T00:00:00Z`).getUTCDay()] ?? ''
-
-const stripBom = (s: string) => s.replace(/^\uFEFF/, '')
-
-/** Every valid row, in file order; rows with a bad date or slot are skipped, as v0.1 does. */
-export function parseCsv(text: string): Row[] {
-  const lines = stripBom(text).split(/\r?\n/)
-  const header = csvFields(lines[0] ?? '').map((h) => h.trim())
-  const col = (name: string) => header.indexOf(name)
-  const [iDate, iNum, iText, iAt] = [col('date'), col('number'), col('text'), col('saved_at')]
-  const rows: Row[] = []
-  for (const line of lines.slice(1)) {
-    if (line === '') continue
-    const f = csvFields(line)
-    const day = f[iDate] ?? ''
-    const num = f[iNum] ?? ''
-    if (!isDay(day) || !/^[123]$/.test(num)) continue
-    const raw = f[iText] ?? ''
-    const correction = raw.startsWith(CORRECTION)
-    rows.push({
-      day,
-      slot: Number(num),
-      text: correction ? raw.slice(CORRECTION.length) : raw,
-      correction,
-      savedAt: iAt < 0 ? '' : (f[iAt] ?? ''),
-    })
-  }
-  return rows
-}
 
 const fullText = (r: Row) => (r.correction ? CORRECTION : '') + r.text
 
@@ -113,58 +56,6 @@ export function renderMd(rows: readonly Row[], year: string): string {
     out += `${String(r.slot)}. ${fullText(r)}\n`
   }
   return out
-}
-
-/** Lines grouped by the day they belong to: CSV rows by date, markdown lines by "## " section. */
-function linesByDay(text: string, kind: 'csv' | 'md'): Map<string, string[]> {
-  const m = new Map<string, string[]>()
-  let current = ''
-  for (const line of stripBom(text).split(/\r?\n/)) {
-    if (line === '') continue
-    if (kind === 'csv') {
-      const day = csvFields(line)[0] ?? ''
-      if (!isDay(day)) continue
-      current = day
-    } else if (line.startsWith('## ')) {
-      current = line.slice(3, 13)
-    }
-    if (current !== '') m.set(current, [...(m.get(current) ?? []), line])
-  }
-  return m
-}
-
-export interface Comparison {
-  same: boolean
-  /** Days whose lines differ in the CSV or a markdown file, at most `limit`. */
-  days: string[]
-}
-
-/** The plugin's rendering of `rows` against v0.1's files: the CSV and each year's markdown. */
-export function compareFiles(
-  files: { csv: string; md: ReadonlyMap<string, string | null> },
-  rows: readonly Row[],
-  limit = 20,
-): Comparison {
-  const pairs: [string, string, 'csv' | 'md'][] = [
-    [files.csv, renderCsv(rows), 'csv'],
-    ...yearsOf(rows).map((y): [string, string, 'md'] => [
-      files.md.get(y) ?? '',
-      renderMd(rows, y),
-      'md',
-    ]),
-  ]
-  const days = new Set<string>()
-  let same = true
-  for (const [theirs, ours, kind] of pairs) {
-    if (theirs === ours) continue
-    same = false
-    const a = linesByDay(theirs, kind)
-    const b = linesByDay(ours, kind)
-    for (const d of new Set([...a.keys(), ...b.keys()])) {
-      if ((a.get(d) ?? []).join('\n') !== (b.get(d) ?? []).join('\n')) days.add(d)
-    }
-  }
-  return { same, days: [...days].filter(isDay).sort().slice(0, limit) }
 }
 
 const SECTIONS = [

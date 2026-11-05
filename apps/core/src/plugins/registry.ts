@@ -6,8 +6,6 @@ import {
   COMMAND_NAME,
   ownerOf,
   PLUGIN_ID,
-  PLUGIN_MODES,
-  RESERVED_PORTS,
   SDK_API_VERSION,
   type ActionImpl,
   type AlertDef,
@@ -32,9 +30,6 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'telegram',
   'anthropic',
 ])
-
-/** A v0.1 hub action name, like "weight_log". */
-const LEGACY_ACTION = /^[a-z][a-z0-9_]*$/
 
 /** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
 export const CORE_COMMANDS: ReadonlySet<string> = new Set([
@@ -66,7 +61,6 @@ export class PluginRegistry {
   constructor(plugins: readonly PluginDef[]) {
     this.plugins = plugins
     const ids = new Set<string>()
-    const replaced = new Set<string>()
     const ports = new Map<number, string>()
     for (const { manifest, actions, events, jobs, commands, alerts } of plugins) {
       const { id } = manifest
@@ -84,25 +78,10 @@ export class PluginRegistry {
       if (manifest.apiVersion !== SDK_API_VERSION) {
         fail(`it targets plugin API ${manifest.apiVersion}, but core implements ${SDK_API_VERSION}`)
       }
-      const { replaces } = manifest
-      if (replaces !== undefined) {
-        if (!PLUGIN_ID.test(replaces.widget)) fail('replaces.widget must be a v0.1 widget key')
-        if (
-          replaces.actions.length === 0 ||
-          !replaces.actions.every((a) => LEGACY_ACTION.test(a))
-        ) {
-          fail('replaces.actions must list v0.1 hub action names, like "weight_log"')
-        }
-        for (const key of [`widget:${replaces.widget}`, ...replaces.actions]) {
-          if (replaced.has(key)) fail(`another plugin already replaces "${key}"`)
-          replaced.add(key)
-        }
-      }
       for (const port of manifest.callbackPorts ?? []) {
         if (!Number.isInteger(port) || port < 1024 || port > 65535) {
           fail(`callback port ${String(port)} must be a whole number from 1024 to 65535`)
         }
-        if (RESERVED_PORTS.has(port)) fail(`callback port ${String(port)} is v0.1's`)
         const taken = ports.get(port)
         if (taken !== undefined) {
           fail(
@@ -131,12 +110,6 @@ export class PluginRegistry {
       }
       for (const job of jobs) {
         own('job', job.name, this.#jobs)
-        if (job.mode !== undefined && !PLUGIN_MODES.includes(job.mode)) {
-          fail(`job "${job.name}" has an unknown mode`)
-        }
-        if (job.mode === 'shadow' && replaces === undefined) {
-          fail(`job "${job.name}" runs only in shadow mode, but the plugin replaces no v0.1 widget`)
-        }
         this.#jobs.set(job.name, job)
       }
       for (const def of commands) {

@@ -3,7 +3,7 @@
 // UTC ISO strings.
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
-/** Each camera as Ring (or v0.1's server) last listed it, in Ring's order. */
+/** Each camera as Ring last listed it, in Ring's order. */
 export const cameras = sqliteTable('ring_cameras', {
   id: text('id').primaryKey(),
   /** Ring's order: the widget shows the first camera, as v0.1 did. */
@@ -27,7 +27,7 @@ export const events = sqliteTable(
     detection: text('detection'),
     at: text('at').notNull(),
     recording: text('recording'),
-    /** Who read it first: v0.1's server (shadow mode) or core's own Ring client. */
+    /** Who read it first: v0.1's server (before the cutover) or core's own Ring client. */
     source: text('source', { enum: ['v0.1', 'core'] }).notNull(),
   },
   (t) => [index('ring_events_camera_at').on(t.cameraId, t.at)],
@@ -50,7 +50,7 @@ export const clips = sqliteTable('ring_clips', {
   savedAt: text('saved_at').notNull(),
 })
 
-/** One row (id 1): the connection to Ring (or v0.1's server) and the last good read. */
+/** One row (id 1): the connection to Ring and the last good read. */
 export const state = sqliteTable('ring_state', {
   id: integer('id').primaryKey(),
   connection: text('connection', {

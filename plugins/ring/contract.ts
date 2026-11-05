@@ -46,11 +46,10 @@ export const Snapshot = z.object({
 export type Snapshot = z.infer<typeof Snapshot>
 
 /**
- * How the plugin reaches Ring. In shadow mode that is v0.1's Ring server; after the cutover it's
- * core's own Ring client.
+ * How the plugin reaches Ring, through core's own Ring client.
  * - "ok": working.
- * - "down": can't reach Ring (or v0.1's server); `message` says why.
- * - "signed_out": no Ring token is stored yet (after the cutover only).
+ * - "down": can't reach Ring; `message` says why.
+ * - "signed_out": no Ring token is stored yet.
  * - "reauth_needed": Ring refused the token. Someone has to sign in again, with 2FA (ring.signIn).
  */
 export const Connection = z.object({
@@ -62,13 +61,12 @@ export const Connection = z.object({
 export type Connection = z.infer<typeof Connection>
 
 export const Dashboard = z.object({
-  mode: z.enum(['shadow', 'write']),
   connection: Connection,
   /** Each camera with its latest snapshot (null until one is fetched). */
   cameras: z.array(Camera.extend({ snapshot: Snapshot.nullable() })),
   /** The latest events of every camera, newest first (at most 15). */
   events: z.array(RingEvent),
-  /** When the cameras and events were last read from Ring (or v0.1); null before the first. */
+  /** When the cameras and events were last read from Ring; null before the first. */
   updatedAt: z.iso.datetime().nullable(),
 })
 export type Dashboard = z.infer<typeof Dashboard>

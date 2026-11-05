@@ -1,5 +1,5 @@
-// fakeContext's secrets, blobs and loopback behave like core's: the same checks, the same
-// shadow refusals, and records a test can read back.
+// fakeContext's secrets, blobs and loopback behave like core's: the same checks, and records a
+// test can read back.
 import { describe, expect, it } from 'vitest'
 import { IMAGE_BLOB_TYPES, sniffBlobType, sniffImageType } from '../blobs.ts'
 import { fakeContext } from './fake-context.ts'
@@ -30,19 +30,13 @@ describe('sniffBlobType', () => {
 })
 
 describe('fakeContext', () => {
-  it('keeps secrets in a map, and refuses changes in shadow', async () => {
+  it('keeps secrets in a map', async () => {
     const write = fakeContext({ secrets: new Map([['tokens', 'a']]) })
     expect(
       await write.ctx.secrets.rotate('tokens', (old) => Promise.resolve(`${String(old)}b`)),
     ).toBe('ab')
     expect(write.secrets.get('tokens')).toBe('ab')
     await expect(write.ctx.secrets.get('Bad Name')).rejects.toThrow(/not a valid/)
-
-    const shadow = fakeContext({ mode: 'shadow', secrets: new Map([['tokens', 'a']]) })
-    expect(await shadow.ctx.secrets.get('tokens')).toBe('a')
-    await expect(shadow.ctx.secrets.set('tokens', 'x')).rejects.toMatchObject({
-      code: 'read_only',
-    })
   })
 
   it('keeps blobs by their SHA-256, images and MP4s only', async () => {

@@ -1,13 +1,7 @@
-// Physique on the server (a port of v0.1's Physique widget, ADR-0012).
-// - Shadow mode: v0.1 still owns Documents\Physique. physique.import mirrors it every 5 minutes
-//   (and before each read): checkins.json and inspiration.json into tables, in v0.1's own JSON
-//   shape; every image into the plugin's blobs (ADR-0016), by v0.1's file name; settings.json,
-//   prompt.txt and v0.1's default-focus and default-prompt overrides. Then it checks parity:
-//   the export rendered from the tables against v0.1's files.
-// - Write mode (after the cutover): check-ins, inspiration and judgements are saved in the
-//   database and blobs only (ADR-0013). Only if the owner set export folders is Physique also
-//   written there in v0.1's layout; `cli plugins export physique <folder>` does it once, for a
-//   rollback.
+// Physique on the server (a port of v0.1's Physique widget). Check-ins and inspiration live in
+// tables, in v0.1's own JSON shape, and every image in the plugin's blobs (ADR-0016) by a
+// v0.1-style file name; the database and blobs are the only copy (ADR-0013). Only if the owner
+// set export folders is Physique also written there in v0.1's layout.
 // "Judge me" sends photos to Claude only after the owner's consent, recorded with its version.
 // Logs carry counts, states and costs, never notes, prompts, scores or photos.
 import {
@@ -20,10 +14,7 @@ import {
   isImageBlobType,
   type PluginContext,
 } from '@widgetbutler/sdk'
-import { asc, eq, notInArray } from 'drizzle-orm'
-import { createHash } from 'node:crypto'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { asc, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -42,7 +33,6 @@ import {
   setPrompt,
   updated,
   type Checkin,
-  type Parity,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { judgePhotos, type JudgeImage, type JudgeReference } from './judge.ts'
@@ -52,64 +42,31 @@ import {
   cleanName,
   DEFAULT_FOCUS,
   DEFAULT_PROMPT,
-  IMAGE_FILE,
   INSPIRATION,
   INSPIRATION_FILE,
   localIso,
-  parseCompare,
-  parseFocus,
-  parseList,
-  parsePrompt,
   PHOTOS,
   photosOf,
   PROMPT_FILE,
   renderList,
-  sameJson,
   SETTINGS_FILE,
   stamp,
   type Entry,
-} from './legacy.ts'
+} from './files.ts'
 import { checkins, files, inspiration, settings } from './schema.ts'
 
 const SETTINGS_ROW = 1
 const LB_PER_KG = 2.20462262
 const MIN_LBS = 50
 const MAX_LBS = 700
-const IMAGE_FOLDERS = [PHOTOS, INSPIRATION, ARCHIVE] as const
 
-const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const round1 = (v: number) => Math.round(v * 10) / 10
-
-async function readMaybe(path: string): Promise<Uint8Array | null> {
-  try {
-    return new Uint8Array(await readFile(path))
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
-
-/** The image files directly in one of v0.1's folders, by name. */
-async function imagesIn(dir: string): Promise<string[]> {
-  try {
-    return (await readdir(dir, { withFileTypes: true }))
-      .filter((e) => e.isFile() && IMAGE_FILE.test(e.name))
-      .map((e) => e.name)
-      .sort()
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
-}
 
 const decode = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'))
 /** Physique keeps photos only: blobs would also take an MP4. */
 const IMAGES_ONLY = { types: IMAGE_BLOB_TYPES }
 
 export function physiquePlugin() {
-  // Per core process: how the last shadow import compared.
-  let parity: z.input<typeof Parity> | null = null
-
   const list = (ctx: PluginContext, table: typeof checkins | typeof inspiration): Entry[] =>
     ctx.db
       .select()
@@ -151,124 +108,7 @@ export function physiquePlugin() {
     ctx.emit(updated, { at: ctx.now().toISOString() })
   }
 
-  /** Shadow mode: mirror v0.1's Physique folder, when anything in it changed. */
-  async function importShadow(ctx: PluginContext): Promise<void> {
-    if (ctx.legacyDocuments === null) return
-    const dir = join(ctx.legacyDocuments, 'Physique')
-    const read = (name: string) => readMaybe(join(dir, name))
-    const v01 = {
-      checkins: await read(CHECKINS_FILE),
-      inspiration: await read(INSPIRATION_FILE),
-      settings: await read(SETTINGS_FILE),
-      prompt: await read(PROMPT_FILE),
-      defaultFocus:
-        ctx.legacyRoot === null
-          ? null
-          : await readMaybe(join(ctx.legacyRoot, 'data', 'physique', 'default-focus.txt')),
-      defaultPrompt:
-        ctx.legacyRoot === null
-          ? null
-          : await readMaybe(join(ctx.legacyRoot, 'data', 'physique', 'default-prompt.txt')),
-    }
-    const images: { path: string; size: number; mtime: number }[] = []
-    for (const folder of IMAGE_FOLDERS) {
-      for (const name of await imagesIn(join(dir, ...folder.split('/')))) {
-        const s = await stat(join(dir, ...folder.split('/'), name))
-        images.push({ path: `${folder}/${name}`, size: s.size, mtime: s.mtimeMs })
-      }
-    }
-    const hash = createHash('sha256')
-    for (const [k, v] of Object.entries(v01)) hash.update(`${k}:${v === null ? '-' : sha256(v)};`)
-    for (const i of images) hash.update(`${i.path}:${String(i.size)}:${String(i.mtime)};`)
-    const digest = hash.digest('hex')
-    if (settingsRow(ctx)?.legacyHash === digest) return
-
-    let checkinList: Entry[]
-    let inspirationList: Entry[]
-    try {
-      checkinList = v01.checkins === null ? [] : parseList(v01.checkins, 'date')
-      inspirationList = v01.inspiration === null ? [] : parseList(v01.inspiration, 'file')
-    } catch {
-      ctx.log.warn({}, "v0.1's Physique JSON isn't readable (mid-write?); kept the last import")
-      return
-    }
-
-    let skipped = 0
-    const kept: string[] = []
-    for (const img of images) {
-      const bytes = await readFile(join(dir, ...img.path.split('/')))
-      let id: string
-      try {
-        id = (await ctx.blobs.put(new Uint8Array(bytes), IMAGES_ONLY)).id
-      } catch (err) {
-        if (err instanceof ActionError && err.code === 'invalid_blob') {
-          skipped++
-          continue
-        }
-        throw err
-      }
-      kept.push(img.path)
-      const old = fileRow(ctx, img.path)
-      if (old?.original === id) continue
-      ctx.db
-        .insert(files)
-        .values({ path: img.path, original: id, view: null, thumb: null })
-        .onConflictDoUpdate({ target: files.path, set: { original: id, view: null, thumb: null } })
-        .run()
-    }
-    ctx.db.delete(files).where(notInArray(files.path, kept)).run()
-    replaceList(ctx, checkins, checkinList)
-    replaceList(ctx, inspiration, inspirationList)
-    saveSettings(ctx, {
-      compare: parseCompare(v01.settings),
-      prompt:
-        v01.prompt === null ? null : new TextDecoder().decode(v01.prompt).replace(/^\uFEFF/, ''),
-      defaultPrompt: parsePrompt(v01.defaultPrompt),
-      defaultFocus: JSON.stringify(parseFocus(v01.defaultFocus)),
-      legacyHash: digest,
-    })
-
-    // Parity: what an export would write, against v0.1's files.
-    const differs: string[] = []
-    const json = (bytes: Uint8Array | null, ours: unknown, name: string) => {
-      if (bytes === null) return
-      try {
-        if (!sameJson(JSON.parse(new TextDecoder().decode(bytes).replace(/^\uFEFF/, '')), ours)) {
-          differs.push(name)
-        }
-      } catch {
-        differs.push(name)
-      }
-    }
-    json(v01.checkins, JSON.parse(renderList(list(ctx, checkins))), CHECKINS_FILE)
-    json(v01.inspiration, JSON.parse(renderList(list(ctx, inspiration))), INSPIRATION_FILE)
-    const ourCompare = settingsRow(ctx)?.compare ?? null
-    if ((v01.settings === null) !== (ourCompare === null)) differs.push(SETTINGS_FILE)
-    for (const img of images) {
-      const row = fileRow(ctx, img.path)
-      const bytes = await readFile(join(dir, ...img.path.split('/')))
-      if (row?.original !== sha256(new Uint8Array(bytes))) differs.push(img.path)
-    }
-    parity = {
-      state: v01.checkins === null ? 'missing' : differs.length === 0 ? 'match' : 'differs',
-      differs: differs.slice(0, 20),
-      checkedAt: ctx.now().toISOString(),
-    }
-    ctx.log.info(
-      {
-        checkins: checkinList.length,
-        inspiration: inspirationList.length,
-        images: kept.length,
-        skipped,
-        parity: parity.state,
-        differing: differs.length,
-      },
-      'imported v0.1 Physique',
-    )
-    changed(ctx)
-  }
-
-  /** Write mode: Physique in v0.1's layout in every export folder, if the owner set any. */
+  /** Physique in v0.1's layout in every export folder, if the owner set any. */
   async function exportAll(ctx: PluginContext): Promise<void> {
     const first = await ctx.exports.write(CHECKINS_FILE, renderList(list(ctx, checkins)))
     if (first.length === 0) return // No export folders: the database is the only copy.
@@ -290,10 +130,6 @@ export function physiquePlugin() {
     const written = results.filter((r) => r.status === 'written').length
     const log = failed > 0 ? ctx.log.warn.bind(ctx.log) : ctx.log.info.bind(ctx.log)
     log({ written, failed, files: results.length }, 'exported Physique')
-  }
-
-  const fresh = async (ctx: PluginContext) => {
-    if (ctx.mode() === 'shadow') await importShadow(ctx)
   }
 
   /** Stores an upload's original and its smaller copies under a free v0.1-style path. */
@@ -384,8 +220,7 @@ export function physiquePlugin() {
   return definePlugin({
     manifest,
     actions: [
-      implement(checkinsAction, async ({ limit }, ctx) => {
-        await fresh(ctx)
+      implement(checkinsAction, ({ limit }, ctx) => {
         const all = list(ctx, checkins)
         const n = Math.max(1, Math.min(20, Number(limit) || 5))
         const sorted = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date)))
@@ -398,8 +233,7 @@ export function physiquePlugin() {
         }
       }),
 
-      implement(dashboard, async (_input, ctx) => {
-        await fresh(ctx)
+      implement(dashboard, (_input, ctx) => {
         const s = settingsRow(ctx)
         const defaultPrompt = s?.defaultPrompt ?? DEFAULT_PROMPT
         const focus =
@@ -407,8 +241,6 @@ export function physiquePlugin() {
             ? null
             : (JSON.parse(s.defaultFocus) as string[] | null)
         return {
-          mode: ctx.mode(),
-          parity: ctx.mode() === 'shadow' ? parity : null,
           unit: ctx.owner().units.weight,
           checkins: list(ctx, checkins).map((e, i) => toCheckin(ctx, e, i)),
           defaultFocus: focus ?? DEFAULT_FOCUS,
@@ -656,19 +488,9 @@ export function physiquePlugin() {
     events: [updated],
     jobs: [
       defineJob({
-        name: 'physique.import',
-        description: "Re-imports v0.1's Physique folder and checks parity (shadow mode only).",
-        schedule: '*/5 * * * *',
-        catchUp: false,
-        mode: 'shadow',
-        run: importShadow,
-      }),
-      defineJob({
         name: 'physique.export',
-        description:
-          "Writes Physique in v0.1's layout to the owner's export folders, if any (after cutover).",
+        description: "Writes Physique in v0.1's layout to the owner's export folders, if any.",
         schedule: '50 3 * * *',
-        mode: 'write',
         run: exportAll,
       }),
     ],
