@@ -168,6 +168,10 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
         for (const k of ['on', 'bri', 'hue', 'sat', 'xy', 'ct'] as const) {
           if (b[k] !== undefined) (l.state as Record<string, unknown>)[k] = b[k]
         }
+        // As a bridge does: the last colour set decides the light's colour mode.
+        if (b.xy !== undefined) l.state.colormode = 'xy'
+        else if (b.hue !== undefined || b.sat !== undefined) l.state.colormode = 'hs'
+        else if (b.ct !== undefined) l.state.colormode = 'ct'
       }
       const room = /^\/groups\/(\d+)\/action$/.exec(path)
       if (room !== null) {
