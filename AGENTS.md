@@ -18,7 +18,7 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 
 1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
 2. **No user-specific values in code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007): plugins use `ctx.owner()` and `ctx.dayOf()`. `pnpm check` refuses user folders, hard-coded time zones outside tests, and the owner's name in code.
-3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`WIDGETBUTLER_AI_KEY=dev`).
+3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `WIDGETBUTLER_AI_KEY=dev`).
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
 ## Workflow
@@ -39,7 +39,13 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 - **Gate:** `pnpm check` checks the generated plugin lists, the plugin rules (`scripts/check-plugins.ts`) and for personal values in code (`scripts/check-personal.ts`), then runs format check, lint (type-aware; floating promises are errors), typecheck and tests. Lint runs with an 8 GB heap: one TypeScript program per tsconfig outgrew Node's default 4 GB. It must pass before every PR. `pnpm format` fixes formatting.
 - **Plugins:** follow the `create-plugin` skill (`.claude/skills/create-plugin/SKILL.md`). Start one with `pnpm new:plugin <id>`; `pnpm check` runs `scripts/check-plugins.ts` on every plugin folder. Run `pnpm gen:plugins` after removing one. Action, event and job names are `<id>.<name>` and are public contracts: renaming one needs an alias. Plugins call Claude only through `ctx.ai`, never the Anthropic SDK directly, so every call is capped and counted. More in `apps/core/README.md` ("Plugins", "AI").
 - **Desktop shell** (`apps/desktop`, Windows only; needs rustup and the VS Build Tools C++ workload): `pnpm desktop dev` runs it on the dev home with core from source, `pnpm desktop check` runs rustfmt, clippy and the Rust tests, and `pnpm desktop build` stages a release in `apps/desktop/dist/`. Set `WIDGETBUTLER_HOME` to a test home before running a staged build. Widget places and locks live in core (`/v1/layout`). Rust builds share `CARGO_TARGET_DIR` (default `%LOCALAPPDATA%\cargo-target\widgetbutler`) and run at most 8 jobs with no fat LTO (ADR-0010). Details in `apps/desktop/README.md`.
-- **Core ops:** `pnpm --filter @widgetbutler/core cli doctor` checks a data home end to end (read-only, safe while core runs); `cli telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011); `cli plugins list`, `cli alerts ...` and `cli layout list` show and change the rest; `pnpm bundle:core` builds the runnable `apps/core/dist/`. Details in `apps/core/README.md` ("Command line and bundle").
+- **Core ops** (`pnpm --filter @widgetbutler/core cli <command>`; details in `apps/core/README.md`, "Command line and bundle"):
+  - `doctor` checks a data home end to end (read-only, safe while core runs);
+  - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
+  - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
+  - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
+  - `plugins list`, `alerts ...` and `layout list` show and change the rest;
+  - `pnpm bundle:core` builds the runnable `apps/core/dist/`.
 - **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):
   - pre-commit: `scripts/guard-staged.ts` refuses anything under `data/`, `secrets/` or `archive/`, `*.key`, `.env*` and `profile.local.json`, plus secret-shaped strings in added lines. It also runs gitleaks when installed (`winget install Gitleaks.Gitleaks`).
   - commit-msg: the first line must be a Conventional Commits header.
@@ -58,7 +64,7 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 - **The real data home** is `%LOCALAPPDATA%\WidgetButler`: the database (every plugin's data, the AI ledger, chat memory), its backups, logs, blobs, `core.json` and `claude-limits.json`. Secrets are encrypted in the database, with the master key in Windows Credential Manager (ADR-0004); `cli secrets list` prints names only. The installed app lives in `%LOCALAPPDATA%\Programs\WidgetButler`.
 - **The real machine goes through Benny.** Don't change the real data home, the installed app or Credential Manager from a session, and don't restart the installed shell yourself. When a step needs them, give Benny the exact commands to run in his own terminal.
 - **The repo root's `data/`, `secrets/` and `archive/`** are gitignored and stay that way; they held v0.1's state and may still exist in the main checkout.
-- **Claude's plan limits:** `core\claude-statusline.mjs`, next to the shell's bundled core, is Claude Code's `statusLine` command. It writes `<data home>\claude-limits.json`, which the usage plugin reads.
+- **Claude's plan limits:** `core\claude-statusline.mjs`, next to the shell's bundled core, is Claude Code's `statusLine` command, and `--save [json]` is its save mode for the desktop app's scheduled task. Both write `<data home>\claude-limits.json`, which the usage plugin reads through `ctx.dataHome` (`plugins/usage/README.md`).
 
 ## Start and restart
 

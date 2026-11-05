@@ -4,7 +4,7 @@
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 
-> **Since M8 (2026-11-05):** v0.1's Ring server and shadow mode are gone, so the plugin always runs its own Ring client. The rest stands.
+> **Since M8 (2026-11-05):** v0.1's Ring server, shadow mode, `cli secrets import-legacy` and `secrets export-legacy` are gone, so the plugin always runs its own Ring client and gets its token from its own sign-in. The rest stands.
 
 ## Context
 

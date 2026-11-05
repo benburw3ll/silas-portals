@@ -33,8 +33,8 @@ There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapsho
 
 - `whoop_snapshot`, one row: the latest snapshot as JSON, its source and when it was stored. It lives in the database only (ADR-0013); WHOOP's data can always be fetched again, so there's no export.
 - The secrets, as `ctx.secrets` names them:
-  - `client`: `{ client_id, client_secret }`;
-  - `tokens`: v0.1's `whoop-tokens.json` fields.
+  - `client`: `{ client_id, client_secret }`, stored with `cli secrets set whoop.client` (the value on stdin);
+  - `tokens`: v0.1's `whoop-tokens.json` fields, stored by `whoop.connect` and its refreshes.
 - Logs carry statuses, HTTP codes and counts, never health values or tokens.
 
 ## How it matches v0.1

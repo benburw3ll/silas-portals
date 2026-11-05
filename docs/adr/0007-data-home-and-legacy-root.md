@@ -4,7 +4,7 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
-> **Since M8 (2026-11-05):** v0.1 is retired. The legacy root and the exceptions for writing v0.1's files served the migration and no longer describe the platform. The identity and data home decisions stand.
+> **Since M8 (2026-11-05):** v0.1 is retired. The legacy root is gone: `WIDGETBUTLER_LEGACY_ROOT`, `legacyRoot` and `legacyHub` are no longer read, and core neither imports from nor writes into v0.1's files. The identity and data home decisions stand.
 
 ## Context
 

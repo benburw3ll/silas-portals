@@ -89,6 +89,7 @@ flowchart LR
 
 - An AES-256-GCM-encrypted table, with the master key in Windows Credential Manager.
 - Token rotation happens in a transaction. The API never returns secret values.
+- The owner stores keys and tokens with `cli secrets set <name>`, which reads the value from stdin and prints only the name.
 - Plugins reach only their own secrets (`<id>.<name>`). They also get image blobs in the data home and one-time OAuth callbacks on ports their manifest declares (ADR-0016).
 
 **AI** (ADR-0008)
@@ -100,7 +101,7 @@ flowchart LR
 **Assistant and Telegram** (ADR-0011)
 
 - **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with the owner's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
-- **Telegram:** core owns the one `getUpdates` poller. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015).
+- **Telegram:** core owns the one `getUpdates` poller. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). An unknown command gets a pointer to `/help`. Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015).
 
 **Owner profile**
 
@@ -175,11 +176,18 @@ Components: GlassCard, Panel, Stat, Dial, Sparkline, ProgressBar, Toggle, Slider
 
 From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a time. It was retired at M8 (2026-11-05) and deleted from the repo; the tag `v0.1-final` keeps the last commit that had it, and [migration/status.md](migration/status.md) records how each piece moved.
 
-- **Forward bridge:** core exposed each v0.1 hub action as `legacy.<name>`, and each port replaced those proxies with native actions. The bridge, and core's hand-off of unknown Telegram commands and buttons to v0.1's hub, were removed at M8.
+- **Forward bridge:** core exposed each v0.1 hub action as `legacy.<name>`, and each port replaced those proxies with native actions.
 - **Port order:** usage, weight, gratitude, hue, meal, whoop, physique, ring. The assistant and Telegram moved to core in M3 (ADR-0011).
-- **Each port** followed [migration/cutover-template.md](migration/cutover-template.md): shadow mode with a parity check, then a cutover, with a rollback window. The owner waived the remaining rollback windows at M8, which removed the importers, `replaces` and shadow mode.
+- **Each port** followed [migration/cutover-template.md](migration/cutover-template.md): shadow mode with a parity check, then a cutover, with a rollback window.
 - **Single-owner resources** were handed over at hard cutovers: the Telegram poller, the Ring and WHOOP rotating tokens, and finally Win+Shift+W at M8.
-- **At M8** the AI ledger became SQLite only, with a one-time import of v0.1's `ai-usage.jsonl`; Claude's plan limits moved to `<data home>\claude-limits.json`, written by `core\claude-statusline.mjs`; and the shell's own autostart replaced v0.1's Startup shortcut.
+- **What M8 removed or changed**, once the owner waived the remaining rollback windows:
+  - plugin modes: every plugin runs in write mode, and `replaces`, `ctx.mode()`, the importers, `cli plugins mode`, `cli plugins export` and `secrets export-legacy` are gone;
+  - the forward bridge, the hand-off of Telegram commands and buttons to v0.1's hub, the poller interlock, and the legacy root (`WIDGETBUTLER_LEGACY_ROOT`, `legacyRoot`, `legacyHub`);
+  - secrets: `cli secrets set <name>` stores keys and tokens instead of copying them from v0.1;
+  - Telegram: `/usage` became the usage plugin's command; `/status`, `/restart`, `/show`, `/hide` and the widget-down alerts were dropped;
+  - the AI ledger: SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once (it skips `core:` lines and is safe to run again);
+  - Claude's plan limits: `core\claude-statusline.mjs` (the statusline, or `--save [json]` for a scheduled task) writes `<data home>\claude-limits.json`, which plugins reach through `ctx.dataHome`;
+  - the shell: its own autostart replaced v0.1's Startup shortcut, and it took back Win+Shift+W.
 
 ## Roadmap
 

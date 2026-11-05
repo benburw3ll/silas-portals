@@ -4,7 +4,7 @@
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
-> **Since M8 (2026-11-05):** v0.1 is retired, so `replaces`, shadow mode, re-imports and parity checks are gone, and every plugin writes. Tables, `ctx.db` and exports stand, with ADR-0013's defaults.
+> **Since M8 (2026-11-05):** there are no plugin modes: every plugin runs in write mode. `replaces`, `ctx.mode()`, re-imports, parity checks, `cli plugins mode` and `cli plugins export` are gone. Tables, `ctx.db` and exports stand, with ADR-0013's defaults.
 
 ## Context
 

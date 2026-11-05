@@ -4,7 +4,7 @@
 - Date: 2026-11-01
 - Deciders: Benny
 
-> **Since M8 (2026-11-05):** the shared ledger is over. Core's ledger is SQLite only, and v0.1's `ai-usage.jsonl` comes in once through an import command, as planned below. The caps and the reservation rule stand.
+> **Since M8 (2026-11-05):** the shared ledger is over. Core's ledger is SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once, as planned below: it skips `core:` lines, which `ai_usage` already has, and is safe to run again. The caps and the reservation rule stand.
 
 ## Context
 
