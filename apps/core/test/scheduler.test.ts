@@ -1,3 +1,5 @@
+import { ActionError } from '@silas/sdk'
+import { pino } from 'pino'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -158,6 +160,39 @@ describe('Scheduler', () => {
       nextRunAt: '2026-03-10T12:00:00.000Z',
     })
     expect(states['test.hangs']).toMatchObject({ lastStatus: 'timeout', lastError: null })
+  })
+
+  it('logs an ActionError at warn and anything else at error', async () => {
+    interface Line {
+      level: number
+      msg: string
+      job?: string
+      code?: string
+    }
+    const lines: Line[] = []
+    const log = pino({ level: 'info' }, { write: (l: string) => lines.push(JSON.parse(l) as Line) })
+    const s = new Scheduler({
+      db: await freshDb(),
+      log,
+      scrubber: new Scrubber(),
+      now: () => now,
+      timeZone: () => 'UTC',
+    })
+    at('10:30')
+    const refuse = () => Promise.reject(new ActionError('test_not_set_up', 'Not set up.', 503))
+    await s.add(hourly({ name: 'test.refuses', run: refuse }).job)
+    await s.add(hourly({ name: 'test.breaks', run: () => Promise.reject(new Error('boom')) }).job)
+    await tickAt(s, '11:00')
+    const failures = lines.filter((l) => l.msg !== 'job finished')
+    expect(failures).toEqual([
+      expect.objectContaining({
+        level: 40,
+        msg: 'job refused',
+        job: 'test.refuses',
+        code: 'test_not_set_up',
+      }),
+      expect.objectContaining({ level: 50, msg: 'job failed', job: 'test.breaks' }),
+    ])
   })
 
   it('aborts running jobs when stopped', async () => {
