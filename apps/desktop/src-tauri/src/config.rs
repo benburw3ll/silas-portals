@@ -25,7 +25,7 @@ impl Config {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf))
             .unwrap_or_default();
-        let default = env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("WidgetButler"));
+        let default = env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("SilasPortals"));
         let home = match path_var("WIDGETBUTLER_HOME") {
             Some(home) => home,
             None => default

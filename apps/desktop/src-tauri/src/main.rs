@@ -15,6 +15,7 @@ mod config;
 mod core_api;
 mod core_proc;
 mod layout;
+mod legacy_home;
 mod log;
 mod selftest;
 mod shortcuts;
@@ -40,7 +41,18 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Before the log opens a file in the home: a home from before the rename moves first.
+    let moved = match legacy_home::adopt_home(&config) {
+        Ok(moved) => moved,
+        Err(e) => {
+            win::error_box("Silas Portals can't start", &e);
+            std::process::exit(1);
+        }
+    };
     log::init(&config.logs_dir());
+    if moved {
+        info!("rename migration: data home folder moved");
+    }
     info!(
         "shell {} starting: home {}, core {}",
         env!("CARGO_PKG_VERSION"),
@@ -79,6 +91,7 @@ fn main() {
             windows::widget_drag
         ])
         .setup(move |app| {
+            legacy_home::adopt_autostart(app);
             tray::create(app)?;
             shortcuts::register(app.handle());
             windows::watch(app.handle());
