@@ -1,5 +1,6 @@
 // Meal widget, hub side: reads the plan and tracker, the /meal command, and the AI tools. Writes go through the widget itself (mealCmd), so its UI and the files never disagree.
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import * as P from '../../shared/paths.mjs'
 import { esc, strip, scrub, readJson, runPs, tool, STR } from '../../hub/lib.mjs'
 const UW = P.DATA
@@ -19,9 +20,11 @@ export async function hMeal() {
   return { text: out.join('\n') }
 }
 // Drops a command file in data\meal-cmds for the running widget to pick up, then waits for its result file.
+// The id has a random part and the write refuses to overwrite: core's assistant runs tool calls in parallel, and two
+// calls in the same millisecond used to share one file, so one command was lost and its caller got the other's result.
 export async function mealCmd(cmd, text = '') {
   const dir = `${UW}\\meal-cmds`; fs.mkdirSync(dir, { recursive: true })
-  const id = 'tg' + Date.now(); fs.writeFileSync(`${dir}\\${id}.cmd.json`, JSON.stringify({ cmd, text }))
+  const id = `tg${Date.now()}-${randomUUID()}`; fs.writeFileSync(`${dir}\\${id}.cmd.json`, JSON.stringify({ cmd, text }), { flag: 'wx' })
   const rf = `${dir}\\${id}.result.json`, end = Date.now() + 90000
   while (Date.now() < end) { await new Promise(r => setTimeout(r, 700)); if (fs.existsSync(rf)) { try { const o = JSON.parse(fs.readFileSync(rf, 'utf8').replace(/^﻿/, '')); fs.unlinkSync(rf); return { ok: !!o.ok, text: o.ok ? '✅ ' + esc(o.summary || 'Done') : '⚠️ ' + esc(o.err || 'Failed') } } catch {} } }
   try { fs.unlinkSync(`${dir}\\${id}.cmd.json`) } catch {}

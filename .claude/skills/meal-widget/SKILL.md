@@ -27,7 +27,7 @@ All in `data\`:
 
 ## Hub side
 - **Reads** (`meal_today`, `meal_plan`) read the JSON directly. `mealDay()` mirrors `PinsFor`/`ItemsFor`, so **if pin scheduling changes in the widget, change `mealDay()` too.**
-- **Writes go through the running widget**, never straight to the files: `mealCmd(cmd, text)` drops `data\meal-cmds\<id>.cmd.json` (`check` / `edit` / `endday`). The widget picks it up within 700 ms, does it on its own state, and writes `<id>.result.json` (`{ ok, summary | err }`). The hub waits up to 90 s. If the widget isn't running, the tool says so.
+- **Writes go through the running widget**, never straight to the files: `mealCmd(cmd, text)` drops `data\meal-cmds\<id>.cmd.json` (`check` / `edit` / `endday`). The id is `tg<ms>-<uuid>` and the file is written with `wx`, so parallel calls (core's assistant runs tool calls together) never share or overwrite a command file. The widget picks it up within 700 ms, does it on its own state, and writes `<id>.result.json` (`{ ok, summary | err }`). The hub waits up to 90 s. If the widget isn't running, the tool says so.
 - `meal_ask` runs `meal-ask.ps1` through `runPs`.
 
 ## Gotchas
