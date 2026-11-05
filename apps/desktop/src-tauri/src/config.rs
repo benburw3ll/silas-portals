@@ -43,8 +43,7 @@ impl Config {
                 PathBuf::from("node.exe")
             }
         });
-        let core =
-            path_var("SILAS_CORE").unwrap_or_else(|| exe_dir.join("core").join("core.mjs"));
+        let core = path_var("SILAS_CORE").unwrap_or_else(|| exe_dir.join("core").join("core.mjs"));
         if !core.is_file() {
             return Err(format!(
                 "Core isn't at {}. Set SILAS_CORE to core.mjs, or to apps/core/src/main.ts in a checkout.",
@@ -141,7 +140,7 @@ mod tests {
     #[test]
     fn the_real_home_keeps_the_app_identifier() {
         let id = "com.silasportals.app";
-        assert_eq!(config(r"C:\Data\Silas Portals", true).identifier(id), id);
+        assert_eq!(config(r"C:\Data\SilasPortals", true).identifier(id), id);
         let dev = config(r"C:\Repo\.dev-home", false).identifier(id);
         assert!(dev.starts_with("com.silasportals.app.dev-"));
         assert_eq!(dev, config(r"c:\repo\.dev-home\", false).identifier(id));

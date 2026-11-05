@@ -5,9 +5,9 @@ What to check on the desktop shell (`apps/desktop`) before a release, after chan
 Run everything on a test data home, never the real one. For example, in PowerShell, after `pnpm desktop build`:
 
 ```powershell
-$env:SILAS_HOME = "$env:TEMP\wb-check-home"; $env:SILAS_KEY_PROVIDER = 'file'; $env:SILAS_AI_CLIENT = 'fake'
-apps\desktop\dist\SilasPortals.exe --selftest "$env:TEMP\wb-selftest.json"   # the self-test; exit code 0 = pass
-apps\desktop\dist\SilasPortals.exe                                          # for the checks by hand
+$env:SILAS_HOME = "$env:TEMP\silas-check-home"; $env:SILAS_KEY_PROVIDER = 'file'; $env:SILAS_AI_CLIENT = 'fake'
+apps\desktop\dist\SilasPortals.exe --selftest "$env:TEMP\silas-selftest.json"   # the self-test; exit code 0 = pass
+apps\desktop\dist\SilasPortals.exe                                              # for the checks by hand
 ```
 
 `pnpm desktop dev` (and `pnpm desktop dev --selftest <report.json>`) does the same from source on `.dev-home`.
@@ -52,10 +52,10 @@ apps\desktop\dist\SilasPortals.exe                                          # fo
 ### 2026-11-03, M2.7 (the installed release build on the real data home; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 
 - **By hand:**
-  - 9 (Start with Windows): ticking the tray's switch added `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at the installed `SilasPortals.exe`. Unticking it, and a reboot to see the shell come back on its own, are left for Benny: he chose not to reboot that day.
+  - 9 (Start with Windows): ticking the tray's switch added the app's value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at the installed exe. Unticking it, and a reboot to see the shell come back on its own, are left for Benny: he chose not to reboot that day.
   - 6 (killed shell), again: core and every WebView2 process of the shell were gone within 2 s, and the shell started again through Explorer with core ready in 209 ms.
   - v0.1 import at usage's cutover: after `cli layout import-legacy usage` and a shell restart, the usage window was at 2156, 2 on the primary monitor, 402×567, where v0.1's had been.
-- **Watch out:** both tray icons are called "Silas Portals" until M8. The new shell's menu starts with "Core: running" and ends with "Quit Silas Portals"; v0.1's ends with "Exit tray".
+- **Watch out:** both tray icons had the product's name until M8. The new shell's menu starts with "Core: running" and ends with "Quit" and that name; v0.1's ends with "Exit tray".
 
 ### 2026-11-03, M2.5 (from source; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 

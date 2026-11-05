@@ -1,5 +1,5 @@
-// The command line, configured from the same environment as core: `node src/cli.ts <command>`
-// in dev, `node dist/cli.mjs <command>` from a bundle.
+// The command line, configured from the same environment as core: `pnpm silas <command>` (or
+// `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
 import { formatUsd } from './ai/budget.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { importLedger } from './ops/ai.ts'
@@ -12,7 +12,7 @@ import { listPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
 
-const USAGE = `Usage: cli <command>
+const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
 
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend and the running core. Exits 1 on a failure.

@@ -1,6 +1,6 @@
 # @silas/core
 
-The headless TypeScript service that owns all of Silas Portals' behaviour and data. The design is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md), and the decisions behind it in [docs/adr/](../../docs/adr/README.md).
+The headless TypeScript service that owns all of the behaviour and data of Silas Portals. The design is in [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md), and the decisions behind it in [docs/adr/](../../docs/adr/README.md).
 
 ## Run it in development
 
@@ -197,8 +197,8 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 
 ## Environment
 
-| Variable                       | Default                       | Meaning                                                                                                                                                                               |
-| ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable                | Default                       | Meaning                                                                                                                                                                               |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SILAS_HOME`            | `%LOCALAPPDATA%\SilasPortals` | Data home: database, logs, blobs, backups, `core.json`. Must be absolute.                                                                                                             |
 | `SILAS_PORT`            | `0` (any free port)           | Port on `127.0.0.1`.                                                                                                                                                                  |
 | `SILAS_LOG_LEVEL`       | `info`                        | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. Logs go to `<home>\logs\core.log` and stdout.                                                                                   |
@@ -234,9 +234,19 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - admin tokens manage them at `/v1/auth/tokens`, and `/v1/auth/whoami` says who a token is;
   - `POST /v1/auth/tokens` with `"ephemeral": true` makes a token that lives in memory only and ends with this core. The desktop shell makes one per window this way: `plugin:<id>` for a widget, admin for the hub.
 
+## A data home from before ADR-0018
+
+ADR-0018 renamed the data home's folder, the database and the Credential Manager service. A home made before that is adopted once (`src/ops/legacy-home.ts`), first thing in core's start and in the CLI before any command. The shell does the same folder move before it opens its log, so it works whichever starts first.
+
+1. **Folder:** on the default home only, the old folder becomes `%LOCALAPPDATA%\SilasPortals` when that doesn't exist yet. A dev or test home keeps its path.
+2. **Database:** the old database file becomes `silas-portals.db`: its `-wal`, `-shm` and `-journal` files first and the database last, so the next run finishes a rename that stopped half way. Backups take the new prefix, so retention still prunes them.
+3. **Master key:** when the new entry (`SilasPortals`, this home's account) is missing, core checks that the old entry's key opens a stored secret, writes it to the new entry, reads it back and proves it again. The old entry is never deleted: it is the rollback.
+
+Core never makes a new key over existing secrets: if no stored key opens them, it refuses to start and says why. If the old app still holds the files, it asks to quit that first, and nothing has moved. The log says which steps did something (`rename migration: ...`), with ids and counts only.
+
 ## Command line and bundle
 
-- **`cli`** reads the same `SILAS_*` variables as core, so it works on the same data home (`pnpm --filter @silas/core cli <command>` in dev, `node cli.mjs <command>` from a bundle):
+- **`cli`** reads the same `SILAS_*` variables as core, so it works on the same data home (in dev, `pnpm silas <command>` from the repo root or `pnpm --filter @silas/core cli <command>`; from a bundle, `node cli.mjs <command>`):
   - `doctor` checks Node, the plugins (naming any experimental one, as a ✓), the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend and the running core. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
   - `secrets set <name>` stores a secret, such as `anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token` or a plugin's `<id>.<name>`, replacing any value it had. It reads the value from stdin (a pipe, or typed and ended with Ctrl+Z), never from an argument, which other processes can see, and prints only the name. Restart the shell afterwards.

@@ -1,11 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import {
-  ActionError,
-  defineAction,
-  defineManifest,
-  definePlugin,
-  implement,
-} from '@silas/sdk'
+import { ActionError, defineAction, defineManifest, definePlugin, implement } from '@silas/sdk'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

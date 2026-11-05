@@ -2,13 +2,7 @@
 // (ADR-0013); the prompts and the reflection are Claude calls made here. Only if the owner set
 // export folders are the journal files also written there, in v0.1's formats.
 // Logs carry counts, states and costs, never journal text.
-import {
-  ActionError,
-  defineJob,
-  definePlugin,
-  implement,
-  type PluginContext,
-} from '@silas/sdk'
+import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
 import { asc, desc, eq, gte } from 'drizzle-orm'
 import {
   add,

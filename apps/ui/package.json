@@ -2,7 +2,7 @@
   "name": "@silas/app",
   "version": "0.1.0",
   "private": true,
-  "description": "Silas Portals' web UI: the hub window (hub.html) and every widget window (widget.html#/<plugin>).",
+  "description": "The Silas Portals web UI: the hub window (hub.html) and every widget window (widget.html#/<plugin>).",
   "type": "module",
   "scripts": {
     "dev": "vite",

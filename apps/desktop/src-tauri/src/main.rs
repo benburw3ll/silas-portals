@@ -1,8 +1,8 @@
-// Silas Portals' desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
+// The Silas Portals desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
 // single-instance, the windows and core's lifetime, and nothing else: all behaviour and data live
 // in core, which it starts and keeps running.
 //
-//   SilasPortals.exe [--selftest <report.json>]
+//   silas-portals [--selftest <report.json>]
 //
 // Environment (everything is also passed on to core; see apps/core/src/config.ts):
 //   SILAS_HOME             data home (default %LOCALAPPDATA%\SilasPortals)

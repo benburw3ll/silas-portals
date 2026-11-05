@@ -47,10 +47,7 @@ async function goodPlugin() {
   ]) {
     await write(f)
   }
-  await write(
-    'contract.ts',
-    "import { z } from 'zod'\nimport { defineAction } from '@silas/sdk'\n",
-  )
+  await write('contract.ts', "import { z } from 'zod'\nimport { defineAction } from '@silas/sdk'\n")
 }
 
 describe('checkFiles', () => {

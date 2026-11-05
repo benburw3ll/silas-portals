@@ -5,8 +5,7 @@
 //                                             JSON on stdin, saves rate_limits, prints one line.
 //   node claude-statusline.mjs --save [json]  For the desktop app's scheduled task: saves its
 //                                             get_usage result (the argument, or stdin).
-// It finds the data home as core does (config.ts): SILAS_HOME, else
-// %LOCALAPPDATA%\SilasPortals.
+// It finds the data home as core does (config.ts): SILAS_HOME, else %LOCALAPPDATA%\SilasPortals.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 

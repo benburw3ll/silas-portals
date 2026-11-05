@@ -13,6 +13,7 @@ describe('loadConfig', () => {
     const c = loadConfig({ SILAS_HOME: HOME })
     expect(c).toEqual({
       home: HOME,
+      localAppData: null,
       port: 0,
       logLevel: 'info',
       lifeline: 'none',
@@ -63,21 +64,19 @@ describe('loadConfig', () => {
 
   it('accepts a bootstrap token only if it is long enough', () => {
     const token = 'b'.repeat(43)
-    expect(
-      loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: token }).bootstrapToken,
-    ).toBe(token)
-    expect(() =>
-      loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: 'short' }),
-    ).toThrow(/SILAS_BOOTSTRAP_TOKEN/)
+    expect(loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: token }).bootstrapToken).toBe(
+      token,
+    )
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_BOOTSTRAP_TOKEN: 'short' })).toThrow(
+      /SILAS_BOOTSTRAP_TOKEN/,
+    )
   })
 
   it('lets dev and tests keep the master key in a file', () => {
-    expect(
-      loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'file' }).keyProvider,
-    ).toBe('file')
-    expect(() =>
-      loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'vault' }),
-    ).toThrow(/SILAS_KEY_PROVIDER/)
+    expect(loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'file' }).keyProvider).toBe('file')
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_KEY_PROVIDER: 'vault' })).toThrow(
+      /SILAS_KEY_PROVIDER/,
+    )
   })
 
   it('falls back to LOCALAPPDATA\\SilasPortals', () => {
@@ -90,10 +89,9 @@ describe('loadConfig', () => {
     expect(() => loadConfig({})).toThrow(ConfigError)
   })
 
-  it('requires an absolute home, and ignores v0.1’s checkout', () => {
+  it('requires an absolute home, and has no v0.1 checkout any more', () => {
     expect(() => loadConfig({ SILAS_HOME: 'relative\\home' })).toThrow(/absolute/)
-    const c = loadConfig({ SILAS_HOME: HOME, SILAS_LEGACY_ROOT: 'legacy' })
-    expect(c).not.toHaveProperty('legacyRoot')
+    expect(loadConfig({ SILAS_HOME: HOME })).not.toHaveProperty('legacyRoot')
   })
 
   it('parses port, log level and lifeline', () => {
@@ -107,9 +105,7 @@ describe('loadConfig', () => {
   })
 
   it('rejects bad values with a readable message', () => {
-    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_PORT: '70000' })).toThrow(
-      /SILAS_PORT/,
-    )
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_PORT: '70000' })).toThrow(/SILAS_PORT/)
     expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_LOG_LEVEL: 'loud' })).toThrow(
       /SILAS_LOG_LEVEL/,
     )
@@ -149,9 +145,7 @@ describe('config.json in the data home', () => {
   it('fills in what the environment leaves out, and the environment wins', () => {
     const home = homeWith(String.fromCharCode(0xfeff) + JSON.stringify({ logLevel: 'debug' }))
     expect(loadConfig({ SILAS_HOME: home }).logLevel).toBe('debug')
-    expect(loadConfig({ SILAS_HOME: home, SILAS_LOG_LEVEL: 'warn' }).logLevel).toBe(
-      'warn',
-    )
+    expect(loadConfig({ SILAS_HOME: home, SILAS_LOG_LEVEL: 'warn' }).logLevel).toBe('warn')
   })
 
   it('is optional', () => {

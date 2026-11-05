@@ -2,12 +2,12 @@
 // with a file master key, dev plugins and the fake AI client; the UI gets core's address from
 // its core.json and a token made fresh for this run, so no token is ever written down.
 // Stop with Ctrl+C: core follows when this process goes (its stdin lifeline closes).
-//   SILAS_HOME      data home (default <repo>/.dev-home)
-//   SILAS_UI_PORT   UI port (default 5173)
-//   SILAS_AI_CLIENT "anthropic" for real AI calls (default "fake")
-//   SILAS_TELEGRAM_CLIENT "telegram" to reach Telegram, with SILAS_TELEGRAM_KEY=dev
-//                          for the dev bot (default "fake": nothing reaches Telegram)
-//   SILAS_DEV_FRESH "1" empties the data home first (the e2e tests use it)
+//   SILAS_HOME             data home (default <repo>/.dev-home)
+//   SILAS_UI_PORT          UI port (default 5173)
+//   SILAS_AI_CLIENT        "anthropic" for real AI calls (default "fake")
+//   SILAS_TELEGRAM_CLIENT  "telegram" to reach Telegram, with SILAS_TELEGRAM_KEY=dev for the
+//                          dev bot (default "fake": nothing reaches Telegram)
+//   SILAS_DEV_FRESH        "1" empties the data home first (the e2e tests use it)
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'

@@ -1,6 +1,6 @@
 # @silas/app
 
-Silas Portals' web UI, served to the desktop shell's windows:
+The Silas Portals web UI, served to the desktop shell's windows:
 
 - **`hub.html`:** the hub window, with pages on hash routes:
   - `#/widgets`: the plugins and scheduled jobs core has loaded;

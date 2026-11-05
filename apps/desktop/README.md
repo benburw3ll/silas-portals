@@ -1,6 +1,6 @@
 # apps/desktop: the desktop shell
 
-Silas Portals' Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime, and nothing else. Everything the widgets show and do comes from core (`apps/core`), and the windows are the UI app (`apps/ui`).
+The Silas Portals Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart, single-instance, the windows and core's lifetime, and nothing else. Everything the widgets show and do comes from core (`apps/core`), and the windows are the UI app (`apps/ui`).
 
 ## What it does
 
@@ -42,8 +42,8 @@ Rust builds share one target folder across worktrees (`CARGO_TARGET_DIR`, defaul
 
 The shell reads these, and passes its whole environment on to core (`apps/core/src/config.ts`).
 
-| Variable                       | Default                                   | What                                                                 |
-| ------------------------------ | ----------------------------------------- | -------------------------------------------------------------------- |
+| Variable                | Default                                   | What                                                                 |
+| ----------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
 | `SILAS_HOME`            | `%LOCALAPPDATA%\SilasPortals`             | The data home, shared with core. The shell logs to `logs\shell.log`. |
 | `SILAS_NODE`            | `node.exe` next to the exe, else the PATH | The Node that runs core                                              |
 | `SILAS_CORE`            | `core\core.mjs` next to the exe           | Core's entry: the bundle, or `apps/core/src/main.ts` in a checkout   |
@@ -59,19 +59,20 @@ A shell on any home other than the real one has its own app identifier, so it do
 
 ## Layout
 
-| Path                         | What                                                                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src-tauri/src/main.rs`      | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop                                                      |
-| `src-tauri/src/config.rs`    | The data home, node and core paths, switches                                                                                               |
-| `src-tauri/src/core_proc.rs` | Starting, supervising and stopping core                                                                                                    |
-| `src-tauri/src/core_api.rs`  | Loopback HTTP to core: health, plugins, window tokens, layout                                                                              |
-| `src-tauri/src/windows.rs`   | Widget and hub windows: tokens, fitting, placing, dragging, edit mode, show/hide, renderer crashes                                         |
-| `src-tauri/src/layout.rs`    | Where widgets go: setups, which saved place applies, pulling widgets on-screen                                                             |
-| `src-tauri/src/tray.rs`      | The tray icon and menu                                                                                                                     |
-| `src-tauri/src/shortcuts.rs` | The global hotkey                                                                                                                          |
-| `src-tauri/src/selftest.rs`  | `--selftest`                                                                                                                               |
-| `src-tauri/src/log.rs`       | `shell.log`                                                                                                                                |
-| `src-tauri/src/win/`         | Win32: the subclass (and drag-end and display-change events), the monitors, the job object, focus, probes for the self-test, random tokens |
-| `src-tauri/capabilities/`    | What each window type may call in the shell                                                                                                |
-| `src-tauri/icons/icon.ico`   | A generated placeholder, until the M9 design work                                                                                          |
-| `scripts/measure-tree.ps1`   | Memory of a process tree                                                                                                                   |
+| Path                           | What                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src-tauri/src/main.rs`        | Entry: config, plugins (single-instance, autostart, global shortcut), setup, run loop                                                      |
+| `src-tauri/src/config.rs`      | The data home, node and core paths, switches                                                                                               |
+| `src-tauri/src/legacy_home.rs` | Adopts a data home from before ADR-0018 once: moves the old default folder and carries "Start with Windows" over                           |
+| `src-tauri/src/core_proc.rs`   | Starting, supervising and stopping core                                                                                                    |
+| `src-tauri/src/core_api.rs`    | Loopback HTTP to core: health, plugins, window tokens, layout                                                                              |
+| `src-tauri/src/windows.rs`     | Widget and hub windows: tokens, fitting, placing, dragging, edit mode, show/hide, renderer crashes                                         |
+| `src-tauri/src/layout.rs`      | Where widgets go: setups, which saved place applies, pulling widgets on-screen                                                             |
+| `src-tauri/src/tray.rs`        | The tray icon and menu                                                                                                                     |
+| `src-tauri/src/shortcuts.rs`   | The global hotkey                                                                                                                          |
+| `src-tauri/src/selftest.rs`    | `--selftest`                                                                                                                               |
+| `src-tauri/src/log.rs`         | `shell.log`                                                                                                                                |
+| `src-tauri/src/win/`           | Win32: the subclass (and drag-end and display-change events), the monitors, the job object, focus, probes for the self-test, random tokens |
+| `src-tauri/capabilities/`      | What each window type may call in the shell                                                                                                |
+| `src-tauri/icons/icon.ico`     | A generated placeholder, until the M9 design work                                                                                          |
+| `scripts/measure-tree.ps1`     | Memory of a process tree                                                                                                                   |
