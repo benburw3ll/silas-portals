@@ -1,0 +1,102 @@
+{
+  "status": "ok",
+  "updated_at": "2026-11-04T18:40:36.2230219-06:00",
+  "recovery": {
+    "score": 67,
+    "hrv_ms": 61.8,
+    "resting_hr": 52,
+    "spo2": 96.25,
+    "skin_temp_c": 33.45,
+    "score_state": "SCORED",
+    "cycle_id": 1009,
+    "created_at": "2026-03-10T12:40:00.000Z"
+  },
+  "strain": {
+    "day_strain": {},
+    "kilojoule": null,
+    "avg_hr": null,
+    "max_hr": null,
+    "cycle_start": "2026-03-10T04:40:00.000Z",
+    "cycle_end": null,
+    "score_state": "PENDING_SCORE"
+  },
+  "history": [
+    {
+      "date": "2026-03-03",
+      "weekday": "Tue",
+      "cycle_id": 1004,
+      "recovery": 66,
+      "strain": 9.4,
+      "hrv_ms": 55.6,
+      "resting_hr": 54
+    },
+    {
+      "date": "2026-03-04",
+      "weekday": "Wed",
+      "cycle_id": null,
+      "recovery": null,
+      "strain": null,
+      "hrv_ms": null,
+      "resting_hr": null
+    },
+    {
+      "date": "2026-03-05",
+      "weekday": "Thu",
+      "cycle_id": null,
+      "recovery": null,
+      "strain": null,
+      "hrv_ms": null,
+      "resting_hr": null
+    },
+    {
+      "date": "2026-03-06",
+      "weekday": "Fri",
+      "cycle_id": 1005,
+      "recovery": null,
+      "strain": 15.0,
+      "hrv_ms": {},
+      "resting_hr": null
+    },
+    {
+      "date": "2026-03-07",
+      "weekday": "Sat",
+      "cycle_id": 1007,
+      "recovery": 33,
+      "strain": 10.8,
+      "hrv_ms": 38.0,
+      "resting_hr": 59
+    },
+    {
+      "date": "2026-03-08",
+      "weekday": "Sun",
+      "cycle_id": 1008,
+      "recovery": 34,
+      "strain": 12.2,
+      "hrv_ms": 45.2,
+      "resting_hr": 58
+    },
+    {
+      "date": "2026-03-09",
+      "weekday": "Mon",
+      "cycle_id": 1009,
+      "recovery": 67,
+      "strain": {},
+      "hrv_ms": 61.8,
+      "resting_hr": 52
+    }
+  ],
+  "stress": {
+    "available": false,
+    "score": null,
+    "note": "WHOOP Stress Monitor (0-3) is not exposed by the WHOOP developer API v2; no stress endpoint or field exists."
+  },
+  "sleep": {
+    "performance_pct": 88,
+    "hours_slept": 7.12,
+    "efficiency_pct": 91.2,
+    "respiratory_rate": 14.25,
+    "start": "2026-03-10T04:40:00.000Z",
+    "end": "2026-03-10T12:40:00.000Z",
+    "score_state": "SCORED"
+  }
+}

@@ -1,0 +1,7 @@
+[
+  "/v2/recovery?limit=1",
+  "/v2/cycle?limit=1",
+  "/v2/activity/sleep?limit=5",
+  "/v2/cycle?start=\u003cstart\u003e\u0026limit=25",
+  "/v2/recovery?start=\u003cstart\u003e\u0026limit=25"
+]

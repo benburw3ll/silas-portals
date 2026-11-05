@@ -1,0 +1,26 @@
+{
+  "latestRecovery": {
+    "records": [],
+    "next_token": null
+  },
+  "latestCycle": {
+    "records": [],
+    "next_token": null
+  },
+  "sleeps": {
+    "records": [],
+    "next_token": null
+  },
+  "cyclePages": [
+    {
+      "records": [],
+      "next_token": null
+    }
+  ],
+  "recoveryPages": [
+    {
+      "records": [],
+      "next_token": null
+    }
+  ]
+}

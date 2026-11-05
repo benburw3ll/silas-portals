@@ -128,3 +128,41 @@
   background: var(--wb-control-primary);
   color: var(--wb-control-primary-text);
 }
+
+/* ComboChart (v0.1's WHOOP 7 days): zone-coloured bars with their value inside, a line on its own
+   right axis. The right axis wears the line's colour, as v0.1 does, so it reads as the line's. */
+.comboBar {
+  fill-opacity: 0.85;
+}
+
+.barLabel {
+  fill: var(--wb-chart-empty);
+  font-family: var(--wb-font-number);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.axisNow {
+  fill: var(--wb-text-secondary);
+  font-family: var(--wb-font-number);
+  font-size: 9px;
+}
+
+.lineAxis {
+  fill: var(--wb-chart-series-3);
+  font-family: var(--wb-font-number);
+  font-size: 8px;
+}
+
+.comboLine {
+  fill: none;
+  stroke: var(--wb-chart-series-3);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.comboDot {
+  fill: var(--wb-chart-series-3);
+  stroke: var(--wb-chart-empty);
+  stroke-width: 1;
+}

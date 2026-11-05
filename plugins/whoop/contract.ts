@@ -1,0 +1,134 @@
+// WHOOP's public contract: what its widget, the assistant and HTTP callers see. No server code
+// here, so the widget imports it too. Names are public: once released, renaming an action or
+// event needs an alias.
+//
+// The snapshot keeps v0.1's data\whoop\latest.json shape and field names exactly, so the
+// assistant reads the same thing it did through v0.1's whoop_data tool.
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+const num = z.number().nullable()
+const text = z.string().nullable()
+/** WHOOP's cycle ids are numbers; strings are accepted in case v2 changes that. */
+const id = z.union([z.number(), z.string()]).nullable()
+
+export const Recovery = z.object({
+  score: num,
+  hrv_ms: num,
+  resting_hr: num,
+  spo2: num,
+  skin_temp_c: num,
+  score_state: text,
+  cycle_id: id,
+  created_at: text,
+})
+
+export const Strain = z.object({
+  day_strain: num,
+  kilojoule: num,
+  avg_hr: num,
+  max_hr: num,
+  cycle_start: text,
+  cycle_end: text,
+  score_state: text,
+})
+
+/** One day of the 7-day history; a day with no cycle has nulls. */
+export const HistoryDay = z.object({
+  date: z.iso.date(),
+  weekday: z.string(),
+  cycle_id: id,
+  recovery: num,
+  strain: num,
+  hrv_ms: num,
+  resting_hr: num,
+})
+
+export const Sleep = z.object({
+  performance_pct: num,
+  hours_slept: num,
+  efficiency_pct: num,
+  respiratory_rate: num,
+  start: text,
+  end: text,
+  score_state: text,
+})
+
+/** WHOOP's API v2 has no stress data, which the snapshot says so the assistant can explain. */
+export const Stress = z.object({ available: z.literal(false), score: z.null(), note: z.string() })
+
+export const Data = z.object({
+  status: z.literal('ok'),
+  updated_at: z.string(),
+  recovery: Recovery,
+  strain: Strain,
+  history: z.array(HistoryDay),
+  stress: Stress,
+  sleep: Sleep,
+})
+export type Data = z.infer<typeof Data>
+
+export const Snapshot = z.discriminatedUnion('status', [
+  Data,
+  z.object({ status: z.literal('not_connected'), updated_at: z.string() }),
+  z.object({
+    status: z.enum(['error', 'reauth_needed']),
+    error: z.string(),
+    error_at: z.string(),
+    /** The last good snapshot, shown while WHOOP can't be reached. */
+    last_good: Data.optional(),
+  }),
+])
+export type Snapshot = z.infer<typeof Snapshot>
+
+export const data = defineAction({
+  name: 'whoop.data',
+  description:
+    'WHOOP widget: latest recovery %, HRV, resting heart rate, day strain, sleep (hours, performance, efficiency) and the last 7 days. Use for recovery, strain, sleep or HRV questions.',
+  input: z.object({}),
+  output: z.intersection(z.object({ ok: z.literal(true) }), Snapshot),
+})
+
+export const Dashboard = z.object({
+  mode: z.enum(['shadow', 'write']),
+  /** What the widget shows; null before the first fetch or import. */
+  snapshot: Snapshot.nullable(),
+  /** Where the snapshot came from: v0.1's file (shadow mode) or core's own fetch. */
+  source: z.enum(['v0.1', 'core']).nullable(),
+  /** False when a sign-in is needed: no tokens, or WHOOP refused them. */
+  connected: z.boolean(),
+})
+
+export const dashboard = defineAction({
+  name: 'whoop.dashboard',
+  description: "The WHOOP widget's data: the snapshot and whether WHOOP is connected.",
+  input: z.object({}),
+  output: Dashboard,
+  tool: false,
+})
+
+export const refresh = defineAction({
+  name: 'whoop.refresh',
+  description: 'Fetches from WHOOP now instead of waiting for the next 15-minute refresh.',
+  input: z.object({}),
+  output: Dashboard,
+  mutates: true,
+  tool: false,
+})
+
+export const connect = defineAction({
+  name: 'whoop.connect',
+  description:
+    'Signs in to WHOOP in the browser and stores the tokens. Waits up to 10 minutes for the sign-in.',
+  input: z.object({}),
+  output: z.object({ connected: z.boolean(), message: z.string() }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 11 * 60_000,
+})
+
+export const updated = defineEvent({
+  topic: 'whoop.updated',
+  description: 'Sent when the snapshot changes: a fetch, an import or a sign-in.',
+  payload: z.object({ at: z.iso.datetime(), status: z.string() }),
+})
