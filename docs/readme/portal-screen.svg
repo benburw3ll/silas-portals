@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" role="img" aria-label="Silas Portals illustrated hub screen: eight portal destinations, a Lights room and a Silas conversation" font-family="'Cascadia Code', Consolas, 'Liberation Mono', monospace">
+  <title>Silas Portals illustrated hub screen: eight portal destinations, a Lights room and a Silas conversation</title>
+  <defs>
+    <radialGradient id="night"><stop stop-color="#182137"/><stop offset=".55" stop-color="#0b1122"/><stop offset="1" stop-color="#070a14"/></radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182438"/><stop offset="1" stop-color="#0a0f1c"/></linearGradient>
+    <filter id="halo" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="11"/></filter>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 3.5H4" stroke="#fff" stroke-opacity=".027"/></pattern>
+  </defs>
+    <rect width="960" height="600" fill="url(#night)"/>
+    <circle cx="11" cy="9" r="1.35" fill="#d9e8ff" opacity=".45"/><circle cx="307" cy="153" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="629" cy="311" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="39" cy="483" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="413" cy="87" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="813" cy="287" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="301" cy="501" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="753" cy="147" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="293" cy="389" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="797" cy="63" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="389" cy="333" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="945" cy="35" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="589" cy="333" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="259" cy="63" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="893" cy="389" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="615" cy="147" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="363" cy="501" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="137" cy="287" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="875" cy="87" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="701" cy="483" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="553" cy="311" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="431" cy="153" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="335" cy="9" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="265" cy="461" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="221" cy="345" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="203" cy="243" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="211" cy="155" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="245" cy="81" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="305" cy="21" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="391" cy="557" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="503" cy="525" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="641" cy="507" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="805" cy="503" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="57" cy="513" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="273" cy="537" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="515" cy="575" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="783" cy="45" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="139" cy="111" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="459" cy="191" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="805" cy="285" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="239" cy="393" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="637" cy="515" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="123" cy="69" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="573" cy="219" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="111" cy="383" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="613" cy="561" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="203" cy="171" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="757" cy="377" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="399" cy="15" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="67" cy="249" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="699" cy="497" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="419" cy="177" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="165" cy="453" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="875" cy="161" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="673" cy="465" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="497" cy="201" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="347" cy="533" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="223" cy="297" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="125" cy="75" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="53" cy="449" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="945" cy="255" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="925" cy="75" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="931" cy="491" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="25" cy="339" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="83" cy="201" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="167" cy="77" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="277" cy="549" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="413" cy="453" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="575" cy="371" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="763" cy="303" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="39" cy="249" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="279" cy="209" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="545" cy="183" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="837" cy="171" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="217" cy="173" r="0.55" fill="#d9e8ff" opacity=".16"/>
+    <rect x="15" y="15" width="930" height="570" rx="16" fill="#0b101d" stroke="#40506a" stroke-opacity=".55"/>
+    <rect x="15" y="15" width="930" height="49" rx="16" fill="#151d2d"/>
+    <path d="M15 64h930" stroke="#40506a" stroke-opacity=".65"/>
+    <path d="M42 48V34A12 12 0 0 1 66 34v14" fill="none" stroke="#ffd27a" stroke-width="2.2"/>
+    <text x="81" y="46" fill="#f1ecdf" font-size="17" font-weight="700" letter-spacing="1">SILAS PORTALS</text>
+    <text x="911" y="45" fill="#9ca5b3" font-size="11" text-anchor="end" letter-spacing="1">THE HUB  /  08 OPEN</text>
+    <rect x="26" y="76" width="210" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
+    <text x="42" y="113" fill="#ffd27a" font-size="12" font-weight="700" letter-spacing="1.5">PORTAL INDEX</text>
+    <text x="42" y="135" fill="#9ca5b3" font-size="10" >choose a room to enter</text>
+    <g><rect x="38" y="146" width="186" height="38" rx="7" fill="#2d2530" stroke="#f6bc79" stroke-opacity=".7"/>
+      <path d="M50 174v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#f6bc79" stroke-width="1.5"/>
+      <text x="77" y="171" fill="#f1ecdf" font-size="13" font-weight="700">LIGHTS</text>
+    </g><g><rect x="38" y="192" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 220v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#77d6cf" stroke-width="1.5"/>
+      <text x="77" y="217" fill="#9ca5b3" font-size="13" font-weight="700">FRONT DOOR</text>
+    </g><g><rect x="38" y="238" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 266v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#a6d898" stroke-width="1.5"/>
+      <text x="77" y="263" fill="#9ca5b3" font-size="13" font-weight="700">MEAL PLAN</text>
+    </g><g><rect x="38" y="284" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 312v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#91baff" stroke-width="1.5"/>
+      <text x="77" y="309" fill="#9ca5b3" font-size="13" font-weight="700">USAGE</text>
+    </g><g><rect x="38" y="330" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 358v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#ed9bbd" stroke-width="1.5"/>
+      <text x="77" y="355" fill="#9ca5b3" font-size="13" font-weight="700">GRATITUDE</text>
+    </g><g><rect x="38" y="376" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 404v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#9bd7a6" stroke-width="1.5"/>
+      <text x="77" y="401" fill="#9ca5b3" font-size="13" font-weight="700">WEIGHT</text>
+    </g><g><rect x="38" y="422" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 450v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#b6a0f7" stroke-width="1.5"/>
+      <text x="77" y="447" fill="#9ca5b3" font-size="13" font-weight="700">WHOOP</text>
+    </g><g><rect x="38" y="468" width="186" height="38" rx="7" fill="#101725" stroke="#263247" stroke-opacity=".5"/>
+      <path d="M50 496v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#eaa9a0" stroke-width="1.5"/>
+      <text x="77" y="493" fill="#9ca5b3" font-size="13" font-weight="700">PHYSIQUE</text>
+    </g>
+    <rect x="251" y="76" width="449" height="493" rx="12" fill="#0e1522" stroke="#344258"/>
+    <text x="271" y="109" fill="#f6bc79" font-size="13" font-weight="700" letter-spacing="1">01 / LIGHTS</text>
+    <text x="680" y="109" fill="#9ca5b3" font-size="10" text-anchor="end">ROOMS  /  SCENES</text>
+    <path d="M291 431V244C291 153 660 153 660 244v187" fill="#221a20" stroke="#f6bc79" stroke-opacity=".17" stroke-width="20" filter="url(#halo)"/>
+    <path d="M291 431V244C291 153 660 153 660 244v187" fill="#171827" stroke="#f6bc79" stroke-width="2"/>
+    <path d="M307 431V252C307 179 644 179 644 252v179" fill="none" stroke="#f6bc79" stroke-opacity=".43" stroke-dasharray="5 7"/>
+    <circle cx="475" cy="274" r="56" fill="#f6bc79" opacity=".21" filter="url(#halo)"/>
+    <circle cx="475" cy="274" r="39" fill="#f8c581" opacity=".25"/>
+    <circle cx="475" cy="274" r="27" fill="#ffdca2"/>
+    <text x="475" y="349" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="2">LIVING ROOM</text>
+    <text x="475" y="373" fill="#f6bc79" font-size="12" text-anchor="middle">WARM AMBER  ·  35%</text>
+    <rect x="328" y="403" width="294" height="7" rx="3.5" fill="#3c3d4c"/><rect x="328" y="403" width="103" height="7" rx="3.5" fill="#f6bc79"/>
+    <circle cx="431" cy="406.5" r="7" fill="#ffe0a7"/>
+    <text x="278" y="472" fill="#9ca5b3" font-size="11" letter-spacing="1">SCENES</text>
+    <rect x="278" y="486" width="86" height="34" rx="17" fill="#514135" stroke="#f6bc79"/>
+    <text x="321" y="508" fill="#f1ecdf" font-size="11" text-anchor="middle" font-weight="700">COZY</text>
+    <rect x="376" y="486" width="89" height="34" rx="17" fill="#1b2734" stroke="#47607a"/>
+    <text x="420" y="508" fill="#9ca5b3" font-size="11" text-anchor="middle">FOCUS</text>
+    <rect x="477" y="486" width="89" height="34" rx="17" fill="#1b2734" stroke="#47607a"/>
+    <text x="521" y="508" fill="#9ca5b3" font-size="11" text-anchor="middle">NIGHT</text>
+    <g transform="translate(638 537)"><g id="silas-figure">
+  <ellipse cx="0" cy="2" rx="17" ry="4" fill="#05070b" opacity=".6"/>
+  <path d="M-15-8v-26a15 15 0 0 1 30 0v26" fill="#3e2c27" stroke="#ffd27a" stroke-width="2.5"/>
+  <path d="M-9-12v-22a9 9 0 0 1 18 0v22z" fill="#121624"/>
+  <circle cx="-4" cy="-27" r="1.6" fill="#ffd27a"/><circle cx="4" cy="-27" r="1.6" fill="#ffd27a"/>
+  <path d="M-15-9l-5 7m35-7l5 7M-7-8l-4 10m18-10l4 10" fill="none" stroke="#ffd27a" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M-5-17h10" stroke="#ffd27a" stroke-opacity=".42"/>
+</g></g>
+    <rect x="715" y="76" width="219" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
+    <text x="734" y="111" fill="#ffd27a" font-size="14" font-weight="700" letter-spacing="1">SILAS</text>
+    <text x="734" y="133" fill="#9ca5b3" font-size="10" >the same mind in every portal</text>
+    <path d="M734 149h181" stroke="#344258"/>
+    <text x="734" y="181" fill="#91baff" font-size="10" font-weight="700">YOU</text>
+    <rect x="734" y="191" width="181" height="67" rx="9" fill="#1a2c40"/>
+    <text x="747" y="216" fill="#f1ecdf" font-size="12" >make the living room</text>
+    <text x="747" y="236" fill="#f1ecdf" font-size="12" >cozy</text>
+    <text x="734" y="291" fill="#ffd27a" font-size="10" font-weight="700">SILAS</text>
+    <rect x="734" y="301" width="181" height="89" rx="9" fill="#292435"/>
+    <text x="747" y="326" fill="#f1ecdf" font-size="12" >Warm amber. Living</text>
+    <text x="747" y="346" fill="#f1ecdf" font-size="12" >room at 35%.</text>
+    <text x="747" y="371" fill="#f6bc79" font-size="12" font-weight="700">Done.</text>
+    <path d="M734 426h181" stroke="#344258"/>
+    <text x="734" y="452" fill="#9ca5b3" font-size="10" letter-spacing=".7">DOORS INTO THE HUB</text>
+    <text x="734" y="481" fill="#f1ecdf" font-size="11" >desktop  /  hub window</text>
+    <text x="734" y="504" fill="#f1ecdf" font-size="11" >Telegram</text>
+    <text x="734" y="542" fill="#ffd27a" font-size="11" >→  keep exploring</text>
+  </svg>
