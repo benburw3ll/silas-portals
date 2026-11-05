@@ -366,6 +366,30 @@ describe('alert logs', () => {
     expect(all).toContain('test.lamp')
     expect(all).not.toMatch(/Private|secret-room|is down/)
   })
+
+  it('log only a sent alert at info, so a poll that raises every 10 seconds stays quiet', async () => {
+    const t = await app()
+    const lines: { level: number; status?: string }[] = []
+    const alerts = new AlertService({
+      defs: [lamp],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'debug' }, { write: (s: string) => lines.push(JSON.parse(s) as never) }),
+      now,
+    })
+    const own = alerts.forOwner('test')
+    for (let i = 0; i < 5; i++) await own.raise(lamp, 'kitchen', { text: 'x' })
+    const raised = lines.filter((l) => l.status !== undefined)
+    expect(raised.map((l) => [l.status, l.level])).toEqual([
+      ['sent', 30],
+      ['open', 20],
+      ['open', 20],
+      ['open', 20],
+      ['open', 20],
+    ])
+  })
 })
 
 describe('alert settings', () => {

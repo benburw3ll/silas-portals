@@ -219,8 +219,14 @@ export class AlertService implements AlertButtons {
     return null
   }
 
+  /**
+   * A sent alert is logged at info. Plugins raise on every poll while a condition holds (Hue's
+   * every 10 seconds), so "already open", "held back", "off" and the like are debug.
+   */
   #logged(def: AlertDef, status: AlertStatus): AlertStatus {
-    this.#log.info({ alert: def.name, status }, 'alert raised')
+    const line = { alert: def.name, status }
+    if (status === 'sent') this.#log.info(line, 'alert raised')
+    else this.#log.debug(line, 'alert raised')
     return status
   }
 
