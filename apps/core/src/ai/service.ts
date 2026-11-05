@@ -6,7 +6,9 @@ import Anthropic from '@anthropic-ai/sdk'
 import {
   ActionError,
   AI_EFFORTS,
+  AI_DOCUMENT_TYPES,
   AI_IMAGE_TYPES,
+  MAX_AI_DOCUMENT_BYTES,
   AI_MODELS,
   type AiEffort,
   type AiJsonReply,
@@ -38,6 +40,12 @@ const PROMPT_MARGIN = 1.05
 const Content = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string().min(1) }),
   z.object({ type: z.literal('image'), mediaType: z.enum(AI_IMAGE_TYPES), data: z.base64() }),
+  z.object({
+    type: z.literal('document'),
+    mediaType: z.enum(AI_DOCUMENT_TYPES),
+    // base64 is 4 characters for every 3 bytes.
+    data: z.base64().max(Math.ceil(MAX_AI_DOCUMENT_BYTES / 3) * 4),
+  }),
 ])
 
 const Request = z
@@ -363,10 +371,15 @@ function toParams(
           : m.content.map((c): Anthropic.ContentBlockParam =>
               c.type === 'text'
                 ? { type: 'text', text: c.text }
-                : {
-                    type: 'image',
-                    source: { type: 'base64', media_type: c.mediaType, data: c.data },
-                  },
+                : c.type === 'image'
+                  ? {
+                      type: 'image',
+                      source: { type: 'base64', media_type: c.mediaType, data: c.data },
+                    }
+                  : {
+                      type: 'document',
+                      source: { type: 'base64', media_type: c.mediaType, data: c.data },
+                    },
             ),
     })),
     ...systemParam(system, req.cache === true),

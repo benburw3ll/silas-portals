@@ -10,10 +10,19 @@ export type AiEffort = (typeof AI_EFFORTS)[number]
 export const AI_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 export type AiImageType = (typeof AI_IMAGE_TYPES)[number]
 
+/** Documents Claude reads whole, text and pages: PDFs only, as the API takes them. */
+export const AI_DOCUMENT_TYPES = ['application/pdf'] as const
+export type AiDocumentType = (typeof AI_DOCUMENT_TYPES)[number]
+
+/** The largest document a plugin may send, before base64. */
+export const MAX_AI_DOCUMENT_BYTES = 10 * 1024 * 1024
+
 export type AiContent =
   | { type: 'text'; text: string }
   /** `data` is base64, without a `data:` prefix. */
   | { type: 'image'; mediaType: AiImageType; data: string }
+  /** A PDF, base64 without a `data:` prefix: Claude reads its text and sees its pages. */
+  | { type: 'document'; mediaType: AiDocumentType; data: string }
 
 export interface AiMessage {
   role: 'user' | 'assistant'

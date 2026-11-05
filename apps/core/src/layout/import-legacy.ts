@@ -17,6 +17,27 @@ export const LEGACY_MONITOR = 'virtual'
 const LegacyPosition = z.object({ left: z.number(), top: z.number() })
 const LegacyLocks = z.record(z.string(), z.boolean())
 
+/**
+ * v0.1 widgets that kept their place in a file of their own instead of layout.json: the meal
+ * widget saved its window's Left/Top in its tracker. Used only when layout.json has no place.
+ */
+export const OWN_PLACE_FILES: Readonly<Record<string, string>> = {
+  meal: join('data', 'meal-tracker.json'),
+}
+
+const OwnPlace = z.object({ left: z.number(), top: z.number() })
+
+async function ownPlace(
+  legacyRoot: string,
+  widget: string,
+): Promise<z.output<typeof OwnPlace> | undefined> {
+  const file = Object.hasOwn(OWN_PLACE_FILES, widget) ? OWN_PLACE_FILES[widget] : undefined
+  if (file === undefined) return undefined
+  const raw = await readFile(join(legacyRoot, file), 'utf8').catch(() => null)
+  if (raw === null) return undefined
+  return OwnPlace.safeParse(parseJsonOrUndefined(stripBom(raw))).data
+}
+
 export class LegacyLayoutError extends Error {
   override name = 'LegacyLayoutError'
 }
@@ -54,9 +75,10 @@ export async function importLegacyLayout(
   const results: LayoutImport[] = []
   for (const widget of widgets) {
     const result: LayoutImport = { widget, position: 'none', lock: 'none' }
-    const legacy = Object.hasOwn(entries, widget)
-      ? LegacyPosition.safeParse(entries[widget]).data
-      : undefined
+    const legacy =
+      (Object.hasOwn(entries, widget)
+        ? LegacyPosition.safeParse(entries[widget]).data
+        : undefined) ?? (await ownPlace(legacyRoot, widget))
     if (legacy !== undefined) {
       const saved = (await store.positions(widget)).find((p) => p.setup === LEGACY_SETUP)
       if (saved?.x === legacy.left && saved.y === legacy.top) {

@@ -26,7 +26,10 @@ export {
 } from './alert.ts'
 export {
   AI_EFFORTS,
+  AI_DOCUMENT_TYPES,
   AI_IMAGE_TYPES,
+  MAX_AI_DOCUMENT_BYTES,
+  type AiDocumentType,
   AI_MODELS,
   type AiContent,
   type AiEffort,

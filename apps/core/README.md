@@ -199,14 +199,14 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - Setup and monitor keys are the shell's hashes.
   - The shell decides which place applies (`apps/desktop/src-tauri/src/layout.rs`).
 - **Locks:** a widget is locked until it's unlocked, as in v0.1.
-- **v0.1:** `cli layout import-legacy <widget>...` brings widgets' places and locks over from v0.1's `data\layout.json`, at each widget's cutover (docs/migration/cutover-template.md). Restart the shell afterwards.
+- **v0.1:** `cli layout import-legacy <widget>...` brings widgets' places and locks over from v0.1's `data\layout.json`, at each widget's cutover (docs/migration/cutover-template.md). Restart the shell afterwards. The meal widget kept its place in its tracker instead (`data\meal-tracker.json`, `left` and `top`), which is read when `layout.json` has none.
   - Places are kept as v0.1 had them (WPF Left/Top), under the setup `legacy`.
   - A place that hasn't changed in v0.1 is left alone, so a second run changes nothing, and a widget dragged since keeps its newer place.
   - A lock is brought over only if none is saved.
 
 ## AI
 
-- **Models:** Claude Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5, priced per token in `src/ai/pricing.ts`. Messages take text and images.
+- **Models:** Claude Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5, priced per token in `src/ai/pricing.ts`. Messages take text, images and PDFs (`{ type: 'document', mediaType: 'application/pdf', data }`, base64, at most 10 MB), which Claude reads whole, text and pages.
 - **Caps** (ADR-0008): $1 a day, $5 a month and $5 in total, and $0.50 a day per plugin. While v0.1 runs, core also applies any lower cap in v0.1's `hub\ai-config.json`. Never raise a cap without the owner's explicit OK.
 - **Each call:**
   1. core counts the prompt's tokens (free);

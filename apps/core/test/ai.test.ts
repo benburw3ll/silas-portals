@@ -208,6 +208,36 @@ describe('AiService', () => {
     ])
   })
 
+  it('sends a PDF as a document block, and refuses one over 10 MB', async () => {
+    const { ai, fake } = fakeAi({ now })
+    const pdf = Buffer.from('%PDF-1.7 synthetic').toString('base64')
+    const send = (data: string) =>
+      ai.ask(
+        'example',
+        {
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Read this.' },
+                { type: 'document', mediaType: 'application/pdf', data },
+              ],
+            },
+          ],
+          maxTokens: 100,
+        },
+        new AbortController().signal,
+      )
+    await send(pdf)
+    expect(fake.requests[0]?.messages[0]?.content).toEqual([
+      { type: 'text', text: 'Read this.' },
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } },
+    ])
+    const tooBig = 'A'.repeat(Math.ceil((10 * 1024 * 1024) / 3) * 4 + 4)
+    await expect(send(tooBig)).rejects.toThrow()
+    expect(fake.requests).toHaveLength(1)
+  })
+
   it('refuses malformed requests as bugs, before spending anything', async () => {
     const { ai, fake } = fakeAi()
     const signal = new AbortController().signal
