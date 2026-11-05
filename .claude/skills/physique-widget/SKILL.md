@@ -9,6 +9,8 @@ Photo check-ins over time. "Judge me" sends the check-in photos (and optional in
 
 General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 
+**Being ported (M6):** `plugins/physique` runs in shadow mode beside this widget, mirroring `Documents\Physique` read-only; see its README. Until its cutover, this widget still owns the folder.
+
 ## Files
 - `widgets/physique/widget.json`: callers `["physique"]`.
 - `widgets/physique/physique-widget.ps1`: the window. `LoadData`/`SaveData`/`SaveCheckin` handle storage. `StartJudge`/`FinishJudge` run the AI. Then the inspiration functions (`AddInspiration`, `SaveInspoFiles`, `RemoveInspo`) and compare (`GetCompare`/`SetCompare`).

@@ -1,0 +1,224 @@
+// Physique's public contract: what its widget, the assistant and HTTP callers see. No server code
+// here, so the widget imports it too. Names are public: once released, renaming an action or
+// event needs an alias. Weights are in the owner's unit (the profile's units.weight).
+import { defineAction, defineEvent } from '@widgetbutler/sdk'
+import { z } from 'zod'
+
+/** v0.1's six score categories, in its order. */
+export const CATEGORIES = [
+  'Shoulders/arms',
+  'Chest',
+  'Back width',
+  'Midsection',
+  'Grooming',
+  'Overall',
+] as const
+
+/** Bumped when what the consent screen says changes, so the owner is asked again. */
+export const CONSENT_VERSION = 1
+
+/** Each image sent to Claude is at most this many pixels on its long side, as in v0.1. */
+export const AI_IMAGE_EDGE = 1024
+/** What "Judge me" sends at most: the check-in's first photos, then the newest references. */
+export const MAX_JUDGE_PHOTOS = 6
+export const MAX_JUDGE_REFERENCES = 3
+
+const Unit = z.enum(['kg', 'lb'])
+
+/** v0.1's checkins.json entry, as the assistant read it through physique_checkins. */
+export const CheckinSummary = z.looseObject({
+  date: z.string(),
+  photos: z.number().int().describe('How many photos; the photos themselves are never sent.'),
+})
+
+export const checkins = defineAction({
+  name: 'physique.checkins',
+  description:
+    'Physique widget: progress check-ins (date, weight, notes, status, scores). Use for physique, body composition or check-in questions.',
+  input: z.object({
+    limit: z.number().optional().describe('How many recent check-ins, default 5'),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    total: z.number().int(),
+    checkins: z.array(CheckinSummary),
+  }),
+})
+
+/** A photo's blobs: the widget shows the smallest one there is. */
+export const Photo = z.object({
+  /** v0.1's file name, such as "20261031-120000-1.jpg". */
+  name: z.string(),
+  original: z.string(),
+  view: z.string().nullable(),
+  thumb: z.string().nullable(),
+})
+
+export const Advice = z.object({
+  physique_notes: z.array(z.string()),
+  priorities: z.array(z.string()),
+  vs_inspiration: z.array(z.string()),
+  grooming: z.array(z.string()),
+  fashion: z.array(z.string()),
+  refs_used: z.number().int(),
+  ref_note: z.string().nullable(),
+})
+
+export const Checkin = z.object({
+  /** Its place in the list, oldest first: what the widget selects and judges by. */
+  index: z.number().int(),
+  date: z.string(),
+  weight: z.number().nullable(),
+  note: z.string(),
+  status: z.string(),
+  /** By category, 0–10; null until judged. */
+  scores: z.record(z.string(), z.number()).nullable(),
+  focus: z.array(z.string()).nullable(),
+  photos: z.array(Photo),
+  advice: Advice.nullable(),
+  judgedAt: z.string().nullable(),
+  model: z.string().nullable(),
+})
+
+export const Inspiration = z.object({
+  id: z.string(),
+  label: z.string(),
+  note: z.string(),
+  addedAt: z.string().nullable(),
+  photo: Photo,
+})
+
+/** Whether the plugin's export matches v0.1's files (shadow mode). Names only, never values. */
+export const Parity = z.object({
+  state: z.enum(['match', 'differs', 'missing']),
+  /** Up to 20 v0.1 files that differ, such as "checkins.json" or "photos/x.jpg". */
+  differs: z.array(z.string()),
+  checkedAt: z.iso.datetime(),
+})
+
+export const Dashboard = z.object({
+  mode: z.enum(['shadow', 'write']),
+  parity: Parity.nullable(),
+  unit: Unit,
+  checkins: z.array(Checkin),
+  /** The focus list shown before any judgement (v0.1's default, or the owner's). */
+  defaultFocus: z.array(z.string()),
+  inspiration: z.array(Inspiration),
+  compare: z.boolean(),
+  prompt: z.string(),
+  defaultPrompt: z.string(),
+  consent: z.object({ given: z.boolean(), version: z.number().int(), at: z.string().nullable() }),
+})
+
+export const dashboard = defineAction({
+  name: 'physique.dashboard',
+  description: "The Physique widget's data: check-ins, scores, advice, inspiration and settings.",
+  input: z.object({}),
+  output: Dashboard,
+  tool: false,
+})
+
+export const photo = defineAction({
+  name: 'physique.photo',
+  description: 'One of the plugin’s photos, as base64, for the widget to show.',
+  input: z.object({ id: z.string().regex(/^[0-9a-f]{64}$/) }),
+  output: z.object({ type: z.string(), data: z.base64() }),
+  tool: false,
+})
+
+/** A photo the widget adds: the original, and the smaller copies it made with a canvas. */
+const Upload = z.object({
+  original: z.base64(),
+  /** At most AI_IMAGE_EDGE pixels on the long side, as JPEG: what Claude is sent. */
+  view: z.base64().optional(),
+  thumb: z.base64().optional(),
+  /** The file's name on the owner's computer, kept as v0.1's "original". */
+  fileName: z.string().max(200).optional(),
+})
+
+export const addCheckin = defineAction({
+  name: 'physique.addCheckin',
+  description: 'Saves a check-in: photos, a weight in the owner’s unit, or both, and a note.',
+  input: z.object({
+    weight: z.number().optional(),
+    note: z.string().max(2000).default(''),
+    photos: z.array(Upload).max(12).default([]),
+  }),
+  output: z.object({ index: z.number().int(), photos: z.number().int() }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 60_000,
+})
+
+export const addInspiration = defineAction({
+  name: 'physique.addInspiration',
+  description: 'Adds images to the inspiration board, with an optional label and note.',
+  input: z.object({
+    label: z.string().max(200).default(''),
+    note: z.string().max(2000).default(''),
+    images: z.array(Upload).min(1).max(12),
+  }),
+  output: z.object({ added: z.number().int() }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 60_000,
+})
+
+export const archiveInspiration = defineAction({
+  name: 'physique.archiveInspiration',
+  description: 'Moves an inspiration image to the archive (it is never deleted).',
+  input: z.object({ id: z.string() }),
+  output: z.object({ archived: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const setCompare = defineAction({
+  name: 'physique.setCompare',
+  description: 'Whether "Judge me" also sends the newest inspiration images to compare against.',
+  input: z.object({ on: z.boolean() }),
+  output: z.object({ compare: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const setPrompt = defineAction({
+  name: 'physique.setPrompt',
+  description: 'Saves the prompt "Judge me" sends.',
+  input: z.object({ prompt: z.string().min(1).max(8000) }),
+  output: z.object({ saved: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const consent = defineAction({
+  name: 'physique.consent',
+  description:
+    'Records (or withdraws) the owner’s consent to send check-in and inspiration photos to Claude.',
+  input: z.object({ given: z.boolean() }),
+  output: z.object({ given: z.boolean(), version: z.number().int() }),
+  mutates: true,
+  tool: false,
+})
+
+export const judge = defineAction({
+  name: 'physique.judge',
+  description:
+    "Sends a check-in's photos (and, with Compare on, the newest inspiration images) to Claude for scores and advice. Needs the owner's consent first.",
+  input: z.object({ index: z.number().int().min(0) }),
+  output: z.object({
+    model: z.string(),
+    refsUsed: z.number().int(),
+    refNote: z.string().nullable(),
+    usd: z.number(),
+  }),
+  mutates: true,
+  tool: false,
+  timeoutMs: 200_000,
+})
+
+export const updated = defineEvent({
+  topic: 'physique.updated',
+  description: 'Sent when check-ins, inspiration or settings change. It carries no content.',
+  payload: z.object({ at: z.iso.datetime() }),
+})

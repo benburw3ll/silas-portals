@@ -190,11 +190,12 @@ describe('the running core', () => {
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
       'example.heartbeat',
-      // gratitude, weight and whoop are in shadow mode, so only their imports are scheduled
-      // (ADR-0012): whoop.fetch, which refreshes WHOOP's token, waits for the cutover.
+      // gratitude, physique, weight and whoop are in shadow mode, so only their imports are
+      // scheduled (ADR-0012): whoop.fetch, which refreshes WHOOP's token, waits for the cutover.
       'gratitude.import',
       // Hue polls its bridge in both modes; with no bridge secret it only records why.
       'hue.poll',
+      'physique.import',
       'usage.refresh',
       'weight.import',
       'whoop.import',

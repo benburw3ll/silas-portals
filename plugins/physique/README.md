@@ -1,0 +1,85 @@
+# Physique
+
+Progress photo check-ins with an AI "Judge me" review and scores, plus an inspiration board. Ported from v0.1's Physique widget (`widgets/physique`), in v0.1's layout:
+
+- the selected check-in (the latest by default): its date, weight and status;
+- its six scores out of 10 (shoulders/arms, chest, back width, midsection, grooming, overall);
+- the top 3 focus;
+- the last 5 weights;
+- its photos and note;
+- buttons: + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch;
+- folds for the advice, the history (click a row to select it), the inspiration board, and the judge prompt.
+
+It uses the Glass family.
+
+## Modes (ADR-0012)
+
+The manifest `replaces` v0.1's `physique` widget and its hub action `physique_checkins`, so the plugin starts in **shadow** mode.
+
+- **Shadow:** v0.1 still owns `Documents\Physique`.
+  - `physique.import` mirrors it every 5 minutes, and before each read. A folder whose files haven't changed is skipped.
+    - `checkins.json` and `inspiration.json` go into tables, each entry kept in v0.1's own JSON shape.
+    - Every image in `photos\`, `inspiration\` and `inspiration\archive\` goes into the plugin's blobs (ADR-0016), by its v0.1 file name.
+    - It also reads `settings.json`, `prompt.txt`, and v0.1's `data\physique\default-focus.txt` and `default-prompt.txt`.
+  - **Parity:** after each import, the export rendered from the tables is compared with v0.1's files: JSON by value, images by SHA-256. The footer says "matches v0.1's files", or names the files that differ.
+  - Everything that changes data is refused, and so are AI calls.
+- **Write,** after `cli plugins mode physique write` and a shell restart:
+  - check-ins, inspiration and judgements are saved in the database and blobs only (ADR-0013);
+  - only if the owner set export folders is Physique also written there in v0.1's layout (`<folder>\Physique\…`), after each change and nightly at 03:50 (`physique.export`);
+  - core stops bridging `legacy.physique_checkins`, and the assistant answers the physique area from here.
+  - **A rollback:** `cli plugins export physique <Documents>` writes v0.1's folder from the database and blobs. Then `cli plugins mode physique shadow`, a shell restart, and start v0.1's widget.
+
+## Judge me, consent and cost
+
+- **Consent:** before photos first go to Claude, the widget shows a consent screen. It says what is sent, where it goes and what it costs:
+  - the check-in's photos;
+  - with Compare on, the newest inspiration images, which may show other people;
+  - the judge prompt.
+
+  The answer is stored with its version (`CONSENT_VERSION`), and **core refuses `physique.judge` without it** (409 `consent_required`). It can be withdrawn below the widget. A new consent text asks again.
+
+- **What's sent:**
+  - at most 6 photos of the check-in;
+  - with Compare on, the 3 newest inspiration images, labelled as v0.1 did ("REFERENCE image 1 (target look, NOT me): …");
+  - each as the widget's copy, at most 1024 px on its long side, as v0.1 sent them. Imported photos have no copy yet, so they're sent as they are, if under the API's 5 MB.
+- **The call:** through `ctx.ai.askJson` as `core:physique`, so it counts toward the AI caps and the $0.50/day per-plugin cap. Sonnet 5.5 at effort medium, as v0.1's vision task, with `maxTokens` 8,000 (v0.1 allowed 16,000), so core reserves about 10¢ rather than 18¢.
+  - **Measured on the dev key:** one 512×768 test image cost **$0.0105** (2026-11-04). A full judge, 9 images of 1024 px, comes to about 3–4¢.
+- **A refusal:** if Claude declines with the references, it is asked again without them, and the result says so (v0.1's `ref_note`).
+- **The result:** scores are mapped onto v0.1's six categories, clamped to 0–10 and rounded to one decimal with halves to even. The check-in becomes `reviewed`, its focus is the first 3 priorities, and the advice is stored as v0.1's `ai`.
+
+## Actions, event and jobs
+
+| Name                                              | What                                                                                                                                                              |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                    |
+| `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                          |
+| `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                  |
+| `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`. |
+| `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                      |
+| `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                        |
+| `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                          |
+| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                        |
+| `physique.judge { index }`                        | Judge me, as above.                                                                                                                                               |
+| `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                    |
+| `physique.import` (every 5 min)                   | Shadow only: the mirror and the parity check.                                                                                                                     |
+| `physique.export` (03:50, catches up)             | Write only: the export to the owner's export folders, if any, or to the folder `cli plugins export` names.                                                        |
+
+Every action that changes something is `mutates` and `tool: false`.
+
+## Data
+
+- **`physique_checkins` and `physique_inspiration`:** v0.1's entries as JSON, in its order.
+- **`physique_files`:** v0.1's path of each image (`photos/…`, `inspiration/…`, `inspiration/archive/…`) and its blobs: the original, the 1024 px copy and the thumbnail.
+- **`physique_settings`:** Compare, the prompt, v0.1's overrides, the consent and the last import's hash.
+- **Images** live in `<data home>\blobs\physique\`. Core's nightly backup covers the database, not `blobs\`: set an export folder for a second copy.
+- **Logs** carry counts, states and costs, never notes, prompts, scores or images.
+
+## Differences from v0.1
+
+- **Where photos live:** in the data home, not `Documents\Physique`, unless the owner sets an export folder (ADR-0013). "Open photos folder" and "Open data folder" are gone.
+- **Smaller copies:** the widget makes the 1024 px copy and a thumbnail when a photo is added. v0.1 kept only the original and shrank it at every judge.
+- **Pasting:** works inside the add panel (images and copied image files). Pasting an image _link_ is gone: core doesn't download arbitrary URLs. So is the main window's "inspiration or check-in?" paste question.
+- **Viewing a photo:** opens it larger inside the widget, instead of in another app.
+- **No seed check-in:** v0.1 wrote one with made-up scores into an empty folder; the plugin doesn't.
+- **The consent screen and its record** are new.
+- **Weights** are shown and entered in the profile's unit, and stored in lbs as v0.1's file has them.
