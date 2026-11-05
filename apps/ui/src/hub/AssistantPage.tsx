@@ -9,6 +9,8 @@ import { Button, Card, Toggle } from '@widgetbutler/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import {
+  AlertsView,
+  AlertView,
   AskOutput,
   AssistantView,
   coreKey,
@@ -76,6 +78,7 @@ export function AssistantPage() {
           <ToolsCard view={view.data} draft={draft} setDraft={setDraft} />
           <LimitsCard draft={draft} setDraft={setDraft} />
           <TelegramCard />
+          <AlertsCard />
           <PromptCard view={view.data} dirty={dirty} />
           <TryCard />
         </>
@@ -387,6 +390,123 @@ function TelegramCard() {
         cutover.
       </p>
     </Card>
+  )
+}
+
+const ALERTS = '/v1/alerts'
+
+/**
+ * Alerts (ADR-0015): each one's switch and options. A change saves at once, apart from the
+ * page's draft, as `cli alerts` does.
+ */
+function AlertsCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const alerts = useCoreGet(ALERTS, AlertsView)
+  const save = useMutation<AlertView, CoreError, { name: string; body: object }>({
+    mutationFn: ({ name, body }) =>
+      client.request('PATCH', `${ALERTS}/${encodeURIComponent(name)}`, AlertView, { body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(ALERTS) }),
+  })
+  const data = alerts.data
+  return (
+    <Card title="Alerts" accent="warn">
+      {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
+      {data?.alerts.length === 0 && (
+        <p className={styles.muted}>No widget sends alerts from here yet.</p>
+      )}
+      {data?.alerts.map((a) => (
+        <div key={a.name} className={styles.group}>
+          <label className={styles.line} title={a.description}>
+            <Toggle
+              checked={a.on}
+              label={a.title}
+              disabled={save.isPending}
+              onChange={(on) => {
+                save.mutate({ name: a.name, body: { on } })
+              }}
+            />
+            {a.title}
+            {a.mode === 'shadow' && <span className={styles.muted}> (v0.1 sends it for now)</span>}
+          </label>
+          <p className={styles.muted}>{a.description}</p>
+          <div className={styles.row}>
+            {Object.entries(a.schema.properties ?? {}).map(([field, prop]) => {
+              const value = a.options[field]
+              return prop.type === 'boolean' ? (
+                <label key={field} className={styles.line}>
+                  <Toggle
+                    checked={value === true}
+                    label={prop.description ?? field}
+                    disabled={save.isPending}
+                    onChange={(v) => {
+                      save.mutate({ name: a.name, body: { options: { [field]: v } } })
+                    }}
+                  />
+                  {prop.description ?? field}
+                </label>
+              ) : (
+                <AlertNumber
+                  key={`${field}:${String(value)}`}
+                  label={prop.description ?? field}
+                  value={typeof value === 'number' ? value : 0}
+                  min={prop.minimum}
+                  max={prop.maximum}
+                  step={prop.type === 'integer' ? 1 : 'any'}
+                  onSave={(v) => {
+                    save.mutate({ name: a.name, body: { options: { [field]: v } } })
+                  }}
+                />
+              )
+            })}
+          </div>
+        </div>
+      ))}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
+      )}
+      {data !== undefined && (!data.telegram.on || !data.telegram.chatSet) && (
+        <p className={styles.muted}>Core’s Telegram bot is off, so no alert can be sent yet.</p>
+      )}
+    </Card>
+  )
+}
+
+/** A number option, saved when the field loses focus or Enter is pressed. */
+function AlertNumber(props: {
+  label: string
+  value: number
+  min: number | undefined
+  max: number | undefined
+  step: number | 'any'
+  onSave: (value: number) => void
+}) {
+  const [text, setText] = useState(String(props.value))
+  const commit = () => {
+    const n = Number(text)
+    if (text.trim() !== '' && Number.isFinite(n) && n !== props.value) props.onSave(n)
+    else setText(String(props.value))
+  }
+  return (
+    <label className={styles.field}>
+      {props.label}
+      <input
+        type="number"
+        value={text}
+        {...(props.min === undefined ? {} : { min: props.min })}
+        {...(props.max === undefined ? {} : { max: props.max })}
+        step={props.step}
+        onChange={(e) => {
+          setText(e.currentTarget.value)
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit()
+        }}
+      />
+    </label>
   )
 }
 

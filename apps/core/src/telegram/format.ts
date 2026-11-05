@@ -10,6 +10,9 @@ export const PART_CHARS = 3900
 /** Button data core owns starts with this; anything else is v0.1's. */
 export const CORE_CALLBACK = 'wb:'
 
+/** Button data of core's alerts (ADR-0015): "wa:<alert row>:<button>". */
+export const ALERT_CALLBACK = 'wa:'
+
 /** A reply: HTML text, and buttons under it. */
 export interface Reply {
   text: string

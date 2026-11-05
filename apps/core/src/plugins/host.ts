@@ -18,6 +18,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
+import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
@@ -72,6 +73,7 @@ export class PluginHost {
   readonly #db: PluginDb
   readonly #modes: PluginModes
   readonly #exports: ExportService
+  readonly #alerts: AlertService | null
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
@@ -91,6 +93,8 @@ export class PluginHost {
       modes?: PluginModes
       /** Where plugins export to; nowhere when not given. */
       exports?: ExportService
+      /** Alerts (ADR-0015); none are sent when not given. */
+      alerts?: AlertService
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       now?: () => Date
@@ -105,6 +109,7 @@ export class PluginHost {
     this.#db = deps.db ?? NO_DB
     this.#modes = deps.modes ?? PluginModes.defaults(registry.plugins)
     this.#exports = deps.exports ?? ExportService.none(deps.log)
+    this.#alerts = deps.alerts ?? null
     this.#extra = deps.extraActions ?? []
     this.#now = deps.now ?? (() => new Date())
   }
@@ -152,6 +157,7 @@ export class PluginHost {
         this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest.name ?? pluginId,
         mode,
       ),
+      alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
       mode: () => mode,
       legacyRoot: this.#legacyRoot,
       // v0.1 keeps its logs and journals in the user's Documents (shared\paths: DOCS).

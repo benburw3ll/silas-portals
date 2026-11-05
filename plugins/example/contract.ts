@@ -68,3 +68,14 @@ export const heartbeat = defineEvent({
   payload: z.object({ at: z.iso.datetime() }),
   retain: false,
 })
+
+export const nudge = defineAction({
+  name: 'example.nudge',
+  description: 'Raises the example alert for a key, or ends it (ADR-0015). For testing alerts.',
+  input: z.object({
+    key: z.string().min(1).max(40).describe('Which reminder, such as "demo".'),
+    done: z.boolean().default(false).describe('End the alert instead of raising it.'),
+  }),
+  output: z.object({ status: z.string() }),
+  tool: false,
+})

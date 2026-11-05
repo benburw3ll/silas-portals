@@ -3,20 +3,31 @@
 //   goes to the assistant, as /ask does.
 // - /reset, /rules, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
+// - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
 // Everything else belongs to v0.1 until a plugin's port claims it, and goes to the forwarder
 // (M3.6). Logs record the command's name, how it came and lengths, never the text.
 import { ActionError } from '@widgetbutler/sdk'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Logger } from '../log.ts'
-import type { TelegramClient, TgUpdate } from './client.ts'
+import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
-import { CORE_CALLBACK, esc, md2html, sendReply, type Reply } from './format.ts'
+import { ALERT_CALLBACK, CORE_CALLBACK, esc, md2html, sendReply, type Reply } from './format.ts'
 
 export { CORE_CALLBACK }
 
 /** Hands an update core doesn't own to v0.1, which answers it with its own messages. */
 export interface Forwarder {
   forward(update: TgUpdate): Promise<void>
+}
+
+/** Where alerts' button presses go (alerts/service.ts). */
+export interface AlertButtons {
+  press(
+    chat: number,
+    message: TgMessage | undefined,
+    data: string,
+    signal: AbortSignal,
+  ): Promise<void>
 }
 
 /** How a message reached its handler, for the log. */
@@ -59,6 +70,8 @@ export interface DispatchDeps {
   moreHelp?: () => Reply
   /** Plugins' commands (ADR-0014); none when not given. */
   commands?: PluginCommands | null
+  /** Alerts' buttons (ADR-0015); none when not given. */
+  alerts?: AlertButtons | null
 }
 
 export class TelegramDispatch {
@@ -68,6 +81,7 @@ export class TelegramDispatch {
   readonly #forwarder: Forwarder | null
   readonly #moreHelp: (() => Reply) | undefined
   readonly #commands: PluginCommands | null
+  readonly #alerts: AlertButtons | null
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -76,6 +90,7 @@ export class TelegramDispatch {
     this.#forwarder = deps.forwarder
     this.#moreHelp = deps.moreHelp
     this.#commands = deps.commands ?? null
+    this.#alerts = deps.alerts ?? null
   }
 
   /** A text message from the allowed chat, or the command a button carries. */
@@ -117,6 +132,15 @@ export class TelegramDispatch {
     if (data.startsWith(CORE_CALLBACK)) {
       // Core's own buttons, and plugins', carry a command: "wb:/rules".
       await this.message(chat, update, data.slice(CORE_CALLBACK.length), signal, 'button')
+      return
+    }
+    if (data.startsWith(ALERT_CALLBACK) && this.#alerts !== null) {
+      const t0 = performance.now()
+      try {
+        await this.#alerts.press(chat, update.callback_query?.message, data, signal)
+      } catch (err) {
+        await this.#failed(chat, { command: 'alert', via: 'button' }, err, t0)
+      }
       return
     }
     const t0 = performance.now()

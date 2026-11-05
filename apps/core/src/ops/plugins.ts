@@ -15,6 +15,7 @@ import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { pino } from 'pino'
 import { AssistantStore } from '../assistant/store.ts'
+import { NO_ALERTS } from '../alerts/service.ts'
 import type { Config } from '../config.ts'
 import { ExportService } from '../plugins/exports.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
@@ -132,6 +133,7 @@ export async function exportPlugin(
         plugin.manifest.name,
         'write',
       ),
+      alerts: NO_ALERTS,
       mode: () => 'write',
       legacyRoot: config.legacyRoot,
       legacyDocuments: null,

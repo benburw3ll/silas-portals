@@ -1,7 +1,8 @@
 import { ActionError, defineCommand, defineJob, definePlugin, implement } from '@widgetbutler/sdk'
 import { desc } from 'drizzle-orm'
-import { addNote, ask, convert, echo, echoed, heartbeat, listNotes } from '../contract.ts'
+import { addNote, ask, convert, echo, echoed, heartbeat, listNotes, nudge } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { reminder } from './alerts.ts'
 import { notes } from './schema.ts'
 
 const KG_PER_LB = 0.45359237
@@ -40,7 +41,21 @@ export default definePlugin({
     implement(listNotes, async ({ limit }, ctx) => ({
       notes: await ctx.db.select().from(notes).orderBy(desc(notes.id)).limit(limit),
     })),
+    implement(nudge, async ({ key, done }, ctx) => {
+      if (done) return { status: (await ctx.alerts.resolve(reminder, key)) ? 'resolved' : 'none' }
+      const status = await ctx.alerts.raise(reminder, key, {
+        text: `🔔 **Reminder** "${key}"`,
+        buttons: [
+          [
+            { text: 'Snooze', id: 'snooze' },
+            { text: 'Done', id: 'done' },
+          ],
+        ],
+      })
+      return { status }
+    }),
   ],
+  alerts: [reminder],
   events: [echoed, heartbeat],
   jobs: [
     defineJob({

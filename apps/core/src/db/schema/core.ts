@@ -1,7 +1,16 @@
 // Core's own tables. Plugins keep theirs in plugins/<id>/ with a "<plugin>_" prefix (ADR-0003).
 // After changing this file run `pnpm --filter @widgetbutler/core db:generate` and commit the
 // new folder under migrations/core/. Never edit a migration that has been merged.
-import { blob, index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import {
+  blob,
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core'
 
 /** Small JSON settings, namespaced by owner ("core" or a plugin id). */
 export const settings = sqliteTable(
@@ -121,4 +130,32 @@ export const assistantMessages = sqliteTable(
     at: text('at').notNull(),
   },
   (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
+)
+
+/**
+ * Where each alert stands (ADR-0015): one row per alert name and key, so a restart never sends
+ * an alert twice. "open" waits for a button press or a resolve; "answered" was pressed, and may
+ * hold the next message back (snoozed until a time, or muted until resolved); "resolved" is over,
+ * and the next raise sends afresh. Button data carries the row id. Keys are plugins' ids (a
+ * room's, an event's), never text. Rows untouched for 30 days are pruned.
+ */
+export const ALERT_STATES = ['open', 'answered', 'resolved'] as const
+
+export const alerts = sqliteTable(
+  'alerts',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "<plugin>.<alert>", or "core.<alert>" for core's own. */
+    name: text('name').notNull(),
+    key: text('key').notNull(),
+    state: text('state', { enum: ALERT_STATES }).notNull(),
+    /** When the last message for this key was sent. */
+    sentAt: text('sent_at').notNull(),
+    /** After a snooze: no new message before this time. */
+    snoozedUntil: text('snoozed_until'),
+    /** After a mute: no new message until the alert is resolved. */
+    muted: integer('muted', { mode: 'boolean' }).notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('alerts_name_key').on(t.name, t.key)],
 )
