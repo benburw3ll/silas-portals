@@ -32,7 +32,6 @@ import type { Logger } from '../src/log.ts'
 import { PluginHost, type ActionSource } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
-import { pluginSecrets } from '../src/secrets/plugin-secrets.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import type { TelegramService } from '../src/telegram/service.ts'
@@ -166,8 +165,6 @@ export interface TestApp {
   telegram: TelegramService
   telegramStore: TelegramStore
   alerts: AlertService
-  /** The secret store plugins read their own secrets from. */
-  secrets: SecretStore
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -214,7 +211,6 @@ export async function testApp(
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
-  const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const fakeTelegram = new FakeTelegramClient()
   const telegramStore = new TelegramStore(db)
   const alerts: AlertService = new AlertService({
@@ -233,7 +229,6 @@ export async function testApp(
     profile: () => profile.get(),
     db: db.orm,
     alerts,
-    secrets: (pluginId) => pluginSecrets(secrets, pluginId),
     extraActions: [
       ...(opts.extraActions ?? []),
       new AssistantActions({ store: assistantStore, assistant: () => assistant }),
@@ -254,7 +249,7 @@ export async function testApp(
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
     db,
-    secrets,
+    secrets: await SecretStore.open(db, randomBytes(32), scrubber),
     scrubber,
     assistant,
     log,
@@ -307,7 +302,6 @@ export async function testApp(
     telegram,
     telegramStore,
     alerts,
-    secrets,
     fakeTelegram,
     admin,
     call,

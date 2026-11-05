@@ -32,8 +32,10 @@ import { LayoutStore } from './layout/store.ts'
 import { LegacyBridge } from './legacy/bridge.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
+import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
 import { PluginHost } from './plugins/host.ts'
+import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
 import { PluginModes } from './plugins/modes.ts'
 import { importProfile } from './profile/import.ts'
 import { ProfileStore } from './profile/store.ts'
@@ -41,7 +43,6 @@ import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
-import { pluginSecrets } from './secrets/plugin-secrets.ts'
 import { SecretStore } from './secrets/store.ts'
 import { dayKey } from './time.ts'
 import { API_VERSION, APP_VERSION } from './version.ts'
@@ -79,6 +80,8 @@ export interface StartOptions {
   widgets?: ReadonlySet<string>
   /** A Telegram client a test drives, instead of the one the config picks. */
   telegramClient?: TelegramClient
+  /** Opens plugins' sign-in pages; the default browser unless a test stands in. */
+  openUrl?: UrlOpener
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
@@ -185,8 +188,10 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       db: db.orm,
       modes,
       exports: new ExportService({ folders: () => profile.exportFolders(), log }),
+      secrets,
+      blobs: new BlobService({ dir: paths.blobs, log }),
+      loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
       alerts,
-      secrets: (pluginId) => pluginSecrets(secrets, pluginId),
       extraActions: [
         ...(bridge === null ? [] : [bridge]),
         new AssistantActions({ store: assistantStore, assistant: () => assistant }),

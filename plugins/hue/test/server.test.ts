@@ -12,7 +12,7 @@ import {
   status as statusContract,
 } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
-import { fakeBridge, KEY, SECRET, type FakeBridge } from './fake-bridge.ts'
+import { fakeBridge, KEY, secrets, type FakeBridge } from './fake-bridge.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
 
@@ -21,7 +21,7 @@ function setup(opts: FakeContextOptions & { bridge?: FakeBridge } = {}) {
   const plugin = huePlugin({ fetch: bridge.fetch, sleep: () => Promise.resolve() })
   const db = opts.db ?? testDb(plugin.migrations)
   const make = (o: FakeContextOptions = {}) =>
-    fakeContext({ now: T0, secrets: SECRET, db, ...opts, ...o })
+    fakeContext({ now: T0, secrets: secrets(), db, ...opts, ...o })
   const action = (name: string): ActionImpl => {
     const a = plugin.actions.find((x) => x.contract.name === name)
     if (a === undefined) throw new Error(`no action ${name}`)
@@ -66,7 +66,9 @@ describe('hue.status (v0.1’s hue_status)', () => {
 
   it('says the bridge isn’t set up, or didn’t answer, without ever showing its key', async () => {
     const { action, make, bridge } = setup()
-    await expect(action('hue.status').run({}, make({ secrets: {} }).ctx)).rejects.toMatchObject({
+    await expect(
+      action('hue.status').run({}, make({ secrets: new Map() }).ctx),
+    ).rejects.toMatchObject({
       code: 'hue_not_set_up',
     })
     bridge.down = true

@@ -51,7 +51,8 @@ It's being built in M0–M2; see the roadmap in `docs/ARCHITECTURE.md`.
 - **Dev data:** every dev and test run sets `WIDGETBUTLER_HOME` (normally `<worktree>\.dev-home`, which is gitignored), so it never touches the real data home `%LOCALAPPDATA%\WidgetButler`. Nothing is exported anywhere unless a profile names export folders (ADR-0013).
 - **Legacy files:** core reads them only when `WIDGETBUTLER_LEGACY_ROOT` is set. It never writes them, except the shared AI ledger and cutover steps (ADR-0007).
 - **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port.
-- **Ports already taken:** 8765 (Ring server), 8766 (legacy hub), 8767 (WHOOP OAuth callback).
+- **Ports already taken:** 8765 (Ring server), 8766 (legacy hub), 8767 (WHOOP OAuth callback). A plugin's OAuth callback port is declared in its manifest's `callbackPorts`, and core listens on it only while a sign-in waits (`ctx.loopback`, ADR-0016).
+- **Plugin secrets and files:** `ctx.secrets` stores a plugin's secrets as `<id>.<name>`, read-only in shadow mode; `ctx.blobs` keeps its images in `<home>\blobs\<id>\`, which the nightly database backup doesn't cover (ADR-0016).
 
 ## Legacy v0.1 (`hub/`, `widgets/`, `shared/`)
 

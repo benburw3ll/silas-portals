@@ -204,4 +204,6 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
   return fb
 }
 
-export const SECRET = { bridge: JSON.stringify({ bridge: '192.0.2.10', username: KEY }) }
+/** The plugin's secrets, as fakeContext takes them. */
+export const secrets = () =>
+  new Map([['bridge', JSON.stringify({ bridge: '192.0.2.10', username: KEY })]])

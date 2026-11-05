@@ -2,10 +2,13 @@ import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
 import type { PluginAlerts } from './alert.ts'
+import type { PluginBlobs } from './blobs.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
+import type { PluginLoopback } from './loopback.ts'
 import type { PluginMode } from './mode.ts'
 import type { OwnerInfo } from './profile.ts'
+import type { PluginSecrets } from './secrets.ts'
 
 /**
  * Core's SQLite database, through Drizzle. A plugin uses only its own tables, named "<id>_..."
@@ -22,16 +25,6 @@ export interface PluginLogger {
   info(obj: object, msg?: string): void
   warn(obj: object, msg?: string): void
   error(obj: object, msg?: string): void
-}
-
-/**
- * The plugin's own secrets (ADR-0004), read-only: `get('bridge')` reads "<plugin id>.bridge",
- * and nothing outside the plugin's prefix. Core masks every value in its logs, but never put one
- * in an error message, a URL that's logged, or an action's result.
- */
-export interface PluginSecrets {
-  /** The secret's value, or null when none is stored. */
-  get(name: string): Promise<string | null>
 }
 
 /** What core hands a plugin's actions and jobs. */
@@ -58,12 +51,22 @@ export interface PluginContext {
    */
   readonly exports: PluginExports
   /**
+   * The plugin's own secrets ("tokens" is stored as "<id>.tokens"), encrypted in core's store.
+   * Changing them is refused in shadow mode, so a rotating token has one owner (ADR-0016).
+   */
+  readonly secrets: PluginSecrets
+  /** The plugin's own image files in the data home, named by their SHA-256 (ADR-0016). */
+  readonly blobs: PluginBlobs
+  /**
+   * A one-time OAuth callback on a port the manifest declares in `callbackPorts` (ADR-0016).
+   * Refused in shadow mode.
+   */
+  readonly loopback: PluginLoopback
+  /**
    * The plugin's own alerts, sent to the owner over Telegram (ADR-0015). In shadow mode raise
    * sends nothing: v0.1 still alerts until the cutover.
    */
   readonly alerts: PluginAlerts
-  /** The plugin's own secrets, such as an API key imported from v0.1. */
-  readonly secrets: PluginSecrets
   /**
    * "shadow" until a plugin that replaces a v0.1 widget is cut over, then "write" (ADR-0012).
    * In shadow, core refuses the plugin's actions marked `mutates` and its AI calls; read v0.1's

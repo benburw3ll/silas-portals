@@ -1,0 +1,129 @@
+// Plugins' own image files (ADR-0016), in "<home>\blobs\<plugin id>\<sha256>.<ext>". A blob is
+// named by the SHA-256 of its bytes, so the same image is kept once and storing it again is a
+// no-op, and its type comes from its bytes, never from a name a caller gave. Writes are atomic
+// (a .tmp beside the file, then a rename). Logs carry ids and sizes, never paths or contents.
+import {
+  ActionError,
+  BLOB_ID,
+  BLOB_TYPES,
+  blobExtension,
+  MAX_BLOB_BYTES,
+  sniffImageType,
+  type BlobInfo,
+  type BlobType,
+  type PluginBlobs,
+} from '@widgetbutler/sdk'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Logger } from '../log.ts'
+
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT'
+
+const refuse = (message: string) => new ActionError('invalid_blob', message, 400)
+
+export class BlobService {
+  readonly #dir: string
+  readonly #log: Logger
+
+  /** `dir` is the data home's blobs folder; each plugin gets a folder named by its id inside. */
+  constructor(opts: { dir: string; log: Logger }) {
+    this.#dir = opts.dir
+    this.#log = opts.log
+  }
+
+  forPlugin(id: string): PluginBlobs {
+    const dir = join(this.#dir, id)
+    const log = this.#log.child({ plugin: id })
+    const fileOf = (blob: string, type: BlobType) => join(dir, `${blob}.${blobExtension(type)}`)
+    const find = async (blob: string): Promise<{ file: string; info: BlobInfo } | null> => {
+      if (!BLOB_ID.test(blob)) return null
+      for (const type of BLOB_TYPES) {
+        const file = fileOf(blob, type)
+        try {
+          const { size } = await stat(file)
+          return { file, info: { id: blob, type, bytes: size } }
+        } catch (err) {
+          if (!isMissing(err)) throw err
+        }
+      }
+      return null
+    }
+    return {
+      put: async (data) => {
+        if (data.length === 0) throw refuse('The file is empty.')
+        if (data.length > MAX_BLOB_BYTES) {
+          throw refuse(`The file is over ${String(MAX_BLOB_BYTES / 1024 / 1024)} MB.`)
+        }
+        const type = sniffImageType(data)
+        if (type === null) throw refuse('Only JPEG, PNG, GIF and WebP images can be kept.')
+        const blob = createHash('sha256').update(data).digest('hex')
+        const info: BlobInfo = { id: blob, type, bytes: data.length }
+        const file = fileOf(blob, type)
+        const kept = await stat(file).then(
+          () => true,
+          (err: unknown) => {
+            if (isMissing(err)) return false
+            throw err
+          },
+        )
+        if (kept) return info
+        await mkdir(dir, { recursive: true })
+        const tmp = `${file}.${randomUUID()}.tmp`
+        try {
+          await writeFile(tmp, data)
+          await rename(tmp, file)
+        } catch (err) {
+          await rm(tmp, { force: true })
+          throw err
+        }
+        log.debug({ blob: blob.slice(0, 12), bytes: data.length }, 'blob stored')
+        return info
+      },
+      get: async (blob) => {
+        const found = await find(blob)
+        if (found === null) return null
+        return { ...found.info, data: new Uint8Array(await readFile(found.file)) }
+      },
+      delete: async (blob) => {
+        const found = await find(blob)
+        if (found === null) return false
+        await rm(found.file, { force: true })
+        log.debug({ blob: blob.slice(0, 12) }, 'blob deleted')
+        return true
+      },
+    }
+  }
+}
+
+export interface BlobStats {
+  /** Plugins with at least one blob. */
+  plugins: number
+  files: number
+  bytes: number
+}
+
+/** What the blobs folder holds, for the doctor: counts and sizes only. */
+export async function blobStats(dir: string): Promise<BlobStats> {
+  const stats: BlobStats = { plugins: 0, files: 0, bytes: 0 }
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch (err) {
+    if (isMissing(err)) return stats
+    throw err
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const files = (await readdir(join(dir, entry.name), { withFileTypes: true })).filter(
+      (f) => f.isFile() && !f.name.endsWith('.tmp'),
+    )
+    if (files.length === 0) continue
+    stats.plugins++
+    for (const f of files) {
+      stats.files++
+      stats.bytes += (await stat(join(dir, entry.name, f.name))).size
+    }
+  }
+  return stats
+}
