@@ -16,7 +16,10 @@ import {
   buildSystem,
   claudeTools,
   coreRules,
+  MAX_STRICT_OPTIONAL,
   MAX_STRICT_TOOLS,
+  MAX_STRICT_UNIONS,
+  strictCost,
   toolGroups,
   userTurn,
 } from '../src/assistant/prompt.ts'
@@ -314,7 +317,69 @@ describe('claudeTools', () => {
     // Every tool keeps the same closed schema, strict or not.
     expect(tools[24]?.input_schema).toEqual(tools[1]?.input_schema)
   })
+
+  it('keeps strict tools within 24 optional and 16 union-typed parameters in all', () => {
+    // Each takes 5 optional fields, 2 of them nullable (unions): 4 fit the optional budget.
+    const optional = (i: number) =>
+      implement(
+        defineAction({
+          name: `legacy.opt_${String(i)}`,
+          description: 'Optional input.',
+          input: z.object({
+            a: z.string().optional(),
+            b: z.number().optional(),
+            c: z.boolean().optional(),
+            d: z.string().nullable().optional(),
+            e: z.number().nullable().optional(),
+          }),
+          output: z.unknown(),
+        }),
+        () => ({}),
+      )
+    // Each has 2 required nullable fields: unions without optionals.
+    const nullable = (i: number) =>
+      implement(
+        defineAction({
+          name: `legacy.null_${String(i)}`,
+          description: 'Nullable input.',
+          input: z.object({ x: z.string().nullable(), y: z.number().nullable() }),
+          output: z.unknown(),
+        }),
+        () => ({}),
+      )
+    const actions = [
+      ...Array.from({ length: 6 }, (_, i) => optional(i)),
+      ...Array.from({ length: 6 }, (_, i) => nullable(i)),
+    ]
+    const groups = toolGroups({
+      plugins: [],
+      actions,
+      legacyGroups: null,
+      settings: settingsWith(),
+    })
+    const tools = claudeTools(groups, (name) => actions.find((a) => a.contract.name === name))
+    const strict = tools.filter((t) => t.strict === true)
+    const total = strict.reduce(
+      (sum, t) => {
+        const c = strictCost(t.input_schema)
+        return { optional: sum.optional + c.optional, unions: sum.unions + c.unions }
+      },
+      { optional: 0, unions: 0 },
+    )
+    expect(total.optional).toBeLessThanOrEqual(MAX_STRICT_OPTIONAL)
+    expect(total.unions).toBeLessThanOrEqual(MAX_STRICT_UNIONS)
+    expect(strictCost(toolsByName(tools, 'legacy_opt_0'))).toEqual({ optional: 5, unions: 2 })
+    // 4 optional tools (20 optional, 8 unions), then 4 nullable ones (8 more unions).
+    expect(strict.map((t) => t.name)).toEqual([
+      ...[0, 1, 2, 3].map((i) => `legacy_opt_${String(i)}`),
+      ...[0, 1, 2, 3].map((i) => `legacy_null_${String(i)}`),
+    ])
+    expect(tools).toHaveLength(12)
+  })
 })
+
+const toolsByName = (tools: readonly { name: string; input_schema: unknown }[], name: string) =>
+  tools.find((t) => t.name === name)?.input_schema
 
 describe('buildSystem', () => {
   const owner = testProfile({
