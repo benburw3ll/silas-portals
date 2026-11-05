@@ -7,6 +7,7 @@ export const WIDGETS: Readonly<Record<string, () => Promise<{ default: Component
   'gratitude': () => import('../../../plugins/gratitude/ui/index.tsx'),
   'hue': () => import('../../../plugins/hue/ui/index.tsx'),
   'meal': () => import('../../../plugins/meal/ui/index.tsx'),
+  'physique': () => import('../../../plugins/physique/ui/index.tsx'),
   'quit-that': () => import('../../../plugins/quit-that/ui/index.tsx'),
   'usage': () => import('../../../plugins/usage/ui/index.tsx'),
   'weight': () => import('../../../plugins/weight/ui/index.tsx'),
