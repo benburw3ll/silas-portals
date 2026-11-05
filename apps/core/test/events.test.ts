@@ -194,6 +194,7 @@ describe('the running core', () => {
       'gratitude.import',
       // Hue polls its bridge in both modes; with no bridge secret it only records why.
       'hue.poll',
+      'meal.import',
       'usage.refresh',
       'weight.import',
     ])

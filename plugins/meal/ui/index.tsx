@@ -349,7 +349,7 @@ function ImportPdf({ writable }: { writable: boolean }) {
     setText('Reading plan...')
     const reader = new FileReader()
     reader.onload = () => {
-      const url = String(reader.result)
+      const url = typeof reader.result === 'string' ? reader.result : ''
       run.mutate(
         { pdf: url.slice(url.indexOf(',') + 1) },
         {

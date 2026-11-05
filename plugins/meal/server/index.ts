@@ -140,6 +140,12 @@ async function readLegacy(ctx: PluginContext, file: string): Promise<string | nu
   }
 }
 
+/** A history record's date, as text; "" when it has none. */
+const dateOf = (record: unknown): string => {
+  const date = (record as { date?: unknown } | null)?.date
+  return typeof date === 'string' ? date : ''
+}
+
 /** Claude's edited plan with ids: known ids kept once each, everything else given a new one. */
 export function applyEdit(current: Plan, edited: PlanWithIds): Plan {
   const known = idsOf(current)
@@ -333,7 +339,7 @@ export function mealPlugin() {
       }
       tx.delete(history).run()
       const lines = legacy.history.map((record) => ({
-        date: String((record as { date?: unknown }).date ?? ''),
+        date: dateOf(record),
         record,
       }))
       if (lines.length > 0) tx.insert(history).values(lines).run()
