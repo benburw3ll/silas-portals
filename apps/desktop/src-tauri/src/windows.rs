@@ -53,7 +53,7 @@ const SHOW_ANYWAY_AFTER: Duration = Duration::from_secs(5);
 /// Bounds for a widget window's sides, in logical pixels.
 const MIN_SIDE: f64 = 40.0;
 const MAX_SIDE: f64 = 2000.0;
-/// A widget is locked until it's unlocked, as in v0.1 (and core: LOCKED_BY_DEFAULT).
+/// A widget is locked until it's unlocked (as in core: LOCKED_BY_DEFAULT).
 const LOCKED_BY_DEFAULT: bool = true;
 /// After a display change, wait this long for the rest of its messages before placing widgets.
 const DISPLAY_SETTLE: Duration = Duration::from_millis(800);

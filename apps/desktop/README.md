@@ -19,13 +19,13 @@ WidgetButler's Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It owns t
     - Otherwise, the next spot down the right edge of the primary monitor.
   - Wherever a widget goes, it's pulled fully onto its monitor's work area. When monitors, resolutions or the taskbar change, every widget is placed again.
   - **Dragging:**
-    - A widget can be dragged when it's unlocked (its pin, as in v0.1; widgets start locked) or while edit mode is on (the tray's "Arrange widgets").
+    - A widget can be dragged when it's unlocked (its pin; widgets start locked) or while edit mode is on (the tray's "Arrange widgets").
     - The page asks with `widget_drag` and Windows runs the drag. The shell refuses while the widget is locked, unless edit mode is on.
     - When the drag ends (`WM_EXITSIZEMOVE`), the widget is pulled onto the monitor it was dropped on, and its place is saved.
 - **Hub window:** opened by a left-click on the tray, "Open hub", or launching the app again. It gets an admin token that's revoked when it closes.
 - **WebView2:** every window shares one renderer process (`--renderer-process-limit=1`). If a renderer crashes, its windows reload; if the browser process goes, they're reopened. The profile lives in `<home>\webview2`.
 - **Tray:** core's status, Open hub, Show/hide widgets, Arrange widgets (edit mode), Start with Windows (only on the real data home), Quit.
-- **Hotkey:** Ctrl+Alt+Shift+W shows or hides every widget (v0.1 holds Win+Shift+W until M8).
+- **Hotkey:** Win+Shift+W shows or hides every widget. If another app holds it, the shell logs that and the tray still works.
 
 ## Run it
 

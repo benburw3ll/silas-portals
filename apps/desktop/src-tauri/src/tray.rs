@@ -18,12 +18,14 @@ pub fn create(app: &App) -> tauri::Result<()> {
     let default_home = app.state::<Config>().default_home;
     let status = MenuItem::with_id(app, "status", "Core: starting", false, None::<&str>)?;
     let hub = MenuItem::with_id(app, "hub", "Open hub", true, None::<&str>)?;
+    // The keys go in the label's accelerator column (after the tab): a Windows menu accelerator
+    // can't hold the Windows key, and the hotkey is global anyway (shortcuts.rs).
     let toggle = MenuItem::with_id(
         app,
         "toggle",
-        "Show/hide widgets",
+        format!("Show/hide widgets\t{}", shortcuts::TOGGLE_KEYS),
         true,
-        Some(shortcuts::TOGGLE_KEYS),
+        None::<&str>,
     )?;
     // Edit mode: every widget can be dragged, locked or not (windows.rs).
     let arrange =

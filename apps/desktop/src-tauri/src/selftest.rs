@@ -183,14 +183,12 @@ fn places(app: &AppHandle) -> BTreeMap<String, (i32, i32)> {
         .collect()
 }
 
-/// Windows that may sit below a widget: the desktop itself, the shell's own hidden windows, and
-/// v0.1's WPF widgets (which are pinned to the bottom too).
+/// Windows that may sit below a widget: the desktop itself and the shell's own hidden windows.
 fn allowed_below(desc: &str, own_exe: &str) -> bool {
     let desc = desc.to_lowercase();
     desc == "explorer.exe:progman"
         || desc == "explorer.exe:workerw"
         || desc.starts_with(&format!("{own_exe}:"))
-        || desc.starts_with("powershell.exe:hwndwrapper[")
 }
 
 fn snapshot(stage: &str, app: &AppHandle) -> Value {
