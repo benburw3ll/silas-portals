@@ -160,6 +160,7 @@ describe('cleanSettings (v0.1’s clean())', () => {
     expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6 })
     expect(s.model).toEqual({ model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096 })
     expect(s.aboutMe).toBe(false)
+    expect([s.name, s.voice]).toEqual(['Silas', ''])
   })
 })
 
@@ -186,7 +187,7 @@ describe('AssistantStore', () => {
     const full = await store.addRule('One more', 'chat').catch((e: unknown) => e)
     expect(full).toBeInstanceOf(ActionError)
     expect((full as Error).message).toBe(
-      'There are already 50 rules. Remove one in the Silas Portals window first.',
+      "There are already 50 rules. Remove one in the hub's Assistant page first.",
     )
   })
 
@@ -363,7 +364,8 @@ describe('buildSystem', () => {
     })
     const groups = toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings })
     const system = buildSystem(groups, settings, owner)
-    expect(system).toMatch(/^You are Sam's personal assistant in Silas Portals/)
+    expect(system).toMatch(/^You are Silas, Sam's assistant in Silas Portals\. Sam reaches you /)
+    expect(system).not.toContain('Your voice')
     expect(system).not.toContain('- Lamp:')
     expect(system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(system).not.toContain('assistant_rules')
@@ -383,8 +385,8 @@ describe('buildSystem', () => {
       settingsWith({ rules: [{ id: 'a', text: 'Be kind.', on: true, from: 'hub', added: TODAY }] }),
       nameless,
     )
-    expect(plain).toMatch(/^You are the owner's personal assistant/)
-    expect(plain).toContain("\n- The owner won't name the widget.")
+    expect(plain).toMatch(/^You are Silas, the owner's assistant/)
+    expect(plain).toContain("\n- The owner won't name the area.")
     expect(plain).toContain("\n\nThe owner's own rules (follow these too")
     expect(plain).not.toContain('Likes tea.')
     expect(buildSystem(groups, settingsWith({ aboutMe: true }), nameless)).toContain(
@@ -430,7 +432,11 @@ describe('/v1/assistant and assistant.rules', () => {
     expect((await patch({ limits: { asksPerDay: 0 } })).status).toBe(400)
     expect((await patch({ owner: 'Sam' })).status).toBe(400)
     expect((await patch({ rules: [{ text: 'two\nlines' }] })).status).toBe(400)
+    expect((await patch({ name: ' ' })).status).toBe(400)
+    expect((await patch({ voice: 'two\nlines' })).status).toBe(400)
     const res = await patch({
+      name: 'Ada',
+      voice: 'Dry, warm and brief.',
       rules: [{ text: 'Answer in one line.' }],
       limits: { memoryTurns: 2 },
       tools: { 'assistant.rules': false },
@@ -445,6 +451,8 @@ describe('/v1/assistant and assistant.rules', () => {
       expect.objectContaining({ text: 'Answer in one line.', on: true, from: 'hub' }),
     ])
     expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2 })
+    expect(view.system).toMatch(/^You are Ada, /)
+    expect(view.system).toContain('never what you report): Dry, warm and brief.')
     expect(view.system).toContain('- Answer in one line.')
     expect(view.system).not.toContain('assistant_rules')
   })

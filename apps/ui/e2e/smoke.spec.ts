@@ -65,9 +65,7 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
   page,
 }) => {
   await page.goto('/hub.html#/assistant')
-  await expect(page.getByLabel('System prompt')).toContainText(
-    'personal assistant in Silas Portals',
-  )
+  await expect(page.getByLabel('System prompt')).toContainText('You are Silas, ')
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )

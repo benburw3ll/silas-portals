@@ -93,6 +93,17 @@ export interface TelegramClient {
   sendPhoto(body: SendPhoto): Promise<{ message_id: number }>
   /** Replaces a text message's text, or a photo's caption with `caption`. */
   editMessage(body: EditMessage, caption: boolean): Promise<void>
+  /** The bot's profile (`cli telegram profile`): its name, descriptions and command menu. */
+  setMyName(name: string): Promise<void>
+  setMyDescription(description: string): Promise<void>
+  setMyShortDescription(shortDescription: string): Promise<void>
+  setMyCommands(commands: BotCommand[]): Promise<void>
+}
+
+/** One entry of the bot's command menu: a name without the slash, and what it does. */
+export interface BotCommand {
+  command: string
+  description: string
 }
 
 const API = 'https://api.telegram.org'
@@ -167,6 +178,18 @@ export function telegramClient(
         caption ? 'editMessageCaption' : 'editMessageText',
         caption ? { ...rest, caption: text } : body,
       )
+    },
+    async setMyName(name) {
+      await call('setMyName', { name })
+    },
+    async setMyDescription(description) {
+      await call('setMyDescription', { description })
+    },
+    async setMyShortDescription(shortDescription) {
+      await call('setMyShortDescription', { short_description: shortDescription })
+    },
+    async setMyCommands(commands) {
+      await call('setMyCommands', { commands })
     },
   }
 }

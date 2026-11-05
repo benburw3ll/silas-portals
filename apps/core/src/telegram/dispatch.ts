@@ -38,13 +38,14 @@ interface LogName {
 /** How often "typing…" is repeated while the assistant works (Telegram shows it for 5 s). */
 const TYPING_EVERY_MS = 4500
 
-const WHERE = 'Edit them in the Silas Portals hub (open it from the tray, then Assistant).'
+const WHERE = 'You can also edit them in the hub: open it from the tray, then Assistant.'
 
 const UNKNOWN_COMMAND = 'Unknown command. /help lists what I can do.'
 const UNKNOWN_BUTTON = 'That button no longer works. /help lists what I can do.'
 
-const HELP = `<b>Silas Portals</b>
-Just type what you want; I'll work out which widget it's for. For example:
+/** /help and /start, headed with the assistant's name from its settings. */
+const help = (name: string) => `<b>${esc(name)}</b>, your assistant in Silas Portals
+Just type what you want; I'll work out which area it's for. For example:
 • turn off the lights · make the living room cozy
 • how much has my weight changed this month
 • what's left to eat today · did anyone come to the door
@@ -83,6 +84,11 @@ export class TelegramDispatch {
     this.#log = deps.log
     this.#commands = deps.commands ?? null
     this.#alerts = deps.alerts ?? null
+  }
+
+  /** What the assistant is called now (its settings), for the replies core writes itself. */
+  assistantName(): string {
+    return this.#assistant.store.get().name
   }
 
   /** A text message from the allowed chat, or the command a button carries. */
@@ -160,7 +166,8 @@ export class TelegramDispatch {
       case '/start':
       case '/help': {
         const plugins = commands?.help() ?? null
-        return { text: plugins === null ? HELP : `${HELP}\n\n${plugins}` }
+        const text = help(this.assistantName())
+        return { text: plugins === null ? text : `${text}\n\n${plugins}` }
       }
       case '/ask':
         return arg === ''

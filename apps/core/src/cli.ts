@@ -10,7 +10,12 @@ import { listLayout } from './ops/layout.ts'
 import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
 import { listPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
-import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
+import {
+  setTelegramMode,
+  setTelegramProfile,
+  telegramStatus,
+  type TelegramReport,
+} from './ops/telegram.ts'
 
 const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bundle)
 
@@ -32,6 +37,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   telegram status                      Whether core runs the Telegram bot, and with which bot.
   telegram enable | disable            Switch core's bot on or off (restart the shell after).
                                        Enabling needs the bot's token stored.
+  telegram profile                     Set the bot's name, descriptions and command menu from
+                                       the assistant's settings (its name is Silas by default).
 
 The data home and the rest come from the same SILAS_* variables as core.`
 
@@ -130,6 +137,14 @@ async function run(args: readonly string[]): Promise<number> {
     if (sub === 'enable' || sub === 'disable') {
       show(await setTelegramMode(config, sub === 'enable' ? 'on' : 'off'))
       console.log('\nRestart the shell for it to take effect.')
+      return 0
+    }
+    if (sub === 'profile') {
+      const p = await setTelegramProfile(config)
+      console.log(`name         ${p.name}`)
+      console.log(`short        ${p.shortDescription}`)
+      console.log(`description  ${p.description}`)
+      console.log(`commands     ${p.commands.map((c) => '/' + c.command).join(' ')}`)
       return 0
     }
   }

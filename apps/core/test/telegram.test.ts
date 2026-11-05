@@ -16,9 +16,16 @@ import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { md2html, PART_CHARS, sendReply, split } from '../src/telegram/format.ts'
 import { TelegramService } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
-import { setTelegramMode, telegramStatus } from '../src/ops/telegram.ts'
+import { setTelegramMode, setTelegramProfile, telegramStatus } from '../src/ops/telegram.ts'
 import { startCore } from '../src/core.ts'
-import { silentLogger, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
+import {
+  examplePlugin,
+  silentLogger,
+  tempHome,
+  testApp,
+  testConfig,
+  type TestApp,
+} from './helpers.ts'
 
 const CHAT = 4242
 
@@ -87,8 +94,8 @@ describe('Telegram polling', () => {
     })
     expect((await store.get()).chatId).toBe(CHAT)
     expect(client.sent.map((m) => m.text.split('\n')[0])).toEqual([
-      'Silas Portals is online ✅ This chat is now the only one allowed to control it.',
-      '<b>Silas Portals</b>',
+      'Silas here, online ✅ This chat is now the only one I answer.',
+      '<b>Silas</b>, your assistant in Silas Portals',
       'The <b>kitchen</b> is on.',
       '<b>Your rules</b>',
     ])
@@ -212,7 +219,9 @@ describe('Telegram commands', () => {
     expect(await say('/rules')).toMatch(
       /^<b>Your rules<\/b>\n✅ 1\. Be &lt;brief&gt;\.\n⏸ 2\. Off\.\n/,
     )
-    expect(await say('/help')).toMatch(/^<b>Silas Portals<\/b>\n/)
+    expect(await say('/help')).toMatch(/^<b>Silas<\/b>, your assistant in Silas Portals\n/)
+    await t.assistant.store.update({ name: 'Ada <3' })
+    expect(await say('/help')).toMatch(/^<b>Ada &lt;3<\/b>, your assistant/)
   })
 
   it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {
@@ -472,5 +481,31 @@ describe('Telegram in a running core', () => {
       offset: 0,
     })
     expect((await setTelegramMode(config, 'off')).mode).toBe('off')
+  })
+
+  it('cli: sets the bot profile from the assistant settings, with a token for the real bot', async () => {
+    const config = testConfig(home, { devPlugins: true })
+    const core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    await core.assistant.store.update({ name: 'Ada' })
+    await core.stop('prepared')
+    await expect(setTelegramProfile(config, { plugins: [examplePlugin] })).rejects.toThrow(
+      /No "telegram\.dev-bot-token" bot token is stored/,
+    )
+
+    const client = new FakeTelegramClient()
+    await setTelegramProfile(config, { client, plugins: [examplePlugin] })
+    expect(client.calls.map((c) => c.method)).toEqual([
+      'setMyName',
+      'setMyDescription',
+      'setMyShortDescription',
+      'setMyCommands',
+    ])
+    expect(client.calls[0]).toEqual({ method: 'setMyName', name: 'Ada' })
+    expect(client.calls[2]).toEqual({
+      method: 'setMyShortDescription',
+      shortDescription: 'Ada, the assistant in Silas Portals.',
+    })
+    const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
+    expect(menu.map((c) => c.command)).toEqual(['ask', 'rules', 'reset', 'help', 'echo'])
   })
 })

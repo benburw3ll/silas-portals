@@ -1,7 +1,14 @@
 // A stand-in for the Telegram Bot API, used by tests and by dev runs
 // (SILAS_TELEGRAM_CLIENT=fake), so neither ever reaches Telegram. Tests push updates in
 // and read every call back out; a poll waits until an update arrives or it is aborted.
-import type { EditMessage, SendMessage, SendPhoto, TelegramClient, TgUpdate } from './client.ts'
+import type {
+  BotCommand,
+  EditMessage,
+  SendMessage,
+  SendPhoto,
+  TelegramClient,
+  TgUpdate,
+} from './client.ts'
 import { TelegramError } from './client.ts'
 
 export type FakeCall =
@@ -11,6 +18,10 @@ export type FakeCall =
   | { method: 'answerCallbackQuery'; id: string }
   | { method: 'sendPhoto'; body: SendPhoto }
   | { method: 'editMessage'; body: EditMessage; caption: boolean }
+  | { method: 'setMyName'; name: string }
+  | { method: 'setMyDescription'; description: string }
+  | { method: 'setMyShortDescription'; shortDescription: string }
+  | { method: 'setMyCommands'; commands: BotCommand[] }
 
 export class FakeTelegramClient implements TelegramClient {
   /** Every call made, in order. */
@@ -98,6 +109,30 @@ export class FakeTelegramClient implements TelegramClient {
   editMessage(body: EditMessage, caption: boolean): Promise<void> {
     this.calls.push({ method: 'editMessage', body, caption })
     this.#failure('editMessage')
+    return Promise.resolve()
+  }
+
+  setMyName(name: string): Promise<void> {
+    this.calls.push({ method: 'setMyName', name })
+    this.#failure('setMyName')
+    return Promise.resolve()
+  }
+
+  setMyDescription(description: string): Promise<void> {
+    this.calls.push({ method: 'setMyDescription', description })
+    this.#failure('setMyDescription')
+    return Promise.resolve()
+  }
+
+  setMyShortDescription(shortDescription: string): Promise<void> {
+    this.calls.push({ method: 'setMyShortDescription', shortDescription })
+    this.#failure('setMyShortDescription')
+    return Promise.resolve()
+  }
+
+  setMyCommands(commands: BotCommand[]): Promise<void> {
+    this.calls.push({ method: 'setMyCommands', commands })
+    this.#failure('setMyCommands')
     return Promise.resolve()
   }
 }

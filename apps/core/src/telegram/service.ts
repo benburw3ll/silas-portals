@@ -10,7 +10,7 @@ import {
   type TgUpdate,
 } from './client.ts'
 import type { TelegramDispatch } from './dispatch.ts'
-import { sendReply } from './format.ts'
+import { esc, sendReply } from './format.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
 
 /** Long-poll length in seconds. */
@@ -205,7 +205,7 @@ export class TelegramService {
       this.#log.info('Telegram chat captured')
       this.#enqueue(() =>
         sendReply(this.#client, chat, {
-          text: 'Silas Portals is online ✅ This chat is now the only one allowed to control it.',
+          text: `${esc(this.#dispatch.assistantName())} here, online ✅ This chat is now the only one I answer.`,
         }),
       )
     }
