@@ -7,6 +7,7 @@ import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { listLayout } from './ops/layout.ts'
+import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
 import { listPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import { setTelegramMode, telegramStatus, type TelegramReport } from './ops/telegram.ts'
@@ -39,6 +40,8 @@ const MARK: Record<CheckLevel, string> = { ok: '✓', warn: '!', fail: '✗' }
 async function run(args: readonly string[]): Promise<number> {
   const [command, sub, ...rest] = args
   const config = loadConfig(process.env)
+  // A home from before the rename (ADR-0018) is adopted before any command opens it.
+  for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
 
   if (command === 'doctor' && sub === undefined) {
     const checks = await doctor(config)
@@ -157,7 +160,8 @@ run(process.argv.slice(2)).then(
     process.exitCode = code
   },
   (err: unknown) => {
-    const expected = err instanceof ConfigError || err instanceof CliError
+    const expected =
+      err instanceof ConfigError || err instanceof CliError || err instanceof LegacyHomeError
     console.error(expected ? err.message : err)
     process.exitCode = 1
   },

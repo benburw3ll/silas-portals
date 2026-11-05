@@ -14,7 +14,10 @@ export const RETENTION: Readonly<Record<Exclude<BackupKind, 'manual'>, number>> 
   premigrate: 5,
 }
 
-const NAME = /^widgetbutler-(\d{8}T\d{6}Z)-(daily|weekly|premigrate|manual)\.db$/
+/** Every backup's name starts with this; ops/legacy-home.ts renames older ones to it. */
+export const BACKUP_PREFIX = 'silas-portals-'
+
+const NAME = /^silas-portals-(\d{8}T\d{6}Z)-(daily|weekly|premigrate|manual)\.db$/
 
 /** 2026-11-02T07:37:16.123Z -> 20261102T073716Z: sortable, and safe in Windows file names. */
 const stamp = (d: Date): string =>
@@ -24,7 +27,7 @@ const stamp = (d: Date): string =>
     .replace(/\.\d{3}/, '')
 
 export const backupFileName = (kind: BackupKind, at: Date): string =>
-  `widgetbutler-${stamp(at)}-${kind}.db`
+  `${BACKUP_PREFIX}${stamp(at)}-${kind}.db`
 
 export async function backupDatabase(
   sqlite: DatabaseSync,

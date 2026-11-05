@@ -29,6 +29,7 @@ import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
 import { LayoutStore } from './layout/store.ts'
 import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
+import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
@@ -76,9 +77,13 @@ export interface StartOptions {
   telegramClient?: TelegramClient
   /** Opens plugins' sign-in pages; the default browser unless a test stands in. */
   openUrl?: UrlOpener
+  /** Credential Manager, unless a test stands in (ops/legacy-home.ts). */
+  keyring?: Keyring
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
+  // A home from before the rename (ADR-0018), adopted before anything opens a file in it.
+  const legacyHome = adoptLegacyHome(config.home, config.localAppData)
   const paths = resolvePaths(config.home)
   await ensureDirs(paths)
   await rotateLog(paths.logFile)
@@ -89,6 +94,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     stdout: opts.stdout ?? true,
     scrubber,
   })
+  for (const line of legacyLines(legacyHome, null)) log.info(line.fields, line.msg)
 
   // Checked before anything opens: a broken plugin stops startup with a clear error.
   const registry = new PluginRegistry(
@@ -128,6 +134,9 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     )
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
+    // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
+    const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
+    for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
     const keys =
       config.keyProvider === 'file'
         ? fileProvider(paths.devMasterKey)

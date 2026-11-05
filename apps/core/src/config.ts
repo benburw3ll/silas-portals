@@ -12,9 +12,14 @@ export type LogLevel = (typeof LOG_LEVELS)[number]
 /** Origins of the app's own windows (Tauri on Windows serves them from tauri.localhost). */
 export const APP_ORIGINS: readonly string[] = ['http://tauri.localhost', 'tauri://localhost']
 
+/** The default data home's folder under %LOCALAPPDATA% (ADR-0018). */
+export const DEFAULT_HOME_DIR = 'SilasPortals'
+
 export interface Config {
   /** Absolute data home: database, logs, blobs, backups, core.json. */
   home: string
+  /** %LOCALAPPDATA%, where the default home lives; null when unset. */
+  localAppData: string | null
   /** Port to bind on 127.0.0.1; 0 picks a free one (the real port goes in core.json). */
   port: number
   logLevel: LogLevel
@@ -148,7 +153,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
   const fromEnv = parseEnv(env, 'environment')
   const home =
     fromEnv.WIDGETBUTLER_HOME ??
-    (fromEnv.LOCALAPPDATA === undefined ? undefined : join(fromEnv.LOCALAPPDATA, 'WidgetButler'))
+    (fromEnv.LOCALAPPDATA === undefined ? undefined : join(fromEnv.LOCALAPPDATA, DEFAULT_HOME_DIR))
   if (home === undefined) {
     throw new ConfigError('Set WIDGETBUTLER_HOME (or LOCALAPPDATA) to choose the data home.')
   }
@@ -160,6 +165,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
   if (!isAbsolute(home)) throw new ConfigError('WIDGETBUTLER_HOME must be an absolute path.')
   return {
     home,
+    localAppData: fromEnv.LOCALAPPDATA ?? null,
     port: e.WIDGETBUTLER_PORT,
     logLevel: e.WIDGETBUTLER_LOG_LEVEL,
     lifeline: e.WIDGETBUTLER_LIFELINE,

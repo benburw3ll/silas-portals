@@ -48,6 +48,7 @@ export async function tempHome(): Promise<{ home: string; cleanup: () => Promise
 export function testConfig(home: string, overrides: Partial<Config> = {}): Config {
   return {
     home,
+    localAppData: null,
     port: 0,
     logLevel: 'warn',
     lifeline: 'none',

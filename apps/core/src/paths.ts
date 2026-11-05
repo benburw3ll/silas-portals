@@ -1,6 +1,9 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
+/** The database in the data home. ops/legacy-home.ts renames the one from before ADR-0018. */
+export const DB_FILE = 'silas-portals.db'
+
 /** Every location core uses, derived from the data home only. */
 export interface Paths {
   home: string
@@ -19,7 +22,7 @@ export function resolvePaths(home: string): Paths {
   const logs = join(home, 'logs')
   return {
     home,
-    db: join(home, 'widgetbutler.db'),
+    db: join(home, DB_FILE),
     logs,
     logFile: join(logs, 'core.log'),
     blobs: join(home, 'blobs'),
