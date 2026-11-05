@@ -1,15 +1,15 @@
 ---
 name: whoop-widget
-description: The WHOOP desktop widget in WidgetButler (recovery, strain and sleep dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, its login and tokens, the fetch script whoop-fetch.ps1 or data\whoop\latest.json.
+description: Retired 2026-11-04. The WHOOP desktop widget in WidgetButler (recovery, strain and sleep dials plus a 7-day chart, fetched from the WHOOP developer API v2 with OAuth) and its whoop_data bot tool. Use when changing, debugging or answering questions about the WHOOP widget, its login and tokens, the fetch script whoop-fetch.ps1 or data\whoop\latest.json.
 ---
 
-# WHOOP widget
+# WHOOP widget (retired)
+
+> **Retired on 2026-11-04.** The new platform's `plugins/whoop` replaced this widget (`docs/migration/status.md`, its README, ADR-0016). Core holds the WHOOP tokens (`whoop.tokens`, refreshed by core) and signs in through its callback on 8767; v0.1's `secretswhoop-tokens.json` was renamed `.migrated`, and its refresh token stops working after core's first refresh. v0.1's hub keeps the widget stopped, and core no longer bridges `whoop_data`. Rollback is possible until 2026-11-11: `cli plugins mode whoop shadow`, restart the shell, run `whoop-login.cmd` to sign v0.1 in again (it still uses the registered 8765 callback), then `POST /api/widgets/whoop/start`. After that, the widget folder is deleted.
 
 Three dials (recovery, strain, sleep) and a 7-day history chart. The widget never calls WHOOP on its UI thread. Every 15 minutes it starts `whoop-fetch.ps1` as a separate hidden process, which refreshes the token if needed, pulls cycles, recovery and sleep, and writes one snapshot file. The widget re-renders when that file changes.
 
 General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
-
-**Being ported (M6):** `plugins/whoop` runs in shadow mode beside this widget, reading `latest.json` and never calling WHOOP; see its README. Until its cutover, this widget still owns the token and the fetch.
 
 ## Files
 - `widgets/whoop/widget.json`: callers `["whoop"]`. That token is reserved; nothing in the widget calls AI yet.

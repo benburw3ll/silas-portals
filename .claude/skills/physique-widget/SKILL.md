@@ -1,15 +1,15 @@
 ---
 name: physique-widget
-description: The Physique desktop widget in WidgetButler (progress photo check-ins, an AI "Judge me" vision review with scores, and an inspiration board). Use when changing, debugging or answering questions about the Physique widget, checkins.json, its photos and inspiration folders, physique-ai.ps1, or the physique_checkins bot tool.
+description: Retired 2026-11-04. The Physique desktop widget in WidgetButler (progress photo check-ins, an AI "Judge me" vision review with scores, and an inspiration board). Use when changing, debugging or answering questions about the Physique widget, checkins.json, its photos and inspiration folders, physique-ai.ps1, or the physique_checkins bot tool.
 ---
 
-# Physique widget
+# Physique widget (retired)
+
+> **Retired on 2026-11-04.** The new platform's `plugins/physique` replaced this widget (`docs/migration/status.md`, its README). Its check-ins and inspiration live in core's database, and its images in the data home's `blobs\physique\` (ADR-0013, ADR-0016). `Documents\Physique` is no longer written unless the owner sets an export folder. "Judge me" asks for consent first. v0.1's hub keeps the widget stopped, and core no longer bridges `physique_checkins`. Rollback is possible until 2026-11-11: `cli plugins export physique <Documents>` first (it rebuilds v0.1's folder from the database and blobs), then `cli plugins mode physique shadow`, restart the shell, then `POST /api/widgets/physique/start`. After that, the widget folder is deleted.
 
 Photo check-ins over time. "Judge me" sends the check-in photos (and optional inspiration references) to Claude vision and stores scores and notes per category. It also keeps an inspiration board and side-by-side compare. Photos and check-ins are private: never commit, print or upload them anywhere except through the hub gateway.
 
 General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
-
-**Being ported (M6):** `plugins/physique` runs in shadow mode beside this widget, mirroring `Documents\Physique` read-only; see its README. Until its cutover, this widget still owns the folder.
 
 ## Files
 - `widgets/physique/widget.json`: callers `["physique"]`.
