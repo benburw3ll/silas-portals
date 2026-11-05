@@ -1,10 +1,10 @@
-<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="A dark starfield with three luminous portals for Lights, Front Door and WHOOP; a small gold Silas figure moves between them" /></p>
+<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="A dark starfield with three luminous portals for Lights, Front Door and WHOOP; Silas, a gold signal runner, travels into and out of them as their interiors respond" /></p>
 
 <h1 align="center">Silas Portals</h1>
 
 <p align="center"><b>One local hub. Eight portals. Silas can cross them all.</b></p>
 
-Follow the little gold traveler. **Silas** is one assistant, and each **portal** is an area of life with its own data, actions and widgets. The hub runs on an always-on Windows PC. The desktop widgets, the hub window and Telegram are **doors** into that same system; [phone, web chat and MCP are on the map](docs/ARCHITECTURE.md#roadmap).
+Follow the gold signal runner. **Silas** is one assistant, and each **portal** is an area of life with its own data, actions and widgets. The hub runs on an always-on Windows PC. The desktop widgets, the hub window and Telegram are **doors** into that same system; [phone, web chat and MCP are on the map](docs/ARCHITECTURE.md#roadmap).
 
 The moving Silas is an illustration of how the system fits together. In the running app, he is the assistant you can ask to read or act through the portals.
 

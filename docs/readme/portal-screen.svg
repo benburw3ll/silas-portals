@@ -63,12 +63,18 @@
     <rect x="477" y="486" width="89" height="34" rx="17" fill="#1b2734" stroke="#47607a"/>
     <text x="521" y="508" fill="#9ca5b3" font-size="11" text-anchor="middle">NIGHT</text>
     <g transform="translate(638 537)"><g id="silas-figure">
-  <ellipse cx="0" cy="2" rx="17" ry="4" fill="#05070b" opacity=".6"/>
-  <path d="M-15-8v-26a15 15 0 0 1 30 0v26" fill="#3e2c27" stroke="#ffd27a" stroke-width="2.5"/>
-  <path d="M-9-12v-22a9 9 0 0 1 18 0v22z" fill="#121624"/>
-  <circle cx="-4" cy="-27" r="1.6" fill="#ffd27a"/><circle cx="4" cy="-27" r="1.6" fill="#ffd27a"/>
-  <path d="M-15-9l-5 7m35-7l5 7M-7-8l-4 10m18-10l4 10" fill="none" stroke="#ffd27a" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M-5-17h10" stroke="#ffd27a" stroke-opacity=".42"/>
+  <ellipse cx="0" cy="2" rx="30" ry="5" fill="#03050b" opacity=".72"/>
+  <path d="M-19-55l-9 9-4 22 9 4 9-15M18-54l10 10 2 18-9 5-8-15" fill="#222b3b" stroke="#ffd27a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-18-40l-4 24 10 3 12-3 12 3 10-3-4-24-8-9h-20z" fill="#263347" stroke="#ffd27a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-8-36h16v16H-8z" fill="#e9a65c" opacity=".88"/><path d="M-5-33h10M-5-29h10M-5-25h7" stroke="#402b31" stroke-width="2"/>
+  <path d="M-20-17l-8 13 13 3 13-14M20-17l8 13-13 3L2-15" fill="#1a2333" stroke="#ffd27a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-31-3l16 2M31-3L15-1" stroke="#f6bc79" stroke-width="5" stroke-linecap="square"/>
+  <path d="M-18-69l8-9h21l8 9 3 26-9 9h-26l-9-9z" fill="#354050" stroke="#ffd27a" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M-13-63h26l3 13-5 8h-22l-5-8z" fill="#0c1426" stroke="#7bc9cf" stroke-width="1.4"/>
+  <path d="M-10-55h7M3-55h7" stroke="#ffd27a" stroke-width="4" stroke-linecap="square"/>
+  <path d="M-4-47h8" stroke="#7bc9cf" stroke-width="2"/>
+  <path d="M-25-59l-7-5M25-59l7-5" stroke="#ffd27a" stroke-width="2"/>
+  <circle cx="34" cy="-67" r="2.5" fill="#7bc9cf"/>
 </g></g>
     <rect x="715" y="76" width="219" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
     <text x="734" y="111" fill="#ffd27a" font-size="14" font-weight="700" letter-spacing="1">SILAS</text>

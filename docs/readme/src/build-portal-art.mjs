@@ -45,20 +45,40 @@ const stars = (w, h, count) =>
     const r = i % 13 === 0 ? 1.35 : 0.55
     return `<circle cx="${x}" cy="${y}" r="${r}" fill="#d9e8ff" opacity="${i % 9 === 0 ? '.45' : '.16'}"/>`
   }).join('')
+// Silas is a little signal runner: squared helmet, visor, jacket, arms and boots.
+// His silhouette stays distinct when the README image is scaled down by GitHub.
 const sprite = () => `<g id="silas-figure">
-  <ellipse cx="0" cy="2" rx="17" ry="4" fill="#05070b" opacity=".6"/>
-  <path d="M-15-8v-26a15 15 0 0 1 30 0v26" fill="#3e2c27" stroke="${gold}" stroke-width="2.5"/>
-  <path d="M-9-12v-22a9 9 0 0 1 18 0v22z" fill="#121624"/>
-  <circle cx="-4" cy="-27" r="1.6" fill="${gold}"/><circle cx="4" cy="-27" r="1.6" fill="${gold}"/>
-  <path d="M-15-9l-5 7m35-7l5 7M-7-8l-4 10m18-10l4 10" fill="none" stroke="${gold}" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M-5-17h10" stroke="${gold}" stroke-opacity=".42"/>
+  <ellipse cx="0" cy="2" rx="30" ry="5" fill="#03050b" opacity=".72"/>
+  <path d="M-19-55l-9 9-4 22 9 4 9-15M18-54l10 10 2 18-9 5-8-15" fill="#222b3b" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-18-40l-4 24 10 3 12-3 12 3 10-3-4-24-8-9h-20z" fill="#263347" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-8-36h16v16H-8z" fill="#e9a65c" opacity=".88"/><path d="M-5-33h10M-5-29h10M-5-25h7" stroke="#402b31" stroke-width="2"/>
+  <path d="M-20-17l-8 13 13 3 13-14M20-17l8 13-13 3L2-15" fill="#1a2333" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-31-3l16 2M31-3L15-1" stroke="#f6bc79" stroke-width="5" stroke-linecap="square"/>
+  <path d="M-18-69l8-9h21l8 9 3 26-9 9h-26l-9-9z" fill="#354050" stroke="${gold}" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M-13-63h26l3 13-5 8h-22l-5-8z" fill="#0c1426" stroke="#7bc9cf" stroke-width="1.4"/>
+  <path d="M-10-55h7M3-55h7" stroke="${gold}" stroke-width="4" stroke-linecap="square"/>
+  <path d="M-4-47h8" stroke="#7bc9cf" stroke-width="2"/>
+  <path d="M-25-59l-7-5M25-59l7-5" stroke="${gold}" stroke-width="2"/>
+  <circle cx="34" cy="-67" r="2.5" fill="#7bc9cf"/>
 </g>`
 const arch = (x, y, w, h, color, label, detail, id) => {
   const d = `M${x} ${y + h}V${y + 96}C${x} ${y - 30} ${x + w} ${y - 30} ${x + w} ${y + 96}V${y + h}`
   const inner = `M${x + 17} ${y + h}V${y + 101}C${x + 17} ${y + 4} ${x + w - 17} ${y + 4} ${x + w - 17} ${y + 101}V${y + h}`
   return `<g>
+    <defs>
+      <clipPath id="portal-clip-${id}"><path d="${d}V${y + h}Z"/></clipPath>
+      <radialGradient id="portal-well-${id}" cx="50%" cy="80%" r="75%"><stop stop-color="${color}" stop-opacity=".25"/><stop offset=".55" stop-color="${color}" stop-opacity=".08"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+    </defs>
     <path d="${d}" fill="none" stroke="${color}" stroke-opacity=".28" stroke-width="19" filter="url(#halo)"/>
-    <path d="${d}" fill="#0d1425" fill-opacity=".88" stroke="${color}" stroke-width="2.1"/>
+    <path d="${d}" fill="#0d1425" fill-opacity=".95"/>
+    <g id="portal-substance-${id}" clip-path="url(#portal-clip-${id})" opacity=".48">
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#portal-well-${id})"/>
+      <path d="M${x + 21} ${y + h - 38}C${x + 80} ${y + h - 95} ${x + w - 85} ${y + h + 5} ${x + w - 20} ${y + h - 80}" fill="none" stroke="${color}" stroke-width="4" stroke-opacity=".5" class="matter-flow"/>
+      <path d="M${x + 14} ${y + h - 117}C${x + 92} ${y + h - 28} ${x + w - 76} ${y + h - 165} ${x + w - 12} ${y + h - 57}" fill="none" stroke="${color}" stroke-width="2" stroke-opacity=".38" class="matter-flow"/>
+      <path d="M${x + 37} ${y + h - 21}l12-12 9 9m${w - 121}-58l11-11 10 10m-64-39l8-8 7 7" fill="none" stroke="${color}" stroke-opacity=".65" stroke-width="2"/>
+      <circle cx="${x + 60}" cy="${y + h - 110}" r="2.5" fill="${color}"/><circle cx="${x + w - 59}" cy="${y + h - 49}" r="3" fill="${color}"/>
+    </g>
+    <path d="${d}" fill="none" stroke="${color}" stroke-width="2.1"/>
     <path d="${inner}" fill="none" stroke="${color}" stroke-opacity=".5" stroke-width="1" stroke-dasharray="4 7"/>
     ${txt(x + w / 2, y + 103, `· · ·  0${id}  · · ·`, 10, color, 'text-anchor="middle" letter-spacing="2"')}
     ${txt(x + w / 2, y + 146, label, 19, ink, 'text-anchor="middle" font-weight="700" letter-spacing="1"')}
@@ -67,15 +87,43 @@ const arch = (x, y, w, h, color, label, detail, id) => {
   </g>`
 }
 
-// The threshold: three real portals and Silas moving along their shared floor.
+// The threshold: Silas runs into each portal, vanishes in its light, and emerges
+// from the next. Matter brightens in the portal he is crossing.
 {
   const w = 960,
     h = 500
   const svg = `${open(w, h, 'Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas walking between them')}
     <style>
-      @keyframes roam { 0%, 7%, 100% { transform: translate(166px, 432px) } 32%, 39% { transform: translate(471px, 432px) } 64%, 72% { transform: translate(766px, 432px) } }
+      @keyframes roam {
+        0%, 6%, 100% { transform: translate(166px, 437px) scale(1); opacity: 1 }
+        15% { transform: translate(258px, 437px) scale(1); opacity: 1 }
+        19% { transform: translate(270px, 437px) scale(.16); opacity: 0 }
+        25% { transform: translate(394px, 437px) scale(.16); opacity: 0 }
+        29% { transform: translate(404px, 437px) scale(1); opacity: 1 }
+        40% { transform: translate(528px, 437px) scale(1); opacity: 1 }
+        44% { transform: translate(541px, 437px) scale(.16); opacity: 0 }
+        50% { transform: translate(689px, 437px) scale(.16); opacity: 0 }
+        54% { transform: translate(699px, 437px) scale(1); opacity: 1 }
+        66% { transform: translate(810px, 437px) scale(1); opacity: 1 }
+        70% { transform: translate(824px, 437px) scale(.16); opacity: 0 }
+        76% { transform: translate(166px, 437px) scale(.16); opacity: 0 }
+        80% { transform: translate(166px, 437px) scale(1); opacity: 1 }
+      }
       @keyframes step { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-3px) } }
-      @media (prefers-reduced-motion: no-preference) { #silas-run { animation: roam 16s ease-in-out infinite } #silas-figure { animation: step .45s ease-in-out infinite } }
+      @keyframes stream { from { stroke-dashoffset: 0 } to { stroke-dashoffset: -88 } }
+      @keyframes wake-one { 0%, 19%, 80%, 100% { opacity: .9 } 29%, 70% { opacity: .25 } }
+      @keyframes wake-two { 0%, 25%, 52%, 100% { opacity: .22 } 29%, 44% { opacity: .95 } }
+      @keyframes wake-three { 0%, 50%, 76%, 100% { opacity: .22 } 54%, 70% { opacity: .95 } }
+      @keyframes wake-silas { 0%, 13%, 22%, 38%, 47%, 64%, 73%, 100% { opacity: .18 } 18%, 43%, 69% { opacity: .9 } }
+      @media (prefers-reduced-motion: no-preference) {
+        #silas-run { animation: roam 24s ease-in-out infinite }
+        #silas-figure { animation: step .38s ease-in-out infinite }
+        #silas-aura { animation: wake-silas 24s ease-in-out infinite }
+        #portal-substance-1 { animation: wake-one 24s ease-in-out infinite }
+        #portal-substance-2 { animation: wake-two 24s ease-in-out infinite }
+        #portal-substance-3 { animation: wake-three 24s ease-in-out infinite }
+        .matter-flow { stroke-dasharray: 9 8; animation: stream 4s linear infinite }
+      }
     </style>
     <rect width="960" height="500" fill="url(#night)"/>
     ${stars(w, h, 115)}
@@ -89,7 +137,13 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     ${arch(358, 162, 244, 275, colors.door, 'FRONT DOOR', 'LIVE VIEW / EVENTS', 2)}
     ${arch(652, 162, 244, 275, colors.whoop, 'WHOOP', 'SLEEP / RECOVERY', 3)}
     <path d="M38 440h884" stroke="${gold}" stroke-opacity=".42" stroke-dasharray="2 5"/>
-    <g id="silas-run" transform="translate(166 432)">${sprite()}${txt(24, -13, 'SILAS', 10, gold, 'font-weight="700" letter-spacing="1"')}</g>
+    <g id="silas-run" transform="translate(166 437)">
+      <ellipse id="silas-aura" cx="0" cy="-39" rx="43" ry="50" fill="none" stroke="${gold}" stroke-width="7" opacity=".18" filter="url(#halo)"/>
+      <path d="M-56-47h15m-8 12h10m-29 8h14" stroke="${gold}" stroke-width="2" stroke-opacity=".6"/>
+      <path d="M-51-42l4-4m-15 22l5-4" stroke="#7bc9cf" stroke-width="2" stroke-opacity=".8"/>
+      ${sprite()}
+      ${txt(37, -61, 'SILAS', 10, gold, 'font-weight="700" letter-spacing="1"')}
+    </g>
     ${txt(922, 483, 'THE OTHER FIVE ARE JUST AROUND THE CORNER  →', 10, muted, 'text-anchor="end" letter-spacing=".5"')}
   </svg>`
   writeFileSync(new URL('threshold.svg', out), svg)
