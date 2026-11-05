@@ -28,7 +28,7 @@ apps\desktop\dist\WidgetButler.exe                                          # fo
 
 1. **Alt+Tab, Win+Tab and the taskbar** show no widget. The hub, when open, is in all three like any app.
 2. **Click a widget:** it reacts, and stays below the windows around it.
-3. **Hotkey:** Ctrl+Alt+Shift+W hides every widget, and again shows them, without taking the focus.
+3. **Hotkey:** Win+Shift+W hides every widget, and again shows them, without taking the focus.
 4. **Tray:** a left-click opens the hub; the menu shows "Core: running", and Open hub, Show/hide widgets and Quit work. Quit closes everything, and `shell.log` says core exited with code 0.
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
 6. **Killed shell:** end `WidgetButler.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.

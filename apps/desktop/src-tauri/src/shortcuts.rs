@@ -1,5 +1,4 @@
-// The global hotkey that shows or hides every widget: Ctrl+Alt+Shift+W for now, because v0.1's
-// tray holds Win+Shift+W until v0.1 retires (M8).
+// The global hotkey that shows or hides every widget: Win+Shift+W.
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Wry};
 use tauri_plugin_global_shortcut::{
@@ -10,13 +9,11 @@ use crate::log::warn;
 use crate::windows;
 
 /// Shown next to the tray's "Show/hide widgets".
-pub const TOGGLE_KEYS: &str = "Ctrl+Alt+Shift+W";
+pub const TOGGLE_KEYS: &str = "Win+Shift+W";
 
+/// SUPER is the Windows key (MOD_WIN to RegisterHotKey).
 fn toggle() -> Shortcut {
-    Shortcut::new(
-        Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT),
-        Code::KeyW,
-    )
+    Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyW)
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
@@ -35,5 +32,16 @@ pub fn register(app: &AppHandle) {
         warn!(
             "the hotkey {TOGGLE_KEYS} is taken ({e}); the tray menu still shows and hides widgets"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tray_shows_the_keys_that_are_registered() {
+        let shown = TOGGLE_KEYS.replace("Win+", "Super+");
+        assert_eq!(shown.parse::<Shortcut>().unwrap(), toggle());
     }
 }
