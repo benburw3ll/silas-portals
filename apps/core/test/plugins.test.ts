@@ -374,8 +374,9 @@ describe('cli plugins list', () => {
     expect(listPlugins(testConfig(home), plugins)).toEqual([
       { id: 'a', name: 'a', experimental: note },
     ])
-    expect(listPlugins(testConfig(home, { devPlugins: true }), plugins).map((p) => p.id)).toEqual(
-      ['example', 'a'],
-    )
+    expect(listPlugins(testConfig(home, { devPlugins: true }), plugins).map((p) => p.id)).toEqual([
+      'example',
+      'a',
+    ])
   })
 })

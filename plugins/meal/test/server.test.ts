@@ -164,9 +164,7 @@ describe('writing', () => {
     expect(await chips('Rest')).toEqual([])
     const f = s.make({ files: new Map() })
     await s.plugin.jobs.find((j) => j.name === 'meal.export')?.run(f.job)
-    expect(
-      exportedTracker(f.files).trained,
-    ).toEqual(['Pull', 'Push', 'Legs', 'Rest'])
+    expect(exportedTracker(f.files).trained).toEqual(['Pull', 'Push', 'Legs', 'Rest'])
   })
 
   it('moves a food to another meal, ticks and all', async () => {
@@ -248,11 +246,7 @@ describe('the AI', () => {
     // Eggs are gone, and so is their Monday cell.
     const out = s.make({ files: new Map() })
     await s.plugin.jobs.find((j) => j.name === 'meal.export')?.run(out.job)
-    expect(
-      Object.keys(
-        exportedTracker(out.files).checks,
-      ),
-    ).not.toContain('Mon|Meal 1|Eggs (3)')
+    expect(Object.keys(exportedTracker(out.files).checks)).not.toContain('Mon|Meal 1|Eggs (3)')
   })
 
   it('runs one edit at a time', async () => {

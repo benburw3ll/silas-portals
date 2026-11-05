@@ -11,21 +11,11 @@ import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
 import { whoopPlugin } from '../server/index.ts'
 import { roundHalfEven } from '../server/snapshot.ts'
+import { normalized } from './golden/normalized.ts'
 
 const NOW = new Date('2026-03-10T15:00:00.000Z')
 const golden = (file: string) =>
   JSON.parse(readFileSync(new URL(`./golden/${file}`, import.meta.url), 'utf8')) as unknown
-
-/** v0.1's output as the plugin makes it: `{}` (PowerShell's "nothing") is null. */
-function normalized(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(normalized)
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value)
-    if (entries.length === 0) return null
-    return Object.fromEntries(entries.map(([k, v]) => [k, normalized(v)]))
-  }
-  return value
-}
 
 // Assembled at runtime so no token-shaped literal sits in the repo.
 const fake = (what: string) => ['fake', what, 'value'].join('-')
@@ -113,10 +103,7 @@ const tokenReply = (extra: Record<string, unknown> = {}) =>
 
 function setup(
   http: Fetch,
-  opts: { seed?: Record<string, string> } & Pick<
-    FakeContextOptions,
-    'loopback'
-  > = {},
+  opts: { seed?: Record<string, string> } & Pick<FakeContextOptions, 'loopback'> = {},
 ) {
   const plugin = whoopPlugin({ fetch: http })
   const db = testDb(plugin.migrations)
@@ -273,9 +260,7 @@ describe('the token', () => {
   it('keeps the last good data and says why when WHOOP is down', async () => {
     const down = fakeWhoop(typical(), { before: () => new Response('busy', { status: 503 }) })
     const s = await goodThen(down.http)
-    const snap = Snapshot.parse(
-      JSON.parse(JSON.stringify(await s.call('whoop.data', LATER))),
-    )
+    const snap = Snapshot.parse(JSON.parse(JSON.stringify(await s.call('whoop.data', LATER))))
     expect(snap).toMatchObject({
       status: 'error',
       error: 'WHOOP answered 503 for /v2/recovery',

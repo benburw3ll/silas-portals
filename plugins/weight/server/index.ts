@@ -134,7 +134,8 @@ export function weightPlugin() {
     jobs: [
       defineJob({
         name: 'weight.export',
-        description: "Writes the weight log in v0.1's format to the owner's export folders, if any.",
+        description:
+          "Writes the weight log in v0.1's format to the owner's export folders, if any.",
         schedule: '45 3 * * *',
         run: exportLog,
       }),

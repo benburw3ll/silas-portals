@@ -136,8 +136,7 @@ function setup() {
   const db = testDb(plugin.migrations)
   const secrets = new Map([['token', tokenJson(TOKEN_1, T0)]])
   const blobs = new Map<string, Uint8Array>()
-  const make = (o: FakeContextOptions = {}) =>
-    fakeContext({ now: T0, db, secrets, blobs, ...o })
+  const make = (o: FakeContextOptions = {}) => fakeContext({ now: T0, db, secrets, blobs, ...o })
   const job = (name: string): JobDef => {
     const j = plugin.jobs.find((x) => x.name === name)
     if (j === undefined) throw new Error(`no job ${name}`)

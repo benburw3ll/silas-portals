@@ -190,18 +190,16 @@ describe('the running core', () => {
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
       'example.heartbeat',
-      // gratitude, physique, ring, weight and whoop are in shadow mode, so only their imports are
-      // scheduled (ADR-0012): whoop.fetch and ring.poll, which use rotating tokens, wait for the
-      // cutover.
-      'gratitude.import',
-      // Hue polls its bridge in both modes; with no bridge secret it only records why.
+      'gratitude.export',
+      'gratitude.prompts',
+      // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
       'hue.poll',
-      'meal.import',
-      'physique.import',
-      'ring.import',
+      'meal.export',
+      'physique.export',
+      'ring.poll',
       'usage.refresh',
-      'weight.import',
-      'whoop.import',
+      'weight.export',
+      'whoop.fetch',
     ])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
   })

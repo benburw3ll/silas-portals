@@ -31,7 +31,9 @@ function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
   ]
   for (const [path, bytes] of images) {
     blobs.set(sha(bytes), bytes)
-    db.insert(files).values({ path, original: sha(bytes), view: null, thumb: null }).run()
+    db.insert(files)
+      .values({ path, original: sha(bytes), view: null, thumb: null })
+      .run()
   }
   const checkinList = [
     {
@@ -203,8 +205,7 @@ describe('physique.checkins (v0.1’s physique_checkins)', () => {
     ])
     expect(JSON.stringify(out)).not.toContain('.jpg')
     expect(
-      ((await s.call('physique.checkins', { limit: 0 })).out.checkins as unknown[])
-        .length,
+      ((await s.call('physique.checkins', { limit: 0 })).out.checkins as unknown[]).length,
     ).toBe(3)
   })
 })

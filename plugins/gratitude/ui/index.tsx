@@ -152,11 +152,7 @@ function Slot({ n, saved, prompt }: { n: number; saved: string | null; prompt: s
             setText(e.currentTarget.value)
           }}
         />
-        <Button
-          type="submit"
-          disabled={save.isPending}
-          aria-label={`Save entry ${String(n)}`}
-        >
+        <Button type="submit" disabled={save.isPending} aria-label={`Save entry ${String(n)}`}>
           ✓
         </Button>
       </form>

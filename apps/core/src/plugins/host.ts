@@ -151,7 +151,8 @@ export class PluginHost {
       ai: this.#ai.forPlugin(pluginId, signal),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
-      secrets: this.#secrets === null ? unavailable('secrets') : pluginSecrets(this.#secrets, pluginId),
+      secrets:
+        this.#secrets === null ? unavailable('secrets') : pluginSecrets(this.#secrets, pluginId),
       blobs: this.#blobs === null ? unavailable('blobs') : this.#blobs.forPlugin(pluginId),
       loopback:
         this.#loopback === null

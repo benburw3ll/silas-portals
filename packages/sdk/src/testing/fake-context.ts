@@ -169,10 +169,7 @@ function fakeBlobs(blobs: Map<string, Uint8Array>): PluginBlobs {
 }
 
 /** ctx.loopback with the test playing the provider. */
-function fakeLoopback(
-  provider: FakeContextOptions['loopback'],
-  opened: string[],
-): PluginLoopback {
+function fakeLoopback(provider: FakeContextOptions['loopback'], opened: string[]): PluginLoopback {
   return {
     receive: async (request) => {
       if (provider === undefined) {

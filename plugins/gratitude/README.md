@@ -14,18 +14,19 @@ It uses the Glass family. The entries are deeply personal: they reach the widget
 - `gratitude.add` saves entries into the database, which is the only copy (ADR-0013). Only if the owner set export folders are the CSV and that year's markdown also written there, in v0.1's formats (`<folder>\Gratitude\…`), after each entry and nightly at 03:50.
 - `gratitude.prompts` writes each day's prompts at 00:05, or when the PC wakes.
 - `gratitude.reflect` makes the reflection and keeps it in the database. If an export folder is set, it's also appended to `reflections\reflection-<day>.md` there.
+
 ## Actions, event and jobs
 
-| Name                                  | What                                                                                                                                                                                               |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gratitude.entries { from?, to? }`    | v0.1's `gratitude_entries`: the latest text for each day and slot (by default the last 14 days), plus the latest reflection. A Claude tool.                                                        |
+| Name                                  | What                                                                                                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gratitude.entries { from?, to? }`    | v0.1's `gratitude_entries`: the latest text for each day and slot (by default the last 14 days), plus the latest reflection. A Claude tool.          |
 | `gratitude.add { text, number? }`     | v0.1's `gratitude_add`: today's next free slot, or slot `number`, which saves a correction. It refuses a full day and an empty entry. A Claude tool. |
-| `gratitude.today {}`                  | Everything the widget shows: the slots, prompts, tracker, latest reflection and when the next day starts. Not a tool.                                                        |
-| `gratitude.pastDay {}`                | A random earlier day. Not a tool.                                                                                                                                                                  |
-| `gratitude.reflect {}`                | The reflection: a Claude call, so not a tool. Changes data.                                                                                                                                        |
-| `gratitude.updated`                   | Sent when entries, prompts or the reflection change. Carries a time only.                                                                                                                          |
-| `gratitude.export` (03:50)            | The CSV and every year's markdown, to the export folders, if any.                                                                                                                                                     |
-| `gratitude.prompts` (00:05, catch-up) | Today's prompts, if they aren't written yet.                                                                                                                                           |
+| `gratitude.today {}`                  | Everything the widget shows: the slots, prompts, tracker, latest reflection and when the next day starts. Not a tool.                                |
+| `gratitude.pastDay {}`                | A random earlier day. Not a tool.                                                                                                                    |
+| `gratitude.reflect {}`                | The reflection: a Claude call, so not a tool. Changes data.                                                                                          |
+| `gratitude.updated`                   | Sent when entries, prompts or the reflection change. Carries a time only.                                                                            |
+| `gratitude.export` (03:50)            | The CSV and every year's markdown, to the export folders, if any.                                                                                    |
+| `gratitude.prompts` (00:05, catch-up) | Today's prompts, if they aren't written yet.                                                                                                         |
 
 ## AI
 
@@ -42,11 +43,11 @@ It uses the Glass family. The entries are deeply personal: they reach the widget
 
 ## Data
 
-| Table                   | What                                                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Table                   | What                                                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `gratitude_entries`     | Every entry, in order, as v0.1's append-only CSV kept them: day, slot, text, correction, `saved_at` in UTC and as written (rows from v0.1 keep its formats). |
-| `gratitude_prompts`     | Each day's three prompts.                                                                                                                                       |
-| `gratitude_reflections` | Reflections, with the count and model.                                                           |
+| `gratitude_prompts`     | Each day's three prompts.                                                                                                                                    |
+| `gratitude_reflections` | Reflections, with the count and model.                                                                                                                       |
 
 ## Differences from v0.1
 

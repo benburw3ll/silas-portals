@@ -15,6 +15,7 @@ It uses the Glass family.
 ## Data and exports
 
 Check-ins, inspiration and judgements are saved in the database and blobs only (ADR-0013). Only if the owner set export folders is Physique also written there in v0.1's layout (`<folder>\Physique\…`), after each change and nightly at 03:50 (`physique.export`).
+
 ## Judge me, consent and cost
 
 - **Consent:** before photos first go to Claude, the widget shows a consent screen. It says what is sent, where it goes and what it costs:
@@ -47,7 +48,7 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 | `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                        |
 | `physique.judge { index }`                        | Judge me, as above.                                                                                                                                               |
 | `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                    |
-| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                        |
+| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                 |
 
 Every action that changes something is `mutates` and `tool: false`.
 

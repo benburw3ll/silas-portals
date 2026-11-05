@@ -114,15 +114,12 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
           ? 'WHOOP sent data in an unexpected shape'
           : "Couldn't reach WHOOP")
       const good = lastGood(prev)
-      store(
-        ctx,
-        {
-          status: whoop?.reauth === true ? 'reauth_needed' : 'error',
-          error: message,
-          error_at: now,
-          ...(good === undefined ? {} : { last_good: good }),
-        },
-      )
+      store(ctx, {
+        status: whoop?.reauth === true ? 'reauth_needed' : 'error',
+        error: message,
+        error_at: now,
+        ...(good === undefined ? {} : { last_good: good }),
+      })
       ctx.log.warn(
         { http: whoop?.status ?? null, reauth: whoop?.reauth ?? false, kind: (err as Error).name },
         'WHOOP fetch failed',
@@ -232,7 +229,8 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     jobs: [
       defineJob({
         name: 'whoop.fetch',
-        description: 'Refreshes the WHOOP token when needed and fetches recovery, strain and sleep.',
+        description:
+          'Refreshes the WHOOP token when needed and fetches recovery, strain and sleep.',
         schedule: '*/15 * * * *',
         catchUp: false,
         run: fetchNow,

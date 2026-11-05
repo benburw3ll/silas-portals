@@ -300,11 +300,7 @@ function RoomCard(props: { room: Room; busy: boolean; set: (input: ApplyInput) =
   )
 }
 
-function LightRow(props: {
-  light: Light
-  onPick: () => void
-  set: (input: ApplyInput) => void
-}) {
+function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyInput) => void }) {
   const { light: l } = props
   return (
     <div
@@ -543,11 +539,7 @@ function MoodBox() {
             font: 'inherit',
           }}
         />
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={run.isPending || text.trim() === ''}
-        >
+        <Button type="submit" variant="primary" disabled={run.isPending || text.trim() === ''}>
           {run.isPending ? '…' : 'Set'}
         </Button>
       </form>

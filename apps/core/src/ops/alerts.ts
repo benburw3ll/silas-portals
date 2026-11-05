@@ -36,7 +36,7 @@ export function listAlerts(
   plugins: readonly PluginDef[] = PLUGINS,
 ): Promise<AlertsView> {
   const list = loaded(config, plugins)
-  return withDatabase(config, async (db) => (await service(db, list)).view())
+  return withDatabase(config, (db) => service(db, list).view())
 }
 
 export function setAlert(
@@ -49,7 +49,7 @@ export function setAlert(
   return withDatabase(config, async (db) => {
     let view: AlertView | null
     try {
-      view = await (await service(db, list)).update(name, patch)
+      view = await service(db, list).update(name, patch)
     } catch (err) {
       if (err instanceof AlertSettingError) throw new CliError(err.message)
       throw err

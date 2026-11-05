@@ -16,9 +16,9 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest sn
 | `ring.image`        | no   | A snapshot blob, as base64.                                                                                                                                                                                              |
 | `ring.takeSnapshot` | no   | The widget's Refresh: a forced fresh snapshot.                                                                                                                                                                           |
 | `ring.clip`         | no   | An event's recorded clip as base64 MP4, fetched from Ring once and kept as a blob. 404 "Clip not available. Recorded clips need a Ring Protect subscription." when Ring has none.                                        |
-| `ring.liveStart`    | no   | Live view: takes the widget's WebRTC offer (ICE gathered, no trickle) and answers `{ session, answer }` with Ring's SDP.                                                                                |
-| `ring.liveEnd`      | no   | Ends a live session. Sessions left open are ended after 15 minutes.                                                                                                                                     |
-| `ring.signIn`       | no   | A new Ring sign-in: email and password, answered with `code_needed` (an attempt id and Ring's words on where it sent the 2FA code), then the same with `code` and `attempt`.                            |
+| `ring.liveStart`    | no   | Live view: takes the widget's WebRTC offer (ICE gathered, no trickle) and answers `{ session, answer }` with Ring's SDP.                                                                                                 |
+| `ring.liveEnd`      | no   | Ends a live session. Sessions left open are ended after 15 minutes.                                                                                                                                                      |
+| `ring.signIn`       | no   | A new Ring sign-in: email and password, answered with `code_needed` (an attempt id and Ring's words on where it sent the 2FA code), then the same with `code` and `attempt`.                                             |
 
 ## Events, jobs, alerts, command
 
@@ -39,6 +39,7 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest sn
 ## The Ring client
 
 Core's own `ring-client-api` client, made once per core run from `ring.token`, with v0.1's options (cameras re-read every 5 minutes, debug off). Every call has its own time limit (the library retries unanswered requests forever), and the client is made afresh after three failed reads in a row. Its log lines go to the plugin log without tokens, emails, URLs or camera names.
+
 ## The token and a new sign-in
 
 - **Rotation:** Ring hands out a new refresh token with every sign-in refresh. Each one is stored at once with `ctx.secrets.rotate`, from `onRefreshTokenUpdated`.
