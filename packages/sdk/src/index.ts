@@ -25,6 +25,16 @@ export {
   type PluginAi,
 } from './ai.ts'
 export {
+  BLOB_ID,
+  BLOB_TYPES,
+  blobExtension,
+  MAX_BLOB_BYTES,
+  sniffImageType,
+  type BlobInfo,
+  type BlobType,
+  type PluginBlobs,
+} from './blobs.ts'
+export {
   COMMAND_NAME,
   DEFAULT_COMMAND_TIMEOUT_MS,
   defineCommand,
@@ -37,6 +47,13 @@ export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger }
 export { defineEvent, type EventContract } from './event.ts'
 export { exportPathSegments, type ExportResult, type PluginExports } from './exports.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
+export {
+  MAX_LOOPBACK_WAIT_MS,
+  RESERVED_PORTS,
+  type LoopbackRequest,
+  type LoopbackResult,
+  type PluginLoopback,
+} from './loopback.ts'
 export {
   defineManifest,
   SDK_API_VERSION,
@@ -60,3 +77,4 @@ export {
   Units,
   type OwnerInfo,
 } from './profile.ts'
+export { SECRET_NAME, type PluginSecrets } from './secrets.ts'

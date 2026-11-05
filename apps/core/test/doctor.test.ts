@@ -62,6 +62,11 @@ describe('doctor', () => {
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(detail(checks, 'Core')).toMatch(new RegExp(`port ${String(core.port)}`))
     expect(detail(checks, 'Database')).toMatch(/migrations applied/)
+    expect(detail(checks, 'Plugin files')).toBe('none yet')
+
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
+    await core.plugins.context('example', new AbortController().signal).blobs.put(bytes)
+    expect(detail(await run(config), 'Plugin files')).toMatch(/^1 from 1 plugins, 0\.0 MB, in /)
   })
 
   it('warns about a missing export folder only once a cut-over plugin exports there', async () => {
