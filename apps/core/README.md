@@ -211,7 +211,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 ## AI
 
 - **Models:** Claude Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5, priced per token in `src/ai/pricing.ts`. Messages take text, images and PDFs (`{ type: 'document', mediaType: 'application/pdf', data }`, base64, at most 10 MB), which Claude reads whole, text and pages.
-- **Caps** (ADR-0008): $1 a day, $5 a month and $5 in total, and $0.50 a day per plugin. While v0.1 runs, core also applies any lower cap in v0.1's `hub\ai-config.json`. Never raise a cap without the owner's explicit OK.
+- **Caps** (ADR-0008): $1 a day, $5 a month and $5 in total, and $0.50 a day per plugin. Never raise a cap without the owner's explicit OK.
 - **Each call:**
   1. core counts the prompt's tokens (free);
   2. it reserves the most the call could cost (every prompt token at the dearest input rate, plus `maxTokens` of output) against every cap, so calls running at the same time can't overshoot together;
@@ -225,9 +225,12 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - It returns every block unchanged, so tool calls and thinking blocks go back as Claude sent them.
   - Its prompt count, and so its reservation, includes the tools. With `cache`, the tools and system prompt are cached, and so is the conversation so far.
 - **Errors a plugin can pass on:** ActionErrors `ai_cap_reached`, `ai_not_configured`, `ai_key_invalid`, `ai_rate_limited`, `ai_unavailable`, and for `askJson` also `ai_declined` and `ai_incomplete`.
-- **Ledgers:**
-  - with `WIDGETBUTLER_LEGACY_ROOT` set, the caps count v0.1's `data\ai-usage.jsonl` and `data\xai-usage.jsonl` at v0.1's prices, and core appends its calls there in v0.1's line shape (`source: "core:<plugin>"`, plus `usd`);
-  - the `ai_usage` table always keeps core's own calls, and is what the caps count once v0.1 is gone.
+- **The ledger** is the `ai_usage` table: one row per call, with its cost in US dollars at the time, on the owner's day. The caps count it and nothing else.
+- **v0.1's spend** comes in once, so the caps don't lose it: `cli ai import-ledger <file>...` with v0.1's `data\ai-usage.jsonl` and `data\xai-usage.jsonl` (`src/ai/legacy-import.ts`).
+  - Lines are priced the way v0.1's gateway priced them, from a copy of its price table; reasoning tokens count as output.
+  - Lines whose `source` starts with `core:` are skipped: core wrote them while v0.1 shared the caps, and `ai_usage` already has them.
+  - Imported rows keep v0.1's caller names (`telegram`, `meal`...), so they never count toward a plugin's own daily cap.
+  - Running it again adds nothing: a line matching a row already there (time, source, model and tokens) is reported as "already there". Every file is read before anything is added, in one transaction.
 - **Keys:** the secret `anthropic.api-key`, or `anthropic.dev-api-key` with `WIDGETBUTLER_AI_KEY=dev`. `WIDGETBUTLER_AI_CLIENT=fake` needs neither. Logs record ids, token counts, costs and durations, never prompts or replies.
 
 ## Environment
@@ -296,6 +299,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - `layout list` prints each widget's lock and saved places.
   - `layout import-legacy <widget>...` brings widgets' places and locks over from v0.1 (see "Widget layout").
   - `alerts list` prints each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, and `alerts set <name> <option>=<value>...` changes its options. Both apply to a running core at once.
+  - `ai import-ledger <file>...` adds v0.1's AI cost logs to `ai_usage` (see "AI") and prints, for each file, what it added and skipped. Give absolute paths: `pnpm --filter` runs it in `apps/core`. Safe while core runs.
   - `telegram status`, `telegram enable` and `telegram disable` show and switch core's bot (see "Telegram"); restart the shell after a switch. `telegram import-legacy` copies v0.1's chat and update offset from its `data\hub\config.json`, at the cutover.
   - `assistant import-legacy [--overwrite]` copies v0.1's bot rules, tool switches and limits (see "The assistant"); restart the shell afterwards.
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
@@ -333,7 +337,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 | `src/legacy/text.ts`                   | Helpers for reading v0.1's files (byte order marks, lenient JSON)                                         |
 | `src/ai/service.ts`                    | Claude for plugins: checks, reserves, calls, records                                                      |
 | `src/ai/budget.ts`                     | The caps, enforced by reserving each call's worst-case cost                                               |
-| `src/ai/ledger.ts`, `legacy-ledger.ts` | Where spend is recorded: `ai_usage`, and v0.1's shared jsonl files                                        |
+| `src/ai/ledger.ts`, `legacy-import.ts` | Where spend is recorded: `ai_usage`, and the one-time import of v0.1's jsonl files                        |
 | `src/ai/pricing.ts`                    | Per-token prices and the worst case                                                                       |
 | `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                                    |
 | `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                                     |

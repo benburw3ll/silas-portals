@@ -1,28 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { ActionError } from '@widgetbutler/sdk'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { pino } from 'pino'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { Budget, DEFAULT_CAPS, type BudgetStatus, type Caps } from '../src/ai/budget.ts'
+import { Budget, DEFAULT_CAPS, type Caps } from '../src/ai/budget.ts'
 import { AiResponseError, anthropicClient } from '../src/ai/client.ts'
 import { estimateTokens, type FakeReply, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type UsageEntry } from '../src/ai/ledger.ts'
-import { startCore } from '../src/core.ts'
 import type { SecretStore } from '../src/secrets/store.ts'
 import { Semaphore } from '../src/semaphore.ts'
-import { systemTimeZone } from '../src/time.ts'
-import {
-  fakeAi,
-  MemoryLedger,
-  randomToken,
-  silentLogger,
-  tempHome,
-  testApp,
-  testConfig,
-} from './helpers.ts'
+import { fakeAi, MemoryLedger, silentLogger, testApp } from './helpers.ts'
 
 const NOW = new Date('2026-11-02T12:00:00Z')
 const now = () => NOW
@@ -93,14 +81,6 @@ describe('Budget', () => {
     const status = await budget.status()
     expect([status.reservedUsd, status.spend.today]).toEqual([0, 0.01])
     await budget.reserve('core:c', 0.4)
-  })
-
-  it('uses the lower of its own and the shared caps', async () => {
-    const ledger = new MemoryLedger()
-    ledger.shared = { dailyUsd: 0.5, totalUsd: 50 }
-    const budget = budgetOn(ledger, { ...CAPS, callerDailyUsd: 1 })
-    expect((await budget.status()).caps).toMatchObject({ dailyUsd: 0.5, totalUsd: 5 })
-    await expect(budget.reserve('core:a', 0.6)).rejects.toThrow(/daily AI cap of \$0\.50/)
   })
 
   it('still counts a call it could not record', async () => {
@@ -589,69 +569,6 @@ describe('AiService.converse', () => {
     const [e] = (broken.ledger as MemoryLedger).entries
     expect(e).toMatchObject({ source: 'core:assistant', estimated: true, stop: 'failed' })
     expect(e?.usage.outputTokens).toBe(4096)
-  })
-})
-
-describe('AI in a running core beside v0.1', () => {
-  it('counts v0.1’s spend, appends its own calls there and keeps a copy in its table', async () => {
-    const { home, cleanup } = await tempHome()
-    const legacy = join(home, 'legacy')
-    await mkdir(join(legacy, 'hub'), { recursive: true })
-    await mkdir(join(legacy, 'data'))
-    await writeFile(
-      join(legacy, 'hub', 'ai-config.json'),
-      JSON.stringify({
-        default_model: 'claude-sonnet-5-5',
-        caps: { daily_usd: 1, monthly_usd: 5, total_usd: 5 },
-        prices_per_million_usd: {
-          'claude-sonnet-5-5': { input: 2, cached_input: 0.2, output: 10 },
-        },
-      }),
-    )
-    const legacyLine = {
-      time: new Date().toISOString(),
-      source: 'telegram',
-      model: 'claude-sonnet-5-5',
-      prompt_tokens: 0,
-      cached_tokens: 0,
-      cache_write_tokens: 0,
-      completion_tokens: 10_000,
-      reasoning_tokens: 0,
-      stop: 'end_turn',
-    }
-    await writeFile(join(legacy, 'data', 'ai-usage.jsonl'), JSON.stringify(legacyLine) + '\r\n')
-    const token = randomToken()
-    const core = await startCore(
-      testConfig(home, { legacyRoot: legacy, devPlugins: true, bootstrapToken: token }),
-      { stdout: false },
-    )
-    try {
-      const base = `http://127.0.0.1:${String(core.port)}/v1`
-      const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
-      const res = await fetch(`${base}/actions/example.ask`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ question: 'Hi?' }),
-      })
-      const { output } = (await res.json()) as { output: { usd: number } }
-
-      const status = (await (await fetch(`${base}/ai/usage`, { headers })).json()) as BudgetStatus
-      expect(status.ledger).toBe('legacy')
-      expect(status.spend.calls).toBe(2)
-      expect(status.spend.todayBySource).toEqual({
-        telegram: expect.closeTo(0.1, 10) as number,
-        'core:example': output.usd,
-      })
-      const lines = (await readFile(join(legacy, 'data', 'ai-usage.jsonl'), 'utf8')).split('\r\n')
-      expect(JSON.parse(lines[1] ?? '')).toMatchObject({ source: 'core:example', usd: output.usd })
-      expect(await new SqliteLedger(core.db).spend(new Date(), systemTimeZone())).toMatchObject({
-        calls: 1,
-        total: output.usd,
-      })
-    } finally {
-      await core.stop('test done')
-      await cleanup()
-    }
   })
 })
 
