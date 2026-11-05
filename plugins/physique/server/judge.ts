@@ -1,0 +1,166 @@
+// "Judge me" (v0.1's physique-ai.ps1): the check-in's photos, and with Compare on the newest
+// inspiration images, sent to Claude through ctx.ai, which prices and caps the call as
+// "core:physique". The owner's consent is checked before this is reached. If Claude declines
+// with the references, it is asked again without them, and the result says so, as in v0.1.
+import {
+  ActionError,
+  type AiContent,
+  type AiImageType,
+  type PluginContext,
+} from '@widgetbutler/sdk'
+import { z } from 'zod'
+import { CATEGORIES } from '../contract.ts'
+
+/** Sonnet 5.5 at effort medium, as v0.1's vision task; output and thinking within 8,000. */
+export const JUDGE_MODEL = 'claude-sonnet-5-5'
+export const JUDGE_MAX_TOKENS = 8_000
+
+/** The API takes images up to 5 MB once base64-encoded: 3.75 MB of bytes. */
+export const MAX_SENT_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
+
+/** v0.1's reply rules, without the JSON shape (structured output gives that). */
+const RULES =
+  'Scores are integers 1-10. Each list item is one or two short sentences. If a body part is not visible, score it from what you can see and say so in physique_notes. Leave vs_inspiration empty unless reference images are provided.'
+
+/** v0.1's words for a judgement against references. */
+const REFS =
+  "The reference images show the target look. Compare the user to them: what's similar, the biggest gaps, and what to change in training, grooming, and style to get closer. Put this comparison in vs_inspiration (3-6 items)."
+
+const Score = z.number().describe('An integer from 1 to 10.')
+export const Judgement = z.object({
+  scores: z.object({
+    shoulders_arms: Score,
+    chest: Score,
+    back_width: Score,
+    midsection: Score,
+    grooming: Score,
+    overall: Score,
+  }),
+  physique_notes: z.array(z.string()),
+  grooming: z.array(z.string()),
+  fashion: z.array(z.string()),
+  priorities: z.array(z.string()),
+  vs_inspiration: z.array(z.string()),
+})
+type Judgement = z.infer<typeof Judgement>
+
+export interface JudgeImage {
+  type: AiImageType
+  data: Uint8Array
+}
+export interface JudgeReference extends JudgeImage {
+  label: string
+  note: string
+}
+
+const KEYS: Record<(typeof CATEGORIES)[number], keyof Judgement['scores']> = {
+  'Shoulders/arms': 'shoulders_arms',
+  Chest: 'chest',
+  'Back width': 'back_width',
+  Midsection: 'midsection',
+  Grooming: 'grooming',
+  Overall: 'overall',
+}
+
+/** v0.1's [math]::Round(clamp(v, 0, 10), 1): halves to even. */
+function score(v: number): number {
+  const scaled = Math.min(10, Math.max(0, v)) * 10
+  const floor = Math.floor(scaled)
+  const diff = scaled - floor
+  const whole = diff > 0.5 ? floor + 1 : diff < 0.5 ? floor : floor % 2 === 0 ? floor : floor + 1
+  return whole / 10
+}
+
+const image = (i: JudgeImage): AiContent => {
+  if (i.data.length > MAX_SENT_BYTES) {
+    throw new ActionError(
+      'photo_too_large',
+      'A photo is too large to send to Claude. Add it again, so the widget can make a smaller copy.',
+      422,
+    )
+  }
+  return { type: 'image', mediaType: i.type, data: Buffer.from(i.data).toString('base64') }
+}
+
+/** What v0.1 stored on the check-in as `ai`, and what the action reports. */
+export interface JudgeResult {
+  scores: Record<string, number>
+  advice: {
+    scores: Record<string, number>
+    physique_notes: string[]
+    grooming: string[]
+    fashion: string[]
+    priorities: string[]
+    vs_inspiration: string[]
+    refs_used: number
+    ref_note: string | null
+  }
+  model: string
+  usd: number
+}
+
+export async function judgePhotos(
+  ctx: PluginContext,
+  opts: { prompt: string; photos: readonly JudgeImage[]; refs: readonly JudgeReference[] },
+): Promise<JudgeResult> {
+  const call = (useRefs: boolean) => {
+    const content: AiContent[] = [
+      {
+        type: 'text',
+        text: `Here are ${String(opts.photos.length)} photo(s) of ME from my check-in. Judge me.`,
+      },
+      ...opts.photos.map(image),
+    ]
+    if (useRefs) {
+      opts.refs.forEach((r, k) => {
+        let label = `REFERENCE image ${String(k + 1)} (target look, NOT me)`
+        if (r.label !== '') label += `: ${r.label}`
+        if (r.note !== '') label += ` - I like: ${r.note}`
+        content.push({ type: 'text', text: label }, image(r))
+      })
+    }
+    return ctx.ai.askJson(Judgement, {
+      model: JUDGE_MODEL,
+      effort: 'medium',
+      maxTokens: JUDGE_MAX_TOKENS,
+      system: `${opts.prompt}\n\n${RULES}${useRefs ? `\n\n${REFS}` : ''}`,
+      messages: [{ role: 'user', content }],
+    })
+  }
+
+  const useRefs = opts.refs.length > 0
+  let usd = 0
+  let refNote: string | null = null
+  let reply
+  try {
+    reply = await call(useRefs)
+  } catch (err) {
+    // Only a refusal with references is retried without them, as v0.1 does.
+    if (!(useRefs && err instanceof ActionError && err.code === 'ai_declined')) throw err
+    reply = await call(false)
+    refNote = `The AI refused with the reference images (${err.message}), so this judgement was done without them. Try different reference images.`
+    ctx.log.info({}, 'judged again without the references')
+  }
+  usd += reply.usd
+  const j = reply.output
+  const scores = Object.fromEntries(CATEGORIES.map((c) => [c, score(j.scores[KEYS[c]])])) as Record<
+    string,
+    number
+  >
+  const refsUsed = useRefs && refNote === null ? opts.refs.length : 0
+  return {
+    scores,
+    advice: {
+      scores,
+      physique_notes: j.physique_notes,
+      grooming: j.grooming,
+      fashion: j.fashion,
+      priorities: j.priorities,
+      vs_inspiration: refsUsed > 0 ? j.vs_inspiration : [],
+      refs_used: refsUsed,
+      ref_note: refNote,
+    },
+    model: reply.model,
+    usd,
+  }
+}
