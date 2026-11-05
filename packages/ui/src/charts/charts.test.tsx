@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BarChart } from './BarChart.tsx'
+import { ComboChart } from './ComboChart.tsx'
 import { Legend, RangePicker } from './ChartControls.tsx'
 import { addDays, dayLabel, daysBetween, shortDate, weekdayIndex, weekStart } from './days.ts'
 import { Heatmap, heatmapDays } from './Heatmap.tsx'
@@ -159,5 +160,53 @@ describe('Legend and RangePicker', () => {
     expect(screen.getByRole('button', { name: '30d' }).getAttribute('aria-pressed')).toBe('false')
     await userEvent.click(screen.getByRole('button', { name: '30d' }))
     expect(onChange).toHaveBeenCalledWith('30d')
+  })
+})
+
+describe('ComboChart', () => {
+  const props = {
+    label: 'Recovery and strain',
+    emptyText: 'No history yet',
+    barMax: 100,
+    barTicks: [0, 50, 100],
+    lineMax: 21,
+    lineTicks: [0, 7, 14, 21],
+  }
+
+  it('says so when no day has a value', () => {
+    render(<ComboChart {...props} days={[{ label: 'Mon', bar: null, line: null }]} />)
+    expect(screen.getByRole('img', { name: 'Recovery and strain' }).textContent).toBe(
+      'No history yet',
+    )
+  })
+
+  it('draws zone-coloured bars with their value inside, and the line over them', () => {
+    const { container } = render(
+      <ComboChart
+        {...props}
+        slots={7}
+        days={[
+          { label: 'Mon', bar: 80, tone: 'good', line: 12.2, title: 'Mon: 80, 12.2' },
+          { label: 'Tue', bar: 5, tone: 'bad', line: null },
+          { label: 'Wed', bar: null, line: 7 },
+        ]}
+      />,
+    )
+    const bars = [...container.querySelectorAll('rect')]
+    expect(bars.map((b) => b.getAttribute('style'))).toEqual([
+      'fill: var(--wb-tone-good);',
+      'fill: var(--wb-tone-bad);',
+    ])
+    expect(bars[0]?.querySelector('title')?.textContent).toBe('Mon: 80, 12.2')
+    // A tall bar carries its value; a short one doesn't.
+    const texts = [...container.querySelectorAll('text')].map((t) => t.textContent)
+    expect(texts).toContain('80')
+    expect(texts).not.toContain('5')
+    // A short history keeps the newest day on the right: three days in the last of 7 slots.
+    const width = 282 - 24 - 20
+    expect(Number(container.querySelectorAll('circle')[1]?.getAttribute('cx'))).toBeCloseTo(
+      24 + (width / 7) * 6.5,
+    )
+    expect(container.querySelector('polyline')?.getAttribute('points')?.split(' ')).toHaveLength(2)
   })
 })

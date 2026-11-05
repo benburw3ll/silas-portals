@@ -9,6 +9,8 @@ Three dials (recovery, strain, sleep) and a 7-day history chart. The widget neve
 
 General widget conventions are in `.claude/skills/create-widget/SKILL.md`.
 
+**Being ported (M6):** `plugins/whoop` runs in shadow mode beside this widget, reading `latest.json` and never calling WHOOP; see its README. Until its cutover, this widget still owns the token and the fetch.
+
 ## Files
 - `widgets/whoop/widget.json`: callers `["whoop"]`. That token is reserved; nothing in the widget calls AI yet.
 - `widgets/whoop/whoop-widget.ps1`: the window. `Render` reads `latest.json`; `Dial`/`SetDial`, `DrawHist`; `StartFetch` launches the fetch.

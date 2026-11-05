@@ -20,9 +20,12 @@ const USAGE = `Usage: cli <command>
   doctor                               Check the data home, database, keys, secrets, profile,
                                        AI spend, the running core and v0.1. Exits 1 on a failure.
   secrets list                         Names of the stored secrets (never their values).
-  secrets import-legacy [--overwrite] [--with-telegram]
-                                       Copy v0.1's Claude and Hue secrets and the dev bot's token;
-                                       the live bot's token only with --with-telegram (cutover).
+  secrets import-legacy [--overwrite] [--with-telegram] [--with-whoop-tokens]
+                                       Copy v0.1's Claude, Hue and WHOOP client secrets and the dev
+                                       bot's token. Only at their cutovers: the live bot's token
+                                       (--with-telegram) and WHOOP's rotating tokens
+                                       (--with-whoop-tokens: needs v0.1's WHOOP widget stopped,
+                                       and renames v0.1's file to .migrated).
   plugins list                         Each plugin, the v0.1 widget it replaces and its mode.
   plugins mode <id> shadow|write       Cut a plugin over from v0.1 (write) or roll it back
                                        (shadow), then restart the shell (ADR-0012).
@@ -131,18 +134,30 @@ async function run(args: readonly string[]): Promise<number> {
 
   const overwrite = rest.length === 1 && rest[0] === '--overwrite'
   const flags = new Set(rest)
-  const secretFlags = ['--overwrite', '--with-telegram']
+  const secretFlags = ['--overwrite', '--with-telegram', '--with-whoop-tokens']
   if (
     command === 'secrets' &&
     sub === 'import-legacy' &&
     rest.every((f) => secretFlags.includes(f)) &&
     flags.size === rest.length
   ) {
-    const opts = { overwrite: flags.has('--overwrite'), withTelegram: flags.has('--with-telegram') }
-    for (const r of await importSecrets(config, opts)) {
-      console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file})`)
+    const opts = {
+      overwrite: flags.has('--overwrite'),
+      withTelegram: flags.has('--with-telegram'),
+      withWhoopTokens: flags.has('--with-whoop-tokens'),
     }
-    return 0
+    let refused = false
+    for (const r of await importSecrets(config, opts)) {
+      const note =
+        r.status === 'running'
+          ? "; stop v0.1's widget through its hub first"
+          : r.name === 'whoop.tokens' && r.status === 'imported'
+            ? "; v0.1's file renamed to .migrated"
+            : ''
+      refused ||= r.status === 'running'
+      console.log(`${r.status.padEnd(8)}  ${r.name}  (from secrets\\${r.file}${note})`)
+    }
+    return refused ? 1 : 0
   }
 
   if (command === 'assistant' && sub === 'import-legacy' && (rest.length === 0 || overwrite)) {

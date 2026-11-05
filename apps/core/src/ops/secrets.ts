@@ -3,7 +3,11 @@
 // from the database when it needs it.
 import type { Config } from '../config.ts'
 import { resolvePaths } from '../paths.ts'
-import { importLegacySecrets, type ImportReport } from '../secrets/import-legacy.ts'
+import {
+  importLegacySecrets,
+  importLegacyWhoopTokens,
+  type ImportReport,
+} from '../secrets/import-legacy.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore, type SecretInfo } from '../secrets/store.ts'
@@ -25,8 +29,15 @@ export const listSecrets = (config: Config): Promise<SecretInfo[]> =>
 
 export async function importSecrets(
   config: Config,
-  opts: { overwrite: boolean; withTelegram: boolean },
+  opts: { overwrite: boolean; withTelegram: boolean; withWhoopTokens?: boolean },
 ): Promise<ImportReport[]> {
   const root = legacyRootOf(config)
-  return await withStore(config, (store) => importLegacySecrets(store, root, opts))
+  return await withStore(config, async (store) => {
+    const reports = await importLegacySecrets(store, root, opts)
+    // WHOOP's cutover: its rotating tokens, after the static secrets (its client among them).
+    if (opts.withWhoopTokens === true) {
+      reports.push(await importLegacyWhoopTokens(store, root, { overwrite: opts.overwrite }))
+    }
+    return reports
+  })
 }

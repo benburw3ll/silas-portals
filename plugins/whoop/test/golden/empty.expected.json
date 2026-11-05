@@ -1,0 +1,38 @@
+{
+  "status": "ok",
+  "updated_at": "2026-11-04T18:40:36.5679965-06:00",
+  "recovery": {
+    "score": null,
+    "hrv_ms": {},
+    "resting_hr": null,
+    "spo2": null,
+    "skin_temp_c": null,
+    "score_state": null,
+    "cycle_id": null,
+    "created_at": null
+  },
+  "strain": {
+    "day_strain": {},
+    "kilojoule": null,
+    "avg_hr": null,
+    "max_hr": null,
+    "cycle_start": null,
+    "cycle_end": null,
+    "score_state": null
+  },
+  "history": [],
+  "stress": {
+    "available": false,
+    "score": null,
+    "note": "WHOOP Stress Monitor (0-3) is not exposed by the WHOOP developer API v2; no stress endpoint or field exists."
+  },
+  "sleep": {
+    "performance_pct": null,
+    "hours_slept": null,
+    "efficiency_pct": {},
+    "respiratory_rate": null,
+    "start": null,
+    "end": null,
+    "score_state": null
+  }
+}
