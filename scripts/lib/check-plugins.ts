@@ -520,7 +520,8 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
 
 /**
  * Problems across every plugin together (ADR-0026): each `listens` topic is some plugin's event
- * (or core's). An unknown topic fails; one named by an old alias is only a warning.
+ * (or core's), and each `uses` name some plugin's action. An unknown one fails; one named by an
+ * old alias is only a warning.
  */
 export async function listensAcross(
   dirs: readonly string[],
@@ -537,8 +538,8 @@ export async function listensAcross(
       continue
     }
   }
-  const { listensTargets } = await import('../../apps/core/src/plugins/registry.ts')
-  return listensTargets(defs as never).map(({ plugin, topic, problem }) =>
+  const { listensTargets, usesTargets } = await import('../../apps/core/src/plugins/registry.ts')
+  const listens = listensTargets(defs as never).map(({ plugin, topic, problem }) =>
     problem === 'alias'
       ? {
           plugin,
@@ -551,4 +552,15 @@ export async function listensAcross(
           fatal: true,
         },
   )
+  // Each `uses` name is some plugin's action (#157); an old alias still works, with a warning.
+  const uses = usesTargets(defs as never).map(({ plugin, action, problem }) =>
+    problem === 'alias'
+      ? {
+          plugin,
+          problem: `"uses" names "${action}", an old alias: name the action now`,
+          fatal: false,
+        }
+      : { plugin, problem: `"uses" names "${action}", which no plugin declares`, fatal: true },
+  )
+  return [...listens, ...uses]
 }

@@ -35,3 +35,10 @@ export const deeper = (cause: Cause, step: string): Cause => ({
   depth: cause.depth + 1,
   chain: [...cause.chain, step],
 })
+
+/**
+ * The cause of a portal's ctx.call (#157): one level deeper, the chain unchanged, since it
+ * lists only listeners and automations. A call whose cause is past MAX_DEPTH is refused with
+ * `loop`, as an event at MAX_DEPTH reaches no listener: nothing runs deeper than MAX_DEPTH.
+ */
+export const called = (cause: Cause): Cause => ({ ...cause, depth: cause.depth + 1 })

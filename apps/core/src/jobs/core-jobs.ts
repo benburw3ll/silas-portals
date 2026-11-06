@@ -4,6 +4,7 @@ import type { DailySummary } from '../daily/summary.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
 import type { Paths } from '../paths.ts'
+import type { CallAudit } from '../plugins/audit.ts'
 import type { ScheduledJob } from './scheduler.ts'
 
 export function coreJobs(deps: {
@@ -13,6 +14,8 @@ export function coreJobs(deps: {
   key: Buffer
   log: Logger
   daily: DailySummary
+  /** The call audit (#157), trimmed daily; no trim job without it. */
+  audit?: CallAudit
 }): ScheduledJob[] {
   return [
     {
@@ -44,6 +47,26 @@ export function coreJobs(deps: {
       timeoutMs: 5 * 60_000,
       run: async (signal, scheduledFor) => {
         await deps.daily.nightly(scheduledFor, signal)
+      },
+    },
+    ...auditJobs(deps.audit, deps.log),
+  ]
+}
+
+/** Drops call audit rows older than 30 days (#157, ADR-0026). */
+function auditJobs(audit: CallAudit | undefined, log: Logger): ScheduledJob[] {
+  if (audit === undefined) return []
+  return [
+    {
+      name: 'core.auditTrim',
+      description: 'Drops call audit rows older than 30 days.',
+      schedule: '25 0 * * *',
+      catchUp: true,
+      timeoutMs: 60_000,
+      quiet: true,
+      run: async () => {
+        const gone = await audit.trim(new Date())
+        if (gone > 0) log.info({ gone }, 'call audit trimmed')
       },
     },
   ]

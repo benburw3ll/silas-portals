@@ -1,0 +1,55 @@
+// The call audit (ADR-0026, #157): one row per write and per refused call a portal or an
+// automation made to another portal's action. Metadata only, never the input, the output or an
+// error's message, so nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
+import { desc, lt } from 'drizzle-orm'
+import type { Db } from '../db/client.ts'
+import { callAudit } from '../db/schema/core.ts'
+
+/** How long rows are kept. */
+export const AUDIT_DAYS = 30
+/** The most rows GET /v1/audit answers at once. */
+export const MAX_AUDIT_ROWS = 500
+
+export interface AuditRow {
+  at: string
+  callerKind: 'plugin' | 'automation'
+  callerId: string
+  action: string
+  /** `ok` or the error code. */
+  outcome: string
+  ms: number
+  causeId: string
+  depth: number
+}
+
+export class CallAudit {
+  readonly #db: Db
+
+  constructor(db: Db) {
+    this.#db = db
+  }
+
+  async record(row: AuditRow): Promise<void> {
+    await this.#db.orm.insert(callAudit).values(row)
+  }
+
+  /** The newest rows first, at most `limit`. */
+  async newest(limit: number): Promise<AuditRow[]> {
+    const rows = await this.#db.orm
+      .select()
+      .from(callAudit)
+      .orderBy(desc(callAudit.id))
+      .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_AUDIT_ROWS))
+    return rows.map(({ id: _id, ...row }) => row as AuditRow)
+  }
+
+  /** Drops the rows older than AUDIT_DAYS; answers how many went. */
+  async trim(now: Date): Promise<number> {
+    const before = new Date(now.getTime() - AUDIT_DAYS * 86_400_000).toISOString()
+    const gone = await this.#db.orm
+      .delete(callAudit)
+      .where(lt(callAudit.at, before))
+      .returning({ id: callAudit.id })
+    return gone.length
+  }
+}

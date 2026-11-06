@@ -52,7 +52,11 @@ export function heldHandler(deps: {
         lines.push(`⚠️ ${label}: not run, the owner set it to Never.`)
         continue
       }
-      const outcome = await deps.host.call(call.action, call.input, { via: 'assistant', signal })
+      const outcome = await deps.host.call(call.action, call.input, {
+        via: 'assistant',
+        signal,
+        caller: { kind: 'assistant', id: 'held' },
+      })
       if (outcome.ok) {
         lines.push(`✅ ${label}`)
       } else {

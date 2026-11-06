@@ -1,6 +1,6 @@
 // Starts and stops one core instance. main.ts wires it to the process; tests drive it directly.
 import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-server'
-import type { PluginDef } from '@silas/sdk'
+import { ownerOf, type PluginDef } from '@silas/sdk'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
@@ -42,11 +42,12 @@ import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './op
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
 import { ExportService } from './plugins/exports.ts'
+import { CallAudit } from './plugins/audit.ts'
 import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
-import { listensTargets, PluginRegistry } from './plugins/registry.ts'
+import { listensTargets, PluginRegistry, usesTargets } from './plugins/registry.ts'
 import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
@@ -164,6 +165,7 @@ async function startLocked(
   let alerts: AlertService
   let masters: MasterStore
   let daily: DailySummary
+  let audit: CallAudit
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -213,6 +215,7 @@ async function startLocked(
     )
     assistantName = () => assistantStore.get().name
     masters = await MasterStore.open(db)
+    audit = new CallAudit(db)
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
     // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
@@ -259,6 +262,12 @@ async function startLocked(
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
       alerts,
       extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
+      audit,
+      // Read afresh for each call, like the assistant does per message (ADR-0025).
+      ownerMay: async (action) => {
+        await masters.refresh()
+        return masters.values(ownerOf(action)).may[action]
+      },
     })
     daily = new DailySummary({ db, host: plugins, log, timeZone, bus })
     assistant = new Assistant({
@@ -287,7 +296,7 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, paths, key: masterKey, log, daily }),
+      ...coreJobs({ db, paths, key: masterKey, log, daily, audit }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]
@@ -322,6 +331,13 @@ async function startLocked(
       unknown ? 'listens to an unknown event' : 'listens to an off portal',
     )
   }
+  // A `uses` target that doesn't run here is logged once; a call to it answers `portal_off`.
+  const knownUses = usesTargets(compiled)
+  for (const { plugin, action, problem } of usesTargets(registry.plugins)) {
+    if (problem === 'alias') continue // resolved; `pnpm check` warns about it
+    const unknown = knownUses.some((t) => t.action === action && t.problem === 'unknown')
+    log.warn({ plugin, action }, unknown ? 'uses an unknown action' : 'uses an off portal')
+  }
 
   let port = 0
   const startedAt = Date.now()
@@ -341,6 +357,7 @@ async function startLocked(
     alerts,
     masters,
     daily,
+    audit,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

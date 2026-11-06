@@ -287,7 +287,9 @@ export class TerminalChat {
         return
       }
     }
-    const out = await this.core.plugins.call(name, input)
+    const out = await this.core.plugins.call(name, input, {
+      caller: { kind: 'telegram', id: 'terminal' },
+    })
     if (out.ok) {
       const shown = out.output === undefined ? 'nothing' : JSON.stringify(out.output)
       this.#print(`→ ${shown.length > OUTPUT_CHARS ? `${shown.slice(0, OUTPUT_CHARS)}…` : shown}`)

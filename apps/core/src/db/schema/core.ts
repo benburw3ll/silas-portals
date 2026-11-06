@@ -233,3 +233,28 @@ export const dailySummary = sqliteTable('daily_summary', {
   lines: text('lines', { mode: 'json' }).$type<Record<string, DailyLine>>().notNull(),
   builtAt: text('built_at').notNull(),
 })
+
+/**
+ * Calls a portal or an automation made to another portal's action (ADR-0026, #157): one row
+ * per write and per refused call, never a read that ran. Metadata only: never the input, the
+ * output or an error's message. `outcome` is `ok` or the error code. Rows go after 30 days
+ * (`core.auditTrim`). The table's class is `general` (ADR-0020 rule 8).
+ */
+export const callAudit = sqliteTable(
+  'call_audit',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    at: text('at').notNull(),
+    /** `plugin` or `automation`. */
+    callerKind: text('caller_kind').notNull(),
+    /** The calling plugin's id, or the automation's. */
+    callerId: text('caller_id').notNull(),
+    action: text('action').notNull(),
+    outcome: text('outcome').notNull(),
+    ms: integer('ms').notNull(),
+    /** The chain's origin id and the call's depth in it. */
+    causeId: text('cause_id').notNull(),
+    depth: integer('depth').notNull(),
+  },
+  (t) => [index('call_audit_at').on(t.at)],
+)
