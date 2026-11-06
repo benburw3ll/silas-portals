@@ -48,6 +48,10 @@ export const Health = z.object({
       commitTime: z.string().nullable(),
     })
     .optional(),
+  /** The Telegram poller's state, its cause and since when (#193, #195); missing from older cores. */
+  telegram: z.string().optional(),
+  telegramReason: z.string().nullable().optional(),
+  telegramSince: z.string().nullable().optional(),
 })
 
 /** GET /v1/plugins: the plugins core loaded. */
@@ -91,11 +95,16 @@ export const Jobs = z.object({
 export const coreKey = (path: string) => ['wb-core', path] as const
 
 /** GETs one of core's routes, cached like any query. */
-export function useCoreGet<S extends z.ZodType>(path: string, schema: S) {
+export function useCoreGet<S extends z.ZodType>(
+  path: string,
+  schema: S,
+  opts: { refetchMs?: number } = {},
+) {
   const client = useCore()
   return useQuery<z.output<S>, CoreError>({
     queryKey: coreKey(path),
     queryFn: ({ signal }) => client.request('GET', path, schema, { signal }),
+    refetchInterval: opts.refetchMs ?? false,
   })
 }
 

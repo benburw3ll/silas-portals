@@ -65,6 +65,16 @@
   white-space: nowrap;
 }
 
+/* Telegram has failed for a while (#195): the phone can't say so, so every hub page does. */
+.notice {
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  border: 1px solid #6b5a2a;
+  border-radius: 8px;
+  background: #2a2417;
+  color: #f0d78c;
+}
+
 .main {
   max-width: 760px;
   padding: 20px;
