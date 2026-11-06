@@ -1,6 +1,6 @@
 // The narrow slice of the Telegram Bot API core uses (ADR-0011), so tests and dev runs can swap in
-// a fake and never reach Telegram. Updates come from outside, so they are checked with zod and
-// anything unexpected is dropped. The bot token is part of every URL, so URLs are never logged
+// a fake and never reach Telegram. Updates come from outside, so they are checked with zod. The
+// bot token is part of every URL, so URLs are never logged
 // and the token is added to the scrubber.
 import { z } from 'zod'
 import type { Scrubber } from '../secrets/scrubber.ts'
@@ -11,31 +11,76 @@ export const TELEGRAM_KEY_SECRETS = {
   dev: 'telegram.dev-bot-token',
 } as const
 
-const Chat = z.object({ id: z.number(), type: z.string() })
+// Telegram adds fields and kinds over time, so parsing is lenient (#196): only an update's id and a
+// message's id and chat must fit. Any other field that doesn't is read as missing, and a kind
+// core doesn't know is still a message it answers.
+const Chat = z.object({ id: z.number(), type: z.string().catch('') })
 const From = z.object({ username: z.string().optional(), first_name: z.string().optional() })
+const opt = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
+/** A field whose content core doesn't read: only whether it is there. */
+const present = opt(z.unknown())
+
+/** The earlier message a reply quotes: only its words are read. */
+const Quoted = z.object({ text: opt(z.string()), caption: opt(z.string()) })
 
 export const TgMessage = z.object({
   message_id: z.number(),
   chat: Chat,
-  from: From.optional(),
-  text: z.string().optional(),
+  from: opt(From),
+  /** Unix seconds when it was sent. */
+  date: opt(z.number()),
+  /** Unix seconds of the last edit, on an edited message. */
+  edit_date: opt(z.number()),
+  text: opt(z.string()),
+  /** A photo's, a document's or another file's words; core reads it as the message's text. */
+  caption: opt(z.string()),
+  /** The message this one replies to. */
+  reply_to_message: opt(Quoted),
   /** Present when the message is a photo; its text is then the caption. */
-  photo: z.array(z.unknown()).optional(),
+  photo: opt(z.array(z.unknown())),
+  // Kinds Silas can't read yet (kinds.ts names them); only their presence is kept in mind.
+  animation: present,
+  audio: present,
+  contact: present,
+  dice: present,
+  document: present,
+  location: present,
+  poll: present,
+  sticker: present,
+  venue: present,
+  video: present,
+  video_note: present,
+  voice: present,
 })
 export type TgMessage = z.output<typeof TgMessage>
 
 export const TgUpdate = z.object({
   update_id: z.number(),
-  message: TgMessage.optional(),
-  callback_query: z
-    .object({
+  message: opt(TgMessage),
+  /** A message the owner edited after sending it (#196). */
+  edited_message: opt(TgMessage),
+  callback_query: opt(
+    z.object({
       id: z.string(),
-      data: z.string().optional(),
-      message: TgMessage.optional(),
-    })
-    .optional(),
+      data: opt(z.string()),
+      message: opt(TgMessage),
+    }),
+  ),
 })
 export type TgUpdate = z.output<typeof TgUpdate>
+
+/**
+ * getUpdates' result as updates. One that doesn't fit at all is kept as its bare id, so the poller
+ * still moves its offset past it and Telegram doesn't send it again at once.
+ */
+export function parseUpdates(result: unknown): TgUpdate[] {
+  return (Array.isArray(result) ? result : []).flatMap((u) => {
+    const update = TgUpdate.safeParse(u)
+    if (update.success) return [update.data]
+    const bare = z.object({ update_id: z.number() }).safeParse(u)
+    return bare.success ? [{ update_id: bare.data.update_id }] : []
+  })
+}
 
 export interface Button {
   text: string
@@ -151,14 +196,15 @@ export function telegramClient(
     async getUpdates(offset, timeoutSec, signal) {
       const result = await call(
         'getUpdates',
-        { offset, timeout: timeoutSec, allowed_updates: ['message', 'callback_query'] },
+        {
+          offset,
+          timeout: timeoutSec,
+          allowed_updates: ['message', 'edited_message', 'callback_query'],
+        },
         // Telegram holds the request up to timeoutSec; allow a little more before giving up.
         AbortSignal.any([signal, AbortSignal.timeout((timeoutSec + 15) * 1000)]),
       )
-      return (Array.isArray(result) ? result : []).flatMap((u) => {
-        const update = TgUpdate.safeParse(u)
-        return update.success ? [update.data] : []
-      })
+      return parseUpdates(result)
     },
     async sendMessage(body) {
       const sent = z.object({ message_id: z.number() }).safeParse(await call('sendMessage', body))
