@@ -1,5 +1,5 @@
-// Each alert's switch and options (ADR-0015), as `settings` rows (owner "alerts", key = the
-// alert's name). Read from the database on every use, so `cli alerts` and the hub change a
+// Each alert's switch, options (ADR-0015) and what it does in quiet hours (#209), as `settings`
+// rows (owner "alerts", key = the alert's name). Read from the database on every use, so `cli alerts` and the hub change a
 // running core at once. Stored values are read leniently: an option that no longer fits the
 // alert's schema falls back to its default. Changes are strict.
 import type { AlertDef } from '@silas/sdk'
@@ -7,24 +7,29 @@ import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
+import { DEFAULT_QUIET_MODE, QUIET_MODES, type QuietMode } from './delivery.ts'
 
 const OWNER = 'alerts'
 
 const Saved = z.object({
   on: z.boolean().optional().catch(undefined),
   options: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  quiet: z.enum(QUIET_MODES).optional().catch(undefined),
 })
 
 export interface AlertSetting {
   on: boolean
   /** Every option, defaults filled in. */
   options: Record<string, unknown>
+  /** What it does when raised in quiet hours: by default it's held until they end. */
+  quiet: QuietMode
 }
 
 export interface AlertPatch {
   on?: boolean
   /** Only the options to change. */
   options?: Record<string, unknown>
+  quiet?: QuietMode
 }
 
 /** A change that doesn't fit the alert: the message names the option. */
@@ -60,7 +65,11 @@ export class AlertSettings {
       .where(and(eq(settings.owner, OWNER), eq(settings.key, def.name)))
     const saved = Saved.safeParse(row?.value ?? {})
     const value = saved.success ? saved.data : {}
-    return { on: value.on ?? def.defaultOn, options: lenient(def, value.options) }
+    return {
+      on: value.on ?? def.defaultOn,
+      options: lenient(def, value.options),
+      quiet: value.quiet ?? DEFAULT_QUIET_MODE,
+    }
   }
 
   async update(def: AlertDef, patch: AlertPatch, at = new Date()): Promise<AlertSetting> {
@@ -79,7 +88,10 @@ export class AlertSettings {
       }
       options = def.options.parse({ ...current.options, ...changes.data })
     }
-    const value = { on: patch.on ?? current.on, options }
+    if (patch.quiet !== undefined && !QUIET_MODES.includes(patch.quiet)) {
+      throw new AlertSettingError(`"quiet" is one of ${QUIET_MODES.join(', ')}.`)
+    }
+    const value = { on: patch.on ?? current.on, options, quiet: patch.quiet ?? current.quiet }
     const updatedAt = at.toISOString()
     await this.#db.orm
       .insert(settings)

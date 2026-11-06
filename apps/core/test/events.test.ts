@@ -204,7 +204,12 @@ describe('the running core', () => {
       whoop: ['whoop.fetch'],
     }
     const expected = PLUGINS.flatMap((p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name))
-    expect(jobs.map((j) => j.name)).toEqual(['core.backup', 'core.alive', ...expected])
+    expect(jobs.map((j) => j.name)).toEqual([
+      'core.backup',
+      'core.alive',
+      'core.alerts',
+      ...expected,
+    ])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
   })
 
