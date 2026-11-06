@@ -249,7 +249,7 @@ describe('masters in the prompt', () => {
     const plugins = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => `portal-${id}`).map(big)
     const { app } = await setup(plugins)
     const system = app.assistant.prompt().system
-    const masters = system.slice(system.indexOf("What each area's master holds"))
+    const masters = system.slice(system.indexOf("What each portal's master holds"))
     expect(masters.length).toBeLessThan(MASTERS_CHARS + 200)
     expect(masters).toMatch(/Portal-f/)
   })

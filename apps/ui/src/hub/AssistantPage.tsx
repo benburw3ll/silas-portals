@@ -13,6 +13,7 @@ import {
   AlertView,
   AskOutput,
   AssistantView,
+  COACH_TONES,
   coreKey,
   DailyView,
   MastersView,
@@ -21,6 +22,7 @@ import {
   TelegramView,
   useCoreGet,
   type AssistantSettings,
+  type CoachTone,
   type PortalStatus,
 } from './api.ts'
 import styles from './Hub.module.css'
@@ -125,10 +127,20 @@ interface DraftProps {
   setDraft: (next: AssistantSettings) => void
 }
 
-/** What the assistant is called and how it sounds (ADR-0018); one line each, as core keeps them. */
+/** What each of the coach's tones (#144) sounds like; core holds each as one fixed sentence. */
+const TONE_TEXT: Record<CoachTone, string> = {
+  gentle: 'Gentle: warm and patient',
+  steady: 'Steady: calm and matter-of-fact',
+  direct: 'Direct: plain and to the point',
+}
+
+/**
+ * What the assistant is called, its tone and how it sounds (ADR-0018, #144); one line each, as
+ * core keeps them.
+ */
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
-    <Card title="Name and voice" accent="gold">
+    <Card title="Name, tone and voice" accent="gold">
       <div className={styles.row}>
         <label className={styles.field}>
           Name
@@ -139,6 +151,23 @@ function NameCard({ draft, setDraft }: DraftProps) {
               setDraft({ ...draft, name: e.currentTarget.value })
             }}
           />
+        </label>
+        <label className={styles.field}>
+          Tone
+          <select
+            value={draft.coach.tone}
+            onChange={(e) => {
+              const value = e.currentTarget.value
+              const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
+              setDraft({ ...draft, coach: { ...draft.coach, tone } })
+            }}
+          >
+            {COACH_TONES.map((tone) => (
+              <option key={tone} value={tone}>
+                {TONE_TEXT[tone]}
+              </option>
+            ))}
+          </select>
         </label>
       </div>
       <label className={styles.field}>
@@ -155,7 +184,8 @@ function NameCard({ draft, setDraft }: DraftProps) {
       </label>
       <p className={styles.muted}>
         The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
-        profile too, run <code>cli telegram profile</code> once it’s saved.
+        profile too, run <code>cli telegram profile</code> once it’s saved. Every tone keeps the
+        built-in rules: brief, encouraging, and never shaming.
       </p>
     </Card>
   )
@@ -515,7 +545,7 @@ function AlertsCard() {
     <Card title="Alerts" accent="warn">
       {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
       {data?.alerts.length === 0 && (
-        <p className={styles.muted}>No widget sends alerts from here yet.</p>
+        <p className={styles.muted}>No portal sends alerts from here yet.</p>
       )}
       {data?.alerts.map((a) => (
         <div key={a.name} className={styles.group}>

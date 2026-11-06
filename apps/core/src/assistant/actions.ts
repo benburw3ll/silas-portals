@@ -27,9 +27,10 @@ export const rulesAction = defineAction({
   label: 'Learn rules in a chat',
   description:
     "The owner's standing rules for you: list them, add one, or switch one on or off. Add only " +
-    'when the owner explicitly asks you to remember something or to behave differently from now ' +
-    'on ("from now on ...", "always ...", "stop ..."), written as one short instruction in their ' +
-    "words. For on and off, pass the rule's number or id from the list.",
+    'when the owner explicitly asks you to behave differently from now on ("from now on ...", ' +
+    '"always ...", "never ...", "stop ..."), written as one short instruction in their words. ' +
+    'Never for "remember ...": that is a fact to keep, not a rule. For on and off, pass the ' +
+    "rule's number or id from the list.",
   input: z.object({
     action: z.enum(['list', 'add', 'on', 'off']).describe('What to do with the rules'),
     text: z.string().optional().describe('The rule, for add'),
