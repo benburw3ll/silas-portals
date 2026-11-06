@@ -29,7 +29,8 @@ import { AiResponseError, type AiClient } from './client.ts'
 import { coreSource } from './ledger.ts'
 import { costUsd, isPricedModel, worstCaseUsage } from './pricing.ts'
 
-export const DEFAULT_MODEL: AiModel = 'claude-opus-5-5'
+/** A call that names no model gets the cheapest; a plugin that needs more names its own (#139). */
+export const DEFAULT_MODEL: AiModel = 'claude-haiku-5-5'
 
 /** Every model core offers allows this much output. */
 const MAX_OUTPUT_TOKENS = 128_000

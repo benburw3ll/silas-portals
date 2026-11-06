@@ -12,7 +12,13 @@ const SETTINGS: AssistantSettings = {
   rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
   tools: {},
   limits: { asksPerDay: 50, memoryTurns: 6 },
-  model: { model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096 },
+  model: {
+    chat: 'claude-haiku-5-5',
+    escalation: 'claude-sonnet-5-5',
+    effort: 'low',
+    maxTokens: 4096,
+  },
+  escalation: { on: true, words: ['why', 'compare'], longChars: 600, sticky: true },
   aboutMe: false,
 }
 
@@ -132,6 +138,8 @@ function fakeCore() {
             rounds: 2,
             usd: 0.0123,
             stop: 'answered',
+            model: 'claude-sonnet-5-5',
+            reason: 'explicit',
           },
         }),
       )
@@ -253,7 +261,7 @@ describe('the Assistant tab', () => {
     expect((first as HTMLInputElement).value).toBe('Keep it short.')
   })
 
-  it('asks the assistant from “Try it”, and shows the answer, tools and cost', async () => {
+  it('asks the assistant from “Try it”, and shows the answer, model, reason, tools and cost', async () => {
     const core = show()
     fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
       target: { value: 'Kitchen?' },
@@ -261,7 +269,17 @@ describe('the Assistant tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     const answer = await screen.findByRole('region', { name: 'Answer' })
     expect(answer.textContent).toContain('The kitchen is on.')
+    expect(answer.textContent).toContain('claude-sonnet-5-5 (you picked it)')
     expect(answer.textContent).toContain('Tools: lights_status · 2 rounds · $0.0123')
-    expect(core.asks).toEqual([{ text: 'Kitchen?' }])
+    fireEvent.change(screen.getByLabelText('Model for this message'), {
+      target: { value: 'claude-sonnet-5-5' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    await waitFor(() => {
+      expect(core.asks).toEqual([
+        { text: 'Kitchen?' },
+        { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
+      ])
+    })
   })
 })

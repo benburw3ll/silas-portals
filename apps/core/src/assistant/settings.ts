@@ -2,7 +2,7 @@
 // (ADR-0018), the owner's rules, the tools switched off, the limits and the model. Stored rows
 // are read leniently, cleaned the way v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
 // so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
-import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort } from '@silas/sdk'
+import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort, type AiModel } from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_RULES = 50
@@ -36,7 +36,21 @@ export interface AssistantSettings {
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
   limits: { asksPerDay: number; memoryTurns: number }
-  model: { model: (typeof AI_MODELS)[number]; effort: AiEffort; maxTokens: number }
+  /**
+   * The chat model for a plain message, the one a message escalates to (#139), and the effort
+   * and length both run with. Effort is always sent: Haiku 5.5's API default is `medium`.
+   */
+  model: { chat: AiModel; escalation: AiModel; effort: AiEffort; maxTokens: number }
+  /** When a message runs on the escalation model instead of the chat model (route.ts). */
+  escalation: {
+    on: boolean
+    /** Words or phrases that ask for analysis, matched as whole words in any case. */
+    words: string[]
+    /** A message longer than this many characters escalates. */
+    longChars: number
+    /** A follow-up within minutes of an escalated turn stays on its model. */
+    sticky: boolean
+  }
   /** Send the profile's "about me" text with every message. */
   aboutMe: boolean
 }
@@ -45,13 +59,49 @@ export const LIMITS = {
   asksPerDay: { min: 1, max: 500, default: 50 },
   memoryTurns: { min: 0, max: 20, default: 6 },
   maxTokens: { min: 1024, max: 16_000, default: 4096 },
+  longChars: { min: 50, max: 4000, default: 600 },
 } as const
 
-/** v0.1's chat settings: Sonnet 5.5 at low effort. */
+export const MAX_WORDS = 30
+export const MAX_WORD_LEN = 40
+
+/** Haiku 5.5 for a plain message, Sonnet 5.5 when one needs more, both at low effort (#139). */
 export const DEFAULT_MODEL: AssistantSettings['model'] = {
-  model: 'claude-sonnet-5-5',
+  chat: 'claude-haiku-5-5',
+  escalation: 'claude-sonnet-5-5',
   effort: 'low',
   maxTokens: LIMITS.maxTokens.default,
+}
+
+export const DEFAULT_ESCALATION: AssistantSettings['escalation'] = {
+  on: true,
+  words: [
+    'why',
+    'compare',
+    'trend',
+    'pattern',
+    'analyse',
+    'analyze',
+    'insight',
+    'advice',
+    'should I',
+  ],
+  longChars: LIMITS.longChars.default,
+  sticky: true,
+}
+
+/** Analysis words, one line each, deduplicated in any case and capped. */
+function cleanWords(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_ESCALATION.words]
+  const seen = new Set<string>()
+  const words: string[] = []
+  for (const w of raw) {
+    const word = oneLine(w).slice(0, MAX_WORD_LEN)
+    if (word === '' || seen.has(word.toLowerCase())) continue
+    seen.add(word.toLowerCase())
+    words.push(word)
+  }
+  return words.slice(0, MAX_WORDS)
 }
 
 /**
@@ -116,7 +166,8 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
     .slice(0, MAX_RULES)
   const limits = obj(s.limits)
   const model = obj(s.model)
-  const { asksPerDay, memoryTurns, maxTokens } = LIMITS
+  const escalation = obj(s.escalation)
+  const { asksPerDay, memoryTurns, maxTokens, longChars } = LIMITS
   return {
     name: oneLine(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
     voice: oneLine(s.voice).slice(0, MAX_VOICE_LEN),
@@ -135,11 +186,21 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       ),
     },
     model: {
-      model: oneOf(AI_MODELS, model.model, DEFAULT_MODEL.model),
+      chat: oneOf(AI_MODELS, model.chat, DEFAULT_MODEL.chat),
+      // A row from before #139 named one model for every turn: it becomes the escalation model.
+      escalation: oneOf(AI_MODELS, model.escalation ?? model.model, DEFAULT_MODEL.escalation),
       effort: oneOf(AI_EFFORTS, model.effort, DEFAULT_MODEL.effort),
       maxTokens: Math.round(
         clamp(model.maxTokens, maxTokens.min, maxTokens.max, maxTokens.default),
       ),
+    },
+    escalation: {
+      on: escalation.on !== false,
+      words: cleanWords(escalation.words),
+      longChars: Math.round(
+        clamp(escalation.longChars, longChars.min, longChars.max, longChars.default),
+      ),
+      sticky: escalation.sticky !== false,
     },
     aboutMe: s.aboutMe === true,
   }
@@ -191,9 +252,18 @@ export const SettingsPatch = z
       .partial(),
     model: z
       .strictObject({
-        model: z.enum(AI_MODELS),
+        chat: z.enum(AI_MODELS),
+        escalation: z.enum(AI_MODELS),
         effort: z.enum(AI_EFFORTS),
         maxTokens: z.int().min(LIMITS.maxTokens.min).max(LIMITS.maxTokens.max),
+      })
+      .partial(),
+    escalation: z
+      .strictObject({
+        on: z.boolean(),
+        words: z.array(oneLineText(1, MAX_WORD_LEN, 'a word')).max(MAX_WORDS),
+        longChars: z.int().min(LIMITS.longChars.min).max(LIMITS.longChars.max),
+        sticky: z.boolean(),
       })
       .partial(),
     aboutMe: z.boolean(),
@@ -201,7 +271,10 @@ export const SettingsPatch = z
   .partial()
 export type SettingsPatch = z.output<typeof SettingsPatch>
 
-/** Applies a checked patch: limits and model field by field, everything else replaced whole. */
+/**
+ * Applies a checked patch: limits, model and escalation field by field, everything else
+ * replaced whole.
+ */
 export function applyPatch(
   s: AssistantSettings,
   patch: SettingsPatch,
@@ -213,6 +286,7 @@ export function applyPatch(
       ...patch,
       limits: { ...s.limits, ...patch.limits },
       model: { ...s.model, ...patch.model },
+      escalation: { ...s.escalation, ...patch.escalation },
     },
     today,
   )

@@ -77,6 +77,107 @@ const ask = (t: Awaited<ReturnType<typeof testApp>>, text: string) =>
 const resultsOf = (req: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
   (req?.messages.at(-1)?.content as Anthropic.ToolResultBlockParam[] | undefined) ?? []
 
+describe('model routing (#139)', () => {
+  const HAIKU = 'claude-haiku-5-5'
+  const SONNET = 'claude-sonnet-5-5'
+  const models = (t: Awaited<ReturnType<typeof testApp>>) => t.fakeAi.requests.map((r) => r.model)
+
+  it('runs a plain message on Haiku at low effort, escalates on a signal, and sticks', async () => {
+    const t = await appWith(() => ({ text: 'Sure.' }))
+    expect(await ask(t, 'den lamp off')).toMatchObject({ model: HAIKU, reason: 'plain' })
+    expect(t.fakeAi.requests[0]?.output_config).toEqual({ effort: 'low' })
+    expect(await ask(t, 'why does the den lamp flicker')).toMatchObject({
+      model: SONNET,
+      reason: 'analysis',
+    })
+    expect(await ask(t, 'and the porch one?')).toMatchObject({ model: SONNET, reason: 'sticky' })
+    await t.assistant.reset('hub', 'hub')
+    expect(await ask(t, 'and the porch one?')).toMatchObject({ model: HAIKU, reason: 'plain' })
+    expect(models(t)).toEqual([HAIKU, SONNET, SONNET, HAIKU])
+    // The hub's "Try it" can pick a model.
+    expect(
+      await t.host.call('assistant.ask', { text: 'hello', model: 'claude-opus-5-5' }),
+    ).toMatchObject({ ok: true, output: { model: 'claude-opus-5-5', reason: 'explicit' } })
+  })
+
+  it('retries a cut-short turn that only read, once, on Sonnet, from the same history', async () => {
+    const t = await appWith(
+      script(
+        { content: [thinking, use('lights_status')] },
+        { text: 'The kitch', stop: 'max_tokens' },
+        { text: 'The kitchen is on.' },
+      ),
+    )
+    const result = await ask(t, 'which rooms are on')
+    expect(result).toMatchObject({
+      text: 'The kitchen is on.',
+      stop: 'answered',
+      model: SONNET,
+      reason: 'retry',
+      rounds: 3,
+    })
+    expect(models(t)).toEqual([HAIKU, HAIKU, SONNET])
+    // None of Haiku's blocks: just the message, as the first round had it.
+    expect(t.fakeAi.requests[2]?.messages).toEqual(t.fakeAi.requests[0]?.messages)
+    // Counted and remembered as one turn.
+    await ask(t, 'thanks')
+    expect(t.fakeAi.requests.at(-1)?.messages.slice(0, -1)).toEqual([
+      { role: 'user', content: 'which rooms are on' },
+      { role: 'assistant', content: 'The kitchen is on.' },
+    ])
+  })
+
+  it('never retries a turn whose write went through', async () => {
+    const t = await appWith(
+      script(
+        { content: [use('lights_set', { room: 'den', on: false })] },
+        { text: 'Den is o', stop: 'max_tokens' },
+      ),
+    )
+    const result = await ask(t, 'den off')
+    expect(result).toMatchObject({ stop: 'cut-short', model: HAIKU, reason: 'plain' })
+    expect(models(t)).toEqual([HAIKU, HAIKU])
+    expect(result.ran).toEqual([expect.objectContaining({ writes: true, outcome: 'done' })])
+  })
+
+  it('keeps the first answer when the retry cannot run', async () => {
+    const t = await appWith((params) => {
+      if (params.model === SONNET) throw new Error('synthetic outage')
+      return { text: 'Partial', stop: 'max_tokens' }
+    })
+    expect(await ask(t, 'which rooms')).toMatchObject({
+      text: 'Partial …(cut short)',
+      stop: 'cut-short',
+      model: HAIKU,
+      reason: 'plain',
+    })
+    expect(models(t)).toEqual([HAIKU, SONNET])
+  })
+
+  it('keeps the first answer when the caps refuse the retry', async () => {
+    const t = await appWith(script({ text: 'Partial', stop: 'max_tokens' }))
+    await t.assistant.store.update({ model: { maxTokens: 16_000 } })
+    // $0.95 spent: Haiku's worst case fits under $1 a day, Sonnet's ($0.16) does not.
+    t.db.sqlite.exec(
+      `INSERT INTO ai_usage (at, day, source, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, usd, stop, estimated)
+       VALUES ('${new Date().toISOString()}', '${new Date().toISOString().slice(0, 10)}', 'core:other', 'claude-sonnet-5-5', 0, 0, 0, 0, 0.95, 'end_turn', 0)`,
+    )
+    expect(await ask(t, 'which rooms')).toMatchObject({
+      text: 'Partial …(cut short)',
+      stop: 'cut-short',
+      model: HAIKU,
+      reason: 'plain',
+    })
+    expect(models(t)).toEqual([HAIKU])
+  })
+
+  it('does not carry a model picked in "Try it" over to the next message', async () => {
+    const t = await appWith(() => ({ text: 'Sure.' }))
+    await t.host.call('assistant.ask', { text: 'hello', model: SONNET })
+    expect(await ask(t, 'and now?')).toMatchObject({ model: HAIKU, reason: 'plain' })
+  })
+})
+
 describe('the tool loop', () => {
   it('runs parallel calls together, sends their results back in one message, and answers', async () => {
     const calls = [use('lights_status'), use('lights_set', { room: 'kitchen', on: false })]
@@ -126,12 +227,16 @@ describe('the tool loop', () => {
         : { content: [use('lights_status')] },
     )
     const result = await ask(t, 'keep checking')
-    expect(t.fakeAi.requests.map((r) => r.tool_choice?.type)).toEqual([
-      ...Array<string>(TOOL_ROUNDS).fill('auto'),
-      'none',
-    ])
-    expect(result).toMatchObject({ rounds: 7, text: 'Giving up on more checks.' })
-    expect(result.tools).toHaveLength(TOOL_ROUNDS)
+    const rounds = [...Array<string>(TOOL_ROUNDS).fill('auto'), 'none']
+    // Haiku used every tool round with only reads, so Sonnet tries once more (#139).
+    expect(t.fakeAi.requests.map((r) => r.tool_choice?.type)).toEqual([...rounds, ...rounds])
+    expect(result).toMatchObject({
+      rounds: 14,
+      text: 'Giving up on more checks.',
+      model: 'claude-sonnet-5-5',
+      reason: 'retry',
+    })
+    expect(result.tools).toHaveLength(2 * TOOL_ROUNDS)
   })
 
   it('refuses switched-off and unknown tools, and passes a tool’s own error on', async () => {
@@ -196,18 +301,22 @@ describe('the tool loop', () => {
         stopDetails: { type: 'refusal', category: 'cyber', explanation: null },
       }),
     )
+    // Without escalation, so no retry on the larger model (#139) follows.
+    const noRetry = { escalation: { on: false } }
+    await refused.assistant.store.update(noRetry)
     expect(await ask(refused, 'x')).toMatchObject({
       text: "I can't help with that one (declined (cyber)).",
       stop: 'refused',
     })
     const cut = await appWith(script({ text: 'The answer is', stop: 'max_tokens' }))
+    await cut.assistant.store.update(noRetry)
     expect(await ask(cut, 'x')).toMatchObject({
       text: 'The answer is …(cut short)',
       stop: 'cut-short',
     })
 
     const capped = await appWith(script())
-    await capped.assistant.store.update({ model: { maxTokens: 16_000 } })
+    await capped.assistant.store.update({ model: { chat: 'claude-sonnet-5-5', maxTokens: 16_000 } })
     // Sonnet's 16,000 output tokens could cost $0.16; with $0.95 spent, that passes $1 a day.
     capped.db.sqlite.exec(
       `INSERT INTO ai_usage (at, day, source, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, usd, stop, estimated)
@@ -240,6 +349,7 @@ describe('a turn that stops midway', () => {
         usage: { outputTokens: 200_000 },
       }),
     )
+    await t.assistant.store.update({ model: { chat: 'claude-sonnet-5-5' } })
     const result = await ask(t, 'kitchen off')
     expect(result.stop).toBe('cap')
     expect(result.text).toMatch(/^⛔ This would pass the /)
@@ -450,6 +560,8 @@ describe('chat memory and limits', () => {
       usd: 0,
       stop: 'answered',
       ran: [],
+      model: null,
+      reason: null,
     })
     expect(t.fakeAi.requests).toHaveLength(before)
   })
@@ -468,6 +580,8 @@ describe('chat memory and limits', () => {
         rounds: 1,
         usd: expect.any(Number) as unknown,
         stop: 'answered',
+        model: 'claude-haiku-5-5',
+        reason: 'plain',
       },
     })
     expect((await post('assistant.reset', t.admin)).status).toBe(200)

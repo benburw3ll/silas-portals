@@ -9,7 +9,7 @@
 // tool ran before that, the reply says why the turn stopped and what its tools already did, built
 // from the turn's own record with no AI call, so the owner doesn't ask for the same write twice.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError } from '@silas/sdk'
+import { ActionError, type AiModel } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
@@ -76,6 +76,8 @@ export interface TurnResult {
 export interface TurnInput {
   prompt: AssistantPrompt
   settings: AssistantSettings
+  /** The model for every round (route.ts picks it once per message). */
+  model: AiModel
   history: readonly Remembered[]
   /** The message as Claude gets it: the owner's date and time, then the text. */
   message: string
@@ -256,7 +258,7 @@ export async function runTurn(
       reply = await deps.ai.converse(
         ASSISTANT_SOURCE,
         {
-          model: settings.model.model,
+          model: input.model,
           system: prompt.system,
           tools: prompt.tools,
           toolChoice: round >= TOOL_ROUNDS ? 'none' : 'auto',

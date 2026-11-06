@@ -2,9 +2,11 @@
 // text, in `assistant_messages`. v0.1 kept them in memory and lost them on every restart. Only
 // text is kept, never tool calls or thinking, so no request ever edits history that a thinking
 // block was produced after. Also counts the day's questions, for the daily limit.
+import { AI_MODELS, type AiModel } from '@silas/sdk'
 import { and, desc, eq, notInArray } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { assistantMessages, settings } from '../db/schema/core.ts'
+import type { LastRoute } from './route.ts'
 
 export interface Remembered {
   role: 'user' | 'assistant'
@@ -12,6 +14,9 @@ export interface Remembered {
 }
 
 const ASKS = { owner: 'assistant', key: 'asks' } as const
+
+const routeKey = (channel: string, chat: string) =>
+  and(eq(settings.owner, ASKS.owner), eq(settings.key, `route:${channel}:${chat}`))
 
 export class ChatMemory {
   readonly #db: Db
@@ -61,11 +66,36 @@ export class ChatMemory {
       .where(and(where, notInArray(assistantMessages.id, keep)))
   }
 
-  /** Forgets a chat (/reset). */
+  /** Forgets a chat (/reset), and the model its last turn ran on. */
   async clear(channel: string, chat: string): Promise<void> {
     await this.#db.orm
       .delete(assistantMessages)
       .where(and(eq(assistantMessages.channel, channel), eq(assistantMessages.chat, chat)))
+    await this.#db.orm.delete(settings).where(routeKey(channel, chat))
+  }
+
+  /**
+   * The model a chat's last counted turn ran on and when it ended (#139, stickiness). Kept
+   * beside the chat's text, never sent to Claude.
+   */
+  async lastRoute(channel: string, chat: string): Promise<LastRoute | null> {
+    const [row] = await this.#db.orm
+      .select({ value: settings.value })
+      .from(settings)
+      .where(routeKey(channel, chat))
+    const v = row?.value as { model?: unknown; at?: unknown } | undefined
+    if (!AI_MODELS.includes(v?.model as AiModel) || typeof v?.at !== 'string') return null
+    const at = new Date(v.at)
+    return Number.isNaN(at.getTime()) ? null : { model: v.model as AiModel, at }
+  }
+
+  async setLastRoute(channel: string, chat: string, model: AiModel, at: Date): Promise<void> {
+    const value = { model, at: at.toISOString() }
+    const updatedAt = value.at
+    await this.#db.orm
+      .insert(settings)
+      .values({ owner: ASKS.owner, key: `route:${channel}:${chat}`, value, updatedAt })
+      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
   }
 
   /** How many questions were answered on the owner's `day`, across every channel. */

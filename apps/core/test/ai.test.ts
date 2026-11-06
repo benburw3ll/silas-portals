@@ -189,7 +189,8 @@ describe('AiService', () => {
     )
     expect(fake.requests).toEqual([
       {
-        model: 'claude-opus-5-5',
+        // A call that names no model gets Haiku 5.5 (#139).
+        model: 'claude-haiku-5-5',
         max_tokens: 500,
         system: [{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }],
         messages: [
@@ -207,12 +208,12 @@ describe('AiService', () => {
         output_config: { effort: 'low' },
       },
     ])
-    // Opus 5.5: 100 × $4 + 900 × $0.20 + 20 × $20, per million.
-    const usd = (100 * 4 + 900 * 0.2 + 20 * 20) / 1e6
+    // Haiku 5.5: 100 × $0.10 + 900 × $0.01 + 20 × $0.50, per million.
+    const usd = (100 * 0.1 + 900 * 0.01 + 20 * 0.5) / 1e6
     expect(reply).toEqual({
       text: 'Hi!',
       stopReason: 'end_turn',
-      model: 'claude-opus-5-5',
+      model: 'claude-haiku-5-5',
       usd,
       usage: { inputTokens: 100, cacheReadTokens: 900, cacheWriteTokens: 0, outputTokens: 20 },
     })

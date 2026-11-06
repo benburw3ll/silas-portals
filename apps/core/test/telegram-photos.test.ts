@@ -121,6 +121,23 @@ describe('chat photos from tools', () => {
     expect(JSON.stringify(t.fakeAi.requests)).not.toContain(b64(JPEG))
   })
 
+  it('never retries on the larger model once a photo went to the chat (#139)', async () => {
+    const t = await testApp({
+      plugins: [camera],
+      respond: script({ content: [use('cam_snapshot')] }, { text: 'The por', stop: 'max_tokens' }),
+    })
+    let photos = 0
+    const result = await t.assistant.ask('telegram', '7', 'porch?', new AbortController().signal, {
+      sendPhoto: () => {
+        photos++
+        return Promise.resolve()
+      },
+    })
+    expect(result).toMatchObject({ stop: 'cut-short', model: 'claude-haiku-5-5' })
+    expect(photos).toBe(1)
+    expect(t.fakeAi.requests).toHaveLength(2)
+  })
+
   it('tells Claude when there is no chat (the hub’s "Try it")', async () => {
     const { t } = await setup()
     const result = await t.assistant.ask('hub', 'hub', 'porch?', new AbortController().signal)

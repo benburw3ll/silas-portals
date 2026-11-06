@@ -309,11 +309,24 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
       </div>
       <div className={styles.row}>
         <label className={styles.field}>
-          Model
+          Chat model
           <select
-            value={draft.model.model}
+            value={draft.model.chat}
             onChange={(e) => {
-              setDraft({ ...draft, model: { ...draft.model, model: e.currentTarget.value } })
+              setDraft({ ...draft, model: { ...draft.model, chat: e.currentTarget.value } })
+            }}
+          >
+            {AI_MODELS.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Larger model
+          <select
+            value={draft.model.escalation}
+            onChange={(e) => {
+              setDraft({ ...draft, model: { ...draft.model, escalation: e.currentTarget.value } })
             }}
           >
             {AI_MODELS.map((m) => (
@@ -351,6 +364,7 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
           />
         </label>
       </div>
+      <EscalationFields draft={draft} setDraft={setDraft} />
       <label className={styles.line}>
         <Toggle
           checked={draft.aboutMe}
@@ -366,6 +380,94 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
         $0.50 a day.
       </p>
     </Card>
+  )
+}
+
+/** The long-message length core accepts (settings.ts). */
+const LONG = { min: 50, max: 4000 } as const
+
+/** Analysis words from the comma-separated field, as the strict PATCH takes them. */
+const parseWords = (text: string): string[] =>
+  text
+    .split(',')
+    .map((w) => w.trim().slice(0, 40))
+    .filter((w) => w !== '')
+    .slice(0, 30)
+
+/** When a message runs on the larger model instead of the chat model (#139). */
+function EscalationFields({ draft, setDraft }: DraftProps) {
+  const esc = draft.escalation
+  // The words as typed, while they still say what the draft holds; after a reset or a save the
+  // field follows the draft again.
+  const [typed, setTyped] = useState(esc.words.join(', '))
+  const words = parseWords(typed).join('\n') === esc.words.join('\n') ? typed : esc.words.join(', ')
+  // The length as typed while it is being edited: the draft only takes a value in range.
+  const [long, setLong] = useState<string | null>(null)
+  const set = (patch: Partial<AssistantSettings['escalation']>) => {
+    setDraft({ ...draft, escalation: { ...esc, ...patch } })
+  }
+  return (
+    <>
+      <label className={styles.line}>
+        <Toggle
+          checked={esc.on}
+          label="Use the larger model when a message needs it"
+          onChange={(on) => {
+            set({ on })
+          }}
+        />
+        Use the larger model when a message asks for analysis, is long, or follows one that did
+      </label>
+      <div className={styles.row}>
+        <label className={`${styles.field} ${styles.grow}`}>
+          Analysis words
+          <input
+            value={words}
+            disabled={!esc.on}
+            onChange={(e) => {
+              const text = e.currentTarget.value
+              setTyped(text)
+              set({ words: parseWords(text) })
+            }}
+          />
+        </label>
+        <label className={styles.field}>
+          Long message (characters)
+          <input
+            type="number"
+            min={LONG.min}
+            max={LONG.max}
+            step={50}
+            disabled={!esc.on}
+            value={long ?? esc.longChars}
+            onChange={(e) => {
+              const text = e.currentTarget.value
+              setLong(text)
+              const n = Number.parseInt(text, 10)
+              if (n >= LONG.min && n <= LONG.max) set({ longChars: n })
+            }}
+            onBlur={() => {
+              setLong(null)
+            }}
+          />
+        </label>
+      </div>
+      <label className={styles.line}>
+        <Toggle
+          checked={esc.sticky}
+          label="Keep a follow-up on the larger model"
+          onChange={(sticky) => {
+            set({ sticky })
+          }}
+        />
+        Keep a follow-up within 10 minutes on the larger model
+      </label>
+      <p className={styles.muted}>
+        /think in Telegram always asks with the larger model. A plain message that the chat model
+        cuts short or can’t finish runs once more on the larger model, unless something was already
+        changed.
+      </p>
+    </>
   )
 }
 
@@ -568,16 +670,29 @@ function PromptCard({ view, dirty }: { view: AssistantView; dirty: boolean }) {
 
 const Cleared = z.object({ output: z.object({ cleared: z.literal(true) }) })
 
+/** Why a message ran on its model, in the owner's words (route.ts's reasons). */
+const REASON_TEXT: Record<string, string> = {
+  plain: 'a plain message',
+  explicit: 'you picked it',
+  analysis: 'it asked for analysis',
+  long: 'a long message',
+  portals: 'it touched many portals',
+  sticky: 'a follow-up',
+  retry: 'retried after the chat model',
+}
+
 function TryCard() {
   const client = useCore()
   const [text, setText] = useState('')
-  const ask = useMutation<z.output<typeof AskOutput>['output'], CoreError, string>({
-    mutationFn: async (question) =>
-      (
-        await client.request('POST', '/v1/actions/assistant.ask', AskOutput, {
-          body: { text: question },
-        })
-      ).output,
+  /** A model picked for the message, or '' to let routing pick. */
+  const [model, setModel] = useState('')
+  const ask = useMutation<
+    z.output<typeof AskOutput>['output'],
+    CoreError,
+    { text: string; model?: string }
+  >({
+    mutationFn: async (body) =>
+      (await client.request('POST', '/v1/actions/assistant.ask', AskOutput, { body })).output,
   })
   const reset = useMutation<unknown, CoreError>({
     mutationFn: () => client.request('POST', '/v1/actions/assistant.reset', Cleared, { body: {} }),
@@ -587,7 +702,7 @@ function TryCard() {
   })
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
-    if (text.trim() !== '') ask.mutate(text.trim())
+    if (text.trim() !== '') ask.mutate({ text: text.trim(), ...(model === '' ? {} : { model }) })
   }
   return (
     <Card title="Try it" accent="gold">
@@ -606,6 +721,18 @@ function TryCard() {
             setText(e.currentTarget.value)
           }}
         />
+        <select
+          aria-label="Model for this message"
+          value={model}
+          onChange={(e) => {
+            setModel(e.currentTarget.value)
+          }}
+        >
+          <option value="">Auto</option>
+          {AI_MODELS.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
         <Button type="submit" variant="primary" disabled={ask.isPending}>
           {ask.isPending ? 'Asking…' : 'Ask'}
         </Button>
@@ -626,6 +753,14 @@ function TryCard() {
       {ask.data !== undefined && (
         <div role="region" aria-label="Answer">
           <p className={styles.answer}>{ask.data.text}</p>
+          {ask.data.model !== null && (
+            <p className={styles.muted}>
+              {ask.data.model}
+              {ask.data.reason === null
+                ? ''
+                : ` (${REASON_TEXT[ask.data.reason] ?? ask.data.reason})`}
+            </p>
+          )}
           <p className={styles.muted}>
             {ask.data.tools.length > 0 ? `Tools: ${ask.data.tools.join(', ')} · ` : ''}
             {String(ask.data.rounds)} {ask.data.rounds === 1 ? 'round' : 'rounds'} · $

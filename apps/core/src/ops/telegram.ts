@@ -79,6 +79,7 @@ const MAX_COMMAND_DESCRIPTION = 256
 /** Core's own commands for the menu (telegram/dispatch.ts answers them); /start stays out of it. */
 const CORE_MENU: readonly BotCommand[] = [
   { command: 'ask', description: 'Ask me anything (or just type it)' },
+  { command: 'think', description: 'Ask with the larger model' },
   { command: 'rules', description: 'The rules I follow' },
   { command: 'reset', description: 'Clear our conversation memory' },
   { command: 'help', description: 'What I can do' },
