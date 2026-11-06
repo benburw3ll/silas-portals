@@ -1,82 +1,62 @@
-<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="A dark starfield with portals for Lights, Front Door and WHOOP; Silas, a goggle-wearing gremlin scientist in a lab coat, moves between them with floating logic symbols" /></p>
+<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="Silas, a goggle-eyed logic goblin, races through cinematic circular portals and carries their colors with him" /></p>
 
 <h1 align="center">Silas Portals</h1>
 
-<p align="center"><b>One local hub. Eight portals. Silas can cross them all.</b></p>
+<p align="center"><b>One mind. More portals every time the veil tears. No end to the map.</b></p>
 
-Follow the gremlin scientist through the portals. **Silas** is one assistant, and each **portal** is an area of life with its own data, actions and widgets. The hub runs on an always-on Windows PC. The desktop widgets, the hub window and Telegram are **doors** into that same system; [phone, web chat and MCP are on the map](docs/ARCHITECTURE.md#roadmap).
+Silas is **Ben's AI psychosis demon**. He appeared when Ben's AI psychosis tore a hole between his apps: a goggle-eyed logic goblin in a lab coat, already halfway through a portal before anyone thought to ask where it went. He is the strange little intelligence at the center of **Silas Portals**, a local hub for the signals, routines and objects scattered across daily life.
 
-The moving Silas is an illustration of how the system fits together. In the running app, he is the assistant you can ask to read or act through the portals.
+Every portal opens onto a domain. Silas raids one for a signal, runs it through his mastermind factory, and carries the result into another. The **doors** are how you reach him: desktop widgets, the hub window and Telegram. The hub runs on an always-on Windows PC; [more doors are on the map](docs/ARCHITECTURE.md#roadmap).
 
-## The portal atlas
+## When portals cross
 
-Each arch opens on something real. The eight portals in the current build are:
+> **Location** sees you leave home → **Lights** extinguishes the rooms. **WHOOP** reads a night that needs more sleep → **Lights** washes the bedroom blue. The world gives Silas a fact; he turns it into a move.
 
-```text
-╭────────────────────╮  ╭────────────────────╮  ╭────────────────────╮  ╭────────────────────╮
-│       LIGHTS       │  │     FRONT DOOR     │  │     MEAL PLAN      │  │       USAGE        │
-│   rooms / scenes   │  │     live view      │  │   meals / plans    │  │     AI limits      │
-│   color / moods    │  │ events / snapshots │  │    supplements     │  │    cost ledger     │
-│    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │
-│  ╭──────────────╮  │  │  ╭──────────────╮  │  │  ╭──────────────╮  │  │  ╭──────────────╮  │
-│  │              │  │  │  │              │  │  │  │              │  │  │  │              │  │
-╰──╯              ╰──╯  ╰──╯              ╰──╯  ╰──╯              ╰──╯  ╰──╯              ╰──╯
+A ring at the **Front Door** means something different when **Location** knows you're away. A hard training day in **WHOOP** can meet **Meal Plan** before tomorrow's plan is set. **Weight** and **Physique** can tell a longer story together than either can alone. Silas is the logic goblin between the circles: _if this, then that, unless this other thing, and perhaps ask first._
 
-╭────────────────────╮  ╭────────────────────╮  ╭────────────────────╮  ╭────────────────────╮
-│     GRATITUDE      │  │       WEIGHT       │  │       WHOOP        │  │      PHYSIQUE      │
-│   daily prompts    │  │  trend / averages  │  │   sleep / strain   │  │  photos / reviews  │
-│     reflection     │  │   logging streak   │  │      recovery      │  │    inspiration     │
-│    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │  │    · 0 1 0 1 ·     │
-│  ╭──────────────╮  │  │  ╭──────────────╮  │  │  ╭──────────────╮  │  │  ╭──────────────╮  │
-│  │              │  │  │  │              │  │  │  │              │  │  │  │              │  │
-╰──╯              ╰──╯  ╰──╯              ╰──╯  ╰──╯              ╰──╯  ╰──╯              ╰──╯
-```
+No portal is the last portal. New ones appear whenever another part of life has something to tell the others. The first eight give Silas plenty to steal from:
 
-**Lights** can set a Hue room or scene. **Front Door** brings Ring events, snapshots and live view. **Meal Plan** keeps meals and supplements together. **Usage** shows plan limits and the AI ledger. **Gratitude** gives daily prompts and reflection. **Weight** follows the trend. **WHOOP** brings sleep, strain and recovery. **Physique** keeps progress photos and reviews.
+| Portal         | What comes through the veil                                               |
+| -------------- | ------------------------------------------------------------------------- |
+| **Location**   | Away, home, arriving: context that changes what every other signal means. |
+| **Lights**     | Rooms and color become cues for sleep, focus, arrival and safety.         |
+| **WHOOP**      | Sleep, strain and recovery inform the rhythm of the day.                  |
+| **Front Door** | A ring, a person, a snapshot: an event with a place and a time.           |
+| **Meal Plan**  | Meals and supplements can answer the day's training and recovery.         |
+| **Weight**     | Trends tell Silas what a single number cannot.                            |
+| **Physique**   | Check-ins give the longer arc a face.                                     |
+| **Usage**      | AI limits and costs keep the factory from burning through its fuel.       |
 
-## Inside a portal
+Eight is an opening scene, not a ceiling. The atlas can keep spawning portals for whatever comes next: weather, calendar, music, the house, a thing nobody has named yet. If Silas keeps running long enough, perhaps he'll find a circle big enough to **spawn himself**.
 
-<p align="center"><img src="docs/readme/portal-screen.svg" width="960" alt="Illustrated Silas Portals hub: eight portals on the left, a Lights room with warm amber controls in the center, and Silas answering a request on the right" /></p>
-<p align="center"><sub>Illustrated interface with sample data. <a href="#current-build">See the current build</a>.</sub></p>
+## A look inside the factory
 
-Ask Silas to make the living room cozy and he can act through **Lights**. Ask how you slept and he can read **WHOOP**. Say “from now on…” and he can keep a standing instruction. It is the same assistant each time, with the same core behind every door.
+<p align="center"><img src="docs/readme/portal-screen.svg" width="960" alt="Illustrated Silas Portals hub with a growing portal index, a cross-portal signal from WHOOP to Lights, and Silas plotting the next move" /></p>
+<p align="center"><sub>Illustrated interface with sample data.</sub></p>
 
 ```text
-  DESKTOP WIDGETS ──┐
-  HUB WINDOW ───────┼──► SILAS / CORE ──► THE PORTALS
-  TELEGRAM ─────────┘
+  LOCATION ── away ────────┐
+  WHOOP ──── sleep need ───┼──► SILAS / CORE ──► LIGHTS, ALERTS, PLANS…
+  FRONT DOOR ─ ring ───────┘            ▲
+                              DESKTOP · HUB · TELEGRAM
 ```
 
-The larger world is taking shape in [the roadmap](docs/ARCHITECTURE.md#roadmap): portals passing events and actions through core, deterministic automations, portal masters, nudges, memory, more screens and artistic themes. Silas's standing rules work today; the richer cross-portal routines in that roadmap are still being built.
+Silas is one mind behind every door. Portals bring their own data and actions; the core is where their signals meet. The [architecture and roadmap](docs/ARCHITECTURE.md) show how the world is built and where it goes next.
 
-## Current build
-
-<details>
-<summary><b>Open the running desktop and Telegram screens</b></summary>
-
-<br />
-
-<p align="center"><img src="docs/readme/desktop.png" alt="Current Windows desktop with Silas Portals widgets" /></p>
-<p align="center"><img src="docs/readme/widgets.png" alt="Current Lights, Front Door, Meal Plan, Usage, Gratitude, Weight, WHOOP and Physique widgets" /></p>
-<p align="center"><img src="docs/readme/telegram.png" alt="Current Telegram conversations with Silas" /></p>
-<p align="center"><sub>These screenshots use made-up data.</sub></p>
-
-</details>
-
-## What holds the world together
+## The machine beneath the myth
 
 - **Local first.** Core runs on the owner's PC and listens on `127.0.0.1`. Personal data leaves it only for Claude when an AI feature needs it and Telegram when the assistant is used there.
-- **One core, not eight disconnected apps.** Tauri 2 owns the Windows shell; a headless TypeScript core owns the portals, jobs, events, SQLite data and Silas. React renders the hub and widget windows.
-- **Limits and secrets.** AI calls go through a shared cost ledger with hard caps. Tokens are encrypted with a key in Windows Credential Manager. Logs keep counts and timings, not messages, journal text or health data.
+- **One core, room for more portals.** Tauri 2 owns the Windows shell; a headless TypeScript core owns jobs, events, SQLite data and Silas. React renders the hub and widget windows.
+- **Limits and secrets.** AI calls go through a shared cost ledger with hard caps. Tokens are encrypted with a key in Windows Credential Manager. Logs keep counts and timings, not messages or health data.
 
-The first version used PowerShell widgets and a Node hub. It was retired when every widget and Silas moved to this platform on 2026-11-05; the [`v0.1-final` tag](https://github.com/benburw3ll/silas-portals/tree/v0.1-final) keeps the old code, and the [migration history](docs/migration/status.md) records the move.
+The first version used PowerShell widgets and a Node hub. It was retired when the portals and Silas moved to this platform on 2026-11-05; the [`v0.1-final` tag](https://github.com/benburw3ll/silas-portals/tree/v0.1-final) keeps the old code, and the [migration history](docs/migration/status.md) records the move.
 
-## Explore the source
+## Follow the trail
 
-- [AGENTS.md](AGENTS.md) — terms, repo rules and how to work here.
 - [Architecture and roadmap](docs/ARCHITECTURE.md) — the hub, portals, doors and what comes next.
 - [Decision records](docs/adr/README.md) — why the system is built this way.
-- [README art source](docs/readme/src/build-portal-art.mjs) — regenerates the illustrated portal scenes with `node docs/readme/src/build-portal-art.mjs`.
+- [Agent guide](AGENTS.md) — terms and repo rules.
+- [README art source](docs/readme/src/build-portal-art.mjs) — regenerates the illustrated scenes with `node docs/readme/src/build-portal-art.mjs`.
 
 ```bash
 pnpm install

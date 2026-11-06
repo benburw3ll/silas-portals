@@ -13,7 +13,7 @@ const colors = {
   whoop: '#b6a0f7',
   meal: '#a6d898',
   usage: '#91baff',
-  gratitude: '#ed9bbd',
+  location: '#f39acb',
   weight: '#9bd7a6',
   physique: '#eaa9a0',
 }
@@ -52,6 +52,8 @@ const sprite = () => `<g id="silas-figure">
   <ellipse cy="3" rx="31" ry="5" fill="#03050b" opacity=".72"/>
   <path d="M-13-18l-6 15 13 2 6-15M12-18l7 15-13 2-6-15" fill="#263042" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-22-3l17 2M22-3L5-1" stroke="${gold}" stroke-width="5" stroke-linecap="square"/>
+  <path class="leg-charge" d="M11-18l8 15-13 2-6-15z" fill="${colors.lights}" opacity=".95"/>
+  <path class="leg-charge" d="M22-3L5-1" fill="none" stroke="${colors.lights}" stroke-width="5" stroke-linecap="square"/>
   <path d="M-17-44l-12 6-6 19 10 5 9-13M17-44l12 6 6 19-10 5-9-13" fill="#efe3cf" stroke="#41414a" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-18-45l-7 34 13-2 12 2 12-2 13 2-7-34-9-8H-9z" fill="#efe3cf" stroke="#555160" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-11-48l11 14 11-14M0-34v21" fill="none" stroke="#736d74" stroke-width="2"/>
@@ -69,37 +71,43 @@ const sprite = () => `<g id="silas-figure">
   <path d="M8-42l4-3" stroke="#f2e8d4" stroke-width="1.4"/>
 </g>`
 const arch = (x, y, w, h, color, label, detail, id) => {
-  const d = `M${x} ${y + h}V${y + 96}C${x} ${y - 30} ${x + w} ${y - 30} ${x + w} ${y + 96}V${y + h}`
-  const inner = `M${x + 17} ${y + h}V${y + 101}C${x + 17} ${y + 4} ${x + w - 17} ${y + 4} ${x + w - 17} ${y + 101}V${y + h}`
+  const cx = x + w / 2
+  const cy = y + 135
   return `<g>
     <defs>
-      <clipPath id="portal-clip-${id}"><path d="${d}V${y + h}Z"/></clipPath>
-      <radialGradient id="portal-well-${id}" cx="50%" cy="80%" r="75%"><stop stop-color="${color}" stop-opacity=".25"/><stop offset=".55" stop-color="${color}" stop-opacity=".08"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+      <clipPath id="portal-clip-${id}"><circle cx="${cx}" cy="${cy}" r="94"/></clipPath>
+      <radialGradient id="portal-well-${id}"><stop stop-color="${color}" stop-opacity=".38"/><stop offset=".38" stop-color="${color}" stop-opacity=".2"/><stop offset=".75" stop-color="#0a0e23"/><stop offset="1" stop-color="#030711"/></radialGradient>
+      <linearGradient id="portal-rim-${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6f1da"/><stop offset=".24" stop-color="${color}"/><stop offset=".57" stop-color="#354464"/><stop offset=".82" stop-color="${color}"/><stop offset="1" stop-color="#fff2d0"/></linearGradient>
     </defs>
-    <path d="${d}" fill="none" stroke="${color}" stroke-opacity=".28" stroke-width="19" filter="url(#halo)"/>
-    <path d="${d}" fill="#0d1425" fill-opacity=".95"/>
-    <g id="portal-substance-${id}" clip-path="url(#portal-clip-${id})" opacity=".48">
-      <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#portal-well-${id})"/>
-      <path d="M${x + 21} ${y + h - 38}C${x + 80} ${y + h - 95} ${x + w - 85} ${y + h + 5} ${x + w - 20} ${y + h - 80}" fill="none" stroke="${color}" stroke-width="4" stroke-opacity=".5" class="matter-flow"/>
-      <path d="M${x + 14} ${y + h - 117}C${x + 92} ${y + h - 28} ${x + w - 76} ${y + h - 165} ${x + w - 12} ${y + h - 57}" fill="none" stroke="${color}" stroke-width="2" stroke-opacity=".38" class="matter-flow"/>
-      <path d="M${x + 37} ${y + h - 21}l12-12 9 9m${w - 121}-58l11-11 10 10m-64-39l8-8 7 7" fill="none" stroke="${color}" stroke-opacity=".65" stroke-width="2"/>
-      <circle cx="${x + 60}" cy="${y + h - 110}" r="2.5" fill="${color}"/><circle cx="${x + w - 59}" cy="${y + h - 49}" r="3" fill="${color}"/>
+    <rect x="${x + 4}" y="${y + 2}" width="${w - 8}" height="${h - 2}" rx="16" fill="#0b1223" stroke="#536481" stroke-opacity=".55"/>
+    <path d="M${x + 18} ${y + 44}V${y + 17}h28m${w - 92} 0h28v27M${x + 18} ${y + h - 41}v24h28m${w - 92} 0h28v-24" fill="none" stroke="${color}" stroke-opacity=".62" stroke-width="2"/>
+    <circle cx="${cx}" cy="${cy}" r="112" fill="none" stroke="${color}" stroke-opacity=".64" stroke-width="25" filter="url(#halo)"/>
+    <circle cx="${cx}" cy="${cy}" r="105" fill="#030711" stroke="url(#portal-rim-${id})" stroke-width="12"/>
+    <circle cx="${cx}" cy="${cy}" r="94" fill="url(#portal-well-${id})"/>
+    <g id="portal-substance-${id}" clip-path="url(#portal-clip-${id})" opacity=".85">
+      <ellipse cx="${cx}" cy="${cy + 5}" rx="74" ry="91" fill="none" stroke="${color}" stroke-width="15" stroke-opacity=".12" filter="url(#halo)"/>
+      <path d="M${cx - 115} ${cy + 46}C${cx - 46} ${cy - 70} ${cx + 32} ${cy + 90} ${cx + 114} ${cy - 40}" fill="none" stroke="${color}" stroke-width="19" stroke-opacity=".21"/>
+      <path d="M${cx - 120} ${cy - 24}C${cx - 32} ${cy + 99} ${cx + 17} ${cy - 89} ${cx + 120} ${cy + 34}" fill="none" stroke="#e9faff" stroke-width="3" stroke-opacity=".44" class="matter-flow"/>
+      <path d="M${cx - 103} ${cy + 65}C${cx - 15} ${cy - 36} ${cx + 27} ${cy + 55} ${cx + 113} ${cy - 66}" fill="none" stroke="${color}" stroke-width="4" stroke-opacity=".72" class="matter-flow"/>
+      <circle cx="${cx}" cy="${cy}" r="41" fill="none" stroke="${color}" stroke-opacity=".38" stroke-width="1.5" stroke-dasharray="3 9"/>
+      <circle cx="${cx - 53}" cy="${cy - 26}" r="3" fill="#fff7d7"/><circle cx="${cx + 59}" cy="${cy + 46}" r="2.5" fill="#fff7d7"/>
     </g>
-    <path d="${d}" fill="none" stroke="${color}" stroke-width="2.1"/>
-    <path d="${inner}" fill="none" stroke="${color}" stroke-opacity=".5" stroke-width="1" stroke-dasharray="4 7"/>
-    ${txt(x + w / 2, y + 103, `· · ·  0${id}  · · ·`, 10, color, 'text-anchor="middle" letter-spacing="2"')}
-    ${txt(x + w / 2, y + 146, label, 19, ink, 'text-anchor="middle" font-weight="700" letter-spacing="1"')}
-    ${txt(x + w / 2, y + 175, detail, 11, muted, 'text-anchor="middle"')}
-    ${txt(x + w / 2, y + 217, '╱  0 1 0 1  ╲', 12, color, 'text-anchor="middle" opacity=".48"')}
+    <circle cx="${cx}" cy="${cy}" r="105" fill="none" stroke="#f3ecd8" stroke-opacity=".7" stroke-width="1.5" stroke-dasharray="1 15"/>
+    <circle cx="${cx}" cy="${cy}" r="116" fill="none" stroke="${color}" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
+    <path d="M${cx - 128} ${cy}h20m216 0h20M${cx} ${cy - 128}v20m0 216v20" stroke="${color}" stroke-width="2" stroke-opacity=".75"/>
+    ${txt(cx, cy - 52, `◈  0${id}  ◈`, 12, color, 'text-anchor="middle" letter-spacing="2"')}
+    ${txt(cx, cy + 8, label, 19, ink, 'text-anchor="middle" font-weight="700" letter-spacing="1"')}
+    ${txt(cx, cy + 32, detail, 10, ink, 'text-anchor="middle" letter-spacing=".8"')}
+    ${txt(cx, y + h - 16, 'IF  ·  THEN  ·  ELSE', 10, color, 'text-anchor="middle" letter-spacing="2"')}
   </g>`
 }
 
 // The threshold: Silas runs into each portal, vanishes in its light, and emerges
-// from the next. Matter brightens in the portal he is crossing.
+// from the next with that portal's color caught in his leg.
 {
   const w = 960,
     h = 500
-  const svg = `${open(w, h, 'Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas the mad scientist gremlin moving between them')}
+  const svg = `${open(w, h, 'Silas Portals threshold: Silas the logic goblin races through three cinematic circular portals and carries their colors in his leg')}
     <style>
       @keyframes roam {
         0%, 6%, 100% { transform: translate(166px, 437px) scale(1); opacity: 1 }
@@ -122,11 +130,17 @@ const arch = (x, y, w, h, color, label, detail, id) => {
       @keyframes wake-two { 0%, 25%, 52%, 100% { opacity: .22 } 29%, 44% { opacity: .95 } }
       @keyframes wake-three { 0%, 50%, 76%, 100% { opacity: .22 } 54%, 70% { opacity: .95 } }
       @keyframes wake-silas { 0%, 13%, 22%, 38%, 47%, 64%, 73%, 100% { opacity: .18 } 18%, 43%, 69% { opacity: .9 } }
+      @keyframes leg-pigment {
+        0%, 22%, 80%, 100% { fill: ${colors.lights}; stroke: ${colors.lights} }
+        29%, 47% { fill: ${colors.door}; stroke: ${colors.door} }
+        54%, 76% { fill: ${colors.whoop}; stroke: ${colors.whoop} }
+      }
       @keyframes think { 0%, 100% { transform: translateY(0); opacity: .42 } 50% { transform: translateY(-7px); opacity: .9 } }
       @media (prefers-reduced-motion: no-preference) {
         #silas-run { animation: roam 24s ease-in-out infinite }
         #silas-figure { animation: step .38s ease-in-out infinite }
         #silas-aura { animation: wake-silas 24s ease-in-out infinite }
+        .leg-charge { animation: leg-pigment 24s steps(1, end) infinite }
         #logic-trail { animation: think 1.9s ease-in-out infinite }
         #portal-substance-1 { animation: wake-one 24s ease-in-out infinite }
         #portal-substance-2 { animation: wake-two 24s ease-in-out infinite }
@@ -137,17 +151,21 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     <rect width="960" height="500" fill="url(#night)"/>
     ${stars(w, h, 115)}
     <rect width="960" height="500" fill="url(#scan)"/>
-    <path d="M38 41h190M732 41h190M38 466h884" stroke="#7f8caa" stroke-opacity=".3"/>
-    ${txt(38, 31, 'THE HUB / 001', 11, gold, 'letter-spacing="2"')}
-    ${txt(922, 31, '08 PORTALS', 11, gold, 'text-anchor="end" letter-spacing="2"')}
+    <path d="M186 265L25 440H347ZM480 265L317 440H643ZM774 265L611 440H935Z" fill="${colors.whoop}" opacity=".045"/>
+    <path d="M186 265L25 440H347Z" fill="${colors.lights}" opacity=".055"/>
+    <path d="M480 265L317 440H643Z" fill="${colors.door}" opacity=".055"/>
+    <path d="M36 42h176M748 42h176M36 466h888" stroke="#7f8caa" stroke-opacity=".36"/>
+    ${txt(38, 31, 'THE HUB / ORIGIN', 11, gold, 'letter-spacing="2"')}
+    ${txt(922, 31, 'PORTAL COUNT: ∞', 11, gold, 'text-anchor="end" letter-spacing="2"')}
     ${txt(480, 105, 'SILAS PORTALS', 54, ink, 'text-anchor="middle" font-weight="700" letter-spacing="7"')}
-    ${txt(480, 130, 'one mind  ·  many rooms  ·  every door leads to the same hub', 12, muted, 'text-anchor="middle"')}
+    ${txt(480, 130, 'one mind  ·  worlds multiplying  ·  signals crossing the veil', 12, muted, 'text-anchor="middle"')}
     ${arch(64, 162, 244, 275, colors.lights, 'LIGHTS', 'ROOMS / SCENES / COLOR', 1)}
     ${arch(358, 162, 244, 275, colors.door, 'FRONT DOOR', 'LIVE VIEW / EVENTS', 2)}
     ${arch(652, 162, 244, 275, colors.whoop, 'WHOOP', 'SLEEP / RECOVERY', 3)}
     <path d="M38 440h884" stroke="${gold}" stroke-opacity=".42" stroke-dasharray="2 5"/>
     <g id="silas-run" transform="translate(166 437)">
       <ellipse id="silas-aura" cx="0" cy="-39" rx="43" ry="50" fill="none" stroke="${gold}" stroke-width="7" opacity=".18" filter="url(#halo)"/>
+      <path d="M-73-6C-47-26-38-11-20-18M-70-1C-48-14-38-4-18-10" fill="none" stroke="${gold}" stroke-width="2" stroke-opacity=".62" stroke-dasharray="3 6"/>
       <g id="logic-trail" opacity=".5">
         <path d="M-68-56h19v15h11M38-38h12v-17h15" fill="none" stroke="#7bc9cf" stroke-width="1.6"/>
         <circle cx="-68" cy="-56" r="3" fill="${gold}"/><circle cx="65" cy="-55" r="3" fill="${gold}"/>
@@ -159,24 +177,24 @@ const arch = (x, y, w, h, color, label, detail, id) => {
       ${sprite()}
       ${txt(43, -80, 'SILAS', 10, gold, 'font-weight="700" letter-spacing="1"')}
     </g>
-    ${txt(922, 483, 'THE OTHER FIVE ARE JUST AROUND THE CORNER  →', 10, muted, 'text-anchor="end" letter-spacing=".5"')}
+    ${txt(922, 483, 'THE NEXT PORTAL IS ALREADY FORMING  →', 10, muted, 'text-anchor="end" letter-spacing=".5"')}
   </svg>`
   writeFileSync(new URL('threshold.svg', out), svg)
 }
 
-// A compact, original interface scene: portal navigation, one live room, and Silas beside it.
+// An illustrated look at the factory: signals from portals meet and become a move.
 {
   const w = 960,
     h = 600
   const nav = [
+    ['LOCATION', colors.location],
     ['LIGHTS', colors.lights],
+    ['WHOOP', colors.whoop],
     ['FRONT DOOR', colors.door],
     ['MEAL PLAN', colors.meal],
-    ['USAGE', colors.usage],
-    ['GRATITUDE', colors.gratitude],
     ['WEIGHT', colors.weight],
-    ['WHOOP', colors.whoop],
     ['PHYSIQUE', colors.physique],
+    ['USAGE', colors.usage],
   ]
     .map(([name, color], i) => {
       const y = 171 + i * 46
@@ -186,7 +204,7 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     </g>`
     })
     .join('')
-  const svg = `${open(w, h, 'Silas Portals illustrated hub screen: eight portal destinations, a Lights room, the gremlin scientist Silas and his conversation')}
+  const svg = `${open(w, h, 'Illustrated Silas Portals hub: Location and WHOOP signals cross into a Lights response while Silas plots in his factory')}
     <rect width="960" height="600" fill="url(#night)"/>
     ${stars(w, h, 75)}
     <rect x="15" y="15" width="930" height="570" rx="16" fill="#0b101d" stroke="#40506a" stroke-opacity=".55"/>
@@ -194,50 +212,53 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     <path d="M15 64h930" stroke="#40506a" stroke-opacity=".65"/>
     <path d="M42 48V34A12 12 0 0 1 66 34v14" fill="none" stroke="${gold}" stroke-width="2.2"/>
     ${txt(81, 46, 'SILAS PORTALS', 17, ink, 'font-weight="700" letter-spacing="1"')}
-    ${txt(911, 45, 'THE HUB  /  08 OPEN', 11, muted, 'text-anchor="end" letter-spacing="1"')}
+    ${txt(911, 45, 'THE HUB  /  MORE FORMING', 11, muted, 'text-anchor="end" letter-spacing="1"')}
     <rect x="26" y="76" width="210" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
     ${txt(42, 113, 'PORTAL INDEX', 12, gold, 'font-weight="700" letter-spacing="1.5"')}
-    ${txt(42, 135, 'choose a room to enter', 10, muted)}
+    ${txt(42, 135, 'the first eight circles', 10, muted)}
     ${nav}
     <rect x="251" y="76" width="449" height="493" rx="12" fill="#0e1522" stroke="#344258"/>
-    ${txt(271, 109, '01 / LIGHTS', 13, colors.lights, 'font-weight="700" letter-spacing="1"')}
-    ${txt(680, 109, 'ROOMS  /  SCENES', 10, muted, 'text-anchor="end"')}
-    <path d="M291 431V244C291 153 660 153 660 244v187" fill="#221a20" stroke="${colors.lights}" stroke-opacity=".17" stroke-width="20" filter="url(#halo)"/>
-    <path d="M291 431V244C291 153 660 153 660 244v187" fill="#171827" stroke="${colors.lights}" stroke-width="2"/>
-    <path d="M307 431V252C307 179 644 179 644 252v179" fill="none" stroke="${colors.lights}" stroke-opacity=".43" stroke-dasharray="5 7"/>
-    <circle cx="475" cy="274" r="56" fill="${colors.lights}" opacity=".21" filter="url(#halo)"/>
-    <circle cx="475" cy="274" r="39" fill="#f8c581" opacity=".25"/>
-    <circle cx="475" cy="274" r="27" fill="#ffdca2"/>
-    ${txt(475, 349, 'LIVING ROOM', 19, ink, 'text-anchor="middle" font-weight="700" letter-spacing="2"')}
-    ${txt(475, 373, 'WARM AMBER  ·  35%', 12, colors.lights, 'text-anchor="middle"')}
-    <rect x="328" y="403" width="294" height="7" rx="3.5" fill="#3c3d4c"/><rect x="328" y="403" width="103" height="7" rx="3.5" fill="${colors.lights}"/>
-    <circle cx="431" cy="406.5" r="7" fill="#ffe0a7"/>
-    ${txt(278, 472, 'SCENES', 11, muted, 'letter-spacing="1"')}
-    <rect x="278" y="486" width="86" height="34" rx="17" fill="#514135" stroke="${colors.lights}"/>
-    ${txt(321, 508, 'COZY', 11, ink, 'text-anchor="middle" font-weight="700"')}
-    <rect x="376" y="486" width="89" height="34" rx="17" fill="#1b2734" stroke="#47607a"/>
-    ${txt(420, 508, 'FOCUS', 11, muted, 'text-anchor="middle"')}
-    <rect x="477" y="486" width="89" height="34" rx="17" fill="#1b2734" stroke="#47607a"/>
-    ${txt(521, 508, 'NIGHT', 11, muted, 'text-anchor="middle"')}
+    ${txt(271, 109, 'THE CROSSING / TONIGHT', 13, gold, 'font-weight="700" letter-spacing="1"')}
+    ${txt(680, 109, 'IF  →  THEN', 10, muted, 'text-anchor="end"')}
+    <path d="M271 125h409" stroke="#344258"/>
+    ${txt(475, 157, 'THE VEIL THINS BETWEEN SIGNALS', 13, ink, 'text-anchor="middle" letter-spacing="1"')}
+    <path d="M367 270Q376 346 475 369M583 270Q572 346 475 369" fill="none" stroke="#aab8dc" stroke-opacity=".65" stroke-width="2.5" stroke-dasharray="6 8"/>
+    <path d="M367 270Q376 346 475 369" fill="none" stroke="${colors.location}" stroke-opacity=".55" stroke-width="10" filter="url(#halo)"/>
+    <path d="M583 270Q572 346 475 369" fill="none" stroke="${colors.whoop}" stroke-opacity=".55" stroke-width="10" filter="url(#halo)"/>
+    <circle cx="367" cy="233" r="61" fill="#100d1d" stroke="${colors.location}" stroke-opacity=".55" stroke-width="13" filter="url(#halo)"/>
+    <circle cx="367" cy="233" r="55" fill="#211627" stroke="${colors.location}" stroke-width="5"/>
+    <circle cx="583" cy="233" r="61" fill="#100d1d" stroke="${colors.whoop}" stroke-opacity=".55" stroke-width="13" filter="url(#halo)"/>
+    <circle cx="583" cy="233" r="55" fill="#1c1930" stroke="${colors.whoop}" stroke-width="5"/>
+    ${txt(367, 228, 'LOCATION', 12, ink, 'text-anchor="middle" font-weight="700"')}
+    ${txt(367, 249, 'AWAY', 11, colors.location, 'text-anchor="middle"')}
+    ${txt(583, 228, 'WHOOP', 12, ink, 'text-anchor="middle" font-weight="700"')}
+    ${txt(583, 249, 'NEEDS SLEEP', 10, colors.whoop, 'text-anchor="middle"')}
+    <circle cx="475" cy="392" r="78" fill="${colors.lights}" opacity=".21" filter="url(#halo)"/>
+    <circle cx="475" cy="392" r="67" fill="#101b36" stroke="#72b9ff" stroke-width="7"/>
+    <circle cx="475" cy="392" r="57" fill="none" stroke="${colors.lights}" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="3 7"/>
+    ${txt(475, 386, 'LIGHTS', 19, ink, 'text-anchor="middle" font-weight="700" letter-spacing="2"')}
+    ${txt(475, 410, 'BLUE / OFF', 12, '#87c4ff', 'text-anchor="middle" letter-spacing="1"')}
+    ${txt(475, 506, 'ONE MIND MAKES THE CONNECTION', 12, muted, 'text-anchor="middle" letter-spacing="1"')}
     <g transform="translate(638 537)">${sprite()}</g>
     <rect x="715" y="76" width="219" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
     ${txt(734, 111, 'SILAS', 14, gold, 'font-weight="700" letter-spacing="1"')}
-    ${txt(734, 133, 'the same mind in every portal', 10, muted)}
+    ${txt(734, 133, 'the logic goblin at work', 10, muted)}
     <path d="M734 149h181" stroke="#344258"/>
-    ${txt(734, 181, 'YOU', 10, colors.usage, 'font-weight="700"')}
-    <rect x="734" y="191" width="181" height="67" rx="9" fill="#1a2c40"/>
-    ${txt(747, 216, 'make the living room', 12, ink)}
-    ${txt(747, 236, 'cozy', 12, ink)}
-    ${txt(734, 291, 'SILAS', 10, gold, 'font-weight="700"')}
-    <rect x="734" y="301" width="181" height="89" rx="9" fill="#292435"/>
-    ${txt(747, 326, 'Warm amber. Living', 12, ink)}
-    ${txt(747, 346, 'room at 35%.', 12, ink)}
-    ${txt(747, 371, 'Done.', 12, colors.lights, 'font-weight="700"')}
+    ${txt(734, 181, 'THE SIGNALS', 10, colors.usage, 'font-weight="700"')}
+    <rect x="734" y="191" width="181" height="94" rx="9" fill="#1a2c40"/>
+    ${txt(747, 216, 'Location: away.', 12, ink)}
+    ${txt(747, 238, 'WHOOP: sleep debt.', 12, ink)}
+    ${txt(747, 264, 'Two circles. One move.', 11, colors.location, 'font-weight="700"')}
+    ${txt(734, 312, 'SILAS', 10, gold, 'font-weight="700"')}
+    <rect x="734" y="322" width="181" height="89" rx="9" fill="#292435"/>
+    ${txt(747, 347, 'Away? Lights off.', 12, ink)}
+    ${txt(747, 369, 'Home for sleep?', 12, ink)}
+    ${txt(747, 391, 'Bedroom blue.', 12, '#87c4ff', 'font-weight="700"')}
     <path d="M734 426h181" stroke="#344258"/>
     ${txt(734, 452, 'DOORS INTO THE HUB', 10, muted, 'letter-spacing=".7"')}
     ${txt(734, 481, 'desktop  /  hub window', 11, ink)}
     ${txt(734, 504, 'Telegram', 11, ink)}
-    ${txt(734, 542, '→  keep exploring', 11, gold)}
+    ${txt(734, 542, '→  another portal forms', 11, gold)}
   </svg>`
   writeFileSync(new URL('portal-screen.svg', out), svg)
 }
