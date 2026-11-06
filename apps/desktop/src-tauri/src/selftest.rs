@@ -1,9 +1,11 @@
 // The window self-test (ADR-0010). `silas-portals --selftest <report.json>` checks from Win32
-// that the widgets stay desktop widgets through what users and other apps do to windows, and that
-// core comes back after a crash, and after a core swap (#198), with every widget in its place;
-// then it writes a JSON report and quits (exit code 1 if anything failed). It's the check for
-// win/subclass.rs and for core's restart and hold (core_proc.rs): run it after
-// changing that or windows.rs, and after Windows updates (docs/testing/desktop-checklist.md).
+// that the widgets stay desktop widgets through what users and other apps do to windows, that
+// their pages come from core (#204), that core comes back after a crash, and after a core swap
+// (#198), with every widget in its place, and that a window shows the fallback page while core is
+// down and gets its page back after; then it writes a JSON report and quits (exit code 1 if
+// anything failed). It's the check for win/subclass.rs, for core's restart and hold
+// (core_proc.rs) and for ui.rs: run it after changing those or windows.rs, and after Windows
+// updates (docs/testing/desktop-checklist.md).
 // It saves a place for one widget, so run it on a dev or test data home.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,8 +18,9 @@ use tauri::{AppHandle, Manager};
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
 use crate::log::{error, info};
+use crate::ui::{self, Served};
 use crate::win::{Hwnd, focus, monitors, probe};
-use crate::windows::{self, hwnd, on_main, widget_windows};
+use crate::windows::{self, HUB, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
 const RESTART_BAR: Duration = Duration::from_secs(5);
@@ -72,6 +75,10 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     sleep(Duration::from_secs(2));
     let mut snaps = vec![snapshot("after start", app)];
     snaps[0]["userAppKeptFocus"] = json!(focus::foreground() == user_app);
+    // Every widget's page came from core, through the app's protocol (ui.rs).
+    let served_from_core = widget_windows(app)
+        .iter()
+        .all(|w| ui::served(w.label()) == Some(Served::Core));
 
     for _ in 0..3 {
         windows::toggle_widgets(app);
@@ -160,6 +167,13 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["coreSwap"] = swap;
     snaps.push(s);
 
+    // The fallback page brings its page back by itself, with no core restart.
+    let fallback = fallback_recovers(app);
+    let fallback_ok = fallback["ok"] == true;
+    let mut s = snapshot("after the fallback page recovered", app);
+    s["fallback"] = fallback;
+    snaps.push(s);
+
     let restart_ok =
         killed && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some();
     let windows_ok = snaps.iter().all(|s| {
@@ -173,8 +187,11 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .map(|m| json!({ "scale": m.scale_factor(), "size": [m.size().width, m.size().height] }))
         .collect();
     json!({
-        "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok,
+        "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
+            && served_from_core && fallback_ok,
         "windowsOk": windows_ok,
+        "servedFromCore": served_from_core,
+        "fallbackOk": fallback_ok,
         "userAppKeptFocus": focus_ok,
         "restartOk": restart_ok,
         "placesKept": places_kept,
@@ -216,6 +233,17 @@ fn core_swap(app: &AppHandle) -> Value {
     }
     let ws = widget_windows(app);
     let widgets_stayed = ws.len() == expected && ws.iter().all(|w| probe::is_visible(hwnd(w)));
+    // Core is down: a widget that loads again, and the hub opened now, show the fallback page.
+    let first = ws
+        .first()
+        .map(|w| w.label().to_string())
+        .unwrap_or_default();
+    if let Some(w) = ws.first() {
+        let _ = w.reload();
+    }
+    windows::open_hub_focused(app, false);
+    let fallback_shown =
+        wait_served(&first, Served::Fallback) && wait_served(HUB, Served::Fallback);
     let _ = std::fs::remove_file(&hold);
     let t = Instant::now();
     let mut core_back = None;
@@ -227,17 +255,64 @@ fn core_swap(app: &AppHandle) -> Value {
         sleep(Duration::from_millis(20));
     }
     let widgets_back = core_back.and(wait_for_widgets(app, generation, Duration::from_secs(30)));
+    // Back with core: the widget and the hub (reopened with its token) have core's pages.
+    let pages_back = wait_served(&first, Served::Core) && wait_served(HUB, Served::Core);
+    if let Some(hub) = app.get_webview_window(HUB) {
+        let _ = hub.destroy();
+    }
     sleep(Duration::from_secs(1));
     let after = places(app);
     let places_kept = !before.is_empty() && after == before;
     json!({
-        "ok": stopped && stayed_down && widgets_stayed && places_kept
-            && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some(),
+        "ok": stopped && stayed_down && widgets_stayed && places_kept && fallback_shown
+            && pages_back && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some(),
         "coreStopped": stopped,
         "stayedDownWhileHeld": stayed_down,
         "widgetsStayedOnScreen": widgets_stayed,
+        "fallbackWhileDown": fallback_shown,
+        "pagesBackWithCore": pages_back,
         "msToCoreBackAfterHold": core_back.map(|d| d.as_millis()),
         "placesKept": places_kept,
+    })
+}
+
+/// Waits a while for a window to have been given that page (ui.rs).
+fn wait_served(label: &str, page: Served) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(5) {
+        if ui::served(label) == Some(page) {
+            return true;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// A widget gets the fallback page while core can't answer (ui.rs answers as if it were down),
+/// then its own page back from the fallback's retry alone: the same core, no window reopened.
+fn fallback_recovers(app: &AppHandle) -> Value {
+    let Some(w) = widget_windows(app).into_iter().next() else {
+        return json!({ "ok": false, "error": "no widget" });
+    };
+    let label = w.label().to_string();
+    let (generation, _) = windows::generation(app);
+    ui::set_offline(true);
+    let _ = w.reload();
+    let shown = wait_served(&label, Served::Fallback);
+    ui::set_offline(false);
+    let t = Instant::now();
+    let back = wait_served(&label, Served::Core);
+    let ms = t.elapsed().as_millis();
+    let same_core = windows::generation(app).0 == generation;
+    sleep(Duration::from_secs(1));
+    let visible = probe::is_visible(hwnd(&w));
+    json!({
+        "ok": shown && back && same_core && visible,
+        "fallbackShown": shown,
+        "pageBack": back,
+        "msToPageBack": ms,
+        "sameCore": same_core,
+        "visible": visible,
     })
 }
 

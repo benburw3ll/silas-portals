@@ -38,7 +38,7 @@ flowchart LR
 
 ### One hub, many screens (ADR-0019)
 
-Core runs on one always-on machine, the hub. It holds the one database, the one Silas and every job. Every device showing the UI is a screen. Screens on other devices have no core and no data, and load the UI from the hub; the hub's own windows keep the UI built into its shell. Today those windows are the only screens. The rest of this picture is decided in [ADR-0019](adr/0019-one-hub-many-screens.md) and built in O7.
+Core runs on one always-on machine, the hub. It holds the one database, the one Silas and every job. Every device showing the UI is a screen. Screens on other devices have no core and no data, and load the UI from the hub. The hub's own windows load it from core too, through the shell's own protocol, so a UI change installs with core ([ADR-0027](adr/0027-the-shell-loads-its-ui-from-core.md)). Today those windows are the only screens. The rest of this picture is decided in [ADR-0019](adr/0019-one-hub-many-screens.md) and built in O7.
 
 ```mermaid
 flowchart LR

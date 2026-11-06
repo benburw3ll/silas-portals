@@ -3,11 +3,11 @@
 // one to tell a change that is only in core\ (apps/core/src/ops/install.ts). The exe's own bytes
 // can't tell: the linker writes the time into every link. So the id is a hash of what the exe is
 // built from: every file under apps/desktop/src-tauri that git doesn't ignore (the sources,
-// Cargo.lock, tauri.conf.json, the icons and the pinned toolchain), the UI it embeds (its
-// frontendDist, apps/ui/dist) and the Rust compiler's version. When git can't be read, the stamp
-// is one no other build has, so the install is a full one.
+// Cargo.lock, tauri.conf.json, the icons, the pinned toolchain and the one page the exe embeds,
+// fallback/) and the Rust compiler's version. The UI isn't in it: core serves the UI from core// (#204), so a change to the UI is a change in core only. When git can't be read, the stamp is
+// one no other build has, so the install is a full one.
 import { createHash, randomUUID } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Git } from './build-stamp.ts'
 
@@ -20,24 +20,13 @@ export interface ShellStamp {
   restartCore: true
 }
 
-/** Every file under a folder, as forward-slash paths relative to it, sorted. */
-function filesUnder(dir: string, rel = ''): string[] {
-  return readdirSync(join(dir, rel), { withFileTypes: true })
-    .flatMap((e) => {
-      const path = rel === '' ? e.name : `${rel}/${e.name}`
-      return e.isDirectory() ? filesUnder(dir, path) : [path]
-    })
-    .sort()
-}
-
 /**
- * The stamp for the shell built from this checkout now. `tauriDir` and `uiDist` are given relative
- * to `repo` with forward slashes; `rustc` is what `rustc -V` printed in `tauriDir`.
+ * The stamp for the shell built from this checkout now. `tauriDir` is given relative to `repo`
+ * with forward slashes; `rustc` is what `rustc -V` printed in `tauriDir`.
  */
 export function shellStamp(o: {
   repo: string
   tauriDir: string
-  uiDist: string
   git: Git
   rustc: string
 }): ShellStamp {
@@ -70,9 +59,6 @@ export function shellStamp(o: {
       content = '(missing)'
     }
     add(file, content)
-  }
-  for (const file of filesUnder(join(o.repo, o.uiDist))) {
-    add(`${o.uiDist}/${file}`, readFileSync(join(o.repo, o.uiDist, file)))
   }
   add('rustc', o.rustc.trim())
   return { id: hash.digest('hex').slice(0, 16), restartCore: true }

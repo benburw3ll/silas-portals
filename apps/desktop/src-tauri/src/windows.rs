@@ -1,4 +1,6 @@
 // The windows (ADR-0001, ADR-0010): one widget window per plugin with a widget, and the hub.
+// - Their pages come from core, through the app's own protocol (ui.rs, #204), or are the fallback
+//   page while core is down.
 // - Each window gets a token of its own from core, scoped to what it shows, in an init script
 //   (window.__WB__), never in a URL or the HTML. The tokens live in core's memory only.
 // - Widget windows are transparent tool windows pinned below everything (win/subclass.rs),
@@ -82,6 +84,8 @@ struct State {
     hidden: bool,
     /// Edit mode (the tray): every widget can be dragged, locked or not.
     editing: bool,
+    /// The hub was opened while core was down, so it has no token and shows the fallback page.
+    hub_on_fallback: bool,
 }
 
 impl State {
@@ -175,8 +179,13 @@ pub fn core_ready(app: &AppHandle, core: Core) {
         }
         Err(e) => error!("could not list core's plugins: {e}"),
     }
-    if hub_was_open && let Err(e) = open_hub_window(app, &core, false) {
+    if hub_was_open && let Err(e) = open_hub_window(app, Some(&core), false) {
         error!("could not reopen the hub: {e}");
+    }
+    // A hub opened on the fallback page while this ran has no token yet: it gets one now.
+    let on_fallback = state(app).hub_on_fallback;
+    if on_fallback && app.get_webview_window(HUB).is_some() {
+        reopen(app, HUB);
     }
 }
 
@@ -197,31 +206,40 @@ fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
     }
 }
 
-/// Core is down. The windows stay up, showing what they last had, until it's back.
+/// Core is down. The windows stay up, showing what they last had, until it's back; a window that
+/// loads meanwhile gets the fallback page (ui.rs).
 pub fn core_gone(app: &AppHandle) {
     state(app).core = None;
 }
 
-/// A window with the settings every window shares: its token, the WebView2 profile in the data
-/// home, and the browser switches (which must be the same for every window).
+/// The core the windows talk to, while it runs: the only one ui.rs takes pages from.
+pub fn core(app: &AppHandle) -> Option<Core> {
+    state(app).core.clone()
+}
+
+/// A window with the settings every window shares: its token (none for a hub opened while core
+/// is down, which shows the fallback page), the WebView2 profile in the data home, and the
+/// browser switches (which must be the same for every window).
 fn builder<'a>(
     app: &'a AppHandle,
     label: &str,
     url: WebviewUrl,
-    core: &Core,
-    token: &str,
+    core: Option<(&Core, &str)>,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let config = app.state::<Config>();
-    let boot = json!({ "coreUrl": core.url(), "token": token, "apiVersion": core.api_version });
     let args = if config.shared_renderer {
         format!("{BROWSER_ARGS} {SHARED_RENDERER_ARG}")
     } else {
         BROWSER_ARGS.to_string()
     };
-    WebviewWindowBuilder::new(app, label, url)
-        .initialization_script(format!("window.__WB__ = Object.freeze({boot});"))
+    let mut b = WebviewWindowBuilder::new(app, label, url)
         .data_directory(config.webview_dir())
-        .additional_browser_args(&args)
+        .additional_browser_args(&args);
+    if let Some((core, token)) = core {
+        let boot = json!({ "coreUrl": core.url(), "token": token, "apiVersion": core.api_version });
+        b = b.initialization_script(format!("window.__WB__ = Object.freeze({boot});"));
+    }
+    b
 }
 
 /// When the window closes, its token goes too.
@@ -245,7 +263,7 @@ fn open_widget(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String>
     let label = format!("{WIDGET_PREFIX}{plugin}");
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}").into());
-    let w = builder(app, &label, url, core, &minted.token)
+    let w = builder(app, &label, url, Some((core, &minted.token)))
         .title(format!("Silas Portals: {plugin}"))
         .inner_size(320.0, 200.0)
         .decorations(false)
@@ -584,44 +602,48 @@ pub fn toggle_widgets(app: &AppHandle) {
     info!("widgets {}", if hidden { "hidden" } else { "shown" });
 }
 
-/// Opens the hub, or brings it forward (the tray, and a second launch).
+/// Opens the hub, or brings it forward (the tray, and a second launch). While core is down it
+/// opens on the fallback page, and is opened again with its token when core is back (core_ready).
 pub fn open_hub(app: &AppHandle) {
+    open_hub_focused(app, true);
+}
+
+/// open_hub, without taking the focus when `focus` is false (the self-test).
+pub fn open_hub_focused(app: &AppHandle, focus: bool) {
     let app = app.clone();
     // Not on the main thread: Tauri can deadlock building a window from there (WebView2).
     thread::spawn(move || {
         if let Some(w) = app.get_webview_window(HUB) {
-            bring_forward(&app, &w);
+            if focus {
+                bring_forward(&app, &w);
+            }
             return;
         }
         let core = state(&app).core.clone();
-        match core {
-            Some(core) => {
-                if let Err(e) = open_hub_window(&app, &core, true) {
-                    error!("could not open the hub: {e}");
-                }
-            }
-            None => warn!("the hub can't open while core is down"),
+        if core.is_none() {
+            warn!("core is down: the hub opens on the fallback page");
+        }
+        if let Err(e) = open_hub_window(&app, core.as_ref(), focus) {
+            error!("could not open the hub: {e}");
         }
     });
 }
 
-fn open_hub_window(app: &AppHandle, core: &Core, focus: bool) -> Result<(), String> {
-    let minted = core.mint("window:hub", &["admin"])?;
-    let w = builder(
-        app,
-        HUB,
-        WebviewUrl::App("hub.html".into()),
-        core,
-        &minted.token,
-    )
-    .title("Silas Portals")
-    .inner_size(1100.0, 760.0)
-    .min_inner_size(720.0, 480.0)
-    .center()
-    .focused(focus)
-    .build()
-    .map_err(|e| e.to_string())?;
-    revoke_on_close(&w, core, minted.id);
+fn open_hub_window(app: &AppHandle, core: Option<&Core>, focus: bool) -> Result<(), String> {
+    let minted = core.map(|c| c.mint("window:hub", &["admin"])).transpose()?;
+    let token = core.zip(minted.as_ref().map(|m| m.token.as_str()));
+    let w = builder(app, HUB, WebviewUrl::App("hub.html".into()), token)
+        .title("Silas Portals")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(720.0, 480.0)
+        .center()
+        .focused(focus)
+        .build()
+        .map_err(|e| e.to_string())?;
+    state(app).hub_on_fallback = core.is_none();
+    if let (Some(core), Some(minted)) = (core, minted) {
+        revoke_on_close(&w, core, minted.id);
+    }
     reload_on_crash(&w);
     if focus {
         bring_forward(app, &w);
@@ -693,12 +715,12 @@ fn reopen(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
         close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
-        let Some(core) = state(&app).core.clone() else {
-            return;
-        };
-        let result = match label.strip_prefix(WIDGET_PREFIX) {
-            Some(plugin) => open_widget(&app, &core, plugin),
-            None => open_hub_window(&app, &core, false),
+        let core = state(&app).core.clone();
+        let result = match (label.strip_prefix(WIDGET_PREFIX), &core) {
+            (Some(plugin), Some(core)) => open_widget(&app, core, plugin),
+            // A widget comes back with core (core_ready); the hub shows the fallback meanwhile.
+            (Some(_), None) => return,
+            (None, core) => open_hub_window(&app, core.as_ref(), false),
         };
         if let Err(e) = result {
             error!("could not reopen {label}: {e}");

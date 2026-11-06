@@ -4,31 +4,32 @@ Each significant technical decision gets a short record: the context, the decisi
 
 v0.1 was retired at M8 (2026-11-05). Records written during the migration describe the two systems as they were then; each one whose decision depended on v0.1 carries a short note at the top saying what no longer applies.
 
-| #                                              | Decision                                                                  | Status                                                               |
-| ---------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [0001](0001-platform-tauri-typescript.md)      | Tauri 2 shell + TypeScript core service + web widgets                     | Accepted                                                             |
-| [0002](0002-strangler-migration.md)            | Migrate incrementally beside v0.1 (strangler)                             | Accepted; completed at M8                                            |
-| [0003](0003-storage-sqlite-drizzle.md)         | SQLite through node:sqlite + Drizzle; the database is the source of truth | Accepted; amended by 0020; backups superseded by 0021                |
-| [0004](0004-secrets.md)                        | Master key in Credential Manager, secrets encrypted in SQLite             | Accepted; v0.1 parts ended at M8; service name superseded by 0018    |
-| [0005](0005-api-and-contracts.md)              | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted; amended by 0026                                            |
-| [0006](0006-build-time-plugins.md)             | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8; permissions filled by 0026         |
-| [0007](0007-data-home-and-legacy-root.md)      | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018           |
-| [0008](0008-ai-ledger-bridge.md)               | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8; cap amounts superseded by 0023     |
-| [0009](0009-tooling-and-workflow.md)           | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                     |
-| [0010](0010-shell-spike-results.md)            | Shell spike results (memory, windows, z-order)                            | Accepted                                                             |
-| [0011](0011-assistant-and-telegram-in-core.md) | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; amended by 0022, 0023 and 0024     |
-| [0012](0012-plugin-data-modes-exports.md)      | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013; v0.1 parts ended at M8 |
-| [0013](0013-database-is-the-only-copy.md)      | The database is the only copy; exports only to folders the owner sets     | Accepted; v0.1 parts ended at M8                                     |
-| [0014](0014-plugin-telegram-commands.md)       | Plugins own Telegram commands, answered without the assistant             | Accepted; v0.1 parts ended at M8                                     |
-| [0015](0015-alerts-in-core.md)                 | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted; v0.1 parts ended at M8                                     |
-| [0016](0016-plugin-secrets-callbacks-blobs.md) | Plugin secrets, loopback callbacks and blobs                              | Accepted; v0.1 parts ended at M8                                     |
-| [0017](0017-ring-in-core-webrtc-live-view.md)  | Ring runs in core, with live view over WebRTC                             | Accepted; v0.1 parts ended at M8                                     |
-| [0018](0018-the-product-is-silas-portals.md)   | The product is Silas Portals; the assistant is Silas                      | Accepted; "portal" redefined by 0022                                 |
-| [0019](0019-one-hub-many-screens.md)           | One hub, many screens                                                     | Accepted                                                             |
-| [0020](0020-data-and-database-rules.md)        | Data and database rules: twelve rules for every new table                 | Accepted                                                             |
-| [0021](0021-encrypted-backups-recovery-key.md) | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted                                                             |
-| [0022](0022-silas-one-assistant-many-doors.md) | Silas, one assistant, many doors; Telegram stays the everyday door        | Accepted                                                             |
-| [0023](0023-ai-budget-and-routing.md)          | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
-| [0024](0024-telegram-door-holds.md)            | The Telegram door holds: the poller never gives up, every update answered | Accepted                                                             |
-| [0025](0025-portal-masters.md)                 | Portal masters: one brain, a charter per portal                           | Accepted                                                             |
-| [0026](0026-portals-talk-through-core.md)      | Portals talk through core: declared events and actions                    | Accepted                                                             |
+| #                                                | Decision                                                                  | Status                                                               |
+| ------------------------------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [0001](0001-platform-tauri-typescript.md)        | Tauri 2 shell + TypeScript core service + web widgets                     | Accepted                                                             |
+| [0002](0002-strangler-migration.md)              | Migrate incrementally beside v0.1 (strangler)                             | Accepted; completed at M8                                            |
+| [0003](0003-storage-sqlite-drizzle.md)           | SQLite through node:sqlite + Drizzle; the database is the source of truth | Accepted; amended by 0020; backups superseded by 0021                |
+| [0004](0004-secrets.md)                          | Master key in Credential Manager, secrets encrypted in SQLite             | Accepted; v0.1 parts ended at M8; service name superseded by 0018    |
+| [0005](0005-api-and-contracts.md)                | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted; amended by 0026                                            |
+| [0006](0006-build-time-plugins.md)               | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8; permissions filled by 0026         |
+| [0007](0007-data-home-and-legacy-root.md)        | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018           |
+| [0008](0008-ai-ledger-bridge.md)                 | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8; cap amounts superseded by 0023     |
+| [0009](0009-tooling-and-workflow.md)             | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                     |
+| [0010](0010-shell-spike-results.md)              | Shell spike results (memory, windows, z-order)                            | Accepted                                                             |
+| [0011](0011-assistant-and-telegram-in-core.md)   | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; amended by 0022, 0023 and 0024     |
+| [0012](0012-plugin-data-modes-exports.md)        | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013; v0.1 parts ended at M8 |
+| [0013](0013-database-is-the-only-copy.md)        | The database is the only copy; exports only to folders the owner sets     | Accepted; v0.1 parts ended at M8                                     |
+| [0014](0014-plugin-telegram-commands.md)         | Plugins own Telegram commands, answered without the assistant             | Accepted; v0.1 parts ended at M8                                     |
+| [0015](0015-alerts-in-core.md)                   | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted; v0.1 parts ended at M8                                     |
+| [0016](0016-plugin-secrets-callbacks-blobs.md)   | Plugin secrets, loopback callbacks and blobs                              | Accepted; v0.1 parts ended at M8                                     |
+| [0017](0017-ring-in-core-webrtc-live-view.md)    | Ring runs in core, with live view over WebRTC                             | Accepted; v0.1 parts ended at M8                                     |
+| [0018](0018-the-product-is-silas-portals.md)     | The product is Silas Portals; the assistant is Silas                      | Accepted; "portal" redefined by 0022                                 |
+| [0019](0019-one-hub-many-screens.md)             | One hub, many screens                                                     | Accepted; the hub's own windows load the UI from core since 0027     |
+| [0020](0020-data-and-database-rules.md)          | Data and database rules: twelve rules for every new table                 | Accepted                                                             |
+| [0021](0021-encrypted-backups-recovery-key.md)   | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted                                                             |
+| [0022](0022-silas-one-assistant-many-doors.md)   | Silas, one assistant, many doors; Telegram stays the everyday door        | Accepted                                                             |
+| [0023](0023-ai-budget-and-routing.md)            | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
+| [0024](0024-telegram-door-holds.md)              | The Telegram door holds: the poller never gives up, every update answered | Accepted                                                             |
+| [0025](0025-portal-masters.md)                   | Portal masters: one brain, a charter per portal                           | Accepted                                                             |
+| [0026](0026-portals-talk-through-core.md)        | Portals talk through core: declared events and actions                    | Accepted                                                             |
+| [0027](0027-the-shell-loads-its-ui-from-core.md) | The shell loads its UI from core                                          | Accepted                                                             |

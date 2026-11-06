@@ -125,6 +125,6 @@ The app is for one owner now. A second person later should mean packaging, not a
 
 1. `pnpm check` (always).
 2. **Core and plugins:** run the change on a dev home with `pnpm dev` or `pnpm desktop dev`. Both use the fake AI client unless told otherwise, and `pnpm dev` the fake Telegram client too (`scripts/dev.ts`, `scripts/desktop.ts`). `cli doctor` on that home should show no ✗. A portal's Telegram side: `pnpm dev:chat` (a terminal chat, no network) or `pnpm dev:bot` (the dev bot), in `docs/testing/telegram-door.md`. A real AI check uses the dev key and costs real (capped) money: one call is enough.
-3. **UI:** `pnpm --filter @silas/app e2e` runs the Playwright smoke test against a dev core (CI runs it too).
+3. **UI:** `pnpm --filter @silas/app e2e` runs the Playwright smoke test against the UI as a dev core serves it (CI runs it too). Core serves the UI to the shell's windows, so a UI change installs as a core-only one (ADR-0027).
 4. **Shell:** after changing its window or layout code, run `pnpm desktop check`, the self-test (`pnpm desktop dev --selftest <report.json>`) and `docs/testing/desktop-checklist.md`.
 5. **On the real machine:** only Benny, after the PR merges and he installs the new build (see "Data, secrets and the real machine").

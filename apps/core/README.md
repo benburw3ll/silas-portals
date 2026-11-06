@@ -57,6 +57,12 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 
+**The UI** (#204, ADR-0027, `src/http/ui.ts`): every other `GET` is a file of the built UI (`apps/ui/dist`, or its copy in the bundle's `assets/`), with no token: `/hub.html`, `/widget.html` and `/assets/…`. The desktop shell's windows load these through its own protocol, so a UI change installs with `core\`.
+
+- Only files of known types under that folder; a folder, a dotfile, a backslash, a colon or a path that leaves the folder is a 404.
+- HTML is `no-cache`, with a content security policy (`cspFor`): scripts, styles, fonts and images from the page's origin, its own `<style>` blocks by their hashes, connections to its origin and to this core's port only. Hashed files under `/assets/` are cached as immutable.
+- A request with `x-silas-nonce` gets `x-silas-proof` when core has a bootstrap token: an HMAC-SHA256, keyed with that token, over the nonce, the path, the status, the type, the caching, the policy and the body (`uiProof`). The shell takes a file only with a proof it can check, so nothing else that listens on core's port can put a page in its windows.
+
 ## Plugins
 
 - A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `SILAS_DEV_PLUGINS=1`.
@@ -283,12 +289,12 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 - **`pnpm bundle:core [outDir]`** builds `apps/core/dist/` (rolldown). A plain `node.exe` runs it with nothing else installed:
   - `core.mjs` and `cli.mjs`, one ESM file each;
   - `claude-statusline.mjs` (`src/tools/claude-statusline.ts`), Claude Code's statusline and the desktop app task's writer for `<home>\claude-limits.json`, which the usage plugin reads. It imports only Node, so it starts fast (`plugins/usage/README.md`);
-  - `assets/`, the migration folders. Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
+  - `assets/`, the migration folders and the built UI (`assets/apps/ui/dist/`, which core serves to the shell's windows; the bundle builds it first). Code finds files with `new URL('<relative>', import.meta.url)`, and the bundler points each such URL at a copy here;
   - `node_modules/`, with only the keyring and this platform's native binary;
-  - `licences.json`, every third-party package in the bundle with its declared licence;
+  - `licences.json`, every third-party package in the bundle with its declared licence, the UI's included;
   - `build.json`, the build stamp: `{ "id", "commit", "commitTime", "dirty", "builtAt" }`. `id` is the commit's first 10 characters (a fixed length, so one commit has one id in every clone), with `-dirty` after them when `git status --porcelain` wasn't empty, or `unknown` when git couldn't be read (the build still works). Git is read at build time only. Core reads the file beside its own code at start (`src/version.ts`) and shows it in `/v1/health`, `cli doctor` and the hub's top bar; with no file, a run from source, the build is `dev`. A staged folder has it at `core\build.json`, and so does the installed one, so either can be read without starting it. Core also keeps the build a home last started on (`src/build-start.ts`, the `settings` row `core`/`build`): `RunningCore.build` is `{ id, firstStartOnThisBuild, previousBuild }`, and a `dev` run never counts as a new build.
 
-  **Licence check (ADR-0009):** the build fails, and leaves no bundle, if any package whose code lands in `core.mjs`, `cli.mjs` or the copied `node_modules/` isn't permissively licensed (MIT, ISC, BSD, Apache-2.0 and a few more; see `scripts/lib/licences.ts`). GPL, AGPL, LGPL, SSPL, MPL, `UNLICENSED`, a custom or missing licence all fail. A reviewed exception goes in `scripts/licences-allowed.json` with its exact `name@version`, the licence it declares and a reason; it lapses when either changes. This is why `ffmpeg-for-homebridge` (GPL ffmpeg builds, and no licence field) is replaced by a stub in `pnpm-workspace.yaml`.
+  **Licence check (ADR-0009):** the build fails, and leaves no bundle, if any package whose code lands in `core.mjs`, `cli.mjs`, the UI or the copied `node_modules/` isn't permissively licensed (MIT, ISC, BSD, Apache-2.0 and a few more; see `scripts/lib/licences.ts`). GPL, AGPL, LGPL, SSPL, MPL, `UNLICENSED`, a custom or missing licence all fail. A reviewed exception goes in `scripts/licences-allowed.json` with its exact `name@version`, the licence it declares and a reason; it lapses when either changes. This is why `ffmpeg-for-homebridge` (GPL ffmpeg builds, and no licence field) is replaced by a stub in `pnpm-workspace.yaml`.
 
   `scripts/bundle-core.test.ts` builds it outside the repo, runs it and runs its `doctor` on every `pnpm check`, so CI runs the licence check too.
 
@@ -305,6 +311,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 | `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                                                 |
 | `src/home-lock.ts`                     | One core per data home: the lock on `core.lock`, held by the running core                                 |
 | `src/http/app.ts`                      | The Hono app and its routes                                                                               |
+| `src/http/ui.ts`                       | The built UI for the shell's windows, signed for the shell                                                |
 | `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                                 |
 | `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                          |
 | `src/http/routes/`                     | `/v1/auth`, `/v1/plugins`, `/v1/actions`, `/v1/events`, `/v1/jobs`, `/v1/ai`, `/v1/profile`, `/v1/layout` |

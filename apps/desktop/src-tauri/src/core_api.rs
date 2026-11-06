@@ -1,6 +1,6 @@
-// Talking to core over loopback HTTP: its health, the plugin list, and window tokens. HTTP/1.0
-// with one request per connection, so a response is never chunked and ends when the socket
-// closes. Errors name the request, never the token.
+// Talking to core over loopback HTTP: its health, the plugin list, window tokens and the UI's
+// files. HTTP/1.0 with one request per connection, so a response is never chunked and ends when
+// the socket closes. Errors name the request, never the token.
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -9,6 +9,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::layout::Saved;
+use crate::win::random;
+
+/// The most an answer may weigh; core's largest UI file is well under 1 MB.
+const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 
 /// What core writes to <home>\core.json once it listens (apps/core/src/core-file.ts).
 pub struct CoreFile {
@@ -38,6 +42,16 @@ pub struct Core {
 pub struct Minted {
     pub id: String,
     pub token: String,
+}
+
+/// One file of the UI core serves (apps/core/src/http/ui.ts), proven to come from this core.
+pub struct UiFile {
+    pub status: u16,
+    pub content_type: String,
+    pub cache_control: String,
+    /// Core's content security policy for a page; empty for other files.
+    pub csp: String,
+    pub body: Vec<u8>,
 }
 
 pub struct Plugin {
@@ -156,6 +170,43 @@ impl Core {
             .map(|_| ())
     }
 
+    /// A file of the UI by its path ("/widget.html"), checked to come from this core: the request
+    /// carries a fresh nonce, and core signs its answer with the bootstrap token this shell gave it
+    /// (ui_proof). Something else listening on core's port can't, so its answer is an error.
+    pub fn ui_file(&self, path: &str) -> Result<UiFile, String> {
+        if !path.starts_with('/') || path.bytes().any(|b| b <= b' ' || b == 0x7f) {
+            return Err("not a path core serves".into());
+        }
+        let nonce = random::nonce();
+        let req = format!(
+            "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nX-Silas-Nonce: {nonce}\r\n\r\n",
+            self.port
+        );
+        let raw = exchange(self.port, req.as_bytes()).map_err(|e| format!("GET {path}: {e}"))?;
+        let (status, headers, body) =
+            split_response(&raw).map_err(|e| format!("GET {path}: {e}"))?;
+        let header = |name: &str| {
+            headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map_or(String::new(), |(_, v)| v.clone())
+        };
+        let file = UiFile {
+            status,
+            content_type: header("content-type"),
+            cache_control: header("cache-control"),
+            csp: header("content-security-policy"),
+            body: body.to_vec(),
+        };
+        let proof = header("x-silas-proof");
+        if proof.is_empty() || !random::same(&proof, &ui_proof(&self.token, &nonce, path, &file)) {
+            return Err(format!(
+                "GET {path}: the answer isn't signed by this shell's core"
+            ));
+        }
+        Ok(file)
+    }
+
     fn call(
         &self,
         method: &str,
@@ -178,17 +229,6 @@ fn request(
     token: Option<&str>,
     body: Option<&Value>,
 ) -> Result<(u16, Value), String> {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream =
-        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
-    let timeout = Some(Duration::from_secs(10));
-    stream
-        .set_read_timeout(timeout)
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(timeout)
-        .map_err(|e| e.to_string())?;
-
     let body = body.map(Value::to_string).unwrap_or_default();
     // Core accepts only this Host (apps/core/src/http/middleware/host-origin.ts).
     let mut req = format!("{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n");
@@ -203,13 +243,78 @@ fn request(
     }
     req.push_str("\r\n");
     req.push_str(&body);
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| e.to_string())?;
+    parse_response(&exchange(port, req.as_bytes())?)
+}
 
+/// Sends one request on a connection of its own and reads the whole answer.
+fn exchange(port: u16, req: &[u8]) -> Result<Vec<u8>, String> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream =
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    let timeout = Some(Duration::from_secs(10));
+    stream
+        .set_read_timeout(timeout)
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(timeout)
+        .map_err(|e| e.to_string())?;
+    stream.write_all(req).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    parse_response(&raw)
+    stream
+        .take(MAX_ANSWER)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    Ok(raw)
+}
+
+/// What core signs for a UI file (apps/core/src/http/ui.ts, uiProof), in hex.
+pub fn ui_proof(key: &str, nonce: &str, path: &str, f: &UiFile) -> String {
+    let mut message = format!(
+        "silas-ui/1\n{nonce}\n{path}\n{}\n{}\n{}\n{}\n",
+        f.status, f.content_type, f.cache_control, f.csp
+    )
+    .into_bytes();
+    message.extend_from_slice(&f.body);
+    random::hmac_sha256_hex(key.as_bytes(), &message)
+}
+
+type Headers = Vec<(String, String)>;
+
+/// An answer's status, headers and body, as bytes. A body shorter than its Content-Length (cut
+/// off) is an error, and so is a chunked one, which core never sends to HTTP/1.0.
+fn split_response(raw: &[u8]) -> Result<(u16, Headers, &[u8]), String> {
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("the answer has no end of headers")?;
+    let head = std::str::from_utf8(&raw[..end]).map_err(|_| "the headers aren't UTF-8")?;
+    let body = &raw[end + 4..];
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|s| s.parse().ok())
+        .ok_or("the answer has no status")?;
+    let headers: Headers = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let named = |name: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
+    if named("transfer-encoding").is_some() {
+        return Err("the answer is chunked".into());
+    }
+    if let Some(length) = named("content-length") {
+        let length: usize = length.parse().map_err(|_| "a bad Content-Length")?;
+        if body.len() != length {
+            return Err(format!("{} of {length} bytes arrived", body.len()));
+        }
+    }
+    Ok((status, headers, body))
 }
 
 fn parse_response(raw: &[u8]) -> Result<(u16, Value), String> {
@@ -316,6 +421,85 @@ mod tests {
         });
         assert!(sent.starts_with("PUT /v1/layout/usage/position HTTP/1.0\r\n"));
         assert!(sent.ends_with(r#"{"monitor":"m1","setup":"s1","x":1.0,"y":2.0}"#));
+    }
+
+    #[test]
+    fn signs_ui_files_as_core_does() {
+        // The same inputs give this proof in apps/core/src/http/ui.ts (uiProof).
+        let file = UiFile {
+            status: 200,
+            content_type: "text/html; charset=utf-8".into(),
+            cache_control: "no-cache".into(),
+            csp: "default-src 'self'".into(),
+            body: b"<p>hi</p>".to_vec(),
+        };
+        assert_eq!(
+            ui_proof("wb_secret", &"n".repeat(32), "/hub.html", &file),
+            "0915c2d0fa654a5f7ce3feedba2f3bdd9cc0458f3563be855f109a3d868dacf7"
+        );
+    }
+
+    /// A stand-in on core's port that signs UI answers with `key`.
+    fn serve_ui_once(key: &'static str, path: &'static str) -> Result<UiFile, String> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = thread::spawn(move || Core::new(port, 1, "wb_secret".into()).ui_file(path));
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let n = conn.read(&mut buf).unwrap();
+        let sent = String::from_utf8_lossy(&buf[..n]).into_owned();
+        assert!(sent.starts_with(&format!("GET {path} HTTP/1.0\r\n")));
+        assert!(!sent.contains("wb_secret"), "the key never travels");
+        let nonce = sent
+            .lines()
+            .find_map(|l| l.strip_prefix("X-Silas-Nonce: "))
+            .unwrap()
+            .to_string();
+        let file = UiFile {
+            status: 200,
+            content_type: "text/html; charset=utf-8".into(),
+            cache_control: "no-cache".into(),
+            csp: "default-src 'self'".into(),
+            body: b"<p>hi</p>".to_vec(),
+        };
+        let proof = ui_proof(key, &nonce, path, &file);
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: {}\r\ncache-control: {}\r\ncontent-security-policy: {}\r\nContent-Length: {}\r\nx-silas-proof: {proof}\r\n\r\n<p>hi</p>",
+            file.content_type,
+            file.cache_control,
+            file.csp,
+            file.body.len()
+        );
+        conn.write_all(answer.as_bytes()).unwrap();
+        drop(conn);
+        client.join().unwrap()
+    }
+
+    #[test]
+    fn takes_ui_files_only_from_its_own_core() {
+        let file = serve_ui_once("wb_secret", "/hub.html").unwrap();
+        assert_eq!(file.status, 200);
+        assert_eq!(file.csp, "default-src 'self'");
+        assert_eq!(file.body, b"<p>hi</p>");
+        // Something else on core's port doesn't know the bootstrap token.
+        let err = serve_ui_once("wb_other", "/hub.html").err().unwrap();
+        assert!(err.contains("isn't signed"), "{err}");
+    }
+
+    #[test]
+    fn splits_answers_and_refuses_cut_off_ones() {
+        let (status, headers, body) =
+            split_response(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}").unwrap();
+        assert_eq!((status, body), (404, &b"{}"[..]));
+        assert_eq!(headers, vec![("Content-Length".into(), "2".into())]);
+        assert!(split_response(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort").is_err());
+        assert!(
+            split_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi")
+                .is_err()
+        );
+        let core = Core::new(1, 1, "wb_secret".into());
+        assert!(core.ui_file("/a b.html").is_err());
+        assert!(core.ui_file("hub.html").is_err());
     }
 
     #[test]

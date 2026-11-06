@@ -1,9 +1,11 @@
 // `pnpm desktop <dev|build|check> [shell arguments]`: the desktop shell (apps/desktop). Windows only.
-//   dev    builds the UI, then runs the shell from source against core from source, on the dev
-//          data home with a file master key, dev plugins and the fake AI client (like `pnpm dev`).
+//   dev    builds the UI (core serves it to the windows, #204), then runs the shell from source
+//          against core from source, on the dev data home with a file master key, dev plugins and
+//          the fake AI client (like `pnpm dev`).
 //          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead.
-//   build  bundles core and the UI, builds the shell for release and puts a runnable copy in
-//          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle) and node.exe (this Node).
+//   build  bundles core with the UI, builds the shell for release and puts a runnable copy in
+//          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle, the UI inside it) and node.exe
+//          (this Node).
 //          core\build.json says which commit it is (scripts/lib/build-stamp.ts), shell.json which
 //          shell (scripts/lib/shell-stamp.ts), and install.cmd installs it (docs/install.md).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
@@ -46,7 +48,11 @@ const INSTALL_CMD = [
   '',
 ].join('\r\n')
 
-/** The shell embeds the built UI (tauri.conf.json's frontendDist), so it's built first. */
+/**
+ * Core from source serves apps/ui/dist to the windows (apps/core/src/http/ui.ts), so dev builds it
+ * first. The exe embeds only its fallback page (src-tauri/fallback), and bundle-core builds the UI
+ * into core\ itself.
+ */
 async function buildUi(): Promise<void> {
   await build({ configFile: join(repo, 'apps', 'ui', 'vite.config.ts'), logLevel: 'warn' })
 }
@@ -71,7 +77,6 @@ switch (command) {
       stdio: 'inherit',
     })
     if (bundled.status !== 0) process.exit(bundled.status ?? 1)
-    await buildUi()
     cargo(['build', '--release'])
     const out = join(repo, 'apps', 'desktop', 'dist')
     await rm(out, { recursive: true, force: true })
@@ -86,7 +91,6 @@ switch (command) {
     const shell = shellStamp({
       repo,
       tauriDir: 'apps/desktop/src-tauri',
-      uiDist: 'apps/ui/dist',
       git: gitIn(repo),
       rustc: rustc.status === 0 ? rustc.stdout : 'unknown',
     })
@@ -100,7 +104,6 @@ switch (command) {
     break
   }
   case 'check': {
-    await buildUi()
     cargo(['fmt', '--check'])
     cargo(['clippy', '--all-targets', '--', '-D', 'warnings'])
     cargo(['test'])
