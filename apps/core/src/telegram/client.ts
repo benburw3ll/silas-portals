@@ -72,10 +72,13 @@ export interface EditMessage {
 export class TelegramError extends Error {
   override name = 'TelegramError'
   readonly code: number
+  /** Seconds Telegram asks to wait before the next call (`parameters.retry_after`, with a 429). */
+  readonly retryAfter: number | null
 
-  constructor(method: string, code: number, description: string) {
+  constructor(method: string, code: number, description: string, retryAfter: number | null = null) {
     super(`${method}: ${description}`)
     this.code = code
+    this.retryAfter = retryAfter
   }
 }
 
@@ -127,10 +130,20 @@ export function telegramClient(
       ...(signal === undefined ? {} : { signal }),
     })
     const parsed = Reply.safeParse(await res.json().catch(() => null))
-    if (!parsed.success) throw new TelegramError(method, res.status, `HTTP ${String(res.status)}`)
+    if (!parsed.success) {
+      // Not Telegram's JSON (a gateway's error page, say): only the header can ask for a wait.
+      const header = Number(res.headers.get('retry-after') ?? '')
+      const wait = Number.isFinite(header) && header > 0 ? header : null
+      throw new TelegramError(method, res.status, `HTTP ${String(res.status)}`, wait)
+    }
     const reply = parsed.data
     if (!reply.ok) {
-      throw new TelegramError(method, reply.error_code ?? res.status, reply.description ?? 'failed')
+      throw new TelegramError(
+        method,
+        reply.error_code ?? res.status,
+        reply.description ?? 'failed',
+        reply.parameters?.retry_after ?? null,
+      )
     }
     return reply.result
   }
@@ -199,4 +212,9 @@ const Reply = z.object({
   result: z.unknown().optional(),
   error_code: z.number().optional(),
   description: z.string().optional(),
+  // With a 429: how long to wait. Anything unexpected here is dropped, not an error of its own.
+  parameters: z
+    .object({ retry_after: z.number().positive().optional().catch(undefined) })
+    .optional()
+    .catch(undefined),
 })

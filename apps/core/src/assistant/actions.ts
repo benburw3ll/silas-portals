@@ -7,6 +7,7 @@ import { ActionError, defineAction, implement, type ActionImpl } from '@silas/sd
 import { z } from 'zod'
 import type { ActionSource } from '../plugins/host.ts'
 import type { Assistant } from './assistant.ts'
+import { TURN_STOPS } from './loop.ts'
 import { RULES_ACTION } from './prompt.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
@@ -53,7 +54,7 @@ export const askAction = defineAction({
     tools: z.array(z.string()),
     rounds: z.int(),
     usd: z.number(),
-    stop: z.enum(['answered', 'refused', 'cut-short', 'cap']),
+    stop: z.enum(TURN_STOPS),
   }),
   mutates: true,
   tool: false,

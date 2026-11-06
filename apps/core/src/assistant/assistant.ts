@@ -9,7 +9,7 @@ import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { PhotoSender } from './chat-photo.ts'
-import { runTurn, type TurnResult } from './loop.ts'
+import { endedEarly, runTurn, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import {
   buildSystem,
@@ -99,9 +99,14 @@ export class Assistant {
 
   /**
    * Answers one message: the daily limit first, then the tool loop over this chat's memory, and
-   * the question and answer remembered. AI errors other than a reached cap are thrown as they
-   * are (ActionErrors with a message for the owner). `sendPhoto` takes tools' chat photos to the
-   * chat (Telegram); without it, Claude is told there's no chat to send them to.
+   * the question and answer remembered. `sendPhoto` takes tools' chat photos to the chat
+   * (Telegram); without it, Claude is told there's no chat to send them to.
+   *
+   * `signal` cancels the turn and carries why: abort it with `AbortSignal.timeout()` for a
+   * deadline, or with any other reason (core stopping). A cancelled turn doesn't throw: it
+   * answers with why it stopped and what its tools already did (`stop` is `deadline` or
+   * `cancelled`). A cap or an AI error after a tool ran answers the same way; an AI error
+   * before any tool ran is thrown as it is (an ActionError has a message for the owner).
    */
   async ask(
     channel: Channel,
@@ -122,6 +127,7 @@ export class Assistant {
         rounds: 0,
         usd: 0,
         stop: 'answered',
+        ran: [],
       }
     }
     const t0 = performance.now()
@@ -137,7 +143,9 @@ export class Assistant {
         sendPhoto: opts.sendPhoto ?? null,
       },
     )
-    if (result.stop !== 'cap') {
+    // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
+    // later is, with what ran, so asking again doesn't repeat a write that went through.
+    if (!endedEarly(result.stop) || result.ran.length > 0) {
       await this.#memory.countAsk(day, at)
       await this.#memory.remember(channel, chat, text, result.text, turns, at)
     }
