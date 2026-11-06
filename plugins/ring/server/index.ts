@@ -314,12 +314,18 @@ export function ringPlugin(opts: RingOptions = {}) {
       return
     }
     const text = alertText(status, message, connected)
+    if (text === null) {
+      // Never connected: an alert an older version raised for it is closed quietly (a no-op when
+      // none is open, so it holds after a restart too).
+      await ctx.alerts.resolve(connectionDown, 'server')
+      return
+    }
     const before = alertText(cur.status, cur.message, connected)
     // One alert at a time for the key: a new kind of trouble replaces the last one's.
     if (before !== null && cur.status !== status && before !== text) {
       await ctx.alerts.resolve(connectionDown, 'server')
     }
-    if (text !== null) await ctx.alerts.raise(connectionDown, 'server', { text })
+    await ctx.alerts.raise(connectionDown, 'server', { text })
   }
 
   async function readFailed(ctx: PluginContext, err: SourceError): Promise<void> {

@@ -254,10 +254,15 @@ describe('the Ring plugin', () => {
     const s = setup()
     s.secrets.delete('token')
     const fresh = s.make()
+    // An older version raised the re-sign-in alert for it: the poll closes it, quietly.
+    const down = s.plugin.alerts.find((a) => a.name === 'ring.connectionDown')
+    expect(down).toBeDefined()
+    if (down !== undefined) await fresh.ctx.alerts.raise(down, 'server', { text: 'old' })
     await s.job('ring.poll').run(fresh.job)
     const view = dashboardContract.output.parse(await s.action('ring.dashboard').run({}, fresh.ctx))
     expect(view.connection).toMatchObject({ status: 'signed_out' })
-    expect(fresh.raised).toEqual([])
+    expect(fresh.raised).toHaveLength(1)
+    expect(fresh.resolved).toEqual([{ alert: 'ring.connectionDown', key: 'server', text: null }])
     expect(s.ring.made).toEqual([])
 
     // Connected once; then the stored sign-in is gone, and core restarts (same database).

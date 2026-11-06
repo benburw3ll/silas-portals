@@ -273,13 +273,15 @@ describe('an empty data home', () => {
     expect(failedJobs(jobs)).toEqual([])
   }, 90_000)
 
-  it('raises no alert: a portal with no connection asks for it instead (#236)', () => {
-    // Both starts count: the first ran every regular portal, this one runs the mix.
+  it('raises no alert: a portal with no connection asks for it instead (#236)', async () => {
+    // Both starts count: beforeAll ran the switched-off portals' jobs in the first start, and
+    // this runs the mix's own, whatever ran before it.
+    await runJobs()
     const raised = logLines()
       .filter((l) => l.msg === 'alert raised')
       .map((l) => `${String(l.alert)}: ${String(l.status)}`)
     expect(raised).toEqual([])
-  })
+  }, 90_000)
 
   it('logs no errors, stops cleanly and writes nothing outside its home', async () => {
     child?.stdin?.end()
