@@ -212,3 +212,18 @@ export const updated = defineEvent({
   description: 'Sent when check-ins, inspiration or settings change. It carries no content.',
   payload: z.object({ at: z.iso.datetime() }),
 })
+
+export const checkedIn = defineEvent({
+  topic: 'physique.checkedIn',
+  description:
+    'Sent when a check-in is saved: its index, how many photos it has and whether it has a weight. Carries no weight, note or photo.',
+  payload: z.object({
+    /** Its index, as physique.checkins and physique.judge take it. */
+    index: z.number().int().min(0),
+    day: z.iso.date(),
+    photos: z.number().int().min(0),
+    withWeight: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})

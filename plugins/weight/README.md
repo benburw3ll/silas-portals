@@ -13,7 +13,7 @@ It uses the Panel family. No AI.
 
 `weight.log` saves weigh-ins into the database, which is the only copy (ADR-0013). Only if the owner set export folders is the log also written there in v0.1's format (`<folder>\Weight\weight-log.csv`), after each log and nightly at 03:45 (`weight.export`).
 
-## Actions, event and jobs
+## Actions, events and jobs
 
 | Name                                | What                                                                                                                                                                                                                                                                                                     |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -21,6 +21,7 @@ It uses the Panel family. No AI.
 | `weight.log { weight, date? }`      | v0.1's `weight_log`: today by default, 50–700 lbs (the same in kg), no future days. It replaces an existing day and returns the old value. A Claude tool.                                                                                                                                                |
 | `weight.dashboard {}`               | Everything the widget draws. Not a tool.                                                                                                                                                                                                                                                                 |
 | `weight.updated`                    | Sent after a log. It carries a time and a count, never a weight.                                                                                                                                                                                                                                         |
+| `weight.logged`                     | Named event (ADR-0026), not retained: a weigh-in was saved. `{ day, replaced, at }`: the day it's for, whether it replaced that day's earlier one, and when. Never a weight.                                                                                                                             |
 | `weight.export` (03:45, catches up) | The export to the owner's export folders, if any.                                                                                                                                                                                                                                                        |
 
 ## Data

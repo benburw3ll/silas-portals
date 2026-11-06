@@ -77,7 +77,17 @@ export {
   type CommandReply,
 } from './command.ts'
 export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
-export { defineEvent, type EventContract } from './event.ts'
+export {
+  checkPayload,
+  defineEvent,
+  EventId,
+  isNamedEvent,
+  namedEventProblems,
+  PayloadError,
+  WIDGET_EVENT_NAME,
+  type EventContract,
+  type PayloadCheck,
+} from './event.ts'
 export { exportPathSegments, type ExportResult, type PluginExports } from './exports.ts'
 export { DEFAULT_JOB_TIMEOUT_MS, defineJob, type JobDef } from './job.ts'
 export {

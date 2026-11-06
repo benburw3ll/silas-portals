@@ -32,8 +32,31 @@ export const add = defineAction({
 })
 //#end
 
+/** For the portal's own widget: it may carry what the widget shows. */
 export const updated = defineEvent({
   topic: '__ID__.updated',
   description: 'Sent when __SQNAME__ changes, with the new state.',
   payload: Summary,
 })
+
+// A named event (ADR-0026): what happened, for other portals, automations and nudges. Replace it
+// with the portal's own, such as "__ID__.logged". Its payload holds ids (EventId), numbers,
+// switches, enums, dates and times only, never free text or a personal value, and core refuses
+// an emit with a field outside it. List it, with its payload, in the README.
+//#if table
+export const added = defineEvent({
+  topic: '__ID__.added',
+  description: "Sent when one is added for today, with today's count.",
+  payload: z.object({ day: z.iso.date(), count: z.int().min(1), at: z.iso.datetime() }),
+  retain: false,
+})
+//#end
+//#if !table
+// A PLACEHOLDER: it fires on every run of the refresh job, which nothing would wait for.
+export const refreshed = defineEvent({
+  topic: '__ID__.refreshed',
+  description: 'A placeholder, sent after each refresh: replace it with what happens here.',
+  payload: z.object({ at: z.iso.datetime() }),
+  retain: false,
+})
+//#end

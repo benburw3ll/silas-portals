@@ -93,4 +93,22 @@ describe('the usage plugin', () => {
       },
     ])
   })
+
+  it('sends usage.windowReset once, after a window it saw ahead has reset', async () => {
+    const plugin = usagePlugin({ codexSessions: join(home, 'codex') })
+    const run = async (now: Date) => {
+      const { job, emitted } = fakeContext({ now, dataHome: join(home, 'data') })
+      await plugin.jobs[0]?.run(job)
+      return emitted.filter((e) => e.topic === 'usage.windowReset')
+    }
+    expect(await run(NOW)).toEqual([])
+    const after = new Date('2026-11-02T14:01:00Z')
+    expect(await run(after)).toEqual([
+      {
+        topic: 'usage.windowReset',
+        payload: { tool: 'claude', window: 'fiveHour', at: '2026-11-02T14:00:00.000Z' },
+      },
+    ])
+    expect(await run(after)).toEqual([])
+  })
 })

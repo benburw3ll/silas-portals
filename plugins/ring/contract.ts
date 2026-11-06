@@ -4,7 +4,7 @@
 //
 // Ring ids (cameras, events) are kept as strings: Ring's event ids are 64-bit numbers, which a
 // JavaScript number can't hold exactly.
-import { ChatPhoto, defineAction, defineEvent } from '@silas/sdk'
+import { ChatPhoto, defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 const RingId = z.string().regex(/^[0-9]{1,24}$/)
@@ -219,6 +219,35 @@ export const updated = defineEvent({
   payload: z.object({
     at: z.iso.datetime(),
     what: z.enum(['events', 'snapshot', 'connection', 'cameras']),
+  }),
+  retain: false,
+})
+
+export const ding = defineEvent({
+  topic: 'ring.ding',
+  description:
+    'Sent once when the poll sees a new doorbell ring under 15 minutes old. Carries the camera and event ids, never a name or a photo.',
+  payload: z.object({
+    /** The doorbell's id, as ring.dashboard gives it. */
+    cameraId: EventId,
+    /** Ring's id for the ring, as ring.events gives it. */
+    eventId: EventId,
+    /** When it rang. */
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const motion = defineEvent({
+  topic: 'ring.motion',
+  description:
+    'Sent once when the poll sees new motion under 15 minutes old, with whether Ring saw a person. Carries the camera and event ids, never a name or a photo.',
+  payload: z.object({
+    cameraId: EventId,
+    eventId: EventId,
+    /** Ring detected a person, not just motion. */
+    person: z.boolean(),
+    at: z.iso.datetime(),
   }),
   retain: false,
 })

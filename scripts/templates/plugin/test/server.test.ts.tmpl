@@ -47,7 +47,11 @@ describe('__ID__ on the server', () => {
     expect(Summary.parse(await action(status).run({}, ctx)).message).toBe('Today: 0')
     await action(add).run({}, ctx)
     expect(Summary.parse(await action(add).run({}, ctx)).message).toBe('Today: 2')
-    expect(emitted.map((e) => e.topic)).toEqual(['__ID__.updated', '__ID__.updated'])
+    expect(emitted.filter((e) => e.topic === '__ID__.updated')).toHaveLength(2)
+    expect(emitted.filter((e) => e.topic === '__ID__.added').map((e) => e.payload)).toEqual([
+      { day: '2026-01-02', count: 1, at: NOW.toISOString() },
+      { day: '2026-01-02', count: 2, at: NOW.toISOString() },
+    ])
   })
 //#end
 
@@ -59,7 +63,18 @@ describe('__ID__ on the server', () => {
     const { job, emitted } = fakeContext({ now: NOW })
 //#end
     await plugin.jobs[0]?.run(job)
+//#if table
     expect(emitted.map((e) => e.topic)).toEqual(['__ID__.updated'])
+//#end
+//#if !table
+    expect(emitted).toEqual([
+      {
+        topic: '__ID__.updated',
+        payload: expect.objectContaining({ at: NOW.toISOString() }) as unknown,
+      },
+      { topic: '__ID__.refreshed', payload: { at: NOW.toISOString() } },
+    ])
+//#end
   })
 //#if alert
 

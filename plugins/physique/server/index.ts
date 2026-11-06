@@ -21,6 +21,7 @@ import {
   addInspiration,
   archiveInspiration,
   CATEGORIES,
+  checkedIn,
   checkins as checkinsAction,
   consent,
   CONSENT_VERSION,
@@ -330,6 +331,13 @@ export function physiquePlugin() {
         ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
         await exportAll(ctx)
         changed(ctx)
+        ctx.emit(checkedIn, {
+          index: all.length,
+          day: ctx.dayOf(now),
+          photos: names.length,
+          withWeight: lbs !== null,
+          at: now.toISOString(),
+        })
         return { index: all.length, photos: names.length }
       }),
 
@@ -500,7 +508,7 @@ export function physiquePlugin() {
         }
       }),
     ],
-    events: [updated],
+    events: [updated, checkedIn],
     jobs: [
       defineJob({
         name: 'physique.export',

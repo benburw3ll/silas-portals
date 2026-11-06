@@ -67,22 +67,25 @@ The owner expects "the doorbell rings after dark, so the porch light turns on" t
 
 **Where each rule is enforced**
 
-| Rule                                                                  | Where                                                        | Built in   |
-| --------------------------------------------------------------------- | ------------------------------------------------------------ | ---------- |
-| A plugin emits only its own events                                    | Run time, `ctx.emit` throws (`host.ts`)                      | Today      |
-| A plugin's tables carry its prefix; core's tables are core's          | `pnpm check` (`checkFiles()`)                                | Today      |
-| A listener names only its own events or `listens`                     | Registry at load: core won't start                           | #156       |
-| Every `listens` and `uses` name exists in some plugin                 | `pnpm check`, all plugins together; startup logs the missing | #156, #157 |
-| No import of another plugin's folder or package                       | `pnpm check` (`checkFiles()`, `importsOf()`)                 | #156       |
-| `ctx.call` names only `uses`; `mutates`, `may` and `needs_ok`         | Run time                                                     | #157       |
-| A widget token reaches only its portal, `uses`, `listens`             | Run time, `http/routes/actions.ts` and `events.ts`           | #156, #157 |
-| `may` on Silas's tool loop / on automation steps                      | Run time                                                     | #143, #109 |
-| Depth limit (`loop`)                                                  | Run time                                                     | #156, #157 |
-| Cycles and rate limits, for automations only                          | Run time                                                     | #158       |
-| No AI for assistant, MCP and automation calls                         | Run time, `ctx.ai` (`NO_AI`)                                 | Today      |
-| No AI in listeners and down a chain; `no_ai` as an `ActionError`      | Run time, `ctx.ai`                                           | #156, #157 |
-| Audit rows for writes and refusals                                    | Run time                                                     | #157       |
-| No raw SQL on another portal's tables; no personal values in payloads | Review, and the create-plugin skill                          | Today      |
+| Rule                                                                                           | Where                                                             | Built in   |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------- |
+| A plugin emits only its own events                                                             | Run time, `ctx.emit` throws (`host.ts`)                           | Today      |
+| A payload outside its event's schema is dropped and logged, not sent                           | Run time, `ctx.emit` (`host.ts`); `fakeContext()` throws in tests | #205       |
+| A named event's payload is one closed object of ids, numbers, switches, enums, dates and times | Registry at load: core won't start; `pnpm check` runs it          | #205       |
+| Every plugin has a named event, or says why not (`noNamedEvents`)                              | `pnpm check` (`namedEventPresenceProblems()`)                     | #205       |
+| A plugin's tables carry its prefix; core's tables are core's                                   | `pnpm check` (`checkFiles()`)                                     | Today      |
+| A listener names only its own events or `listens`                                              | Registry at load: core won't start                                | #156       |
+| Every `listens` and `uses` name exists in some plugin                                          | `pnpm check`, all plugins together; startup logs the missing      | #156, #157 |
+| No import of another plugin's folder or package                                                | `pnpm check` (`checkFiles()`, `importsOf()`)                      | #156       |
+| `ctx.call` names only `uses`; `mutates`, `may` and `needs_ok`                                  | Run time                                                          | #157       |
+| A widget token reaches only its portal, `uses`, `listens`                                      | Run time, `http/routes/actions.ts` and `events.ts`                | #156, #157 |
+| `may` on Silas's tool loop / on automation steps                                               | Run time                                                          | #143, #109 |
+| Depth limit (`loop`)                                                                           | Run time                                                          | #156, #157 |
+| Cycles and rate limits, for automations only                                                   | Run time                                                          | #158       |
+| No AI for assistant, MCP and automation calls                                                  | Run time, `ctx.ai` (`NO_AI`)                                      | Today      |
+| No AI in listeners and down a chain; `no_ai` as an `ActionError`                               | Run time, `ctx.ai`                                                | #156, #157 |
+| Audit rows for writes and refusals                                                             | Run time                                                          | #157       |
+| No raw SQL on another portal's tables; no personal values in payloads                          | Review, and the create-plugin skill                               | Today      |
 
 ## Consequences
 

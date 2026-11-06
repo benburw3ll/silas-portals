@@ -2,7 +2,7 @@
 // here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's action names
 // and result shapes, with fields only added. Silas's tools return data and never call AI (#138),
 // so hue.mood is no longer a tool: it stays for the widget's mood box, and Silas uses hue.paint.
-import { defineAction, defineEvent } from '@silas/sdk'
+import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 /** "#rrggbb". */
@@ -239,4 +239,19 @@ export const updated = defineEvent({
   topic: 'hue.updated',
   description: 'Sent when the lights change, with what the widget shows.',
   payload: Dashboard,
+})
+
+export const roomSwitched = defineEvent({
+  topic: 'hue.roomSwitched',
+  description:
+    'Sent when the poll sees a room or zone go from all off to on, or back to all off. Carries its bridge id, never its name.',
+  payload: z.object({
+    /** The bridge's group id: hue.dashboard's room id. */
+    roomId: EventId,
+    type: z.enum(['Room', 'Zone']),
+    /** True: some of its lights came on. False: all of them are off now. */
+    on: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })

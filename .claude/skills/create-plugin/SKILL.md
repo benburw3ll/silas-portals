@@ -23,7 +23,7 @@ Ask, in one short round, about anything you can't work out:
 - **What it shows and does**:
   - read actions and actions that change something;
   - which the assistant may call as tools;
-  - what events the widget needs live.
+  - what events the widget needs live, and the named events other portals would listen to: what happens in it ("logged", "checked", "rang").
 - **Data source**:
   - a file;
   - an API, which needs a secret (`ctx.secrets`) and maybe an OAuth sign-in on a fixed port (`ctx.loopback`, ADR-0016); an unofficial one that can break without notice gets the manifest's `experimental`: one sentence on why, ending with a full stop, at most 300 characters;
@@ -34,7 +34,7 @@ Ask, in one short round, about anything you can't work out:
 ```bash
 pnpm new:plugin <id> --name "Name" --family glass --description "One line." [--command] [--alert] [--table] [--dev-only]
 ```
-This writes `plugins/<id>/`, runs `pnpm install` to link it, and updates `apps/core/src/plugins/plugins.gen.ts` and `apps/ui/src/widgets.gen.ts`. The result passes `pnpm check` as it is. It holds a placeholder `<id>.status` action, a `<id>.updated` event and a `<id>.refresh` job: replace them with the real ones, and keep the shape. The options add:
+This writes `plugins/<id>/`, runs `pnpm install` to link it, and updates `apps/core/src/plugins/plugins.gen.ts` and `apps/ui/src/widgets.gen.ts`. The result passes `pnpm check` as it is. It holds a placeholder `<id>.status` action, a `<id>.updated` event, one named event (`<id>.refreshed`, or `<id>.added` with `--table`) and a `<id>.refresh` job: replace them with the real ones, and keep the shape. The options add:
 - `--command`: a Telegram command, `/<id>` (with `_` for `-`), that shows the status (ADR-0014);
 - `--alert`: `<id>.reminder`, sent by an evening job `<id>.remind`, off until the owner turns it on (ADR-0015);
 - `--table`: `<id>_days` in `server/schema.ts`, its first migration, `drizzle.config.ts`, and an `<id>.add` action that writes it;
@@ -50,7 +50,10 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `mutates: true` for anything that changes state;
   - `tool: false` for actions Claude should never call. An action that calls `ctx.ai` must be one: core refuses `ctx.ai` during an assistant tool, MCP or automation call (#138), so give Silas a tool that returns data instead;
   - `timeoutMs` for slow ones (30 s by default).
-- **Events:** retained by default, so a widget that opens late gets the last value; set `retain: false` for one-off signals. Payloads are checked on emit.
+- **Events:** retained by default, so a widget that opens late gets the last value; set `retain: false` for one-off signals. Core checks every payload on emit: a field outside the schema, or a missing or ill-typed one, is logged as `event refused` at error level in the portal's log, and nothing is sent; the call itself goes on. In tests, `fakeContext()` throws a `PayloadError` for it.
+  - `<id>.updated` is for the portal's own widget, and may carry what the widget shows, within its tables' class.
+  - **Named events** (ADR-0026) are every other event: what happened, for other portals, automations and nudges, such as `weight.logged`, `meal.checked` or `ring.ding`. Their payload is one flat, plain `z.object()` (not loose, no `.catchall()`) of ids (`EventId`), numbers, switches, enums, dates (`z.iso.date()`) and times (`z.iso.datetime()`, `z.iso.time()`): no other strings, lists or objects, and never a personal value (a weight, a name, a note). Core refuses another shape at startup.
+  - `pnpm check` asks every plugin for at least one named event, or for the manifest's `noNamedEvents`: one sentence on why nothing happens in it that another portal would wait for. List each event and its payload in the README.
 - **Times:** ISO strings (`z.iso.datetime()`), in UTC. For daily records, store `ctx.dayOf()` alongside.
 
 ## 4. Server (`server/index.ts`)
@@ -105,7 +108,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
    - Words go to Silas. The fake AI doesn't choose tools, so for one real check of your descriptions run `pnpm dev:chat --real-ai` (the dev key, capped) and ask the way the owner would.
    - Then, on the phone, `pnpm dev:bot` runs the same code on the dev bot.
 4. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
-5. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
+5. Write the plugin's `README.md`: what it shows, its actions, events (each named event with its payload) and jobs, and where its data comes from.
 6. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
 7. **Hand the owner the install line** once it has merged: build with `pnpm desktop build`, then give them `& "<stage>\install.cmd"`, with `<stage>` the folder it staged (`docs/install.md`). Their terminal has no pnpm, so never hand them a `pnpm` command.
 

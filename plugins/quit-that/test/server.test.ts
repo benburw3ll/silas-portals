@@ -100,20 +100,34 @@ describe('habits', () => {
 
 describe('checking in and logging', () => {
   it('logs a check-in once, however often its decision is sent', async () => {
-    const { call } = setup()
-    await call(addHabit, { name: 'Habit A', plan: { startLimit: 3 } })
+    const { call, make } = setup()
+    const f = make()
+    const habit = await call(addHabit, { name: 'Habit A', plan: { startLimit: 3 } })
     const c = await call(checkIn, { habit: 'Habit A' })
     expect(c).toMatchObject({ count: 0, verdict: 'moderation', freshAi: false })
-    const first = await call(log, { habit: 'Habit A', checkInId: c.checkInId })
+    const first = await call(log, { habit: 'Habit A', checkInId: c.checkInId }, f.ctx)
     expect(first).toMatchObject({ kind: 'had', count: 1, limit: 3, alreadyLogged: false })
-    const again = await call(log, {
-      habit: 'Habit A',
-      kind: 'waited',
-      checkInId: c.checkInId,
-    })
+    const again = await call(
+      log,
+      { habit: 'Habit A', kind: 'waited', checkInId: c.checkInId },
+      f.ctx,
+    )
     expect(again).toMatchObject({ entryId: first.entryId, kind: 'had', alreadyLogged: true })
     const waited = await call(log, { habit: 'Habit A', kind: 'waited' })
     expect(waited).toMatchObject({ count: 1, waited: 1 })
+    // One quit-that.logged for the decision, however often it was sent.
+    expect(f.emitted.filter((e) => e.topic === 'quit-that.logged')).toEqual([
+      {
+        topic: 'quit-that.logged',
+        payload: {
+          habitId: habit.id,
+          entryId: first.entryId,
+          kind: 'had',
+          day: '2026-03-03',
+          at: T0.toISOString(),
+        },
+      },
+    ])
   })
 
   it('takes a time earlier today, and refuses the future and over a week back', async () => {

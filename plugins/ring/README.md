@@ -22,7 +22,11 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest sn
 
 ## Events, jobs, alerts, command
 
-- **Event:** `ring.updated` (`what`: `events`, `snapshot`, `connection` or `cameras`), not retained: the widget reads the dashboard again.
+- **Events**, none retained:
+  - `ring.updated` (`what`: `events`, `snapshot`, `connection` or `cameras`): the widget reads the dashboard again.
+  - `ring.ding` (a named event, ADR-0026): the poll found a new doorbell ring at most 15 minutes old, once per ring. `{ cameraId, eventId, at }`: the doorbell's id, Ring's id for the ring, and when it rang.
+  - `ring.motion` (a named event): the same for new motion. `{ cameraId, eventId, person, at }`, where `person` says Ring saw a person (`human` or `person`).
+  - Both carry ids only, never a camera's name or a photo, and are sent whether or not the matching alert is on. Like every event, one sent while core is down is lost (ADR-0026).
 - **Jobs:**
   - `ring.poll` (every minute): cameras and the last 30 events of each from Ring, then the alerts. It is the only trigger, as v0.1's `watchRing` was: `ring-client-api`'s push receiver is switched off (it fails on Node 26, and v0.1 never used it).
 - **Alerts** (ADR-0015; all on by default, like v0.1's `ring_ding`, `ring_person`, `ring_motion` and `ring_server_down`):
