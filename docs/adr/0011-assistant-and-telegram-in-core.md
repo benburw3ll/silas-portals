@@ -1,6 +1,6 @@
 # 0011. The assistant and Telegram in core
 
-- Status: Accepted; chat memory per channel replaced by [0022](0022-silas-one-assistant-many-doors.md); default model changed by [0023](0023-ai-budget-and-routing.md); the poller's stop on a conflict and the update kinds superseded by [0024](0024-telegram-door-holds.md)
+- Status: Accepted; chat memory per channel replaced by [0022](0022-silas-one-assistant-many-doors.md); default model changed by [0023](0023-ai-budget-and-routing.md); the poller's stop on a conflict, the one-at-a-time queue, the update kinds and what core keeps superseded by [0024](0024-telegram-door-holds.md)
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
