@@ -1,8 +1,6 @@
 # Backups
 
-Core backs up the whole data home, encrypted, to a folder the owner picks (ADR-0021, #71). This page says what is in a backup, where it goes, how to set it up and how to check it. The code is in `apps/core/src/backup/`.
-
-> **Not built yet:** `cli backup restore` and the `cli recovery-key` commands come in the second part of #71. Until then a snapshot can be opened only with this home's master key, which is in Windows Credential Manager on this Windows account.
+Core backs up the whole data home, encrypted, to a folder the owner picks (ADR-0021, #71). This page says what is in a backup, where it goes, how to set it up, how to check it, how to keep the recovery key and how to restore. The code is in `apps/core/src/backup/`.
 
 ## What a backup holds
 
@@ -68,9 +66,33 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 - `backup now` makes a `manual` snapshot in the folder (or the data home), reads it back and prints where it went. It exits 1 when the folder failed and the snapshot went to the data home instead.
 - `backup list` lists the snapshots in the folder and in the data home, newest first: time and kind from each manifest, size, files, and whether it is whole. A snapshot made with another key, or one that can't be read, says so. Plain database copies (`cli install`'s, and older ones) are counted.
 - `backup verify <snapshot>` stages a snapshot in the data home and checks it as a restore would: every chunk, the database's hash and `integrity_check`, that no newer app made it, every stored secret against the key, and every portal file against its id. Then it throws the staging folder away. It changes nothing in the home, so it is safe on real data. It exits 1 when a file is missing or doesn't match. `<snapshot>` is a file name from `backup list` or a full path.
-- `doctor` shows the backup folder, the last good snapshot with its kind, age and place, and warns when no folder is set, when the folder failed, when the last good snapshot is over a day old or gone, when pruning stopped, and when the data home sits in a synced folder.
+- `doctor` shows the backup folder, the last good snapshot with its kind, age and place, and warns when no folder is set, when the folder failed, when the last good snapshot is over a day old or gone, when pruning stopped, when the data home sits in a synced folder, and until the recovery key has been exported. A restore that was cut off is a ✗.
+- `recovery-key export`, `recovery-key check`, `recovery-key import` and `backup restore` are below.
 
-All of them work while core runs.
+The backup commands work while core runs; `backup restore` needs it quit.
+
+## The recovery key
+
+The recovery key is the home's master key (the one in Credential Manager that the secrets are encrypted with), in a form a person can keep: `SP1-` and 14 groups of four letters and digits, with a checksum, so a typo is caught before anything is tried. The backups are sealed under keys derived from it, so **without it a backup can't be opened anywhere but on this Windows account, and with it and a backup anyone can read everything**, stored tokens included.
+
+- `recovery-key export` shows it, after a warning. It is the only command that prints a secret, and it refuses unless its output is a terminal, so the key can't land in a file, a pipe or a transcript. Core records the date and the key's id, never the key; `cli doctor` warns until it has been exported.
+- `recovery-key check` reads a key and says whether it is this home's, by comparing key ids. Use it to test the copy in your password manager. It restores nothing.
+- `recovery-key import` puts a key back in the keyring as this home's master key, for a home whose Credential Manager entry was lost. It must first open a stored secret or, in a home with none, match the key id the home recorded. The key it replaces is kept under an entry named by its key id (`master-key-id-<id>`), never lost.
+- `check`, `import` and `backup restore` read the key from a prompt that shows nothing (paste, then Enter), or from stdin. Never type it into a command line, which other programs can read.
+- Keep it in a password manager, or printed and put away from the PC. Never in the backup folder, and never as a plain file in the same cloud account.
+
+## Restore
+
+`backup restore <snapshot>` puts a snapshot back, onto this home or onto a fresh one on another machine. Quit Silas Portals first (the tray, then Quit): restore holds the home the way a running core does, and refuses while one runs.
+
+1. **The key:** this home's key from the keyring, or a key kept under the snapshot's key id. Otherwise it asks for the recovery key.
+2. **Staged and checked** in a `restore-<time>` folder in the data home, as `backup verify` does. A portal file missing from the backup folder is taken from the home's own files when one with the same id is there (its bytes are hashed). If any file is still missing, nothing is restored unless you add `--partial`. A snapshot from a newer app is refused.
+3. **A home that has data is refused** (it says what it found), unless you add `--replace`. Then a `prerestore` snapshot of what is there is made first in the data home's `backups\`, under the home's own key, and read back. Pre-restore snapshots are kept until deleted. A fresh home (core started once, nothing of yours in it) needs no `--replace`.
+4. **Folder settings don't travel:** the backup folder and the export folders named places on the old machine, so the restored database has none. Set them again.
+5. **The swap:** a marker file (`restore.json`) first; the backup's key becomes the home's master key, with the home's previous key kept under its key id; the old database (with its `-wal`, `-shm` and `-journal` files) and portal files are moved aside; the restored ones moved in; the marker removed last, and the staging folder with it. While the marker is there, core won't start and the command line won't open the home. **Running `backup restore --finish` (or the same restore again) finishes a swap that was cut off.**
+6. **Proven:** every stored secret is opened with the home's key as it now is.
+
+After a restore: start Silas Portals and run `cli doctor`. Ring and WHOOP may ask you to sign in again (their rotating tokens in an old snapshot may be spent). **Never run the old hub and the restored one at the same time:** they would fight over Telegram and spend each other's tokens.
 
 ## The owner's first steps
 
@@ -79,8 +101,11 @@ Not yet run on the real machine. In the owner's PowerShell, with the app install
 1. Pick a folder off this disk, for example in OneDrive, and create it.
 2. Set it: `& "$app\node.exe" "$app\core\cli.mjs" backup folder "D:\OneDrive\Silas backups"` (your own path).
 3. Back up now: `& "$app\node.exe" "$app\core\cli.mjs" backup now`. The first one seals every portal file and can take a while.
-4. Check it: `& "$app\node.exe" "$app\core\cli.mjs" backup list`, then `backup verify` with the name it shows.
-5. `& "$app\node.exe" "$app\core\cli.mjs" doctor` should show ✓ for "Backup folder" and "Backups".
+4. Check it: `& "$app\node.exe" "$app\core\cli.mjs" backup list`, then `backup verify` with the name it shows. That is the restore drill: it checks everything a restore would, and changes nothing.
+5. Keep the recovery key: run `& "$app\node.exe" "$app\core\cli.mjs" recovery-key export` in a PowerShell window by itself, copy the key into your password manager, then close the window. Test the copy: copy it from the password manager, run `Get-Clipboard | & "$app\node.exe" "$app\core\cli.mjs" recovery-key check`, then clear the clipboard.
+6. `& "$app\node.exe" "$app\core\cli.mjs" doctor` should show ✓ for "Backup folder", "Backups" and "Recovery key".
+
+On a new machine, after installing the app: copy the backup folder there (or let its client sync it), quit Silas Portals, then run `& "$app\node.exe" "$app\core\cli.mjs" backup restore "<full path to the snapshot>"` and paste the recovery key when it asks.
 
 ## Left as it was
 
@@ -88,3 +113,5 @@ Not yet run on the real machine. In the owner's PowerShell, with the app install
 - **Older plain copies** (`silas-portals-<time>-daily.db` and the like) from before this change stay in `backups\`. Delete them once a few encrypted snapshots exist.
 - **A synced folder is a mirror, not a vault** (ADR-0021): against ransomware or a deleted folder, only the provider's own version history helps.
 - **Disk encryption** (BitLocker) on the hub is recommended: the live database and files are plain; backup encryption protects only the copies.
+- **Changing the key isn't built** (ADR-0021): if the recovery key leaks, a new master key means re-encrypting the secrets and starting a new set of backups.
+- **Restoring onto another operating system** comes with #73.
