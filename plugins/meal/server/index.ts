@@ -151,17 +151,17 @@ export function mealPlugin() {
   // Per core process: whether an edit is in progress.
   let editing = false
 
-  const readPlan = (ctx: PluginContext): Plan => {
-    const row = ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1).get()
+  const readPlan = async (ctx: PluginContext): Promise<Plan> => {
+    const [row] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)
     return row === undefined ? EMPTY : (row.plan as Plan)
   }
 
-  const savePlan = (ctx: PluginContext, plan: Plan, source: string) => {
-    ctx.db.insert(planVersions).values({ savedAt: ctx.now().toISOString(), source, plan }).run()
+  const savePlan = async (ctx: PluginContext, plan: Plan, source: string) => {
+    await ctx.db.insert(planVersions).values({ savedAt: ctx.now().toISOString(), source, plan })
   }
 
-  const readState = (ctx: PluginContext): StateRow => {
-    const row = ctx.db.select().from(state).where(eq(state.id, 1)).get()
+  const readState = async (ctx: PluginContext): Promise<StateRow> => {
+    const [row] = await ctx.db.select().from(state).where(eq(state.id, 1))
     if (row !== undefined) {
       return {
         week: row.week,
@@ -184,7 +184,8 @@ export function mealPlugin() {
     }
   }
 
-  const saveState = (ctx: PluginContext, s: StateRow) => {
+  /** The write that saves the week's state, built so it can go in a batch. */
+  const stateWrite = (ctx: PluginContext, s: StateRow) => {
     const values = {
       week: s.week,
       cur: s.cur,
@@ -193,19 +194,23 @@ export function mealPlugin() {
       left: s.left,
       top: s.top,
     }
-    ctx.db
+    return ctx.db
       .insert(state)
       .values({ id: 1, ...values })
       .onConflictDoUpdate({ target: state.id, set: values })
-      .run()
   }
 
-  const readTicks = (ctx: PluginContext): TickRow[] =>
-    ctx.db
-      .select()
-      .from(checks)
-      .all()
-      .map((r) => ({ day: r.day as Day, item: r.item, done: r.done, checkedAt: r.checkedAt }))
+  const saveState = async (ctx: PluginContext, s: StateRow) => {
+    await stateWrite(ctx, s)
+  }
+
+  const readTicks = async (ctx: PluginContext): Promise<TickRow[]> =>
+    (await ctx.db.select().from(checks)).map((r) => ({
+      day: r.day as Day,
+      item: r.item,
+      done: r.done,
+      checkedAt: r.checkedAt,
+    }))
 
   const tickMap = (rows: readonly TickRow[], day: Day): Map<string, Tick> =>
     new Map(
@@ -214,41 +219,33 @@ export function mealPlugin() {
         .map((r) => [r.item, { done: r.done, checkedAt: r.checkedAt }]),
     )
 
-  const setTick = (ctx: PluginContext, day: Day, item: string, done: boolean) => {
+  const setTick = async (ctx: PluginContext, day: Day, item: string, done: boolean) => {
     const checkedAt = done ? localSeconds(ctx.now(), ctx.owner().timeZone) : null
-    ctx.db
+    await ctx.db
       .insert(checks)
       .values({ day, item, done, checkedAt })
       .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } })
-      .run()
   }
 
-  const readPerfect = (ctx: PluginContext): string[] =>
-    ctx.db
-      .select()
-      .from(perfect)
-      .orderBy(asc(perfect.date))
-      .all()
-      .map((r) => r.date)
+  const readPerfect = async (ctx: PluginContext): Promise<string[]> =>
+    (await ctx.db.select().from(perfect).orderBy(asc(perfect.date))).map((r) => r.date)
 
-  const readHistory = (ctx: PluginContext): unknown[] =>
-    ctx.db
-      .select()
-      .from(history)
-      .orderBy(asc(history.id))
-      .all()
-      .map((r) => r.record)
+  const readHistory = async (ctx: PluginContext): Promise<unknown[]> =>
+    (await ctx.db.select().from(history).orderBy(asc(history.id))).map((r) => r.record)
 
   /** v0.1's three files in every export folder (none unless the owner set some). */
   async function exportFiles(ctx: PluginContext): Promise<void> {
-    const plan = readPlan(ctx)
+    const plan = await readPlan(ctx)
+    const tracker = trackerOf(
+      plan,
+      await readState(ctx),
+      await readTicks(ctx),
+      await readPerfect(ctx),
+    )
     const files: [string, string][] = [
       [PLAN_FILE, `${JSON.stringify(toLegacy(plan), null, 2)}\r\n`],
-      [
-        TRACKER_FILE,
-        `${JSON.stringify(trackerOf(plan, readState(ctx), readTicks(ctx), readPerfect(ctx)), null, 2)}\r\n`,
-      ],
-      [HISTORY_FILE, renderHistory(readHistory(ctx))],
+      [TRACKER_FILE, `${JSON.stringify(tracker, null, 2)}\r\n`],
+      [HISTORY_FILE, renderHistory(await readHistory(ctx))],
     ]
     for (const [file, text] of files) {
       const results = await ctx.exports.write(file, text)
@@ -266,10 +263,12 @@ export function mealPlugin() {
     await exportFiles(ctx)
   }
 
-  function dashboardOf(ctx: PluginContext): Dashboard {
-    const plan = readPlan(ctx)
-    const s = readState(ctx)
-    const ticks = readTicks(ctx)
+  async function dashboardOf(ctx: PluginContext): Promise<Dashboard> {
+    const plan = await readPlan(ctx)
+    const s = await readState(ctx)
+    const ticks = await readTicks(ctx)
+    const perfectDays = new Set(await readPerfect(ctx))
+    const loggedDays = (await ctx.db.select({ id: history.id }).from(history)).length
     const done = new Set(ticks.filter((t) => t.done).map((t) => `${t.day}|${t.item}`))
     const row = (id: string, text: string, due: (d: Day) => boolean) => ({
       id,
@@ -281,7 +280,7 @@ export function mealPlugin() {
       week: s.week,
       cur: s.cur,
       date: dayDate(s.week, s.cur),
-      streak: streak(new Set(readPerfect(ctx)), s.week, s.cur),
+      streak: streak(perfectDays, s.week, s.cur),
       split: plan.split.map((name) => ({ name, on: s.split[name] === true })),
       groups: [
         ...plan.groups.map((g) => ({
@@ -295,17 +294,17 @@ export function mealPlugin() {
           rows: plan.pins.map((p) => row(p.id, p.name, (d) => pinDue(p, s.week, d))),
         },
       ],
-      loggedDays: ctx.db.select({ id: history.id }).from(history).all().length,
+      loggedDays,
       editing,
       updatedAt: ctx.now().toISOString(),
     }
   }
 
   /** v0.1's mealDay(): the day in progress, by group, with what's done. */
-  function mealDay(ctx: PluginContext) {
-    const plan = readPlan(ctx)
-    const s = readState(ctx)
-    const ticks = tickMap(readTicks(ctx), s.cur)
+  async function mealDay(ctx: PluginContext) {
+    const plan = await readPlan(ctx)
+    const s = await readState(ctx)
+    const ticks = tickMap(await readTicks(ctx), s.cur)
     const due = dueOn(plan, s.week, s.cur)
     const groups = [...plan.groups.map((g) => g.name), PINS]
       .map((group) => ({
@@ -318,39 +317,41 @@ export function mealPlugin() {
     return { day: s.cur, date: dayDate(s.week, s.cur), groups }
   }
 
-  function checkText(ctx: PluginContext, words: string): string {
-    const s = readState(ctx)
-    const hit = findDue(readPlan(ctx), s.week, s.cur, words)
+  async function checkText(ctx: PluginContext, words: string): Promise<string> {
+    const s = await readState(ctx)
+    const hit = findDue(await readPlan(ctx), s.week, s.cur, words)
     if (hit === undefined) {
       throw new ActionError('no_match', `No item matching '${words}' due on ${s.cur}.`, 404)
     }
-    setTick(ctx, s.cur, hit.id, true)
-    saveState(ctx, s)
+    await setTick(ctx, s.cur, hit.id, true)
+    await saveState(ctx, s)
     ctx.log.info({}, 'item checked')
     return `Checked ${hit.text} for ${s.cur}.`
   }
 
-  function endTheDay(ctx: PluginContext): string {
-    const plan = readPlan(ctx)
-    const s = readState(ctx)
+  async function endTheDay(ctx: PluginContext): Promise<string> {
+    const plan = await readPlan(ctx)
+    const s = await readState(ctx)
     const was = s.cur
     const { perfect: isPerfect, record } = endOfDay({
       plan,
       week: s.week,
       cur: s.cur,
-      ticks: tickMap(readTicks(ctx), s.cur),
+      ticks: tickMap(await readTicks(ctx), s.cur),
       trained: s.trained,
       endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
     })
     const next = nextDay(s.week, s.cur)
-    ctx.db.transaction((tx) => {
-      if (isPerfect) tx.insert(perfect).values({ date: record.date }).onConflictDoNothing().run()
-      else tx.delete(perfect).where(eq(perfect.date, record.date)).run()
-      tx.insert(history).values({ date: record.date, record }).run()
-      if (next.rolled) tx.delete(checks).run()
-    })
-    saveState(ctx, { ...s, week: next.week, cur: next.cur, trained: [] })
-    const n = streak(new Set(readPerfect(ctx)), next.week, next.cur)
+    // The day's record and the move to the next day land together, or not at all.
+    await ctx.db.batch([
+      isPerfect
+        ? ctx.db.insert(perfect).values({ date: record.date }).onConflictDoNothing()
+        : ctx.db.delete(perfect).where(eq(perfect.date, record.date)),
+      ctx.db.insert(history).values({ date: record.date, record }),
+      ...(next.rolled ? [ctx.db.delete(checks)] : []),
+      stateWrite(ctx, { ...s, week: next.week, cur: next.cur, trained: [] }),
+    ])
+    const n = streak(new Set(await readPerfect(ctx)), next.week, next.cur)
     ctx.log.info({ perfect: isPerfect, streak: n, rolled: next.rolled }, 'meal day ended')
     return `Ended ${was} (${record.date}). Perfect day: ${isPerfect ? 'True' : 'False'}. Streak: ${String(n)}. Now on ${next.cur}.`
   }
@@ -361,7 +362,7 @@ export function mealPlugin() {
     editing = true
     ctx.emit(updated, { at: ctx.now().toISOString() })
     try {
-      const current = readPlan(ctx)
+      const current = await readPlan(ctx)
       const reply = await ctx.ai.askJson(EditReply, {
         model: 'claude-sonnet-5-5',
         effort: 'low',
@@ -377,11 +378,11 @@ export function mealPlugin() {
       })
       const next = applyEdit(current, reply.output.plan)
       if (next.groups.length === 0) throw new ActionError('ai_no_plan', 'AI returned no plan', 422)
-      savePlan(ctx, next, 'edit')
+      await savePlan(ctx, next, 'edit')
       // v0.1's Remap-Checks: ticks for items the plan no longer has go.
       const keep = idsOf(next)
-      for (const t of readTicks(ctx)) {
-        if (!keep.has(t.item)) ctx.db.delete(checks).where(eq(checks.item, t.item)).run()
+      for (const t of await readTicks(ctx)) {
+        if (!keep.has(t.item)) await ctx.db.delete(checks).where(eq(checks.item, t.item))
       }
       ctx.log.info({ groups: next.groups.length, usd: reply.usd }, 'plan edited')
       return reply.output.summary
@@ -394,12 +395,15 @@ export function mealPlugin() {
   return definePlugin({
     manifest,
     actions: [
-      implement(today, (_input, ctx) => ({ ok: true, ...mealDay(ctx) })),
+      implement(today, async (_input, ctx) => ({ ok: true, ...(await mealDay(ctx)) })),
 
-      implement(planAction, (_input, ctx) => ({ ok: true, plan: toLegacy(readPlan(ctx)) })),
+      implement(planAction, async (_input, ctx) => ({
+        ok: true,
+        plan: toLegacy(await readPlan(ctx)),
+      })),
 
       implement(check, async ({ item }, ctx) => {
-        const result = checkText(ctx, item)
+        const result = await checkText(ctx, item)
         await changed(ctx)
         return { ok: true, result }
       }),
@@ -410,17 +414,20 @@ export function mealPlugin() {
       })),
 
       implement(endDay, async (_input, ctx) => {
-        const result = endTheDay(ctx)
+        const result = await endTheDay(ctx)
         await changed(ctx)
         return { ok: true, result }
       }),
 
       implement(ask, async ({ question }, ctx) => {
-        const plan = readPlan(ctx)
-        const lines = readHistory(ctx)
-          .slice(-ASK_DAYS)
-          .map((r) => JSON.stringify(r))
-        const tracker = trackerOf(plan, readState(ctx), readTicks(ctx), readPerfect(ctx))
+        const plan = await readPlan(ctx)
+        const lines = (await readHistory(ctx)).slice(-ASK_DAYS).map((r) => JSON.stringify(r))
+        const tracker = trackerOf(
+          plan,
+          await readState(ctx),
+          await readTicks(ctx),
+          await readPerfect(ctx),
+        )
         const reply = await ctx.ai.ask({
           model: 'claude-sonnet-5-5',
           effort: 'low',
@@ -438,19 +445,19 @@ export function mealPlugin() {
         return { ok: true, answer: reply.text }
       }),
 
-      implement(dashboard, (_input, ctx) => dashboardOf(ctx)),
+      implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
 
       implement(toggle, async ({ day, id, done }, ctx) => {
-        const s = readState(ctx)
-        setTick(ctx, day, id, done)
-        saveState(ctx, s)
+        const s = await readState(ctx)
+        await setTick(ctx, day, id, done)
+        await saveState(ctx, s)
         await changed(ctx)
-        return dashboardOf(ctx)
+        return await dashboardOf(ctx)
       }),
 
       implement(splitAction, async ({ name, reset }, ctx) => {
-        const plan = readPlan(ctx)
-        const s = readState(ctx)
+        const plan = await readPlan(ctx)
+        const s = await readState(ctx)
         let next = { ...s.split }
         let trained = [...s.trained]
         if (reset) {
@@ -465,13 +472,13 @@ export function mealPlugin() {
           // As v0.1: once every chip is on, they all start over.
           if (plan.split.every((d) => next[d] === true)) next = {}
         }
-        saveState(ctx, { ...s, split: next, trained })
+        await saveState(ctx, { ...s, split: next, trained })
         await changed(ctx)
-        return dashboardOf(ctx)
+        return await dashboardOf(ctx)
       }),
 
       implement(move, async ({ id, to }, ctx) => {
-        const plan = readPlan(ctx)
+        const plan = await readPlan(ctx)
         const from = plan.groups.find((g) => g.items.some((i) => i.id === id))
         const target = plan.groups.find((g) => g.name === to)
         const item = from?.items.find((i) => i.id === id)
@@ -479,7 +486,7 @@ export function mealPlugin() {
           throw new ActionError('not_found', 'No such food or meal.', 404)
         }
         if (from.name !== target.name) {
-          savePlan(
+          await savePlan(
             ctx,
             {
               ...plan,
@@ -495,7 +502,7 @@ export function mealPlugin() {
           )
           await changed(ctx)
         }
-        return dashboardOf(ctx)
+        return await dashboardOf(ctx)
       }),
 
       implement(importPdf, async ({ pdf }, ctx) => {
@@ -526,7 +533,7 @@ export function mealPlugin() {
           if (out.split.length === 0 || out.groups.length === 0) {
             throw new ActionError('ai_no_plan', 'AI reply missing split or meals', 422)
           }
-          const current = readPlan(ctx)
+          const current = await readPlan(ctx)
           const next = fromLegacy(
             {
               split: out.split,
@@ -540,10 +547,10 @@ export function mealPlugin() {
             },
             current === EMPTY ? null : current,
           )
-          savePlan(ctx, next, 'pdf')
+          await savePlan(ctx, next, 'pdf')
           // As v0.1: a new plan starts the split and the week's ticks afresh.
-          ctx.db.delete(checks).run()
-          saveState(ctx, { ...readState(ctx), split: {} })
+          await ctx.db.delete(checks)
+          await saveState(ctx, { ...(await readState(ctx)), split: {} })
           ctx.log.info(
             { groups: next.groups.length, pins: next.pins.length, usd: reply.usd },
             'plan imported from PDF',
@@ -552,7 +559,7 @@ export function mealPlugin() {
           editing = false
         }
         await changed(ctx)
-        return dashboardOf(ctx)
+        return await dashboardOf(ctx)
       }),
     ],
     events: [updated],
@@ -570,8 +577,8 @@ export function mealPlugin() {
         defineCommand({
           command,
           description: command === 'meal' ? "today's meal checklist" : 'the same as /meal',
-          run: (_arg, ctx) => {
-            const m = mealDay(ctx)
+          run: async (_arg, ctx) => {
+            const m = await mealDay(ctx)
             const all = m.groups.flatMap((g) => g.items)
             const done = all.filter((i) => i.done).length
             const out = [
@@ -590,7 +597,7 @@ export function mealPlugin() {
         run: async (arg, ctx) => {
           if (arg.trim() === '') return { text: 'Usage: /check <item>' }
           try {
-            const result = checkText(ctx, arg.trim())
+            const result = await checkText(ctx, arg.trim())
             await changed(ctx)
             return { text: `✅ ${result}` }
           } catch (err) {
@@ -603,7 +610,7 @@ export function mealPlugin() {
         command: 'endday',
         description: 'end the meal day and log it',
         run: async (_arg, ctx) => {
-          const result = endTheDay(ctx)
+          const result = await endTheDay(ctx)
           await changed(ctx)
           return { text: `✅ ${result}` }
         },
