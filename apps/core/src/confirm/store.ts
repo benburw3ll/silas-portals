@@ -35,6 +35,22 @@ export class ConfirmStore {
     return row.id
   }
 
+  /** A pending row of this kind and payload that hasn't expired by `at`; its id. */
+  async pending(kind: string, payload: unknown, at: Date): Promise<number | undefined> {
+    const [row] = await this.#db.orm
+      .select({ id: confirms.id })
+      .from(confirms)
+      .where(
+        and(
+          eq(confirms.kind, kind),
+          eq(confirms.payload, JSON.stringify(payload)),
+          eq(confirms.state, 'pending'),
+          gt(confirms.expires, at.toISOString()),
+        ),
+      )
+    return row?.id
+  }
+
   async byId(id: number): Promise<ConfirmRow | undefined> {
     const [row] = await this.#db.orm.select().from(confirms).where(eq(confirms.id, id))
     return row

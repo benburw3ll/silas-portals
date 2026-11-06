@@ -24,6 +24,7 @@ import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { md2html, PART_CHARS, sendReply, split } from '../src/telegram/format.ts'
+import { TelegramJournal } from '../src/telegram/journal.ts'
 import { TelegramService, type TelegramStatus } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
 import { setTelegramMode, setTelegramProfile, telegramStatus } from '../src/ops/telegram.ts'
@@ -98,6 +99,7 @@ async function serviceFor(
     client,
     store,
     dispatch: new TelegramDispatch({ client, assistant: t.assistant, log: silentLogger() }),
+    journal: new TelegramJournal(t.db),
     log: silentLogger(),
     sleep: opts.clock?.sleep ?? noWait,
     ...(opts.clock === undefined ? {} : { now: opts.clock.now }),
