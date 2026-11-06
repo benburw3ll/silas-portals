@@ -360,6 +360,13 @@ export function huePlugin(opts: HueOptions = {}) {
           if (w.color !== undefined && w.kelvin !== undefined) {
             throw new ActionError('colour_and_white', `Give ${name} a colour or a white, not both.`)
           }
+          // Black would light it up white; dark means off.
+          if (w.color === '#000000') {
+            throw new ActionError(
+              'black',
+              `Black isn't a colour a light can show: for ${name} off, give on: false.`,
+            )
+          }
           if (w.color !== undefined && kind !== 'color') {
             const can = kind === 'ambiance' ? 'only whites (give kelvin)' : 'only brightness'
             throw new ActionError('cannot_show', `${name} can't show a colour: it does ${can}.`)
@@ -389,8 +396,14 @@ export function huePlugin(opts: HueOptions = {}) {
         }
         const errors = new Map<string, string>()
         for (const p of plans) {
-          const error = await bridge.put(`/lights/${p.id}/state`, p.body)
-          if (error !== null) errors.set(p.id, error)
+          // A light the bridge refuses, or that it couldn't be reached for, doesn't stop the rest.
+          try {
+            const error = await bridge.put(`/lights/${p.id}/state`, p.body)
+            if (error !== null) errors.set(p.id, error)
+          } catch (err) {
+            if (!(err instanceof ActionError)) throw err
+            errors.set(p.id, err.message)
+          }
         }
         // Read back, as hue.set does.
         if (plans.length > 0) await sleep(VERIFY_MS)

@@ -1,10 +1,11 @@
 // meal.change_plan: structured changes to the plan, with no AI (#138). Silas reads the plan with
-// meal.plan and names items, pins and groups by their text, matched as /check matches
-// (textMatches in week.ts): exact first, then a unique part; a name that fits several is
-// refused with the candidates. The changes apply in order to a copy, so one bad change saves none.
+// meal.plan and names items, pins and groups by their text, through the same matcher as /check
+// (textMatches in week.ts): an exact name first, then a part. Unlike /check, which ticks the first
+// item a part fits, a name that fits several is refused with the candidates, and an item may also
+// be named "Group: item". The changes apply in order to a copy, so one bad change saves none.
 import { ActionError } from '@silas/sdk'
 import type { z } from 'zod'
-import type { changePlan } from '../contract.ts'
+import { PINS, type changePlan } from '../contract.ts'
 import { idsOf, newId, type Plan, type PlanItem, type PlanPin } from './plan.ts'
 import { textMatches } from './week.ts'
 
@@ -123,6 +124,12 @@ export function applyChanges(
       throw new ActionError('exists', `The plan already has the ${what} "${name}".`, 409)
     }
   }
+  /** Two items with one text in one group could never be named apart again. */
+  const refuseTwin = (g: Group, text: string, self?: PlanItem) => {
+    if (g.items.some((i) => i !== self && i.text.toLowerCase() === text.toLowerCase())) {
+      throw new ActionError('exists', `${g.name} already has "${text}".`, 409)
+    }
+  }
 
   const did: string[] = []
   const apply = (change: Change): string => {
@@ -130,11 +137,7 @@ export function applyChanges(
       case 'add_item': {
         const g = group(need(change, 'group'))
         const text = need(change, 'text')
-        refuseTaken(
-          g.items.map((i) => i.text),
-          text,
-          `item in ${g.name}`,
-        )
+        refuseTwin(g, text)
         g.items.push({ id: fresh(), text })
         return `added ${text} to ${g.name}`
       }
@@ -146,6 +149,7 @@ export function applyChanges(
       case 'rename_item': {
         const hit = item(need(change, 'item'))
         const text = need(change, 'text')
+        refuseTwin(hit.group, text, hit.item)
         const was = hit.item.text
         hit.item.text = text
         return `changed ${was} to ${text} in ${hit.group.name}`
@@ -154,17 +158,15 @@ export function applyChanges(
         const hit = item(need(change, 'item'))
         const to = group(need(change, 'group'))
         if (to === hit.group) return `${hit.item.text} is already in ${to.name}`
+        refuseTwin(to, hit.item.text)
         hit.group.items = hit.group.items.filter((i) => i !== hit.item)
         to.items.push(hit.item)
         return `moved ${hit.item.text} to ${to.name}`
       }
       case 'add_group': {
         const name = need(change, 'group')
-        refuseTaken(
-          plan.groups.map((g) => g.name),
-          name,
-          'meal group',
-        )
+        // The checklist shows pins under their own "Pins" heading, so a meal can't take it.
+        refuseTaken([...plan.groups.map((g) => g.name), PINS], name, 'meal group')
         plan.groups.push({ name, items: [] })
         return `added the meal group ${name}`
       }

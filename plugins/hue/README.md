@@ -18,7 +18,7 @@ Philips Hue lights through the bridge on the home network: rooms and zones with 
 | `hue.dashboard` | no   | What the widget shows.                                                                                                             |
 | `hue.apply`     | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                     |
 
-Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the one the bridge reports, else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
+Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
 ## Events, jobs, command and alert
 

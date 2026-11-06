@@ -424,11 +424,17 @@ export function mealPlugin() {
       implement(changePlan, async ({ changes }, ctx) => {
         if (editing)
           throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
-        const { plan: next, summary } = applyChanges(await readPlan(ctx), changes, ctx.dayOf())
-        await replacePlan(ctx, next, 'change')
-        ctx.log.info({ changes: changes.length, groups: next.groups.length }, 'plan changed')
-        await changed(ctx)
-        return { ok: true, result: summary }
+        // Held while it reads and saves, so an AI edit or a PDF can't start on the old plan.
+        editing = true
+        try {
+          const { plan: next, summary } = applyChanges(await readPlan(ctx), changes, ctx.dayOf())
+          await replacePlan(ctx, next, 'change')
+          ctx.log.info({ changes: changes.length, groups: next.groups.length }, 'plan changed')
+          await changed(ctx)
+          return { ok: true, result: summary }
+        } finally {
+          editing = false
+        }
       }),
 
       implement(historyAction, async ({ from, to }, ctx) => {

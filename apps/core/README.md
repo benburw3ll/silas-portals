@@ -181,6 +181,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
   - Every change is checked: finite, not negative, at most $50 a day or per caller, $500 a month and $5,000 in total, the daily cap not above the monthly one, and a warning percent from 1 to 100. A stored field that doesn't fit counts as its default, never as "no cap"; only the total can be "none".
   - Core logs a change with the old and new values, a raise as a warning. Spend past the warning percent of the daily or the monthly cap is logged once a day or once a month, and `cli doctor`, `/usage`, the usage widget and the hub show it.
   - Never raise a default in code without the owner's explicit OK.
+- **One brain** (#138): `PluginHost.call()` takes a `via` (`http` for a widget or HTTP call, the default; `command`, `assistant`, `mcp`, `automation`) that travels with that call's own context. During an `assistant`, `mcp` or `automation` call, `ctx.ai.ask` and `askJson` throw a plain error naming the action, before anything is reserved: Silas does the thinking, and its tools only return data. Widget buttons, Telegram commands, alert buttons and jobs keep their AI.
 - **Each call:**
   1. core counts the prompt's tokens (free);
   2. it reserves the most the call could cost (every prompt token at the dearest input rate, plus `maxTokens` of output) against every cap, so calls running at the same time can't overshoot together;

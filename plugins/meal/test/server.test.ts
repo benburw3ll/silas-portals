@@ -9,7 +9,7 @@ import {
 } from '../contract.ts'
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
-import { history, planVersions } from '../server/schema.ts'
+import { checks, history, planVersions } from '../server/schema.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -424,6 +424,9 @@ describe('Silas’s tools, with no AI (#138)', () => {
     // The fixture's 2026-03-02, ended again: it counts once, with its last record.
     const again = day('2026-03-02', false)
     await s.db.insert(history).values({ date: again.date, record: again })
+    // A record with an impossible date is skipped, not a crash.
+    const odd = day('2026-13-01', true)
+    await s.db.insert(history).values({ date: odd.date, record: odd })
     const all = await s.run('meal.history', {})
     expect(all).toMatchObject({
       ok: true,
@@ -482,6 +485,8 @@ describe('Silas’s tools, with no AI (#138)', () => {
     const s = await setup()
     const before = await s.dash()
     const riceId = row(before, 'Rice (1 cup)').id
+    const eggsId = row(before, 'Eggs (3)').id
+    expect((await s.db.select().from(checks)).map((c) => c.item)).toContain(eggsId)
     expect(
       await s.run('meal.change_plan', {
         changes: [
@@ -500,6 +505,8 @@ describe('Silas’s tools, with no AI (#138)', () => {
     expect(row(after, 'Quinoa (1 cup)').id).toBe(riceId)
     expect(cell(after, 'Quinoa (1 cup)', 'Wed')?.done).toBe(true)
     expect(after.groups.flatMap((g) => g.rows.map((r) => r.text))).not.toContain('Eggs (3)')
+    // As an edit: the removed item's ticks go.
+    expect((await s.db.select().from(checks)).map((c) => c.item)).not.toContain(eggsId)
     expect((await s.db.select().from(planVersions)).at(-1)?.source).toBe('change')
   })
 
@@ -521,6 +528,18 @@ describe('Silas’s tools, with no AI (#138)', () => {
     await expect(
       s.run('meal.change_plan', { changes: [{ op: 'move_item', item: 'pizza', group: 'Meal 1' }] }),
     ).rejects.toMatchObject({ code: 'no_match', status: 404 })
+    // Two items with one text in one group could never be named apart; "Pins" is the pins' place.
+    for (const change of [
+      { op: 'rename_item', item: 'oats', text: 'eggs (3)' },
+      { op: 'move_item', item: 'Meal 2: Rice (1 cup)', group: 'Meal 1' },
+      { op: 'add_group', group: 'pins' },
+    ]) {
+      const twin =
+        change.op === 'move_item' ? [{ op: 'add_item', group: 'Meal 1', text: 'Rice (1 cup)' }] : []
+      await expect(s.run('meal.change_plan', { changes: [...twin, change] })).rejects.toMatchObject(
+        { code: 'exists' },
+      )
+    }
     expect(await s.db.select().from(planVersions)).toHaveLength(versions)
   })
 })

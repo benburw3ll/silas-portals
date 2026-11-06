@@ -15,10 +15,11 @@ const MAX_ITEMS = 60
 const MISSED_MOST = 5
 
 const DayLine = z.object({
+  // A real calendar day, from a date or a date and time.
   date: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}/)
-    .transform((d) => d.slice(0, 10)),
+    .transform((d) => d.slice(0, 10))
+    .pipe(z.iso.date()),
   perfect: z.boolean().catch(false),
   trained: z.array(z.string()).catch([]),
   items: z

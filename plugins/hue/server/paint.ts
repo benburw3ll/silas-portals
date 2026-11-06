@@ -40,7 +40,7 @@ export function gamutOf(l: BridgeLight): Gamut {
 
 const linear = (c: number) => (c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92)
 
-/** "#rrggbb" as CIE xy, before any gamut. Black has no colour, so it gives D65 white. */
+/** "#rrggbb" as CIE xy, before any gamut. hue.paint refuses black, which has no xy. */
 export function hexToXy(hex: string): Xy {
   const n = Number.parseInt(hex.slice(1), 16)
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => linear(v / 255)) as [

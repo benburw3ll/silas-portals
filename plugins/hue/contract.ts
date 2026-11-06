@@ -1,7 +1,7 @@
 // Hue's public contract: what its widget, the assistant and HTTP callers see. No server code
-// here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's tool names
-// (hue_status, hue_set, hue_mood) and result shapes, with fields only added. Silas's tools return
-// data and never call AI (#138): hue.mood stays for the widget, and Silas uses hue.paint.
+// here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's action names
+// and result shapes, with fields only added. Silas's tools return data and never call AI (#138),
+// so hue.mood is no longer a tool: it stays for the widget's mood box, and Silas uses hue.paint.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 

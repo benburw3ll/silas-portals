@@ -88,7 +88,8 @@ export function streak(perfect: ReadonlySet<string>, week: string, cur: Day): nu
 
 /**
  * What `words` names in a list, any case: the entries one of whose names is exactly the words,
- * and those one of whose names contains them. /check and meal.change_plan both match this way.
+ * and those one of whose names contains them. /check takes the first of either; meal.change_plan
+ * refuses words that fit more than one.
  */
 export function textMatches<T>(
   list: readonly T[],

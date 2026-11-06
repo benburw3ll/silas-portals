@@ -554,6 +554,8 @@ describe('hue.paint, with no AI (#138)', () => {
     await expect(paint('Desk lamp', { color: '#ffffff', kelvin: 2700 })).rejects.toBeInstanceOf(
       ActionError,
     )
+    // Black would light it up white: dark means off.
+    await expect(paint('Desk lamp', { color: '#000000' })).rejects.toMatchObject({ code: 'black' })
     expect(puts(s)).toEqual([])
   })
 })

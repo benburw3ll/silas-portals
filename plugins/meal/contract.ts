@@ -1,7 +1,8 @@
 // Meal's public contract: what its widget, the assistant and HTTP callers see. No server code
-// here, so the widget imports it too. v0.1's six tools keep their names (meal_today … meal_ask)
-// and result shapes. Silas's tools return data and never call AI (#138): meal.ask and
-// meal.edit_plan stay for the widget and /plan, and Silas uses meal.history and meal.change_plan.
+// here, so the widget imports it too. v0.1's six tools keep their action names (meal.today …
+// meal.ask) and result shapes. Silas's tools return data and never call AI (#138), so meal.ask
+// and meal.edit_plan are no longer tools: they stay for the widget and /plan, and Silas uses
+// meal.history and meal.change_plan.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
