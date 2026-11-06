@@ -517,6 +517,13 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
     ],
     events: [updated],
+    // A message with a room, light or scene name, as last read, gets these tools (#140).
+    terms: () =>
+      (last?.rooms ?? []).flatMap((r) => [
+        r.name,
+        ...r.lights.map((l) => l.name),
+        ...r.scenes.map((s) => s.name),
+      ]),
     jobs: [
       defineJob({
         name: 'hue.poll',

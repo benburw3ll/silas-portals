@@ -260,13 +260,15 @@ export class AiService {
     schema: S,
     request: AiRequest,
     signal: AbortSignal,
+    /** What the call is for, kept on its ledger row (#140, #137). */
+    feature?: string,
   ): Promise<AiJsonReply<z.output<S>>> {
     // Claude writes what the schema accepts as input; parsing then applies defaults.
     const format: Format = {
       type: 'json_schema',
       schema: strictSchema(toJsonSchema(schema, 'input')),
     }
-    const reply = await this.#ask(pluginId, request, format, signal)
+    const reply = await this.#ask(pluginId, request, format, signal, feature)
     if (reply.stopReason === 'refusal') {
       throw new ActionError('ai_declined', 'Claude declined to answer this request.', 422)
     }
@@ -287,6 +289,7 @@ export class AiService {
     request: AiRequest,
     format: Format | null,
     signal: AbortSignal,
+    feature?: string,
   ): Promise<AiReply> {
     const checked = Request.safeParse(request)
     if (!checked.success) {
@@ -296,7 +299,13 @@ export class AiService {
     const model = req.model ?? this.#defaultModel
     const system = this.#system(req.system, req.aboutOwner)
     const params = toParams(model, req, system, format)
-    const { message, usd, usage } = await this.#call(pluginId, params, req.cache === true, signal)
+    const { message, usd, usage } = await this.#call(
+      pluginId,
+      params,
+      req.cache === true,
+      signal,
+      feature,
+    )
     const stopReason = message.stop_reason ?? 'unknown'
     return { text: textOf(message), stopReason, model: message.model, usd, usage }
   }
@@ -313,6 +322,7 @@ export class AiService {
     params: Anthropic.MessageCreateParamsNonStreaming,
     cache: boolean,
     signal: AbortSignal,
+    feature?: string,
   ): Promise<Called> {
     const model = params.model as AiModel
     const source = coreSource(caller)
@@ -343,9 +353,13 @@ export class AiService {
         usd,
         stop: stopReason,
         estimated: false,
+        ...(feature === undefined ? {} : { feature }),
       })
       const ms = Math.round(performance.now() - started)
-      this.#log.info({ source, model: message.model, usd, ...usage, stopReason, ms }, 'AI call')
+      this.#log.info(
+        { source, feature, model: message.model, usd, ...usage, stopReason, ms },
+        'AI call',
+      )
       return { message, usd, usage }
     } catch (err) {
       // Once Claude began answering, a call that broke off may still be billed: charge the most
@@ -360,6 +374,7 @@ export class AiService {
           usd: worstUsd,
           stop: signal.aborted ? 'aborted' : 'failed',
           estimated: true,
+          ...(feature === undefined ? {} : { feature }),
         })
       } else {
         this.#budget.release(reservation)

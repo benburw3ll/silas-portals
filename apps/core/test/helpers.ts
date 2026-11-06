@@ -246,6 +246,7 @@ export async function testApp(
   const assistant: Assistant = new Assistant({
     store: assistantStore,
     memory: new ChatMemory(db),
+    bus,
     host,
     ai,
     log,

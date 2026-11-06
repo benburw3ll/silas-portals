@@ -244,5 +244,9 @@ export const AskOutput = z.object({
     /** The model that answered and why (#139); null when no AI ran. */
     model: z.string().nullable(),
     reason: z.string().nullable(),
+    /** The portals whose tools the message carried, and why (#140). */
+    portals: z.array(z.string()).optional(),
+    allPortals: z.boolean().optional(),
+    portalReason: z.string().nullable().optional(),
   }),
 })

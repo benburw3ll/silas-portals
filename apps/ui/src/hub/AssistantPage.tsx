@@ -681,6 +681,29 @@ const REASON_TEXT: Record<string, string> = {
   retry: 'retried after the chat model',
 }
 
+/** Why a message carried the portals it did, in the owner's words (select.ts's reasons). */
+const PORTAL_REASON_TEXT: Record<string, string> = {
+  named: 'named in the message',
+  recent: 'the last message’s, a follow-up',
+  'named-recent': 'named, plus the last message’s',
+  router: 'picked by a quick check',
+  'router-none': 'none needed, by a quick check',
+  many: 'more than four were named',
+  few: 'there are only a few',
+  think: '/think with none named',
+  'low-budget': 'low-budget mode',
+  'router-failed': 'the quick check failed',
+  'router-wide': 'the quick check picked over half',
+}
+
+/** Which portals' tools a message carried, and why (#140). */
+function portalLine(out: z.output<typeof AskOutput>['output']): string | null {
+  const why = out.portalReason
+  if (why == null) return null
+  const which = out.allPortals === true ? 'all' : (out.portals ?? []).join(', ') || 'none'
+  return `Portals: ${which} (${PORTAL_REASON_TEXT[why] ?? why})`
+}
+
 function TryCard() {
   const client = useCore()
   const [text, setText] = useState('')
@@ -761,6 +784,7 @@ function TryCard() {
                 : ` (${REASON_TEXT[ask.data.reason] ?? ask.data.reason})`}
             </p>
           )}
+          {portalLine(ask.data) !== null && <p className={styles.muted}>{portalLine(ask.data)}</p>}
           <p className={styles.muted}>
             {ask.data.tools.length > 0 ? `Tools: ${ask.data.tools.join(', ')} · ` : ''}
             {String(ask.data.rounds)} {ask.data.rounds === 1 ? 'round' : 'rounds'} · $

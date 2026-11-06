@@ -77,6 +77,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - copy `plugins/example/drizzle.config.ts`, add its `"db:generate": "drizzle-kit generate"` script and the `drizzle-orm` and `drizzle-kit` catalog entries to `package.json`;
   - run `pnpm --filter @silas/plugin-<id> db:generate --name <what>` and commit `migrations/`. Never edit a merged migration;
   - pass `migrations: new URL('../migrations/', import.meta.url)` to `definePlugin`, and query through awaited `ctx.db` calls, as `plugins/example` does (copy its calls, not its table, which is older than the data rules).
+- **Being found by Silas** (#140): a message carries only the tools of the portals it names. The manifest's `keywords` list generic words besides the name (`'lamp'`, `'scene'`: lowercase, one to three words each). Words from the owner's data, such as room or habit names, come from `definePlugin({ terms: (ctx) => [...] })`: core asks once, and again after the plugin emits `<id>.updated`. `plugins/hue` and `plugins/quit-that` have both.
 - **Make sources testable:** export a factory, like `usagePlugin({ codexSessions })`, and keep the default export as the instance core loads.
 
 ## 5. Widget (`ui/index.tsx`)

@@ -74,12 +74,11 @@ describe('one brain: Silas thinks, its tools return data (#138)', () => {
       tools: ['meal_history'],
     })
     const [first, second] = t.fakeAi.requests
-    const offered = (first?.tools ?? []).map((x) => (x as Anthropic.Tool).name)
-    expect(offered).toEqual(
-      expect.arrayContaining(['meal_history', 'meal_change_plan', 'hue_paint', 'hue_status']),
-    )
-    for (const gone of ['meal_ask', 'meal_edit_plan', 'hue_mood'])
-      expect(offered).not.toContain(gone)
+    const offered = (r: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
+      (r?.tools ?? []).map((x) => (x as Anthropic.Tool).name)
+    // A message about meals carries the meal portal's tools (#140).
+    expect(offered(first)).toEqual(expect.arrayContaining(['meal_history', 'meal_change_plan']))
+    for (const gone of ['meal_ask', 'meal_edit_plan']) expect(offered(first)).not.toContain(gone)
     expect(resultsOf(second)).toEqual([
       expect.objectContaining({ ok: true, days: 1, perfectDays: 1, streak: 2 }),
     ])
@@ -101,6 +100,10 @@ describe('one brain: Silas thinks, its tools return data (#138)', () => {
       text: 'The studio is warm and dim.',
       tools: ['hue_status', 'hue_paint'],
     })
+    expect(offered(t.fakeAi.requests.at(-1))).toEqual(
+      expect.arrayContaining(['hue_paint', 'hue_status']),
+    )
+    expect(offered(t.fakeAi.requests.at(-1))).not.toContain('hue_mood')
     expect(resultsOf(t.fakeAi.requests.at(-1))).toEqual([
       expect.objectContaining({ ok: true, skipped_unreachable: ['Porch bulb'] }),
     ])

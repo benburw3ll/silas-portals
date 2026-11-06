@@ -6,6 +6,9 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: '__SQDESCRIPTION__',
   apiVersion: SDK_API_VERSION,
+  // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
+  // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
+  keywords: [],
 //#if devOnly
   // For development only (examples, fixtures): see devOnly in packages/sdk/src/manifest.ts.
   devOnly: true,

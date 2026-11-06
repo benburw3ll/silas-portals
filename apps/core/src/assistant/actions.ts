@@ -10,6 +10,7 @@ import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
 import { RULES_ACTION } from './prompt.ts'
 import { ROUTE_REASONS } from './route.ts'
+import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
@@ -63,6 +64,10 @@ export const askAction = defineAction({
     /** The model that answered and why; null when no AI ran (the daily limit). */
     model: z.enum(AI_MODELS).nullable(),
     reason: z.enum(ROUTE_REASONS).nullable(),
+    /** The portals whose tools the message carried and why (#140); none when no AI ran. */
+    portals: z.array(z.string()),
+    allPortals: z.boolean(),
+    portalReason: z.enum(SELECT_REASONS).nullable(),
   }),
   mutates: true,
   tool: false,

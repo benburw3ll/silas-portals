@@ -1,10 +1,12 @@
 // The assistant (ADR-0011): what it would be told right now, built from its settings, the owner
 // profile and every action core offers, and answering a message with it. The hub's Assistant tab
-// shows exactly the prompt the tool loop sends. Telegram and the hub's "Try it" box are channels;
-// each chat in a channel has its own memory, and the daily limit counts them all.
+// shows the prompt with every portal's tools; a message carries only the tools of the portals it
+// touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
+// channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiModel, OwnerProfile } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
+import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
@@ -12,20 +14,32 @@ import type { PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import {
+  ASSISTANT_PLUGIN,
   buildSystem,
   claudeTools,
   coreRules,
   holdReason,
+  isAttached,
   lateNote,
   toolGroups,
   userTurn,
   type ToolGroup,
 } from './prompt.ts'
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
+import {
+  aiRouter,
+  PortalTermsCache,
+  RECENT_MS,
+  touchedPortals,
+  type PortalInfo,
+  type Selection,
+  type SelectReason,
+} from './select.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 export interface AssistantPrompt {
+  /** The groups whose tools are sent. */
   groups: ToolGroup[]
   /** The system prompt exactly as it is sent. */
   system: string
@@ -46,6 +60,10 @@ export interface AssistantView extends AssistantPrompt {
 export interface AskResult extends TurnResult {
   model: AiModel | null
   reason: RouteReason | null
+  /** The portals whose tools the message carried (#140), and why; none when no AI ran. */
+  portals: string[]
+  allPortals: boolean
+  portalReason: SelectReason | null
 }
 
 /** Where a message came from: a Telegram chat, or the hub's "Try it" box. */
@@ -58,7 +76,38 @@ export interface AssistantDeps {
   ai: AiService
   log: Logger
   profile: () => OwnerProfile
+  /** Refreshes a portal's terms after it emits "<id>.updated"; without it they load once. */
+  bus?: EventBus
   now?: () => Date
+}
+
+/** The portals Silas has tools for, as selection sees them, in the groups' order. */
+export const portalsOf = (
+  groups: readonly ToolGroup[],
+  plugins: readonly { manifest: { id: string; keywords?: readonly string[] } }[],
+): PortalInfo[] =>
+  groups
+    .filter((g) => g.key !== ASSISTANT_PLUGIN && g.tools.some((t) => t.on))
+    .map((g) => ({
+      id: g.key,
+      name: g.name,
+      about: g.about,
+      keywords: plugins.find((p) => p.manifest.id === g.key)?.manifest.keywords ?? [],
+    }))
+
+/**
+ * The portals a turn leaves for a follow-up (#140): the ones it was given, or, when it had every
+ * portal, the ones whose tools it called. Core's own aren't a portal.
+ */
+function usedPortals(
+  picked: Selection,
+  sent: readonly ToolGroup[],
+  called: readonly string[],
+): string[] {
+  if (!picked.all) return picked.ids
+  const owner = new Map(sent.flatMap((g) => g.tools.map((t) => [t.tool, g.key] as const)))
+  const used = new Set(called.flatMap((tool) => owner.get(tool) ?? []))
+  return sent.map((g) => g.key).filter((k) => k !== ASSISTANT_PLUGIN && used.has(k))
 }
 
 export class Assistant {
@@ -69,6 +118,7 @@ export class Assistant {
   readonly #log: Logger
   readonly #profile: () => OwnerProfile
   readonly #now: () => Date
+  readonly #terms: PortalTermsCache
 
   constructor(deps: AssistantDeps) {
     this.store = deps.store
@@ -78,18 +128,36 @@ export class Assistant {
     this.#log = deps.log.child({ component: 'assistant' })
     this.#profile = deps.profile
     this.#now = deps.now ?? (() => new Date())
+    this.#terms = new PortalTermsCache({
+      host: deps.host,
+      log: this.#log,
+      ...(deps.bus === undefined ? {} : { bus: deps.bus }),
+    })
   }
 
-  /** The prompt and tools for these settings, as of now. */
-  prompt(settings: AssistantSettings = this.store.get()): AssistantPrompt {
-    const groups = toolGroups({
+  #groups(settings: AssistantSettings): ToolGroup[] {
+    return toolGroups({
       plugins: this.#host.registry.plugins,
       actions: this.#host.actions(),
       settings,
     })
+  }
+
+  /**
+   * The prompt and tools for these settings, as of now: every portal's tools, or only the
+   * `picked` portals' and core's own (#140). For the same settings and portals, the tools and
+   * the system prompt are the same byte for byte, so consecutive messages read the cache.
+   */
+  prompt(
+    settings: AssistantSettings = this.store.get(),
+    picked: Selection | null = null,
+  ): AssistantPrompt {
+    const all = this.#groups(settings)
+    const attached = picked === null || picked.all ? null : new Set(picked.ids)
+    const groups = all.filter((g) => isAttached(g.key, attached))
     return {
       groups,
-      system: buildSystem(groups, settings, this.#profile()),
+      system: buildSystem(all, settings, this.#profile(), attached),
       tools: claudeTools(groups, (name) => this.#host.action(name)),
     }
   }
@@ -104,6 +172,35 @@ export class Assistant {
       ...this.prompt(settings),
       userTurn: userTurn('<the message>', this.#now(), profile.timeZone),
     }
+  }
+
+  /**
+   * The portals a message touches (select.ts): named in it or in the message it replies to, used
+   * by the chat's last turn under RECENT_MS ago, or picked by the router. Once per message.
+   */
+  async #select(
+    channel: Channel,
+    chat: string,
+    text: string,
+    opts: { quoted?: string; think?: boolean },
+    settings: AssistantSettings,
+    at: Date,
+    signal: AbortSignal,
+  ): Promise<Selection> {
+    const portals = portalsOf(this.#groups(settings), this.#host.registry.plugins)
+    const last = await this.#memory.lastPortals(channel, chat)
+    const ago = last === null ? -1 : at.getTime() - last.at.getTime()
+    const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
+    return await touchedPortals({
+      text: said,
+      portals,
+      terms: await this.#terms.get(),
+      recent: last !== null && ago >= 0 && ago < RECENT_MS ? last.ids : null,
+      think: opts.think === true,
+      // #141 (low-budget mode) isn't built yet: off.
+      lowBudget: false,
+      router: aiRouter({ ai: this.#ai, log: this.#log, text: said, signal }),
+    })
   }
 
   /**
@@ -156,17 +253,23 @@ export class Assistant {
         ran: [],
         model: null,
         reason: null,
+        portals: [],
+        allPortals: false,
+        portalReason: null,
       }
     }
     const t0 = performance.now()
     const turns = settings.limits.memoryTurns
-    // Once per message, before the first round: the model never changes inside a message.
-    // #140 (portals picked) and #141 (low-budget mode) aren't built yet: not known, and off.
+    // Once per message, before the first round: neither the portals nor the model change inside
+    // a message. Every portal sent for want of a pick says nothing about the message's size.
+    const picked = await this.#select(channel, chat, text, opts, settings, at, signal)
+    const fallback = picked.all && picked.reason !== 'many'
+    // #141 (low-budget mode) isn't built yet: off.
     const route = routeTurn({
       text,
       settings,
       explicit: opts.model ?? (opts.think === true ? settings.model.escalation : null),
-      portals: null,
+      portals: fallback ? null : picked.ids.length,
       lowBudget: false,
       last: settings.escalation.sticky ? await this.#memory.lastRoute(channel, chat) : null,
       now: at,
@@ -183,8 +286,9 @@ export class Assistant {
             sent.photo = true
             await send(photo, caption)
           }
+    // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
-      prompt: this.prompt(settings),
+      prompt: this.prompt(settings, picked),
       settings,
       history: await this.#memory.recent(channel, chat, turns),
       message: userTurn(text, at, profile.timeZone, opts.quoted, opts.late?.sentAt),
@@ -222,20 +326,30 @@ export class Assistant {
     // retry is part of the same turn: counted and remembered once.
     if (!endedEarly(result.stop) || result.ran.length > 0) {
       await this.#memory.countAsk(day, at)
-      await this.#memory.remember(channel, chat, text, result.text, turns, at)
+      await this.#memory.remember(
+        channel,
+        chat,
+        text,
+        result.text,
+        turns,
+        at,
+        usedPortals(picked, input.prompt.groups, result.tools),
+      )
       // Only a real signal starts the sticky window: never a sticky turn (it would renew
       // itself) or a model picked in "Try it".
       if (startsSticky(answered, opts.model !== undefined)) {
         await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
       }
     }
-    // Counts and names only: the message and answer are the owner's.
+    // Counts, names and portal ids only: the message, the answer and the owner's terms are theirs.
     this.#log.info(
       {
         channel,
         stop: result.stop,
         model: answered.model,
         reason: answered.reason,
+        portals: picked.all ? 'all' : picked.ids,
+        picked: picked.reason,
         rounds: result.rounds,
         tools: result.tools,
         held: result.held?.length ?? 0,
@@ -256,10 +370,13 @@ ${result.text}`,
           }),
       model: answered.model,
       reason: answered.reason,
+      portals: picked.ids,
+      allPortals: picked.all,
+      portalReason: picked.reason,
     }
   }
 
-  /** Forgets a chat's memory (/reset). */
+  /** Forgets a chat's memory (/reset), its last portals with it. */
   async reset(channel: Channel, chat: string): Promise<void> {
     await this.#memory.clear(channel, chat)
   }

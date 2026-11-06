@@ -7,4 +7,5 @@ export const manifest = defineManifest({
   description:
     'A daily gratitude journal: three entries a day with AI-written prompts, and an AI reflection on the journey so far.',
   apiVersion: SDK_API_VERSION,
+  keywords: ['grateful', 'thankful', 'journal'],
 })

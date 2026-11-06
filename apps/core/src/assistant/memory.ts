@@ -39,7 +39,10 @@ export class ChatMemory {
     return oldestFirst[0]?.role === 'assistant' ? oldestFirst.slice(1) : oldestFirst
   }
 
-  /** Keeps one question and its answer, then forgets all but the last `turns` of the chat. */
+  /**
+   * Keeps one question and its answer, with the portals the turn used (#140), then forgets all
+   * but the last `turns` of the chat.
+   */
   async remember(
     channel: string,
     chat: string,
@@ -47,12 +50,20 @@ export class ChatMemory {
     answer: string,
     turns: number,
     at: Date,
+    portals: readonly string[] = [],
   ): Promise<void> {
     const where = and(eq(assistantMessages.channel, channel), eq(assistantMessages.chat, chat))
     const iso = at.toISOString()
     await this.#db.orm.insert(assistantMessages).values([
       { channel, chat, role: 'user', text: question, at: iso },
-      { channel, chat, role: 'assistant', text: answer, at: iso },
+      {
+        channel,
+        chat,
+        role: 'assistant',
+        text: answer,
+        at: iso,
+        portals: portals.length === 0 ? null : [...portals],
+      },
     ])
     // The trim is safe to repeat, so it needs no transaction with the insert.
     const keep = this.#db.orm
@@ -64,6 +75,28 @@ export class ChatMemory {
     await this.#db.orm
       .delete(assistantMessages)
       .where(and(where, notInArray(assistantMessages.id, keep)))
+  }
+
+  /**
+   * The portals a chat's last remembered turn used, and when it was asked (#140); null when it
+   * used none. Never sent to Claude.
+   */
+  async lastPortals(channel: string, chat: string): Promise<{ ids: string[]; at: Date } | null> {
+    const [row] = await this.#db.orm
+      .select({ portals: assistantMessages.portals, at: assistantMessages.at })
+      .from(assistantMessages)
+      .where(
+        and(
+          eq(assistantMessages.channel, channel),
+          eq(assistantMessages.chat, chat),
+          eq(assistantMessages.role, 'assistant'),
+        ),
+      )
+      .orderBy(desc(assistantMessages.id))
+      .limit(1)
+    const ids = Array.isArray(row?.portals) ? row.portals.filter((p) => typeof p === 'string') : []
+    const at = new Date(row?.at ?? Number.NaN)
+    return ids.length === 0 || Number.isNaN(at.getTime()) ? null : { ids, at }
   }
 
   /** Forgets a chat (/reset), and the model its last turn ran on. */
