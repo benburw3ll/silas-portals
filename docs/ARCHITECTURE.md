@@ -158,6 +158,7 @@ flowchart LR
 - **MCP is a door of another kind** (#102, O3): the owner's Claude app does the thinking and calls the portals' tools directly, under the same tool switches and data classes.
 - **Telegram stays the everyday door,** the hub's own web chat becomes the private door, and MCP the door for long chats. ADR-0022 holds the comparison and says which door may carry which class of data by default.
 - **Portals reach each other through core,** not through Silas (#155). Silas speaks for a portal through its portal master (#142).
+- **A portal master is a charter, not an agent** ([ADR-0025](adr/0025-portal-masters.md)): data in the plugin's manifest in six parts (knows, wants, watches, nudges, may, learns) and two deterministic hooks, `dailyLine` and `met`. The plugin ships defaults that start off; the owner sets the values. Silas loads only the masters of the portals a message touches, in the cached system prompt, with each portal's day in the user turn. Core enforces `may` (auto, ask or never) whenever an action runs, and anything Silas learns waits for the owner's OK.
 
 **Assistant and Telegram today** (ADR-0011)
 
