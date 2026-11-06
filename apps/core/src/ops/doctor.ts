@@ -1,6 +1,8 @@
 // `cli doctor`: checks everything core depends on and says what to do about each problem.
 // It only reads: it never creates the data home, the database or a key, and never migrates.
-// Safe to run while core is running.
+// Safe to run while core is running. Each portal that is on says its state (#206) through its
+// own status hook, which reads only what the portal stored.
+import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
 import { count } from 'drizzle-orm'
@@ -9,17 +11,21 @@ import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
 import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
+import type { AiService } from '../ai/service.ts'
 import type { Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
+import { EventBus } from '../events/bus.ts'
 import { secrets as secretsTable } from '../db/schema/core.ts'
 import { planMigrations } from '../db/migrate.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
+import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
+import { checkStatus } from '../plugins/status.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
@@ -137,6 +143,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   let db: Db | null = null
+  /** The portals on in this home, once their tables are up to date: they say their state. */
+  let portals: PluginDef[] = []
   try {
     if (!(await exists(paths.db))) {
       add('Database', 'warn', 'not created yet; core creates it on its first start')
@@ -156,9 +164,10 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
         ...(registry?.migrationSources().filter((s) => onIds.has(s.owner)) ?? []),
       ]
       const plan = await planMigrations(db.sqlite, sources)
-      if (plan.pending.length === 0)
+      if (plan.pending.length === 0) {
         add('Database', 'ok', `${String(plan.applied)} migrations applied`)
-      else {
+        portals = compiled.filter((p) => onIds.has(p.manifest.id))
+      } else {
         add(
           'Database',
           'warn',
@@ -179,7 +188,10 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   try {
-    await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
+    const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
+    if (db !== null && secrets !== null && registry !== null) {
+      await checkPortals(config, db, secrets, portals, add, log)
+    }
   } catch (err) {
     add('Stored data', 'fail', message(err))
   } finally {
@@ -209,6 +221,45 @@ async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   }
 }
 
+/** How a portal's state reads in the doctor: needs setup warns, failing fails. */
+const STATE_LEVEL: Record<PortalStatus['state'], CheckLevel> = {
+  ready: 'ok',
+  'needs-setup': 'warn',
+  failing: 'fail',
+}
+
+/**
+ * Each portal's state (#206), from its status hook, within its time limit: ready, needs setup
+ * with the step to take, or failing with the cause. The hooks get the home's database and the
+ * portal's secrets, and no AI: a status hook never needs it.
+ */
+async function checkPortals(
+  config: Config,
+  db: Db,
+  secrets: SecretStore,
+  plugins: readonly PluginDef[],
+  add: Add,
+  log: Logger,
+): Promise<void> {
+  if (plugins.length === 0) return
+  const profile = await ProfileStore.open(db, log)
+  const noAi = { forPlugin: () => unavailable('AI') } as unknown as AiService
+  const host = new PluginHost(new PluginRegistry(plugins), {
+    bus: new EventBus(log),
+    log,
+    ai: noAi,
+    profile: () => profile.get(),
+    home: config.home,
+    db: db.plugins,
+    secrets,
+  })
+  for (const plugin of plugins) {
+    const { status } = await checkStatus(host, plugin, log)
+    add(`Portal ${plugin.manifest.id}`, STATE_LEVEL[status.state], describeStatus(status))
+  }
+}
+
+/** The key, secrets, Claude, Telegram, profile and AI spend; answers the secret store it opened. */
 async function checkKeyAndData(
   config: Config,
   db: Db | null,
@@ -216,7 +267,7 @@ async function checkKeyAndData(
   log: Logger,
   probe: CoreProbe,
   telegramClient: TelegramClient | undefined,
-): Promise<void> {
+): Promise<SecretStore | null> {
   const paths = resolvePaths(config.home)
   const provider =
     config.keyProvider === 'file' ? fileProvider(paths.devMasterKey) : keyringProvider(config.home)
@@ -226,7 +277,7 @@ async function checkKeyAndData(
     key = await provider.loadKey()
   } catch (err) {
     add('Master key', 'fail', message(err))
-    return
+    return null
   }
 
   const stored = db === null ? 0 : await countSecrets(db)
@@ -235,7 +286,7 @@ async function checkKeyAndData(
       add('Master key', 'fail', `missing from ${where}, but ${String(stored)} secrets need it`)
     } else add('Master key', 'warn', `not created yet; core creates one in ${where}`)
   } else add('Master key', 'ok', `in ${where}`)
-  if (db === null) return
+  if (db === null) return null
 
   let secrets: SecretStore | null = null
   if (key !== null) {
@@ -291,6 +342,7 @@ async function checkKeyAndData(
   } catch (err) {
     add('AI spend', 'fail', message(err))
   }
+  return secrets
 }
 
 async function checkTelegram(

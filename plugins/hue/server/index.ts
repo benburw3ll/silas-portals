@@ -10,7 +10,9 @@ import {
   defineCommand,
   defineJob,
   definePlugin,
+  failing,
   implement,
+  READY,
   type AlertDef,
   type PluginContext,
 } from '@silas/sdk'
@@ -30,7 +32,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
-import { openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
+import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
   findLight,
@@ -288,6 +290,13 @@ export function huePlugin(opts: HueOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // Needs setup without a usable bridge secret; failing while the last read failed (#206).
+    // The poll reads the bridge every 10 seconds, so its last answer is fresh enough.
+    status: async (ctx) => {
+      await bridgeConfig(ctx)
+      const error = last?.error ?? null
+      return error === null ? READY : failing(error)
+    },
     actions: [
       implement(status, async (_input, ctx) => {
         const bridge = await bridgeFor(ctx)

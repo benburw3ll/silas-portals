@@ -12,6 +12,7 @@ import {
   IMAGE_BLOB_TYPES,
   implement,
   isImageBlobType,
+  READY,
   type PluginContext,
 } from '@silas/sdk'
 import { asc, eq } from 'drizzle-orm'
@@ -233,6 +234,8 @@ export function physiquePlugin() {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // Nothing to connect: it works on an empty home (#206).
+    status: () => READY,
     actions: [
       implement(checkinsAction, async ({ limit }, ctx) => {
         const all = await list(ctx, checkins)

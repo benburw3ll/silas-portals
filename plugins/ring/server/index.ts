@@ -14,7 +14,11 @@ import {
   defineCommand,
   defineJob,
   definePlugin,
+  failing,
   implement,
+  needsSetup,
+  NotSetUpError,
+  READY,
   type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
@@ -37,7 +41,14 @@ import {
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
-import { CoreRing, createRingApi, type RingApiFactory } from './ring-client.ts'
+import {
+  CoreRing,
+  createRingApi,
+  readToken,
+  REAUTH_MESSAGE,
+  SIGNED_OUT_MESSAGE,
+  type RingApiFactory,
+} from './ring-client.ts'
 import * as t from './schema.ts'
 import { createRestClient, SignIns, type RestClientFactory } from './sign-in.ts'
 import {
@@ -105,9 +116,16 @@ async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
   clearTimeout(timer)
 }
 
-/** An expected failure as the caller sees it. */
+/**
+ * An expected failure as the caller sees it. No sign-in, or one Ring refused, is the one "not set
+ * up" error every portal answers with (#206); its message is the step.
+ */
 function actionError(err: unknown, code: string): unknown {
-  if (err instanceof SourceError) return new ActionError(err.status, err.message, 503)
+  if (err instanceof SourceError) {
+    return err.status === 'down'
+      ? new ActionError(err.status, err.message, 503)
+      : new NotSetUpError(err.message)
+  }
   if (err instanceof CameraError) return new ActionError(code, err.message, 503)
   return err
 }
@@ -714,6 +732,18 @@ export function ringPlugin(opts: RingOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // From the stored connection and token, never Ring itself (#206): the poll reads Ring every
+    // minute. A home with no token needs the sign-in, whatever the last poll saw.
+    status: async (ctx) => {
+      const { connection } = await readState(ctx)
+      if (connection.status === 'reauth_needed') return needsSetup(REAUTH_MESSAGE)
+      const noToken = opts.source === undefined && (await readToken(ctx)) === null
+      if (connection.status === 'signed_out' || noToken) return needsSetup(SIGNED_OUT_MESSAGE)
+      if (connection.status === 'down') {
+        return failing(connection.message ?? "Ring didn't answer.")
+      }
+      return READY
+    },
     actions: [
       implement(eventsAction, async ({ limit }, ctx) => {
         await freshen(ctx)

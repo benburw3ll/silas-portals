@@ -33,7 +33,7 @@ export const TOKEN_SECRET = 'token'
 
 export const REAUTH_MESSAGE =
   'Ring refused the stored sign-in. Sign in again, with 2FA, in the Ring widget.'
-const SIGNED_OUT_MESSAGE = 'No Ring sign-in is stored yet. Sign in in the Ring widget.'
+export const SIGNED_OUT_MESSAGE = 'No Ring sign-in is stored yet. Sign in in the Ring widget.'
 
 /** v0.1's RingApi options. */
 export const RING_OPTIONS = { cameraStatusPollingSeconds: 300, debug: false } as const

@@ -301,3 +301,11 @@
   color: var(--wb-tone-warn);
   font-size: 12px;
 }
+
+/* A portal that needs setup (#206): the one step to take, under its name. */
+.setup {
+  display: block;
+  margin: 2px 0 6px;
+  color: var(--wb-tone-warn);
+  font-size: 12px;
+}

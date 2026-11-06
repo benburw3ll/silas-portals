@@ -16,9 +16,11 @@ import {
   coreKey,
   MastersView,
   MasterView,
+  PortalStates,
   TelegramView,
   useCoreGet,
   type AssistantSettings,
+  type PortalStatus,
 } from './api.ts'
 import styles from './Hub.module.css'
 
@@ -572,16 +574,30 @@ function AlertsCard() {
 }
 
 const MASTERS = '/v1/masters'
+const PORTAL_STATES = '/v1/portals/status'
+
+/** A portal's state (#206) under its name: ready, or what to set up, or why it fails. */
+function PortalState({ status }: { status: PortalStatus | undefined }) {
+  if (status === undefined) return null
+  if (status.state === 'ready') return <span className={styles.badge}>ready</span>
+  return status.state === 'needs-setup' ? (
+    <p className={styles.setup}>Needs setup: {status.step}</p>
+  ) : (
+    <p className={styles.error}>Not working: {status.cause}</p>
+  )
+}
 
 /**
- * Portal masters (ADR-0025): for each portal, the owner's goals, what Silas may do with each of
- * its actions, its check-ins and its memory switch. A change saves at once, as `cli masters`
- * does. Only the owner sets these: a write is never Auto until they say so.
+ * Portal masters (ADR-0025): for each portal, its state (#206), the owner's goals, what Silas may
+ * do with each of its actions, its check-ins and its memory switch. A change saves at once, as
+ * `cli masters` does. Only the owner sets these: a write is never Auto until they say so.
  */
 function MastersCard() {
   const client = useCore()
   const queryClient = useQueryClient()
   const masters = useCoreGet(MASTERS, MastersView)
+  const states = useCoreGet(PORTAL_STATES, PortalStates, { refetchMs: 30_000 })
+  const stateOf = (id: string) => states.data?.portals.find((p) => p.id === id)?.status
   const save = useMutation<MasterView, CoreError, { id: string; body: object }>({
     mutationFn: ({ id, body }) =>
       client.request('PATCH', `${MASTERS}/${encodeURIComponent(id)}`, MasterView, { body }),
@@ -598,7 +614,9 @@ function MastersCard() {
         <div key={m.id} className={styles.group} role="group" aria-label={m.name}>
           <div className={styles.groupHead}>
             <b>{m.name}</b>
+            {stateOf(m.id)?.state === 'ready' && <PortalState status={stateOf(m.id)} />}
           </div>
+          {stateOf(m.id)?.state !== 'ready' && <PortalState status={stateOf(m.id)} />}
           {m.experimental !== undefined && (
             <p className={styles.experimental}>experimental: {m.experimental}</p>
           )}

@@ -8,6 +8,7 @@ import {
   defineJob,
   definePlugin,
   implement,
+  READY,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, desc, eq } from 'drizzle-orm'
@@ -427,6 +428,8 @@ export function mealPlugin() {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // Nothing to connect: it works on an empty home (#206).
+    status: () => READY,
     actions: [
       implement(today, async (_input, ctx) => ({ ok: true, ...(await mealDay(ctx)) })),
 

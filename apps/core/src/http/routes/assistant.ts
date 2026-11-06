@@ -13,7 +13,7 @@ export function assistantRoutes(assistant: Assistant): Hono<{ Variables: AuthVar
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(ADMIN))
 
-  r.get('/', (c) => c.json(assistant.view()))
+  r.get('/', async (c) => c.json(await assistant.view()))
 
   r.patch('/', async (c) => {
     let body: unknown
@@ -25,7 +25,7 @@ export function assistantRoutes(assistant: Assistant): Hono<{ Variables: AuthVar
     const patch = SettingsPatch.safeParse(body)
     if (!patch.success) return c.json({ error: 'invalid_input', issues: patch.error.issues }, 400)
     await assistant.store.update(patch.data)
-    return c.json(assistant.view())
+    return c.json(await assistant.view())
   })
 
   return r

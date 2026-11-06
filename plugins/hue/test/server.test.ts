@@ -89,7 +89,7 @@ describe('hue.status (v0.1’s hue_status)', () => {
     await expect(
       action('hue.status').run({}, make({ secrets: new Map() }).ctx),
     ).rejects.toMatchObject({
-      code: 'hue_not_set_up',
+      code: 'not_set_up',
     })
     bridge.down = true
     const err = (await action('hue.status')
@@ -98,6 +98,25 @@ describe('hue.status (v0.1’s hue_status)', () => {
     expect(err).toBeInstanceOf(ActionError)
     expect(err.code).toBe('bridge_unreachable')
     expect(err.message).not.toContain(KEY)
+  })
+
+  it('reports needs setup without a bridge, and failing while the last poll failed (#206)', async () => {
+    const { plugin, make, poll, bridge } = setup()
+    const status = plugin.status
+    // It throws the same NotSetUpError its tools do; core reads that as needs setup.
+    await expect(
+      Promise.resolve().then(() => status?.(make({ secrets: new Map() }).ctx)),
+    ).rejects.toMatchObject({
+      code: 'not_set_up',
+      step: expect.stringContaining('cli secrets set hue.bridge') as unknown,
+    })
+    expect(await status?.(make().ctx)).toEqual({ state: 'ready' })
+    bridge.down = true
+    await poll()
+    expect(await status?.(make().ctx)).toEqual({
+      state: 'failing',
+      cause: "The Hue bridge didn't answer.",
+    })
   })
 })
 

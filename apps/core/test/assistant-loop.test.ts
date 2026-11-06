@@ -1,11 +1,21 @@
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError, defineAction, defineManifest, definePlugin, implement } from '@silas/sdk'
+import {
+  ActionError,
+  defineAction,
+  defineManifest,
+  definePlugin,
+  failing,
+  implement,
+  needsSetup,
+  type PortalStatus,
+} from '@silas/sdk'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { TOOL_ROUNDS } from '../src/assistant/loop.ts'
+import { NEEDS_SETUP } from '../src/assistant/prompt.ts'
 import { startCore } from '../src/core.ts'
 import { tempHome, testApp, testConfig } from './helpers.ts'
 
@@ -256,16 +266,18 @@ describe('the tool loop', () => {
       [
         true,
         {
-          error:
+          error: 'failed',
+          code: 'not_allowed',
+          message:
             "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings).",
         },
       ],
-      [true, { error: 'Unknown tool.' }],
-      [true, { error: 'bridge_down', message: 'The bridge is not answering.' }],
+      [true, { error: 'failed', code: 'unknown_tool', message: 'Unknown tool.' }],
+      [true, { error: 'failed', code: 'bridge_down', message: 'The bridge is not answering.' }],
     ])
   })
 
-  it('tells Claude what was wrong with a tool’s input, and cuts long results', async () => {
+  it('tells Claude what was wrong with a tool’s input or output, and trims long results to valid JSON', async () => {
     const big = definePlugin({
       manifest: defineManifest({
         id: 'big',
@@ -280,23 +292,45 @@ describe('the tool loop', () => {
             name: 'big.dump',
             description: 'A lot.',
             input: z.object({}),
-            output: z.object({ s: z.string() }),
+            output: z.object({ s: z.string(), list: z.array(z.number()) }),
           }),
-          () => ({ s: 'x'.repeat(20_000) }),
+          () => ({ s: 'x'.repeat(20_000), list: Array.from({ length: 500 }, (_, i) => i) }),
+        ),
+        implement(
+          defineAction({
+            name: 'big.odd',
+            description: 'Answers outside its contract.',
+            input: z.object({}),
+            output: z.object({ n: z.number() }),
+          }),
+          () => ({ n: 'not a number' }) as unknown as { n: number },
         ),
       ],
     })
     const t = await testApp({
       plugins: [lights, big],
-      respond: script({ content: [use('lights_set', { room: 3 }), use('big_dump')] }),
+      respond: script({
+        content: [use('lights_set', { room: 3 }), use('big_dump'), use('big_odd')],
+      }),
     })
     await ask(t, 'go')
-    const [bad, dump] = resultsOf(t.fakeAi.requests[1])
+    const [bad, dump, odd] = resultsOf(t.fakeAi.requests[1])
     expect(JSON.parse(bad?.content as string)).toMatchObject({
       error: 'invalid_input',
       issues: [{ path: ['room'] }, { path: ['on'] }],
     })
-    expect(dump?.content).toHaveLength(8000 + '…[trimmed]'.length)
+    // The output's issues, which were once dropped (#206).
+    expect(JSON.parse(odd?.content as string)).toMatchObject({
+      error: 'invalid_output',
+      issues: [{ path: ['n'], message: expect.stringContaining('number') as unknown }],
+    })
+    // Trimmed, it still parses, and says so (#206).
+    const text = dump?.content as string
+    expect(text.length).toBeLessThanOrEqual(8000)
+    const trimmed = JSON.parse(text) as { trimmed: string; result: { s: string; list: unknown[] } }
+    expect(trimmed.trimmed).toMatch(/^The result had \d+ characters/)
+    expect(trimmed.result.s).toBe('x'.repeat(1000) + '…')
+    expect(trimmed.result.list.at(-1)).toBe('…450 more')
     expect(dump?.is_error).toBeUndefined()
   })
 
@@ -573,6 +607,58 @@ describe('chat memory and limits', () => {
       portalReason: null,
     })
     expect(t.fakeAi.requests).toHaveLength(before)
+  })
+
+  it('offers no tools of a portal that needs setup, and names its step instead (#206)', async () => {
+    const step = 'Store the sensor key with `cli secrets set sensor.key`.'
+    let state: PortalStatus = needsSetup(step)
+    const sensor = definePlugin({
+      manifest: defineManifest({
+        id: 'sensor',
+        name: 'Sensor',
+        version: '0.1.0',
+        description: 'A room sensor.',
+        apiVersion: 1,
+      }),
+      status: () => state,
+      actions: [
+        implement(
+          defineAction({
+            name: 'sensor.read',
+            description: 'The room temperature now.',
+            input: z.object({}),
+            output: z.object({ c: z.number() }),
+          }),
+          () => ({ c: 21 }),
+        ),
+      ],
+    })
+    const t = await testApp({
+      plugins: [lights, sensor],
+      respond: script({ content: [use('sensor_read')] }, { text: 'Not set up yet.' }),
+    })
+    await ask(t, 'how warm is it')
+    const [first, second] = t.fakeAi.requests
+    const names = first?.tools?.map((x) => (x as Anthropic.Tool).name)
+    expect(names).toContain('lights_status')
+    expect(names).not.toContain('sensor_read')
+    const system = (first?.system as { text: string }[]).map((b) => b.text).join('\n')
+    expect(system).toContain(`- Sensor: A room sensor (${NEEDS_SETUP}: ${step})`)
+    expect(system).not.toContain('sensor_read')
+    // Asked for anyway, it doesn't run: Claude gets the step, the one way every tool says it.
+    expect(resultsOf(second).map((r) => JSON.parse(r.content as string) as unknown)).toEqual([
+      { error: 'not_set_up', step },
+    ])
+
+    // Set up, the tools come back; failing keeps them, and the cause goes in the user turn.
+    state = failing("The sensor didn't answer.")
+    t.assistant.portals.forget()
+    await ask(t, 'and now')
+    const third = t.fakeAi.requests.at(-1)
+    expect(third?.tools?.map((x) => (x as Anthropic.Tool).name)).toContain('sensor_read')
+    expect(JSON.stringify(third?.messages.at(-1)?.content)).toContain(
+      "Not working now: The sensor didn't answer.",
+    )
   })
 
   it('serves the hub’s "Try it" box as actions, for admins only', async () => {

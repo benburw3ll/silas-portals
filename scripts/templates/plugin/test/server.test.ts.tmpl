@@ -21,6 +21,11 @@ const action = (contract: unknown) => {
 //#end
 
 describe('__ID__ on the server', () => {
+  it('reports its state (#206)', async () => {
+    const { ctx } = fakeContext({ now: NOW })
+    expect(await plugin.status?.(ctx)).toEqual({ state: 'ready' })
+  })
+
   it('gives its portal master a daily line', async () => {
 //#if table
     const { ctx } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })

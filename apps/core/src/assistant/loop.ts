@@ -9,7 +9,7 @@
 // tool ran before that, the reply says why the turn stopped and what its tools already did, built
 // from the turn's own record with no AI call, so the owner doesn't ask for the same write twice.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError, type AiModel } from '@silas/sdk'
+import { ActionError, NOT_SET_UP, type AiModel } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
@@ -17,12 +17,14 @@ import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
 import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-photo.ts'
 import type { Remembered } from './memory.ts'
+import { offeredTools } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
+import { resultText, toolError, type ToolError } from './tool-result.ts'
+
+export { MAX_RESULT_CHARS } from './tool-result.ts'
 
 /** Rounds that may call tools; one more after them may only answer (v0.1's limit). */
 export const TOOL_ROUNDS = 6
-/** The most of a tool's result Claude gets, as in v0.1. */
-export const MAX_RESULT_CHARS = 8000
 
 export const ASSISTANT_SOURCE = 'assistant'
 
@@ -174,9 +176,6 @@ const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted', 'invalid_out
 /** The host's endings for a call it turned away: the action never ran. */
 const TURNED_AWAY: ReadonlySet<string> = new Set(['invalid_input', 'unknown_action'])
 
-const cut = (s: string): string =>
-  s.length > MAX_RESULT_CHARS ? s.slice(0, MAX_RESULT_CHARS) + '…[trimmed]' : s
-
 const textOf = (content: readonly Anthropic.ContentBlock[]): string =>
   content
     .map((b) => (b.type === 'text' ? b.text : ''))
@@ -188,8 +187,12 @@ export async function runTurn(
   input: TurnInput,
 ): Promise<TurnResult> {
   const { prompt, settings, signal } = input
-  const offered = new Map(
-    prompt.groups.flatMap((g) => g.tools.filter((t) => t.on).map((t) => [t.tool, t])),
+  const offered = new Map(offeredTools(prompt.groups).map((t) => [t.tool, t]))
+  /** The tools of a portal that needs setup (#206): never offered, and answered with its step. */
+  const notSetUp = new Map(
+    prompt.groups.flatMap((g) =>
+      g.setup === undefined ? [] : g.tools.map((t) => [t.tool, g.setup ?? ''] as const),
+    ),
   )
   const switchedOff = new Set(
     prompt.groups.flatMap((g) => g.tools.filter((t) => !t.on).map((t) => t.tool)),
@@ -221,7 +224,8 @@ export async function runTurn(
     used.push(call.name)
     const t0 = performance.now()
     const tool = offered.get(call.name)
-    let content: string
+    /** What Claude gets: the output, a hold, or one of the tool error shapes (#206). */
+    let result: unknown
     let failed: boolean
     let photo: HandedOver | null = null
     let kept = false
@@ -236,22 +240,31 @@ export async function runTurn(
           : input.started === true && tool.may !== 'auto'
             ? STARTED_HOLD
             : null
-    if (tool === undefined || tool.may === 'never') {
+    const step = notSetUp.get(call.name)
+    if (tool === undefined && step !== undefined) {
       failed = true
-      content = JSON.stringify({
-        error: switchedOff.has(call.name)
+      result = { error: NOT_SET_UP, step } satisfies ToolError
+    } else if (tool === undefined || tool.may === 'never') {
+      failed = true
+      const off = switchedOff.has(call.name)
+      result = {
+        error: 'failed',
+        code: off ? 'not_allowed' : 'unknown_tool',
+        message: off
           ? "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings)."
           : 'Unknown tool.',
-      })
+      } satisfies ToolError
     } else if (why !== null) {
       // An old message: nothing that changes something runs now (#86). Input the action would
       // refuse goes back to Claude as the host would answer it, so what is held can run.
       const parsed = impl?.contract.input.safeParse(call.input)
       if (parsed !== undefined && !parsed.success) {
         failed = true
-        content = JSON.stringify({
+        result = toolError({
+          ok: false,
+          status: 400,
           error: 'invalid_input',
-          issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
+          issues: parsed.error.issues,
         })
       } else {
         failed = false
@@ -261,7 +274,7 @@ export async function runTurn(
         if (!held.some((h) => h.action === tool.action && JSON.stringify(h.input) === same)) {
           held.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
         }
-        content = JSON.stringify({ held: true, reason: why })
+        result = { held: true, reason: why }
       }
     } else {
       const run: ToolRun = {
@@ -283,18 +296,13 @@ export async function runTurn(
       if (outcome.ok) {
         // A photo for the chat goes there, never to Claude: it gets a note in its place.
         photo = await handOverChatPhoto(outcome.output, input.sendPhoto ?? null)
-        content = JSON.stringify(photo.output ?? null)
+        result = photo.output ?? null
       } else {
-        content = JSON.stringify({
-          error: outcome.error,
-          ...(outcome.message === undefined ? {} : { message: outcome.message }),
-          ...(outcome.issues === undefined
-            ? {}
-            : { issues: outcome.issues.map((i) => ({ path: i.path, message: i.message })) }),
-        })
+        result = toolError(outcome)
       }
     }
-    content = cut(content)
+    // Valid JSON however long the result: a long one is trimmed, and says so.
+    const content = resultText(result)
     // Metadata only: arguments, results and photos are the owner's data.
     const sent = photo?.photo ?? null
     deps.log[sent === 'failed' || sent === 'unsure' ? 'warn' : 'info'](
