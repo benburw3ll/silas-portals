@@ -113,7 +113,8 @@ export const changePlan = defineAction({
         }),
       )
       .min(1)
-      .max(20),
+      .max(20)
+      .describe('The changes, saved together or not at all'),
   }),
   output: Result,
   mutates: true,

@@ -241,8 +241,58 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
 
 /** What a plugin's server entry must export, as far as these checks look. */
 interface LoadedPlugin {
-  manifest?: { id?: unknown; experimental?: unknown }
+  manifest?: { id?: unknown; name?: unknown; experimental?: unknown }
   migrations?: URL | null
+  actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
+}
+
+/**
+ * The fewest words a tool's description may have. Silas picks a tool by its description alone,
+ * so it says what the tool returns or changes and when to use it: "The saved notes." can't.
+ */
+export const MIN_TOOL_DESCRIPTION_WORDS = 8
+
+/** What the scaffold once wrote as a tool's description (scripts/templates/plugin). */
+export const placeholderDescription = (pluginName: string): string =>
+  `The current state of ${pluginName}.`
+
+/** A tool as Silas sees it: the action's name, description and input as JSON Schema. */
+export interface ToolView {
+  name: string
+  description: string
+  input: { properties?: Record<string, { description?: unknown }> }
+}
+
+const words = (text: string) => text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+
+/**
+ * Problems with the tools a plugin gives Silas: a description that is the scaffold's placeholder
+ * or too short to choose by, and input fields without a .describe(). Nested fields aren't
+ * checked: Silas reads them too, but their parent's description often covers them.
+ */
+export function toolProblems(pluginName: string, tools: readonly ToolView[]): string[] {
+  const problems: string[] = []
+  for (const tool of tools) {
+    const description = tool.description.trim()
+    const count = words(description)
+    if (description.toLowerCase() === placeholderDescription(pluginName).toLowerCase()) {
+      problems.push(
+        `tool ${tool.name}: its description is the scaffold's placeholder ("${description}"); say what it returns or changes, and when Silas should use it`,
+      )
+    } else if (count < MIN_TOOL_DESCRIPTION_WORDS) {
+      problems.push(
+        `tool ${tool.name}: its description has ${String(count)} words ("${description}"); Silas picks tools by their description, so give at least ${String(MIN_TOOL_DESCRIPTION_WORDS)} on what it returns or changes and when to use it`,
+      )
+    }
+    for (const [field, schema] of Object.entries(tool.input.properties ?? {})) {
+      if (typeof schema.description !== 'string' || schema.description.trim() === '') {
+        problems.push(
+          `tool ${tool.name}: input field "${field}" has no .describe(); Silas reads it to fill the field in`,
+        )
+      }
+    }
+  }
+  return problems
 }
 
 /** The most an `experimental` note may say: one sentence, shown wherever plugins are listed. */
@@ -291,6 +341,21 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
     new PluginRegistry([def as never])
   } catch (err) {
     problems.push(err instanceof Error ? err.message : String(err))
+    return problems
   }
+  // The registry passed every input schema, so each one converts as core converts it for Claude.
+  const { actionSchemas } = await import('../../apps/core/src/plugins/tools.ts')
+  const tools = (def.actions ?? []).flatMap(({ contract }) =>
+    contract?.tool === true
+      ? [
+          {
+            name: contract.name,
+            description: contract.description,
+            input: actionSchemas(contract as never).input,
+          },
+        ]
+      : [],
+  )
+  problems.push(...toolProblems(String(def.manifest?.name), tools))
   return problems
 }

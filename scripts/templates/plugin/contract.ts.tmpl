@@ -1,6 +1,7 @@
 // __NAME__'s public contract: what its widget, the assistant and HTTP callers see. No server
 // code here, so the widget imports it too. Names are public: once released, renaming an action
-// or event needs an alias.
+// or event needs an alias. Silas picks its tools by their descriptions, and fills their inputs
+// from each field's .describe(): say what an action returns or changes, and when to use it.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -12,13 +13,27 @@ export const Summary = z.object({
 
 export const status = defineAction({
   name: '__ID__.status',
-  description: 'The current state of __NAME__.',
+  label: 'Show the status',
+  description:
+    "__DQNAME__'s status as one short line, and when it was worked out. Call it whenever the owner asks how __DQNAME__ stands.",
   input: z.object({}),
   output: Summary,
 })
+//#if table
+
+export const add = defineAction({
+  name: '__ID__.add',
+  label: 'Add one for today',
+  description:
+    "Adds one to today's count in __DQNAME__ and returns the new status line. Call it when the owner says it happened again today.",
+  input: z.object({}),
+  output: Summary,
+  mutates: true,
+})
+//#end
 
 export const updated = defineEvent({
   topic: '__ID__.updated',
-  description: 'Sent when __NAME__ changes, with the new state.',
+  description: 'Sent when __SQNAME__ changes, with the new state.',
   payload: Summary,
 })

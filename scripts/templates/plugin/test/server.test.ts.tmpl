@@ -1,20 +1,80 @@
 import { fakeContext } from '@silas/sdk/testing'
+//#if table
+import { testDb } from '@silas/sdk/testing/db'
+//#end
 import { describe, expect, it } from 'vitest'
+//#if table
+import { add, status, Summary } from '../contract.ts'
+//#end
+//#if !table
 import { status, Summary } from '../contract.ts'
+//#end
 import plugin from '../server/index.ts'
 
 const NOW = new Date('2026-01-02T03:04:05.000Z')
+//#if table
+const action = (contract: unknown) => {
+  const found = plugin.actions.find((a) => a.contract === contract)
+  if (found === undefined) throw new Error('no such action')
+  return found
+}
+//#end
 
 describe('__ID__ on the server', () => {
+//#if !table
   it('answers __ID__.status within its contract', async () => {
     const { ctx } = fakeContext({ now: NOW })
     const action = plugin.actions.find((a) => a.contract === status)
     expect(Summary.parse(await action?.run({}, ctx))).toMatchObject({ at: NOW.toISOString() })
   })
+//#end
+//#if table
+  it('counts today in its table, and answers __ID__.status with it', async () => {
+    const { ctx, emitted } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    expect(Summary.parse(await action(status).run({}, ctx)).message).toBe('Today: 0')
+    await action(add).run({}, ctx)
+    expect(Summary.parse(await action(add).run({}, ctx)).message).toBe('Today: 2')
+    expect(emitted.map((e) => e.topic)).toEqual(['__ID__.updated', '__ID__.updated'])
+  })
+//#end
 
   it('sends __ID__.updated from its job', async () => {
+//#if table
+    const { job, emitted } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+//#end
+//#if !table
     const { job, emitted } = fakeContext({ now: NOW })
+//#end
     await plugin.jobs[0]?.run(job)
     expect(emitted.map((e) => e.topic)).toEqual(['__ID__.updated'])
   })
+//#if alert
+
+  it('sends the evening reminder once a day, and keeps quiet after Done', async () => {
+    const { job, raised } = fakeContext({ now: NOW })
+    const remind = plugin.jobs.find((j) => j.name === '__ID__.remind')
+    await remind?.run(job)
+    await remind?.run(job)
+    expect(raised.map((r) => r.status)).toEqual(['sent', 'open'])
+    const answer = await plugin.alerts[0]?.onButton(
+      { key: raised[0]?.key ?? '', button: 'done' },
+      job,
+    )
+    expect(answer).toMatchObject({ mute: true })
+  })
+//#end
+//#if command
+
+  it('answers /__COMMAND__ with the status and a Refresh button', async () => {
+//#if table
+    const { ctx } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+//#end
+//#if !table
+    const { ctx } = fakeContext({ now: NOW })
+//#end
+    const reply = await plugin.commands[0]?.run('', ctx)
+    expect(reply?.text).toContain('**__SQNAME__:**')
+    expect(reply?.buttons).toEqual([[{ text: 'Refresh', command: '/__COMMAND__' }]])
+  })
+//#end
 })

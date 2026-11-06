@@ -2,8 +2,12 @@ import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: '__ID__',
-  name: '__NAME__',
+  name: '__SQNAME__',
   version: '0.1.0',
-  description: '__DESCRIPTION__',
+  description: '__SQDESCRIPTION__',
   apiVersion: SDK_API_VERSION,
+//#if devOnly
+  // For development only (examples, fixtures): see devOnly in packages/sdk/src/manifest.ts.
+  devOnly: true,
+//#end
 })

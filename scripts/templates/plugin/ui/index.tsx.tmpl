@@ -3,6 +3,7 @@
 import { useConnection, useLatest, useQuery } from '@silas/sdk/react'
 import { Card, StaleBadge, WidgetFrame } from '@silas/ui'
 import { status, updated } from '../contract.ts'
+import { manifest } from '../manifest.ts'
 
 export default function Widget() {
   const fetched = useQuery(status, {})
@@ -15,7 +16,7 @@ export default function Widget() {
   return (
     <WidgetFrame
       family="__FAMILY__"
-      title="__NAME__"
+      title={manifest.name}
       width={300}
       actions={
         <StaleBadge

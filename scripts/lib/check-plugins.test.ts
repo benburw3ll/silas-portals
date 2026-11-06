@@ -10,7 +10,10 @@ import {
   createdNames,
   experimentalProblems,
   importsOf,
+  MIN_TOOL_DESCRIPTION_WORDS,
+  placeholderDescription,
   syncDbCalls,
+  toolProblems,
 } from './check-plugins.ts'
 
 const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
@@ -194,6 +197,33 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
+  })
+})
+
+describe('toolProblems', () => {
+  const tool = (
+    description: string,
+    properties: Record<string, { description?: string }> = {},
+  ) => ({
+    name: 'notes.list',
+    description,
+    input: { properties },
+  })
+
+  it("refuses the scaffold's placeholder, a description too short to choose by, and undescribed fields", () => {
+    const good = 'The saved notes, newest first. Call it when the owner asks what they noted.'
+    expect(toolProblems('Notes', [tool(good, { limit: { description: 'How many' } })])).toEqual([])
+    expect(toolProblems('Notes', [tool(placeholderDescription('Notes'))])).toEqual([
+      `tool notes.list: its description is the scaffold's placeholder ("The current state of Notes."); say what it returns or changes, and when Silas should use it`,
+    ])
+    expect(MIN_TOOL_DESCRIPTION_WORDS).toBe(8)
+    expect(toolProblems('Notes', [tool('The saved notes, newest first, then older.')])).toEqual([
+      expect.stringMatching(/^tool notes\.list: its description has 7 words .+ at least 8 /),
+    ])
+    expect(toolProblems('Notes', [tool(good, { limit: {}, text: { description: ' ' } })])).toEqual([
+      'tool notes.list: input field "limit" has no .describe(); Silas reads it to fill the field in',
+      'tool notes.list: input field "text" has no .describe(); Silas reads it to fill the field in',
+    ])
   })
 })
 

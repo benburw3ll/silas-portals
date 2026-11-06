@@ -2,8 +2,27 @@
 
 __DESCRIPTION__
 
+//#if !table
 - **Actions:** `__ID__.status`, the current state.
+//#end
+//#if table
+- **Actions:** `__ID__.status`, the current state, and `__ID__.add`, which adds one for today.
+//#end
 - **Events:** `__ID__.updated` (retained), sent when it changes.
+//#if !alert
 - **Jobs:** `__ID__.refresh`, every 15 minutes.
+//#end
+//#if alert
+- **Jobs:** `__ID__.refresh`, every 15 minutes, and `__ID__.remind`, each evening hour from 6 to 10 pm.
+- **Alerts:** `__ID__.reminder`, an evening reminder with Snooze and Done. It starts off: the owner turns it on in the hub or with `cli alerts on __ID__.reminder`.
+//#end
+//#if command
+- **Telegram:** `/__COMMAND__` shows the status.
+//#end
 - **Widget:** `ui/index.tsx`, in the __FAMILY__ family.
-- **Data:** where it comes from and which tables it owns (`__ID___*`).
+//#if !table
+- **Data:** where it comes from and which tables it owns (`__TABLE___*`).
+//#end
+//#if table
+- **Data:** where it comes from. Its table: `__TABLE___days`, one row per day with that day's count (sensitivity: `general`).
+//#end

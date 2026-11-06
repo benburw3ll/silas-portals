@@ -4,6 +4,7 @@ import { startCore, type RunningCore } from '../src/core.ts'
 import { EventBus, matches, TOPIC_PATTERN, type BusEvent } from '../src/events/bus.ts'
 import { BEARER_PROTOCOL_PREFIX } from '../src/http/middleware/auth.ts'
 import { EVENTS_PROTOCOL } from '../src/http/routes/events.ts'
+import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { randomToken, silentLogger, tempHome, testConfig } from './helpers.ts'
 
 describe('EventBus', () => {
@@ -187,21 +188,23 @@ describe('the running core', () => {
       headers: { authorization: `Bearer ${admin}` },
     })
     const { jobs } = (await res.json()) as { jobs: { name: string; nextRunAt: string }[] }
-    expect(jobs.map((j) => j.name)).toEqual([
-      'core.backup',
-      'core.alive',
-      'example.heartbeat',
-      'gratitude.export',
-      'gratitude.prompts',
+    // Exactly the compiled-in plugins' jobs: these for the plugins this test knows, and what a
+    // newer one declares, so a freshly scaffolded portal needs no edit here.
+    const known: Record<string, string[]> = {
+      example: ['example.heartbeat'],
+      gratitude: ['gratitude.export', 'gratitude.prompts'],
       // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
-      'hue.poll',
-      'meal.export',
-      'physique.export',
-      'ring.poll',
-      'usage.refresh',
-      'weight.export',
-      'whoop.fetch',
-    ])
+      hue: ['hue.poll'],
+      meal: ['meal.export'],
+      physique: ['physique.export'],
+      'quit-that': [],
+      ring: ['ring.poll'],
+      usage: ['usage.refresh'],
+      weight: ['weight.export'],
+      whoop: ['whoop.fetch'],
+    }
+    const expected = PLUGINS.flatMap((p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name))
+    expect(jobs.map((j) => j.name)).toEqual(['core.backup', 'core.alive', ...expected])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
   })
 

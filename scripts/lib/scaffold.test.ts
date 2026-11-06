@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { checkFiles } from './check-plugins.ts'
-import { fill, scaffoldPlugin } from './scaffold.ts'
+import { fill, keepParts, scaffoldPlugin } from './scaffold.ts'
 
 let dir: string
 beforeEach(async () => {
@@ -36,7 +36,43 @@ describe('scaffoldPlugin', () => {
     expect(contract).toContain("name: 'sleep-log.status'")
     const ui = await readFile(join(dir, 'sleep-log', 'ui', 'index.tsx'), 'utf8')
     expect(ui).toContain('family="panel"')
-    expect(ui).toContain('title="Sleep Log"')
+    expect(ui).toContain('title={manifest.name}')
+    expect(await readFile(join(dir, 'sleep-log', 'manifest.ts'), 'utf8')).toContain(
+      "name: 'Sleep Log'",
+    )
+  })
+
+  it('adds a command, an alert, a table with its migration, and dev-only, when asked', async () => {
+    const now = new Date('2026-01-02T03:04:05.000Z')
+    const all = { command: true, alert: true, table: true, devOnly: true, now }
+    const files = await scaffoldPlugin(dir, { id: 'sleep-log', ...all })
+    expect(files.filter((f) => !f.includes('/test/') && !f.includes('/ui/'))).toEqual([
+      'sleep-log/README.md',
+      'sleep-log/contract.ts',
+      'sleep-log/drizzle.config.ts',
+      'sleep-log/manifest.ts',
+      'sleep-log/migrations/20260102030405_init/migration.sql',
+      'sleep-log/migrations/20260102030405_init/snapshot.json',
+      'sleep-log/package.json',
+      'sleep-log/server/alerts.ts',
+      'sleep-log/server/index.ts',
+      'sleep-log/server/schema.ts',
+      'sleep-log/tsconfig.json',
+    ])
+    expect(await checkFiles(join(dir, 'sleep-log'), 'sleep-log')).toEqual([])
+    const read = (f: string) => readFile(join(dir, 'sleep-log', f), 'utf8')
+    for (const f of files)
+      expect(await read(f.slice('sleep-log/'.length))).not.toMatch(/__[A-Z]+__|\/\/#/)
+    expect(await read('manifest.ts')).toContain('devOnly: true')
+    expect(await read('server/index.ts')).toContain("command: 'sleep_log'")
+    expect(await read('migrations/20260102030405_init/migration.sql')).toContain(
+      'CREATE TABLE `sleep_log_days`',
+    )
+    expect(JSON.parse(await read('package.json'))).toMatchObject({
+      scripts: { 'db:generate': 'drizzle-kit generate' },
+      dependencies: { 'drizzle-orm': 'catalog:' },
+    })
+    await expect(scaffoldPlugin(dir, { id: 'help', command: true })).rejects.toThrow(/core's own/)
   })
 
   it('refuses bad, reserved and taken ids', async () => {
@@ -44,6 +80,26 @@ describe('scaffoldPlugin', () => {
     await expect(scaffoldPlugin(dir, { id: 'legacy' })).rejects.toThrow(/reserved/)
     await scaffoldPlugin(dir, { id: 'sleep' })
     await expect(scaffoldPlugin(dir, { id: 'sleep' })).rejects.toThrow(/already exists/)
+  })
+})
+
+describe('keepParts', () => {
+  it('keeps a part when it is on, its opposite when it is off, and drops the markers', () => {
+    const t = [
+      'a',
+      '//#if table',
+      'b',
+      '//#if !alert',
+      'c',
+      '//#end',
+      '//#end',
+      '//#if !table',
+      'd',
+      '//#end',
+    ].join('\n')
+    expect(keepParts(t, new Set(['table']))).toBe('a\nb\nc')
+    expect(keepParts(t, new Set(['alert']))).toBe('a\nd')
+    expect(() => keepParts('//#if nope\n//#end', new Set())).toThrow(/unknown template part/)
   })
 })
 
