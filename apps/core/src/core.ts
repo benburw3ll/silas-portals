@@ -23,6 +23,7 @@ import { recordBuildStart, type BuildStart } from './build-start.ts'
 import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
+import { DailySummary } from './daily/summary.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
@@ -160,6 +161,7 @@ async function startLocked(
   let telegramClient: TelegramClient
   let alerts: AlertService
   let masters: MasterStore
+  let daily: DailySummary
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -246,9 +248,11 @@ async function startLocked(
       alerts,
       extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
     })
+    daily = new DailySummary({ db, host: plugins, log, timeZone, bus })
     assistant = new Assistant({
       store: assistantStore,
       masters,
+      daily,
       memory: new ChatMemory(db),
       bus,
       host: plugins,
@@ -267,10 +271,11 @@ async function startLocked(
       client: telegramClient,
       store: telegramStore,
       alerts,
+      daily,
     })
 
     const own = [
-      ...coreJobs({ db, backups: paths.backups, log }),
+      ...coreJobs({ db, backups: paths.backups, log, daily }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]
@@ -306,6 +311,7 @@ async function startLocked(
     telegram,
     alerts,
     masters,
+    daily,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

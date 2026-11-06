@@ -23,6 +23,7 @@ import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
+import { dayName } from '../time.ts'
 
 const OWNER = 'masters'
 
@@ -340,15 +341,20 @@ export function fit(
   })
 }
 
-/** A hook's answer within MASTER_HOOK_TIMEOUT_MS, or null when it is late or fails. */
-async function hook<T>(
+/**
+ * A hook's answer within its time limit (MASTER_HOOK_TIMEOUT_MS unless the caller gives one), or
+ * null when it is late or fails. `signal` stops waiting early, as when core stops.
+ */
+export async function hook<T>(
   host: Pick<PluginHost, 'context'>,
   log: Logger,
   id: string,
   name: string,
   run: (ctx: ReturnType<PluginHost['context']>) => Promise<T> | T,
+  opts: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<T | null> {
-  const signal = AbortSignal.timeout(MASTER_HOOK_TIMEOUT_MS)
+  const limit = AbortSignal.timeout(opts.timeoutMs ?? MASTER_HOOK_TIMEOUT_MS)
+  const signal = opts.signal === undefined ? limit : AbortSignal.any([limit, opts.signal])
   try {
     // As a call for the assistant: a hook that asks for AI is refused (#138).
     const ctx = host.context(id, signal, { action: `${id}.${name}`, via: 'assistant' })
@@ -363,10 +369,28 @@ async function hook<T>(
   }
 }
 
+/** A daily line as stored and shown: one line, at most MAX_DAILY_LINE_CHARS; '' for none. */
+export function cleanLine(line: unknown, id: string, log: Logger): string {
+  const text = typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : ''
+  if (text.length <= MAX_DAILY_LINE_CHARS) return text
+  log.warn({ plugin: id }, 'daily line cut to its limit')
+  return text.slice(0, MAX_DAILY_LINE_CHARS - 1) + '…'
+}
+
+/**
+ * The daily summary's lines for a turn (#108), by portal id: today's, computed live, and the
+ * past days' stored ones, newest first. Only lines whose class may go to AI are in it (#112).
+ */
+export interface DayLines {
+  today: ReadonlyMap<string, string>
+  past: ReadonlyMap<string, readonly { day: string; line: string }[]>
+}
+
 /**
  * The user turn's part for the portals a message touches: why one that is set up isn't working
- * now (#206), each one's daily line for `day`, and which of the owner's goals are met so far.
- * Changes during the day, so never in the system prompt. Null when no portal has anything to say.
+ * now (#206), each one's daily line for `day` and its last days' lines (#108), and which of the
+ * owner's goals are met so far. Changes during the day, so never in the system prompt. Null when
+ * no portal has anything to say.
  */
 export async function todayPart(
   deps: { host: Pick<PluginHost, 'context'>; log: Logger; masters: Pick<MasterStore, 'values'> },
@@ -374,6 +398,8 @@ export async function todayPart(
   day: string,
   /** The portals' states (#206): a failing one's cause comes first. */
   statuses: ReadonlyMap<string, PortalStatus> = new Map(),
+  /** The daily summary's lines (#108); without them, today's lines are asked for now. */
+  lines?: DayLines,
 ): Promise<string | null> {
   const parts = await Promise.all(
     plugins.map(async (p) => {
@@ -384,9 +410,10 @@ export async function todayPart(
       if (knows === null || p.manifest.master === undefined) {
         return down === '' ? null : { id, text: `- ${p.manifest.name}: ${down}` }
       }
-      const line = await hook(deps.host, deps.log, id, 'dailyLine', (ctx) =>
-        knows.dailyLine(day, ctx),
-      )
+      const line =
+        lines === undefined
+          ? await hook(deps.host, deps.log, id, 'dailyLine', (ctx) => knows.dailyLine(day, ctx))
+          : (lines.today.get(id) ?? null)
       const wants = wantsOf(p.manifest.master, deps.masters.values(id))
       const goals = Object.keys(wants).filter((k) => wants[k] !== null && wants[k] !== false)
       const met = knows.met
@@ -406,19 +433,23 @@ export async function todayPart(
             )
       const done = results.filter(([, m]) => m === true).map(([g]) => g)
       const open = results.filter(([, m]) => m === false).map(([g]) => g)
-      let text = typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : ''
-      if (text.length > MAX_DAILY_LINE_CHARS) {
-        deps.log.warn({ plugin: id }, 'daily line cut to its limit')
-        text = text.slice(0, MAX_DAILY_LINE_CHARS - 1) + '…'
-      }
+      let text = cleanLine(line, id, deps.log)
       if (done.length > 0) text += ` Goals met: ${done.join(', ')}.`
       if (open.length > 0) text += ` Not yet: ${open.join(', ')}.`
       text = [down, text.trim()].filter((t) => t !== '').join(' ')
-      return text === '' ? null : { id, text: `- ${p.manifest.name}: ${text}` }
+      // The past days, newest first, one a line, so the limit cuts the oldest first.
+      const past = (lines?.past.get(id) ?? []).map((d) => `  ${dayName(d.day)} ${d.day}: ${d.line}`)
+      if (text === '' && past.length === 0) return null
+      const first = `- ${p.manifest.name}: ${text === '' ? 'no line yet today.' : text}`
+      return { id, text: [first, ...past].join('\n') }
     }),
   )
   const kept = parts.filter((x): x is { id: string; text: string } => x !== null)
   if (kept.length === 0) return null
   const fitted = fit(kept, { one: ONE_TODAY_CHARS, total: TODAY_CHARS }, deps.log, 'today part')
-  return `[Today in these areas:]\n${fitted.join('\n')}`
+  const withPast = [...(lines?.past.values() ?? [])].some((d) => d.length > 0)
+  const head = withPast
+    ? '[Today in these areas, then their last days:]'
+    : '[Today in these areas:]'
+  return `${head}\n${fitted.join('\n')}`
 }

@@ -2,6 +2,7 @@
 // tests (which never reach Telegram), and the live or the dev bot's token (ADR-0011).
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Config } from '../config.ts'
+import type { DailySummary } from '../daily/summary.ts'
 import { HELD_KIND, heldHandler } from '../confirm/held.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
@@ -43,6 +44,8 @@ export function createTelegram(deps: {
   store?: TelegramStore
   /** Where alerts' button presses go (ADR-0015). */
   alerts?: AlertButtons
+  /** The daily summary, which /day prints (#108). */
+  daily?: DailySummary
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -69,6 +72,7 @@ export function createTelegram(deps: {
       log: deps.log,
       commands: new PluginCommands(deps.host, deps.log),
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
+      ...(deps.daily === undefined ? {} : { daily: deps.daily }),
       confirms,
     }),
     log: deps.log,

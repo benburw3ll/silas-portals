@@ -206,6 +206,7 @@ describe('the running core', () => {
     const expected = PLUGINS.flatMap((p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name))
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
+      'core.dailySummary',
       'core.alive',
       'core.alerts',
       ...expected,

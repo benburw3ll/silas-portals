@@ -1,7 +1,7 @@
 // What core does with a message or a button press from the allowed chat (ADR-0011, ADR-0014).
 // - Plain text: a plugin command that claims the whole message answers it (no AI); anything else
 //   goes to the assistant, as /ask does.
-// - /reset, /rules, /start and /help are core's; then plugins' commands.
+// - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
 // - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
@@ -15,7 +15,7 @@
 // press made while core was away, is "late": a question to Silas runs with every call that would
 // change something held for a Run button, and a command, a claimed message or a button press is
 // asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
-// /start, /rules) just answer.
+// /start, /rules, /day) just answer.
 import { ActionError } from '@silas/sdk'
 import { z } from 'zod'
 import { timedOut } from '../abort.ts'
@@ -24,8 +24,9 @@ import type { PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
+import type { DailySummary } from '../daily/summary.ts'
 import type { Logger } from '../log.ts'
-import { ago } from '../time.ts'
+import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
 import {
@@ -81,6 +82,7 @@ Just type what you want; I'll work out which area it's for. For example:
 Commands:
 /ask &lt;question&gt; — same as just typing
 /rules — the rules I follow. Say "from now on …" to teach me a new one
+/day [YYYY-MM-DD] — how a day went, a line from each area
 /reset — clear our conversation memory
 /help — this list`
 
@@ -149,6 +151,8 @@ export interface DispatchDeps {
    * them, nothing late runs: the owner is asked to send it again.
    */
   confirms?: ConfirmService | null
+  /** The daily summary (#108), which /day prints; without it, /day is unknown. */
+  daily?: DailySummary | null
 }
 
 export class TelegramDispatch {
@@ -158,6 +162,7 @@ export class TelegramDispatch {
   readonly #commands: PluginCommands | null
   readonly #alerts: AlertButtons | null
   readonly #confirms: ConfirmService | null
+  readonly #daily: DailySummary | null
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -166,6 +171,7 @@ export class TelegramDispatch {
     this.#commands = deps.commands ?? null
     this.#alerts = deps.alerts ?? null
     this.#confirms = deps.confirms ?? null
+    this.#daily = deps.daily ?? null
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
@@ -431,6 +437,9 @@ export class TelegramDispatch {
         return await this.#run(chat, cmd, arg, signal)
       case '/rules':
         return this.#rules()
+      case '/day':
+        if (this.#daily !== null) return await this.#day(this.#daily, arg)
+        return await this.#run(chat, cmd, arg, signal)
       default: {
         if (late !== null && commands?.find(cmd.slice(1)) !== undefined) {
           return await this.#askFirst(cmd, arg, trimmed, late)
@@ -536,6 +545,28 @@ export class TelegramDispatch {
         text: [...lines, "I couldn't keep them for a Run button: send it again."].join('\n'),
       }
     }
+  }
+
+  /**
+   * /day [YYYY-MM-DD] (#108): a day's lines from the daily summary, today's so far by default.
+   * No AI, and every line shows, whatever its class: this is the owner's own chat.
+   */
+  async #day(daily: DailySummary, arg: string): Promise<Reply> {
+    const today = daily.todayKey()
+    const day = arg.trim() === '' ? today : arg.trim()
+    if (!isDayKey(day)) {
+      return { text: `Usage: /day [YYYY-MM-DD], such as /day ${addDays(today, -1)}` }
+    }
+    if (day > today) return { text: `${day} hasn't come yet.` }
+    const row = await daily.day(day)
+    const when = `${dayName(day)} ${day}`
+    if (row === null) return { text: `Nothing was stored for ${when}.` }
+    const names = daily.names()
+    const lines = Object.entries(row.lines).map(
+      ([id, l]) => `• <b>${esc(names.get(id) ?? id)}</b>: ${esc(l.line)}`,
+    )
+    const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
+    return { text: [title, ...(lines.length > 0 ? lines : ['No area had a line.'])].join('\n') }
   }
 
   #rules(): Reply {

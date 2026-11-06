@@ -28,4 +28,12 @@ describe('the hue master', () => {
       .values({ room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z' })
     expect(await line()).toBe('Lights on in 1 room, as last seen.')
   })
+
+  it('has no line for a past day: the table holds only now (#108)', async () => {
+    const { plugin, ctx } = setup()
+    await ctx.db
+      .insert(onSince)
+      .values({ room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z' })
+    expect(await plugin.knows?.dailyLine('2026-03-04', ctx)).toBeNull()
+  })
 })

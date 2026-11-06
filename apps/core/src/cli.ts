@@ -15,6 +15,7 @@ import {
 } from './ops/alerts.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import { CliError } from './ops/database.ts'
+import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { listLayout } from './ops/layout.ts'
@@ -55,6 +56,9 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   masters show <id>                    One master's wants, may per action and nudges.
   masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,
                                        nudge.<name>=on|off, memory=on|off|default.
+  daily backfill [--days N]            Build the daily summary for the N days before today
+                                       (30 by default) from the portals' own data, each
+                                       day replacing its row. Safe while core runs.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
@@ -187,6 +191,12 @@ async function run(args: readonly string[]): Promise<number> {
   const [masterId, ...changes] = rest
   if (command === 'masters' && sub === 'set' && masterId !== undefined && changes.length > 0) {
     console.log(formatMaster(await setMaster(config, masterId, changes), true).join('\n'))
+    return 0
+  }
+
+  if (command === 'daily' && sub === 'backfill') {
+    const days = await backfillDaily(config, parseBackfillArgs(rest))
+    console.log(`Built ${String(days.length)} days, ${days[0] ?? ''} to ${days.at(-1) ?? ''}.`)
     return 0
   }
 

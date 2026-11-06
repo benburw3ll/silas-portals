@@ -7,7 +7,7 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const n = (
     await ctx.db.selectDistinct({ slot: entries.slot }).from(entries).where(eq(entries.day, day))
   ).length
-  return n === 0
-    ? 'No gratitude entries yet.'
-    : `${String(n)} gratitude ${n === 1 ? 'entry' : 'entries'}.`
+  // "Yet" only while the day is still going: a past day is over (#108).
+  if (n === 0) return day === ctx.dayOf() ? 'No gratitude entries yet.' : 'No gratitude entries.'
+  return `${String(n)} gratitude ${n === 1 ? 'entry' : 'entries'}.`
 }
