@@ -173,13 +173,7 @@ describe('the Ring plugin', () => {
     const second = s.make({ now: new Date(T0.getTime() + 60_000) })
     await s.job('ring.poll').run(second.job)
     expect(second.raised).toEqual([])
-    expect(
-      s.db
-        .select()
-        .from(t.events)
-        .all()
-        .map((e) => e.source),
-    ).toEqual(['core', 'core'])
+    expect((await s.db.select().from(t.events)).map((e) => e.source)).toEqual(['core', 'core'])
   })
 
   it('stores each new refresh token Ring hands out, and keeps its client', async () => {
@@ -239,14 +233,14 @@ describe('the Ring plugin', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       await poll
       expect(s.ring.apis[0]?.disconnected).toBe(true)
-      expect(s.db.select().from(t.state).get()).toMatchObject({
+      expect((await s.db.select().from(t.state))[0]).toMatchObject({
         connection: 'down',
         message: "Ring didn't answer within 30 s.",
       })
       s.ring.mode = 'ok'
       await s.job('ring.poll').run(ctx.job)
       expect(s.ring.made).toEqual([TOKEN_1, TOKEN_1])
-      expect(s.db.select().from(t.state).get()?.connection).toBe('ok')
+      expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
     } finally {
       vi.useRealTimers()
     }
