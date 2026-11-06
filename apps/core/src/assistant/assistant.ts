@@ -28,6 +28,7 @@ import {
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
 import {
   aiRouter,
+  leftForFollowUp,
   PortalTermsCache,
   RECENT_MS,
   touchedPortals,
@@ -95,16 +96,8 @@ export const portalsOf = (
       keywords: plugins.find((p) => p.manifest.id === g.key)?.manifest.keywords ?? [],
     }))
 
-/**
- * The portals a turn leaves for a follow-up (#140): the ones it was given, or, when it had every
- * portal, the ones whose tools it called. Core's own aren't a portal.
- */
-function usedPortals(
-  picked: Selection,
-  sent: readonly ToolGroup[],
-  called: readonly string[],
-): string[] {
-  if (!picked.all) return picked.ids
+/** The portals whose tools a turn called. Core's own aren't a portal. */
+function calledPortals(sent: readonly ToolGroup[], called: readonly string[]): string[] {
   const owner = new Map(sent.flatMap((g) => g.tools.map((t) => [t.tool, g.key] as const)))
   const used = new Set(called.flatMap((tool) => owner.get(tool) ?? []))
   return sent.map((g) => g.key).filter((k) => k !== ASSISTANT_PLUGIN && used.has(k))
@@ -175,7 +168,7 @@ export class Assistant {
   }
 
   /**
-   * The portals a message touches (select.ts): named in it or in the message it replies to, used
+   * The portals a message touches (select.ts): named in it or in the message it replies to, left
    * by the chat's last turn under RECENT_MS ago, or picked by the router. Once per message.
    */
   async #select(
@@ -192,7 +185,8 @@ export class Assistant {
     const ago = last === null ? -1 : at.getTime() - last.at.getTime()
     const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
     return await touchedPortals({
-      text: said,
+      text,
+      ...(opts.quoted === undefined ? {} : { quoted: opts.quoted }),
       portals,
       terms: await this.#terms.get(),
       recent: last !== null && ago >= 0 && ago < RECENT_MS ? last.ids : null,
@@ -261,15 +255,15 @@ export class Assistant {
     const t0 = performance.now()
     const turns = settings.limits.memoryTurns
     // Once per message, before the first round: neither the portals nor the model change inside
-    // a message. Every portal sent for want of a pick says nothing about the message's size.
+    // a message. Only the portals the owner's own words name may move it up a model: not a
+    // follow-up's, a quoted message's or a fallback's.
     const picked = await this.#select(channel, chat, text, opts, settings, at, signal)
-    const fallback = picked.all && picked.reason !== 'many'
     // #141 (low-budget mode) isn't built yet: off.
     const route = routeTurn({
       text,
       settings,
       explicit: opts.model ?? (opts.think === true ? settings.model.escalation : null),
-      portals: fallback ? null : picked.ids.length,
+      portals: picked.typed,
       lowBudget: false,
       last: settings.escalation.sticky ? await this.#memory.lastRoute(channel, chat) : null,
       now: at,
@@ -321,6 +315,8 @@ export class Assistant {
         result = { ...result, usd: result.usd + retry.usd }
       }
     }
+    // The router's call is part of the message's cost.
+    result = { ...result, usd: result.usd + picked.usd }
     // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
     // later is, with what ran, so asking again doesn't repeat a write that went through. A
     // retry is part of the same turn: counted and remembered once.
@@ -333,7 +329,7 @@ export class Assistant {
         result.text,
         turns,
         at,
-        usedPortals(picked, input.prompt.groups, result.tools),
+        leftForFollowUp(picked, calledPortals(input.prompt.groups, result.tools)),
       )
       // Only a real signal starts the sticky window: never a sticky turn (it would renew
       // itself) or a model picked in "Try it".

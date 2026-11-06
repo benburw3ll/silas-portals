@@ -78,8 +78,8 @@ export class ChatMemory {
   }
 
   /**
-   * The portals a chat's last remembered turn used, and when it was asked (#140); null when it
-   * used none. Never sent to Claude.
+   * The portals a chat's last remembered turn left for a follow-up, and when it was asked (#140):
+   * none (`[]`) when it left none. Null when the chat has no turn. Never sent to Claude.
    */
   async lastPortals(channel: string, chat: string): Promise<{ ids: string[]; at: Date } | null> {
     const [row] = await this.#db.orm
@@ -96,7 +96,7 @@ export class ChatMemory {
       .limit(1)
     const ids = Array.isArray(row?.portals) ? row.portals.filter((p) => typeof p === 'string') : []
     const at = new Date(row?.at ?? Number.NaN)
-    return ids.length === 0 || Number.isNaN(at.getTime()) ? null : { ids, at }
+    return Number.isNaN(at.getTime()) ? null : { ids, at }
   }
 
   /** Forgets a chat (/reset), and the model its last turn ran on. */

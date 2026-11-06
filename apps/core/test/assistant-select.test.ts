@@ -63,13 +63,16 @@ const toolUse = (name: string): Anthropic.ToolUseBlock => ({
 const isRouter = (p: Anthropic.MessageCreateParamsNonStreaming) =>
   p.output_config?.format !== undefined
 
-/** The router answers `routed` (an Error fails it); turns answer from `script`, then "Done.". */
-function fake(routed: () => string[] | Error, script: FakeReply[] = []): FakeResponder {
+/**
+ * The router answers `routed`: ids, raw text, or an Error that fails the call. Turns answer from
+ * `script`, then "Done.".
+ */
+function fake(routed: () => string[] | string | Error, script: FakeReply[] = []): FakeResponder {
   return (params) => {
     if (!isRouter(params)) return script.shift() ?? { text: 'Done.' }
     const r = routed()
     if (r instanceof Error) throw r
-    return { text: JSON.stringify({ portals: r }) }
+    return { text: typeof r === 'string' ? r : JSON.stringify({ portals: r }) }
   }
 }
 
@@ -132,6 +135,31 @@ describe('lean context (#140)', () => {
     const late = await ask('chat', 'and the other one too')
     expect(late.portalReason).toBe('router-none')
     expect(toolsOf(turns().at(-1))).toEqual(['assistant_rules'])
+    // A follow-up to a turn that left no portal has nothing to go on: every portal, on Haiku.
+    at(20 * MINUTE)
+    const yes = await ask('chat', 'yes')
+    expect(yes).toMatchObject({
+      allPortals: true,
+      portalReason: 'follow-up',
+      model: 'claude-haiku-5-5',
+    })
+    expect(routerCalls()).toBe(1)
+  })
+
+  it('moves from portal to portal one at a time, on Haiku, when each message names its own', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at(0)
+    const { turns, toolsOf, ask } = await setup(fake(() => []))
+    for (const [i, [text, portal]] of [
+      ['lamp off', 'lights'],
+      ['had a pop', 'habits'],
+      ['what meals are left?', 'meals'],
+    ].entries()) {
+      at(i * 3 * MINUTE)
+      const r = await ask('chat', text ?? '')
+      expect(r).toMatchObject({ portals: [portal], model: 'claude-haiku-5-5', reason: 'plain' })
+      expect(toolsOf(turns().at(-1))).toEqual([`${portal ?? ''}_status`, 'assistant_rules'])
+    }
   })
 
   it('sends byte-identical tools and system prompt for the same portal, every round', async () => {
@@ -152,11 +180,12 @@ describe('lean context (#140)', () => {
   })
 
   it('calls the router only when nothing matched, as its own feature, and sends all if it fails', async () => {
-    let routed: string[] | Error = ['meals']
+    let routed: string[] | string | Error = ['meals']
     const { app, turns, routerCalls, toolsOf, ask } = await setup(fake(() => routed))
     await ask('a', 'lamp on')
     expect(routerCalls()).toBe(0)
 
+    const before = (await app.db.orm.select().from(aiUsage)).length
     const r = await ask('b', 'what should I have tonight?')
     expect(routerCalls()).toBe(1)
     expect(r).toMatchObject({ portals: ['meals'], portalReason: 'router' })
@@ -167,11 +196,19 @@ describe('lean context (#140)', () => {
     expect(rows.filter((row) => row.feature === 'route')).toEqual([
       expect.objectContaining({ source: 'core:assistant' }),
     ])
+    // The message's cost includes the router's.
+    expect(r.usd).toBeCloseTo(
+      rows.slice(before).reduce((sum, row) => sum + row.usd, 0),
+      10,
+    )
 
-    routed = new Error('the router broke')
-    const failed = await ask('c', 'how am I doing?')
-    expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
-    expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 1)
+    // An error, an answer that isn't JSON and an id that isn't a portal all send every portal.
+    for (const [i, bad] of [new Error('the router broke'), 'not json', ['garage']].entries()) {
+      routed = bad
+      const failed = await ask(`c${String(i)}`, 'how am I doing?')
+      expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
+      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 1)
+    }
 
     // Over half the portals is no pick at all.
     expect(
@@ -180,7 +217,7 @@ describe('lean context (#140)', () => {
         portals: PORTALS.map((p) => ({ ...p.manifest, about: '', keywords: [] })),
         terms: new Map(),
         recent: null,
-        router: () => Promise.resolve(['lights', 'habits', 'meals']),
+        router: () => Promise.resolve({ ids: ['lights', 'habits', 'meals'], usd: 0 }),
       }),
     ).toMatchObject({ all: true, reason: 'router-wide' })
   })

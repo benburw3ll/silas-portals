@@ -517,12 +517,13 @@ export function huePlugin(opts: HueOptions = {}) {
       }),
     ],
     events: [updated],
-    // A message with a room, light or scene name, as last read, gets these tools (#140).
+    // A message with a room or light name, as last read, gets these tools (#140). Of the scene
+    // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.
     terms: () =>
       (last?.rooms ?? []).flatMap((r) => [
         r.name,
         ...r.lights.map((l) => l.name),
-        ...r.scenes.map((s) => s.name),
+        ...r.scenes.map((s) => s.name).filter((n) => n.trim().split(/\s+/).length > 1),
       ]),
     jobs: [
       defineJob({

@@ -685,7 +685,7 @@ const REASON_TEXT: Record<string, string> = {
 const PORTAL_REASON_TEXT: Record<string, string> = {
   named: 'named in the message',
   recent: 'the last message’s, a follow-up',
-  'named-recent': 'named, plus the last message’s',
+  'follow-up': 'a follow-up to a message that left none, so all',
   router: 'picked by a quick check',
   'router-none': 'none needed, by a quick check',
   many: 'more than four were named',
