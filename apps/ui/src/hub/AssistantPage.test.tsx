@@ -146,6 +146,18 @@ function fakeCore() {
       master.may = master.may.map((a) => ({ ...a, may: may[a.action] ?? a.may }))
       return Promise.resolve(json(master))
     }
+    if (url.pathname === '/v1/daily' && method === 'GET') {
+      const lines = [{ id: 'lights', name: 'Lights', line: 'Two rooms on.', class: null }]
+      return Promise.resolve(
+        json({
+          today: '2026-11-03',
+          days: [
+            { day: '2026-11-03', live: true, builtAt: null, lines },
+            { day: '2026-11-02', live: false, builtAt: null, lines: [] },
+          ],
+        }),
+      )
+    }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
         json({
@@ -198,6 +210,15 @@ function show() {
 const prompt = () => screen.getByLabelText('System prompt')
 
 describe('the Assistant tab', () => {
+  it('shows the last days in the Days card: today so far, and a day not built yet', async () => {
+    show()
+    const today = await screen.findByRole('group', { name: '2026-11-03' })
+    expect(within(today).getByText('Two rooms on.')).toBeTruthy()
+    expect(within(today).getByText('so far')).toBeTruthy()
+    const before = screen.getByRole('group', { name: '2026-11-02' })
+    expect(within(before).getByText('Not built yet.')).toBeTruthy()
+  })
+
   it('switches an alert and changes its options, saving each change at once', async () => {
     const core = show()
     const toggle = await screen.findByRole('switch', { name: 'Lights on too long' })

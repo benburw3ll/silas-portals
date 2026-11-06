@@ -15,6 +15,7 @@ import { AlertService } from '../src/alerts/service.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
+import { DailySummary } from '../src/daily/summary.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
@@ -176,6 +177,8 @@ export interface TestApp {
   profile: ProfileStore
   layout: LayoutStore
   assistant: Assistant
+  /** The daily summary (#108), in the profile's time zone (UTC). */
+  daily: DailySummary
   telegram: TelegramService
   telegramStore: TelegramStore
   alerts: AlertService
@@ -245,9 +248,11 @@ export async function testApp(
     extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
   })
   const masters = await MasterStore.open(db)
+  const daily = new DailySummary({ db, host, log, timeZone, bus })
   const assistant: Assistant = new Assistant({
     store: assistantStore,
     masters,
+    daily,
     memory: new ChatMemory(db),
     bus,
     host,
@@ -269,6 +274,7 @@ export async function testApp(
     client: fakeTelegram,
     store: telegramStore,
     alerts,
+    daily,
   })
   const app = createApp({
     log,
@@ -286,6 +292,7 @@ export async function testApp(
     telegram,
     alerts,
     masters,
+    daily,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
@@ -315,6 +322,7 @@ export async function testApp(
     profile,
     layout,
     assistant,
+    daily,
     telegram,
     telegramStore,
     alerts,

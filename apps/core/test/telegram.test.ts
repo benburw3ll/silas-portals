@@ -719,7 +719,15 @@ describe('Telegram in a running core', () => {
       shortDescription: 'Ada, the assistant in Silas Portals.',
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
-    expect(menu.map((c) => c.command)).toEqual(['ask', 'think', 'rules', 'reset', 'help', 'echo'])
+    expect(menu.map((c) => c.command)).toEqual([
+      'ask',
+      'think',
+      'rules',
+      'day',
+      'reset',
+      'help',
+      'echo',
+    ])
   })
 })
 

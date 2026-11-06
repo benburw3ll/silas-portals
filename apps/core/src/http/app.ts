@@ -4,6 +4,7 @@ import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
 import type { CapsStore } from '../ai/caps.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
+import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
 import type { TelegramService } from '../telegram/service.ts'
@@ -22,6 +23,7 @@ import { masterRoutes } from './routes/masters.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import { assistantRoutes } from './routes/assistant.ts'
 import { authRoutes } from './routes/auth.ts'
+import { dailyRoutes } from './routes/daily.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
@@ -46,6 +48,8 @@ export interface AppDeps {
   layout: LayoutStore
   /** The owner's values for the portal masters (ADR-0025); without it, no /v1/masters. */
   masters?: MasterStore
+  /** The daily summary (#108); without it, no /v1/daily. */
+  daily?: DailySummary
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
@@ -114,6 +118,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
   v1.route('/portals', portalRoutes(deps.assistant.portals))
+  if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

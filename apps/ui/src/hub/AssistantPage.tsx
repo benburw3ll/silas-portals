@@ -14,6 +14,7 @@ import {
   AskOutput,
   AssistantView,
   coreKey,
+  DailyView,
   MastersView,
   MasterView,
   PortalStates,
@@ -84,6 +85,7 @@ export function AssistantPage() {
           <TelegramCard />
           <AlertsCard />
           <MastersCard />
+          <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />
           <TryCard />
         </>
@@ -584,6 +586,54 @@ function PortalState({ status }: { status: PortalStatus | undefined }) {
     <p className={styles.setup}>Needs setup: {status.step}</p>
   ) : (
     <p className={styles.error}>Not working: {status.cause}</p>
+  )
+}
+
+/** The weekday of a day key, short: "Tue". */
+const weekday = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    timeZone: 'UTC',
+  })
+
+/**
+ * The daily summary (#108): the last 7 days, today's so far, each a line from every portal that
+ * had one. Silas reads the same lines for the portals a message touches.
+ */
+function DaysCard() {
+  const daily = useCoreGet('/v1/daily', DailyView, { refetchMs: 5 * 60_000 })
+  return (
+    <Card title="Days" accent="info">
+      <p className={styles.muted}>
+        A line a day from each portal, stored after midnight. Silas reads them for the portals a
+        message is about; <code>/day</code> in Telegram shows one day.
+      </p>
+      {daily.error !== null && <p className={styles.error}>{daily.error.message}</p>}
+      {daily.data?.days.map((d) => (
+        <div key={d.day} className={styles.group} role="group" aria-label={d.day}>
+          <div className={styles.groupHead}>
+            <b>
+              {d.live ? 'Today' : weekday(d.day)} {d.day}
+            </b>
+            {d.live && <span className={styles.muted}>so far</span>}
+          </div>
+          {d.lines.length > 0 ? (
+            <ul className={styles.list}>
+              {d.lines.map((l) => (
+                <li key={l.id}>
+                  <span>{l.name}</span>
+                  <span>{l.line}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className={styles.muted}>
+              {d.live || d.builtAt !== null ? 'No portal had a line.' : 'Not built yet.'}
+            </p>
+          )}
+        </div>
+      ))}
+    </Card>
   )
 }
 

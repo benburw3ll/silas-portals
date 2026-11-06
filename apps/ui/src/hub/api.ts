@@ -294,3 +294,26 @@ export const AskOutput = z.object({
     portalReason: z.string().nullable().optional(),
   }),
 })
+
+/**
+ * GET /v1/daily (admins only, #108): the daily summary, newest day first. Today is live; a day
+ * never built has no lines and `builtAt` null.
+ */
+export const DailyView = z.object({
+  today: z.string(),
+  days: z.array(
+    z.object({
+      day: z.string(),
+      live: z.boolean(),
+      builtAt: z.string().nullable(),
+      lines: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          line: z.string(),
+          class: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+})
