@@ -11,6 +11,8 @@ import { CapsStore } from '../src/ai/caps.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
+import { FakeTranscriber } from '../src/ai/fake-transcribe.ts'
+import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
@@ -173,6 +175,9 @@ export interface TestApp {
   scheduler: Scheduler
   ai: AiService
   fakeAi: FakeAiClient
+  /** The transcriber voice notes reach once a test turns them on with `voice` (#212). */
+  fakeVoice: FakeTranscriber
+  voice: VoiceStore
   /** Saved with the time zone set to UTC. */
   profile: ProfileStore
   layout: LayoutStore
@@ -225,7 +230,16 @@ export async function testApp(
   const fakeAi = new FakeAiClient(opts.respond)
   const caps = new CapsStore(db)
   const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone, caps: () => caps.get() })
-  const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
+  // Voice notes (#212): off until a test turns them on; the fake transcriber answers.
+  const fakeVoice = new FakeTranscriber()
+  const voice = new VoiceStore(db)
+  const ai = new AiService({
+    client: fakeAi,
+    budget,
+    log,
+    owner: () => profile.get(),
+    voice: { settings: () => voice.get(), transcriber: () => fakeVoice },
+  })
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const fakeTelegram = new FakeTelegramClient()
   const telegramStore = new TelegramStore(db)
@@ -323,6 +337,8 @@ export async function testApp(
     scheduler,
     ai,
     fakeAi,
+    fakeVoice,
+    voice,
     profile,
     layout,
     assistant,

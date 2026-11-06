@@ -11,6 +11,7 @@ import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
 import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
+import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Config } from '../config.ts'
@@ -437,6 +438,26 @@ async function checkKeyAndData(
       'warn',
       `no "${keyName}" key stored, so AI calls will fail; store it with "cli secrets set ${keyName}"`,
     )
+  }
+
+  // Voice notes (ADR-0028): off, on with the key stored, on without it, or the fake answering.
+  try {
+    const voice = await new VoiceStore(db).get()
+    const groqKey = GROQ_KEY_SECRETS[config.aiKey]
+    if (voice.transcriber === 'off') add('Voice notes', 'ok', 'off (cli ai voice shows the steps)')
+    else if (config.aiClient === 'fake')
+      add('Voice notes', 'ok', 'on; the fake transcriber answers')
+    else if (secrets !== null && (await secrets.has(groqKey)))
+      add('Voice notes', 'ok', `on with ${voice.transcriber}; key "${groqKey}" stored`)
+    else {
+      add(
+        'Voice notes',
+        'warn',
+        `on with ${voice.transcriber}, but no "${groqKey}" key is stored, so notes fail; store it with "cli secrets set ${groqKey}"`,
+      )
+    }
+  } catch (err) {
+    add('Voice notes', 'fail', message(err))
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)

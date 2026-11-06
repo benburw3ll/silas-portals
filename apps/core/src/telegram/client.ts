@@ -34,6 +34,15 @@ export const TgPhotoSize = z.object({
 })
 export type TgPhotoSize = z.output<typeof TgPhotoSize>
 
+/** A voice note (#212): its file, its length in seconds and, maybe, its type and size. */
+export const TgVoice = z.object({
+  file_id: z.string(),
+  duration: opt(z.number()),
+  mime_type: opt(z.string()),
+  file_size: opt(z.number()),
+})
+export type TgVoice = z.output<typeof TgVoice>
+
 export const TgMessage = z.object({
   message_id: z.number(),
   chat: Chat,
@@ -66,7 +75,8 @@ export const TgMessage = z.object({
   venue: present,
   video: present,
   video_note: present,
-  voice: present,
+  /** A voice note (#212); null when it doesn't read as one, so it is still known to be there. */
+  voice: opt(TgVoice.nullable().catch(null)),
 })
 export type TgMessage = z.output<typeof TgMessage>
 
