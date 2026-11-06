@@ -101,7 +101,8 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
   - **What the owner gets back:**
     - a refusal gets v0.1's "I can't help with that one (…)";
     - a reached cap answers "⛔" with the cap's message;
-    - a reply cut off at the token limit is marked as cut short.
+    - a reply cut off at the token limit is marked as cut short;
+    - a turn that stops after a tool ran says why, then what ran: done, may be done, tried but failed, looked up. The stops are a cap, an AI error, and the turn's signal (a time limit, or core stopping). Chat memory keeps that reply, so asking again doesn't repeat a write. A cancelled turn drops the AI call in flight and leaves a running tool to finish.
   - Each round is one `AiService.converse()` call charged to `core:assistant`, under the per-caller cap.
 - **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
 - **Name and voice** (ADR-0018): the assistant is called Silas until the owner names it otherwise on the hub's Assistant page, and an optional voice says how it sounds. The name opens the prompt ("You are Silas, <owner>'s assistant in Silas Portals…") and core's own Telegram replies (`/start`, `/help`); the voice is added to the prompt, and shapes how it writes, never what it reports.
