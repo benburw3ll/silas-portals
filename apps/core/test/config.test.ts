@@ -25,6 +25,7 @@ describe('loadConfig', () => {
       aiKey: 'live',
       telegramClient: 'telegram',
       telegramKey: 'live',
+      switchSettleMs: 3_000,
     })
   })
 

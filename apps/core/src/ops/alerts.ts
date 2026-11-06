@@ -54,7 +54,16 @@ export function setAlert(
       if (err instanceof AlertSettingError) throw new CliError(err.message)
       throw err
     }
-    if (view === null) throw new CliError(`No alert "${name}". "cli alerts list" lists them.`)
+    if (view === null) {
+      // Not among the running portals' alerts: either its portal is off, or there's none.
+      const off = plugins.find((p) => p.alerts.some((a) => a.name === name))
+      throw new CliError(
+        off === undefined
+          ? `No alert "${name}". "cli alerts list" lists them.`
+          : `"${name}" is the ${off.manifest.name} portal's, which is off in this home. ` +
+              `"cli plugins enable ${off.manifest.id}" switches it on.`,
+      )
+    }
     return view
   })
 }

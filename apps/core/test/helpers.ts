@@ -79,6 +79,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     // Tests never reach Telegram, and never with the real bot.
     telegramClient: 'fake',
     telegramKey: 'dev',
+    switchSettleMs: 3_000,
     ...overrides,
   }
 }

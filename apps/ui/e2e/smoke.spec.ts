@@ -35,7 +35,8 @@ test('a portal switches off and back on in the hub', async ({ page }) => {
   await expect(example).toHaveAttribute('aria-checked', 'false')
   await expect(portals).toContainText('off after the restart')
   await expect(portals.getByRole('status')).toContainText('Core restarts in a few seconds')
-  // Back on within those seconds: nothing to apply, so core keeps running for the next tests.
+  // Back on: nothing waits for a restart any more. (This core's settle is ten minutes, so it never
+  // restarts under the tests: playwright.config.ts.)
   await example.click()
   await expect(example).toHaveAttribute('aria-checked', 'true')
   await expect(portals.getByRole('status')).toHaveCount(0)

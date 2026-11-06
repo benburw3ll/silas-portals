@@ -327,6 +327,21 @@ describe('install --rollback', () => {
     await expect(rollback(opts, sys)).rejects.toThrow(/nothing to roll back to/)
   })
 
+  it('refuses when a portal the previous build ships was switched on after the install', async () => {
+    // The previous build ships migrations for a dev-only portal this home never switched on
+    // (#201), so the database alone doesn't show that build knows it.
+    await mkdir(join(opts.install, 'core', 'assets', 'plugins', 'lab', 'migrations'), {
+      recursive: true,
+    })
+    expect(await install(opts, fakeSystem().sys)).toBe(0)
+    migrate('lab', '0000_first')
+
+    const refusal = await rollback(opts, fakeSystem().sys).catch((err: unknown) => err)
+    expect(refusal).toBeInstanceOf(CliError)
+    expect((refusal as CliError).message).toContain('has migrated the database (lab/0000_first)')
+    expect(buildId(opts.install)).toBe(NEW)
+  })
+
   it('refuses when the newer build migrated core or an existing plugin', async () => {
     expect(await install(opts, fakeSystem().sys)).toBe(0)
     migrate('weight', '0001_second')

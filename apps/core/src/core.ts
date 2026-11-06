@@ -350,7 +350,7 @@ async function startLocked(
     switches,
     running: new Set(pluginIds),
     everyMs: opts.switchWatch?.everyMs ?? 1_000,
-    settleMs: opts.switchWatch?.settleMs ?? 3_000,
+    settleMs: opts.switchWatch?.settleMs ?? config.switchSettleMs,
     log,
     onChange: () => {
       log.info({}, 'portals switched on or off: core restarts to apply them')

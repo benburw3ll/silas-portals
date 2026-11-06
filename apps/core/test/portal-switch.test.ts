@@ -173,6 +173,14 @@ describe('portal switches', () => {
 
     const onInA = await start(a, [examplePlugin])
     expect(onInA.core.plugins.registry.plugins.map((p) => p.manifest.id)).toEqual(['example'])
+    // Its migrations ran at this start, so its table is there.
+    expect(await onInA.core.plugins.call('example.addNote', { text: 'late' })).toMatchObject({
+      ok: true,
+    })
+    expect(await onInA.core.plugins.call('example.notes', {})).toMatchObject({
+      ok: true,
+      output: { notes: [{ text: 'late' }] },
+    })
     const inB = await start(b, [examplePlugin])
     expect(inB.core.plugins.registry.plugins).toEqual([])
   })
@@ -206,12 +214,24 @@ describe('portal switches', () => {
       switchPlugins(testConfig(dir), ['example', 'nope'], false, [regular]),
     ).rejects.toThrow('No portal "nope". "cli plugins list" lists them.')
     expect(await listPlugins(testConfig(dir), [regular])).toMatchObject([{ on: true }])
+    // A database a newer build migrated for it: switching on would stop core from starting.
+    const db = openDatabase(resolvePaths(dir).db)
+    db.sqlite
+      .prepare("INSERT INTO _migrations VALUES ('example', '9999_newer', 'x', '2030-01-01')")
+      .run()
+    db.close()
+    await expect(switchPlugins(testConfig(dir), ['example'], true, [regular])).rejects.toThrow(
+      "The Example portal can't be switched on with this build: The database has migration example/9999_newer",
+    )
 
     const t = await testApp()
     const put = (id: string, on: boolean) =>
       t.call('PATCH', `/v1/plugins/switches/${id}`, { token: t.admin, body: { on } })
     expect((await put('telegram', false)).status).toBe(409)
     expect((await put('nope', true)).status).toBe(404)
+    const widget = await t.tokens.create('widget', ['plugin:example'])
+    const denied = await t.call('GET', '/v1/plugins/switches', { token: widget.token })
+    expect(denied.status).toBe(403)
     const res = await put('example', false)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({

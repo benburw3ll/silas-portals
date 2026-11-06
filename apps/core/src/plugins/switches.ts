@@ -8,9 +8,11 @@
 // restart, so the shell opens the right widget windows again. Switching off never touches a
 // portal's tables, files or settings.
 import type { PluginDef } from '@silas/sdk'
+import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { hasTable, type Db } from '../db/client.ts'
+import { DatabaseNewerError, MigrationChangedError, planMigrations } from '../db/migrate.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import { RESERVED_IDS } from './registry.ts'
@@ -32,12 +34,15 @@ export interface PortalState {
   chosen: boolean | null
 }
 
-/** A switch that can't be made: core's own id, or no such portal. */
+/**
+ * A switch that can't be made: core's own id, no such portal, or one whose migrations this build
+ * can't apply to the database (it's newer, or a migration changed).
+ */
 export class PortalSwitchError extends Error {
   override name = 'PortalSwitchError'
-  readonly code: 'core' | 'unknown'
+  readonly code: 'core' | 'unknown' | 'migrations'
 
-  constructor(code: 'core' | 'unknown', message: string) {
+  constructor(code: 'core' | 'unknown' | 'migrations', message: string) {
     super(message)
     this.code = code
   }
@@ -121,6 +126,19 @@ export class PortalSwitches {
    */
   async set(id: string, on: boolean, at = new Date()): Promise<PortalState> {
     const def = this.portal(id)
+    // Switching on runs its pending migrations at the next start: one this build can't apply
+    // would stop core from starting, so it's refused now.
+    if (on && def.migrations !== null) {
+      try {
+        await planMigrations(this.#db.sqlite, [{ owner: id, dir: fileURLToPath(def.migrations) }])
+      } catch (err) {
+        if (!(err instanceof DatabaseNewerError || err instanceof MigrationChangedError)) throw err
+        throw new PortalSwitchError(
+          'migrations',
+          `The ${def.manifest.name} portal can't be switched on with this build: ${err.message}`,
+        )
+      }
+    }
     const value = { on }
     const updatedAt = at.toISOString()
     await this.#db.orm

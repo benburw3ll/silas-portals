@@ -27,7 +27,7 @@
 // it. Everything that touches the running app is an InstallSystem, so tests swap it
 // (install-run.ts has the real one).
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync, readdirSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -166,16 +166,36 @@ export function appliedMigrations(sqlite: DatabaseSync): Applied[] {
 }
 
 /**
- * The migrations an older build would refuse the database for (db/migrate.ts): new ones for core
- * or for a plugin that had migrations before. A brand-new plugin's are ignored by the older build.
- * "Had migrations" is read from the database, not from the older build's folder, so one case is
- * missed: a plugin the older build shipped a migrations folder for, with none applied yet. A
- * build that has started once has applied all of its own.
+ * The plugins a bundled build ships migrations for, from its core folder (the bundle copies each
+ * one's migrations to assets/plugins/<id>/migrations/); none for a folder without them.
  */
-export function movedOn(before: readonly Applied[], now: readonly Applied[]): Applied[] {
+export function migrationOwners(core: string): string[] {
+  const plugins = join(core, 'assets', 'plugins')
+  try {
+    return readdirSync(plugins, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && existsSync(join(plugins, e.name, 'migrations')))
+      .map((e) => e.name)
+      .sort()
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The migrations an older build would refuse the database for (db/migrate.ts): new ones for core,
+ * for a plugin that had migrations before, or for one the older build ships migrations for
+ * (`ships`, from its folder). A portal switched off in a home has none of its migrations applied
+ * (#201), so the database alone can't tell that the older build knows it. A brand-new plugin's
+ * are ignored by the older build.
+ */
+export function movedOn(
+  before: readonly Applied[],
+  now: readonly Applied[],
+  ships: readonly string[] = [],
+): Applied[] {
   const key = (m: Applied): string => `${m.owner}/${m.id}`
   const had = new Set(before.map(key))
-  const owners = new Set(['core', ...before.map((m) => m.owner)])
+  const owners = new Set(['core', ...before.map((m) => m.owner), ...ships])
   return now.filter((m) => owners.has(m.owner) && !had.has(key(m)))
 }
 
@@ -194,8 +214,16 @@ function readApplied(home: string): Applied[] | null {
   }
 }
 
+/** What an install backed up: the file, what was applied, and what the replaced build ships. */
+interface Before {
+  file: string
+  applied: Applied[]
+  /** The plugins the installed build, the one being replaced, ships migrations for. */
+  ships: string[]
+}
+
 /** A backup of the database as it is: nothing is migrated, since this build may be newer. */
-async function backUp(home: string): Promise<{ file: string; applied: Applied[] } | null> {
+async function backUp(home: string, installedCore: string): Promise<Before | null> {
   const paths = resolvePaths(home)
   if (!existsSync(paths.db)) return null
   const db = openDatabase(paths.db)
@@ -203,7 +231,7 @@ async function backUp(home: string): Promise<{ file: string; applied: Applied[] 
     await mkdir(paths.backups, { recursive: true })
     const file = await backupDatabase(db.sqlite, paths.backups, 'install')
     await pruneBackups(paths.backups)
-    return { file, applied: appliedMigrations(db.sqlite) }
+    return { file, applied: appliedMigrations(db.sqlite), ships: migrationOwners(installedCore) }
   } finally {
     db.close()
   }
@@ -585,10 +613,10 @@ async function swapCore(
   }
   sys.say('Core has stopped and is held; the shell and its windows keep running.')
 
-  let before: { file: string; applied: Applied[] } | null
+  let before: Before | null
   try {
     // Taken once core has closed the database, as for a full install.
-    before = await backUp(home)
+    before = await backUp(home, join(dir, 'core'))
     sys.say(
       before === null
         ? `No database in ${home} yet: nothing to back up.`
@@ -659,7 +687,7 @@ async function swapCore(
     `build refuses a database like that. So build ${describe(staged)} stays in ${dir}, ` +
     `not healthy.${backupNote} Next: read ${join(logs, 'core.log')} for the cause; ` +
     'a fixed build installs over this one with the same command.'
-  let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+  let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
   if (moved.length > 0) {
     await tidy(f.older)
     sys.say(stays(moved))
@@ -677,7 +705,7 @@ async function swapCore(
     return 1
   }
   // A slow start may have been migrating until it was stopped: look again now nothing runs.
-  moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+  moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
   if (moved.length > 0) {
     await letGo()
     await tidy(f.older)
@@ -793,7 +821,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       }
     }
 
-    let before: { file: string; applied: Applied[] } | null
+    let before: Before | null
     // Whether this run moved the installed build to .prev.
     let setAside = false
     try {
@@ -808,8 +836,8 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
 
       // Taken once the app has quit and closed the database, so nothing written while this run
       // waited for the quit is missing from it.
-      const takeBackup = async (): Promise<{ file: string; applied: Applied[] } | null> => {
-        const taken = await backUp(home)
+      const takeBackup = async (): Promise<Before | null> => {
+        const taken = await backUp(home, join(dir, 'core'))
         sys.say(
           taken === null
             ? `No database in ${home} yet: nothing to back up.`
@@ -912,7 +940,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       `build refuses a database like that. So build ${describe(staged)} stays in ${dir}, ` +
       `not healthy.${backupNote} Next: read ${join(logs, 'core.log')} for the cause; ` +
       'a fixed build installs over this one with the same command.'
-    let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+    let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
     if (moved.length > 0) {
       sys.say(stays(moved))
       return 1
@@ -938,7 +966,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       return 1
     }
     // A slow start may have been migrating until it was stopped: look again now nothing runs.
-    moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+    moved = movedOn(before?.applied ?? [], readApplied(home) ?? [], before?.ships)
     if (moved.length > 0) {
       await sys.start()
       sys.say(`${stays(moved)} It was started again.`)
@@ -1000,7 +1028,12 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
     }
     const current = buildIn(dir)
     const previous = buildIn(f.prev) ?? DEV_BUILD
-    const moved = movedOn(record.migrations, readApplied(home) ?? [])
+    // What the previous build ships is read from its folder: records from before #201 lack it.
+    const moved = movedOn(
+      record.migrations,
+      readApplied(home) ?? [],
+      migrationOwners(join(f.prev, 'core')),
+    )
     if (moved.length > 0) {
       throw new CliError(
         `Can't roll back: build ${describe(current)} has migrated the database ` +

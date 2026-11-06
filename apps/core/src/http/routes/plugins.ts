@@ -71,9 +71,10 @@ export function pluginRoutes(
       await switches.set(c.req.param('id'), parsed.data.on)
     } catch (err) {
       if (!(err instanceof PortalSwitchError)) throw err
-      return err.code === 'unknown'
-        ? c.json({ error: 'unknown_plugin', message: err.message }, 404)
-        : c.json({ error: 'core_plugin', message: err.message }, 409)
+      if (err.code === 'unknown')
+        return c.json({ error: 'unknown_plugin', message: err.message }, 404)
+      const error = err.code === 'core' ? 'core_plugin' : 'migrations'
+      return c.json({ error, message: err.message }, 409)
     }
     const list = (await switches.list()).map(view)
     return c.json({ plugins: list, restarting: list.some((p) => p.on !== p.running) })

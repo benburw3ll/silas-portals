@@ -41,6 +41,8 @@ export interface Config {
   telegramClient: 'telegram' | 'fake'
   /** Which stored bot token to use: the real bot, or a separate dev bot (ADR-0011). */
   telegramKey: 'live' | 'dev'
+  /** How long a portal switch settles before core restarts to apply it (#201). */
+  switchSettleMs: number
 }
 
 export class ConfigError extends Error {
@@ -87,6 +89,7 @@ const Env = z.object({
   SILAS_AI_KEY: z.enum(['live', 'dev']).default('live'),
   SILAS_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
   SILAS_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
+  SILAS_SWITCH_SETTLE_MS: z.coerce.number().int().min(0).max(86_400_000).default(3_000),
 })
 
 /** The settings file in the data home. */
@@ -177,6 +180,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     aiKey: e.SILAS_AI_KEY,
     telegramClient: e.SILAS_TELEGRAM_CLIENT,
     telegramKey: e.SILAS_TELEGRAM_KEY,
+    switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
   }
 }
 
