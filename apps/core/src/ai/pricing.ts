@@ -57,3 +57,14 @@ export function worstCaseUsage(prompt: number, maxTokens: number, cache: boolean
     outputTokens: maxTokens,
   }
 }
+
+/**
+ * Groq's `whisper-large-v3-turbo` for recorded audio (ADR-0028), read on 2026-11-06: $0.04 an
+ * hour, billed for at least 10 seconds a request.
+ */
+export const GROQ_WHISPER_USD_PER_HOUR = 0.04
+export const GROQ_MIN_SECONDS = 10
+
+/** What Groq charges for `seconds` of audio, in US dollars. */
+export const groqWhisperUsd = (seconds: number): number =>
+  (Math.max(GROQ_MIN_SECONDS, Math.ceil(seconds)) * GROQ_WHISPER_USD_PER_HOUR) / 3600

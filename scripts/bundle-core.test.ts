@@ -79,10 +79,16 @@ describe('the core bundle', () => {
       expect(await note.json()).toEqual({ output: { id: 1 } })
       await fetch(`${base}/profile`, { method: 'PATCH', headers, body: '{"timeZone":"UTC"}' })
 
-      const { stdout } = await run(process.execPath, [join(tmp, 'app', 'cli.mjs'), 'doctor'], {
-        env,
-        cwd: tmp,
-      })
+      // An encrypted backup through the bundled command line (#71): its database check runs in
+      // a worker, which has to work from the bundle too. Without one the doctor warns.
+      const cli = (...args: string[]) =>
+        run(process.execPath, [join(tmp, 'app', 'cli.mjs'), ...args], { env, cwd: tmp })
+      const offsite = join(tmp, 'offsite')
+      await mkdir(offsite)
+      await cli('backup', 'folder', offsite)
+      expect((await cli('backup', 'now')).stdout).toMatch(/read back and verified/)
+
+      const { stdout } = await cli('doctor')
       // Green: no ✗, and the only warnings are portals with nothing stored asking for their
       // setup (#206), as they do on any new home.
       expect(stdout).toMatch(/\n(All good\.|0 failed, \d+ warnings\.)/)

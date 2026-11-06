@@ -24,6 +24,7 @@ import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { DailySummary } from './daily/summary.ts'
+import { premigrateSnapshot } from './backup/run.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
@@ -168,6 +169,7 @@ async function startLocked(
   let switches: PortalSwitches
   let registry: PluginRegistry
   let pluginIds: string[]
+  let masterKey: Buffer
   try {
     // Only the portals switched on in this home run (#201). An off one's migrations wait too:
     // its tables stay as they are until it's switched on, and that start migrates them.
@@ -178,14 +180,26 @@ async function startLocked(
       compiled.filter((p) => !on.includes(p)),
     )
     pluginIds = registry.plugins.map((p) => p.manifest.id)
+    const keys =
+      config.keyProvider === 'file'
+        ? fileProvider(paths.devMasterKey)
+        : keyringProvider(config.home)
     const { applied } = await migrate(
       db.sqlite,
       [CORE_MIGRATIONS, ...registry.migrationSources()],
       {
         beforeApply: async () => {
-          const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
-          await pruneBackups(paths.backups)
-          log.info({ file }, 'backed up the database before migrating')
+          // An encrypted snapshot in the data home (ADR-0021). A home whose key isn't in place
+          // yet (an old home whose key moves after the migrations) gets a plain copy there.
+          const key = await keys.loadKey()
+          if (key === null) {
+            const file = await backupDatabase(db.sqlite, paths.backups, 'premigrate')
+            await pruneBackups(paths.backups)
+            log.info({ file }, 'backed up the database before migrating')
+            return
+          }
+          const name = await premigrateSnapshot({ sqlite: db.sqlite, paths, key, log })
+          log.info({ name }, 'backed up the database before migrating')
         },
       },
     )
@@ -204,11 +218,8 @@ async function startLocked(
     // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
     const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
     for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
-    const keys =
-      config.keyProvider === 'file'
-        ? fileProvider(paths.devMasterKey)
-        : keyringProvider(config.home)
-    secrets = await SecretStore.open(db, await keys.loadOrCreateKey(), scrubber)
+    masterKey = await keys.loadOrCreateKey()
+    secrets = await SecretStore.open(db, masterKey, scrubber)
     log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
 
     tokens = await TokenRegistry.open(db, scrubber)
@@ -276,7 +287,7 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, backups: paths.backups, log, daily }),
+      ...coreJobs({ db, paths, key: masterKey, log, daily }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]

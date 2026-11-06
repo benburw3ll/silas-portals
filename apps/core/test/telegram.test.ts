@@ -772,7 +772,7 @@ describe('Every kind the owner sends (#196)', () => {
     })
     expect(client.sent.map((m) => [m.chat_id, m.text.split('.')[0]])).toEqual([
       [CHAT, "I can't read GIFs yet"],
-      [CHAT, "I can't read voice notes yet"],
+      [CHAT, "Voice notes aren't set up yet"],
       [CHAT, "I can't read files yet"],
       [CHAT, "I can't read locations yet"],
     ])

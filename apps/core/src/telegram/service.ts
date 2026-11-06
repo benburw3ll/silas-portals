@@ -49,6 +49,7 @@ import type { TelegramJournal, Unfinished } from './journal.ts'
 import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
 import { ALBUM_LINE, sentPhotoOf } from './photos.ts'
+import { sentVoiceOf } from './voice.ts'
 import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
 import type { Late } from './dispatch.ts'
@@ -505,6 +506,19 @@ export class TelegramService {
         )
         return true
       }
+      const voice = sentVoiceOf(m)
+      if (voice !== undefined) {
+        // It may run a turn, and its download, text and answer share the turn's deadline (#212).
+        this.#enqueue(
+          'turn',
+          chat,
+          kind,
+          (signal) => this.#dispatch.voice(chat, voice, signal, this.#lateOf(m.date)),
+          0,
+          id,
+        )
+        return true
+      }
       const words = wordsOf(m)
       if (words !== undefined) {
         // A caption is the message's text (a photo's goes with it, above).
@@ -773,6 +787,8 @@ function rerunOf(u: TgUpdate): Rerun | null {
   // A photo is run again from Telegram's copy: core never kept the bytes (#211).
   const photo = m === undefined ? undefined : sentPhotoOf(m)
   if (photo !== undefined) return { sentPhoto: photo }
+  // A voice note is never transcribed or run again by itself (#212), caption or not.
+  if (m?.voice !== undefined) return { voice: true }
   const words = m === undefined ? undefined : wordsOf(m)
   if (m !== undefined && words !== undefined) {
     const quoted = quotedOf(m)

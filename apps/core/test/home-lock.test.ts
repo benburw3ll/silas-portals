@@ -9,6 +9,9 @@ import { tempHome, testConfig, waitForCoreFile } from './helpers.ts'
 
 const MAIN = join(import.meta.dirname, '..', 'src', 'main.ts')
 
+/** How long the operating system may take to free a killed core's lock. */
+const LOCK_FREED_MS = 5_000
+
 let home: string
 let cleanup: () => Promise<void>
 let core: RunningCore | undefined
@@ -69,13 +72,25 @@ describe('one core per data home', () => {
 
   it('a core that was killed holds nothing: the next one starts', async () => {
     const dead = coreProcess()
-    await waitForCoreFile(join(home, 'core.json'), 10_000, () => `: ${dead.stderr()}`)
+    // A cold start on a CI runner, Windows above all, gets the empty-home test's margin.
+    await waitForCoreFile(join(home, 'core.json'), 20_000, () => `: ${dead.stderr()}`)
     dead.child.kill('SIGKILL')
     await dead.exited
     // Nothing was cleaned up: the lock file and core.json are still there.
     expect(existsSync(join(home, 'core.lock'))).toBe(true)
     expect(existsSync(join(home, 'core.json'))).toBe(true)
-    core = await startCore(testConfig(home), { stdout: false })
+    // Linux frees a dead process's locks at once; Windows may take a moment (#230). A lock that
+    // outlived its process would still be held after LOCK_FREED_MS, and fail the test.
+    const until = Date.now() + LOCK_FREED_MS
+    for (;;) {
+      const next = await startCore(testConfig(home), { stdout: false }).catch((e: unknown) => e)
+      if (!(next instanceof HomeInUseError) || Date.now() > until) {
+        if (next instanceof Error) throw next
+        core = next as RunningCore
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
     expect(core.port).toBeGreaterThan(0)
-  }, 20_000)
+  }, 40_000)
 })

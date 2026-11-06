@@ -1,7 +1,10 @@
 import { defineManifest, definePlugin, needsSetup, READY } from '@silas/sdk'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runBackup } from '../src/backup/run.ts'
+import { writeFolder } from '../src/backup/settings.ts'
+import { fileProvider } from '../src/secrets/key-provider.ts'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
@@ -62,8 +65,16 @@ describe('doctor', () => {
   it('is green for a home in use, with core running', async () => {
     const config = await preparedHome()
     core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    // A backup folder and a fresh backup in it (ADR-0021); without them the doctor warns.
+    const folder = join(home, 'offsite')
+    await mkdir(folder)
+    await writeFolder(core.db, folder)
+    const key = await fileProvider(core.paths.devMasterKey).loadKey()
+    if (key === null) throw new Error('no key')
+    await runBackup({ db: core.db, paths: core.paths, key, log: silentLogger() }, 'manual')
     const checks = await run(config)
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
+    expect(detail(checks, 'Backups')).toMatch(/^last good: manual, 0 minutes old, /)
     expect(detail(checks, 'Core')).toMatch(new RegExp(`port ${String(core.port)}`))
     expect(detail(checks, 'Database')).toMatch(/migrations applied/)
     expect(detail(checks, 'Plugin files')).toBe('none yet')

@@ -5,11 +5,13 @@
 import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
 import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
+import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Config } from '../config.ts'
@@ -22,6 +24,7 @@ import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
+import { readFolder, readStatus } from '../backup/settings.ts'
 import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
@@ -54,6 +57,39 @@ export interface DoctorOptions {
   build?: BuildInfo
   /** The client the token check uses when no core runs; tests pass the fake. */
   telegramClient?: TelegramClient
+  /** The clock the backup age is read against; tests set it. */
+  now?: () => Date
+  /** Where the synced folders are (OneDrive's variables); this process's unless a test says. */
+  env?: Record<string, string | undefined>
+}
+
+/** Folder names the common sync clients use; OneDrive's also come from its variables. */
+const SYNCED_NAMES = [
+  'onedrive',
+  'dropbox',
+  'google drive',
+  'my drive',
+  'icloud drive',
+  'iclouddrive',
+]
+
+/** The synced folder `home` sits in, when the doctor can tell; null otherwise. */
+export function syncedFolderOf(
+  home: string,
+  env: Record<string, string | undefined>,
+): string | null {
+  const full = resolve(home)
+  for (const root of [env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial]) {
+    if (root === undefined || root === '') continue
+    const rel = relative(resolve(root), full)
+    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return root
+  }
+  const parts = full.split(/[\\/]+/)
+  const at = parts.findIndex((p) => {
+    const name = p.toLowerCase()
+    return SYNCED_NAMES.includes(name) || name.startsWith('onedrive - ')
+  })
+  return at === -1 ? null : parts.slice(0, at + 1).join(sep)
 }
 
 /** One build in words: its id, when its commit was made, and what the id can't say. */
@@ -135,7 +171,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
         files === 0
           ? 'none yet'
           : `${String(files)} from ${String(plugins)} plugins, ${(bytes / 1e6).toFixed(1)} MB, ` +
-              `in ${paths.blobs} (the nightly backup covers the database only)`,
+              `in ${paths.blobs}`,
       )
     } catch (err) {
       add('Plugin files', 'fail', message(err))
@@ -186,6 +222,24 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Export folders', 'fail', message(err))
     }
   }
+  if (db !== null) {
+    try {
+      await checkBackups(db, paths.backups, add, opts.now?.() ?? new Date())
+    } catch (err) {
+      add('Backups', 'fail', message(err))
+    }
+  }
+  // The live database never goes in a synced folder (ADR-0021): its write-ahead log would upload
+  // apart from it. Said only when the doctor can tell.
+  const synced = syncedFolderOf(paths.home, opts.env ?? process.env)
+  if (synced !== null) {
+    add(
+      'Synced folder',
+      'warn',
+      `the data home is inside ${synced}, which a sync client uploads: a copy there can be a ` +
+        'half-write. Keep the data home on this disk, and set that folder as the backup folder instead',
+    )
+  }
 
   try {
     const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
@@ -218,6 +272,79 @@ async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   if (missing.length === 0) add('Export folders', 'ok', folders.join(', '))
   else {
     add('Export folders', 'warn', `missing: ${missing.join(', ')}; exports there fail`)
+  }
+}
+
+const DAY_MS = 24 * 60 * 60_000
+
+/** An age in plain words: minutes, hours or days. */
+function ageOf(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000))
+  if (minutes < 90) return `${String(minutes)} minutes`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${String(hours)} hours`
+  return `${String(Math.round(hours / 24))} days`
+}
+
+/**
+ * The backups (ADR-0021): the backup folder, and the last good snapshot, its age and where it is.
+ * Warns when no folder is set (no copy off this disk), when the folder failed, and when the last
+ * good snapshot is over a day old or gone. Reads only the status the runs record, and the folder.
+ */
+async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): Promise<void> {
+  const folder = await readFolder(db)
+  const { last, failed, pruneStopped } = await readStatus(db)
+  if (folder === null) {
+    add(
+      'Backup folder',
+      'warn',
+      `not set: backups stay in ${homeBackups}, so there is no copy off this disk; ` +
+        'set one with "cli backup folder <folder>"',
+    )
+  } else if (!existsSync(folder)) {
+    add(
+      'Backup folder',
+      'warn',
+      `${folder} is missing or offline: backups go to the data home until it is back`,
+    )
+  } else if (failed?.place === 'folder') {
+    add(
+      'Backup folder',
+      'warn',
+      `${folder}: the last run there failed at ${failed.at} (${failed.message}), ` +
+        'so it went to the data home instead',
+    )
+  } else add('Backup folder', 'ok', folder)
+
+  if (last === null) {
+    add(
+      'Backups',
+      'warn',
+      failed === null
+        ? 'none yet: core makes one within the hour, or run "cli backup now"'
+        : `none yet; the last run failed at ${failed.at}: ${failed.message}`,
+    )
+  } else {
+    const age = now.getTime() - Date.parse(last.at)
+    const where =
+      last.place === 'folder' ? `in the backup folder ${last.dir}` : `in ${last.dir}, on this disk`
+    const text =
+      `last good: ${last.kind}, ${ageOf(age)} old, ${last.name} ${where}` +
+      (last.whole ? '' : ' (not whole: some portal files are missing beside it)')
+    if (!existsSync(join(last.dir, last.name))) {
+      add('Backups', 'warn', `the last good one, ${last.name}, is gone from ${last.dir}`)
+    } else if (age > DAY_MS) {
+      add('Backups', 'warn', `${text}; over a day old: is core running? "cli backup now" makes one`)
+    } else if (failed?.place === 'home') {
+      add('Backups', 'warn', `${text}; the last run failed at ${failed.at}: ${failed.message}`)
+    } else add('Backups', 'ok', text)
+  }
+  if (pruneStopped !== null) {
+    add(
+      'Backup pruning',
+      'warn',
+      `stopped, because ${pruneStopped}; old snapshots pile up until that file is moved away`,
+    )
   }
 }
 
@@ -311,6 +438,26 @@ async function checkKeyAndData(
       'warn',
       `no "${keyName}" key stored, so AI calls will fail; store it with "cli secrets set ${keyName}"`,
     )
+  }
+
+  // Voice notes (ADR-0028): off, on with the key stored, on without it, or the fake answering.
+  try {
+    const voice = await new VoiceStore(db).get()
+    const groqKey = GROQ_KEY_SECRETS[config.aiKey]
+    if (voice.transcriber === 'off') add('Voice notes', 'ok', 'off (cli ai voice shows the steps)')
+    else if (config.aiClient === 'fake')
+      add('Voice notes', 'ok', 'on; the fake transcriber answers')
+    else if (secrets !== null && (await secrets.has(groqKey)))
+      add('Voice notes', 'ok', `on with ${voice.transcriber}; key "${groqKey}" stored`)
+    else {
+      add(
+        'Voice notes',
+        'warn',
+        `on with ${voice.transcriber}, but no "${groqKey}" key is stored, so notes fail; store it with "cli secrets set ${groqKey}"`,
+      )
+    }
+  } catch (err) {
+    add('Voice notes', 'fail', message(err))
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)

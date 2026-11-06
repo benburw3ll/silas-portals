@@ -398,10 +398,13 @@ export function userTurn(
   sent?: string | null,
   /** The door, such as "Telegram" or "the hub". */
   door?: string,
+  /** The text is a voice note's (#212). */
+  spoken = false,
 ): string {
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
-  const now = `[${full(at)}${door === undefined ? '' : `, via ${door}`}]`
+  const now =
+    `[${full(at)}${door === undefined ? '' : `, via ${door}`}]` + (spoken ? `\n${SPOKEN_LINE}` : '')
   const head =
     (sentAt === undefined
       ? now
@@ -415,6 +418,10 @@ export function userTurn(
   // What Silas sent since the last turn goes first, apart from what the owner wrote.
   return `${head}\n${sent === undefined || sent === null ? said : withSent(sent, said)}`
 }
+
+/** Beside the time when the message was a voice note (#212), outside the cached system prompt. */
+export const SPOKEN_LINE =
+  '[Spoken: a voice note turned into text. Names and numbers may be misheard.]'
 
 /** What an old message's reply starts with (#86): when it was sent, and when it was answered. */
 export const lateNote = (sentAt: Date, at: Date, timeZone: string): string =>

@@ -81,7 +81,6 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 - **A slow answer no longer blocks the rest:** commands and buttons answer while Silas thinks, and a turn is stopped at its deadline, with the owner told what ran. The cost is that a long job asked for in plain words is cut at two minutes unless the owner raises `limits.turnSeconds`.
 - **The owner can see a broken door** in the hub, in `cli doctor` and on `/v1/health`, with the cause and since when, and Silas says when it is back after a real outage.
 - **To watch:**
-  - the home lock's test runs only on Linux in CI (#230);
   - a new build's "back" line can be lost if core stops again within seconds of starting;
   - an alert's one retry (#209) is lost if both its tries fail, as a reply is after its three;
   - a task that ignores its signal may still run after its lane has moved on, until its own limits end it.
@@ -103,3 +102,5 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 - **The confirm buttons take the turn lane:** a Run may reset chat memory, ask Silas or run held calls, so it never runs beside a turn. A Cancel or an expired press waits its turn too.
 - **The update journal (#202).** Each update from the owner's chat is noted before the offset moves past it, and marked when its lane starts it and when it ends (`apps/core/src/telegram/journal.ts`). After a start, updates that never began go through the lanes again, in order, ahead of new ones. One that a stop or crash cut off midway and that could act (words or a press) is reported in the turn lane with what ran, and is never run again by itself; the report offers Run again where it can. One that only got one of core's fixed lines (a sticker, an edit) is answered again.
 - **A stop** ends polling first, lets the running task finish for 2 seconds, then cuts it short and gives it 1 second to say so. Nothing waiting starts once core is stopping.
+
+**2026-11-06: the home lock on Windows (#230).** Its test now runs in CI on Windows as well as Linux, in the `empty-home` job, so it left the list to watch.

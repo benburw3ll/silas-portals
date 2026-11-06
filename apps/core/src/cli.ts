@@ -3,7 +3,15 @@
 import { formatUsd } from './ai/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
-import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
+import {
+  formatCaps,
+  formatVoice,
+  importLedger,
+  setCaps,
+  setVoice,
+  showCaps,
+  showVoice,
+} from './ops/ai.ts'
 import {
   formatAlert,
   formatDelivery,
@@ -14,6 +22,15 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
+import {
+  backupFolder,
+  backupNow,
+  formatBackupList,
+  formatBackupRun,
+  formatVerify,
+  listBackups,
+  verifyBackup,
+} from './ops/backup.ts'
 import { CliError } from './ops/database.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
@@ -37,6 +54,15 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   secrets set <name>                   Store a secret, such as anthropic.api-key or
                                        telegram.bot-token, read from stdin (never an argument),
                                        then restart the shell.
+  backup now                           Back up now, encrypted: the database and the portals'
+                                       files, in the backup folder (the data home's backups
+                                       folder while none is set). Kept until deleted.
+  backup list                          The snapshots in the backup folder and the data home:
+                                       when, which kind, and whether each is whole.
+  backup verify <snapshot>             Check one as a restore would, changing nothing: every
+                                       chunk, the database, each file and the secrets.
+  backup folder [<folder> | none]      Show or set the backup folder, a full path outside the
+                                       data home (the owner's setting); none clears it.
   plugins list                         Each portal: on or off in this home, dev only, and
                                        whether it's experimental.
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
@@ -64,6 +90,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
                                        caller=, warn= (a percent). A running core uses them
                                        for its next call. The daily cap can't pass the monthly.
+  ai voice                             Voice notes: the transcriber (off by default), the
+                                       language, the longest note, its key, and the steps.
+  ai voice set <field>=<value>...      Change them: transcriber=off|groq, language=auto|<xx>,
+                                       max-seconds=5..300. Turning groq on needs its key stored.
   ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
                                        data\\xai-usage.jsonl) to core's ledger, so the caps keep
                                        counting them. Running it again adds nothing.
@@ -117,6 +147,30 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'secrets' && sub === 'set' && rest.length === 1 && rest[0] !== undefined) {
     const s = await setSecret(config, rest[0], await readStdin())
     console.log(`${s.name}  stored (updated ${s.updatedAt}); restart the shell to use it.`)
+    return 0
+  }
+
+  if (command === 'backup' && sub === 'now' && rest.length === 0) {
+    const run = await backupNow(config)
+    console.log(formatBackupRun(run).join('\n'))
+    return run.fellBack === null ? 0 : 1
+  }
+  if (command === 'backup' && sub === 'list' && rest.length === 0) {
+    console.log(formatBackupList(await listBackups(config)).join('\n'))
+    return 0
+  }
+  if (command === 'backup' && sub === 'verify' && rest.length === 1 && rest[0] !== undefined) {
+    const report = await verifyBackup(config, rest[0])
+    console.log(formatVerify(report).join('\n'))
+    return report.missing.length + report.bad.length === 0 ? 0 : 1
+  }
+  if (command === 'backup' && sub === 'folder' && rest.length <= 1) {
+    const folder = await backupFolder(config, rest[0])
+    console.log(
+      folder === null
+        ? "No backup folder: backups stay in the data home's backups folder, on this disk."
+        : `Backup folder: ${folder}`,
+    )
     return 0
   }
 
@@ -245,6 +299,16 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(line === was[i] ? line : `${line}   (was ${old})`)
     }
     if (raisesCaps(before, after)) console.log('\nA cap was raised. A running core uses it next.')
+    return 0
+  }
+
+  if (command === 'ai' && sub === 'voice' && rest.length === 0) {
+    console.log(formatVoice(await showVoice(config)).join('\n'))
+    return 0
+  }
+  if (command === 'ai' && sub === 'voice' && rest[0] === 'set' && rest.length > 1) {
+    const { after } = await setVoice(config, rest.slice(1))
+    console.log(formatVoice({ ...(await showVoice(config)), settings: after }).join('\n'))
     return 0
   }
 

@@ -1,5 +1,7 @@
-// Online backups with node:sqlite's backup(), plus retention. Backups hold secrets only in
-// encrypted form (ADR-0004), so a copy elsewhere doesn't expose keys.
+// Plain database copies in the data home's backups folder, with node:sqlite's backup() and their
+// retention. Since ADR-0021 only `cli install` makes them (kind "install"), and core's start when the
+// master key isn't in place yet; every other backup is an encrypted snapshot (src/backup/). Older
+// daily and weekly copies stay until pruned here. They never leave the data home.
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, type DatabaseSync } from 'node:sqlite'
@@ -74,28 +76,4 @@ export async function pruneBackups(dir: string): Promise<string[]> {
   const doomed = planPrune(await readdir(dir))
   for (const name of doomed) await rm(join(dir, name), { force: true })
   return doomed
-}
-
-/**
- * The nightly job: a daily backup, plus a weekly one when the newest weekly is 7+ days old,
- * then pruning. The scheduler (M1.5) calls it once a day.
- */
-export async function runScheduledBackup(
-  sqlite: DatabaseSync,
-  dir: string,
-  now: Date = new Date(),
-): Promise<string[]> {
-  const made = [await backupDatabase(sqlite, dir, 'daily', now)]
-  const weeklies = (await readdir(dir))
-    .map(parseBackupName)
-    .filter((f): f is BackupFile => f?.kind === 'weekly')
-    .map((f) => f.stamp)
-    .sort()
-  const newestWeekly = weeklies.at(-1)
-  const weekAgo = stamp(new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000))
-  if (newestWeekly === undefined || newestWeekly <= weekAgo) {
-    made.push(await backupDatabase(sqlite, dir, 'weekly', now))
-  }
-  await pruneBackups(dir)
-  return made
 }
