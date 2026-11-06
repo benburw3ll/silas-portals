@@ -16,11 +16,11 @@ It prints one line per step:
 
 1. **Check.** The stage has `SilasPortals.exe`, `node.exe` and `core\` with its stamp, and it isn't the build already installed (`core\build.json`). The same build again is "nothing to do" while it is healthy; if it isn't running, the command starts it and checks it.
 2. **Copy.** The stage is copied to `<install>.new`. The stage itself is never moved.
-3. **Back up.** The database is copied to `<home>\backups\silas-portals-<time>-install.db` as it is, without migrating it. The newest five are kept.
-4. **Quit.** It asks the running app to quit (`SilasPortals.exe --quit`) and waits until nothing runs from the install folder: neither the shell nor the Node that runs core. Windows would let the folder be renamed under a running app, so the command looks at the programs themselves.
+3. **Quit.** It asks the running app to quit (`SilasPortals.exe --quit`) and waits until the app no longer runs from the install folder: neither the shell nor the Node that runs `core.mjs`. Windows would let the folder be renamed under a running app, so the command looks at the programs themselves. Other short scripts on the same Node, such as Claude Code's status line, don't count; the renames in step 5 wait a few seconds for one to finish.
+4. **Back up.** Once the app has quit and closed the database, it is copied to `<home>\backups\silas-portals-<time>-install.db` as it is, without migrating it, so nothing written while the command waited is missing. The newest five are kept. If the app never quits, nothing has changed and no backup is taken.
 5. **Swap.** `<install>` becomes `<install>.prev`, replacing an older one, and `<install>.new` becomes `<install>`.
 6. **Start.** Through Explorer, so the app doesn't end with your terminal.
-7. **Health.** Within 30 seconds the new build must answer on `/v1/health` (found through `<home>\core.json`) with the stage's build id, and its Telegram poller must be polling when Telegram is on. It has to hold that for 3 seconds.
+7. **Health.** Within 30 seconds the new build must answer on `/v1/health` (found through `<home>\core.json`) with the stage's build id. When Telegram is on, its poller then has until 90 seconds from the start to show polling: a first poll that fails fast (a network blip, a conflict, a rate limit) only comes back after the next long poll. The command moves on as soon as both hold, and they have to hold for 3 seconds.
 
 `<install>` is `%LOCALAPPDATA%\Programs\SilasPortals` and `<home>` is `%LOCALAPPDATA%\SilasPortals`.
 
@@ -28,7 +28,7 @@ It prints one line per step:
 
 The command asks it to quit, puts `<install>.prev` back, starts it, and says why the new build failed. The stage is untouched, so a fixed build installs with the same line.
 
-One case is left alone: the new build has already migrated the database, for core or for a portal that had tables before. The previous build refuses a database like that, so swapping back would leave no app at all. The command then leaves the new build in place and names the backup it took in step 3. A brand-new portal's tables don't count: the previous build ignores them.
+One case is left alone: the new build has already migrated the database, for core or for a portal that had tables before. The previous build refuses a database like that, so swapping back would leave no app at all. The command then leaves the new build in place and names the backup it took in step 4. A brand-new portal's tables don't count: the previous build ignores them.
 
 ## Roll back
 
@@ -42,7 +42,10 @@ It refuses, and changes nothing, when the database has moved on since the previo
 
 ## The first install
 
-The build installed before this command existed doesn't know `--quit`. It opens its hub window instead. After 20 seconds the command says so and keeps waiting, for up to 5 minutes: quit Silas Portals from its tray icon and the install carries on by itself. From then on every build knows `--quit`.
+- The build installed before this command existed can't be asked to quit (it opens its hub window instead). Quit Silas Portals from its tray icon first, then paste the line. If you forget, the command says so after 20 seconds and waits up to 5 minutes for the tray quit. From then on every build knows `--quit`.
+- Use a fresh PowerShell window, and leave it open until the command says the app is healthy.
+- If the window is closed or the run is cut off, paste the same line again: it finishes what is left, or says what it found and gives the `--rollback` line.
+- "The install was undone" means the old build is running again and nothing is lost. The new build is still in `<stage>`.
 
 `--force` ends the app instead of waiting for you. It ends the processes that run from the install folder and the ones they started (core, the app's windows), and nothing else. Nothing is forced unless you pass it, with one exception: a new build that failed its health check and won't quit when asked is ended, so the previous one can go back.
 
@@ -52,7 +55,7 @@ The build installed before this command existed doesn't know `--quit`. It opens 
 
 - `--rollback`: put the previous install back.
 - `--force`: end the app when it doesn't quit by itself.
-- `--wait <seconds>`: how long the app gets to become healthy (30).
+- `--wait <seconds>`: how long core gets to answer as the new build (30). Telegram's poller gets until 90 seconds from the start, or the `--wait` time if that is longer.
 - `--stage <folder>`, `--to <folder>`, `--home <folder>`: another stage, install folder or data home, for trying it out away from the real ones. On a data home other than the real one the app is started directly, not through Explorer, because Explorer can't pass `SILAS_HOME` on.
 
 The exit code is 0 when the app is healthy (or there was nothing to do) and 1 otherwise.

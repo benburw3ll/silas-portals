@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { writeCoreFile } from '../src/core-file.ts'
 import { parseBackupName } from '../src/db/backup.ts'
 import { CliError } from '../src/ops/database.ts'
-import { probeHome } from '../src/ops/install-run.ts'
+import { probeHome, runsCore } from '../src/ops/install-run.ts'
 import {
   install,
   RECORD_FILE,
@@ -69,6 +69,7 @@ beforeEach(async () => {
     cwd: root,
     force: false,
     healthMs: 5000,
+    telegramMs: 20_000,
     settleMs: 1000,
     quitMs: 2000,
     giveUpMs: 10_000,
@@ -153,6 +154,50 @@ describe('install', () => {
     expect(await install(opts, cutOff.sys)).toBe(0)
     expect(cutOff.said.at(-1)).toBe('Healthy: it answers.')
     expect(await leftovers()).toEqual(['App.prev'])
+    // Still not healthy after starting it: it stays, and the way back is named.
+    const stillDown = fakeSystem({
+      probe: () => Promise.resolve({ ok: false, detail: 'nothing answers' }),
+    })
+    expect(await install(opts, stillDown.sys)).toBe(1)
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(stillDown.said.at(-1)).toContain(`To go back to build ${OLD}, run: `)
+    expect(stillDown.said.at(-1)).toContain('install.cmd" --rollback')
+  })
+
+  it('backs the database up after the app has quit', async () => {
+    // The app writes while it is being asked to quit: the backup must hold that write.
+    const { sys } = fakeSystem({
+      askQuit: () => {
+        migrate('gratitude', '0000_first')
+        return Promise.resolve()
+      },
+    })
+    expect(await install(opts, sys)).toBe(0)
+    const record = JSON.parse(
+      await readFile(join(`${opts.install}.prev`, RECORD_FILE), 'utf8'),
+    ) as InstallRecord
+    expect(record.migrations).toContainEqual({ owner: 'gratitude', id: '0000_first' })
+  })
+
+  it("gives Telegram's first poll longer than core, and keeps a build whose poller is late", async () => {
+    // Core answers at once; the poller shows polling only after 12 s, past core's 5 s.
+    let looks = 0
+    const { sys, said, calls } = fakeSystem({
+      probe: () =>
+        Promise.resolve(
+          ++looks > 24
+            ? { ok: true, detail: 'Telegram is polling' }
+            : {
+                ok: false,
+                detail: "core runs, but Telegram isn't polling (backoff)",
+                coreUp: true,
+              },
+        ),
+    })
+    expect(await install(opts, sys)).toBe(0)
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(calls).toEqual(['quit', 'start'])
+    expect(said.at(-1)).toBe('Healthy: Telegram is polling.')
   })
 
   it('swaps a build that fails its health check back, and says why', async () => {
@@ -160,7 +205,11 @@ describe('install', () => {
       probe: (expect) =>
         Promise.resolve(
           expect.id === NEW
-            ? { ok: false, detail: "core runs, but Telegram isn't polling (conflict)" }
+            ? {
+                ok: false,
+                detail: "core runs, but Telegram isn't polling (conflict)",
+                coreUp: true,
+              }
             : { ok: true, detail: `build ${expect.id} answers` },
         ),
     })
@@ -171,7 +220,7 @@ describe('install', () => {
     expect(await leftovers()).toEqual([])
     expect(calls).toEqual(['quit', 'start', 'quit', 'start'])
     expect(said).toContain(
-      "Not healthy after 5 s: core runs, but Telegram isn't polling (conflict).",
+      "Not healthy after 20 s: core runs, but Telegram isn't polling (conflict).",
     )
     expect(said).toContain(`Swapped back: build ${OLD} is in ${opts.install} again.`)
     expect(said.at(-1)).toContain(`build ${NEW} wasn't healthy`)
@@ -286,6 +335,15 @@ describe('install --rollback', () => {
   })
 })
 
+describe('the app still running', () => {
+  it("counts core's Node, not the status line on the same Node", () => {
+    expect(runsCore('"C:\\App\\node.exe" "C:\\App\\core\\core.mjs"')).toBe(true)
+    expect(runsCore('C:\\App\\node.exe core\\core.mjs --x')).toBe(true)
+    expect(runsCore('C:\\App\\node.exe core\\claude-statusline.mjs')).toBe(false)
+    expect(runsCore('C:\\App\\node.exe core\\cli.mjs install')).toBe(false)
+  })
+})
+
 describe('probeHome', () => {
   it('wants the expected build to answer, and Telegram polling when it is on', async () => {
     let body: unknown = { ok: true, build: stamp(NEW), telegram: 'polling' }
@@ -315,6 +373,7 @@ describe('probeHome', () => {
       expect(await probeHome(opts.home, stamp(NEW))).toEqual({
         ok: false,
         detail: "core runs, but Telegram isn't polling (conflict)",
+        coreUp: true,
       })
     } finally {
       await new Promise((done) => server.close(done))
