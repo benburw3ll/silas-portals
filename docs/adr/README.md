@@ -30,3 +30,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0022](0022-silas-one-assistant-many-doors.md) | Silas, one assistant, many doors; Telegram stays the everyday door        | Accepted                                                             |
 | [0023](0023-ai-budget-and-routing.md)          | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
 | [0024](0024-telegram-door-holds.md)            | The Telegram door holds: the poller never gives up, every update answered | Accepted                                                             |
+| [0025](0025-portal-masters.md)                 | Portal masters: one brain, a charter per portal                           | Accepted                                                             |
