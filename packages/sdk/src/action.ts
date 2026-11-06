@@ -24,6 +24,11 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
   readonly tool: boolean
   /** Longest a call may run before it is aborted. */
   readonly timeoutMs: number
+  /**
+   * Old names of a renamed action, with the plugin's own prefix (ADR-0026): calls and `uses`
+   * that name one reach this action. A change under one name is additive only.
+   */
+  readonly aliases?: readonly string[]
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -35,8 +40,10 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   mutates?: boolean
   tool?: boolean
   timeoutMs?: number
+  aliases?: readonly string[]
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
+  for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)
   return {
     ...def,
     mutates: def.mutates ?? false,
@@ -67,7 +74,8 @@ export function implement<I extends z.ZodType, O extends z.ZodType>(
 export class ActionError extends Error {
   override name = 'ActionError'
   readonly code: string
-  readonly status: 400 | 404 | 409 | 422 | 429 | 503
+  /** 500 and 504 only pass on another portal's failure or timeout through ctx.call. */
+  readonly status: 400 | 404 | 409 | 422 | 429 | 500 | 503 | 504
 
   constructor(code: string, message: string, status: ActionError['status'] = 422) {
     super(message)

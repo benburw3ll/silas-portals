@@ -1,13 +1,14 @@
 // Runs plugin code. Builds each plugin's context (logger, clock, owner, emit, AI, database,
 // exports, secrets, blobs, loopback callbacks, alerts), calls actions with checked input and
 // output under a time limit, and turns plugin jobs into scheduler jobs. The HTTP route, the
-// assistant and Telegram all call actions through here.
+// assistant, Telegram and other portals' ctx.call (#157) all call actions through here.
 import {
   ActionError,
   checkPayload,
   ownerOf,
   type ActionImpl,
   type EventContract,
+  type May,
   type OwnerProfile,
   type PluginAi,
   type PluginContext,
@@ -18,16 +19,25 @@ import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
 import type { EventBus } from '../events/bus.ts'
-import { deeper, freshCause, type Cause } from '../events/cause.ts'
+import {
+  called,
+  deeper,
+  freshCause,
+  MAX_DEPTH,
+  type Cause,
+  type CauseKind,
+} from '../events/cause.ts'
 import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
+import { mayOf } from '../masters/masters.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
+import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
-import { portalOffMessage, type PluginRegistry } from './registry.ts'
+import { portalOffMessage, RESERVED_IDS, type PluginRegistry } from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
 /**
@@ -42,6 +52,37 @@ export interface CallSite {
   action: string
   via: CallVia
 }
+
+/**
+ * Who makes an action call (#157): a portal's ctx.call, an automation (#109), or a door. Calls
+ * from a portal or an automation are checked against the chain and `may`, and audited.
+ */
+export type CallerKind = 'plugin' | 'automation' | 'http' | 'assistant' | 'telegram'
+
+export interface Caller {
+  readonly kind: CallerKind
+  /** The plugin's or automation's id, or the door's name for the call. */
+  readonly id: string
+}
+
+export interface CallOptions {
+  /** Ends the call along with the caller: a ctx.call passes its own context's. */
+  signal?: AbortSignal
+  /** Whom the call is for (#138); a widget or HTTP call when not given. */
+  via?: CallVia
+  caller?: Caller
+  /** The chain the call runs in (ADR-0026); a fresh one of the call's kind when not given. */
+  cause?: Cause
+}
+
+/** Callers checked against the chain and `may`, and audited (ADR-0026). */
+const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation'])
+
+/** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
+const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
+
+/** Chains the owner started: a widget click or a Telegram command may run an `ask` write. */
+const OWNER_CHAINS: ReadonlySet<CauseKind> = new Set(['http', 'command'])
 
 /** An action call that reached its action, as a watcher sees it: never its input. */
 export interface WatchedCall {
@@ -99,19 +140,35 @@ export const unavailable = (what: string): never =>
 const NO_DB: PluginDb = unavailable('database')
 
 /**
- * ctx.ai for a listener and anything down its chain (ADR-0026): no AI, answered as an
- * ActionError so a listener can catch it. Reading the usage stays allowed.
+ * ctx.ai for a listener and anything down its chain, and for a chain the assistant, MCP or an
+ * automation began (ADR-0026): no AI, answered as an ActionError so the caller can catch it.
+ * Nothing is reserved or sent. Reading the usage stays allowed.
  */
-const noAi = (ai: PluginAi): PluginAi => {
-  const refuse = () =>
-    Promise.reject(
-      new ActionError(
-        'no_ai',
-        'A listener runs without AI (ADR-0026): leave the thinking to Silas or a job.',
-        409,
-      ),
-    )
+const noAi = (ai: PluginAi, why: string): PluginAi => {
+  const refuse = () => Promise.reject(new ActionError('no_ai', why, 409))
   return { ask: refuse, askJson: refuse, usage: () => ai.usage() }
+}
+
+/**
+ * The chain a portal's or an automation's call runs in. An automation is a step of its chain
+ * (ADR-0026), so every context below it, however many calls deep, gets no AI.
+ */
+function chainOf(caller: Caller, cause: Cause | undefined): Cause {
+  if (caller.kind !== 'automation') return cause ?? freshCause('job')
+  const base = cause ?? freshCause('automation')
+  const step = `automation:${caller.id}`
+  return base.chain.at(-1) === step ? base : { ...base, chain: [...base.chain, step] }
+}
+
+/** Why a chain gets no AI, or null when it may use it under the caps. */
+function noAiReason(chain: Cause, call: CallSite | undefined): string | null {
+  if (chain.chain.length > 0) {
+    return 'A listener or an automation, and what it starts, run without AI (ADR-0026): leave the thinking to Silas or a job.'
+  }
+  if (!NO_AI_CHAINS.has(chain.kind)) return null
+  const what = call?.action ?? 'This call'
+  const began = { assistant: 'Silas', mcp: 'an MCP tool', automation: 'an automation' }
+  return `${what} asked for AI in a chain ${began[chain.kind as keyof typeof began]} began. Tools return data and never call AI themselves: Silas does the thinking.`
 }
 
 export class PluginHost {
@@ -128,6 +185,8 @@ export class PluginHost {
   readonly #loopback: LoopbackService | null
   readonly #alerts: AlertService | null
   readonly #extra: readonly ActionSource[]
+  readonly #audit: CallAudit | null
+  readonly #ownerMay: (action: string) => Promise<May | undefined>
   readonly #now: () => Date
   readonly #stopping = new AbortController()
   readonly #watchers = new Set<CallWatcher>()
@@ -155,6 +214,10 @@ export class PluginHost {
       alerts?: AlertService
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
+      /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
+      audit?: CallAudit
+      /** The owner's `may` for an action (ADR-0025), read afresh; the shipped one when unset. */
+      ownerMay?: (action: string) => Promise<May | undefined>
       now?: () => Date
     },
   ) {
@@ -171,6 +234,8 @@ export class PluginHost {
     this.#loopback = deps.loopback ?? null
     this.#alerts = deps.alerts ?? null
     this.#extra = deps.extraActions ?? []
+    this.#audit = deps.audit ?? null
+    this.#ownerMay = deps.ownerMay ?? (() => Promise.resolve(undefined))
     this.#now = deps.now ?? (() => new Date())
   }
 
@@ -191,14 +256,42 @@ export class PluginHost {
    * one; its `via` travels with this context alone, so it decides what ctx.ai allows for this
    * call and nothing else. `cause` is the chain it runs in (ADR-0026), which ctx.emit stamps on
    * its events. Without one it starts a chain of the call's kind, or, serving no call, of a
-   * Telegram command or alert button (the owner's own). A context down a listener's chain gets a
-   * ctx.ai that refuses with `no_ai`.
+   * Telegram command or alert button (the owner's own). A context down a listener's chain, or in
+   * a chain the assistant, MCP or an automation began, gets a ctx.ai that refuses with `no_ai`.
+   * Its ctx.call reaches only the manifest's `uses`, one level deeper in the chain (#157).
    */
   context(pluginId: string, signal: AbortSignal, call?: CallSite, cause?: Cause): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     const log = this.#log.child({ plugin: pluginId })
     const chain = cause ?? freshCause(call?.via ?? 'command')
     const ai = this.#ai.forPlugin(pluginId, signal, call)
+    const noAiWhy = noAiReason(chain, call)
+    const callOther = async (name: string, input: object, opts?: { output?: z.ZodType }) => {
+      const target = this.registry.resolveAction(name)
+      if (!this.registry.usesOf(pluginId).has(target)) {
+        throw new Error(
+          `"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`,
+        )
+      }
+      signal.throwIfAborted()
+      const outcome = await this.call(target, input, {
+        signal,
+        caller: { kind: 'plugin', id: pluginId },
+        cause: called(chain),
+      })
+      if (!outcome.ok) {
+        const { error, status, message } = outcome
+        throw new ActionError(error, message ?? `"${target}" answered ${error}.`, status)
+      }
+      if (opts?.output === undefined) return outcome.output
+      const parsed = opts.output.safeParse(outcome.output)
+      if (!parsed.success) {
+        // Paths only: the values could be personal.
+        const at = parsed.error.issues.map((i) => i.path.join('.') || '(root)').join(', ')
+        throw new Error(`"${target}" answered what the caller's schema refuses (at ${at}).`)
+      }
+      return parsed.data
+    }
     return {
       log,
       signal,
@@ -224,7 +317,8 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, checked.payload, { retain: event.retain, cause: chain })
       },
-      ai: chain.chain.length === 0 ? ai : noAi(ai),
+      call: callOther,
+      ai: noAiWhy === null ? ai : noAi(ai, noAiWhy),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
       secrets:
@@ -241,13 +335,36 @@ export class PluginHost {
 
   /**
    * Validates the input, runs the action under its time limit and validates its result. `via`
-   * says whom the call is for; a widget or HTTP call when not given.
+   * says whom the call is for; a widget or HTTP call when not given. A call from a portal or an
+   * automation (`caller`, #157) is first checked against its chain and the target's `may`, and
+   * a write or a refusal leaves an audit row. The doors' calls aren't audited.
    */
-  async call(
-    name: string,
-    input: unknown,
-    opts: { signal?: AbortSignal; via?: CallVia } = {},
-  ): Promise<ActionOutcome> {
+  async call(name: string, input: unknown, opts: CallOptions = {}): Promise<ActionOutcome> {
+    const t0 = performance.now()
+    const { caller } = opts
+    const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
+    // The chain the call runs in, as the guard, the target and the audit row all see it.
+    const cause = portal ? chainOf(caller, opts.cause) : opts.cause
+    const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
+    if (portal) {
+      const writes = this.action(name)?.contract.mutates ?? false
+      if (writes || !outcome.ok) {
+        await this.#record({
+          at: this.#now().toISOString(),
+          callerKind: caller.kind as AuditRow['callerKind'],
+          callerId: caller.id,
+          action: this.registry.resolveAction(name),
+          outcome: outcome.ok ? 'ok' : outcome.error,
+          ms: Math.round(performance.now() - t0),
+          causeId: cause?.origin ?? 'none',
+          depth: cause?.depth ?? 0,
+        })
+      }
+    }
+    return outcome
+  }
+
+  async #call(name: string, input: unknown, opts: CallOptions): Promise<ActionOutcome> {
     const action = this.action(name)
     if (action === undefined) {
       // A portal switched off in this home (#201) refuses plainly, whoever calls.
@@ -257,19 +374,88 @@ export class PluginHost {
         : { ok: false, status: 409, error: 'portal_off', message: portalOffMessage(off) }
     }
     const { contract } = action
+    const { caller, cause } = opts
+    if (caller !== undefined && cause !== undefined && PORTAL_CALLERS.has(caller.kind)) {
+      const refused = await this.#guard(action, caller, cause)
+      if (refused !== null) return refused
+    }
     const parsed = contract.input.safeParse(input)
     if (!parsed.success) {
       return { ok: false, status: 400, error: 'invalid_input', issues: parsed.error.issues }
     }
     // Noted before it runs, so a write is on record before it can land (#202).
     const end = await this.#watchStart({
-      action: name,
-      label: contract.label ?? name,
+      action: contract.name,
+      label: contract.label ?? contract.name,
       writes: contract.mutates,
     })
-    const outcome = await this.#execute(action, name, parsed.data, opts)
+    const outcome = await this.#execute(action, contract.name, parsed.data, opts)
     await end(outcome.ok ? 'done' : CUT_OFF.has(outcome.error) ? 'unsure' : 'failed')
     return outcome
+  }
+
+  /**
+   * What refuses a portal's or an automation's call before it runs (ADR-0026), or null: past
+   * the depth limit, `loop`; a portal's write in a chain a job or a listener began, `needs_ok`;
+   * otherwise the target's `may`: `never` refuses, `ask` runs only in a chain the owner started.
+   */
+  async #guard(action: ActionImpl, caller: Caller, cause: Cause): Promise<ActionOutcome | null> {
+    const { name, mutates } = action.contract
+    if (cause.depth > MAX_DEPTH) {
+      this.#log.warn({ action: name, caller: caller.id, depth: cause.depth }, 'call refused: loop')
+      return {
+        ok: false,
+        status: 409,
+        error: 'loop',
+        message: `The chain of calls and events is deeper than ${String(MAX_DEPTH)}: "${name}" didn't run.`,
+      }
+    }
+    const notAllowed = (why: string): ActionOutcome => ({
+      ok: false,
+      status: 409,
+      error: 'not_allowed',
+      message: why,
+    })
+    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026).
+    if (RESERVED_IDS.has(ownerOf(name))) return notAllowed(`"${name}" is core's own.`)
+    const needsOk: ActionOutcome = {
+      ok: false,
+      status: 409,
+      error: 'needs_ok',
+      message: `"${name}" changes something, and the owner didn't ask for it here: make it an automation the owner switches on.`,
+    }
+    const unattended = caller.kind === 'plugin' && (cause.kind === 'job' || cause.chain.length > 0)
+    if (unattended && mutates) return needsOk
+    const may = await this.#may(action)
+    if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
+    if (unattended) return null
+    return may === 'ask' && !OWNER_CHAINS.has(cause.kind) ? needsOk : null
+  }
+
+  /** The target's `may` now: the owner's, else the shipped one; `never` when it can't be read. */
+  async #may(action: ActionImpl): Promise<May> {
+    const { name, mutates } = action.contract
+    const plugin = this.registry.plugins.find((p) => p.manifest.id === ownerOf(name))
+    let owner: May | undefined
+    try {
+      owner = await this.#ownerMay(name)
+    } catch (err) {
+      this.#log.warn({ action: name, err }, "couldn't read the owner's may; refusing the call")
+      return 'never'
+    }
+    const shipped = plugin?.manifest.master?.may?.[name]
+    return mayOf({ mutates, shipped, owner, toolOff: false })
+  }
+
+  /** Writes an audit row. A failure is logged, never thrown: the call's result stands. */
+  async #record(row: AuditRow): Promise<void> {
+    if (this.#audit === null) return
+    try {
+      await this.#audit.record(row)
+    } catch (err) {
+      const kind = err instanceof Error ? err.name : typeof err
+      this.#log.error({ action: row.action, error: kind }, 'call audit write failed')
+    }
   }
 
   /**
@@ -322,7 +508,7 @@ export class PluginHost {
     action: ActionImpl,
     name: string,
     input: unknown,
-    opts: { signal?: AbortSignal; via?: CallVia },
+    opts: CallOptions,
   ): Promise<ActionOutcome> {
     const { contract } = action
     const owner = ownerOf(name)
@@ -334,7 +520,12 @@ export class PluginHost {
     const t0 = performance.now()
     const ms = () => Math.round(performance.now() - t0)
     try {
-      const ctx = this.context(owner, signal, { action: name, via: opts.via ?? 'http' })
+      // A ctx.call has no `via`: its cause decides what ctx.ai allows (noAiReason()). An
+      // automation's call is refused AI by its `via` too.
+      const via = opts.caller?.kind === 'automation' ? 'automation' : (opts.via ?? 'http')
+      const ctx = this.context(owner, signal, { action: name, via }, opts.cause)
+      // A caller that is already gone starts nothing (#157): its target never runs late.
+      signal.throwIfAborted()
       const result = await abortable(action.run(input, ctx), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {

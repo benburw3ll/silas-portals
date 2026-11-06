@@ -207,6 +207,7 @@ describe('the running core', () => {
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
       'core.dailySummary',
+      'core.auditTrim',
       'core.alive',
       'core.alerts',
       ...expected,

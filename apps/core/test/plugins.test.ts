@@ -388,10 +388,11 @@ describe('ctx.ai during an action call (#138)', () => {
   it('refuses AI for an assistant tool, MCP or automation, even through a helper', async () => {
     const { host, fake, ledger } = setup()
     for (const via of ['assistant', 'mcp', 'automation'] as const) {
-      expect(await host.call('thinker.think', {}, { via })).toEqual({
+      // An answer with a code, not a 500 (ADR-0026).
+      expect(await host.call('thinker.think', {}, { via })).toMatchObject({
         ok: false,
-        status: 500,
-        error: 'action_failed',
+        status: 409,
+        error: 'no_ai',
       })
     }
     // Refused before anything was reserved, sent or recorded.
@@ -428,7 +429,7 @@ describe('ctx.ai during an action call (#138)', () => {
     const tool = host.call('thinker.think', { wait: true }, { via: 'assistant' })
     expect(await host.call('thinker.think', {})).toEqual({ ok: true, output: { text: 'thought' } })
     gate.resolve(undefined)
-    expect(await tool).toMatchObject({ ok: false, error: 'action_failed' })
+    expect(await tool).toMatchObject({ ok: false, error: 'no_ai' })
     expect(fake.requests).toHaveLength(1)
   })
 })

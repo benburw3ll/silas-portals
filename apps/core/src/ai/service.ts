@@ -300,8 +300,11 @@ export class AiService {
     const during = call === undefined ? undefined : NO_AI[call.via]
     const allowed = () => {
       if (call !== undefined && during !== undefined) {
-        throw new Error(
+        // An answer with a code, not a 500 (ADR-0026).
+        throw new ActionError(
+          'no_ai',
           `${call.action} asked for AI during ${during}. Tools return data and never call AI themselves: Silas does the thinking.`,
+          409,
         )
       }
     }

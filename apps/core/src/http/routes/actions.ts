@@ -2,6 +2,7 @@ import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import { hasScope, pluginScope } from '../../auth/scopes.ts'
 import type { PluginHost } from '../../plugins/host.ts'
+import type { PluginRegistry } from '../../plugins/registry.ts'
 import { actionSchemas } from '../../plugins/tools.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
@@ -15,11 +16,32 @@ const describe = ({ contract }: ActionImpl) => ({
   ...actionSchemas(contract),
 })
 
+/**
+ * The actions a token may call besides its plugins' own (ADR-0026, #157): for each scope
+ * `plugin:<id>` it holds exactly, `<id>`'s `uses`, aliases resolved. No new scope strings.
+ */
+export function usedActions(scopes: readonly string[], registry: PluginRegistry): Set<string> {
+  const prefix = pluginScope('')
+  const names = new Set<string>()
+  for (const scope of scopes) {
+    if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
+    for (const name of registry.usesOf(scope.slice(prefix.length))) names.add(name)
+  }
+  return names
+}
+
 /** /v1/actions: the actions this token may call (with JSON Schemas), and calling one. */
 export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
   const scopeFor = (name: string) => pluginScope(ownerOf(name))
-  const allowed = (c: Ctx, name: string) => hasScope(c.get('auth').scopes, scopeFor(name))
+  // Its plugins' own actions, or exactly an action one of them `uses` (an old alias of it too).
+  const allowed = (c: Ctx, name: string) => {
+    const { scopes } = c.get('auth')
+    return (
+      hasScope(scopes, scopeFor(name)) ||
+      usedActions(scopes, host.registry).has(host.registry.resolveAction(name))
+    )
+  }
 
   r.get('/', (c) =>
     c.json({
@@ -41,7 +63,10 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     } catch {
       return c.json({ error: 'invalid_json' }, 400)
     }
-    const outcome = await host.call(name, input, { signal: c.req.raw.signal })
+    const outcome = await host.call(name, input, {
+      signal: c.req.raw.signal,
+      caller: { kind: 'http', id: c.get('auth').name },
+    })
     if (outcome.ok) return c.json({ output: outcome.output })
     const { status, error, message, issues } = outcome
     return c.json({ error, message, issues }, status)

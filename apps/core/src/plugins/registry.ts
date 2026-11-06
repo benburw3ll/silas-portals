@@ -13,6 +13,7 @@ import {
   ownerOf,
   PLUGIN_ID,
   SDK_API_VERSION,
+  usesProblems,
   type ActionImpl,
   type AlertDef,
   type CommandDef,
@@ -98,6 +99,39 @@ export function listensTargets(
   )
 }
 
+/** A `uses` name that `known` plugins don't declare, or name only by an old alias. */
+export interface UsesTarget {
+  readonly plugin: string
+  readonly action: string
+  readonly problem: 'unknown' | 'alias'
+}
+
+/**
+ * Every `uses` name of `plugins` checked against the actions and aliases `known` declare
+ * (ADR-0026, #157). `pnpm check` runs it over every plugin and fails on an unknown one; core
+ * runs it at startup over the plugins it runs and only logs.
+ */
+export function usesTargets(
+  plugins: readonly PluginDef[],
+  known: readonly PluginDef[] = plugins,
+): UsesTarget[] {
+  const names = new Set<string>()
+  const aliases = new Set<string>()
+  for (const def of known) {
+    for (const { contract } of def.actions) {
+      names.add(contract.name)
+      for (const alias of contract.aliases ?? []) aliases.add(alias)
+    }
+  }
+  return plugins.flatMap(({ manifest }) =>
+    (manifest.uses ?? []).flatMap((action): UsesTarget[] =>
+      names.has(action)
+        ? []
+        : [{ plugin: manifest.id, action, problem: aliases.has(action) ? 'alias' : 'unknown' }],
+    ),
+  )
+}
+
 /** A plugin's Telegram command, with the plugin it belongs to. */
 export interface PluginCommand {
   readonly pluginId: string
@@ -124,6 +158,10 @@ export class PluginRegistry {
   readonly #listeners: PluginListener[] = []
   /** Each plugin's `listens`, aliases resolved. */
   readonly #listens = new Map<string, ReadonlySet<string>>()
+  /** Old action name → the action's name now (#157). */
+  readonly #actionAliases = new Map<string, string>()
+  /** Each plugin's `uses`, aliases resolved. */
+  readonly #uses = new Map<string, ReadonlySet<string>>()
   readonly #off = new Map<string, PluginDef>()
   readonly #offCommands = new Map<string, PluginDef>()
 
@@ -182,7 +220,22 @@ export class PluginRegistry {
           fail(`action "${name}" has a schema JSON Schema can't express (${String(err)})`)
         }
         this.#actions.set(name, action)
+        for (const alias of action.contract.aliases ?? []) {
+          // Its own prefix only, so no plugin can take over another's action by an alias.
+          if (ownerOf(alias) !== id) fail(`action alias "${alias}" must start with "${id}."`)
+          if (this.#actionAliases.has(alias)) fail(`action alias "${alias}" is listed twice`)
+          this.#actionAliases.set(alias, name)
+        }
       }
+      for (const alias of this.#actionAliases.keys()) {
+        if (this.#actions.has(alias)) fail(`action alias "${alias}" is also an action's name`)
+      }
+      const uses = manifest.uses ?? []
+      const usesWrong = usesProblems(id, uses)
+      for (const name of uses) {
+        if (RESERVED_IDS.has(ownerOf(name))) usesWrong.push(`"${name}" in uses is core's`)
+      }
+      if (usesWrong.length > 0) fail(usesWrong.join('; '))
       for (const event of events) {
         own('event', event.topic, this.#events)
         // Named events carry ids, numbers, switches, enums and times only (ADR-0026, #205).
@@ -251,6 +304,8 @@ export class PluginRegistry {
     for (const { manifest } of plugins) {
       const topics = (manifest.listens ?? []).map((t) => this.resolveTopic(t))
       this.#listens.set(manifest.id, new Set(topics))
+      const actions = (manifest.uses ?? []).map((a) => this.resolveAction(a))
+      this.#uses.set(manifest.id, new Set(actions))
     }
     for (const { pluginId, def } of listening) {
       this.#listeners.push({ pluginId, def, topic: this.resolveTopic(def.topic) })
@@ -265,6 +320,16 @@ export class PluginRegistry {
   /** The topics a running plugin's manifest `listens` to, aliases resolved; none for others. */
   listensOf(id: string): ReadonlySet<string> {
     return this.#listens.get(id) ?? new Set()
+  }
+
+  /** The action's name now, for a name or an old alias of one. */
+  resolveAction(name: string): string {
+    return this.#actionAliases.get(name) ?? name
+  }
+
+  /** The actions a running plugin's manifest `uses`, aliases resolved; none for others. */
+  usesOf(id: string): ReadonlySet<string> {
+    return this.#uses.get(id) ?? new Set()
   }
 
   /** Every running plugin's listeners, in plugin order. */
@@ -300,8 +365,9 @@ export class PluginRegistry {
     return [...this.#actions.values()]
   }
 
+  /** The action by its name or an old alias of it. */
   action(name: string): ActionImpl | undefined {
-    return this.#actions.get(name)
+    return this.#actions.get(this.resolveAction(name))
   }
 
   event(topic: string): EventContract | undefined {

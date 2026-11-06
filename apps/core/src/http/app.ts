@@ -21,7 +21,9 @@ import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
 import { masterRoutes } from './routes/masters.ts'
 import type { MasterStore } from '../masters/masters.ts'
+import type { CallAudit } from '../plugins/audit.ts'
 import { assistantRoutes } from './routes/assistant.ts'
+import { auditRoutes } from './routes/audit.ts'
 import { authRoutes } from './routes/auth.ts'
 import { dailyRoutes } from './routes/daily.ts'
 import { eventRoutes } from './routes/events.ts'
@@ -50,6 +52,8 @@ export interface AppDeps {
   masters?: MasterStore
   /** The daily summary (#108); without it, no /v1/daily. */
   daily?: DailySummary
+  /** The call audit (#157); without it, no /v1/audit. */
+  audit?: CallAudit
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
@@ -119,6 +123,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/alerts', alertRoutes(deps.alerts))
   v1.route('/portals', portalRoutes(deps.assistant.portals))
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
+  if (deps.audit !== undefined) v1.route('/audit', auditRoutes(deps.audit))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

@@ -359,7 +359,10 @@ export async function runTurn(
       // Not the turn's signal: cancelling the turn must not stop a write halfway. The action
       // still ends at its own time limit and when core stops.
       // An assistant tool returns data and never calls AI itself (#138).
-      const outcome = await deps.host.call(tool.action, call.input, { via: 'assistant' })
+      const outcome = await deps.host.call(tool.action, call.input, {
+        via: 'assistant',
+        caller: { kind: 'assistant', id: 'loop' },
+      })
       failed = !outcome.ok
       if (outcome.ok) run.outcome = 'done'
       // A call the host turned away never reached its action: nothing ran, nothing to report.
