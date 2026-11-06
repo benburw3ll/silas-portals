@@ -7,6 +7,8 @@
 //   SILAS_AI_CLIENT        "anthropic" for real AI calls (default "fake")
 //   SILAS_TELEGRAM_CLIENT  "telegram" to reach Telegram, with SILAS_TELEGRAM_KEY=dev for the
 //                          dev bot (default "fake": nothing reaches Telegram)
+//                          pnpm dev:bot runs the dev bot from one shared home instead, and
+//                          pnpm dev:chat tries the Telegram door in a terminal (#199)
 //   SILAS_DEV_FRESH        "1" empties the data home first (the e2e tests use it)
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'

@@ -30,6 +30,7 @@ describe('forbiddenPaths', () => {
       'secrets/x.json',
       'archive/old.ps1',
       'apps/core/.dev-home/wb.db',
+      '.dev-bot-home/silas-portals.db',
       'profile.local.json',
       'anthropic.key',
       '.env',

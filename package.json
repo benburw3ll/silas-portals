@@ -17,6 +17,8 @@
     "new:plugin": "node scripts/new-plugin.ts",
     "bundle:core": "node scripts/bundle-core.ts",
     "dev": "node scripts/dev.ts",
+    "dev:chat": "node scripts/dev-chat.ts",
+    "dev:bot": "node scripts/dev-bot.ts",
     "desktop": "node scripts/desktop.ts",
     "silas": "node apps/core/src/cli.ts",
     "check": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && node scripts/check-old-name.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"

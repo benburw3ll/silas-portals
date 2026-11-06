@@ -116,6 +116,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
 
 - **Which bot:** `SILAS_TELEGRAM_KEY=live` uses `telegram.bot-token`, the real bot. `dev` uses `telegram.dev-bot-token`, a separate bot from @BotFather, which dev core can poll without touching the real one.
 - **Never in dev or tests:** `SILAS_TELEGRAM_CLIENT=fake` answers locally and reaches nothing. `pnpm dev` sets it, and tests always use the fake.
+- **Trying it in dev** (#199, [docs/testing/telegram-door.md](../../docs/testing/telegram-door.md)): `pnpm dev:chat` is a terminal chat through the real dispatcher and the fake client (`src/telegram/terminal.ts`); `pnpm dev:bot` runs a dev core on the dev bot from one shared dev home, and refuses without `telegram.dev-bot-token` or on the real data home (`src/ops/dev-door.ts`).
 - **Tokens** are stored with `cli secrets set telegram.bot-token` (or `telegram.dev-bot-token`), which reads the token from stdin.
 - **The poller:**
   - It long-polls messages and button presses, and saves the offset after each batch, so a restart neither loses nor repeats an update.
