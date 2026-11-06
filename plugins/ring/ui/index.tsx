@@ -155,7 +155,8 @@ function statusLine(data: Dashboard | undefined, timeZone?: string): { text: str
     case 'reauth_needed':
       return { text: 'Sign-in needed', tone: 'warn' }
     case 'signed_out':
-      return { text: 'Not signed in to Ring', tone: 'warn' }
+      // No sign-in stored: the sign-in card below asks for the connection (#236).
+      return { text: 'Not connected', tone: 'neutral' }
   }
 }
 
@@ -332,7 +333,8 @@ function ConnectionNote({ data }: { data: Dashboard }) {
     )
   }
   if (status !== 'reauth_needed' && status !== 'signed_out') return null
-  return <SignInCard />
+  // No sign-in stored asks calmly for the connection; a refused one is trouble (#236).
+  return <SignInCard connect={status === 'signed_out'} />
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -874,7 +876,7 @@ function EventRow(props: {
  * Ring's sign-in: email and password, then the 2FA code Ring sends. The password is kept only
  * between the two steps, and cleared on any answer but "code needed".
  */
-function SignInCard() {
+function SignInCard({ connect }: { connect: boolean }) {
   const run = useAction(signIn, { invalidates: [dashboard] })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -921,7 +923,10 @@ function SignInCard() {
   const ready =
     step === null ? email.trim().length >= 3 && password !== '' : code.trim().length >= 4
   return (
-    <Card title="Ring needs you to sign in again" accent="warn">
+    <Card
+      title={connect ? 'Connect Ring' : 'Ring needs you to sign in again'}
+      accent={connect ? 'neutral' : 'warn'}
+    >
       <form
         autoComplete="off"
         onSubmit={(e) => {

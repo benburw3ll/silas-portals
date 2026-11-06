@@ -60,7 +60,8 @@ export function createLogger(opts: LoggerOptions): Logger {
     files.push(pino.destination({ dest: opts.file, mkdir: true, sync: false }))
   }
   const sinks: Sink[] = [...files, ...(opts.stdout ? [process.stdout] : [])]
-  const streams = sinks.map((s) => ({ stream: scrubbing(s, opts.scrubber) }))
+  // A multistream stream takes info and up unless told its level: SILAS_LOG_LEVEL=debug needs it.
+  const streams = sinks.map((s) => ({ level: opts.level, stream: scrubbing(s, opts.scrubber) }))
   const log = pino(
     {
       level: opts.level,
