@@ -14,7 +14,7 @@ Silas Portals is one personal hub on an always-on Windows PC with many portals. 
 
 Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
 
-Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin), its tone and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
+Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin: a mad scientist who wires the portals together), its tone, a sample voice and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
 
 **What's next** is the next-up lane N1–N4, then the outcomes O2–O11. All are GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The lane comes first: a Telegram door that holds (N1), a new portal in a day (N2), a contract every portal ships with (N3) and a door that fits a phone (N4). The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
 
