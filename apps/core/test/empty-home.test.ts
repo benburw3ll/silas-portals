@@ -2,13 +2,17 @@
 // process, the real plugin set, the real AI and Telegram clients, and nothing set up: no
 // secrets, no owner profile, no Claude key, no bot token. Every portal must either work or ask
 // for its connection, and Silas must not trip over an empty factory on his first run.
+// It runs with a mix of portals (#201): once core is up, `cli plugins` switches every other
+// regular portal off and the dev-only ones on, and core restarts by itself to apply it.
 // CI runs this file alone on Linux and Windows (.github/workflows/ci.yml, "empty home").
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { RESTART_EXIT_CODE } from '../src/core.ts'
 import type { JobState } from '../src/jobs/scheduler.ts'
+import { PLUGINS } from '../src/plugins/plugins.gen.ts'
 import { randomToken, waitForCoreFile } from './helpers.ts'
 
 const CORE = join(import.meta.dirname, '..', 'src')
@@ -30,6 +34,12 @@ const OUTSIDE = {
   XDG_STATE_HOME: 'xdg-state',
   CODEX_HOME: 'codex',
 } as const
+
+/** The mix: every other regular portal off, and every dev-only one on. */
+const regular = PLUGINS.filter((p) => p.manifest.devOnly !== true).map((p) => p.manifest.id)
+const OFF = regular.filter((_, i) => i % 2 === 1)
+const DEV_ON = PLUGINS.filter((p) => p.manifest.devOnly === true).map((p) => p.manifest.id)
+const ON = new Set([...regular.filter((id) => !OFF.includes(id)), ...DEV_ON])
 
 /** pino's numeric levels. */
 const WARN = 40
@@ -104,17 +114,39 @@ beforeAll(async () => {
     SILAS_LOG_LEVEL: 'info',
   }
 
-  const core = spawn(process.execPath, [MAIN], {
-    env: { ...env, SILAS_LIFELINE: 'stdin', SILAS_BOOTSTRAP_TOKEN: admin },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  child = core
-  core.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
-  core.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
-  exited = new Promise((resolve) => core.once('exit', resolve))
-  const info = await waitForCoreFile(join(home, 'core.json'), 20_000, () => `; stderr: ${stderr}`)
-  base = `http://127.0.0.1:${String(info.port)}`
-}, 30_000)
+  const startCore = async () => {
+    const core = spawn(process.execPath, [MAIN], {
+      env: { ...env, SILAS_LIFELINE: 'stdin', SILAS_BOOTSTRAP_TOKEN: admin },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    child = core
+    core.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
+    core.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
+    exited = new Promise((resolve) => core.once('exit', resolve))
+    for (;;) {
+      const info = await waitForCoreFile(join(home, 'core.json'), 20_000, () => `; ${stderr}`)
+      if (info.pid === core.pid) return `http://127.0.0.1:${String(info.port)}`
+      await new Promise((r) => setTimeout(r, 50))
+    }
+  }
+  await startCore()
+  // Switched beside the running core, which restarts to apply it (main.ts exits for the shell).
+  await cli('plugins', 'disable', ...OFF)
+  await cli('plugins', 'enable', ...DEV_ON)
+  expect(await exited).toBe(RESTART_EXIT_CODE)
+  base = await startCore()
+}, 60_000)
+
+/** Runs the command line on the same home; it must succeed. */
+async function cli(...args: string[]): Promise<string> {
+  const run = spawn(process.execPath, [CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  run.stdout.on('data', (d: Buffer) => (out += d.toString()))
+  run.stderr.on('data', (d: Buffer) => (out += d.toString()))
+  const code = await new Promise<number | null>((resolve) => run.once('exit', resolve))
+  expect(code, out).toBe(0)
+  return out
+}
 
 afterAll(async () => {
   // After a failed run core may still hold its database open, which Windows won't delete.
@@ -129,6 +161,24 @@ describe('an empty data home', () => {
   it('serves health once core.json is written', async () => {
     const res = await fetch(`${base}/v1/health`)
     expect(res.status).toBe(200)
+  })
+
+  it('runs only the portals switched on, and an off one refuses plainly', async () => {
+    const { plugins } = (await (await api('GET', '/v1/plugins')).json()) as {
+      plugins: { id: string }[]
+    }
+    expect(new Set(plugins.map((p) => p.id))).toEqual(ON)
+    const { actions } = (await (await api('GET', '/v1/actions')).json()) as {
+      actions: { name: string }[]
+    }
+    const owners = new Set(actions.map((a) => a.name.slice(0, a.name.indexOf('.'))))
+    for (const id of OFF) expect(owners.has(id), id).toBe(false)
+    const off = OFF[0]
+    if (off !== undefined) {
+      const r = await api('POST', `/v1/actions/${off}.anything`, {})
+      expect(r.status).toBe(409)
+      expect(await r.json()).toMatchObject({ error: 'portal_off' })
+    }
   })
 
   it('passes cli doctor with warnings at most', async () => {
@@ -171,6 +221,7 @@ describe('an empty data home', () => {
     const before = new Date().toISOString()
     const names = (await list()).map((j) => j.name)
     expect(names.length).toBeGreaterThan(0)
+    for (const id of OFF) expect(names.filter((n) => n.startsWith(`${id}.`))).toEqual([])
     for (const name of names) expect((await api('POST', `/v1/jobs/${name}/run`)).status).toBe(202)
 
     // A failed job's log line can arrive after its state is saved, so wait for both.

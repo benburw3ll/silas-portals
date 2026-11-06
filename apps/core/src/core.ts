@@ -42,6 +42,7 @@ import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopba
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
 import { PluginRegistry } from './plugins/registry.ts'
+import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
@@ -66,6 +67,8 @@ export interface RunningCore {
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
+  /** Which portals are on in this home (#201); this core runs the ones that were as it started. */
+  switches: PortalSwitches
   /** The build this core runs, and whether this is the first start on it (#191). */
   build: BuildStart
   /** Whether this start said Silas is back (#195), once it has decided; it never rejects. */
@@ -91,7 +94,18 @@ export interface StartOptions {
   keyring?: Keyring
   /** The build this core runs; the one beside its own code unless a test says. */
   build?: BuildInfo
+  /**
+   * Asks whoever runs core to restart it: the portals switched on or off changed (#201). main.ts
+   * stops core and exits with RESTART_EXIT_CODE, and the shell starts it again. Without it, core
+   * only logs that a restart would apply them.
+   */
+  onRestart?: (reason: string) => void
+  /** How often core looks at the portal switches, and how long a change settles (tests). */
+  switchWatch?: { everyMs: number; settleMs: number }
 }
+
+/** core's exit code when it stops to restart (the portals changed), so the shell starts it again. */
+export const RESTART_EXIT_CODE = 75
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
   // A home from before the rename (ADR-0018), adopted before anything opens a file in it.
@@ -124,10 +138,10 @@ async function startLocked(
   })
   for (const line of legacyLines(legacyHome, null)) log.info(line.fields, line.msg)
 
-  // Checked before anything opens: a broken plugin stops startup with a clear error.
-  const registry = new PluginRegistry(
-    (opts.plugins ?? PLUGINS).filter((p) => config.devPlugins || p.manifest.devOnly !== true),
-  )
+  // Checked before anything opens: a broken plugin stops startup with a clear error. Every
+  // compiled-in plugin is checked, on or off, so switching one on can't stop core from starting.
+  const compiled = opts.plugins ?? PLUGINS
+  new PluginRegistry(compiled)
   const bus = new EventBus(log)
 
   const db = openDatabase(paths.db)
@@ -142,8 +156,19 @@ async function startLocked(
   let alerts: AlertService
   let telegramStore: TelegramStore
   let assistantName: () => string
-  const pluginIds = registry.plugins.map((p) => p.manifest.id)
+  let switches: PortalSwitches
+  let registry: PluginRegistry
+  let pluginIds: string[]
   try {
+    // Only the portals switched on in this home run (#201). An off one's migrations wait too:
+    // its tables stay as they are until it's switched on, and that start migrates them.
+    switches = new PortalSwitches(db, compiled, config.devPlugins)
+    const on = await switches.on()
+    registry = new PluginRegistry(
+      on,
+      compiled.filter((p) => !on.includes(p)),
+    )
+    pluginIds = registry.plugins.map((p) => p.manifest.id)
     const { applied } = await migrate(
       db.sqlite,
       [CORE_MIGRATIONS, ...registry.migrationSources()],
@@ -193,6 +218,7 @@ async function startLocked(
       client: telegramClient,
       host: () => plugins,
       log,
+      off: (id) => registry.offPlugin(id),
     })
     plugins = new PluginHost(registry, {
       bus,
@@ -240,7 +266,8 @@ async function startLocked(
   }
   log.info(
     {
-      plugins: registry.plugins.map((p) => p.manifest.id),
+      plugins: pluginIds,
+      off: compiled.map((p) => p.manifest.id).filter((id) => !pluginIds.includes(id)),
       actions: registry.actions.length,
       jobs: registry.jobs.length,
     },
@@ -263,6 +290,7 @@ async function startLocked(
     assistant,
     telegram,
     alerts,
+    switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
@@ -316,10 +344,25 @@ async function startLocked(
   })
   log.info({ port, version: APP_VERSION, apiVersion: API_VERSION }, 'core listening')
 
+  // A switch changed while core runs (the hub, the CLI): restart, so every door and the shell's
+  // widget windows follow it.
+  const unwatch = watchSwitches({
+    switches,
+    running: new Set(pluginIds),
+    everyMs: opts.switchWatch?.everyMs ?? 1_000,
+    settleMs: opts.switchWatch?.settleMs ?? 3_000,
+    log,
+    onChange: () => {
+      log.info({}, 'portals switched on or off: core restarts to apply them')
+      opts.onRestart?.('portals switched')
+    },
+  })
+
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
+      unwatch()
       backStop.abort()
       // A send stuck inside Telegram must not hold the quit up: two seconds at most.
       let backTimer: NodeJS.Timeout | undefined
@@ -365,6 +408,7 @@ async function startLocked(
     assistant,
     telegram,
     alerts,
+    switches,
     build,
     back,
     stop,

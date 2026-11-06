@@ -6,7 +6,7 @@ import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@silas/sd
 import { abortable, timedOut } from '../abort.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import type { PluginCommand } from '../plugins/registry.ts'
+import { portalOffMessage, type PluginCommand } from '../plugins/registry.ts'
 import { CORE_CALLBACK, esc, md2html, type Reply } from './format.ts'
 
 /** How long a plugin may take to decide on a plain message, before it goes to the assistant. */
@@ -59,6 +59,12 @@ export class PluginCommands {
   /** The plugin command named "quit" for /quit, if one answers now. */
   find(name: string): PluginCommand | undefined {
     return this.#active().find((c) => c.def.command === name)
+  }
+
+  /** What /<name> answers when it's a portal's that's switched off in this home (#201). */
+  off(name: string): string | null {
+    const def = this.#host.registry.offCommand(name)
+    return def === undefined ? null : portalOffMessage(def)
   }
 
   /**

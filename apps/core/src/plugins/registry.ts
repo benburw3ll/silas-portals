@@ -53,6 +53,10 @@ export class PluginError extends Error {
   override name = 'PluginError'
 }
 
+/** What a caller is told when it reaches a portal that's switched off in this home (#201). */
+export const portalOffMessage = ({ manifest }: PluginDef): string =>
+  `The ${manifest.name} portal is off. Switch it on on the hub's Widgets page to use it.`
+
 export class PluginRegistry {
   readonly plugins: readonly PluginDef[]
   readonly #actions = new Map<string, ActionImpl>()
@@ -60,9 +64,20 @@ export class PluginRegistry {
   readonly #jobs = new Map<string, JobDef>()
   readonly #commands = new Map<string, PluginCommand>()
   readonly #alerts = new Map<string, AlertDef>()
+  readonly #off = new Map<string, PluginDef>()
+  readonly #offCommands = new Map<string, PluginDef>()
 
-  constructor(plugins: readonly PluginDef[]) {
+  /**
+   * `plugins` are the ones that run. `off` are compiled in but switched off in this home (#201):
+   * none of their code runs, and they're known only so a caller can be told they're off. Core
+   * first checks every compiled-in plugin, on or off, in a registry of its own.
+   */
+  constructor(plugins: readonly PluginDef[], off: readonly PluginDef[] = []) {
     this.plugins = plugins
+    for (const def of off) {
+      this.#off.set(def.manifest.id, def)
+      for (const { command } of def.commands) this.#offCommands.set(command, def)
+    }
     const ids = new Set<string>()
     const ports = new Map<number, string>()
     for (const { manifest, actions, events, jobs, commands, alerts } of plugins) {
@@ -134,6 +149,16 @@ export class PluginRegistry {
         this.#alerts.set(alert.name, alert)
       }
     }
+  }
+
+  /** The compiled-in plugin with this id, when it's switched off in this home. */
+  offPlugin(id: string): PluginDef | undefined {
+    return this.#off.get(id)
+  }
+
+  /** The switched-off plugin whose Telegram command this is, if one's is. */
+  offCommand(name: string): PluginDef | undefined {
+    return this.#commands.has(name) ? undefined : this.#offCommands.get(name)
   }
 
   /** Every plugin's alerts (ADR-0015), in plugin order. */

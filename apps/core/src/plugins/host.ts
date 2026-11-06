@@ -23,7 +23,7 @@ import { dayKey } from '../time.ts'
 import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
-import type { PluginRegistry } from './registry.ts'
+import { portalOffMessage, type PluginRegistry } from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
 /**
@@ -190,7 +190,13 @@ export class PluginHost {
     opts: { signal?: AbortSignal; via?: CallVia } = {},
   ): Promise<ActionOutcome> {
     const action = this.action(name)
-    if (action === undefined) return { ok: false, status: 404, error: 'unknown_action' }
+    if (action === undefined) {
+      // A portal switched off in this home (#201) refuses plainly, whoever calls.
+      const off = this.registry.offPlugin(ownerOf(name))
+      return off === undefined
+        ? { ok: false, status: 404, error: 'unknown_action' }
+        : { ok: false, status: 409, error: 'portal_off', message: portalOffMessage(off) }
+    }
     const { contract } = action
     const parsed = contract.input.safeParse(input)
     if (!parsed.success) {

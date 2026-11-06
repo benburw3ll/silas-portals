@@ -7,13 +7,15 @@ import { AlertService, type AlertView, type AlertsView } from '../alerts/service
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'
 import type { Config } from '../config.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { PortalSwitches } from '../plugins/switches.ts'
 import { FakeTelegramClient } from '../telegram/fake-client.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { CliError, withDatabase } from './database.ts'
 import type { Db } from '../db/client.ts'
 
-const loaded = (config: Config, plugins: readonly PluginDef[]) =>
-  plugins.filter((p) => config.devPlugins || p.manifest.devOnly !== true)
+/** The portals switched on in this home (#201): only theirs are core's alerts. */
+const loaded = (db: Db, config: Config, plugins: readonly PluginDef[]) =>
+  new PortalSwitches(db, plugins, config.devPlugins).on()
 
 /** The alert service over the data home, for reading and changing settings; it sends nothing. */
 function service(db: Db, plugins: readonly PluginDef[]): AlertService {
@@ -35,8 +37,7 @@ export function listAlerts(
   config: Config,
   plugins: readonly PluginDef[] = PLUGINS,
 ): Promise<AlertsView> {
-  const list = loaded(config, plugins)
-  return withDatabase(config, (db) => service(db, list).view())
+  return withDatabase(config, async (db) => service(db, await loaded(db, config, plugins)).view())
 }
 
 export function setAlert(
@@ -45,11 +46,10 @@ export function setAlert(
   patch: AlertPatch,
   plugins: readonly PluginDef[] = PLUGINS,
 ): Promise<AlertView> {
-  const list = loaded(config, plugins)
   return withDatabase(config, async (db) => {
     let view: AlertView | null
     try {
-      view = await service(db, list).update(name, patch)
+      view = await service(db, await loaded(db, config, plugins)).update(name, patch)
     } catch (err) {
       if (err instanceof AlertSettingError) throw new CliError(err.message)
       throw err

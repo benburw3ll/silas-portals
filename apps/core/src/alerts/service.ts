@@ -17,11 +17,13 @@ import {
   type AlertStatus,
   type PluginAlerts,
   type PluginContext,
+  type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
+import { portalOffMessage } from '../plugins/registry.ts'
 import {
   TelegramError,
   TelegramNotConfigured,
@@ -101,6 +103,7 @@ export class AlertService implements AlertButtons {
   readonly #host: () => AlertHost
   readonly #log: Logger
   readonly #now: () => Date
+  readonly #off: (id: string) => PluginDef | undefined
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
 
@@ -113,7 +116,10 @@ export class AlertService implements AlertButtons {
     host: () => AlertHost
     log: Logger
     now?: () => Date
+    /** The portal with this id when it's switched off in this home (#201); none by default. */
+    off?: (id: string) => PluginDef | undefined
   }) {
+    this.#off = deps.off ?? (() => undefined)
     for (const def of deps.defs) {
       const owner = ownerOf(def.name)
       if (owner !== 'core' && !PLUGIN_ID.test(owner)) {
@@ -336,6 +342,13 @@ export class AlertService implements AlertButtons {
     const m = PRESS.exec(data)
     const row = m === null ? undefined : await this.#store.byId(Number(m[1]))
     const def = row === undefined ? undefined : this.#defs.get(row.name)
+    const off = row === undefined || def !== undefined ? undefined : this.#off(ownerOf(row.name))
+    if (off !== undefined) {
+      // Its portal is switched off (#201): said apart, so the buttons stay for when it's back.
+      this.#log.info({}, "an alert button's portal is off")
+      await say(esc(portalOffMessage(off)), true)
+      return
+    }
     if (m === null || row === undefined || def === undefined) {
       this.#log.info({ found: row !== undefined }, 'an alert button had nothing to answer')
       await say('⌛ That alert has expired.')

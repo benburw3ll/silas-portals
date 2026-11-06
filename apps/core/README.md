@@ -10,7 +10,7 @@ From the repo root, in PowerShell:
 $env:SILAS_HOME = "$PWD\.dev-home"   # never your real data home
 $env:SILAS_KEY_PROVIDER = 'file'     # dev master key in .dev-home, not Credential Manager
 $env:SILAS_BOOTSTRAP_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:SILAS_DEV_PLUGINS = '1'         # also load plugins/example
+$env:SILAS_DEV_PLUGINS = '1'         # dev-only portals (plugins/example) on unless switched off
 $env:SILAS_AI_CLIENT = 'fake'        # answer AI calls locally, never spending money
 pnpm --filter @silas/core dev        # node --watch src/main.ts
 pnpm --filter @silas/core cli doctor # in another terminal with the same variables
@@ -52,6 +52,8 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/telegram`                 | admin                        | Whether core runs the Telegram bot, which bot, whether it is polling (and why not) and the last update. Never the token or the chat. |
 | `GET /v1/alerts`                   | admin                        | Every alert: its switch, options and their JSON Schema, its plugin's mode, how many are active, and whether Telegram can send.       |
 | `PATCH /v1/alerts/<name>`          | admin                        | Switches an alert (`{ on }`) or changes some of its options (`{ options }`); it applies at once.                                     |
+| `GET /v1/plugins/switches`         | admin                        | Every compiled-in portal: on or off in this home, whether this core runs it, and `restarting` while a change waits for the restart.  |
+| `PATCH /v1/plugins/switches/<id>`  | admin                        | Switches a portal (`{ on }`): core restarts a few seconds later. Core's own ids get a 409, unknown ones a 404.                       |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 
@@ -59,6 +61,10 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 - A plugin lives in `plugins/<id>/`: `manifest.ts`, `contract.ts` (its actions and events as zod schemas, with no server code, so widget UIs import them too) and `server/index.ts` (a `definePlugin()` default export). [plugins/example](../../plugins/example/) shows every part; it is dev-only and loads with `SILAS_DEV_PLUGINS=1`.
 - Plugins are compiled in (ADR-0006). After adding or removing one, run `pnpm gen:plugins` to rewrite `src/plugins/plugins.gen.ts`; `pnpm check` fails while it is stale.
+- **Switched on per home** (#201, `src/plugins/switches.ts`): the owner's choice for each portal is a `settings` row (owner `portals`, key = its id, `{ on }`), set on the hub's Widgets page or with `cli plugins enable|disable <id>...`. A portal no one switched is on; a `devOnly` one is off until switched on for that home (or while `SILAS_DEV_PLUGINS=1` is set, unless switched off). Core's own (`assistant`, `telegram`, `core`...) can't be switched; an unknown id is refused.
+  - **What off means:** core checks every compiled-in plugin as it starts, then runs only the ones that are on. An off portal has no jobs, tools (in the prompt or offered), commands, claims, alerts, events, widget window (`GET /v1/plugins` leaves it out, so the shell opens none) or migrations. Whoever reaches it is told plainly: an action call (HTTP, the assistant, another portal) gets a 409 `portal_off` with "The <name> portal is off…", and so do its Telegram commands, their buttons and its alerts' buttons (the alert's own buttons stay).
+  - **Its data stays:** switching off drops, truncates and migrates down nothing, and its settings (alert switches, tool switches, widget places) are kept. Its migrations wait while it's off, so a half-finished dev-only portal never migrates a home it isn't on; switching it on runs them at that start, after the usual pre-migration backup. The nightly backup copies the whole database, off portals' tables included.
+  - **Taking effect:** core reads the switches as it starts. While it runs it looks at them every second; once what should run has differed from what runs for 3 seconds, it stops and exits with code 75 (`RESTART_EXIT_CODE`), and the shell starts it again and reopens the widget windows. So several quick switches restart it once, and switching back within those seconds restarts nothing. The CLI only writes the row: it never takes the home lock. Under `pnpm dev`, which ends when core exits, run it again.
 - At startup the registry refuses a plugin with a duplicate or reserved id (`core`, `legacy`, `assistant`, `telegram`, `anthropic`), a name outside its `<id>.` prefix, an input that isn't a `z.object()`, a schema JSON Schema can't express, a Telegram command that is core's own or another plugin's, or a callback port outside 1024–65535 or another plugin's.
 - **Telegram commands** (ADR-0014): `commands: [defineCommand({ command, description, run, claim? })]`. See "Telegram" below.
 - **Alerts** (ADR-0015): `alerts: [defineAlert({ name, title, description, options?, onButton })]`, raised with `ctx.alerts`. See "Alerts" below.
@@ -260,7 +266,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
   - `doctor` checks Node, names its own build, and checks the plugins (naming any experimental one, as a ✓), the data home, the database and its migrations, the master key, the secrets, the Claude key, the owner profile, AI spend and the running core (a warning if it runs another build than this command line, as after an install with no restart; a ✗ if core.json names a core that doesn't answer). Telegram is the running core's live poller (from `/v1/health`): a stopped, conflicted, unauthorised or failing one is a ✗ with its cause. With no core running, one `getMe` (5 s timeout) checks the token; it never polls. Each line is ✓, ! (a warning, with what to do) or ✗. It exits 1 on any ✗. It only reads, so it is safe while core runs and never creates a home, database or key.
   - `secrets list` prints the names of stored secrets, never their values.
   - `secrets set <name>` stores a secret, such as `anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token` or a plugin's `<id>.<name>`, replacing any value it had. It reads the value from stdin (a pipe, or typed and ended with Ctrl+Z), never from an argument, which other processes can see, and prints only the name. Restart the shell afterwards.
-  - `plugins list` prints each plugin core loads and, under it, "experimental: <sentence>" if it has one.
+  - `plugins list` prints each compiled-in portal, on or off in this home (each one's default before core's first start), whether it's dev only and, under it, "experimental: <sentence>" if it has one. `plugins enable|disable <id>...` switches portals for this home; it checks every id before it switches any. A running core restarts by itself a few seconds later to apply it (see "Plugins").
   - `layout list` prints each widget's lock and saved places.
   - `alerts list` prints each alert, on or off, its options and how many are active; `alerts on|off <name>` switches one, and `alerts set <name> <option>=<value>...` changes its options. Both apply to a running core at once.
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to `ai_usage` (see "AI") and prints, for each file, what it added and skipped. Give absolute paths: `pnpm --filter` runs it in `apps/core`. Safe while core runs.
@@ -308,6 +314,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 | `src/ai/client.ts`, `fake-client.ts`   | The Anthropic API (key from the secret store) and a fake for tests/dev                                    |
 | `src/time.ts`, `src/semaphore.ts`      | Calendar days in a time zone; a small async semaphore                                                     |
 | `src/plugins/registry.ts`              | Checks and indexes the compiled-in plugins                                                                |
+| `src/plugins/switches.ts`              | Which portals are on in a home, and the watch that restarts core when that changes                        |
 | `src/plugins/host.ts`                  | Runs actions (validation, time limits, errors) and plugin contexts                                        |
 | `src/plugins/tools.ts`                 | JSON Schemas and strict Claude tools from action contracts                                                |
 | `src/plugins/plugins.gen.ts`           | Generated plugin list (`pnpm gen:plugins`)                                                                |

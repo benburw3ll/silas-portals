@@ -1,18 +1,38 @@
 import type { PluginDef } from '@silas/sdk'
 import { Hono } from 'hono'
-import { hasScope, pluginScope } from '../../auth/scopes.ts'
-import type { AuthVariables } from '../middleware/auth.ts'
+import { z } from 'zod'
+import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import { PortalSwitchError, type PortalState, type PortalSwitches } from '../../plugins/switches.ts'
+import { requireScope, type AuthVariables } from '../middleware/auth.ts'
+
+const Switch = z.strictObject({ on: z.boolean() })
 
 /**
  * /v1/plugins: the loaded plugins this token may use, and whether each has a widget window.
  * The shell opens one widget window per plugin with `widget: true`. A plugin that depends on
  * something unofficial also has its `experimental` sentence.
+ *
+ * /v1/plugins/switches (admins only, #201): every compiled-in portal with its switch for this
+ * home, whether this core runs it, and whether core is about to restart to apply a change. PATCH
+ * /switches/<id> { on } switches one; core restarts by itself a few seconds later.
  */
 export function pluginRoutes(
   plugins: readonly PluginDef[],
   widgets: ReadonlySet<string>,
+  switches: PortalSwitches,
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
+  const running = new Set(plugins.map((p) => p.manifest.id))
+  const view = (s: PortalState) => ({
+    id: s.id,
+    name: s.name,
+    description: s.description,
+    devOnly: s.devOnly,
+    ...(s.experimental === null ? {} : { experimental: s.experimental }),
+    widget: widgets.has(s.id),
+    on: s.on,
+    running: running.has(s.id),
+  })
 
   r.get('/', (c) => {
     const { scopes } = c.get('auth')
@@ -28,6 +48,35 @@ export function pluginRoutes(
           ...(experimental === undefined ? {} : { experimental }),
         })),
     })
+  })
+
+  r.use('/switches', requireScope(ADMIN))
+  r.use('/switches/*', requireScope(ADMIN))
+
+  r.get('/switches', async (c) => {
+    const list = (await switches.list()).map(view)
+    return c.json({ plugins: list, restarting: list.some((p) => p.on !== p.running) })
+  })
+
+  r.patch('/switches/:id', async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    const parsed = Switch.safeParse(body)
+    if (!parsed.success) return c.json({ error: 'invalid_input', issues: parsed.error.issues }, 400)
+    try {
+      await switches.set(c.req.param('id'), parsed.data.on)
+    } catch (err) {
+      if (!(err instanceof PortalSwitchError)) throw err
+      return err.code === 'unknown'
+        ? c.json({ error: 'unknown_plugin', message: err.message }, 404)
+        : c.json({ error: 'core_plugin', message: err.message }, 409)
+    }
+    const list = (await switches.list()).map(view)
+    return c.json({ plugins: list, restarting: list.some((p) => p.on !== p.running) })
   })
 
   return r
