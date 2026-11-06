@@ -281,7 +281,8 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     now: () => now,
     owner: () => owner,
     dayOf: (at = now) => new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at),
-    // Checked as core checks it: a payload outside its schema throws, and nothing is recorded.
+    // Checked as core checks it. Core logs and drops a payload outside its schema; this throws, so
+    // the plugin's tests catch it.
     emit: (event, payload) => {
       const checked = checkPayload(event, payload)
       if (!checked.ok) throw new PayloadError(event.topic, checked.problems)

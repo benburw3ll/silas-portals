@@ -6,6 +6,8 @@ import {
   defineEvent,
   defineJob,
   defineManifest,
+  EventId,
+  namedEventProblems,
   ownerOf,
   SDK_API_VERSION,
 } from './index.ts'
@@ -76,5 +78,48 @@ describe('defaults', () => {
     expect(err).toMatchObject({ name: 'ActionError', code: 'no_bridge', status: 503 })
     expect(new ActionError('x', 'y').status).toBe(422)
     expect(SDK_API_VERSION).toBe(1)
+  })
+})
+
+describe('named events (ADR-0026)', () => {
+  const problems = (payload: z.ZodType) =>
+    namedEventProblems(defineEvent({ topic: 'notes.added', description: 'x', payload }))
+
+  it('takes ids, numbers, switches, enums, dates and times, each nullable or optional', () => {
+    const ok = z.object({
+      id: EventId.nullable(),
+      count: z.int().min(0),
+      share: z.number().optional(),
+      done: z.boolean(),
+      kind: z.enum(['a', 'b']),
+      one: z.literal('x'),
+      day: z.iso.date(),
+      at: z.iso.datetime(),
+      from: z.iso.time(),
+    })
+    expect(problems(ok)).toEqual([])
+  })
+
+  it.each<[string, z.ZodType]>([
+    ['plain text', z.string()],
+    ['lowercase text', z.string().lowercase()],
+    ['a regex of its own', z.string().regex(/^.*$/)],
+    ['text that includes a word', z.string().includes('a')],
+    ['an email', z.email()],
+    ['a URL', z.url()],
+    ['a list', z.array(z.int())],
+    ['an object', z.object({ n: z.int() })],
+  ])('refuses %s', (_, field) => {
+    expect(problems(z.object({ field }))).toEqual([
+      expect.stringMatching(/"field" is free text, a list or an object$/),
+    ])
+  })
+
+  it('refuses a payload that keeps fields outside its schema', () => {
+    const closed = /must be a plain z\.object\(\): no z\.looseObject\(\) or \.catchall\(\)$/
+    expect(problems(z.looseObject({ n: z.int() }))).toEqual([expect.stringMatching(closed)])
+    expect(problems(z.object({ n: z.int() }).catchall(z.int()))).toEqual([
+      expect.stringMatching(closed),
+    ])
   })
 })

@@ -46,7 +46,23 @@ type JsonSchema = Record<string, unknown>
 const isSchema = (v: unknown): v is JsonSchema =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** A named event's field: a number, a switch, an enum, or a string with a format or pattern. */
+const jsonSchema = (s: z.ZodType): JsonSchema =>
+  z.toJSONSchema(s, { io: 'output', reused: 'inline' })
+
+/** What makes a string field what it is: its format and its patterns. */
+const stringKind = (s: JsonSchema): string =>
+  JSON.stringify([s.format ?? null, s.pattern ?? null, s.allOf ?? null])
+
+/**
+ * The only strings a named event may hold: an id (EventId), a date, a date and time, or a time of
+ * day, exactly as the SDK and zod define them. Any other format or pattern (`.lowercase()`,
+ * `.includes()`, `z.email()`, a regex of the plugin's own) could carry free text.
+ */
+const STRING_KINDS: ReadonlySet<string> = new Set(
+  [EventId, z.iso.date(), z.iso.datetime(), z.iso.time()].map((s) => stringKind(jsonSchema(s))),
+)
+
+/** A named event's field: a number, a switch, an enum, an id, a date or a time. */
 function plainField(s: JsonSchema): boolean {
   if (Array.isArray(s.anyOf)) {
     return s.anyOf.every((b) => isSchema(b) && (b.type === 'null' || plainField(b)))
@@ -58,24 +74,28 @@ function plainField(s: JsonSchema): boolean {
   const [type] = types
   if (types.length !== 1) return false
   if (type === 'number' || type === 'integer' || type === 'boolean') return true
-  return type === 'string' && (typeof s.format === 'string' || typeof s.pattern === 'string')
+  return type === 'string' && STRING_KINDS.has(stringKind(s))
 }
 
 /**
  * Problems with a named event's payload, for core's startup check and `pnpm check` (ADR-0026):
- * one flat z.object() of ids, numbers, switches, enums, dates and times. No free text, lists or
- * objects, so it carries what happened and never a personal value.
+ * one flat, closed z.object() of ids, numbers, switches, enums, dates and times. No free text,
+ * lists, objects or extra fields, so it carries what happened and never a personal value.
  */
 export function namedEventProblems(event: EventContract): string[] {
   const why = `event "${event.topic}": a named event's payload`
   let schema: JsonSchema
   try {
-    schema = z.toJSONSchema(event.payload, { io: 'input', reused: 'inline' })
+    schema = jsonSchema(event.payload)
   } catch {
     return [`${why} must be a z.object() JSON Schema can express`]
   }
   if (schema.type !== 'object' || !isSchema(schema.properties)) {
     return [`${why} must be a z.object()`]
+  }
+  // checkPayload() refuses fields outside the schema only where the schema drops them.
+  if (schema.additionalProperties !== false) {
+    return [`${why} must be a plain z.object(): no z.looseObject() or .catchall()`]
   }
   return Object.entries(schema.properties).flatMap(([field, s]) =>
     isSchema(s) && plainField(s)
@@ -135,7 +155,11 @@ export function checkPayload(event: EventContract, payload: unknown): PayloadChe
     : { ok: false, problems: extra.map((f) => `${f}: not in the schema`) }
 }
 
-/** The error an emit of a payload outside its schema throws: nothing was published. */
+/**
+ * What `fakeContext()` throws for an emit outside its schema, so a plugin's tests catch it. Core
+ * logs "event refused" in the portal's log and drops the event instead: the data it reports is
+ * already saved, so the call goes on (ADR-0026 accepts a lost event).
+ */
 export class PayloadError extends Error {
   override name = 'PayloadError'
   readonly topic: string

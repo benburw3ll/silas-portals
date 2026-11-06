@@ -52,9 +52,10 @@ export const added = defineEvent({
 })
 //#end
 //#if !table
+// A PLACEHOLDER: it fires on every run of the refresh job, which nothing would wait for.
 export const refreshed = defineEvent({
   topic: '__ID__.refreshed',
-  description: 'Sent after each refresh, with when it ran.',
+  description: 'A placeholder, sent after each refresh: replace it with what happens here.',
   payload: z.object({ at: z.iso.datetime() }),
   retain: false,
 })

@@ -5,6 +5,7 @@ import { builtinModules } from 'node:module'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
@@ -412,7 +413,7 @@ export function masterPresenceProblems(def: LoadedPlugin): string[] {
  */
 export function namedEventPresenceProblems(def: LoadedPlugin): string[] {
   const named = (def.events ?? []).filter(
-    (e) => typeof e.topic === 'string' && !e.topic.endsWith('.updated'),
+    (e) => typeof e.topic === 'string' && isNamedEvent(e.topic),
   )
   const none = def.manifest?.noNamedEvents
   if (none === undefined) {

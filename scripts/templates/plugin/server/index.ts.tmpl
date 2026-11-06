@@ -106,6 +106,7 @@ export default definePlugin({
       run: async (ctx) => {
         ctx.emit(updated, await summary(ctx))
 //#if !table
+        // The placeholder named event: emit the real one where the thing happens.
         ctx.emit(refreshed, { at: ctx.now().toISOString() })
 //#end
       },

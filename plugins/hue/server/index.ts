@@ -149,15 +149,22 @@ export function huePlugin(opts: HueOptions = {}) {
       const row = known.get(id)
       if (g.state?.any_on !== true) {
         if (row === undefined) continue
-        await ctx.db.delete(onSince).where(eq(onSince.room, id))
+        const gone = await ctx.db
+          .delete(onSince)
+          .where(eq(onSince.room, id))
+          .returning({ room: onSince.room })
         await ctx.alerts.resolve(onTooLong, id)
-        ctx.emit(roomSwitched, { roomId: id, type: g.type, on: false, at: now })
+        // Only the read that removed the row says so: a refresh racing the poll sends nothing.
+        if (gone.length > 0)
+          ctx.emit(roomSwitched, { roomId: id, type: g.type, on: false, at: now })
       } else if (row === undefined) {
-        await ctx.db
+        const added = await ctx.db
           .insert(onSince)
           .values({ room: id, name: g.name, since: now })
           .onConflictDoNothing()
-        ctx.emit(roomSwitched, { roomId: id, type: g.type, on: true, at: now })
+          .returning({ room: onSince.room })
+        if (added.length > 0)
+          ctx.emit(roomSwitched, { roomId: id, type: g.type, on: true, at: now })
       } else if (row.name !== g.name) {
         await ctx.db.update(onSince).set({ name: g.name }).where(eq(onSince.room, id))
       }

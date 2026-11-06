@@ -180,7 +180,7 @@ describe('golden: the same snapshot as v0.1 from the same WHOOP answers', () => 
 
 describe('whoop.recoveryScored', () => {
   it('is sent once for a newly scored recovery, with its cycle id and never its score', async () => {
-    const { job } = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
+    const { job, secrets } = setup(fakeWhoop(golden('typical.api.json') as ApiScenario).http)
     const scored = (c: { emitted: { topic: string; payload: unknown }[] }) =>
       c.emitted.filter((e) => e.topic === 'whoop.recoveryScored')
     expect(scored(await job('whoop.fetch'))).toEqual([
@@ -189,6 +189,12 @@ describe('whoop.recoveryScored', () => {
         payload: { cycleId: '1009', at: '2026-03-10T12:40:00.000Z' },
       },
     ])
+    expect(scored(await job('whoop.fetch'))).toEqual([])
+    // Signed out and in again: the same cycle isn't announced twice.
+    const tokens = secrets.get('tokens') ?? ''
+    secrets.delete('tokens')
+    expect(scored(await job('whoop.fetch'))).toEqual([])
+    secrets.set('tokens', tokens)
     expect(scored(await job('whoop.fetch'))).toEqual([])
   })
 })

@@ -286,7 +286,7 @@ describe('PluginHost.call', () => {
     expect(bus.retainedFor(['*'])).toEqual([])
   })
 
-  it('refuses a payload with a field outside its schema, or of the wrong type, and logs it', async () => {
+  it('drops a payload with a field outside its schema, or of the wrong type, and logs it', async () => {
     const logged = defineEvent({
       topic: 'a.logged',
       description: 'x',
@@ -324,8 +324,9 @@ describe('PluginHost.call', () => {
     )
     const seen: unknown[] = []
     bus.subscribe(['a.*'], (e) => seen.push(e.payload))
-    expect(await host.call('a.extra', {})).toMatchObject({ ok: false, status: 500 })
-    expect(await host.call('a.wrongType', {})).toMatchObject({ ok: false, status: 500 })
+    // The call goes on: what the event reports is already saved, and a retry would save it twice.
+    expect(await host.call('a.extra', {})).toEqual({ ok: true, output: {} })
+    expect(await host.call('a.wrongType', {})).toEqual({ ok: true, output: {} })
     expect(seen).toEqual([])
     const refused = lines.filter((l) => l.msg === 'event refused')
     expect(refused.map((l) => [l.level, l.topic, l.problems])).toEqual([

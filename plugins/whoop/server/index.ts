@@ -102,6 +102,11 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   const http: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
   /** One fetch at a time, like v0.1's WhoopWidgetFetch mutex. */
   let inflight: Promise<void> | null = null
+  /**
+   * The cycle whoop.recoveryScored last named. A not_connected snapshot keeps no last good data,
+   * so after a new sign-in only this stops the same cycle being announced again.
+   */
+  let announced: string | null = null
 
   /** WFetch. A failure keeps the last good data, as v0.1 does. */
   async function fetchOnce(ctx: PluginContext): Promise<void> {
@@ -118,7 +123,10 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
       const snap = await snapshot((path) => api.get(path), ctx.now())
       await store(ctx, snap)
       const scored = newlyScored(prev, snap, ctx.now())
-      if (scored !== null) ctx.emit(recoveryScored, scored)
+      if (scored !== null && scored.cycleId !== announced) {
+        announced = scored.cycleId
+        ctx.emit(recoveryScored, scored)
+      }
       ctx.log.info({ days: snap.history.length }, 'WHOOP fetched')
     } catch (err) {
       if (ctx.signal.aborted) throw err

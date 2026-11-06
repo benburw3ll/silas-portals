@@ -134,7 +134,8 @@ describe('writing', () => {
     const f = s.make()
     const run = async (name: string, input: object = {}) =>
       await s.action(name).run(s.action(name).contract.input.parse(input), f.ctx)
-    for (const item of ['oats', 'eggs', 'chicken']) await run('meal.check', { item })
+    // Oats twice: ticking a ticked item again sends no second meal.checked.
+    for (const item of ['oats', 'eggs', 'chicken', 'oats']) await run('meal.check', { item })
     expect(await run('meal.end_day', {})).toEqual({
       ok: true,
       result: 'Ended Wed (2026-03-04). Perfect day: True. Streak: 3. Now on Thu.',

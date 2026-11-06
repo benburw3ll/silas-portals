@@ -10,7 +10,7 @@ import {
   implement,
   type PluginContext,
 } from '@silas/sdk'
-import { asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   ask,
@@ -235,13 +235,21 @@ export function mealPlugin() {
         .map((r) => [r.item, { done: r.done, checkedAt: r.checkedAt }]),
     )
 
-  /** Ticks or unticks an item, and sends meal.checked when it's one of the plan's. */
+  /**
+   * Ticks or unticks an item, and sends meal.checked when it's one of the plan's and its tick
+   * changed (ticking a ticked item again sends nothing).
+   */
   const setTick = async (ctx: PluginContext, day: Day, item: string, done: boolean) => {
+    const [before] = await ctx.db
+      .select({ done: checks.done })
+      .from(checks)
+      .where(and(eq(checks.day, day), eq(checks.item, item)))
     const checkedAt = done ? localSeconds(ctx.now(), ctx.owner().timeZone) : null
     await ctx.db
       .insert(checks)
       .values({ day, item, done, checkedAt })
       .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } })
+    if ((before?.done === true) === done) return
     const plan = await readPlan(ctx)
     const pinned = plan.pins.some((p) => p.id === item)
     if (pinned || plan.groups.some((g) => g.items.some((i) => i.id === item))) {

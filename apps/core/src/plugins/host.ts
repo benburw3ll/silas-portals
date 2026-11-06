@@ -6,7 +6,6 @@ import {
   ActionError,
   checkPayload,
   ownerOf,
-  PayloadError,
   type ActionImpl,
   type EventContract,
   type OwnerProfile,
@@ -188,12 +187,15 @@ export class PluginHost {
         if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
           throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)
         }
-        // A payload outside its schema (an unknown, missing or ill-typed field) is a bug: it
-        // fails loudly in the portal's log, and nothing reaches widgets or listeners (#205).
+        // A payload outside its schema (an unknown, missing or ill-typed field) is a bug: it is
+        // logged at error level with the fields' names, never their values, and dropped, so
+        // nothing reaches widgets or listeners (#205). It doesn't throw: the data the event
+        // reports is already saved, and a failed call would be retried and saved twice.
+        // fakeContext() throws instead, so the plugin's tests catch it.
         const checked = checkPayload(event, payload)
         if (!checked.ok) {
           log.error({ topic: event.topic, problems: checked.problems }, 'event refused')
-          throw new PayloadError(event.topic, checked.problems)
+          return
         }
         this.#bus.publish(event.topic, checked.payload, { retain: event.retain })
       },
