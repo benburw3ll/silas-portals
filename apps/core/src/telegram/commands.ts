@@ -4,6 +4,7 @@
 // Logs name the command, never the message, its argument or the reply.
 import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
+import type { SentNote } from '../assistant/notes.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage, type PluginCommand } from '../plugins/registry.ts'
@@ -116,7 +117,16 @@ export class PluginCommands {
       }
       throw err
     }
-    return toTelegram(reply)
+    // Once sent, it joins the owner's conversation as a note (#208).
+    const note: SentNote = {
+      kind: 'reply',
+      portal: pluginId,
+      about: `/${def.command}`,
+      text: reply.text,
+      buttons: (reply.buttons ?? []).flat().map((b) => b.text),
+      photo: reply.photo !== undefined,
+    }
+    return { ...toTelegram(reply), note }
   }
 
   /**

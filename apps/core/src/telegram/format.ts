@@ -3,10 +3,11 @@
 // the last part, a photo with the text as its caption, and a resend as plain text when Telegram
 // can't parse the HTML. Each message is tried as send.ts says (#194).
 import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@silas/sdk'
+import type { SentNote } from '../assistant/notes.ts'
 import type { Logger } from '../log.ts'
 import type { Button, SendMessage, SendPhoto, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
-import { sendFailure, trySend, type TryOptions } from './send.ts'
+import { mayHaveLanded, sendFailure, trySend, type TryOptions } from './send.ts'
 
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
@@ -25,6 +26,8 @@ export interface Reply {
   text: string
   buttons?: Button[][]
   photo?: CommandPhoto
+  /** What the owner's conversation keeps of it once it's sent (#208); nothing when absent. */
+  note?: SentNote
 }
 
 export const esc = (s: string): string =>
@@ -128,10 +131,16 @@ export async function sendReply(
   }
 }
 
-/**
- * Sends a reply and never throws. One that still can't be sent is logged by its kind and size,
- * never its words. Returns whether it went out whole.
- */
+/** How a send ended: whole, surely not at all, or maybe (in part, or with no clear answer). */
+export type Landed = 'yes' | 'no' | 'maybe'
+
+/** Whether a reply goes as one message, so a failure that can't have landed left nothing. */
+const oneSend = (reply: Reply): boolean =>
+  reply.photo === undefined
+    ? split(reply.text).length === 1
+    : plain(reply.text).length <= CAPTION_CHARS
+
+/** Sends a reply and never throws, as deliverReply does; true when it went out whole. */
 export async function deliver(
   client: TelegramClient,
   chat: number,
@@ -139,9 +148,23 @@ export async function deliver(
   log: Logger,
   opts: SendOptions = {},
 ): Promise<boolean> {
+  return (await deliverReply(client, chat, reply, log, opts)) === 'yes'
+}
+
+/**
+ * Sends a reply and never throws. One that still can't be sent is logged by its kind and size,
+ * never its words. Returns whether it reached the chat.
+ */
+export async function deliverReply(
+  client: TelegramClient,
+  chat: number,
+  reply: Reply,
+  log: Logger,
+  opts: SendOptions = {},
+): Promise<Landed> {
   try {
     await sendReply(client, chat, reply, opts)
-    return true
+    return 'yes'
   } catch (err) {
     log.warn(
       {
@@ -154,6 +177,6 @@ export async function deliver(
       },
       'a Telegram reply could not be sent',
     )
-    return false
+    return !mayHaveLanded(err) && oneSend(reply) ? 'no' : 'maybe'
   }
 }

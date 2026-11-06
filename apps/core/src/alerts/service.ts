@@ -12,7 +12,9 @@
 // that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
 // has expired by then; one that may have landed counts as sent and is never resent. With no
 // quiet hours and no ceiling set, alerts go as they always did. The `core.alerts` job ticks
-// every 10 seconds to send what waits.
+// every 10 seconds to send what waits. A portal's alert, its resolve line or the summary that
+// counts as sent joins the owner's conversation as a note (#208); one held or dropped makes
+// none, and neither do core's own alerts (core.back).
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -31,6 +33,7 @@ import {
 } from '@silas/sdk'
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
+import type { SentNote } from '../assistant/notes.ts'
 import type { Db } from '../db/client.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
@@ -142,6 +145,7 @@ export class AlertService implements AlertButtons {
   readonly #portalName: (id: string) => string
   readonly #closeOnSend: ReadonlySet<string>
   readonly #off: (id: string) => PluginDef | undefined
+  readonly #noteSent: ((chat: number, note: SentNote) => Promise<void>) | null
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
   /** After a summary surely didn't land: not again before this time (epoch ms). */
@@ -167,8 +171,11 @@ export class AlertService implements AlertButtons {
     closeOnSend?: readonly string[]
     /** The portal with this id when it's switched off in this home (#201); none by default. */
     off?: (id: string) => PluginDef | undefined
+    /** Keeps a note of what was sent in the owner's conversation (#208); none by default. */
+    noteSent?: (chat: number, note: SentNote) => Promise<void>
   }) {
     this.#off = deps.off ?? (() => undefined)
+    this.#noteSent = deps.noteSent ?? null
     this.#timeZone = deps.timeZone ?? systemTimeZone
     this.#portalName = deps.portalName ?? ((id) => id)
     this.#closeOnSend = new Set(deps.closeOnSend ?? [])
@@ -304,6 +311,7 @@ export class AlertService implements AlertButtons {
           'an alert may have been sent; kept as sent',
         )
         await this.#sent(delivery, now, def.name, key, id)
+        await this.#notedAlert(chat, def, 'alert', message)
         return this.#logged(def, 'sent')
       }
       await this.#store.restore(id, previous)
@@ -343,7 +351,40 @@ export class AlertService implements AlertButtons {
       return this.#logged(def, 'failed')
     }
     await this.#sent(delivery, now, def.name, key, id)
+    await this.#notedAlert(chat, def, 'alert', message)
     return this.#logged(def, 'sent')
+  }
+
+  /** What went joins the owner's conversation (#208). Never throws, nor logs the words. */
+  async #noted(chat: number, note: SentNote): Promise<void> {
+    try {
+      await this.#noteSent?.(chat, note)
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ kind: note.kind, portal: note.portal, error }, 'could not note an alert')
+    }
+  }
+
+  /**
+   * A portal's alert, or its end, as a note. Core's own (core.back) and those nothing answers
+   * make none: news about the hub, not something a follow-up refers to.
+   */
+  async #notedAlert(
+    chat: number,
+    def: AlertDef,
+    kind: 'alert' | 'alert-end',
+    message: Pick<AlertMessage, 'text' | 'buttons' | 'photo'>,
+  ): Promise<void> {
+    const portal = ownerOf(def.name)
+    if (portal === 'core' || this.#closeOnSend.has(def.name)) return
+    await this.#noted(chat, {
+      kind,
+      portal,
+      about: def.title,
+      text: message.text,
+      buttons: (message.buttons ?? []).flat().map((b) => b.text),
+      photo: message.photo !== undefined,
+    })
   }
 
   /**
@@ -418,6 +459,7 @@ export class AlertService implements AlertButtons {
       this.#outbox.noteSent(now.getTime())
       await this.#outbox.save(now)
     }
+    if (sent) await this.#notedAlert(chat, def, 'alert-end', { text })
   }
 
   /**
@@ -511,14 +553,10 @@ export class AlertService implements AlertButtons {
     const folded = this.#outbox.takeFolded()
     const count = [...folded.values()].reduce((n, keys) => n + keys.size, 0)
     await this.#outbox.save(now)
+    const summary = this.#summary(folded)
     let went: boolean
     try {
-      await sendReply(
-        this.#client,
-        chat,
-        { text: this.#summary(folded) },
-        { retry: false, silent: true },
-      )
+      await sendReply(this.#client, chat, { text: summary }, { retry: false, silent: true })
       this.#log.info({ count }, 'alert summary sent')
       went = true
     } catch (err) {
@@ -538,6 +576,7 @@ export class AlertService implements AlertButtons {
       this.#outbox.noteSent(t)
       await this.#outbox.save(now)
     }
+    if (went) await this.#noted(chat, { kind: 'summary', portal: null, text: plain(summary) })
   }
 
   #summary(folded: Folded): string {

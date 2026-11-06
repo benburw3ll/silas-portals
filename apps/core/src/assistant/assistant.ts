@@ -19,10 +19,11 @@ import {
 } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { PortalStatuses } from '../plugins/status.ts'
-import { dayKey } from '../time.ts'
+import { clockTime, dayKey } from '../time.ts'
 import type { PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
+import { noteLine, withNotes, type SentNote } from './notes.ts'
 import {
   ASSISTANT_PLUGIN,
   buildSystem,
@@ -278,7 +279,8 @@ export class Assistant {
 
   /**
    * The portals a message touches (select.ts): named in it or in the message it replies to, left
-   * by the chat's last turn under RECENT_MS ago, or picked by the router. Once per message.
+   * by the chat's last turn under RECENT_MS ago (with those of the portals that sent something
+   * since, #208), or picked by the router. Once per message.
    */
   async #select(
     channel: Channel,
@@ -290,15 +292,13 @@ export class Assistant {
     signal: AbortSignal,
   ): Promise<Selection> {
     const portals = portalsOf(this.#groups(settings), this.#host.registry.plugins)
-    const last = await this.#memory.lastPortals(channel, chat)
-    const ago = last === null ? -1 : at.getTime() - last.at.getTime()
     const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
     return await touchedPortals({
       text,
       ...(opts.quoted === undefined ? {} : { quoted: opts.quoted }),
       portals,
       terms: await this.#terms.get(),
-      recent: last !== null && ago >= 0 && ago < RECENT_MS ? last.ids : null,
+      recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
       think: opts.think === true,
       // #141 (low-budget mode) isn't built yet: off.
       lowBudget: false,
@@ -398,6 +398,11 @@ export class Assistant {
             sent.photo = true
             await send(photo, caption)
           }
+    // What Silas sent outside a turn (#208): before the message that followed it, or this one's.
+    const { history, sent: noted } = withNotes(
+      await this.#memory.recent(channel, chat, turns, at),
+      (d) => clockTime(d, profile.timeZone, at),
+    )
     const touched = this.#host.registry.plugins.filter(
       (p) => picked.all || picked.ids.includes(p.manifest.id),
     )
@@ -410,7 +415,7 @@ export class Assistant {
     const input = {
       prompt: this.prompt(settings, picked, statuses),
       settings,
-      history: await this.#memory.recent(channel, chat, turns),
+      history,
       message: userTurn(
         text,
         at,
@@ -424,6 +429,7 @@ export class Assistant {
           statuses,
           lines,
         ),
+        noted,
       ),
       started: opts.started === true,
       signal,
@@ -515,5 +521,27 @@ ${result.text}`,
   /** Forgets a chat's memory (/reset), its last portals with it. */
   async reset(channel: Channel, chat: string): Promise<void> {
     await this.#memory.clear(channel, chat)
+  }
+
+  /**
+   * Keeps a note of what was just sent to a chat outside a turn (#208), so a follow-up ("turn
+   * that off") has it: called where it was sent, once it landed or may have. No AI call. Never
+   * throws; the log has the kind and the portal, never the words.
+   */
+  async noteSent(channel: Channel, chat: string, note: SentNote): Promise<void> {
+    const plugins = this.#host.registry.plugins
+    const plugin = (id: string) => plugins.find((p) => p.manifest.id === id)?.manifest
+    const line = noteLine(note, (id) => plugin(id)?.name ?? id)
+    const portal = note.portal !== null && plugin(note.portal) !== undefined ? note.portal : null
+    const fields = { channel, kind: note.kind, portal: note.portal }
+    try {
+      const turns = this.store.get().limits.memoryTurns
+      await this.#memory.note(channel, chat, line, turns, this.#now(), portal)
+      this.#log.debug({ ...fields, chars: line.length }, 'noted what was sent')
+    } catch (err) {
+      // The error's name only: a database error can quote the row it was writing.
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ ...fields, error }, 'could not note what was sent')
+    }
   }
 }
