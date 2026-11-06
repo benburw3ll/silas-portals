@@ -167,7 +167,8 @@ function noAiReason(chain: Cause, call: CallSite | undefined): string | null {
   }
   if (!NO_AI_CHAINS.has(chain.kind)) return null
   const what = call?.action ?? 'This call'
-  return `${what} asked for AI in a chain ${chain.kind === 'automation' ? 'an automation' : 'Silas'} began. Tools return data and never call AI themselves: Silas does the thinking.`
+  const began = { assistant: 'Silas', mcp: 'an MCP tool', automation: 'an automation' }
+  return `${what} asked for AI in a chain ${began[chain.kind as keyof typeof began]} began. Tools return data and never call AI themselves: Silas does the thinking.`
 }
 
 export class PluginHost {
@@ -268,7 +269,9 @@ export class PluginHost {
     const callOther = async (name: string, input: object, opts?: { output?: z.ZodType }) => {
       const target = this.registry.resolveAction(name)
       if (!this.registry.usesOf(pluginId).has(target)) {
-        throw new Error(`"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`)
+        throw new Error(
+          `"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`,
+        )
       }
       const outcome = await this.call(target, input, {
         signal,
