@@ -172,7 +172,10 @@ mod tests {
         assert!(!asks_to_quit(["--selftest", "r.json"]));
         assert!(!asks_to_quit(["quit", "--quitting", "--QUIT"]));
         // What a second launch hands the first: the exe's path, then its arguments.
-        let handed = vec![r"C:\Apps\--quit\SilasPortals.exe".to_string(), "--quit".into()];
+        let handed = vec![
+            r"C:\Apps\--quit\SilasPortals.exe".to_string(),
+            "--quit".into(),
+        ];
         assert!(asks_to_quit(handed.iter().skip(1)));
         assert!(!asks_to_quit(handed.iter().take(1)));
     }

@@ -34,6 +34,8 @@ Needs rustup and the VS Build Tools C++ workload. The Rust version is pinned in 
 - **`pnpm desktop dev`** builds the UI and runs the shell from source against core from source, on `.dev-home` with a file master key, dev plugins and the fake AI client (like `pnpm dev`).
 - **`pnpm desktop dev --selftest <report.json>`** runs the self-test instead (below).
 - **`pnpm desktop build`** bundles core and the UI, builds the release shell and puts a runnable copy in `apps/desktop/dist/`: `SilasPortals.exe`, `core\` and `node.exe`. `core\build.json` says which commit the folder holds (its `id`: the commit's first 10 characters, with `-dirty` after them for uncommitted changes; see `apps/core/README.md`, "Command line and bundle"), and reads the same in the installed folder. Set `SILAS_HOME` to a test home before running it, or it uses the real one.
+- **Installing the staged build** is the owner's one line, `& "<stage>\install.cmd"` ([docs/install.md](../../docs/install.md)). The launcher runs core's `cli install` on the stage's own Node.
+- **`SilasPortals.exe --quit`** asks the shell that runs on the same data home to quit, the way the tray's Quit does, and starts nothing itself: with no shell running it exits at once. The install command uses it.
 - **`pnpm desktop check`** runs `cargo fmt --check`, clippy with warnings as errors, and the Rust tests. CI runs it on Windows when the shell changes.
 
 Rust builds share one target folder across worktrees (`CARGO_TARGET_DIR`, default `%LOCALAPPDATA%\cargo-target\silas-portals`) and use at most 8 jobs (`src-tauri/.cargo/config.toml`). The release profile has no fat LTO: the PC hard-reset once at the end of such a link during the spike (ADR-0010).
