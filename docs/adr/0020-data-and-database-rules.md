@@ -71,7 +71,7 @@ Twelve rules. They bind every new table and column from now on. Existing tables 
 
 12. **Copies of stored data leave the data home in three ways only:** encrypted backups (ADR-0021), exports to folders the owner sets (ADR-0013), and an export the owner asks for (rule 3). What the AI and the doors may see is a different question, and the classes decide it (rule 8).
 
-**What `pnpm check` enforces.** Today it checks only the `<id>_` prefix of the tables and indexes a plugin's migrations create (rule 2, in part). Three issues add checks: #72 for rule 10, #106 for rule 8, and #155 for the rest of rule 2. Until then, and for the other rules, review enforces them, and the `create-plugin` skill lists them.
+**What `pnpm check` enforces.** It checks the `<id>_` prefix of the tables and indexes a plugin's migrations create (rule 2, in part) and, since #72, rule 10: synchronous query calls, callback transactions and SQLite drivers under `plugins/`. Two issues add checks: #106 for rule 8, and #155 for the rest of rule 2. Until then, and for the other rules, review enforces them, and the `create-plugin` skill lists them.
 
 **Known exceptions.** These tables were written before the rules and stay as they are. A table is not migrated only to conform. When one is next changed for its own reasons, the change follows rule 9: add the conforming column, copy, keep the old one.
 

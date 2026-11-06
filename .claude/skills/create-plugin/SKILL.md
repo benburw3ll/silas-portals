@@ -107,7 +107,7 @@ The app is for one owner now, and a second person later should mean packaging, n
 7. **Per home:** keys, AI caps, the bot and the relay belong to the home. A plugin uses core's AI service and bot, and never brings its own Claude key, AI cap, bot or relay. Review.
 8. **Owner data lives in the database:** what the owner sets and what Silas learns go in your tables, never in files beside the code. Review.
 9. **Versioned contracts:** keep the manifest's `apiVersion` at the SDK's (`SDK_API_VERSION`). A merged action, event or job name is public, and renaming one needs an alias. `pnpm check` refuses a wrong `apiVersion` and a name without its `<id>.` prefix.
-10. **One async door:** data rule 10. Review, until #72 adds the check.
+10. **One async door:** data rule 10. `pnpm check` refuses synchronous calls, callback transactions and SQLite drivers (`scripts/lib/check-plugins.ts`).
 11. **Talk through core:** never import another plugin's files or read its tables. Reaching another portal's events and actions comes after #155. `pnpm check` refuses tables without your prefix, and at run time `ctx.emit` takes only your own events.
 12. **A portal master, defaults off:** automations, nudges and goals a plugin ships (#143) start off, and the owner turns them on. Review, until #143.
 
@@ -122,6 +122,6 @@ Every new table and column follows these twelve rules. Some older plugins break 
 7. **Files in blobs:** rows hold blob ids. A JSON column is only for a small value that is always read whole.
 8. **Sensitivity class:** say each table's class in the README (`general`, `health`, `finance` or `media`) until the catalog takes it over (#106). Secrets go only in `ctx.secrets`.
 9. **Migrations only add:** tables, columns and indexes, and a new column is nullable or has a default. Never edit a merged migration. A drop, a rename, a table rebuild or rewriting rows so that information is lost needs an ADR; a rename is done as add, copy and keep.
-10. **Awaited calls only:** `await ctx.db.select()…`, never `.all()`, `.get()`, `.run()`, `.values()` or `ctx.db.transaction(…)`, and never import `node:sqlite`. Writes that must land together go through core's batch helper, which comes with #72. Until then, keep them to one statement where you can, and say so in the PR where you can't.
+10. **Awaited calls only:** `await ctx.db.select()…`, never `.all()`, `.get()`, `.run()`, `.values()` or `ctx.db.transaction(…)`, and never import `node:sqlite`. Writes that must land together go through `await ctx.db.batch([...])`: built statements (not awaited), which core runs in order in one transaction. A batch is built before it runs, so when a write depends on what you read, read first and give the write its own guard (a `WHERE` or an `ON CONFLICT`). `pnpm check` refuses the rest.
 11. **Portable SQLite:** no `ATTACH`, extensions or custom SQL functions.
 12. **Copies stay home:** stored data leaves the data home only through `ctx.exports` (folders the owner set), core's backups and an export the owner asks for.
