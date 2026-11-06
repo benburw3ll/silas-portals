@@ -90,10 +90,13 @@ describe('the core bundle', () => {
 
       const { stdout } = await cli('doctor')
       // Green: no ✗, and the only warnings are portals with nothing stored asking for their
-      // setup (#206), as they do on any new home.
+      // setup (#206), as they do on any new home, and the recovery key until it is exported,
+      // which only happens on a terminal (#71).
       expect(stdout).toMatch(/\n(All good\.|0 failed, \d+ warnings\.)/)
       const warned = stdout.split('\n').filter((l) => l.startsWith('!'))
-      expect(warned.filter((l) => !/^! Portal \S+ +needs setup: /.test(l))).toEqual([])
+      expect(warned.filter((l) => !/^! (Portal \S+ +needs setup: |Recovery key )/.test(l))).toEqual(
+        [],
+      )
       expect(stdout).toContain(`, build ${stamp.id}`)
     } finally {
       core.stdin.end()

@@ -85,7 +85,8 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `doctor` checks a data home end to end (read-only, safe while core runs), with the running core's live Telegram poller, or a `getMe` token check when none runs;
   - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
-  - `backup now|list|verify|folder` makes, lists and checks the encrypted backups, and shows or sets the backup folder, which is the owner's command (`docs/backups.md`, ADR-0021);
+  - `backup now|list|verify|folder` makes, lists and checks the encrypted backups, and shows or sets the backup folder, which is the owner's command (`docs/backups.md`, ADR-0021); `backup restore <snapshot> [--replace]` puts one back with core quit;
+  - `recovery-key export|check|import` shows the home's recovery key (on a terminal only, the one command that prints a secret), checks a copy, or puts it back in the keyring; never run `export` from a session;
   - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
   - `plugins list|enable|disable` shows and switches the portals for the home (a running core restarts itself to apply it);
