@@ -41,6 +41,9 @@ const OFF = regular.filter((_, i) => i % 2 === 1)
 const DEV_ON = PLUGINS.filter((p) => p.manifest.devOnly === true).map((p) => p.manifest.id)
 const ON = new Set([...regular.filter((id) => !OFF.includes(id)), ...DEV_ON])
 
+/** Each portal's state as core reported it (#206), from both starts: every portal runs in one. */
+const states = new Map<string, unknown>()
+
 /** pino's numeric levels. */
 const WARN = 40
 const ERROR = 50
@@ -136,12 +139,21 @@ beforeAll(async () => {
   // Every regular portal is on in this first start: the ones switched off below run their jobs
   // now, so the alert check covers every portal's first start.
   expect(failedJobs(await runJobs(OFF))).toEqual([])
+  await noteStates()
   // Switched beside the running core, which restarts to apply it (main.ts exits for the shell).
   await cli('plugins', 'disable', ...OFF)
   await cli('plugins', 'enable', ...DEV_ON)
   expect(await exited).toBe(RESTART_EXIT_CODE)
   base = await startCore()
 }, 120_000)
+
+/** Notes each running portal's state (GET /v1/portals/status, #206). */
+async function noteStates(): Promise<void> {
+  const res = await api('GET', '/v1/portals/status')
+  expect(res.status).toBe(200)
+  const { portals } = (await res.json()) as { portals: { id: string; status: unknown }[] }
+  for (const p of portals) states.set(p.id, p.status)
+}
 
 /** Runs every job of the portals running (or of `ids` only) once; waits until each finished. */
 async function runJobs(ids?: readonly string[]): Promise<JobState[]> {
@@ -230,6 +242,17 @@ describe('an empty data home', () => {
       expect(r.status).toBe(409)
       expect(await r.json()).toMatchObject({ error: 'portal_off' })
     }
+  })
+
+  it('has every portal say it is ready, or what to set up (#206)', async () => {
+    await noteStates()
+    expect([...states.keys()].sort()).toEqual(PLUGINS.map((p) => p.manifest.id).sort())
+    const unclear = [...states].filter(([, s]) => {
+      const status = s as { state?: unknown; step?: unknown }
+      if (status.state === 'ready') return false
+      return !(status.state === 'needs-setup' && typeof status.step === 'string' && status.step)
+    })
+    expect(unclear).toEqual([])
   })
 
   it('passes cli doctor with warnings at most', async () => {

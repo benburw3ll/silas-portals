@@ -1,6 +1,6 @@
 // Usage: the status on demand, and pushed to the widget every minute. Read-only. The minute job
 // also sends usage.windowReset once a plan window it saw ahead of time has reset.
-import { defineJob, definePlugin, implement, type PluginDef } from '@silas/sdk'
+import { defineJob, definePlugin, implement, READY, type PluginDef } from '@silas/sdk'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { z } from 'zod'
@@ -44,6 +44,8 @@ export function usagePlugin(sources: UsageSources = defaultSources()): PluginDef
   const resets = resetWatch()
   return definePlugin({
     manifest,
+    // Nothing to connect: with no plan-limit files it still shows the AI spend (#206).
+    status: () => READY,
     knows: {
       // Its numbers come from live sources, not tables of its own: nothing for the day.
       dailyLine: () => null,

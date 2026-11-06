@@ -7,12 +7,21 @@ import {
   defineJob,
   definePlugin,
   implement,
+  READY,
   type CommandReply,
   type PluginContext,
+  type PortalStatus,
 } from '@silas/sdk'
 //#end
 //#if !command
-import { defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
+import {
+  defineJob,
+  definePlugin,
+  implement,
+  READY,
+  type PluginContext,
+  type PortalStatus,
+} from '@silas/sdk'
 //#end
 //#if table
 import { eq, sql } from 'drizzle-orm'
@@ -55,6 +64,15 @@ const dailyLine = async (day: string, ctx: PluginContext) => {
 /** The portal master's daily line (ADR-0025): null while there is nothing to say. */
 const dailyLine = (): string | null => null
 //#end
+
+/**
+ * The portal's state (#206), which `cli doctor`, the hub and Silas read: `READY`;
+ * `needsSetup(step)` with the one step the owner takes, such as storing a key with
+ * `cli secrets set __ID__.<name>` (Silas then gets none of its tools); or `failing(cause)`.
+ * Derive it from what the portal stored (its secrets, its tables, its last job), never the
+ * network: core asks often, with a 1-second limit. Nothing to connect yet, so ready.
+ */
+const portalStatus = (): PortalStatus => READY
 //#if command
 
 /** /__COMMAND__'s answer: the status, with a button that asks again. */
@@ -67,6 +85,7 @@ const reply = (message: string): CommandReply => ({
 export default definePlugin({
   manifest,
   knows: { dailyLine },
+  status: portalStatus,
   actions: [
     implement(status, (_input, ctx) => summary(ctx)),
 //#if table

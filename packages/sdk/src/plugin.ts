@@ -5,6 +5,7 @@ import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
 import type { JobDef } from './job.ts'
 import type { PluginManifest } from './manifest.ts'
+import type { PortalStatusHook } from './status.ts'
 
 /**
  * Everything a plugin brings to core. Plugins are compiled in: scripts/gen-plugins.ts lists
@@ -25,6 +26,11 @@ export interface PluginDef {
   readonly terms: PortalTerms | null
   /** The portal master's hooks (ADR-0025), if it has a master. */
   readonly knows: PortalKnows | null
+  /**
+   * Whether the portal is ready, needs setup (with the step) or is failing (with the cause), from
+   * what it stored (#206). Core reads none as ready; `pnpm check` asks every plugin for one.
+   */
+  readonly status: PortalStatusHook | null
 }
 
 /**
@@ -68,6 +74,7 @@ export function definePlugin(def: {
   migrations?: URL
   terms?: PortalTerms
   knows?: PortalKnows
+  status?: PortalStatusHook
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -79,5 +86,6 @@ export function definePlugin(def: {
     migrations: def.migrations ?? null,
     terms: def.terms ?? null,
     knows: def.knows ?? null,
+    status: def.status ?? null,
   }
 }

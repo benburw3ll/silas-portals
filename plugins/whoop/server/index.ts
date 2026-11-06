@@ -4,7 +4,17 @@
 // WHOOP asks for it.
 // The snapshot lives in the database only (ADR-0013). Logs carry statuses and HTTP codes, never
 // health values or tokens.
-import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
+import {
+  defineJob,
+  definePlugin,
+  failing,
+  implement,
+  needsSetup,
+  NotSetUpError,
+  READY,
+  type PluginContext,
+  type PortalStatus,
+} from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -98,6 +108,33 @@ function newlyScored(
 const isStale = (s: Stored | null, now: Date) =>
   s === null || now.getTime() - Date.parse(s.savedAt) >= STALE_MS
 
+/** The steps that set WHOOP up (#206), as its status and its tool say them. */
+export const STORE_CLIENT_STEP =
+  "Store WHOOP's client ID and secret with `cli secrets set whoop.client` (JSON with `client_id` and `client_secret`)."
+export const CONNECT_STEP = 'Press Connect in the WHOOP widget to sign in to WHOOP.'
+export const RECONNECT_STEP =
+  'WHOOP refused its sign-in: press Connect in the WHOOP widget to sign in again.'
+
+/** The step to take before WHOOP can be read, or null when it is signed in. Reads secrets only. */
+async function setupStep(ctx: PluginContext): Promise<string | null> {
+  const tokens = await readTokens(ctx)
+  if (tokens?.refresh_token !== null && tokens?.refresh_token !== undefined) return null
+  return (await readClient(ctx)) === null ? STORE_CLIENT_STEP : CONNECT_STEP
+}
+
+/**
+ * WHOOP's state (#206), from its secrets and the last snapshot: needs setup until it is signed
+ * in or after WHOOP refused the sign-in; failing while the last fetch failed.
+ */
+async function whoopStatus(ctx: PluginContext): Promise<PortalStatus> {
+  const step = await setupStep(ctx)
+  if (step !== null) return needsSetup(step)
+  const snap = (await readStored(ctx))?.snapshot
+  if (snap?.status === 'reauth_needed') return needsSetup(RECONNECT_STEP)
+  if (snap?.status === 'error') return failing(snap.error)
+  return READY
+}
+
 export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   const http: Fetch = opts.fetch ?? ((input, init) => fetch(input, init))
   /** One fetch at a time, like v0.1's WhoopWidgetFetch mutex. */
@@ -178,12 +215,14 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    status: whoopStatus,
     actions: [
       implement(data, async (_input, ctx) => {
         await fresh(ctx)
-        const snap = (await readStored(ctx))?.snapshot ?? {
-          status: 'not_connected' as const,
-          updated_at: ctx.now().toISOString(),
+        const snap = (await readStored(ctx))?.snapshot
+        // Not signed in: the one "not set up" error every portal answers with (#206).
+        if (snap === undefined || snap.status === 'not_connected') {
+          throw new NotSetUpError((await setupStep(ctx)) ?? CONNECT_STEP)
         }
         return { ok: true as const, ...snap }
       }),
@@ -200,13 +239,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
 
       implement(connect, async (_input, ctx) => {
         const client = await readClient(ctx)
-        if (client === null) {
-          throw new ActionError(
-            'not_set_up',
-            "WHOOP's client ID and secret aren't stored yet: store them with `cli secrets set whoop.client` (JSON with `client_id` and `client_secret`).",
-            409,
-          )
-        }
+        if (client === null) throw new NotSetUpError(STORE_CLIENT_STEP)
         const result = await ctx.loopback.receive({
           port: CALLBACK_PORT,
           path: '/callback',

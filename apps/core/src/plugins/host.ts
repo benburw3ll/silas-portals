@@ -73,8 +73,9 @@ export type ActionOutcome =
       ok: false
       status: 400 | 404 | 409 | 422 | 429 | 500 | 503 | 504
       error: string
-      /** Only for ActionErrors and bad input: written for the caller. */
+      /** Only for ActionErrors (`not_set_up`'s is the step to take): written for the caller. */
       message?: string
+      /** Only for bad input and an output that doesn't fit the contract. */
       issues?: z.core.$ZodIssue[]
     }
 
@@ -313,10 +314,17 @@ export class PluginHost {
       const result = await abortable(action.run(input, ctx), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
-        // Paths and codes only: the values could be personal.
+        // Paths and codes only in the log: the values could be personal. The caller also gets
+        // zod's messages (#206), which name the expected shape, never the value.
         const issues = output.error.issues.map(({ path, code }) => ({ path, code }))
         this.#log.error({ action: name, issues }, 'action result does not match its contract')
-        return { ok: false, status: 500, error: 'invalid_output' }
+        const told = output.error.issues.map(({ path, code, message }) => ({ path, code, message }))
+        return {
+          ok: false,
+          status: 500,
+          error: 'invalid_output',
+          issues: told as z.core.$ZodIssue[],
+        }
       }
       this.#log.debug({ action: name, ms: ms() }, 'action done')
       return { ok: true, output: output.data }

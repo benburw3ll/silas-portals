@@ -14,6 +14,7 @@ import {
   type May,
   type PluginDef,
   type PortalMaster,
+  type PortalStatus,
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -363,20 +364,26 @@ async function hook<T>(
 }
 
 /**
- * The user turn's part for the portals a message touches: each one's daily line for `day`, and
- * which of the owner's goals are met so far. Changes during the day, so never in the system
- * prompt. Null when no portal has anything to say.
+ * The user turn's part for the portals a message touches: why one that is set up isn't working
+ * now (#206), each one's daily line for `day`, and which of the owner's goals are met so far.
+ * Changes during the day, so never in the system prompt. Null when no portal has anything to say.
  */
 export async function todayPart(
   deps: { host: Pick<PluginHost, 'context'>; log: Logger; masters: Pick<MasterStore, 'values'> },
   plugins: readonly PluginDef[],
   day: string,
+  /** The portals' states (#206): a failing one's cause comes first. */
+  statuses: ReadonlyMap<string, PortalStatus> = new Map(),
 ): Promise<string | null> {
   const parts = await Promise.all(
     plugins.map(async (p) => {
-      const knows = p.knows
-      if (knows === null || p.manifest.master === undefined) return null
       const id = p.manifest.id
+      const status = statuses.get(id)
+      const down = status?.state === 'failing' ? `Not working now: ${status.cause}` : ''
+      const knows = p.knows
+      if (knows === null || p.manifest.master === undefined) {
+        return down === '' ? null : { id, text: `- ${p.manifest.name}: ${down}` }
+      }
       const line = await hook(deps.host, deps.log, id, 'dailyLine', (ctx) =>
         knows.dailyLine(day, ctx),
       )
@@ -406,7 +413,7 @@ export async function todayPart(
       }
       if (done.length > 0) text += ` Goals met: ${done.join(', ')}.`
       if (open.length > 0) text += ` Not yet: ${open.join(', ')}.`
-      text = text.trim()
+      text = [down, text.trim()].filter((t) => t !== '').join(' ')
       return text === '' ? null : { id, text: `- ${p.manifest.name}: ${text}` }
     }),
   )

@@ -132,6 +132,14 @@ function fakeCore() {
     if (url.pathname === '/v1/masters' && method === 'GET') {
       return Promise.resolve(json({ masters: [master] }))
     }
+    if (url.pathname === '/v1/portals/status' && method === 'GET') {
+      const step = 'Store the bridge with `cli secrets set lights.bridge`.'
+      return Promise.resolve(
+        json({
+          portals: [{ id: 'lights', name: 'Lights', status: { state: 'needs-setup', step } }],
+        }),
+      )
+    }
     if (url.pathname === '/v1/masters/lights' && method === 'PATCH') {
       masterPatches.push(body)
       const may = (body as { may: Record<string, string> }).may
@@ -252,6 +260,10 @@ describe('the Assistant tab', () => {
   it('sets a portal tool to Never in the masters card, saving at once', async () => {
     const core = show()
     const lights = await screen.findByRole('group', { name: 'Lights' })
+    // Its state (#206): the step to take while it needs setup.
+    expect(
+      await within(lights).findByText(/Needs setup: Store the bridge with `cli secrets set/),
+    ).toBeTruthy()
     const set = await within(lights).findByLabelText('lights.set')
     expect((set as HTMLSelectElement).value).toBe('ask')
     fireEvent.change(set, { target: { value: 'never' } })

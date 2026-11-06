@@ -1,7 +1,14 @@
 // Weight on the server. weight.log saves weigh-ins into the database, which is the only copy
 // (ADR-0013). Only if the owner set export folders is the log also written there, in v0.1's
 // CSV format, after each log and nightly. Logs carry counts and states only, never weights.
-import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
+import {
+  ActionError,
+  defineJob,
+  definePlugin,
+  implement,
+  READY,
+  type PluginContext,
+} from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { dashboard, history, log, logged, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -63,6 +70,8 @@ export function weightPlugin() {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // Nothing to connect: it works on an empty home (#206).
+    status: () => READY,
     actions: [
       implement(history, async ({ from, to }, ctx) =>
         stats.history(await readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),

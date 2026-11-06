@@ -3,7 +3,7 @@
 // (imported from v0.1's secrets\hue.json). The key is part of every URL, so URLs and fetch
 // errors never reach an error message or a log: failures say only what went wrong.
 // Why v1 and polling, not v2's event stream: see the README.
-import { ActionError, type PluginContext } from '@silas/sdk'
+import { ActionError, NotSetUpError, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 
 /** v0.1's limit for one bridge call. */
@@ -117,22 +117,34 @@ export interface HueBridge {
   put(path: string, body: Record<string, unknown>): Promise<string | null>
 }
 
-export const NOT_SET_UP =
-  "The Hue bridge isn't set up in Silas Portals yet: store it with `cli secrets set hue.bridge` (JSON with `bridge` and `username`)."
+/** The one step that sets Hue up (#206), as its status, its tools and its widget say it. */
+export const SET_UP_STEP =
+  'Store the Hue bridge with `cli secrets set hue.bridge` (JSON with `bridge` and `username`).'
+const UNREADABLE_STEP =
+  "Store the Hue bridge again with `cli secrets set hue.bridge`: the stored settings can't be read."
+const BAD_ADDRESS_STEP =
+  "Store the Hue bridge again with `cli secrets set hue.bridge`: the stored address isn't valid."
 
-/** The bridge, from the plugin's secret. */
-export async function openBridge(ctx: PluginContext, fetchFn: Fetch): Promise<HueBridge> {
+/**
+ * The bridge's address and key, from the plugin's secret; a NotSetUpError with the step to take
+ * when there is none, or it can't be used. No network: the status hook reads it too.
+ */
+export async function bridgeConfig(ctx: PluginContext): Promise<z.output<typeof Config>> {
   const raw = await ctx.secrets.get('bridge')
-  if (raw === null) throw new ActionError('hue_not_set_up', NOT_SET_UP, 503)
+  if (raw === null) throw new NotSetUpError(SET_UP_STEP)
   let config: z.output<typeof Config>
   try {
     config = Config.parse(JSON.parse(raw))
   } catch {
-    throw new ActionError('hue_not_set_up', "The stored Hue bridge settings can't be read.", 503)
+    throw new NotSetUpError(UNREADABLE_STEP)
   }
-  if (!ADDRESS.test(config.bridge)) {
-    throw new ActionError('hue_not_set_up', "The stored Hue bridge address isn't valid.", 503)
-  }
+  if (!ADDRESS.test(config.bridge)) throw new NotSetUpError(BAD_ADDRESS_STEP)
+  return config
+}
+
+/** The bridge, from the plugin's secret. */
+export async function openBridge(ctx: PluginContext, fetchFn: Fetch): Promise<HueBridge> {
+  const config = await bridgeConfig(ctx)
   const base = `http://${config.bridge}/api/${encodeURIComponent(config.username)}`
 
   const call = async (method: 'GET' | 'PUT', path: string, body?: unknown): Promise<unknown> => {

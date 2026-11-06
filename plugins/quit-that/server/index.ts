@@ -9,6 +9,7 @@ import {
   ActionError,
   definePlugin,
   implement,
+  READY,
   type AiJsonReply,
   type PluginContext,
 } from '@silas/sdk'
@@ -79,6 +80,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // Nothing to connect: it works on an empty home (#206).
+    status: () => READY,
     actions: [
       implement(habits, async (_input, ctx) => ({
         today: ctx.dayOf(),

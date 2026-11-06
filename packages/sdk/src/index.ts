@@ -129,3 +129,18 @@ export {
   type OwnerInfo,
 } from './profile.ts'
 export { SECRET_NAME, type PluginSecrets } from './secrets.ts'
+export {
+  cleanStatus,
+  describeStatus,
+  failing,
+  MAX_STATUS_TEXT_CHARS,
+  needsSetup,
+  NOT_SET_UP,
+  NotSetUpError,
+  PORTAL_STATES,
+  READY,
+  STATUS_TIMEOUT_MS,
+  type PortalStateName,
+  type PortalStatus,
+  type PortalStatusHook,
+} from './status.ts'

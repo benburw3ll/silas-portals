@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { Dashboard, Snapshot } from '../contract.ts'
 import { API, TOKEN_URL, type Fetch } from '../server/api.ts'
-import { whoopPlugin } from '../server/index.ts'
+import { CONNECT_STEP, whoopPlugin } from '../server/index.ts'
 import { roundHalfEven } from '../server/snapshot.ts'
 import { normalized } from './golden/normalized.ts'
 
@@ -287,15 +287,37 @@ describe('the token', () => {
       error: 'WHOOP answered 503 for /v2/recovery',
       last_good: { status: 'ok' },
     })
+    expect(await s.plugin.status?.(s.make(LATER).ctx)).toEqual({
+      state: 'failing',
+      cause: 'WHOOP answered 503 for /v2/recovery',
+    })
+  })
+
+  it('reads a 400 on a data request as a failure, not a lost sign-in (#206)', async () => {
+    const bad = fakeWhoop(typical(), { before: () => new Response('bad', { status: 400 }) })
+    const s = await goodThen(bad.http)
+    const dash = Dashboard.parse(await s.call('whoop.dashboard', LATER))
+    expect(dash).toMatchObject({ connected: true, snapshot: { status: 'error' } })
+    // Silas keeps WHOOP's tool: the last good data, with why the fetch failed.
+    expect(await s.plugin.status?.(s.make(LATER).ctx)).toMatchObject({ state: 'failing' })
   })
 
   it('without tokens, says WHOOP isn’t connected and calls nobody', async () => {
     const whoop = fakeWhoop(typical())
-    const { job, call } = setup(whoop.http, { seed: { client: CLIENT } })
+    const { job, call, plugin, make } = setup(whoop.http, { seed: { client: CLIENT } })
     await job('whoop.fetch')
     expect(await call('whoop.dashboard')).toMatchObject({
       connected: false,
       snapshot: { status: 'not_connected' },
+    })
+    // Silas's tool answers with the one "not set up" error, and the status names the step (#206).
+    await expect(call('whoop.data')).rejects.toMatchObject({
+      code: 'not_set_up',
+      step: CONNECT_STEP,
+    })
+    expect(await plugin.status?.(make().ctx)).toEqual({
+      state: 'needs-setup',
+      step: CONNECT_STEP,
     })
     expect(whoop.calls).toEqual([])
   })

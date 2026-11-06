@@ -259,6 +259,19 @@ export const MasterView = z.object({
 export type MasterView = z.output<typeof MasterView>
 export const MastersView = z.object({ masters: z.array(MasterView) })
 
+/** A portal's state (#206): ready, needs setup with the one step, or failing with a cause. */
+export const PortalStatus = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('ready') }),
+  z.object({ state: z.literal('needs-setup'), step: z.string() }),
+  z.object({ state: z.literal('failing'), cause: z.string() }),
+])
+export type PortalStatus = z.output<typeof PortalStatus>
+
+/** GET /v1/portals/status (admins only, #206): each running portal's state. */
+export const PortalStates = z.object({
+  portals: z.array(z.object({ id: z.string(), name: z.string(), status: PortalStatus })),
+})
+
 export const AlertsView = z.object({
   telegram: z.object({ on: z.boolean(), chatSet: z.boolean() }),
   alerts: z.array(AlertView),

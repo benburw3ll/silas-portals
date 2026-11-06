@@ -4,7 +4,7 @@
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AiModel, May, OwnerProfile, PluginDef } from '@silas/sdk'
+import type { AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
@@ -17,6 +17,7 @@ import {
   todayPart,
 } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
+import { PortalStatuses } from '../plugins/status.ts'
 import { dayKey } from '../time.ts'
 import type { PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type TurnResult } from './loop.ts'
@@ -31,6 +32,7 @@ import {
   lateNote,
   toolGroups,
   userTurn,
+  withStatuses,
   type ToolGroup,
 } from './prompt.ts'
 import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
@@ -137,6 +139,8 @@ function calledPortals(sent: readonly ToolGroup[], called: readonly string[]): s
 
 export class Assistant {
   readonly store: AssistantStore
+  /** Each portal's state (#206): one that needs setup offers Silas no tools. */
+  readonly portals: PortalStatuses
   readonly #memory: ChatMemory
   readonly #host: PluginHost
   readonly #ai: AiService
@@ -156,6 +160,11 @@ export class Assistant {
     this.#now = deps.now ?? (() => new Date())
     this.#masters = deps.masters ?? new MasterStore(null)
     this.#terms = new PortalTermsCache({
+      host: deps.host,
+      log: this.#log,
+      ...(deps.bus === undefined ? {} : { bus: deps.bus }),
+    })
+    this.portals = new PortalStatuses({
       host: deps.host,
       log: this.#log,
       ...(deps.bus === undefined ? {} : { bus: deps.bus }),
@@ -188,8 +197,14 @@ export class Assistant {
    * charters and the owner's values in the plugins' order, and fitted to the per-turn limits.
    */
   #masterTexts(groups: readonly ToolGroup[], attached: ReadonlySet<string> | null): string[] {
+    // A portal that needs setup offers no tools, so its master names none to wait for (#206).
     const asks = new Map(
-      groups.map((g) => [g.key, g.tools.filter((t) => t.on && t.may === 'ask').map((t) => t.tool)]),
+      groups.map((g) => [
+        g.key,
+        g.setup === undefined
+          ? g.tools.filter((t) => t.on && t.may === 'ask').map((t) => t.tool)
+          : [],
+      ]),
     )
     const parts = this.#mastered(attached).flatMap((p) => {
       const master = p.manifest.master
@@ -214,14 +229,17 @@ export class Assistant {
 
   /**
    * The prompt and tools for these settings, as of now: every portal's tools, or only the
-   * `picked` portals' and core's own (#140). For the same settings and portals, the tools and
-   * the system prompt are the same byte for byte, so consecutive messages read the cache.
+   * `picked` portals' and core's own (#140). A portal that needs setup (`statuses`, #206) offers
+   * no tools, and the prompt names its step instead; none given: every portal is ready. For the
+   * same settings, portals and setup states, the tools and the system prompt are the same byte
+   * for byte, so consecutive messages read the cache.
    */
   prompt(
     settings: AssistantSettings = this.store.get(),
     picked: Selection | null = null,
+    statuses: ReadonlyMap<string, PortalStatus> = new Map(),
   ): AssistantPrompt {
-    const all = this.#groups(settings)
+    const all = withStatuses(this.#groups(settings), statuses)
     const attached = picked === null || picked.all ? null : new Set(picked.ids)
     const groups = all.filter((g) => isAttached(g.key, attached))
     return {
@@ -237,14 +255,15 @@ export class Assistant {
     }
   }
 
-  view(): AssistantView {
+  async view(): Promise<AssistantView> {
     const settings = this.store.get()
     const profile = this.#profile()
+    const statuses = await this.portals.all()
     return {
       settings,
       updatedAt: this.store.updatedAt,
       coreRules: coreRules(profile),
-      ...this.prompt(settings),
+      ...this.prompt(settings, null, statuses),
       userTurn: userTurn('<the message>', this.#now(), profile.timeZone),
     }
   }
@@ -343,6 +362,8 @@ export class Assistant {
     }
     const t0 = performance.now()
     const turns = settings.limits.memoryTurns
+    // Each portal's state, once per message (#206): from memory when it is fresh.
+    const statuses = await this.portals.all()
     // Once per message, before the first round: neither the portals nor the model change inside
     // a message. Only the portals the owner's own words name may move it up a model: not a
     // follow-up's, a quoted message's or a fallback's.
@@ -371,7 +392,7 @@ export class Assistant {
           }
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
-      prompt: this.prompt(settings, picked),
+      prompt: this.prompt(settings, picked, statuses),
       settings,
       history: await this.#memory.recent(channel, chat, turns),
       message: userTurn(
@@ -382,8 +403,11 @@ export class Assistant {
         opts.late?.sentAt,
         await todayPart(
           { host: this.#host, log: this.#log, masters: this.#masters },
-          this.#mastered(picked.all ? null : new Set(picked.ids)),
+          this.#host.registry.plugins.filter(
+            (p) => picked.all || picked.ids.includes(p.manifest.id),
+          ),
           day,
+          statuses,
         ),
       ),
       started: opts.started === true,

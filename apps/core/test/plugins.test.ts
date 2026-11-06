@@ -222,10 +222,18 @@ describe('PluginHost.call', () => {
       status: 500,
       error: 'action_failed',
     })
+    // With the issues (#206): where and what, never the value.
     expect(await host.call('a.wrong', {})).toEqual({
       ok: false,
       status: 500,
       error: 'invalid_output',
+      issues: [
+        {
+          path: ['n'],
+          code: 'invalid_type',
+          message: 'Invalid input: expected number, received NaN',
+        },
+      ],
     })
   })
 

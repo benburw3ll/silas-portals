@@ -1,3 +1,4 @@
+import { defineManifest, definePlugin, needsSetup, READY } from '@silas/sdk'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -70,6 +71,33 @@ describe('doctor', () => {
     const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
     await core.plugins.context('example', new AbortController().signal).blobs.put(bytes)
     expect(detail(await run(config), 'Plugin files')).toMatch(/^1 from 1 plugins, 0\.0 MB, in /)
+  })
+
+  it('says what each portal needs set up, from its own secrets (#206)', async () => {
+    const step = 'Store the sensor key with `cli secrets set sensor.key`.'
+    const sensor = definePlugin({
+      manifest: defineManifest({
+        id: 'sensor',
+        name: 'Sensor',
+        version: '0.1.0',
+        description: 'A room sensor.',
+        apiVersion: 1,
+      }),
+      status: async (ctx) => ((await ctx.secrets.has('key')) ? READY : needsSetup(step)),
+    })
+    const config = testConfig(home)
+    const started = await startCore(config, { stdout: false, plugins: [examplePlugin, sensor] })
+    await started.stop('prepared')
+    const check = async () =>
+      (await doctor(config, { plugins: [examplePlugin, sensor], nodeVersion: '26.13.0' })).filter(
+        (c) => c.name.startsWith('Portal '),
+      )
+    // Only the portals on in the home: the example is dev-only, so off.
+    expect(await check()).toEqual([
+      { name: 'Portal sensor', level: 'warn', detail: `needs setup: ${step}` },
+    ])
+    await setSecret(config, 'sensor.key', ['synthetic', 'sensor', 'value'].join('-'))
+    expect(await check()).toEqual([{ name: 'Portal sensor', level: 'ok', detail: 'ready' }])
   })
 
   it('warns about a missing export folder', async () => {

@@ -1,4 +1,4 @@
-import { ActionError, defineCommand, defineJob, definePlugin, implement } from '@silas/sdk'
+import { ActionError, defineCommand, defineJob, definePlugin, implement, READY } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
 import { addNote, ask, convert, echo, echoed, heartbeat, listNotes, nudge } from '../contract.ts'
 import { manifest } from '../manifest.ts'
@@ -11,6 +11,9 @@ const KG_PER_LB = 0.45359237
 export default definePlugin({
   manifest,
   knows,
+  // Its state (#206): nothing to connect, so always ready. A portal with an account reports
+  // needs-setup with the step, or failing with the cause, from what it stored.
+  status: () => READY,
   actions: [
     implement(echo, ({ text, times }, ctx) => {
       if (text.trim() === '') throw new ActionError('blank_text', 'The text is only whitespace.')

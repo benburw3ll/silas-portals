@@ -26,6 +26,7 @@ import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { pluginRoutes } from './routes/plugins.ts'
+import { portalRoutes } from './routes/portals.ts'
 import { profileRoutes } from './routes/profile.ts'
 import { telegramRoutes } from './routes/telegram.ts'
 import { serveUi, UI_DIR } from './ui.ts'
@@ -112,6 +113,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
+  v1.route('/portals', portalRoutes(deps.assistant.portals))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(
