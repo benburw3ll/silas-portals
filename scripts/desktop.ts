@@ -4,16 +4,18 @@
 //          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead.
 //   build  bundles core and the UI, builds the shell for release and puts a runnable copy in
 //          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle) and node.exe (this Node).
+//          core\build.json says which commit it is (scripts/lib/build-stamp.ts).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 // Rust builds share one target folder across worktrees: CARGO_TARGET_DIR, by default
 // %LOCALAPPDATA%\cargo-target\silas-portals.
 //   SILAS_HOME       dev's data home (default <repo>/.dev-home)
 //   SILAS_AI_CLIENT  dev's AI client: "anthropic" for real calls (default "fake")
 import { spawnSync } from 'node:child_process'
-import { copyFile, cp, mkdir, rm } from 'node:fs/promises'
+import { copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
+import { BUILD_FILE, type BuildStamp } from './lib/build-stamp.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const tauriDir = join(repo, 'apps', 'desktop', 'src-tauri')
@@ -64,7 +66,11 @@ switch (command) {
     await copyFile(join(targetDir, 'release', 'silas-portals.exe'), join(out, 'SilasPortals.exe'))
     await cp(join(repo, 'apps', 'core', 'dist'), join(out, 'core'), { recursive: true })
     await copyFile(process.execPath, join(out, 'node.exe'))
-    console.log(`Built ${join(out, 'SilasPortals.exe')}, with core\\ and node.exe beside it.`)
+    // The bundle step stamped core\ before anything was built; the staged folder carries it.
+    const stamp = JSON.parse(await readFile(join(out, 'core', BUILD_FILE), 'utf8')) as BuildStamp
+    console.log(
+      `Built ${join(out, 'SilasPortals.exe')} (build ${stamp.id}), with core\\ and node.exe beside it.`,
+    )
     break
   }
   case 'check': {
