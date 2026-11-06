@@ -128,7 +128,7 @@ export function checkCopy(file: string, opts: { prepare: boolean }): Promise<Cop
     })
     worker.once('error', (err) => {
       settled = true
-      reject(err)
+      reject(err instanceof Error ? err : new Error(String(err)))
     })
     worker.once('exit', (code) => {
       if (!settled) reject(new Error(`the database check stopped (exit ${String(code)})`))

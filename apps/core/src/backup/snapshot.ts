@@ -369,8 +369,9 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
       verifiedAt: new Date(),
     }
   } finally {
-    await rm(copy, { force: true }).catch(() => undefined)
-    await rm(`${copy}-journal`, { force: true }).catch(() => undefined)
+    for (const file of [copy, `${copy}-journal`, `${copy}-wal`, `${copy}-shm`]) {
+      await rm(file, { force: true }).catch(() => undefined)
+    }
   }
 }
 

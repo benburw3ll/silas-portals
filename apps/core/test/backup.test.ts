@@ -82,7 +82,11 @@ async function allFiles(dir: string): Promise<string[]> {
 }
 
 const plain = async function* (data: Buffer) {
-  for (let i = 0; i < data.length; i += 10_000) yield data.subarray(i, i + 10_000)
+  for (let i = 0; i < data.length; i += 10_000) {
+    await Promise.resolve()
+    yield data.subarray(i, i + 10_000)
+  }
+  if (data.length === 0) await Promise.resolve()
 }
 
 async function openAll(file: string, keys: Buffer[]): Promise<Buffer> {
@@ -116,7 +120,7 @@ describe('the sealed format', () => {
 
     await expect(openAll(file, [randomBytes(32)])).rejects.toThrow(WrongKeyError)
     await expect(async () => {
-      for await (const _ of readSealed(file, 'snapshot', [key])) break
+      await readSealed(file, 'snapshot', [key]).next()
     }).rejects.toThrow(/not a snapshot/)
 
     // A fresh salt per file: the same bytes sealed twice share nothing past the magic.

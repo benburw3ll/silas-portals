@@ -273,7 +273,7 @@ export function backupFolder(config: Config, arg: string | undefined): Promise<s
       )
     }
     const s = await stat(folder).catch(() => null)
-    if (s === null || !s.isDirectory()) {
+    if (!s?.isDirectory()) {
       throw new CliError(`${folder} isn't a folder: create it first (or plug the disk in).`)
     }
     const probe = join(folder, `.silas-portals-probe-${randomUUID().slice(0, 8)}.tmp`)
