@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, defineAction, defineManifest, definePlugin, implement } from '@silas/sdk'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { TOOL_ROUNDS } from '../src/assistant/loop.ts'
@@ -223,6 +223,198 @@ describe('the tool loop', () => {
   })
 })
 
+/** A chat's memory, as stored. */
+const remembered = (t: Awaited<ReturnType<typeof testApp>>) =>
+  t.db.sqlite.prepare('SELECT role, text FROM assistant_messages ORDER BY id').all()
+
+describe('a turn that stops midway', () => {
+  it('names what already ran, in its reply and in chat memory, when a cap stops it', async () => {
+    // The first round's reply costs more than a day's cap, so the second round is refused.
+    const t = await appWith(
+      script({
+        content: [
+          use('lights_status'),
+          use('lights_set', { room: 'kitchen', on: false }),
+          use('lights_broken'),
+        ],
+        usage: { outputTokens: 200_000 },
+      }),
+    )
+    const result = await ask(t, 'kitchen off')
+    expect(result.stop).toBe('cap')
+    expect(result.text).toMatch(/^⛔ This would pass the /)
+    expect(result.text).toContain(
+      '\n\nWhat ran before that:\n' +
+        '- Done: lights.set\n- Tried, but failed: lights.broken\n- Looked up: lights.status',
+    )
+    expect(t.fakeAi.requests).toHaveLength(1)
+    expect(remembered(t)).toEqual([
+      { role: 'user', text: 'kitchen off' },
+      { role: 'assistant', text: result.text },
+    ])
+  })
+
+  it('stops at its signal, and leaves a write that is running to finish', async () => {
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let cutOff: boolean | null = null
+    const blinds = definePlugin({
+      manifest: defineManifest({
+        id: 'blinds',
+        name: 'Blinds',
+        version: '0.1.0',
+        description: 'Window blinds.',
+        apiVersion: 1,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'blinds.close',
+            label: 'Close the blinds',
+            description: 'Closes them, slowly.',
+            input: z.object({}),
+            output: z.object({}),
+            mutates: true,
+          }),
+          async (_input, ctx) => {
+            started.resolve(undefined)
+            await release.promise
+            cutOff = ctx.signal.aborted
+            return {}
+          },
+        ),
+      ],
+    })
+    const t = await testApp({
+      plugins: [lights, blinds],
+      respond: script(
+        { content: [use('lights_set', { room: 'hall', on: false })] },
+        { content: [use('blinds_close')] },
+      ),
+    })
+    const deadline = new AbortController()
+    const asking = t.assistant.ask('telegram', '42', 'good night', deadline.signal)
+    await started.promise
+    // What AbortSignal.timeout() aborts with.
+    deadline.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    const result = await asking
+    expect(result).toMatchObject({
+      stop: 'deadline',
+      text:
+        '⚠️ This took too long, so I stopped.\n\nWhat ran before that:\n' +
+        '- Done: lights.set\n- May be done (no clear answer): Close the blinds',
+    })
+    expect(cutOff).toBeNull()
+    release.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(cutOff).toBe(false)
+    })
+    // The next turn's Claude sees what went through.
+    await t.assistant.ask('telegram', '42', 'try again', new AbortController().signal)
+    expect(t.fakeAi.requests.at(-1)?.messages.slice(0, -1)).toEqual([
+      { role: 'user', content: 'good night' },
+      { role: 'assistant', content: result.text },
+    ])
+
+    // A signal that fires during the AI call, before any tool: answered at once, not remembered.
+    const waiting = await appWith(
+      (_params, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            reject(signal.reason as Error)
+          })
+        }),
+    )
+    const stopping = new AbortController()
+    const pending = waiting.assistant.ask('hub', 'hub', 'hello', stopping.signal)
+    await vi.waitFor(() => {
+      expect(waiting.fakeAi.requests).toHaveLength(1)
+    })
+    stopping.abort(new Error('core is stopping'))
+    expect(await pending).toMatchObject({
+      stop: 'cancelled',
+      text:
+        '⚠️ I was stopped before I finished (core is stopping). ' +
+        'Nothing ran before that, so nothing was changed.',
+      ran: [],
+    })
+    expect(remembered(waiting)).toEqual([])
+  })
+
+  it('leaves out a call that never ran, and is unsure of a write whose result was refused', async () => {
+    const fan = definePlugin({
+      manifest: defineManifest({
+        id: 'fan',
+        name: 'Fan',
+        version: '0.1.0',
+        description: 'A ceiling fan.',
+        apiVersion: 1,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'fan.spin',
+            description: 'Spins the fan, and answers off contract.',
+            input: z.object({}),
+            output: z.object({ speed: z.number() }),
+            mutates: true,
+          }),
+          () => ({ speed: 'fast' }) as unknown as { speed: number },
+        ),
+      ],
+    })
+    const t = await testApp({
+      plugins: [lights, fan],
+      respond: (params, signal) =>
+        params.messages.length === 1
+          ? { content: [use('lights_set', { room: 3 }), use('fan_spin')] }
+          : new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                reject(signal.reason as Error)
+              })
+            }),
+    })
+    const caller = new AbortController()
+    const asking = t.assistant.ask('hub', 'hub', 'cool down', caller.signal)
+    await vi.waitFor(() => {
+      expect(t.fakeAi.requests).toHaveLength(2)
+    })
+    // The caller went away: a technical reason, which the reply doesn't quote.
+    caller.abort()
+    expect(await asking).toMatchObject({
+      stop: 'cancelled',
+      text:
+        '⚠️ I was stopped before I finished.\n\nWhat ran before that:\n' +
+        '- May be done (no clear answer): fan.spin',
+      tools: ['lights_set', 'fan_spin'],
+      ran: [{ tool: 'fan_spin', outcome: 'unsure' }],
+    })
+  })
+
+  it('throws an AI error as before when nothing ran, and says what ran when something did', async () => {
+    const fail = (): never => {
+      throw new Error('internal detail')
+    }
+    const none = await appWith(fail)
+    await expect(ask(none, 'hi')).rejects.toThrow('internal detail')
+    expect(remembered(none)).toEqual([])
+
+    const some = await appWith((params) =>
+      params.messages.length === 1
+        ? { content: [use('lights_set', { room: 'hall', on: true })] }
+        : fail(),
+    )
+    const result = await ask(some, 'hall on')
+    expect(result).toMatchObject({
+      stop: 'error',
+      text:
+        "⚠️ Something went wrong. The details are in core's log.\n\n" +
+        'What ran before that:\n- Done: lights.set',
+    })
+    expect(remembered(some)).toHaveLength(2)
+  })
+})
+
 describe('chat memory and limits', () => {
   it('remembers the last N questions and answers of each chat, as text', async () => {
     const t = await appWith((params) => ({ text: `Answer ${String(params.messages.length)}` }))
@@ -257,6 +449,7 @@ describe('chat memory and limits', () => {
       rounds: 0,
       usd: 0,
       stop: 'answered',
+      ran: [],
     })
     expect(t.fakeAi.requests).toHaveLength(before)
   })
