@@ -99,7 +99,7 @@ flowchart LR
 
 **Events**
 
-- Typed topics on the `/v1/events` WebSocket. Core keeps the last value per topic, so a widget gets the current state when it subscribes and never polls.
+- Typed topics on the `/v1/events` WebSocket. Core keeps the last value of each retained topic, in memory, so a widget gets the current state when it subscribes and never polls.
 
 **Jobs**
 
@@ -157,7 +157,7 @@ flowchart LR
 - **Chat doors are adapters.** A door carries a conversation: text, photos and button presses in; text, buttons and photos out. Telegram and the hub window's "Try it" box exist today. Web chat comes with O7, and the shared door interface is built with it (#101).
 - **MCP is a door of another kind** (#102, O3): the owner's Claude app does the thinking and calls the portals' tools directly, under the same tool switches and data classes.
 - **Telegram stays the everyday door,** the hub's own web chat becomes the private door, and MCP the door for long chats. ADR-0022 holds the comparison and says which door may carry which class of data by default.
-- **Portals reach each other through core,** not through Silas (#155). Silas speaks for a portal through its portal master (#142).
+- **Portals reach each other through core,** not through Silas ([ADR-0026](adr/0026-portals-talk-through-core.md), see "Plugins"). Silas speaks for a portal through its portal master (#142).
 - **A portal master is a charter, not an agent** ([ADR-0025](adr/0025-portal-masters.md)): data in the plugin's manifest in six parts (knows, wants, watches, nudges, may, learns) and two deterministic hooks, `dailyLine` and `met`. The plugin ships defaults that start off; the owner sets the values. Silas loads only the masters of the portals a message touches, in the cached system prompt, with each portal's day in the user turn. Core enforces `may` (auto, ask or never) whenever an action runs, and anything Silas learns waits for the owner's OK.
 
 **Assistant and Telegram today** (ADR-0011)
@@ -178,11 +178,18 @@ flowchart LR
 
 A plugin is the product unit: the widget(s), data, integrations and assistant tools for one area, such as Hue or Weight. Plugins are workspace packages compiled in at build time through generated `plugins.gen.ts` files; turning one on or off is a setting. A plugin declares:
 
-- **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, permissions, settings schema;
+- **manifest:** id, name, version, `apiVersion`, widgets (entry component, default size, design family), connections, `listens` and `uses` (its permissions to other portals), settings schema;
 - **contract:** zod schemas for actions, events and settings;
-- **server:** actions, jobs, alerts, and its own tables (`ctx.db`, named `<id>_...`) and migrations;
+- **server:** actions, jobs, alerts, listeners, and its own tables (`ctx.db`, named `<id>_...`) and migrations;
 - **ui:** React components rendered in a widget window;
 - **tests:** with synthetic fixtures only.
+
+**Portals talk through core** ([ADR-0026](adr/0026-portals-talk-through-core.md), built by #156 and #157). A portal reaches another only by name, never by importing its files or reading its tables:
+
+- **Declared:** the manifest's `listens` names other portals' event topics, and `uses` their action names, exactly. `pnpm check` fails on a name no plugin has, or an import of another plugin.
+- **Listening:** `definePlugin({ listeners })` runs code when a listed event arrives. `emit` only queues: each listener gets its events in order, one at a time, under its own time limit, at most once and in memory.
+- **Calling:** `ctx.call(name, input)` refuses a name not in `uses`, and runs the target through `PluginHost.call()` with its own context and checks, the owner's switch and `may`, and an audit row.
+- **Safe:** every delivery and call carries a cause, so chains stop at depth 5 and never reach AI when they began in an assistant turn or an automation. Automations (#109) and Silas use the same paths.
 
 `scripts/check-plugins.ts` verifies the wiring, and `pnpm new:plugin <id>` scaffolds a new plugin (the `create-plugin` skill).
 

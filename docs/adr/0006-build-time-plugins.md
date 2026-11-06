@@ -1,6 +1,6 @@
 # 0006. Plugins are compiled in at build time
 
-- Status: Accepted
+- Status: Accepted; permissions filled by [0026](0026-portals-talk-through-core.md)
 - Date: 2026-11-01
 - Deciders: Benny
 
