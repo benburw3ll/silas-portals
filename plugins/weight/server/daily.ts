@@ -12,5 +12,8 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     .orderBy(desc(entries.day))
     .limit(1)
   if (last === undefined) return null
-  return last.day === day ? 'Weighed in.' : `No weigh-in yet; the last was on ${last.day}.`
+  if (last.day === day) return 'Weighed in.'
+  // "Yet" only while the day is still going: a past day is over (#108).
+  const none = day === ctx.dayOf() ? 'No weigh-in yet' : 'No weigh-in'
+  return `${none}; the last was on ${last.day}.`
 }

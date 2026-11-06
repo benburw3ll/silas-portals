@@ -41,3 +41,20 @@ export function clockTime(at: Date, timeZone: string, ref: Date): string {
     ...(sameDay ? {} : { weekday: 'short' }),
   }).format(at)
 }
+
+/** A day key (YYYY-MM-DD) `n` calendar days later (earlier when negative). */
+export function addDays(day: string, n: number): string {
+  const at = new Date(`${day}T12:00:00Z`)
+  at.setUTCDate(at.getUTCDate() + n)
+  return at.toISOString().slice(0, 10)
+}
+
+/** A real calendar day written YYYY-MM-DD. */
+export const isDayKey = (s: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+  !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) &&
+  addDays(s, 0) === s
+
+/** A day key's weekday, short: "Tue". */
+export const dayName = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })

@@ -211,3 +211,23 @@ export const telegramUpdates = sqliteTable(
   },
   (t) => [index('telegram_updates_state').on(t.state)],
 )
+
+/**
+ * The daily summary (#108): one row per owner day, built after the day ends (`core.dailySummary`
+ * at 00:15, or `cli daily backfill`), with each portal's daily line (ADR-0025). `lines` maps a
+ * portal id to its line and its sensitivity class (#112; null until the catalog gives one). A
+ * portal with no line that day, or whose hook failed, has no entry. Today is never stored.
+ * Rebuilding a day replaces its row. Rows are kept as long as the database: a few hundred bytes a
+ * day.
+ */
+export interface DailyLine {
+  line: string
+  class: string | null
+}
+
+export const dailySummary = sqliteTable('daily_summary', {
+  /** The owner's day, YYYY-MM-DD, in their time zone. */
+  day: text('day').primaryKey(),
+  lines: text('lines', { mode: 'json' }).$type<Record<string, DailyLine>>().notNull(),
+  builtAt: text('built_at').notNull(),
+})

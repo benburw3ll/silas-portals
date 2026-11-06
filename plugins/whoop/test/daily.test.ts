@@ -21,11 +21,13 @@ function setup() {
 
 describe('the whoop master', () => {
   it('says when its data was last saved', async () => {
-    const { ctx, line } = setup()
+    const { plugin, ctx, line } = setup()
     expect(await line()).toBeNull()
     await ctx.db
       .insert(snapshots)
       .values({ id: 1, json: '{}', source: 'core', savedAt: '2026-03-04T08:00:00.000Z' })
     expect(await line()).toBe('WHOOP data last refreshed on 2026-03-04.')
+    // A day before the snapshot gets no line, never a later refresh's (#108).
+    expect(await plugin.knows?.dailyLine('2026-03-03', ctx)).toBeNull()
   })
 })

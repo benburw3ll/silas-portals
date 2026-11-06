@@ -21,8 +21,10 @@ function setup() {
 
 describe('the gratitude master', () => {
   it('counts the day’s entries', async () => {
-    const { ctx, line } = setup()
+    const { plugin, ctx, line } = setup()
     expect(await line()).toBe('No gratitude entries yet.')
+    // A past day is over: no "yet" (#108).
+    expect(await plugin.knows?.dailyLine('2026-03-04', ctx)).toBe('No gratitude entries.')
     for (const slot of [1, 2]) {
       await ctx.db
         .insert(entries)

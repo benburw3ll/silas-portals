@@ -1,0 +1,309 @@
+// The daily summary (#108): one row per owner day with each portal's daily line (ADR-0025),
+// built once the day is over, so Silas, the morning brief (#147) and the weekly review (#110)
+// read rows instead of calling each portal's tools. Lines are deterministic: each portal's own
+// tables, no AI. Today is never stored: `today()` asks the portals and keeps each answer for 5
+// minutes. Logs carry days, counts and timings, never a line.
+import { MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
+import { and, asc, gte, lte } from 'drizzle-orm'
+import { abortable } from '../abort.ts'
+import type { Db } from '../db/client.ts'
+import { dailySummary, type DailyLine } from '../db/schema/core.ts'
+import type { EventBus } from '../events/bus.ts'
+import type { Logger } from '../log.ts'
+import { cleanLine, hook, type DayLines } from '../masters/masters.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import { addDays, dayKey } from '../time.ts'
+
+export type { DailyLine }
+
+/** How long each portal's `dailyLine` may take when a past day is built. */
+export const DAILY_LINE_TIMEOUT_MS = 2_000
+/** How long today's live lines are kept. */
+export const TODAY_CACHE_MS = 5 * 60_000
+/** The past days a turn gets for each portal it touches. */
+export const TURN_DAYS = 7
+/** The most past days the nightly job catches up after a long sleep. */
+export const CATCH_UP_DAYS = 31
+/** The most days a backfill or a range may cover. */
+export const MAX_DAYS = 366
+
+export interface DailyRow {
+  day: string
+  /** Portal id → its line and class, in the plugins' order. No entry: no line that day. */
+  lines: Record<string, DailyLine>
+  /** When the row was built; null for today (computed live, never stored) or a day not built. */
+  builtAt: string | null
+}
+
+/**
+ * A line from outside the portals' masters, such as core's own line for nudges once #146 lands.
+ * It runs under the same time limit as a portal's, and one that fails is left out.
+ */
+export interface DailySource {
+  id: string
+  name: string
+  line: (day: string, signal: AbortSignal) => Promise<string | null>
+}
+
+/**
+ * Whether a line may go to AI context (#112). #112 decides it per sensitivity class; until it
+ * lands no portal declares a class, and an unclassified line may, as the portals' tools may.
+ * A classed line stays out until #112 says which classes may go.
+ */
+export const mayGoToAi = (line: DailyLine): boolean => line.class === null
+
+export interface DailySummaryDeps {
+  db: Db
+  /** The running portals, and their contexts for the hooks. */
+  host: Pick<PluginHost, 'context'> & {
+    readonly registry: { readonly plugins: readonly PluginDef[] }
+  }
+  log: Logger
+  /** The owner's time zone (the profile's), asked each time. */
+  timeZone: () => string
+  /** A portal's cached line for today is dropped when it says its data changed ("<id>.updated"). */
+  bus?: EventBus
+  sources?: readonly DailySource[]
+  now?: () => Date
+  /** Each line's limit when a day is built; DAILY_LINE_TIMEOUT_MS unless a test says. */
+  timeoutMs?: number
+}
+
+/** Who gives a line, and the line for a day within a limit: '' for none, late or failing. */
+interface LineMaker {
+  id: string
+  line: (day: string, timeoutMs: number, signal?: AbortSignal) => Promise<string>
+}
+
+/** The lines that say something, each with its class (#112; no portal declares one yet). */
+const withClass = (lines: readonly (readonly [string, string])[]): Record<string, DailyLine> =>
+  Object.fromEntries(
+    lines.filter(([, l]) => l !== '').map(([id, l]) => [id, { line: l, class: null }]),
+  )
+
+export class DailySummary {
+  readonly #db: Db
+  readonly #host: DailySummaryDeps['host']
+  readonly #log: Logger
+  readonly #timeZone: () => string
+  readonly #sources: readonly DailySource[]
+  readonly #now: () => Date
+  readonly #timeoutMs: number
+  /** Today's lines, per portal: the day and time each was asked, and its answer. */
+  readonly #live = new Map<string, { day: string; at: number; line: Promise<string> }>()
+
+  constructor(deps: DailySummaryDeps) {
+    this.#db = deps.db
+    this.#host = deps.host
+    this.#log = deps.log.child({ component: 'daily' })
+    this.#timeZone = deps.timeZone
+    this.#sources = deps.sources ?? []
+    this.#now = deps.now ?? (() => new Date())
+    this.#timeoutMs = deps.timeoutMs ?? DAILY_LINE_TIMEOUT_MS
+    // Only that portal's line is asked again, so a chatty one (usage sends one a minute) never
+    // makes a turn wait for the others.
+    for (const { id } of this.#makers()) {
+      deps.bus?.subscribe([`${id}.updated`], () => {
+        this.#live.delete(id)
+      })
+    }
+  }
+
+  /** Each running portal with a master and a daily line, then the other sources. */
+  #makers(): LineMaker[] {
+    const portals = this.#host.registry.plugins.flatMap((p): LineMaker[] => {
+      const knows = p.knows
+      if (knows === null || p.manifest.master === undefined) return []
+      const id = p.manifest.id
+      const line = async (day: string, timeoutMs: number, signal?: AbortSignal) => {
+        const opts = { timeoutMs, ...(signal === undefined ? {} : { signal }) }
+        const raw = await hook(
+          this.#host,
+          this.#log,
+          id,
+          'dailyLine',
+          (ctx) => knows.dailyLine(day, ctx),
+          opts,
+        )
+        return cleanLine(raw, id, this.#log)
+      }
+      return [{ id, line }]
+    })
+    const others = this.#sources.map((s): LineMaker => ({
+      id: s.id,
+      line: async (day, timeoutMs, signal) => {
+        const limit = AbortSignal.timeout(timeoutMs)
+        const stop = signal === undefined ? limit : AbortSignal.any([limit, signal])
+        try {
+          return cleanLine(await abortable(s.line(day, stop), stop), s.id, this.#log)
+        } catch (err) {
+          this.#log.warn(
+            { source: s.id, err: err instanceof Error ? err.name : 'unknown' },
+            'daily line left out',
+          )
+          return ''
+        }
+      },
+    }))
+    return [...portals, ...others]
+  }
+
+  /** Each line's owner and the name the owner knows it by. */
+  names(): Map<string, string> {
+    return new Map([
+      ...this.#host.registry.plugins.map((p) => [p.manifest.id, p.manifest.name] as const),
+      ...this.#sources.map((s) => [s.id, s.name] as const),
+    ])
+  }
+
+  /** The owner's day now. */
+  todayKey(): string {
+    return dayKey(this.#now(), this.#timeZone())
+  }
+
+  /**
+   * Builds a past day's row from every portal's line and stores it, replacing the day's row if
+   * there was one. Today and later are refused: today is never stored.
+   */
+  async build(day: string, signal?: AbortSignal): Promise<DailyRow> {
+    if (day >= this.todayKey()) throw new Error(`${day} isn't over yet, so it isn't stored`)
+    const t0 = performance.now()
+    const makers = this.#makers()
+    const lines = withClass(
+      await Promise.all(
+        makers.map(async (m) => [m.id, await m.line(day, this.#timeoutMs, signal)] as const),
+      ),
+    )
+    // Stopped midway (core stopping): no row with lines missing for that reason.
+    signal?.throwIfAborted()
+    const builtAt = this.#now().toISOString()
+    await this.#db.orm
+      .insert(dailySummary)
+      .values({ day, lines, builtAt })
+      .onConflictDoUpdate({ target: dailySummary.day, set: { lines, builtAt } })
+    this.#log.info(
+      {
+        day,
+        lines: Object.keys(lines).length,
+        of: makers.length,
+        ms: Math.round(performance.now() - t0),
+      },
+      'daily summary built',
+    )
+    return { day, lines, builtAt }
+  }
+
+  /**
+   * The nightly job's run (`core.dailySummary`): yesterday's row, and on a catch-up after the PC
+   * slept or was off, every day since the missed run (at most CATCH_UP_DAYS). Answers the days.
+   */
+  async nightly(scheduledFor: Date, signal: AbortSignal): Promise<string[]> {
+    const timeZone = this.#timeZone()
+    const last = addDays(dayKey(this.#now(), timeZone), -1)
+    const days: string[] = []
+    for (let d = addDays(dayKey(scheduledFor, timeZone), -1); d <= last; d = addDays(d, 1)) {
+      days.push(d)
+    }
+    const built = days.slice(-CATCH_UP_DAYS)
+    for (const day of built) await this.build(day, signal)
+    return built
+  }
+
+  /** `cli daily backfill`: the `days` days before today, oldest first, each one replaced. */
+  async backfill(days: number, signal?: AbortSignal): Promise<string[]> {
+    const today = this.todayKey()
+    const built: string[] = []
+    for (let n = Math.min(days, MAX_DAYS); n >= 1; n--) {
+      built.push((await this.build(addDays(today, -n), signal)).day)
+    }
+    return built
+  }
+
+  /** Today's lines, computed live and kept for TODAY_CACHE_MS. Never stored. */
+  async today(): Promise<DailyRow> {
+    const day = this.todayKey()
+    return { day, lines: await this.#today(day, null), builtAt: null }
+  }
+
+  /** `day`'s live lines, of only the portals in `only` (all when null), each cached on its own. */
+  async #today(day: string, only: ReadonlySet<string> | null): Promise<Record<string, DailyLine>> {
+    const at = this.#now().getTime()
+    const asked = this.#makers()
+      .filter((m) => only === null || only.has(m.id))
+      .map(async (m) => {
+        let live = this.#live.get(m.id)
+        if (live?.day !== day || at - live.at >= TODAY_CACHE_MS) {
+          // A turn waits for these, so each has a hook's usual second, not a build's two.
+          live = { day, at, line: m.line(day, MASTER_HOOK_TIMEOUT_MS) }
+          this.#live.set(m.id, live)
+        }
+        return [m.id, await live.line] as const
+      })
+    return withClass(await Promise.all(asked))
+  }
+
+  /** The stored rows from `from` to `to`, oldest first, read leniently (a hand edit). */
+  async rows(from: string, to: string): Promise<DailyRow[]> {
+    const rows = await this.#db.orm
+      .select()
+      .from(dailySummary)
+      .where(and(gte(dailySummary.day, from), lte(dailySummary.day, to)))
+      .orderBy(asc(dailySummary.day))
+    return rows.map((r) => ({ ...r, lines: cleanLines(r.lines) }))
+  }
+
+  /** One day's row: today's live, a past day's stored one, or null when it was never built. */
+  async day(day: string): Promise<DailyRow | null> {
+    if (day === this.todayKey()) return await this.today()
+    const [row] = await this.rows(day, day)
+    return row ?? null
+  }
+
+  /**
+   * Every day from `from` to `to` (no later than today), newest first: today live, the others
+   * stored, and a day never built with no lines and `builtAt` null.
+   */
+  async range(from: string, to: string): Promise<DailyRow[]> {
+    const today = this.todayKey()
+    const end = to > today ? today : to
+    const stored = new Map((await this.rows(from, end)).map((r) => [r.day, r]))
+    const days: DailyRow[] = []
+    for (let d = end; d >= from && days.length < MAX_DAYS; d = addDays(d, -1)) {
+      if (d === today) days.push(await this.today())
+      else days.push(stored.get(d) ?? { day: d, lines: {}, builtAt: null })
+    }
+    return days
+  }
+
+  /**
+   * What a Silas turn gets for the portals it touches (#140): today's line and the last
+   * TURN_DAYS days' stored ones, only those that may go to AI (#112). `day` is the turn's day.
+   * Only the touched portals are asked for today's line; none touched asks nothing.
+   */
+  async forTurn(ids: readonly string[], day: string): Promise<DayLines> {
+    if (ids.length === 0) return { today: new Map(), past: new Map() }
+    const touched = new Set(ids)
+    const fits = ([id, l]: [string, DailyLine]) => touched.has(id) && mayGoToAi(l)
+    const today = Object.entries(await this.#today(day, touched)).filter(fits)
+    const past = new Map<string, { day: string; line: string }[]>()
+    const rows = await this.rows(addDays(day, -TURN_DAYS), addDays(day, -1))
+    for (const row of rows.reverse()) {
+      for (const [id, l] of Object.entries(row.lines).filter(fits)) {
+        past.set(id, [...(past.get(id) ?? []), { day: row.day, line: l.line }])
+      }
+    }
+    return { today: new Map(today.map(([id, l]) => [id, l.line])), past }
+  }
+}
+
+/** Stored lines with whatever doesn't fit dropped, never an error. */
+function cleanLines(raw: unknown): Record<string, DailyLine> {
+  const lines: Record<string, DailyLine> = {}
+  if (typeof raw !== 'object' || raw === null) return lines
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const l = (typeof v === 'object' && v !== null ? v : {}) as { line?: unknown; class?: unknown }
+    if (typeof l.line !== 'string' || l.line === '') continue
+    lines[id] = { line: l.line, class: typeof l.class === 'string' ? l.class : null }
+  }
+  return lines
+}

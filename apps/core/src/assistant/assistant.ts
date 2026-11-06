@@ -6,6 +6,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
+import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
 import {
@@ -84,6 +85,11 @@ export interface AssistantDeps {
   store: AssistantStore
   /** The owner's values for the portal masters (ADR-0025); none: the shipped ones. */
   masters?: MasterStore
+  /**
+   * The daily summary (#108): a turn gets today's and the last days' lines of the portals it
+   * touches. Without it, today's lines are asked of each portal at each message.
+   */
+  daily?: DailySummary
   memory: ChatMemory
   host: PluginHost
   ai: AiService
@@ -149,6 +155,7 @@ export class Assistant {
   readonly #now: () => Date
   readonly #terms: PortalTermsCache
   readonly #masters: MasterStore
+  readonly #daily: DailySummary | undefined
 
   constructor(deps: AssistantDeps) {
     this.store = deps.store
@@ -159,6 +166,7 @@ export class Assistant {
     this.#profile = deps.profile
     this.#now = deps.now ?? (() => new Date())
     this.#masters = deps.masters ?? new MasterStore(null)
+    this.#daily = deps.daily
     this.#terms = new PortalTermsCache({
       host: deps.host,
       log: this.#log,
@@ -390,6 +398,14 @@ export class Assistant {
             sent.photo = true
             await send(photo, caption)
           }
+    const touched = this.#host.registry.plugins.filter(
+      (p) => picked.all || picked.ids.includes(p.manifest.id),
+    )
+    // Today's and the last days' lines from the daily summary (#108), for the touched portals.
+    const lines = await this.#daily?.forTurn(
+      touched.map((p) => p.manifest.id),
+      day,
+    )
     // Built once: every round, and a retry, send these same tools and system prompt.
     const input = {
       prompt: this.prompt(settings, picked, statuses),
@@ -403,11 +419,10 @@ export class Assistant {
         opts.late?.sentAt,
         await todayPart(
           { host: this.#host, log: this.#log, masters: this.#masters },
-          this.#host.registry.plugins.filter(
-            (p) => picked.all || picked.ids.includes(p.manifest.id),
-          ),
+          touched,
           day,
           statuses,
+          lines,
         ),
       ),
       started: opts.started === true,
