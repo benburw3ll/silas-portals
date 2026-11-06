@@ -59,11 +59,11 @@ function testClock() {
     waits: [] as number[],
     elapsed: 0,
     /** Called at the start of each wait, while the poller is in its failed state. */
-    onWait: () => {},
+    onWait: null as (() => void) | null,
     at: (ms: number) => new Date(START + ms).toISOString(),
     now: () => new Date(START + clock.elapsed),
     sleep: (ms: number) => {
-      clock.onWait()
+      clock.onWait?.()
       clock.waits.push(ms)
       clock.elapsed += ms
       return Promise.resolve()
