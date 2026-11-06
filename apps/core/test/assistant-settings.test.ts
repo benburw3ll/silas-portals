@@ -455,7 +455,7 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)
     expect(view.userTurn).toMatch(/^\[.+\]\n<the message>$/)
-    expect(view.coreRules).toHaveLength(6)
+    expect(view.coreRules).toHaveLength(7)
   })
 
   it('changes settings with a strict PATCH, and the prompt follows', async () => {

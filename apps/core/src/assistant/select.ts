@@ -1,0 +1,330 @@
+// Which portals a message touches (#140, ADR-0023), so it carries only their tools, and later
+// their portal masters (#143, #144). Deterministic first: the portals' names, keywords and terms
+// from the owner's data (room or habit names), read through one typo, in what the owner typed or,
+// when that names none, in the message they replied to. A message that names none follows the
+// chat's last turn, when that was under 10 minutes ago. Only a message with neither gets one small
+// Haiku call, charged to core:assistant as the feature "route". Every doubt sends all portals, as
+// before: a missing tool costs more than a few extra ones.
+//
+// Picked once per message, before the first round, and never changed inside the tool loop. Logs
+// carry portal ids and the reason; the message and the owner's terms stay out of them.
+import { ActionError, type AiModel } from '@silas/sdk'
+import { z } from 'zod'
+import { abortable } from '../abort.ts'
+import type { EventBus } from '../events/bus.ts'
+import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import { DEFAULT_MODEL, type AiService } from '../ai/service.ts'
+
+/** More portals than this matching a message sends them all. */
+export const MAX_PORTALS = 4
+/** The last turn's portals stay with a follow-up this long after it. */
+export const RECENT_MS = 10 * 60_000
+/** Words this long or longer match through one typo ("ligfhts" is "lights"). */
+export const FUZZY_MIN = 5
+/** The router: the cheapest model, a short answer, and its own feature in the ledger. */
+export const ROUTER_MODEL: AiModel = DEFAULT_MODEL
+export const ROUTER_MAX_TOKENS = 100
+export const ROUTE_FEATURE = 'route'
+/** How long a plugin's terms hook may take before the last terms it gave are used. */
+export const TERMS_TIMEOUT_MS = 1_000
+/** The most terms kept per portal, and the longest one. */
+const MAX_TERMS = 500
+const MAX_TERM_CHARS = 80
+
+/**
+ * Why a message got the portals it did.
+ * - `named`: its words name them (or the message it replies to does); `recent`: it names none,
+ *   and the chat's last turn, under RECENT_MS ago, named or used them.
+ * - `router` / `router-none`: the router picked some / none (core's own tools only).
+ * - Every portal: `many` (more than MAX_PORTALS named), `follow-up` (it names none and follows a
+ *   turn that left no portals, or too many), `few` (no more than MAX_PORTALS are on, so the
+ *   router isn't worth a call), `think` (/think with nothing named), `low-budget` (#141: no
+ *   router call), `router-failed` (an error, a cap, a stop or an answer that doesn't fit) and
+ *   `router-wide` (it picked more than half).
+ */
+export const SELECT_REASONS = [
+  'named',
+  'recent',
+  'router',
+  'router-none',
+  'many',
+  'follow-up',
+  'few',
+  'think',
+  'low-budget',
+  'router-failed',
+  'router-wide',
+] as const
+export type SelectReason = (typeof SELECT_REASONS)[number]
+
+/** A portal Silas has tools for, as selection sees it. */
+export interface PortalInfo {
+  id: string
+  name: string
+  /** Its one-line description, for the router. */
+  about: string
+  keywords: readonly string[]
+}
+
+export interface Selection {
+  /** The portals picked, in the plugins' order: every candidate when `all`. */
+  ids: string[]
+  all: boolean
+  reason: SelectReason
+  /** The portals the message names (or, naming none, the message it replies to). */
+  named: string[]
+  /** How many portals what the owner typed names: the only count that may escalate (#139). */
+  typed: number
+  /** What the router call cost, in US dollars; 0 when there was none. */
+  usd: number
+}
+
+/** The router's pick: some ids, none, or null when it failed; and what the call cost. */
+export interface Routed {
+  ids: string[] | null
+  usd: number
+}
+
+/** Picks portals for a message the words didn't place. */
+export type Router = (portals: readonly PortalInfo[]) => Promise<Routed>
+
+export interface SelectInput {
+  /** What the owner typed. */
+  text: string
+  /** The message the owner replied to, if any: its names count only when `text` names none. */
+  quoted?: string
+  /** The portals that are on and have tools, in the plugins' order. */
+  portals: readonly PortalInfo[]
+  /** Terms from the owner's data, by portal id. */
+  terms: ReadonlyMap<string, readonly string[]>
+  /**
+   * What the chat's last turn left for a follow-up, when it was under RECENT_MS ago: the portals
+   * it named or used, or none (`[]`). Null when there was no such turn.
+   */
+  recent: readonly string[] | null
+  /** /think: the owner asked for depth, so a message nothing names gets every portal. */
+  think?: boolean
+  /** Low-budget mode (#141): no router call. */
+  lowBudget?: boolean
+  router: Router
+}
+
+/** A message's or a term's words: lowercase letters and digits, split on everything else. */
+export const words = (s: string): string[] =>
+  s
+    .normalize('NFKC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w !== '')
+
+const singular = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)
+
+/** At most one insertion, deletion, substitution or swap of neighbours between a and b. */
+export function oneEdit(a: string, b: string): boolean {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  if (a.length === b.length) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)
+  }
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1)
+}
+
+/**
+ * A message word matches a term's word exactly, as a plural, or through one typo when the term's
+ * word is long enough. A typo keeps the first letter, so "right" and "night" aren't "light".
+ */
+export const wordMatches = (word: string, term: string): boolean =>
+  word === term ||
+  singular(word) === singular(term) ||
+  (term.length >= FUZZY_MIN && word.startsWith(term.charAt(0)) && oneEdit(word, term))
+
+/** The message's words contain the term's words, in order and next to each other. */
+export function hasTerm(message: readonly string[], term: readonly string[]): boolean {
+  if (term.length === 0) return false
+  for (let i = 0; i + term.length <= message.length; i++) {
+    if (term.every((t, k) => wordMatches(message[i + k] ?? '', t))) return true
+  }
+  return false
+}
+
+/** Everything that names a portal: its name, its id, its keywords and the owner's terms. */
+const termsOf = (p: PortalInfo, owned: readonly string[]): string[][] =>
+  [p.name, p.id, ...p.keywords, ...owned].map(words).filter((t) => t.length > 0)
+
+/** The portals a message names, in the plugins' order. */
+export function namedPortals(
+  text: string,
+  portals: readonly PortalInfo[],
+  terms: ReadonlyMap<string, readonly string[]>,
+): string[] {
+  const message = words(text)
+  return portals
+    .filter((p) => termsOf(p, terms.get(p.id) ?? []).some((t) => hasTerm(message, t)))
+    .map((p) => p.id)
+}
+
+/**
+ * The portals a message touches, and why (see SelectReason). A message that names portals gets
+ * those alone, so a chat that moves from one portal to the next carries one at a time.
+ */
+export async function touchedPortals(input: SelectInput): Promise<Selection> {
+  const { portals } = input
+  const typed = namedPortals(input.text, portals, input.terms)
+  // A reply that names nothing ("turn it off") takes the names of the message it quotes, unless
+  // that names more than a few: then it's no guide, and the router gets both texts.
+  const quoted =
+    typed.length === 0 && input.quoted !== undefined
+      ? namedPortals(input.quoted, portals, input.terms)
+      : []
+  const named = typed.length > 0 ? typed : quoted.length <= MAX_PORTALS ? quoted : []
+  const pick = (ids: string[], reason: SelectReason, usd = 0): Selection => ({
+    ids,
+    all: false,
+    reason,
+    named,
+    typed: typed.length,
+    usd,
+  })
+  const every = (reason: SelectReason, usd = 0): Selection => ({
+    ...pick(
+      portals.map((p) => p.id),
+      reason,
+      usd,
+    ),
+    all: true,
+  })
+  if (named.length > MAX_PORTALS) return every('many')
+  if (named.length > 0) return pick(named, 'named')
+  if (input.recent !== null) {
+    const recent = portals.map((p) => p.id).filter((id) => input.recent?.includes(id) === true)
+    // A follow-up to a turn that left nothing to go on ("yes" after every portal) gets them all.
+    return recent.length === 0 || recent.length > MAX_PORTALS
+      ? every('follow-up')
+      : pick(recent, 'recent')
+  }
+  if (input.think === true) return every('think')
+  if (input.lowBudget === true) return every('low-budget')
+  if (portals.length <= MAX_PORTALS) return every('few')
+  const routed = await input.router(portals)
+  if (routed.ids === null) return every('router-failed', routed.usd)
+  const ids = portals.map((p) => p.id).filter((id) => routed.ids?.includes(id) === true)
+  if (ids.length > portals.length / 2) return every('router-wide', routed.usd)
+  return pick(ids, ids.length === 0 ? 'router-none' : 'router', routed.usd)
+}
+
+/**
+ * What a turn leaves for a follow-up (#140): the portals the message named and those whose tools
+ * it called. A follow-up that named none and called none keeps the portals it followed. Never
+ * the whole set it was given, so it doesn't grow from one message to the next.
+ */
+export function leftForFollowUp(picked: Selection, called: readonly string[]): string[] {
+  const left = new Set([...picked.named, ...called])
+  if (left.size === 0 && picked.reason === 'recent') return picked.ids
+  return picked.ids.filter((id) => left.has(id))
+}
+
+/** What the router is told: the portals, one line each, and how to answer. */
+export const routerSystem = (portals: readonly PortalInfo[]): string =>
+  `You sort messages to an assistant by the areas of the owner's life ("portals") they need tools from. The portals:
+${portals.map((p) => `- ${p.id}: ${p.name}, ${p.about}`).join('\n')}
+
+Answer with the ids of the portals whose data or actions the message needs, usually one. Answer with none for a greeting, thanks, or a question no portal's data answers. Never pick a portal just in case.`
+
+/**
+ * The router: one Haiku call with structured output, charged to core:assistant as "route", under
+ * the caps like any call. Any failure (an error, a cap, a refusal, a stop, an answer that isn't
+ * the schema's) is null, which sends every portal.
+ */
+export function aiRouter(deps: {
+  ai: AiService
+  log: Logger
+  text: string
+  signal: AbortSignal
+}): Router {
+  return async (portals) => {
+    const ids = portals.map((p) => p.id) as [string, ...string[]]
+    const schema = z.object({ portals: z.array(z.enum(ids)) })
+    try {
+      const reply = await deps.ai.askJson(
+        'assistant',
+        schema,
+        {
+          model: ROUTER_MODEL,
+          system: routerSystem(portals),
+          messages: [{ role: 'user', content: `<message>\n${deps.text}\n</message>` }],
+          maxTokens: ROUTER_MAX_TOKENS,
+        },
+        deps.signal,
+        ROUTE_FEATURE,
+      )
+      return { ids: reply.output.portals, usd: reply.usd }
+    } catch (err) {
+      // A code, never the message or Claude's reply.
+      const code = err instanceof ActionError ? err.code : 'failed'
+      deps.log.warn({ code }, 'portal router failed, sending every portal')
+      return { ids: null, usd: 0 }
+    }
+  }
+}
+
+/**
+ * Terms from the owner's data per portal (the plugins' `terms` hooks): asked for once, kept in
+ * memory, and asked for again at the next message after the plugin emits "<id>.updated". A hook
+ * that fails or takes too long keeps the terms it gave last. Never logged.
+ */
+export class PortalTermsCache {
+  readonly #host: PluginHost
+  readonly #log: Logger
+  readonly #terms = new Map<string, readonly string[]>()
+  readonly #stale = new Set<string>()
+
+  constructor(deps: { host: PluginHost; log: Logger; bus?: EventBus }) {
+    this.#host = deps.host
+    this.#log = deps.log
+    for (const p of deps.host.registry.plugins) {
+      if (p.terms === null) continue
+      const id = p.manifest.id
+      this.#stale.add(id)
+      deps.bus?.subscribe([`${id}.updated`], () => this.#stale.add(id))
+    }
+  }
+
+  /** Every portal's terms, the changed ones asked for first. */
+  async get(): Promise<ReadonlyMap<string, readonly string[]>> {
+    const ids = [...this.#stale]
+    this.#stale.clear()
+    await Promise.all(ids.map((id) => this.#load(id)))
+    return this.#terms
+  }
+
+  async #load(id: string): Promise<void> {
+    const hook = this.#host.registry.plugins.find((p) => p.manifest.id === id)?.terms ?? null
+    if (hook === null) return
+    const signal = AbortSignal.timeout(TERMS_TIMEOUT_MS)
+    try {
+      // As a call for the assistant: a hook that asks for AI is refused (#138).
+      const ctx = this.#host.context(id, signal, { action: `${id}.terms`, via: 'assistant' })
+      const got = await abortable(Promise.resolve(hook(ctx)), signal)
+      this.#terms.set(
+        id,
+        got
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim().slice(0, MAX_TERM_CHARS))
+          .filter((t) => t !== '')
+          .slice(0, MAX_TERMS),
+      )
+    } catch (err) {
+      // Asked again at the next message; until then, the terms it gave last.
+      this.#stale.add(id)
+      // The plugin's id and the error's name only: terms are the owner's data.
+      this.#log.warn(
+        { plugin: id, err: err instanceof Error ? err.name : 'unknown' },
+        'portal terms failed',
+      )
+    }
+  }
+}

@@ -17,6 +17,8 @@ export interface UsageEntry {
   stop: string
   /** The usage is the worst case, because the call ended before Claude reported it. */
   estimated: boolean
+  /** What the call was for, such as "route" (#140); absent when the caller doesn't say. */
+  feature?: string
 }
 
 export interface Spend {
@@ -80,6 +82,7 @@ export class SqliteLedger implements Ledger {
       usd: e.usd,
       stop: e.stop,
       estimated: e.estimated,
+      feature: e.feature ?? null,
     })
   }
 }

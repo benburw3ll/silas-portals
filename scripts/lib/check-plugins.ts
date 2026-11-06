@@ -241,7 +241,7 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
 
 /** What a plugin's server entry must export, as far as these checks look. */
 interface LoadedPlugin {
-  manifest?: { id?: unknown; name?: unknown; experimental?: unknown }
+  manifest?: { id?: unknown; name?: unknown; experimental?: unknown; keywords?: unknown }
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
 }
@@ -313,6 +313,36 @@ export function experimentalProblems(value: unknown): string[] {
   return []
 }
 
+/** The most keywords a manifest may list, and the longest one. */
+export const MAX_KEYWORDS = 30
+export const MAX_KEYWORD_CHARS = 40
+
+/**
+ * Problems with a manifest's `keywords` (#140), when it has them: lowercase words, one to three
+ * each, every one once. A message with one gets the portal's tools.
+ */
+export function keywordProblems(value: unknown): string[] {
+  if (value === undefined) return []
+  const why = 'the manifest\'s "keywords" must be'
+  if (!Array.isArray(value)) return [`${why} a list of words`]
+  if (value.length > MAX_KEYWORDS) return [`${why} at most ${String(MAX_KEYWORDS)} words`]
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const k of value as unknown[]) {
+    const ok =
+      typeof k === 'string' &&
+      k.length <= MAX_KEYWORD_CHARS &&
+      /^[\p{Ll}\p{N}]+(?:[ -][\p{Ll}\p{N}]+){0,2}$/u.test(k)
+    if (!ok) {
+      problems.push(
+        `${why} lowercase words, one to three each, at most ${String(MAX_KEYWORD_CHARS)} characters: "${String(k)}" isn't`,
+      )
+    } else if (seen.has(k)) problems.push(`${why} listed once each: "${k}" repeats`)
+    else seen.add(k)
+  }
+  return problems
+}
+
 /**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
@@ -333,6 +363,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
     problems.push(`the manifest's id is "${String(def.manifest?.id)}", but the folder is "${id}"`)
   }
   problems.push(...experimentalProblems(def.manifest?.experimental))
+  problems.push(...keywordProblems(def.manifest?.keywords))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

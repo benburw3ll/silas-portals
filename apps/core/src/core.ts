@@ -237,6 +237,7 @@ async function startLocked(
     assistant = new Assistant({
       store: assistantStore,
       memory: new ChatMemory(db),
+      bus,
       host: plugins,
       ai,
       log,

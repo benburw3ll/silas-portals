@@ -94,7 +94,7 @@ export {
   PLUGIN_ID,
   QUALIFIED_NAME,
 } from './names.ts'
-export { definePlugin, type PluginDef } from './plugin.ts'
+export { definePlugin, type PluginDef, type PortalTerms } from './plugin.ts'
 export {
   canonicalTimeZone,
   ExportFolders,

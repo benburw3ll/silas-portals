@@ -82,6 +82,8 @@ export const aiUsage = sqliteTable(
     stop: text('stop').notNull(),
     /** The usage is the worst case, because the call ended before Claude reported it. */
     estimated: integer('estimated', { mode: 'boolean' }).notNull(),
+    /** What the call was for, such as "route" (#140, #137); null for rows that don't say. */
+    feature: text('feature'),
   },
   (t) => [index('ai_usage_day').on(t.day)],
 )
@@ -128,6 +130,11 @@ export const assistantMessages = sqliteTable(
     role: text('role', { enum: ['user', 'assistant'] }).notNull(),
     text: text('text').notNull(),
     at: text('at').notNull(),
+    /**
+     * On an answer: the portal ids its turn used (#140), so a short follow-up keeps them. Null
+     * when it used none, on questions, and on rows from before.
+     */
+    portals: text('portals', { mode: 'json' }).$type<string[]>(),
   },
   (t) => [index('assistant_messages_chat').on(t.channel, t.chat, t.id)],
 )

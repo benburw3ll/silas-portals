@@ -562,6 +562,9 @@ describe('chat memory and limits', () => {
       ran: [],
       model: null,
       reason: null,
+      portals: [],
+      allPortals: false,
+      portalReason: null,
     })
     expect(t.fakeAi.requests).toHaveLength(before)
   })
@@ -582,6 +585,9 @@ describe('chat memory and limits', () => {
         stop: 'answered',
         model: 'claude-haiku-5-5',
         reason: 'plain',
+        portals: ['lights'],
+        allPortals: true,
+        portalReason: 'few',
       },
     })
     expect((await post('assistant.reset', t.admin)).status).toBe(200)

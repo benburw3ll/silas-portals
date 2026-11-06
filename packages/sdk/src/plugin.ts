@@ -1,6 +1,7 @@
 import type { ActionImpl } from './action.ts'
 import type { AlertDef } from './alert.ts'
 import type { CommandDef } from './command.ts'
+import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
 import type { JobDef } from './job.ts'
 import type { PluginManifest } from './manifest.ts'
@@ -20,7 +21,17 @@ export interface PluginDef {
   readonly alerts: readonly AlertDef[]
   /** Folder of the plugin's drizzle-kit migrations (tables named "<id>_..."), if it has tables. */
   readonly migrations: URL | null
+  /** Words from the owner's data that mean this portal (see `PortalTerms`), if it has any. */
+  readonly terms: PortalTerms | null
 }
+
+/**
+ * Words from the owner's data that mean this portal, such as room names or habit names and their
+ * aliases: a message with one of them gets this portal's tools (#140). Core asks once, keeps them
+ * in memory, and asks again after the plugin emits its "<id>.updated" event. Read the plugin's
+ * own data only: no AI and no network. Core never logs them.
+ */
+export type PortalTerms = (ctx: PluginContext) => Promise<readonly string[]> | readonly string[]
 
 export function definePlugin(def: {
   manifest: PluginManifest
@@ -30,6 +41,7 @@ export function definePlugin(def: {
   commands?: readonly CommandDef[]
   alerts?: readonly AlertDef[]
   migrations?: URL
+  terms?: PortalTerms
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -39,5 +51,6 @@ export function definePlugin(def: {
     commands: def.commands ?? [],
     alerts: def.alerts ?? [],
     migrations: def.migrations ?? null,
+    terms: def.terms ?? null,
   }
 }

@@ -28,6 +28,12 @@ export interface PluginManifest {
    * private API): one sentence on why, shown wherever plugins are listed.
    */
   experimental?: string
+  /**
+   * Generic words for this portal besides its name, such as "light", "lamp" and "scene": a
+   * message with one of them gets this portal's tools (#140). Lowercase, one to three words
+   * each. Words from the owner's own data (room or habit names) come from `terms` instead.
+   */
+  keywords?: readonly string[]
 }
 
 export function defineManifest(manifest: PluginManifest): PluginManifest {

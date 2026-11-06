@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   description:
     "Recovery, strain and sleep from WHOOP's developer API (v2), with HRV, resting heart rate and a 7-day chart.",
   apiVersion: SDK_API_VERSION,
+  keywords: ['recovery', 'strain', 'sleep', 'slept', 'hrv', 'heart rate', 'workout'],
   // WHOOP's registered redirect URI, http://localhost:8767/callback (ADR-0016).
   callbackPorts: [8767],
 })
