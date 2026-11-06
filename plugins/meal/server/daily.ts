@@ -1,6 +1,7 @@
 // The meal portal's daily line (ADR-0025): how much of a day's plan was checked off, from its
 // own tables. An ended day reads its history record (what End day saved); the meal day in
-// progress counts its ticks against what is due. Ticks are kept by weekday ("Mon".."Sun") for
+// progress counts its ticks against what is due, on the owner's today only. Ticks are kept by
+// weekday ("Mon".."Sun") for
 // the week in progress, so a date is matched through the week's state, never against them.
 // Like a finished day, the count leaves out optional items (#207).
 import type { PluginContext } from '@silas/sdk'
@@ -33,6 +34,9 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
     .orderBy(desc(history.id))
     .limit(1)
   if (ended !== undefined) return fromRecord(ended.record)
+  // The meal day moves only on End day, so it can be yesterday's still. A past day isn't
+  // counted from its ticks: the nightly row would keep a half-ticked day for good.
+  if (day !== ctx.dayOf()) return null
   const [s] = await ctx.db.select().from(state).where(eq(state.id, 1))
   if (s === undefined || dayDate(s.week, s.cur as Day) !== day) return null
   const [version] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)

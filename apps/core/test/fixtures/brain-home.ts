@@ -24,9 +24,9 @@ import { entries as weighIns } from '../../../../plugins/weight/server/schema.ts
 export const TODAY = '2030-03-15'
 export const NOW = new Date(`${TODAY}T18:00:00.000Z`)
 
-/** The one question, which names all three portals ("soda" is the habit's name). */
+/** The one question, which names all three portals ("Zorbles" is the habit's name). */
 export const QUESTION =
-  'This past week, did my soda slips line up with my meal plan, and did my weight move?'
+  'This past week, did my Zorbles slips line up with my meal plan, and did my weight move?'
 
 /** The three portals it touches, in the plugins' order, by id and by the name the owner sees. */
 export const TOUCHED = [
@@ -36,7 +36,7 @@ export const TOUCHED = [
 ] as const
 
 /** The habit, with a limit of 2 a day for the whole fortnight. */
-export const HABIT = { id: 'hab0soda', name: 'Soda', limit: 2 } as const
+export const HABIT = { id: 'hab0zorb', name: 'Zorbles', limit: 2 } as const
 
 /** Six foods a day count; the optional one doesn't. */
 export const PLAN = {
@@ -52,7 +52,7 @@ export const MEAL_ITEMS = 6
 
 export interface FixtureDay {
   day: string
-  /** Sodas had, and urges waited out. */
+  /** Zorbles had, and urges waited out. */
   had: number
   waited: number
   /** Meal items checked off, of MEAL_ITEMS. */
@@ -153,7 +153,7 @@ export async function seedBrainHome(db: PluginDb): Promise<void> {
       createdAt: at('2030-02-28', 9),
       archivedAt: null,
     }),
-    // Urges waited out in the morning, sodas had from noon.
+    // Urges waited out in the morning, Zorbles had from noon.
     db.insert(habitLog).values(
       DAYS.flatMap((d) =>
         [
