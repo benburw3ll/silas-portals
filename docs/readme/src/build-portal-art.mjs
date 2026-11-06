@@ -45,21 +45,28 @@ const stars = (w, h, count) =>
     const r = i % 13 === 0 ? 1.35 : 0.55
     return `<circle cx="${x}" cy="${y}" r="${r}" fill="#d9e8ff" opacity="${i % 9 === 0 ? '.45' : '.16'}"/>`
   }).join('')
-// Silas is a little signal runner: squared helmet, visor, jacket, arms and boots.
-// His silhouette stays distinct when the README image is scaled down by GitHub.
+// Silas is a mad scientist gremlin: pointed ears, impossible hair, oversized
+// goggles, a crooked grin, lab coat, gloves and boots. Keep the silhouette bold
+// enough to read inside a GitHub README image.
 const sprite = () => `<g id="silas-figure">
-  <ellipse cx="0" cy="2" rx="30" ry="5" fill="#03050b" opacity=".72"/>
-  <path d="M-19-55l-9 9-4 22 9 4 9-15M18-54l10 10 2 18-9 5-8-15" fill="#222b3b" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-18-40l-4 24 10 3 12-3 12 3 10-3-4-24-8-9h-20z" fill="#263347" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-8-36h16v16H-8z" fill="#e9a65c" opacity=".88"/><path d="M-5-33h10M-5-29h10M-5-25h7" stroke="#402b31" stroke-width="2"/>
-  <path d="M-20-17l-8 13 13 3 13-14M20-17l8 13-13 3L2-15" fill="#1a2333" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-31-3l16 2M31-3L15-1" stroke="#f6bc79" stroke-width="5" stroke-linecap="square"/>
-  <path d="M-18-69l8-9h21l8 9 3 26-9 9h-26l-9-9z" fill="#354050" stroke="${gold}" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M-13-63h26l3 13-5 8h-22l-5-8z" fill="#0c1426" stroke="#7bc9cf" stroke-width="1.4"/>
-  <path d="M-10-55h7M3-55h7" stroke="${gold}" stroke-width="4" stroke-linecap="square"/>
-  <path d="M-4-47h8" stroke="#7bc9cf" stroke-width="2"/>
-  <path d="M-25-59l-7-5M25-59l7-5" stroke="${gold}" stroke-width="2"/>
-  <circle cx="34" cy="-67" r="2.5" fill="#7bc9cf"/>
+  <ellipse cy="3" rx="31" ry="5" fill="#03050b" opacity=".72"/>
+  <path d="M-13-18l-6 15 13 2 6-15M12-18l7 15-13 2-6-15" fill="#263042" stroke="${gold}" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-22-3l17 2M22-3L5-1" stroke="${gold}" stroke-width="5" stroke-linecap="square"/>
+  <path d="M-17-44l-12 6-6 19 10 5 9-13M17-44l12 6 6 19-10 5-9-13" fill="#efe3cf" stroke="#41414a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-18-45l-7 34 13-2 12 2 12-2 13 2-7-34-9-8H-9z" fill="#efe3cf" stroke="#555160" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-11-48l11 14 11-14M0-34v21" fill="none" stroke="#736d74" stroke-width="2"/>
+  <path d="M-6-27h5m-5 7h5" stroke="#d35668" stroke-width="2.5"/>
+  <path d="M8-31h9v8H8z" fill="#283c49" stroke="${gold}" stroke-width="1"/><path d="M10-27h5m-3-2v4" stroke="#7bd6ce" stroke-width="1"/>
+  <path d="M-31-19l-7 6 8 5 7-7M31-19l7 6-8 5-7-7" fill="#8eaf91" stroke="#345457" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M-20-63l-21-6 7 18 14 1M20-63l21-6-7 18-14 1" fill="#88a990" stroke="#345457" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M-22-67l7-8h30l7 8-2 21-10 8h-20l-10-8z" fill="#92b49a" stroke="#345457" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-23-65l-3-10 10 4 5-15 7 10 8-14 5 13 11-7-2 13 8-2-6 12-10-5-6 5-8-4-7 6-5-6z" fill="#e4dfd5" stroke="#6d6a76" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M-18-62h36" stroke="#6b636b" stroke-width="3"/>
+  <circle cx="-9" cy="-57" r="8" fill="#18303d" stroke="${gold}" stroke-width="3"/>
+  <circle cx="9" cy="-57" r="8" fill="#18303d" stroke="${gold}" stroke-width="3"/>
+  <path d="M-16-60l5-3M2-60l5-3" stroke="#7bd6ce" stroke-width="2"/>
+  <path d="M-7-43q8 6 16-2" fill="none" stroke="#263942" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M8-42l4-3" stroke="#f2e8d4" stroke-width="1.4"/>
 </g>`
 const arch = (x, y, w, h, color, label, detail, id) => {
   const d = `M${x} ${y + h}V${y + 96}C${x} ${y - 30} ${x + w} ${y - 30} ${x + w} ${y + 96}V${y + h}`
@@ -92,7 +99,7 @@ const arch = (x, y, w, h, color, label, detail, id) => {
 {
   const w = 960,
     h = 500
-  const svg = `${open(w, h, 'Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas walking between them')}
+  const svg = `${open(w, h, 'Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas the mad scientist gremlin moving between them')}
     <style>
       @keyframes roam {
         0%, 6%, 100% { transform: translate(166px, 437px) scale(1); opacity: 1 }
@@ -115,10 +122,12 @@ const arch = (x, y, w, h, color, label, detail, id) => {
       @keyframes wake-two { 0%, 25%, 52%, 100% { opacity: .22 } 29%, 44% { opacity: .95 } }
       @keyframes wake-three { 0%, 50%, 76%, 100% { opacity: .22 } 54%, 70% { opacity: .95 } }
       @keyframes wake-silas { 0%, 13%, 22%, 38%, 47%, 64%, 73%, 100% { opacity: .18 } 18%, 43%, 69% { opacity: .9 } }
+      @keyframes think { 0%, 100% { transform: translateY(0); opacity: .42 } 50% { transform: translateY(-7px); opacity: .9 } }
       @media (prefers-reduced-motion: no-preference) {
         #silas-run { animation: roam 24s ease-in-out infinite }
         #silas-figure { animation: step .38s ease-in-out infinite }
         #silas-aura { animation: wake-silas 24s ease-in-out infinite }
+        #logic-trail { animation: think 1.9s ease-in-out infinite }
         #portal-substance-1 { animation: wake-one 24s ease-in-out infinite }
         #portal-substance-2 { animation: wake-two 24s ease-in-out infinite }
         #portal-substance-3 { animation: wake-three 24s ease-in-out infinite }
@@ -139,10 +148,16 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     <path d="M38 440h884" stroke="${gold}" stroke-opacity=".42" stroke-dasharray="2 5"/>
     <g id="silas-run" transform="translate(166 437)">
       <ellipse id="silas-aura" cx="0" cy="-39" rx="43" ry="50" fill="none" stroke="${gold}" stroke-width="7" opacity=".18" filter="url(#halo)"/>
-      <path d="M-56-47h15m-8 12h10m-29 8h14" stroke="${gold}" stroke-width="2" stroke-opacity=".6"/>
-      <path d="M-51-42l4-4m-15 22l5-4" stroke="#7bc9cf" stroke-width="2" stroke-opacity=".8"/>
+      <g id="logic-trail" opacity=".5">
+        <path d="M-68-56h19v15h11M38-38h12v-17h15" fill="none" stroke="#7bc9cf" stroke-width="1.6"/>
+        <circle cx="-68" cy="-56" r="3" fill="${gold}"/><circle cx="65" cy="-55" r="3" fill="${gold}"/>
+        ${txt(-71, -69, '0 1', 9, gold, 'letter-spacing="2"')}
+        ${txt(42, -68, 'IF', 10, gold, 'font-weight="700"')}
+        ${txt(-65, -19, '∧', 15, '#7bc9cf')}
+        ${txt(46, -19, 'THEN', 9, '#7bc9cf', 'font-weight="700"')}
+      </g>
       ${sprite()}
-      ${txt(37, -61, 'SILAS', 10, gold, 'font-weight="700" letter-spacing="1"')}
+      ${txt(43, -80, 'SILAS', 10, gold, 'font-weight="700" letter-spacing="1"')}
     </g>
     ${txt(922, 483, 'THE OTHER FIVE ARE JUST AROUND THE CORNER  →', 10, muted, 'text-anchor="end" letter-spacing=".5"')}
   </svg>`
@@ -171,7 +186,7 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     </g>`
     })
     .join('')
-  const svg = `${open(w, h, 'Silas Portals illustrated hub screen: eight portal destinations, a Lights room and a Silas conversation')}
+  const svg = `${open(w, h, 'Silas Portals illustrated hub screen: eight portal destinations, a Lights room, the gremlin scientist Silas and his conversation')}
     <rect width="960" height="600" fill="url(#night)"/>
     ${stars(w, h, 75)}
     <rect x="15" y="15" width="930" height="570" rx="16" fill="#0b101d" stroke="#40506a" stroke-opacity=".55"/>
