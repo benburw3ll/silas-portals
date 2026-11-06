@@ -78,6 +78,10 @@ export function createApp(deps: AppDeps): Hono {
       apiVersion: API_VERSION,
       build: deps.build ?? BUILD,
       telegram: deps.telegram.status().state,
+      // The poller's cause and since when (#195), for `cli doctor` and the hub's notice. Core's
+      // own words, never the token or the chat.
+      telegramReason: deps.telegram.status().reason,
+      telegramSince: deps.telegram.status().stateSince,
       uptimeMs: Date.now() - deps.startedAt,
     }),
   )
