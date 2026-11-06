@@ -72,5 +72,9 @@ export function unreadLine(kind: MessageKind): string {
 export function quotedOf(m: TgMessage): string | undefined {
   const words = (m.reply_to_message?.text ?? m.reply_to_message?.caption)?.trim()
   if (words === undefined || words === '') return undefined
-  return words.length <= QUOTE_CHARS ? words : `${words.slice(0, QUOTE_CHARS).trimEnd()}…`
+  // Cut by code points, so an emoji on the boundary is never split in half.
+  const points = Array.from(words)
+  return points.length <= QUOTE_CHARS
+    ? words
+    : `${points.slice(0, QUOTE_CHARS).join('').trimEnd()}…`
 }

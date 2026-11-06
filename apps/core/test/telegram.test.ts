@@ -18,7 +18,7 @@ import {
   TelegramNotConfigured,
   telegramClient,
 } from '../src/telegram/client.ts'
-import { EDITED_LINE, FAILED_LINE } from '../src/telegram/kinds.ts'
+import { EDITED_LINE, FAILED_LINE, QUOTE_CHARS, quotedOf } from '../src/telegram/kinds.ts'
 import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -719,8 +719,16 @@ describe('Every kind the owner sends (#196)', () => {
     expect(asked[1]).toMatch(/^"what is in the fridge\?" \| /)
   })
 
-  it('answers an edit with one line and does not run it', async () => {
-    const { client, asked } = await owned()
+  it('answers an edit with one line and does not run it; a live location gets none', async () => {
+    const { service, client, asked } = await owned()
+    client.push({
+      update_id: next++,
+      edited_message: {
+        message_id: 4,
+        chat: { id: CHAT, type: 'private' },
+        location: { latitude: 1.5, longitude: 2.5 },
+      },
+    })
     client.push({
       update_id: next++,
       edited_message: {
@@ -731,9 +739,10 @@ describe('Every kind the owner sends (#196)', () => {
       },
     })
     await vi.waitFor(() => {
-      expect(client.sent).toHaveLength(1)
+      expect(client.sent.length).toBeGreaterThan(0)
     })
-    expect(client.sent[0]?.text).toBe(EDITED_LINE)
+    await service.idle()
+    expect(client.sent.map((m) => m.text)).toEqual([EDITED_LINE])
     expect(asked).toEqual([])
   })
 
@@ -750,6 +759,16 @@ describe('Every kind the owner sends (#196)', () => {
     })
     expect(client.sent[1]?.text).toBe(FAILED_LINE)
     expect(service.status()).toMatchObject({ state: 'polling', failures: 0 })
+  })
+
+  it('cuts a long quote by code points, never through an emoji', () => {
+    const words = `${'a'.repeat(QUOTE_CHARS - 1)}🌿 and more`
+    const quote = quotedOf({
+      message_id: 1,
+      chat: { id: CHAT, type: 'private' },
+      reply_to_message: { text: words },
+    })
+    expect(quote).toBe(`${'a'.repeat(QUOTE_CHARS - 1)}🌿…`)
   })
 
   it('parses leniently, and keeps an update it cannot read as its id', () => {

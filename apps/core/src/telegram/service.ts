@@ -274,7 +274,8 @@ export class TelegramService {
     try {
       await this.#receive(u, kind)
     } catch (err) {
-      this.#log.error({ kind, err }, 'a Telegram update failed')
+      // The error only: whose update it was isn't known yet, so not even its kind.
+      this.#log.error({ err }, 'a Telegram update failed')
       // Only to the chat last seen as the owner's: never a stranger.
       const chat = chatOf(u)
       if (chat !== undefined && chat === this.#owner)
@@ -288,7 +289,7 @@ export class TelegramService {
     const q = u.callback_query
     const chat = chatOf(u)
     if (chat === undefined) {
-      this.#log.info({ kind }, 'skipped a Telegram update with no chat')
+      this.#log.info('skipped a Telegram update with no chat')
       return
     }
     let { chatId } = await this.#store.get()
@@ -323,9 +324,14 @@ export class TelegramService {
         )
       }
     } else if (u.edited_message !== undefined) {
-      // Edits aren't run again: the owner sends the message anew.
-      this.#log.info({ kind }, 'an edited Telegram message, not run')
-      this.#enqueue(chat, kind, () => sendReply(this.#client, chat, { text: EDITED_LINE }))
+      // Edits aren't run again: the owner sends the message anew. Only an edit of words gets the
+      // line: a live location arrives as an edit every few seconds, and those get none.
+      const edited = u.edited_message
+      const of = kindOf(edited)
+      this.#log.info({ kind, of }, 'an edited Telegram message, not run')
+      if (wordsOf(edited) !== undefined) {
+        this.#enqueue(chat, kind, () => sendReply(this.#client, chat, { text: EDITED_LINE }))
+      }
     } else if (q !== undefined) {
       const { id, data = '' } = q
       this.#enqueue(chat, kind, () => this.#dispatch.callback(chat, u, id, data, signal))
