@@ -364,6 +364,8 @@ async function startLocked(
       log.info({ reason }, 'core stopping')
       unwatch()
       backStop.abort()
+      // Telegram's stop lets a running answer finish (#202) while the back line gets its time.
+      const telegramStopped = telegram.stop()
       // A send stuck inside Telegram must not hold the quit up: two seconds at most.
       let backTimer: NodeJS.Timeout | undefined
       await Promise.race([
@@ -373,7 +375,7 @@ async function startLocked(
         }),
       ])
       clearTimeout(backTimer)
-      await telegram.stop()
+      await telegramStopped
       await scheduler.stop()
       // A clean stop is the last moment core was alive.
       await alive().catch((err: unknown) => {

@@ -103,7 +103,12 @@ export class PluginCommands {
     const limited = AbortSignal.any([AbortSignal.timeout(def.timeoutMs), signal])
     let reply: CommandReply
     try {
-      reply = await abortable(def.run(arg, this.#host.context(pluginId, limited)), limited)
+      // Noted like an action call, so one a crash cuts off is reported, not repeated (#202).
+      const name = `/${def.command}`
+      const call = { action: name, label: name, writes: true }
+      reply = await this.#host.watched(call, limited, () =>
+        abortable(def.run(arg, this.#host.context(pluginId, limited)), limited),
+      )
     } catch (err) {
       if (timedOut(limited)) {
         throw new ActionError('timeout', `/${def.command} took too long to answer.`, 503)

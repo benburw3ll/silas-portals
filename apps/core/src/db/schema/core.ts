@@ -178,3 +178,29 @@ export const confirms = sqliteTable('confirms', {
   expires: text('expires').notNull(),
   state: text('state', { enum: CONFIRM_STATES }).notNull(),
 })
+
+/**
+ * Every Telegram update core took in, and how far it got (#202): `waiting` until its lane starts
+ * it, `running` while it runs, `done` once it ended. After a start, waiting ones are answered and
+ * a running one (cut off by a stop or a crash) is reported, never run again. `payload` is the
+ * update as Telegram sent it, owner's words included: it stays in this table, and is blanked once
+ * the update is done. `ran` is what its action calls came to so far, as JSON (labels, whether
+ * they write, outcomes; never their input). Done rows go a day after they came in, any row after
+ * 7 days.
+ */
+export const TELEGRAM_UPDATE_STATES = ['waiting', 'running', 'done'] as const
+
+export const telegramUpdates = sqliteTable(
+  'telegram_updates',
+  {
+    /** Telegram's update_id. */
+    id: integer('id').primaryKey(),
+    payload: text('payload'),
+    received: text('received').notNull(),
+    /** It came in a poll that took what waited for core: its presses count as late (#86). */
+    backlog: integer('backlog', { mode: 'boolean' }).notNull(),
+    state: text('state', { enum: TELEGRAM_UPDATE_STATES }).notNull(),
+    ran: text('ran').notNull().default('[]'),
+  },
+  (t) => [index('telegram_updates_state').on(t.state)],
+)

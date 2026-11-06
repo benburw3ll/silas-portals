@@ -23,6 +23,7 @@ import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage } from '../plugins/registry.ts'
 import {
   TelegramError,
@@ -58,6 +59,8 @@ const utf8 = new TextEncoder()
 /** What core and plugin code need of the plugin host, without importing it (no cycle). */
 export interface AlertHost {
   context(pluginId: string, signal: AbortSignal): PluginContext
+  /** Notes the press like an action call, so one a crash cuts off is reported (#202). */
+  watched?: PluginHost['watched']
 }
 
 /** One alert as GET /v1/alerts and `cli alerts list` show it. */
@@ -358,8 +361,14 @@ export class AlertService implements AlertButtons {
     const limited = AbortSignal.any([AbortSignal.timeout(def.buttonTimeoutMs), signal])
     let answer: AlertAnswer
     try {
-      const ctx = this.#host().context(ownerOf(def.name), limited)
-      answer = checkAnswer(await abortable(def.onButton({ key: row.key, button }, ctx), limited))
+      const host = this.#host()
+      const run = () =>
+        abortable(
+          def.onButton({ key: row.key, button }, host.context(ownerOf(def.name), limited)),
+          limited,
+        )
+      const call = { action: def.name, label: `“${button}” on an alert`, writes: true }
+      answer = checkAnswer(await (host.watched?.(call, limited, run) ?? run()))
     } catch (err) {
       const ms = Math.round(performance.now() - t0)
       if (err instanceof ActionError) {
