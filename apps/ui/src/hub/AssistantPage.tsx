@@ -374,7 +374,9 @@ const STATE_TEXT: Record<string, string> = {
   starting: 'Starting',
   polling: 'Polling',
   'no-token': 'No bot token',
+  unauthorized: 'Bot token refused',
   conflict: 'Conflict',
+  'rate-limited': 'Slowed down by Telegram',
   error: 'Retrying after an error',
   stopped: 'Stopped',
 }
