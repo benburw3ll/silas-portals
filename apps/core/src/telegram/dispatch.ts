@@ -4,15 +4,26 @@
 // - /reset, /rules, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
+// - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts).
 // Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
 // reply. A tool's chat photo goes to the chat before the assistant's answer. Logs record the
 // command's name, how it came and lengths, never the text.
+//
+// Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
+// press made while core was away, is "late": a question to Silas runs with every call that would
+// change something held for a Run button, and a command, a claimed message or a button press is
+// asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
+// /start, /rules) just answer.
 import { ActionError } from '@silas/sdk'
+import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
-import { cancelText } from '../assistant/loop.ts'
+import { cancelText, type HeldCall } from '../assistant/loop.ts'
+import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
+import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
+import { ago } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
 import {
@@ -76,6 +87,31 @@ export const commandName = (text: string): string =>
     ? 'ask'
     : '/' + (/^\/([a-z_]{1,32})(?:@\S*)?(?:\s|$)/i.exec(text)?.[1]?.toLowerCase() ?? '?')
 
+/**
+ * Why a message or press is late (#86): a message sent `ageMs` before it was handled, or a press
+ * made while core was away (Telegram doesn't say when a button was pressed).
+ */
+export type Late = { sentAt: Date; ageMs: number } | { sentAt: null; ageMs: null }
+export const PRESSED_AWAY: Late = { sentAt: null, ageMs: null }
+
+/** Questions about late commands and alert presses (confirm/service.ts kinds). */
+const COMMAND_KIND = 'command'
+const ALERT_PRESS_KIND = 'alert-press'
+const CommandPayload = z.object({ command: z.string(), arg: z.string() })
+const AlertPressPayload = z.object({
+  data: z.string(),
+  messageId: z.number().nullable(),
+  photo: z.boolean(),
+})
+
+/** How much of a late command a question shows. */
+const SHOWN_CHARS = 200
+const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${s.slice(0, SHOWN_CHARS)}…` : s)
+
+/** How a late message or press is introduced. */
+const lateLead = (late: Late): string =>
+  late.sentAt === null ? 'You pressed this while I was away' : `This came in ${ago(late.ageMs)} ago`
+
 export interface DispatchDeps {
   client: TelegramClient
   assistant: Assistant
@@ -84,6 +120,11 @@ export interface DispatchDeps {
   commands?: PluginCommands | null
   /** Alerts' buttons (ADR-0015); none when not given. */
   alerts?: AlertButtons | null
+  /**
+   * Core's questions (#86), which late commands, presses and held calls are asked with. Without
+   * them, nothing late runs: the owner is asked to send it again.
+   */
+  confirms?: ConfirmService | null
 }
 
 export class TelegramDispatch {
@@ -92,6 +133,7 @@ export class TelegramDispatch {
   readonly #log: Logger
   readonly #commands: PluginCommands | null
   readonly #alerts: AlertButtons | null
+  readonly #confirms: ConfirmService | null
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -99,6 +141,39 @@ export class TelegramDispatch {
     this.#log = deps.log
     this.#commands = deps.commands ?? null
     this.#alerts = deps.alerts ?? null
+    this.#confirms = deps.confirms ?? null
+    // Run on a late command: the command, now, with its answer as a message of its own.
+    this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
+      const { command, arg } = CommandPayload.parse(payload)
+      const t0 = performance.now()
+      const name: LogName = { command: commandName(command), via: 'button' }
+      try {
+        await deliver(this.#client, chat, await this.#run(chat, command, arg, signal), this.#log)
+      } catch (err) {
+        await this.#failed(chat, name, err, t0, signal)
+      }
+      return `▶ Ran <code>${esc(clip(`${command} ${arg}`.trim()))}</code>. The answer is below.`
+    })
+    // Run on a late alert press: the press, now; the alert's own message shows its answer.
+    this.#confirms?.on(ALERT_PRESS_KIND, async (payload, _button, { chat, signal }) => {
+      const { data, messageId, photo } = AlertPressPayload.parse(payload)
+      const message =
+        messageId === null
+          ? undefined
+          : {
+              message_id: messageId,
+              chat: { id: chat, type: 'private' },
+              ...(photo ? { photo: [] } : {}),
+            }
+      if (this.#alerts === null) return 'That button no longer works.'
+      await this.#alerts.press(chat, message, data, signal)
+      return '▶ Pressed it. The alert shows the answer.'
+    })
+  }
+
+  /** Drops old questions (#86). Never throws. */
+  async prune(): Promise<void> {
+    await this.#confirms?.prune()
   }
 
   /** What the assistant is called now (its settings), for the replies core writes itself. */
@@ -124,8 +199,13 @@ export class TelegramDispatch {
     return !t.startsWith('/') || TURN_COMMANDS.has(commandName(t))
   }
 
-  /** The same for a button: one of core's that carries such a command. Alerts' buttons don't. */
+  /**
+   * The same for a button: one of core's that carries such a command, or any answer to core's
+   * questions (#86), whose Run may reset chat memory, ask Silas or run Silas's held calls, so
+   * never beside a turn. Alerts' buttons don't.
+   */
   buttonNeedsTurn(data: string): boolean {
+    if (data.startsWith(CONFIRM_CALLBACK)) return true
     return data.startsWith(CORE_CALLBACK) && this.needsTurn(data.slice(CORE_CALLBACK.length))
   }
 
@@ -141,7 +221,10 @@ export class TelegramDispatch {
     return data.startsWith(ALERT_CALLBACK) ? (this.#alerts?.limitMs?.() ?? 0) : 0
   }
 
-  /** A text message from the allowed chat, or the command a button carries. */
+  /**
+   * A text message from the allowed chat, or the command a button carries. `late` when it was
+   * sent over 5 minutes ago, or pressed while core was away (#86).
+   */
   async message(
     chat: number,
     text: string,
@@ -149,6 +232,7 @@ export class TelegramDispatch {
     from: 'text' | 'button' = 'text',
     /** The words of the message this one replies to, as context for Silas (#196). */
     quoted?: string,
+    late: Late | null = null,
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = {
@@ -156,8 +240,10 @@ export class TelegramDispatch {
       via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
     }
     let reply: Reply
+    // Messages that go after the reply: an old question's held calls, with their buttons.
+    const after: Reply[] = []
     try {
-      reply = await this.#command(chat, text, signal, name, quoted)
+      reply = await this.#command(chat, text, signal, name, quoted, late, after)
     } catch (err) {
       await this.#failed(chat, name, err, t0, signal)
       return
@@ -165,26 +251,53 @@ export class TelegramDispatch {
     // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to
     // run it again, and deliver logs it.
     const sent = await deliver(this.#client, chat, reply, this.#log)
+    for (const next of after) await deliver(this.#client, chat, next, this.#log)
     this.#log.info(
-      { ...name, ok: true, sent, ms: Math.round(performance.now() - t0), inChars: text.length },
+      {
+        ...name,
+        ok: true,
+        sent,
+        ms: Math.round(performance.now() - t0),
+        inChars: text.length,
+        ...(late === null ? {} : { lateMs: late.ageMs ?? 'away' }),
+      },
       'telegram message',
     )
   }
 
   /**
    * A button press in the allowed chat. The service answered the press when it arrived, so the
-   * button stopped spinning; this runs what it asks for.
+   * button stopped spinning; this runs what it asks for. A press made while core was away
+   * (`late`, #86) runs nothing until the owner says so again.
    */
-  async callback(chat: number, update: TgUpdate, data: string, signal: AbortSignal): Promise<void> {
+  async callback(
+    chat: number,
+    update: TgUpdate,
+    data: string,
+    signal: AbortSignal,
+    late = false,
+  ): Promise<void> {
+    const message = update.callback_query?.message
     if (data.startsWith(CORE_CALLBACK)) {
       // Core's own buttons, and plugins', carry a command: "wb:/rules".
-      await this.message(chat, data.slice(CORE_CALLBACK.length), signal, 'button')
+      const command = data.slice(CORE_CALLBACK.length)
+      await this.message(chat, command, signal, 'button', undefined, late ? PRESSED_AWAY : null)
+      return
+    }
+    if (data.startsWith(CONFIRM_CALLBACK) && this.#confirms !== null) {
+      const t0 = performance.now()
+      try {
+        await this.#confirms.press(chat, message, data, signal, late)
+      } catch (err) {
+        await this.#failed(chat, { command: 'confirm', via: 'button' }, err, t0, signal)
+      }
       return
     }
     if (data.startsWith(ALERT_CALLBACK) && this.#alerts !== null) {
       const t0 = performance.now()
       try {
-        await this.#alerts.press(chat, update.callback_query?.message, data, signal)
+        if (late) await this.#askAlertPress(chat, message, data)
+        else await this.#alerts.press(chat, message, data, signal)
       } catch (err) {
         await this.#failed(chat, { command: 'alert', via: 'button' }, err, t0, signal)
       }
@@ -201,6 +314,8 @@ export class TelegramDispatch {
     signal: AbortSignal,
     name: LogName,
     quoted: string | undefined,
+    late: Late | null,
+    after: Reply[],
   ): Promise<Reply> {
     const trimmed = text.trim()
     const commands = this.#commands
@@ -210,9 +325,12 @@ export class TelegramDispatch {
       if (commands !== null && claimed !== null) {
         name.command = `/${claimed.command.def.command}`
         name.via = 'claim'
+        if (late !== null) {
+          return await this.#askFirst(`/${claimed.command.def.command}`, claimed.arg, trimmed, late)
+        }
         return await commands.run(claimed.command, claimed.arg, signal)
       }
-      return await this.#ask(chat, trimmed, signal, quoted)
+      return await this.#ask(chat, trimmed, signal, quoted, false, late, after)
     }
     const [first = '', ...rest] = trimmed.split(/\s+/)
     const cmd = first.toLowerCase().replace(/@.*$/, '')
@@ -225,18 +343,47 @@ export class TelegramDispatch {
         return { text: plugins === null ? text : `${text}\n\n${plugins}` }
       }
       case '/ask':
-        return arg === ''
-          ? { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
-          : await this.#ask(chat, arg, signal, quoted)
       case '/think':
-        return arg === ''
-          ? { text: 'Usage: /think &lt;question&gt; — asks with the larger model.' }
-          : await this.#ask(chat, arg, signal, quoted, true)
+        if (arg === '') {
+          return {
+            text:
+              cmd === '/ask'
+                ? 'Usage: /ask &lt;question&gt; — or just type a question.'
+                : 'Usage: /think &lt;question&gt; — asks with the larger model.',
+          }
+        }
+        // A press has no time to show Silas, so it is asked about like any other command.
+        if (late?.sentAt === null) return await this.#askFirst(cmd, arg, trimmed, late)
+        return await this.#ask(chat, arg, signal, quoted, cmd === '/think', late, after)
+      case '/reset':
+        if (late !== null) return await this.#askFirst(cmd, arg, trimmed, late)
+        return await this.#run(chat, cmd, arg, signal)
+      case '/rules':
+        return this.#rules()
+      default: {
+        if (late !== null && commands?.find(cmd.slice(1)) !== undefined) {
+          return await this.#askFirst(cmd, arg, trimmed, late)
+        }
+        return await this.#run(chat, cmd, arg, signal)
+      }
+    }
+  }
+
+  /**
+   * Runs a command that changes something: /reset, a plugin's, or (from a late press's Run)
+   * /ask or /think, under the turn's deadline.
+   */
+  async #run(chat: number, cmd: string, arg: string, signal: AbortSignal): Promise<Reply> {
+    const commands = this.#commands
+    switch (cmd) {
       case '/reset':
         await this.#assistant.reset('telegram', String(chat))
         return { text: '🧹 Conversation memory cleared.' }
-      case '/rules':
-        return this.#rules()
+      case '/ask':
+      case '/think': {
+        const limited = AbortSignal.any([signal, AbortSignal.timeout(this.turnMs())])
+        return await this.#ask(chat, arg, limited, undefined, cmd === '/think', null, [])
+      }
       default: {
         const plugin = commands?.find(cmd.slice(1))
         if (commands !== null && plugin !== undefined)
@@ -246,12 +393,38 @@ export class TelegramDispatch {
     }
   }
 
+  /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */
+  async #askFirst(command: string, arg: string, shown: string, late: Late): Promise<Reply> {
+    const what = `${lateLead(late)}: <code>${esc(clip(shown))}</code>.`
+    if (this.#confirms === null) return { text: `${what} Send it again to run it.` }
+    const buttons = await this.#confirms.ask(COMMAND_KIND, { command, arg })
+    return { text: `${what} Run it now?`, buttons }
+  }
+
+  /** The question for an alert's button pressed while core was away (#86). */
+  async #askAlertPress(chat: number, message: TgMessage | undefined, data: string): Promise<void> {
+    const button = esc(clip(data.split(':')[2] ?? ''))
+    const what = `You pressed “${button}” on an alert while I was away.`
+    if (this.#confirms === null) {
+      await deliver(this.#client, chat, { text: `${what} Press it again to run it.` }, this.#log)
+      return
+    }
+    const buttons = await this.#confirms.ask(ALERT_PRESS_KIND, {
+      data,
+      messageId: message?.message_id ?? null,
+      photo: message?.photo !== undefined,
+    })
+    await deliver(this.#client, chat, { text: `${what} Run it now?`, buttons }, this.#log)
+  }
+
   async #ask(
     chat: number,
     question: string,
     signal: AbortSignal,
     quoted: string | undefined,
-    think = false,
+    think: boolean,
+    late: Late | null,
+    after: Reply[],
   ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
@@ -262,15 +435,35 @@ export class TelegramDispatch {
     // plain text.
     const sendPhoto: PhotoSender = (photo, caption) =>
       sendReply(this.#client, chat, { text: caption === undefined ? '' : esc(caption), photo })
+    const sentAt = late?.sentAt ?? null
     try {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
         ...(quoted === undefined ? {} : { quoted }),
         think,
+        ...(sentAt === null ? {} : { late: { sentAt } }),
       })
+      const held = result.held ?? []
+      if (held.length > 0) after.push(await this.#heldQuestion(held, late))
       return { text: md2html(result.text) }
     } finally {
       clearInterval(timer)
+    }
+  }
+
+  /** The held calls of an old question, with Run and Cancel (#86). */
+  async #heldQuestion(held: readonly HeldCall[], late: Late | null): Promise<Reply> {
+    const lead = late === null ? 'I held' : `${lateLead(late)}, so I held`
+    const lines = [`${lead} what would change something:`, ...heldLines(held)]
+    if (this.#confirms === null) return { text: [...lines, 'Send it again to run it.'].join('\n') }
+    try {
+      const buttons = await this.#confirms.ask(HELD_KIND, heldPayload(held))
+      return { text: [...lines, 'Run it now?'].join('\n'), buttons }
+    } catch (err) {
+      this.#log.error({ err, held: held.length }, 'could not keep held calls for a Run button')
+      return {
+        text: [...lines, "I couldn't keep them for a Run button: send it again."].join('\n'),
+      }
     }
   }
 

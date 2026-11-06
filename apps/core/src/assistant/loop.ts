@@ -61,6 +61,19 @@ export interface ToolRun {
   outcome: 'done' | 'failed' | 'unsure'
 }
 
+/**
+ * A tool call an old message's turn kept back (#86): it changes something, so it waits for the
+ * owner's Run button instead of running. Exactly what Claude asked for: the input is checked
+ * against the action's contract here, and again when it runs.
+ */
+export interface HeldCall {
+  /** The tool, as Claude names it. */
+  tool: string
+  action: string
+  label: string
+  input: unknown
+}
+
 export interface TurnResult {
   /** The answer, as Claude wrote it (light Markdown), or why there is none. */
   text: string
@@ -71,6 +84,8 @@ export interface TurnResult {
   stop: TurnStop
   /** What each tool call that reached its action came to, in order. */
   ran: ToolRun[]
+  /** The calls kept back for the owner's OK, in order and each once; absent when none. */
+  held?: HeldCall[]
 }
 
 export interface TurnInput {
@@ -89,6 +104,11 @@ export interface TurnInput {
   signal: AbortSignal
   /** Sends a tool's chat photo to the chat being answered; none for the hub's "Try it". */
   sendPhoto?: PhotoSender | null
+  /**
+   * Set for an old message (#86): every call of an action that changes something is held, not
+   * run, and Claude gets `{ held: true, reason }` as its result. Reads run as usual.
+   */
+  hold?: string | null
 }
 
 /** Each name once, with a count when it ran more than once. */
@@ -170,13 +190,17 @@ export async function runTurn(
   ]
   const used: string[] = []
   const ran: ToolRun[] = []
+  const held: HeldCall[] = []
+  const hold = input.hold ?? null
   let usd = 0
 
+  /** The result, with the held calls when there are any. */
+  const ended = (r: TurnResult): TurnResult => (held.length === 0 ? r : { ...r, held: [...held] })
   /** The reply for a turn that stops here: why, then what ran. */
   const early = (stop: TurnStop, why: string, rounds: number): TurnResult => {
     // Copies: a tool that is still running fills in its own entry later.
     const record = ran.map((r) => ({ ...r }))
-    return { text: earlyEndText(why, record), tools: used, rounds, usd, stop, ran: record }
+    return ended({ text: earlyEndText(why, record), tools: used, rounds, usd, stop, ran: record })
   }
   const cancelled = (rounds: number): TurnResult =>
     early(timedOut(signal) ? 'deadline' : 'cancelled', cancelText(signal), rounds)
@@ -190,6 +214,8 @@ export async function runTurn(
     let content: string
     let failed: boolean
     let photo: HandedOver | null = null
+    let kept = false
+    const impl = tool === undefined ? undefined : deps.host.action(tool.action)
     if (tool === undefined) {
       failed = true
       content = JSON.stringify({
@@ -197,11 +223,31 @@ export async function runTurn(
           ? 'This tool is switched off in the Assistant settings.'
           : 'Unknown tool.',
       })
+    } else if (hold !== null && (impl?.contract.mutates ?? true)) {
+      // An old message: nothing that changes something runs now (#86). Input the action would
+      // refuse goes back to Claude as the host would answer it, so what is held can run.
+      const parsed = impl?.contract.input.safeParse(call.input)
+      if (parsed !== undefined && !parsed.success) {
+        failed = true
+        content = JSON.stringify({
+          error: 'invalid_input',
+          issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
+        })
+      } else {
+        failed = false
+        kept = true
+        // Asked for again, it is still held once: Run must not do it twice.
+        const same = JSON.stringify(call.input)
+        if (!held.some((h) => h.action === tool.action && JSON.stringify(h.input) === same)) {
+          held.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
+        }
+        content = JSON.stringify({ held: true, reason: hold })
+      }
     } else {
       const run: ToolRun = {
         tool: call.name,
         label: tool.label,
-        writes: deps.host.action(tool.action)?.contract.mutates ?? true,
+        writes: impl?.contract.mutates ?? true,
         outcome: 'unsure',
       }
       ran.push(run)
@@ -235,6 +281,7 @@ export async function runTurn(
       {
         tool: call.name,
         ok: !failed,
+        ...(kept ? { held: true } : {}),
         ms: Math.round(performance.now() - t0),
         inputChars: JSON.stringify(call.input).length,
         resultChars: content.length,
@@ -273,7 +320,7 @@ export async function runTurn(
       if (err instanceof ActionError && err.code === 'ai_cap_reached') {
         const text = `⛔ ${err.message}`
         return ran.length === 0
-          ? { text, tools: used, rounds: round, usd, stop: 'cap', ran }
+          ? ended({ text, tools: used, rounds: round, usd, stop: 'cap', ran })
           : early('cap', text, round)
       }
       if (aborted()) return cancelled(round)
@@ -288,14 +335,14 @@ export async function runTurn(
     if (reply.stopReason === 'refusal') {
       const d = reply.stopDetails
       const why = d?.explanation ?? `declined (${d?.category ?? 'policy'})`
-      return {
+      return ended({
         text: `I can't help with that one (${why}).`,
         tools: used,
         rounds,
         usd,
         stop: 'refused',
         ran,
-      }
+      })
     }
     const calls = reply.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
     // Claude's turn goes back exactly as it came, thinking blocks and all.
@@ -303,9 +350,11 @@ export async function runTurn(
     if (reply.stopReason === 'pause_turn' && round < TOOL_ROUNDS) continue
     if (calls.length === 0 || round >= TOOL_ROUNDS) {
       const text = textOf(reply.content) || '(no answer)'
-      return reply.stopReason === 'max_tokens'
-        ? { text: `${text} …(cut short)`, tools: used, rounds, usd, stop: 'cut-short', ran }
-        : { text, tools: used, rounds, usd, stop: 'answered', ran }
+      return ended(
+        reply.stopReason === 'max_tokens'
+          ? { text: `${text} …(cut short)`, tools: used, rounds, usd, stop: 'cut-short', ran }
+          : { text, tools: used, rounds, usd, stop: 'answered', ran },
+      )
     }
     if (aborted()) return cancelled(rounds)
     // Parallel calls run together, and their results go back together in one message. A

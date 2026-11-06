@@ -77,11 +77,12 @@ export class FakeTelegramClient implements TelegramClient {
     if (err !== undefined) throw err
   }
 
-  async getUpdates(offset: number, _timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]> {
+  async getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]> {
     this.calls.push({ method: 'getUpdates', offset })
     this.#failure('getUpdates')
     signal.throwIfAborted()
-    while (!this.#queue.some((u) => u.update_id >= offset)) {
+    // A poll with no timeout takes only what is waiting, as Telegram's does.
+    while (timeoutSec > 0 && !this.#queue.some((u) => u.update_id >= offset)) {
       await new Promise<void>((resolve, reject) => {
         this.#wake = resolve
         signal.addEventListener(

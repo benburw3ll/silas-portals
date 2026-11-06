@@ -159,3 +159,22 @@ export const alerts = sqliteTable(
   },
   (t) => [uniqueIndex('alerts_name_key').on(t.name, t.key)],
 )
+
+/**
+ * Questions core asks before it acts (#86): what waits for the owner's press of a `wc:` button.
+ * `payload` is the kind's own JSON (held tool calls, a command) and stays in this table: logs
+ * hold ids and kinds only. A press claims a pending row before it runs, so it runs once. Rows
+ * are pruned 7 days after they were made.
+ */
+export const CONFIRM_STATES = ['pending', 'done', 'cancelled'] as const
+
+export const confirms = sqliteTable('confirms', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** What it is for, such as "held" (an old message's tool calls) or "command". */
+  kind: text('kind').notNull(),
+  payload: text('payload').notNull(),
+  created: text('created').notNull(),
+  /** No press counts after this: 30 minutes after it was sent. */
+  expires: text('expires').notNull(),
+  state: text('state', { enum: CONFIRM_STATES }).notNull(),
+})

@@ -1,0 +1,239 @@
+// Core asks before it acts (#86): a question in the chat with buttons, whose answer runs once, on
+// the owner's press. Each kind (an old message's held tool calls, an old command) registers what
+// its buttons do; the question's row keeps the kind's payload in the database, and the buttons
+// carry only "wc:<id>:<button>". Like alerts' (ADR-0015), the message is edited on a press, so
+// its buttons go. A press after 30 minutes answers "That has expired." and does nothing. #143's
+// `ask` autonomy and #148's proposals are meant to reuse it with kinds and buttons of their own.
+//
+// Logs hold ids, kinds, buttons and outcomes, never a payload.
+import type { Db } from '../db/client.ts'
+import type { Logger } from '../log.ts'
+import {
+  TelegramError,
+  type Button,
+  type TelegramClient,
+  type TgMessage,
+} from '../telegram/client.ts'
+import { deliver, plain } from '../telegram/format.ts'
+import { ConfirmStore } from './store.ts'
+
+/** Button data of core's questions: "wc:<row id>:<button>". */
+export const CONFIRM_CALLBACK = 'wc:'
+/** The button every kind may have: it ends the question and runs nothing. */
+export const CANCEL = 'cancel'
+export const RUN = 'run'
+
+export const EXPIRED_LINE = 'That has expired.'
+export const CANCELLED_LINE = '✖ Cancelled. Nothing ran.'
+
+export interface ConfirmButton {
+  /** Lowercase letters only: it goes into the button's data. */
+  id: string
+  text: string
+}
+
+export const RUN_OR_CANCEL: readonly ConfirmButton[] = [
+  { id: RUN, text: '▶ Run' },
+  { id: CANCEL, text: '✖ Cancel' },
+]
+
+/**
+ * What a kind does when one of its buttons (not Cancel) is pressed, once, on a row this press
+ * claimed. Answers the HTML that replaces the question.
+ */
+export type ConfirmHandler = (
+  payload: unknown,
+  button: string,
+  ctx: { chat: number; signal: AbortSignal },
+) => Promise<string>
+
+interface Kind {
+  handler: ConfirmHandler
+  buttons: readonly ConfirmButton[]
+}
+
+const PRESS = /^wc:(\d{1,12}):([a-z]{1,16})$/
+
+export interface ConfirmDeps {
+  db: Db
+  client: TelegramClient
+  log: Logger
+  now?: () => Date
+}
+
+export class ConfirmService {
+  readonly #store: ConfirmStore
+  readonly #client: TelegramClient
+  readonly #log: Logger
+  readonly #now: () => Date
+  readonly #kinds = new Map<string, Kind>()
+
+  constructor(deps: ConfirmDeps) {
+    this.#store = new ConfirmStore(deps.db)
+    this.#client = deps.client
+    this.#log = deps.log.child({ component: 'confirm' })
+    this.#now = deps.now ?? (() => new Date())
+  }
+
+  /** Registers a kind: what its buttons are, and what a press of one does. */
+  on(kind: string, handler: ConfirmHandler, buttons: readonly ConfirmButton[] = RUN_OR_CANCEL) {
+    this.#kinds.set(kind, { handler, buttons })
+  }
+
+  /**
+   * Stores a question of a registered kind and answers the buttons for the message that asks
+   * it. The 30 minutes start now: the message goes out right after.
+   */
+  async ask(kind: string, payload: unknown): Promise<Button[][]> {
+    const k = this.#kinds.get(kind)
+    if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
+    const now = this.#now()
+    await this.prune()
+    const id = await this.#store.create(kind, payload, now)
+    this.#log.info({ id, kind }, 'asked the owner')
+    return buttonsFor(id, k.buttons)
+  }
+
+  /**
+   * A press of a "wc:" button in the owner's chat. The row is claimed before anything runs, so
+   * a second press, or one racing it, finds it answered. A press made while core was away
+   * (`late`) runs nothing: the question is asked again, unless it was Cancel.
+   */
+  async press(
+    chat: number,
+    message: TgMessage | undefined,
+    data: string,
+    signal: AbortSignal,
+    late = false,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const m = PRESS.exec(data)
+    if (m === null) {
+      this.#log.info({}, 'a question button had nothing to answer')
+      await this.#edit(chat, message, EXPIRED_LINE)
+      return
+    }
+    const id = Number(m[1])
+    const button = m[2] ?? ''
+    const now = this.#now()
+    if (late && button !== CANCEL) {
+      await this.#askAgain(chat, message, id, now)
+      return
+    }
+    const found = await this.#store.byId(id)
+    const kind = found === undefined ? undefined : this.#kinds.get(found.kind)
+    if (found !== undefined && button !== CANCEL && !kind?.buttons.some((b) => b.id === button)) {
+      // Not one of its kind's buttons: nothing runs, and the question stands.
+      this.#log.info({ id, kind: found.kind, button }, 'an unknown question button')
+      await deliver(this.#client, chat, { text: 'That button no longer works.' }, this.#log)
+      return
+    }
+    const row = await this.#store.claim(id, button === CANCEL ? 'cancelled' : 'done', now)
+    if (row === undefined) {
+      await this.#unclaimed(chat, message, id)
+      return
+    }
+    const fields = { id, kind: row.kind, button, ageMs: now.getTime() - Date.parse(row.created) }
+    if (button === CANCEL || kind === undefined) {
+      this.#log.info(fields, 'question cancelled')
+      await this.#edit(chat, message, CANCELLED_LINE)
+      return
+    }
+    let text: string
+    let ok = false
+    try {
+      text = await kind.handler(JSON.parse(row.payload) as unknown, button, { chat, signal })
+      ok = true
+    } catch (err) {
+      this.#log.error({ ...fields, err }, 'a question button failed')
+      text = "⚠️ Something went wrong. The details are in core's log."
+    }
+    this.#log.info({ ...fields, ok, ms: Math.round(performance.now() - t0) }, 'question answered')
+    await this.#edit(chat, message, text)
+  }
+
+  /** Drops rows older than 7 days. Never throws. */
+  async prune(): Promise<void> {
+    try {
+      const gone = await this.#store.prune(this.#now())
+      if (gone > 0) this.#log.info({ gone }, 'pruned old questions')
+    } catch (err) {
+      this.#log.warn({ err }, 'could not prune old questions')
+    }
+  }
+
+  /** A press that found its row gone, answered or expired. */
+  async #unclaimed(chat: number, message: TgMessage | undefined, id: number): Promise<void> {
+    const row = await this.#store.byId(id)
+    if (row?.state === 'done' || row?.state === 'cancelled') {
+      // A second press, or one that raced the first: the first one answers in the message.
+      this.#log.info({ id, kind: row.kind, state: row.state }, 'a question was already answered')
+      const text = row.state === 'done' ? 'That already ran.' : 'That was cancelled.'
+      await deliver(this.#client, chat, { text }, this.#log)
+      return
+    }
+    this.#log.info({ id, found: row !== undefined }, 'a question expired')
+    await this.#edit(chat, message, EXPIRED_LINE)
+  }
+
+  /** A press from while core was away: the same question again, as a new message. */
+  async #askAgain(
+    chat: number,
+    message: TgMessage | undefined,
+    id: number,
+    now: Date,
+  ): Promise<void> {
+    const row = await this.#store.byId(id)
+    const kind = row === undefined ? undefined : this.#kinds.get(row.kind)
+    if (
+      row === undefined ||
+      kind === undefined ||
+      row.state !== 'pending' ||
+      row.expires <= now.toISOString()
+    ) {
+      await this.#unclaimed(chat, message, id)
+      return
+    }
+    this.#log.info({ id, kind: row.kind }, 'a press from while core was away; asking again')
+    await deliver(
+      this.#client,
+      chat,
+      {
+        text: 'You pressed that while I was away, so nothing ran yet. Still want it?',
+        buttons: buttonsFor(id, kind.buttons),
+      },
+      this.#log,
+    )
+  }
+
+  /**
+   * Puts the text in place of the question, which drops its buttons. When there's no message to
+   * edit, or the edit fails, the text goes as a message of its own.
+   */
+  async #edit(chat: number, message: TgMessage | undefined, html: string): Promise<void> {
+    if (message !== undefined) {
+      const caption = message.photo !== undefined
+      const body = { chat_id: chat, message_id: message.message_id, text: html }
+      try {
+        await this.#client.editMessage({ ...body, parse_mode: 'HTML' }, caption)
+        return
+      } catch (err) {
+        if (err instanceof TelegramError && /parse entities/i.test(err.message)) {
+          const edited = await this.#client
+            .editMessage({ ...body, text: plain(html) }, caption)
+            .then(
+              () => true,
+              () => false,
+            )
+          if (edited) return
+        }
+        this.#log.warn({ err }, 'could not edit a question; sending the answer instead')
+      }
+    }
+    await deliver(this.#client, chat, { text: html }, this.#log)
+  }
+}
+
+const buttonsFor = (id: number, buttons: readonly ConfirmButton[]): Button[][] => [
+  buttons.map((b) => ({ text: b.text, callback_data: `${CONFIRM_CALLBACK}${String(id)}:${b.id}` })),
+]
