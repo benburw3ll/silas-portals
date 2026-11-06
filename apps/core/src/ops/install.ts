@@ -1,5 +1,5 @@
 // `cli install`: one command puts a staged build in the app's folder (#192). It copies the stage
-// beside the install folder, backs the database up, asks the shell to quit, swaps the folders with
+// beside the install folder, asks the shell to quit, backs the database up, swaps the folders with
 // two renames (keeping the previous install), starts the app and waits for it to be healthy. A
 // build that isn't healthy is swapped back, unless it has already migrated the database.
 // `--rollback` puts the previous install back later, under the same rule.
@@ -51,8 +51,13 @@ export interface InstallOptions {
   cwd: string
   /** End the shell's processes when it doesn't quit by itself. */
   force: boolean
-  /** How long the started app has to become healthy. */
+  /** How long the started app's core has to answer as the expected build. */
   healthMs: number
+  /**
+   * How long, from the start, Telegram's poller has to show polling once core answers: a first
+   * poll that fails fast only comes back after the next long poll (telegram/service.ts).
+   */
+  telegramMs: number
   /** How long it must then stay healthy. */
   settleMs: number
   /** How long the shell gets to quit before the owner is reminded (or `force` ends it). */
@@ -63,6 +68,7 @@ export interface InstallOptions {
 
 export const DEFAULT_TIMES = {
   healthMs: 30_000,
+  telegramMs: 90_000,
   settleMs: 3_000,
   quitMs: 20_000,
   giveUpMs: 5 * 60_000,
@@ -72,7 +78,12 @@ export interface Health {
   ok: boolean
   /** What was seen, in plain words: it ends a sentence such as "Not healthy after 30 s: …". */
   detail: string
+  /** Not healthy, but core itself answers as the expected build: only Telegram isn't polling. */
+  coreUp?: boolean
 }
+
+/** A health check's last look, and how long it waited for it. */
+type Waited = Health & { waitedMs: number }
 
 /** The parts that touch the running app and the clock. */
 export interface InstallSystem {
@@ -315,7 +326,10 @@ async function waitForQuit(
 
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES'])
 
-/** A rename that waits out a passing lock, such as a virus scanner's, for a few seconds. */
+/**
+ * A rename that waits out a passing lock for about ten seconds: a virus scanner's, or a short-lived
+ * program from the folder that isn't the app, such as Claude Code's status line on its Node.
+ */
 async function renameSoon(from: string, to: string, sys: InstallSystem): Promise<void> {
   // Windows reports a folder in the way as "not permitted", which would look like a lock.
   if (existsSync(to)) throw new Error(`${to} is in the way`)
@@ -324,7 +338,7 @@ async function renameSoon(from: string, to: string, sys: InstallSystem): Promise
       await sys.rename(from, to)
       return
     } catch (err) {
-      if (attempt >= 10 || !BUSY.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+      if (attempt >= 20 || !BUSY.has((err as NodeJS.ErrnoException).code ?? '')) throw err
     }
     await sys.sleep(500)
   }
@@ -349,22 +363,31 @@ async function putPreviousBack(dir: string, sys: InstallSystem): Promise<void> {
   await tidy(f.undone)
 }
 
-/** Waits until the app has been healthy for `settleMs`, or isn't healthy when `healthMs` is up. */
+/**
+ * Waits until the app has been healthy for `settleMs`, in two stages: core must answer as the
+ * expected build within `healthMs`, and Telegram then has until `telegramMs` from the start (or
+ * `healthMs`, if longer) to show polling. Returns as soon as both hold, or at the deadline missed.
+ */
 async function waitHealthy(
   expect: BuildInfo,
   opts: InstallOptions,
   sys: InstallSystem,
-): Promise<Health> {
-  const deadline = sys.now() + opts.healthMs
+): Promise<Waited> {
+  const started = sys.now()
+  const coreBy = started + opts.healthMs
+  const allBy = started + Math.max(opts.healthMs, opts.telegramMs)
   let since: number | null = null
   for (;;) {
     const health = await sys.probe(expect)
+    const now = sys.now()
     if (health.ok) {
-      since ??= sys.now()
-      if (sys.now() - since >= opts.settleMs) return health
+      since ??= now
+      if (now - since >= opts.settleMs) return { ...health, waitedMs: now - started }
     } else {
       since = null
-      if (sys.now() >= deadline) return health
+      if (now >= (health.coreUp === true ? allBy : coreBy)) {
+        return { ...health, waitedMs: now - started }
+      }
     }
     await sys.sleep(500)
   }
@@ -393,13 +416,22 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       sys.say(`Build ${staged.id} is already installed, but ${now.detail}: starting it.`)
       await sys.start()
       const health = await waitHealthy(staged, opts, sys)
+      if (health.ok) {
+        sys.say(`Healthy: ${health.detail}.`)
+        return 0
+      }
+      // Most likely an earlier run of this line was cut off after its swap: say so, and the way back.
+      const previous = buildIn(f.prev)
       sys.say(
-        health.ok
-          ? `Healthy: ${health.detail}.`
-          : `Not healthy after ${seconds(opts.healthMs)} s: ${health.detail}. ` +
-              `Next: read ${join(logs, 'core.log')} for the cause.`,
+        `Not healthy after ${seconds(health.waitedMs)} s: ${health.detail}. Build ${staged.id} ` +
+          `was already in ${dir}, probably from an earlier run that was cut off, so this run ` +
+          `left it there. Next: read ${join(logs, 'core.log')} for the cause. ` +
+          (previous === null
+            ? `There is no previous install in ${f.prev} to go back to.`
+            : `To go back to build ${describe(previous)}, run: ` +
+              `& "${join(stage, 'install.cmd')}" --rollback`),
       )
-      return health.ok ? 0 : 1
+      return 1
     }
     let before: { file: string; applied: Applied[] } | null
     // Whether this run moved the installed build to .prev.
@@ -414,30 +446,46 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       }
       sys.say(`Copied the staged build to ${f.fresh}.`)
 
-      before = await backUp(home)
-      sys.say(
-        before === null
-          ? `No database in ${home} yet: nothing to back up.`
-          : `Backed up the database to ${before.file}.`,
-      )
+      // Taken once the app has quit and closed the database, so nothing written while this run
+      // waited for the quit is missing from it.
+      const takeBackup = async (): Promise<{ file: string; applied: Applied[] } | null> => {
+        const taken = await backUp(home)
+        sys.say(
+          taken === null
+            ? `No database in ${home} yet: nothing to back up.`
+            : `Backed up the database to ${taken.file}.`,
+        )
+        return taken
+      }
 
-      if (existsSync(dir)) {
-        const record: InstallRecord = {
-          replacedBy: staged.id,
-          replacedAt: new Date(sys.now()).toISOString(),
-          backup: before?.file ?? null,
-          migrations: before?.applied ?? [],
-        }
-        // Written before the rename, so it is in .prev the moment .prev exists.
-        await writeFile(join(dir, RECORD_FILE), JSON.stringify(record, null, 2) + '\n')
+      if (!existsSync(dir)) before = await takeBackup()
+      else {
         await sys.askQuit()
         sys.say('Asked Silas Portals to quit.')
         if (!(await waitForQuit(dir, opts, opts.force, sys))) {
-          await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
           throw new CliError(
             `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
               `changed: build ${describe(installed)} is still installed and running. ` +
               'Quit it from its tray icon and run this again, or run this again with --force.',
+          )
+        }
+        try {
+          before = await takeBackup()
+          const record: InstallRecord = {
+            replacedBy: staged.id,
+            replacedAt: new Date(sys.now()).toISOString(),
+            backup: before?.file ?? null,
+            migrations: before?.applied ?? [],
+          }
+          // Written before the rename, so it is in .prev the moment .prev exists.
+          await writeFile(join(dir, RECORD_FILE), JSON.stringify(record, null, 2) + '\n')
+        } catch (err) {
+          // The app has quit, but there is no backup: start it again as it was.
+          await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
+          await sys.start()
+          throw new CliError(
+            `The database couldn't be backed up (${(err as Error).message}), so nothing was ` +
+              `changed. Build ${describe(installed)} was started again. Next: run this again.`,
           )
         }
         try {
@@ -495,7 +543,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       sys.say(`Healthy: ${health.detail}.`)
       return 0
     }
-    sys.say(`Not healthy after ${seconds(opts.healthMs)} s: ${health.detail}.`)
+    sys.say(`Not healthy after ${seconds(health.waitedMs)} s: ${health.detail}.`)
 
     const backupNote =
       before === null ? '' : ` The database backup from before the install is ${before.file}.`
@@ -554,7 +602,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     sys.say(
       again.ok
         ? `Healthy: ${again.detail}.`
-        : `Not healthy either after ${seconds(opts.healthMs)} s: ${again.detail}. ` +
+        : `Not healthy either after ${seconds(again.waitedMs)} s: ${again.detail}. ` +
             `Next: read ${join(logs, 'core.log')}.`,
     )
     sys.say(
@@ -633,7 +681,7 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
       return 0
     }
     sys.say(
-      `Not healthy after ${seconds(opts.healthMs)} s: ${health.detail}. ` +
+      `Not healthy after ${seconds(health.waitedMs)} s: ${health.detail}. ` +
         `Build ${describe(previous)} stays in ${dir}. Next: read ` +
         `${join(resolvePaths(home).logs, 'core.log')} for the cause.`,
     )
