@@ -2,6 +2,8 @@
 // tests (which never reach Telegram), and the live or the dev bot's token (ADR-0011).
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Config } from '../config.ts'
+import { HELD_KIND, heldHandler } from '../confirm/held.ts'
+import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -43,6 +45,16 @@ export function createTelegram(deps: {
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
+  // Core asks before it acts on an old message (#86); held tool calls run through the host.
+  const confirms = new ConfirmService({ db: deps.db, client, log: deps.log })
+  confirms.on(
+    HELD_KIND,
+    heldHandler({
+      host: deps.host,
+      toolOff: (action) => deps.assistant.store.get().tools[action] === false,
+      log: deps.log,
+    }),
+  )
   return new TelegramService({
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
@@ -53,6 +65,7 @@ export function createTelegram(deps: {
       log: deps.log,
       commands: new PluginCommands(deps.host, deps.log),
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
+      confirms,
     }),
     log: deps.log,
   })

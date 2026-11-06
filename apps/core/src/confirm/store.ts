@@ -1,0 +1,71 @@
+// The `confirms` table (#86): what waits for the owner's OK. A press claims its row in one
+// statement (pending, and not yet expired, to done or cancelled), so two presses, or a press
+// racing a cancel, can't both win, and nothing runs twice.
+import { and, eq, gt, lt } from 'drizzle-orm'
+import type { Db } from '../db/client.ts'
+import { confirms } from '../db/schema/core.ts'
+
+export type ConfirmRow = typeof confirms.$inferSelect
+
+/** A press counts this long after the question was sent. */
+export const CONFIRM_TTL_MS = 30 * 60_000
+/** Rows are kept this long after they were made, answered or not. */
+export const CONFIRM_KEEP_MS = 7 * 24 * 60 * 60_000
+
+export class ConfirmStore {
+  readonly #db: Db
+
+  constructor(db: Db) {
+    this.#db = db
+  }
+
+  /** A new pending row, expiring CONFIRM_TTL_MS from `at`; answers its id. */
+  async create(kind: string, payload: unknown, at: Date): Promise<number> {
+    const [row] = await this.#db.orm
+      .insert(confirms)
+      .values({
+        kind,
+        payload: JSON.stringify(payload),
+        created: at.toISOString(),
+        expires: new Date(at.getTime() + CONFIRM_TTL_MS).toISOString(),
+        state: 'pending',
+      })
+      .returning({ id: confirms.id })
+    if (row === undefined) throw new Error('the confirm insert returned no row')
+    return row.id
+  }
+
+  async byId(id: number): Promise<ConfirmRow | undefined> {
+    const [row] = await this.#db.orm.select().from(confirms).where(eq(confirms.id, id))
+    return row
+  }
+
+  /**
+   * Takes a pending row that hasn't expired by `at` and moves it to `state`, in one statement.
+   * Answers the row when this call took it; undefined when it was gone, answered or expired.
+   */
+  async claim(id: number, state: 'done' | 'cancelled', at: Date): Promise<ConfirmRow | undefined> {
+    const [row] = await this.#db.orm
+      .update(confirms)
+      .set({ state })
+      .where(
+        and(
+          eq(confirms.id, id),
+          eq(confirms.state, 'pending'),
+          gt(confirms.expires, at.toISOString()),
+        ),
+      )
+      .returning()
+    return row
+  }
+
+  /** Drops rows made more than CONFIRM_KEEP_MS before `at`; answers how many. */
+  async prune(at: Date): Promise<number> {
+    const before = new Date(at.getTime() - CONFIRM_KEEP_MS).toISOString()
+    const gone = await this.#db.orm
+      .delete(confirms)
+      .where(lt(confirms.created, before))
+      .returning({ id: confirms.id })
+    return gone.length
+  }
+}

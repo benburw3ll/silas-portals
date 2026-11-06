@@ -325,6 +325,10 @@ describe('pressing an alert’s button', () => {
     const t = await app()
     await call(t, { key: 'kitchen' })
     await t.telegram.start()
+    // A press in the poll that catches up after a start would be late (#86).
+    await vi.waitFor(() => {
+      expect(t.telegram.caughtUp()).toBe(true)
+    })
     const update: TgUpdate = {
       update_id: 500,
       callback_query: { id: 'cb1', data: 'wa:1:off', message: msg(3) },

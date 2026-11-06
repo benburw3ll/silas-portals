@@ -6,6 +6,7 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { ownerOf, type ActionImpl, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import { ownerSection } from '../ai/service.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
+import { ago, clockTime } from '../time.ts'
 import type { AssistantSettings } from './settings.ts'
 
 /** The assistant's own actions are filed under this id (reserved). */
@@ -235,10 +236,31 @@ export function claudeTools(
 /**
  * How each message reaches Claude: the owner's date and time, then the text (as in v0.1). A reply
  * first shows the earlier message it quotes, marked so it isn't read as the owner's words now.
+ * An old message (#86, `sentAt`) also says when it was sent.
  */
-export function userTurn(text: string, at: Date, timeZone: string, quoted?: string): string {
-  const now = at.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
-  if (quoted === undefined) return `[${now}]\n${text}`
+export function userTurn(
+  text: string,
+  at: Date,
+  timeZone: string,
+  quoted?: string,
+  sentAt?: Date,
+): string {
+  const full = (d: Date) =>
+    d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
+  const head =
+    sentAt === undefined
+      ? `[${full(at)}]`
+      : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited while core was off. Changes wait for the owner's OK.]`
+  if (quoted === undefined) return `${head}\n${text}`
   const lines = quoted.split('\n').map((l) => `> ${l}`)
-  return `[${now}]\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
+  return `${head}\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
 }
+
+/** What an old message's reply starts with (#86): when it was sent, and when it was answered. */
+export const lateNote = (sentAt: Date, at: Date, timeZone: string): string =>
+  `(Your message from ${clockTime(sentAt, timeZone, at)}, answered at ${clockTime(at, timeZone, at)}.)`
+
+/** What Claude gets in place of a held call's result (#86). */
+export const holdReason = (ageMs: number): string =>
+  `the message is ${ago(ageMs)} old; the owner gets a Run button for this after your answer. ` +
+  "Don't call it again: say it waits for their OK."

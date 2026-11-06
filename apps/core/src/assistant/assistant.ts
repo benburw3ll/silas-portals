@@ -15,6 +15,8 @@ import {
   buildSystem,
   claudeTools,
   coreRules,
+  holdReason,
+  lateNote,
   toolGroups,
   userTurn,
   type ToolGroup,
@@ -131,6 +133,12 @@ export class Assistant {
       think?: boolean
       /** The hub's "Try it" picked this model for the message (#139). */
       model?: AiModel
+      /**
+       * An old message (#86): when it was sent. Claude sees both times, every call that would
+       * change something is held for the owner's OK (`held`), and the answer starts with when
+       * it was sent and answered. Chat memory keeps the answer without that line.
+       */
+      late?: { sentAt: Date }
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -179,9 +187,10 @@ export class Assistant {
       prompt: this.prompt(settings),
       settings,
       history: await this.#memory.recent(channel, chat, turns),
-      message: userTurn(text, at, profile.timeZone, opts.quoted),
+      message: userTurn(text, at, profile.timeZone, opts.quoted, opts.late?.sentAt),
       signal,
       sendPhoto,
+      hold: opts.late === undefined ? null : holdReason(at.getTime() - opts.late.sentAt.getTime()),
     }
     let result = await runTurn(deps, { ...input, model: route.model })
     let answered: Route = route
@@ -229,12 +238,25 @@ export class Assistant {
         reason: answered.reason,
         rounds: result.rounds,
         tools: result.tools,
+        held: result.held?.length ?? 0,
         usd: result.usd,
         ms: Math.round(performance.now() - t0),
       },
       'assistant answered',
     )
-    return { ...result, model: answered.model, reason: answered.reason }
+    const late = opts.late
+    return {
+      ...result,
+      ...(late === undefined
+        ? {}
+        : {
+            text: `${lateNote(late.sentAt, at, profile.timeZone)}
+
+${result.text}`,
+          }),
+      model: answered.model,
+      reason: answered.reason,
+    }
   }
 
   /** Forgets a chat's memory (/reset). */

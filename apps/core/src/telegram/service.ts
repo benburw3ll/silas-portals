@@ -16,6 +16,12 @@
 // minute, and the state names the cause until a poll works again: `conflict` (a 409: another
 // poller holds the token), `unauthorized` (Telegram refused the token), `no-token`,
 // `rate-limited` (a 429, waiting as long as Telegram asks) or `error` (anything else).
+//
+// Nothing old acts unasked (#86). A message is late when its `date` is more than 5 minutes before
+// its lane gets to it. A press carries no time, so presses are late when they waited for core:
+// those in a catch-up poll, which takes only what is already waiting (no long poll), and is made
+// at start, and again whenever no poll has come back for over 5 minutes; and those in a poll that
+// took over 5 minutes, which the machine slept through.
 import { LIMITS } from '../assistant/settings.ts'
 import type { Logger } from '../log.ts'
 import {
@@ -31,11 +37,15 @@ import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
 import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
+import type { Late } from './dispatch.ts'
+import { OLD_MESSAGE_MS } from '../time.ts'
 
 export { MAX_RETRY_AFTER_MS }
 
 /** Long-poll length in seconds. */
 export const POLL_TIMEOUT_SEC = 50
+/** The most updates one poll returns (Telegram's default limit): a full one may have more behind. */
+export const POLL_PAGE = 100
 /** Waits after failed polls in a row: 5, 10, 20 and 40 seconds, then RETRY_CEILING_MS each time. */
 export const RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
 /** The longest wait core picks by itself: about once a minute, for as long as it takes. */
@@ -153,6 +163,10 @@ export class TelegramService {
   #loop: Promise<void> = Promise.resolve()
   /** The owner's chat as last read from the store, so a failed update is answered only there. */
   #owner: number | null = null
+  /** When a poll last came back without an error (core's clock, ms); null until one has. */
+  #lastOk: number | null = null
+  /** The next poll takes only what is waiting, and its presses are late (#86). */
+  #catchingUp = true
 
   constructor(deps: TelegramServiceDeps) {
     this.#bot = deps.bot
@@ -177,6 +191,7 @@ export class TelegramService {
 
   /** Starts polling if Telegram is switched on. Never throws. */
   async start(): Promise<void> {
+    await this.#dispatch.prune()
     const { mode } = await this.#store.get()
     if (mode !== 'on') {
       this.#set('off', null)
@@ -195,6 +210,11 @@ export class TelegramService {
     if (this.#status.state === 'polling' || this.#status.state === 'starting') {
       this.#set('stopped', null)
     }
+  }
+
+  /** True once the poll after start that takes the waiting updates has come back (#86). */
+  caughtUp(): boolean {
+    return this.#lastOk !== null && !this.#catchingUp
   }
 
   /** Resolves once every update received so far has been handled (for tests). */
@@ -222,12 +242,27 @@ export class TelegramService {
       // taking an update in, core waits and polls again.
       try {
         offset ??= (await this.#store.get()).offset
-        const updates = await this.#client.getUpdates(offset, POLL_TIMEOUT_SEC, signal)
+        const started = this.#now().getTime()
+        // After a start, or no answer for over 5 minutes, take only what waited: its presses
+        // were made while core was away. A full page may have more behind it.
+        if (this.#lastOk === null || started - this.#lastOk > OLD_MESSAGE_MS)
+          this.#catchingUp = true
+        const catchUp = this.#catchingUp
+        const updates = await this.#client.getUpdates(
+          offset,
+          catchUp ? 0 : POLL_TIMEOUT_SEC,
+          signal,
+        )
+        const ended = this.#now().getTime()
         this.#worked()
+        this.#lastOk = ended
+        this.#catchingUp = catchUp && updates.length >= POLL_PAGE
+        // A long poll can't take 5 minutes unless the machine slept through it.
+        const backlog = catchUp || ended - started > OLD_MESSAGE_MS
         for (const u of updates) {
           // Moved on first: an update that can't be taken in is skipped, not tried forever.
           offset = Math.max(offset, u.update_id + 1)
-          await this.#take(u)
+          await this.#take(u, backlog)
         }
         if (updates.length > 0) {
           this.#status.lastUpdateAt = this.#now().toISOString()
@@ -300,10 +335,10 @@ export class TelegramService {
    * Takes one update in. Polling worked, so an update that fails here is that update's problem,
    * not a polling failure: the owner gets one plain reply and the poller carries on (#196).
    */
-  async #take(u: TgUpdate): Promise<void> {
+  async #take(u: TgUpdate, backlog: boolean): Promise<void> {
     const kind = updateKind(u)
     try {
-      await this.#receive(u, kind)
+      await this.#receive(u, kind, backlog)
     } catch (err) {
       // The error only: whose update it was isn't known yet, so not even its kind.
       this.#log.error({ err }, 'a Telegram update failed')
@@ -314,8 +349,11 @@ export class TelegramService {
     }
   }
 
-  /** Checks the chat, captures it on a first private /start, and queues the update's answer. */
-  async #receive(u: TgUpdate, kind: string): Promise<void> {
+  /**
+   * Checks the chat, captures it on a first private /start, and queues the update's answer.
+   * `backlog`: a press in it was made while core was away.
+   */
+  async #receive(u: TgUpdate, kind: string, backlog: boolean): Promise<void> {
     const m = u.message
     const q = u.callback_query
     const chat = chatOf(u)
@@ -349,7 +387,9 @@ export class TelegramService {
           lane,
           chat,
           kind,
-          (signal) => this.#dispatch.message(chat, words, signal, 'text', quoted),
+          // Late or not is decided when its lane gets to it, not when it arrived.
+          (signal) =>
+            this.#dispatch.message(chat, words, signal, 'text', quoted, this.#lateOf(m.date)),
           this.#dispatch.limitMs(words),
         )
       } else {
@@ -375,10 +415,18 @@ export class TelegramService {
         lane,
         chat,
         kind,
-        (signal) => this.#dispatch.callback(chat, u, data, signal),
+        (signal) => this.#dispatch.callback(chat, u, data, signal, backlog),
         this.#dispatch.buttonLimitMs(data),
       )
     }
+  }
+
+  /** Whether a message sent at `date` (Unix seconds) is late now; one with no date isn't. */
+  #lateOf(date: number | undefined): Late | null {
+    if (date === undefined) return null
+    const sentAt = new Date(date * 1000)
+    const ageMs = this.#now().getTime() - sentAt.getTime()
+    return ageMs > OLD_MESSAGE_MS ? { sentAt, ageMs } : null
   }
 
   /** Queues one line of core's own in the free lane. */

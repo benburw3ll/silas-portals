@@ -115,6 +115,12 @@ afterEach(async () => {
 const started = async (s: TelegramService) => {
   running.push(s)
   await s.start()
+  // Presses in the poll that catches up after a start are late (#86): tests press after it.
+  if (s.status().state !== 'off') {
+    await vi.waitFor(() => {
+      expect(s.caughtUp()).toBe(true)
+    })
+  }
   return s
 }
 
@@ -228,7 +234,8 @@ describe('Telegram polling', () => {
     await answers()
     // Four quick tries, then one a minute: eight failed polls in five minutes, not a tight loop.
     expect(clock.waits).toEqual([5_000, 10_000, 20_000, 40_000, MINUTE, MINUTE, MINUTE, MINUTE])
-    expect(polls()).toBeLessThanOrEqual(clock.waits.length + 2)
+    // One more: the catch-up poll that takes what waited during the outage (#86).
+    expect(polls()).toBeLessThanOrEqual(clock.waits.length + 3)
     expect(new Set(during.map((s) => s.state))).toEqual(new Set(['conflict']))
     expect(during[0]).toMatchObject({
       reason: expect.stringMatching(/another poller/) as unknown,
