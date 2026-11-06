@@ -15,8 +15,9 @@ Speaking is faster than typing on a phone. Today a voice note gets one line and 
 - **Claude can't hear.** The Messages API takes text, images and documents. It has no audio block and no speech-to-text endpoint (`platform.claude.com/docs/en/api/messages`, read 2026-11-06). So a provider means a second company and a second key.
 - **The bundle is plain.** `scripts/bundle-core.ts` builds core into single ESM files with one native module beside them, the keyring. Core ships no WebAssembly file and downloads no model, and the data home has no folder for one (`apps/core/src/paths.ts`). No dependency may run an install script, and a version must be three days old (`allowBuilds` and `minimumReleaseAge` in `pnpm-workspace.yaml`).
 - **The class.** A recording is `media`: "photos, clips and audio of people or the home" (ADR-0020, rule 8). Telegram may carry `media` (ADR-0022).
-- **Setup states are for portals.** `needs-setup` (#206, `packages/sdk/src/status.ts`) is a portal's state. Core's own features have none: without a Claude key the owner gets "⚠️ No Claude API key is set up yet." (`ai/client.ts`).
-- **A cut-off update with no words runs again.** `#recover()` in `telegram/service.ts` takes in again every cut-off update for which `rerunOf()` finds neither words nor a press, because until now such an update only ever got a line of core's (#202).
+- **Setup states are for portals.** `needs-setup` (#206, `packages/sdk/src/status.ts`) is a portal's state. Core's own features have none: without a Claude key the owner gets "No Claude API key is set up yet." (`ai_not_configured` in `ai/client.ts`), behind the door's ⚠️.
+- **A plain message that starts with `/` is a command.** `#command()` in `telegram/dispatch.ts` sends any other text to the plugins' claims and then to Silas. A claim matches a whole message exactly (ADR-0014).
+- **A cut-off update with no words runs again.** `#recover()` in `telegram/service.ts` takes in again every cut-off update for which `rerunOf()` finds neither words nor a press, because until now such an update only ever got a line of core's (#202). One with words is reported by `cutOff()` with a Run again button, and a voice note with a caption counts as its caption.
 
 **What each way costs,** as list prices for recorded audio, read on 2026-11-06:
 
@@ -74,7 +75,8 @@ Doors call `AiService.transcribe(caller, audio, signal)`, which answers `{ text,
 | `maxSeconds`  | 120     | 5 to 300                     |
 
 - **The size cap** is a constant, `MAX_VOICE_BYTES`, 5 MB.
-- **The key** is the secret `groq.api-key`, or `groq.dev-api-key` when `SILAS_AI_KEY=dev`, as `AI_KEY_SECRETS` does for Claude. It is read on each call and added to the log scrubber.
+- **`language`** is checked by shape only: two lower-case letters. A code the provider refuses fails the note like any provider error.
+- **The key** is the secret `groq.api-key`, or `groq.dev-api-key` when `SILAS_AI_KEY=dev`, as `AI_KEY_SECRETS` does for Claude. It is read on each call.
 - **Only the owner changes the setting,** with the `cli` now and in the hub later (#259). No assistant tool, plugin, automation or proposal can: it decides whether audio leaves the hub.
 
 **The Groq transcriber** (`apps/core/src/ai/transcribe-groq.ts`) is one `fetch` and no new dependency: a multipart POST to `https://api.groq.com/openai/v1/audio/transcriptions` with the key as a bearer token and the fields `file` (named `voice.ogg`), `model=whisper-large-v3-turbo`, `response_format=json`, `temperature=0` and, when set, `language`. Its price is a constant in `ai/pricing.ts` with the date it was read: $0.04 an hour, at least 10 seconds a request.
@@ -87,26 +89,29 @@ Doors call `AiService.transcribe(caller, audio, signal)`, which answers `{ text,
 4. settles with a row in `ai_usage`: `source` `core:voice`, `model` the transcriber's, the four token columns 0, `usd` the price, `stop` `transcribed`, `feature` `transcribe`. No new column.
 
 - **A call that fails** frees its reservation when the provider refused it or was never reached. When the audio may have arrived (a time limit, an abort, a connection lost after sending, an answer that can't be read), the row is written with `estimated` set and `stop` `failed` or `aborted`.
+- **Errors are `ActionError`s:** `voice_key_invalid` for a 401 or 403, `voice_rate_limited` for a 429, and `voice_unavailable` for any other status, no connection, or the 60-second limit. When the caller's own signal ended the call, its reason is passed on, as `toActionError()` does for Claude.
 - **A price of 0** reserves and records nothing.
 - **Logs** carry the model, seconds, bytes, dollars and milliseconds, never the text.
 
 **In the Telegram door.** `TgMessage.voice` is read as `file_id`, `duration`, `mime_type` and `file_size`. A voice note from the owner's chat waits its turn in the turn lane, under the turn's deadline (`limits.turnSeconds`), which covers the download, the transcription and the answer. Core shows "typing…" from the start. Then, in order:
 
 1. **Not set up:** one line, and nothing is downloaded: "Voice notes aren't set up yet. On the hub, `cli ai voice` shows the two steps. Until then, type it out." This is #206's idea for a feature of core's: say the step, don't fail.
-2. **Not OGG** (a `mime_type` other than `audio/ogg`): "I can't read that kind of voice note. Type it out as text and I'll answer that."
-3. **Too long or too large** (`duration` over `maxSeconds`, or `file_size` over the size cap): "That voice note is too long: I take up to 2 min. Send a shorter one, or type it out.", with the home's own cap.
+2. **Not OGG** (a `mime_type` other than `audio/ogg`; a note without one counts as OGG): "I can't read that kind of voice note. Type it out as text and I'll answer that."
+3. **Too long or too large** (`duration` over `maxSeconds`, or `file_size` over the size cap): "That voice note is too long: I take up to 2 min. Send a shorter one, or type it out." The cap is the home's own, written as "45 s", "2 min" or "1 min 30 s".
 4. **Download** with `getFile`, as #211 adds it, stopping at the size cap. The audio stays in memory. The link holds the bot token and is never logged.
 5. **Transcribe** with `AiService.transcribe('voice', …)`.
 6. **No words** (the text is empty once trimmed): "I couldn't make out any words in that voice note." Its cost is recorded, and no turn runs.
-7. **Show the text back,** before anything else, in a message of its own: `🎤` and the text in italics, escaped, sent without a sound. It is the transcriber's text, never a rewrite.
-8. **Handle it as a typed message:** a portal's claim first (ADR-0014), then Silas. The quote of a reply travels with it. It is never read as a slash command, whatever its first character.
+7. **Show the text back,** before anything else, in a message of its own: `🎤` and the text, plain and escaped, sent without a sound with `deliver()`, which splits a long one. It is the transcriber's text, never a rewrite. It is not a #208 note: the text enters chat memory as the turn's question.
+8. **Handle it as a typed message,** through a new `TelegramDispatch.spoken()`: a portal's claim first (ADR-0014), then Silas. It never reaches `#command()`'s slash branch, so spoken text is never a command, whatever its first character. The quote of a reply travels with it.
 
-- **A caption** on a voice note goes first, then the text on a new line. While voice notes are off, the caption alone runs, as today.
+- **A caption** on a voice note goes first, then the text on a new line, both as plain words: a command in a caption doesn't run. While voice notes are off, the caption alone runs, as today, with no setup line.
+- **Claims see the text without its last full stop, question mark or exclamation mark,** because a claim matches exactly and a transcriber punctuates. Silas gets the text as it was shown. A claim still decides for itself about capitals.
 - **Silas is told it was spoken.** `Assistant.ask()` gains `spoken`, and `userTurn()` adds one line beside the time, outside the cached system prompt: "[Spoken: a voice note turned into text. Names and numbers may be misheard.]"
-- **Changes run as for typed text.** A portal master's `may` decides (ADR-0025). The owner has seen the text before Silas acts.
-- **A late note** (#86), sent over 5 minutes before core gets to it, is transcribed, since that changes nothing and is capped. Then it is handled as a late typed message, with its changes held.
-- **A cut-off note** (#202) is never transcribed or run again by itself. `rerunOf()` learns voice: the owner is told that a voice note was cut off and to send it again. There is no Run again button, because core keeps neither the audio nor the text. A note that hadn't begun is taken in again, like any update.
-- **A failure** gets one line, and the conversation records nothing: the cap's own message for `ai_cap_reached`; otherwise "⚠️ I couldn't turn that voice note into text. Send it again, or type it out.", with the cause in core's log by its code. A turn that passes its deadline answers as today (`cancelText()`).
+- **Changes run as for typed text.** Silas's tool calls follow the portal master's `may` (ADR-0025), and a portal's claim runs as it does for typed words. The owner has seen the text first.
+- **The daily question limit** (`limits.asksPerDay`) is not checked first. A portal may still claim the note for free, so it is transcribed and shown, and Silas then answers with its limit line.
+- **A late note** (#86), sent over 5 minutes before core gets to it, is transcribed, since that changes nothing and is capped. Then it is handled as a late typed message is: a claim is asked about first, and Silas's changes are held.
+- **A cut-off note** (#202) is never transcribed or run again by itself. `rerunOf()` answers a new shape for any update with `voice`, with or without a caption, and `cutOff()` says "a voice note" and ends with "Send it again to run it.", the branch it already has for no button. There is no Run again, because core keeps neither the audio nor the text. A note that hadn't begun is taken in again, like any update.
+- **A failure** gets one line, and the conversation records nothing: the cap's own message for `ai_cap_reached`; for the three `voice_` errors and a failed download, "⚠️ I couldn't turn that voice note into text. Send it again, or type it out.", with the code in core's log. When the turn's deadline or a stop ends it, the owner gets today's line from `cancelText()`.
 - **Audio files and video notes** stay declined with today's lines (#260).
 
 **What is kept, and what leaves the hub**
@@ -123,7 +128,7 @@ Doors call `AiService.transcribe(caller, audio, signal)`, which answers `{ text,
 **Setup** is two commands and a short doc, `docs/voice-notes.md` (what leaves the hub, the price, the steps, how to turn it off):
 
 - `cli secrets set groq.api-key`
-- `cli ai voice set transcriber=groq`, which says who gets the audio and the price per minute, and refuses while the key isn't stored. Also `language=<code>|auto` and `max-seconds=<n>`. `transcriber=off` turns it off.
+- `cli ai voice set transcriber=groq`, which says who gets the audio and the price per minute, and refuses while the key isn't stored (unless `SILAS_AI_CLIENT=fake`). Also `language=<code>|auto` and `max-seconds=<n>`. `transcriber=off` turns it off.
 - `cli ai voice` shows the setting, whether the key is stored, and the steps.
 - `cli doctor` gains a "Voice notes" line: off; on with its key stored; a warning when it is on with no key; or that the fake answers.
 
@@ -131,8 +136,8 @@ Doors call `AiService.transcribe(caller, audio, signal)`, which answers `{ text,
 
 - It reads the audio's bytes as UTF-8 and answers them as the text, so a test says what a note "says". It uses Groq's price, so the reservation and the ledger row are tested, and a test can make its next call fail or wait.
 - `FakeTelegramClient` serves a file's bytes by `file_id`. The terminal chat (`pnpm dev:chat`) gains `:voice <seconds> <text>`.
-- An empty home answers a voice note with the setup line (rule 5 of "Built for one, ready for two").
-- No session makes a real transcription call. The owner checks the real path with one note after installing.
+- An empty home answers a voice note with the setup line. Rule 5 of "Built for one, ready for two" is about portals; this keeps its spirit for a feature of core's.
+- A dev run with the real AI client reaches the real transcriber only when that dev home's setting is on and `groq.dev-api-key` is stored. No session does that. The owner checks the real path with one note after installing.
 
 ## Consequences
 
