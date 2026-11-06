@@ -21,7 +21,7 @@ import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
 import { cancelText, type HeldCall } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
-import { CONFIRM_CALLBACK, CONFIRM_LIMIT_MS, type ConfirmService } from '../confirm/service.ts'
+import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
 import { ago } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
@@ -199,8 +199,13 @@ export class TelegramDispatch {
     return !t.startsWith('/') || TURN_COMMANDS.has(commandName(t))
   }
 
-  /** The same for a button: one of core's that carries such a command. Alerts' buttons don't. */
+  /**
+   * The same for a button: one of core's that carries such a command, or any answer to core's
+   * questions (#86), whose Run may reset chat memory, ask Silas or run Silas's held calls, so
+   * never beside a turn. Alerts' buttons don't.
+   */
   buttonNeedsTurn(data: string): boolean {
+    if (data.startsWith(CONFIRM_CALLBACK)) return true
     return data.startsWith(CORE_CALLBACK) && this.needsTurn(data.slice(CORE_CALLBACK.length))
   }
 
@@ -213,7 +218,6 @@ export class TelegramDispatch {
   /** The same for a button: its command's limit, or the alerts' for one of theirs. */
   buttonLimitMs(data: string): number {
     if (data.startsWith(CORE_CALLBACK)) return this.limitMs(data.slice(CORE_CALLBACK.length))
-    if (data.startsWith(CONFIRM_CALLBACK)) return CONFIRM_LIMIT_MS
     return data.startsWith(ALERT_CALLBACK) ? (this.#alerts?.limitMs?.() ?? 0) : 0
   }
 

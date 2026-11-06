@@ -34,7 +34,7 @@ export function heldLines(calls: readonly HeldCall[]): string[] {
 }
 
 export function heldHandler(deps: {
-  host: PluginHost
+  host: Pick<PluginHost, 'call'>
   /** The action's tool is switched off in the Assistant settings now. */
   toolOff: (action: string) => boolean
   log: Logger

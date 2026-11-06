@@ -26,9 +26,6 @@ export const RUN = 'run'
 export const EXPIRED_LINE = 'That has expired.'
 export const CANCELLED_LINE = '✖ Cancelled. Nothing ran.'
 
-/** The longest a press may take: a free-lane task's bound in the Telegram service. */
-export const CONFIRM_LIMIT_MS = 5 * 60_000
-
 export interface ConfirmButton {
   /** Lowercase letters only: it goes into the button's data. */
   id: string

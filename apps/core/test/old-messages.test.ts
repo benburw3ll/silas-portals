@@ -7,7 +7,10 @@ import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
-import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
+import { HELD_KIND, heldHandler, heldPayload } from '../src/confirm/held.ts'
+import { EventBus } from '../src/events/bus.ts'
+import { PluginHost } from '../src/plugins/host.ts'
+import { PluginRegistry } from '../src/plugins/registry.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
@@ -109,7 +112,15 @@ afterEach(async () => {
 })
 
 /** Core's Telegram door on a fake clock, in an owner's time zone 9 hours ahead of UTC. */
-async function door(respond?: FakeResponder, before: TgUpdate[] = []) {
+async function door(
+  respond?: FakeResponder,
+  opts: {
+    /** Waiting before core starts: the first poll takes them as its backlog. */
+    before?: TgUpdate[]
+    /** Runs before core starts, such as to ask a question that waits. */
+    setup?: (confirms: ConfirmService) => Promise<void>
+  } = {},
+) {
   const clock = { ms: Date.UTC(2030, 0, 1, 9, 40) }
   const now = () => new Date(clock.ms)
   const t = await testApp({ plugins: [lights], ...(respond === undefined ? {} : { respond }) })
@@ -126,7 +137,11 @@ async function door(respond?: FakeResponder, before: TgUpdate[] = []) {
     now,
   })
   const confirms = new ConfirmService({ db: t.db, client, log, now })
-  confirms.on(HELD_KIND, heldHandler({ host: t.host, toolOff: () => false, log }))
+  // The host Run goes through: a test swaps in one where the portal is off (#201).
+  const held = { host: t.host }
+  const viaHeld = { call: (...a: Parameters<PluginHost['call']>) => held.host.call(...a) }
+  confirms.on(HELD_KIND, heldHandler({ host: viaHeld, toolOff: () => false, log }))
+  await opts.setup?.(confirms)
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on', chatId: CHAT })
   const service = new TelegramService({
@@ -144,8 +159,7 @@ async function door(respond?: FakeResponder, before: TgUpdate[] = []) {
     now,
     sleep: () => Promise.resolve(),
   })
-  // Waiting before core starts: the first poll takes them as its backlog.
-  for (const u of before) client.push(u)
+  for (const u of opts.before ?? []) client.push(u)
   running.push(service)
   await service.start()
   const polls = () => client.calls.filter((c) => c.method === 'getUpdates').length
@@ -165,7 +179,18 @@ async function door(respond?: FakeResponder, before: TgUpdate[] = []) {
     await service.idle()
   }
   const edits = () => client.calls.flatMap((c) => (c.method === 'editMessage' ? [c.body.text] : []))
-  return { t, client, clock, send, edits }
+  /** A host as core has it after a restart with the lights portal switched off. */
+  const lightsOff = () =>
+    new PluginHost(new PluginRegistry([], [lights]), {
+      bus: new EventBus(log),
+      log,
+      ai: t.ai,
+      profile: () => t.profile.get(),
+      db: t.db.plugins,
+      secrets: t.secrets,
+      alerts: t.alerts,
+    })
+  return { t, client, clock, send, edits, held, lightsOff }
 }
 
 /** Claude reads the lights, asks to switch the den off, then answers. */
@@ -272,7 +297,7 @@ describe('old messages (#86)', () => {
   })
 
   it('asks again about a press made while core was away; a later press runs', async () => {
-    const d = await door(undefined, [press('wb:/lamp dim')])
+    const d = await door(undefined, { before: [press('wb:/lamp dim')] })
     expect(lamps).toEqual([])
     expect(d.client.delivered.at(-1)?.text).toBe(
       'You pressed this while I was away: <code>/lamp dim</code>. Run it now?',
@@ -280,5 +305,68 @@ describe('old messages (#86)', () => {
     // Pressed again now that core is back: a fresh press runs at once.
     await d.send(press('wb:/lamp dim'))
     expect(lamps).toEqual(['dim'])
+  })
+
+  it('fails a held call cleanly when its portal is off by the time Run is pressed', async () => {
+    const d = await door(switchesTheDen())
+    await d.send(message('den off', d.clock.ms - 3 * 60 * MINUTE))
+    d.held.host = d.lightsOff()
+    await d.send(press('wc:1:run'))
+    expect(switched).toEqual([])
+    expect(d.edits()).toEqual([
+      "▶ Ran what was held:\n⚠️ Switch a room: The Lights portal is off. Switch it on on the hub's Widgets page to use it.",
+    ])
+  })
+
+  it('asks again about a Run pressed while core was away', async () => {
+    const den = {
+      tool: 'lights_set',
+      action: 'lights.set',
+      label: 'Switch a room',
+      input: { room: 'den', on: false },
+    }
+    const d = await door(undefined, {
+      setup: async (confirms) => {
+        await confirms.ask(HELD_KIND, heldPayload([den]))
+      },
+      before: [press('wc:1:run')],
+    })
+    expect(switched).toEqual([])
+    const again = d.client.delivered.at(-1)
+    expect(again?.text).toBe(
+      'You pressed that while I was away, so nothing ran yet. Still want it?',
+    )
+    expect(again?.reply_markup?.inline_keyboard[0]?.map((b) => b.callback_data)).toEqual([
+      'wc:1:run',
+      'wc:1:cancel',
+    ])
+    await d.send(press('wc:1:run'))
+    expect(switched).toEqual([{ room: 'den', on: false }])
+  })
+
+  it('runs a late /reset in the turn lane, after the turn before it', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const d = await door(async () => {
+      await gate
+      return { text: 'Hello.' }
+    })
+    await d.send(message('/reset', d.clock.ms - 3 * 60 * MINUTE))
+    d.client.push(message('hello', d.clock.ms))
+    d.client.push(press('wc:1:run'))
+    await vi.waitFor(() => {
+      expect(d.t.fakeAi.requests).toHaveLength(1)
+      expect(d.client.calls.some((c) => c.method === 'answerCallbackQuery')).toBe(true)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The Run waits behind the turn, so the turn can't save its answer over the reset.
+    expect(d.edits()).toEqual([])
+    release()
+    await vi.waitFor(() => {
+      expect(d.edits()).toEqual(['▶ Ran <code>/reset</code>. The answer is below.'])
+    })
+    expect(await new ChatMemory(d.t.db).recent('telegram', String(CHAT), 10)).toEqual([])
   })
 })

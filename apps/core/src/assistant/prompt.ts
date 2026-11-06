@@ -250,7 +250,7 @@ export function userTurn(
   const head =
     sentAt === undefined
       ? `[${full(at)}]`
-      : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited while core was off. Changes wait for the owner's OK.]`
+      : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`
   if (quoted === undefined) return `${head}\n${text}`
   const lines = quoted.split('\n').map((l) => `> ${l}`)
   return `${head}\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
@@ -263,4 +263,5 @@ export const lateNote = (sentAt: Date, at: Date, timeZone: string): string =>
 /** What Claude gets in place of a held call's result (#86). */
 export const holdReason = (ageMs: number): string =>
   `the message is ${ago(ageMs)} old; the owner gets a Run button for this after your answer. ` +
-  "Don't call it again: say it waits for their OK."
+  "Don't call this tool again, with this input or any other: the owner is asked about each " +
+  'held call. Say it waits for their OK.'
