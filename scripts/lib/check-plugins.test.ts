@@ -12,6 +12,7 @@ import {
   importsOf,
   MIN_TOOL_DESCRIPTION_WORDS,
   placeholderDescription,
+  snapshotChainProblems,
   syncDbCalls,
   toolProblems,
 } from './check-plugins.ts'
@@ -171,6 +172,22 @@ describe('plugin tables', () => {
       'migrations/0002_more/migration.sql creates "items"; this plugin\'s tables and indexes start with "notes_"',
       'migrations/0002_more/migration.sql creates "notes"; this plugin\'s tables and indexes start with "notes_"',
     ])
+  })
+})
+
+describe('snapshotChainProblems', () => {
+  const snapshot = (name: string, id: string, prev: string) =>
+    write(`${name}/snapshot.json`, JSON.stringify({ id, prevIds: [prev] }))
+
+  it('refuses two migrations forked from the same snapshot, and passes the re-chained one', async () => {
+    await snapshot('0001_init', 'a', '0')
+    await snapshot('0002_one', 'b', 'a')
+    await snapshot('0003_two', 'c', 'a')
+    expect(await snapshotChainProblems(dir)).toEqual([
+      "0003_two/snapshot.json doesn't follow 0002_one: its prevIds lack b. Regenerate it on top of that snapshot; never edit a merged migration.sql",
+    ])
+    await snapshot('0003_two', 'c', 'b')
+    expect(await snapshotChainProblems(dir)).toEqual([])
   })
 })
 

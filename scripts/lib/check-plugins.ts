@@ -239,6 +239,38 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
   return problems
 }
 
+/**
+ * Each migration's snapshot follows the one before it (folders in name order). drizzle-kit
+ * diffs the schema against the newest snapshot, so when two branches each add a migration on
+ * the same parent, the newest snapshot misses the other's tables and the next generate
+ * recreates them. Run for core's migrations and each plugin's.
+ */
+export async function snapshotChainProblems(dir: string): Promise<string[]> {
+  const names = (await readdir(dir, { withFileTypes: true }).catch(() => []))
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+  const problems: string[] = []
+  let prev: { name: string; id: string } | undefined
+  for (const name of names) {
+    const text = await readFile(join(dir, name, 'snapshot.json'), 'utf8').catch(() => null)
+    if (text === null) {
+      problems.push(`${name} has no snapshot.json`)
+      prev = undefined
+      continue
+    }
+    const snap = JSON.parse(text) as { id?: string; prevIds?: string[] }
+    if (prev !== undefined && !(snap.prevIds ?? []).includes(prev.id)) {
+      problems.push(
+        `${name}/snapshot.json doesn't follow ${prev.name}: its prevIds lack ${prev.id}. ` +
+          'Regenerate it on top of that snapshot; never edit a merged migration.sql',
+      )
+    }
+    prev = snap.id === undefined ? undefined : { name, id: snap.id }
+  }
+  return problems
+}
+
 /** What a plugin's server entry must export, as far as these checks look. */
 interface LoadedPlugin {
   manifest?: { id?: unknown; name?: unknown; experimental?: unknown; keywords?: unknown }

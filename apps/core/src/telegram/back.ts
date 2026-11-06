@@ -199,8 +199,11 @@ export async function sayBack(deps: BackDeps): Promise<AlertStatus | 'silent' | 
   }
 }
 
+/** What waiting for the poller needs: its status, the stop, and the waits (tests shorten them). */
+export type PollerWait = Pick<BackDeps, 'telegram' | 'signal' | 'settleMs' | 'tickMs' | 'giveUpMs'>
+
 /** Waits until a poll came back, or the poller has held `polling` for a moment. */
-async function pollerUp(deps: BackDeps): Promise<boolean> {
+export async function pollerUp(deps: PollerWait): Promise<boolean> {
   const settle = deps.settleMs ?? 5_000
   const tick = deps.tickMs ?? 1_000
   const until = Date.now() + (deps.giveUpMs ?? 30 * 60_000)
