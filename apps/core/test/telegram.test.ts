@@ -954,3 +954,109 @@ describe('One slow turn holds up nothing (#194)', () => {
     })
   })
 })
+
+describe('Answers as they are written (#210)', () => {
+  // A synthetic answer long enough for two parts, with Markdown the reply turns into HTML.
+  const answer = Array.from({ length: 90 }, (_, i) =>
+    `- **Step ${String(i + 1)}**: water the <synthetic> plant & wait`.padEnd(60, '.'),
+  ).join('\n')
+  const dispatchFor = (t: TestApp, client: FakeTelegramClient) =>
+    new TelegramDispatch({
+      client,
+      assistant: t.assistant,
+      log: silentLogger(),
+      drafts: { everyMs: 0 },
+    })
+  /** What the chat shows when the same answer is sent whole, as before #210. */
+  const unstreamed = async () => {
+    const before = new FakeTelegramClient()
+    await sendReply(before, CHAT, { text: md2html(answer) })
+    return before.delivered
+  }
+
+  it('shows a long answer in steps, then sends it exactly as before', async () => {
+    let round = 0
+    const t = await testApp({
+      respond: () =>
+        round++ === 0
+          ? {
+              content: [
+                {
+                  type: 'tool_use',
+                  id: 'toolu_1',
+                  name: 'example_echo',
+                  input: { text: 'hi' },
+                  caller: { type: 'direct' },
+                },
+              ],
+            }
+          : { text: answer },
+    })
+    const client = new FakeTelegramClient()
+    await dispatchFor(t, client).message(CHAT, 'how do I water it?', new AbortController().signal)
+    const [first, ...steps] = client.drafts
+    // While the tool ran, only its portal's name; then the answer, a step at a time.
+    expect(first).toEqual({ chat_id: CHAT, draft_id: first?.draft_id, text: 'Checking Example…' })
+    expect(steps.length).toBeGreaterThan(10)
+    expect(steps.every((d) => d.parse_mode === 'HTML' && d.text.length > 0)).toBe(true)
+    expect(new Set(client.drafts.map((d) => d.draft_id)).size).toBe(1)
+    // Every draft went before the reply, and the reply is the unstreamed one, exactly.
+    const reply = client.calls.findIndex((c) => c.method === 'sendMessage')
+    expect(client.calls.findLastIndex((c) => c.method === 'sendMessageDraft')).toBeLessThan(reply)
+    expect(client.delivered).toEqual(await unstreamed())
+    expect(client.delivered).toHaveLength(2)
+    // The same two AI calls as without drafts: showing the answer costs nothing more.
+    expect(t.fakeAi.requests).toHaveLength(2)
+  })
+
+  it('a draft that fails ends the drafts, and the answer still arrives whole, once', async () => {
+    const t = await testApp({ respond: () => ({ text: answer }) })
+    const client = new FakeTelegramClient()
+    const dispatch = dispatchFor(t, client)
+    const ask = () => dispatch.message(CHAT, 'how do I water it?', new AbortController().signal)
+    // Telegram can't parse the first draft: the next go as plain text. The fourth gets no clear
+    // answer: this answer's drafts end.
+    client.fail('sendMessageDraft', 400, "Bad Request: can't parse entities: unclosed tag")
+    client.outage = (method) =>
+      method === 'sendMessageDraft' && client.drafts.length === 4
+        ? new TelegramError('sendMessageDraft', 502, 'Bad Gateway')
+        : undefined
+    await ask()
+    expect(client.drafts.map((d) => d.parse_mode)).toEqual([
+      'HTML',
+      undefined,
+      undefined,
+      undefined,
+    ])
+    const whole = await unstreamed()
+    expect(client.delivered).toEqual(whole)
+    expect(client.sent).toHaveLength(client.delivered.length)
+    // The next answer drafts again, until Telegram refuses one: then none until a restart.
+    client.outage = null
+    client.fail('sendMessageDraft', 403, 'Forbidden: drafts are not allowed here')
+    await ask()
+    expect(client.drafts).toHaveLength(5)
+    await ask()
+    expect(client.drafts).toHaveLength(5)
+    expect(client.delivered).toEqual([...whole, ...whole, ...whole])
+  })
+
+  it('a turn that is stopped sends no more drafts, and drops the one in flight', async () => {
+    const t = await testApp({ respond: () => ({ text: answer }) })
+    const client = new FakeTelegramClient()
+    const turn = new AbortController()
+    const draft = client.sendMessageDraft.bind(client)
+    client.sendMessageDraft = async (body) => {
+      await draft(body)
+      if (client.drafts.length < 3) return
+      turn.abort(new Error('core is stopping'))
+      // No answer from Telegram: core stopping must not wait the draft's 5 seconds for it.
+      await new Promise(() => undefined)
+    }
+    await dispatchFor(t, client).message(CHAT, 'how do I water it?', turn.signal)
+    expect(client.drafts).toHaveLength(3)
+    expect(client.delivered.map((m) => m.text)).toEqual([
+      '⚠️ I was stopped before I finished (core is stopping). Nothing ran before that, so nothing was changed.',
+    ])
+  })
+})

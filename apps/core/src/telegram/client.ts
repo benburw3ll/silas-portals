@@ -109,6 +109,19 @@ export interface SendPhoto {
   disable_notification?: boolean
 }
 
+/**
+ * A preview of a message still being written (#210): Telegram shows it in a private chat for
+ * about 30 seconds and drops it once the bot sends a message. It is never kept.
+ */
+export interface MessageDraft {
+  chat_id: number
+  /** Not zero. A draft with the same id replaces the one before it, animated. */
+  draft_id: number
+  /** At most 4,096 characters once parsed. */
+  text: string
+  parse_mode?: 'HTML'
+}
+
 /** New text for a message the bot sent; without reply_markup, its buttons go. */
 export interface EditMessage {
   chat_id: number
@@ -191,6 +204,8 @@ export interface TelegramClient {
   sendChatAction(chatId: number, action: 'typing'): Promise<void>
   answerCallbackQuery(id: string): Promise<void>
   sendPhoto(body: SendPhoto, signal?: AbortSignal): Promise<{ message_id: number }>
+  /** Shows a draft of a message being written (Bot API 9.3, every bot since 9.5). */
+  sendMessageDraft(body: MessageDraft, signal?: AbortSignal): Promise<void>
   /** Replaces a text message's text, or a photo's caption with `caption`. */
   editMessage(body: EditMessage, caption: boolean): Promise<void>
   /** The bot's profile (`cli telegram profile`): its name, descriptions and command menu. */
@@ -297,6 +312,9 @@ export function telegramClient(
         .object({ message_id: z.number() })
         .safeParse(await call('sendPhoto', form, signal))
       return { message_id: sent.success ? sent.data.message_id : 0 }
+    },
+    async sendMessageDraft(body, signal) {
+      await call('sendMessageDraft', body, signal)
     },
     async editMessage(body, caption) {
       const { text, ...rest } = body

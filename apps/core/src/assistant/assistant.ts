@@ -24,6 +24,7 @@ import type { PhotoSender } from './chat-photo.ts'
 import { endedEarly, runTurn, type TurnResult } from './loop.ts'
 import type { ChatMemory } from './memory.ts'
 import { noteLine, withNotes, type SentNote } from './notes.ts'
+import type { ProgressListener } from './progress.ts'
 import {
   ASSISTANT_PLUGIN,
   buildSystem,
@@ -358,6 +359,8 @@ export class Assistant {
        * it was sent and answered. Chat memory keeps the answer without that line.
        */
       late?: { sentAt: Date }
+      /** Hears the answer as it is written (#210); the door decides how to show it. */
+      onProgress?: ProgressListener
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -448,6 +451,7 @@ export class Assistant {
       ),
       started: opts.started === true,
       signal,
+      onProgress: opts.onProgress ?? null,
       sendPhoto,
       hold: opts.late === undefined ? null : holdReason(at.getTime() - opts.late.sentAt.getTime()),
     }

@@ -2,7 +2,8 @@
 // so neither ever spends money. Token counts are a rough length / 4.
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiUsage } from '@silas/sdk'
-import type { AiClient } from './client.ts'
+import { setImmediate } from 'node:timers/promises'
+import { AiResponseError, type AiClient, type AiStreamListener } from './client.ts'
 
 export interface FakeReply {
   text?: string
@@ -36,6 +37,30 @@ const promptOf = (p: Anthropic.MessageCountTokensParams) => ({
   format: p.output_config?.format,
 })
 
+/** How much text the fake hands a listener at a time. */
+export const FAKE_STREAM_CHARS = 20
+
+/**
+ * Hands a reply to a listener as the real client does: each tool call as it starts, and the text
+ * in small pieces with a pause between them, so a reader can act while it is written. An abort
+ * on the way is one after Claude began answering.
+ */
+async function streamOut(
+  content: readonly Anthropic.ContentBlock[],
+  onStream: AiStreamListener,
+  signal: AbortSignal,
+): Promise<void> {
+  for (const block of content) {
+    if (block.type === 'tool_use') onStream({ type: 'tool', name: block.name })
+    if (block.type !== 'text') continue
+    for (let at = 0; at < block.text.length; at += FAKE_STREAM_CHARS) {
+      onStream({ type: 'text', text: block.text.slice(at, at + FAKE_STREAM_CHARS) })
+      await setImmediate()
+      if (signal.aborted) throw new AiResponseError(signal.reason)
+    }
+  }
+}
+
 export class FakeAiClient implements AiClient {
   /** Every request create() was given, in order. */
   readonly requests: Anthropic.MessageCreateParamsNonStreaming[] = []
@@ -56,6 +81,7 @@ export class FakeAiClient implements AiClient {
   async create(
     params: Anthropic.MessageCreateParamsNonStreaming,
     signal: AbortSignal,
+    onStream?: AiStreamListener,
   ): Promise<Anthropic.Message> {
     signal.throwIfAborted()
     this.requests.push(params)
@@ -63,6 +89,7 @@ export class FakeAiClient implements AiClient {
     const text = reply.text ?? ''
     const content: Anthropic.ContentBlock[] =
       reply.content ?? (text === '' ? [] : [{ type: 'text', text, citations: null }])
+    if (onStream !== undefined) await streamOut(content, onStream, signal)
     const u: AiUsage = {
       inputTokens: estimateTokens(promptOf(params)),
       cacheReadTokens: 0,

@@ -4,6 +4,7 @@
 import type {
   BotCommand,
   EditMessage,
+  MessageDraft,
   SendMessage,
   SendPhoto,
   TelegramClient,
@@ -17,6 +18,7 @@ export type FakeCall =
   | { method: 'sendChatAction'; chatId: number }
   | { method: 'answerCallbackQuery'; id: string }
   | { method: 'sendPhoto'; body: SendPhoto }
+  | { method: 'sendMessageDraft'; body: MessageDraft }
   | { method: 'editMessage'; body: EditMessage; caption: boolean }
   | { method: 'setMyName'; name: string }
   | { method: 'setMyDescription'; description: string }
@@ -126,6 +128,22 @@ export class FakeTelegramClient implements TelegramClient {
     this.calls.push({ method: 'sendPhoto', body })
     this.#failure('sendPhoto')
     return Promise.resolve({ message_id: this.#nextMessageId++ })
+  }
+
+  sendMessageDraft(body: MessageDraft): Promise<void> {
+    this.calls.push({ method: 'sendMessageDraft', body })
+    this.#failure('sendMessageDraft')
+    if (this.rejectHtml && body.parse_mode === 'HTML') {
+      return Promise.reject(
+        new TelegramError('sendMessageDraft', 400, "Bad Request: can't parse entities"),
+      )
+    }
+    return Promise.resolve()
+  }
+
+  /** The drafts tried, in order, including those that failed (#210). */
+  get drafts(): MessageDraft[] {
+    return this.calls.flatMap((c) => (c.method === 'sendMessageDraft' ? [c.body] : []))
   }
 
   editMessage(body: EditMessage, caption: boolean): Promise<void> {
