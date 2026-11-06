@@ -1,6 +1,6 @@
 # 0018. The product is Silas Portals
 
-- Status: Accepted
+- Status: Accepted; "portal" redefined by [0022](0022-silas-one-assistant-many-doors.md)
 - Date: 2026-11-05
 - Deciders: Benny, drafted by Claude
 

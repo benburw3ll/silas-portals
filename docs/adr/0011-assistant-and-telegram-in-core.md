@@ -1,6 +1,6 @@
 # 0011. The assistant and Telegram in core
 
-- Status: Accepted
+- Status: Accepted; chat memory per channel replaced by [0022](0022-silas-one-assistant-many-doors.md)
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
