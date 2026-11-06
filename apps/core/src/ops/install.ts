@@ -4,19 +4,31 @@
 // build that isn't healthy is swapped back, unless it has already migrated the database.
 // `--rollback` puts the previous install back later, under the same rule.
 //
+// A build that differs from the installed one only in core\ (#198) is installed without stopping
+// the shell: the shell is asked to restart core (`--restart-core`) while <home>\core.hold tells it
+// to wait, core\ is swapped once core has exited, and the hold goes, so the shell starts the new
+// core at once and its windows reconnect. "Only core\" is proven: both folders' shell.json name
+// the same shell, and every other file outside core\ is the same byte for byte. A shell from
+// before this (no shell.json) or one that doesn't stop core in time gets the full install. The
+// previous build is kept in .prev as it was installed, so --rollback and the same health and
+// database rules apply as to a full install.
+//
 // Beside <install>, this command uses:
-//   .new          the copy of the stage, made and used within one run
+//   .new          the copy of the stage, made and used within one run; for a core-only install,
+//                 the installed shell's files, which become .prev once the installed core joins
+//   .core.new     the staged core\, for a core-only install
 //   .prev         the previous install, with install-record.json (what the database held then)
 //   .prev.old     an older .prev, set aside until the swap has worked
-//   .rolled-back  a build that was taken out again; deleted when it can be
+//   .rolled-back  a build (or core\) that was taken out again; deleted when it can be
 //   .lock         one run at a time
 // Windows lets a folder be renamed while a program runs from it, so a rename proves nothing:
 // before any swap the command waits until neither the shell nor core's Node runs from the
 // install folder (InstallSystem.running). The stage is copied, never moved: this Node runs from
 // it. Everything that touches the running app is an InstallSystem, so tests swap it
 // (install-run.ts has the real one).
-import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -39,6 +51,16 @@ export const STAGE_FILES: readonly string[] = [
 
 /** Kept in the previous install: what the database held when that build was replaced. */
 export const RECORD_FILE = 'install-record.json'
+
+/**
+ * Beside SilasPortals.exe: which shell it is (#198), `{ "id", "restartCore": true }`.
+ * `pnpm desktop build` writes it (scripts/lib/shell-stamp.ts). The id is a hash of what the exe
+ * is built from, since the exe's own bytes differ with every link even for the same code. Only
+ * shells that know `--restart-core` have the file.
+ */
+export const SHELL_FILE = 'shell.json'
+
+const ShellSchema = z.object({ id: z.string().min(1), restartCore: z.literal(true) })
 
 export interface InstallOptions {
   /** The staged build: by default the folder this CLI runs from. */
@@ -64,6 +86,8 @@ export interface InstallOptions {
   quitMs: number
   /** When a run stops waiting for the install folder to be free. */
   giveUpMs: number
+  /** How long core gets to stop once the shell is asked to restart it (core-only installs). */
+  coreStopMs: number
 }
 
 export const DEFAULT_TIMES = {
@@ -72,6 +96,8 @@ export const DEFAULT_TIMES = {
   settleMs: 3_000,
   quitMs: 20_000,
   giveUpMs: 5 * 60_000,
+  // The shell gives core 5 s to shut down cleanly before it ends it (core_proc.rs).
+  coreStopMs: 15_000,
 } as const
 
 export interface Health {
@@ -89,8 +115,18 @@ type Waited = Health & { waitedMs: number }
 export interface InstallSystem {
   /** Asks the shell running on the home to quit, and returns once it has been asked. */
   askQuit(): Promise<void>
+  /**
+   * Asks the shell running on the home to restart core (`--restart-core`), and returns once it
+   * has been asked. A shell from before #198 opens its hub instead; with none running, nothing
+   * happens.
+   */
+  restartCore(): Promise<void>
   /** Whether the app still runs from this folder: its shell or the Node that runs core. */
   running(dir: string): Promise<boolean>
+  /** Whether the shell runs from this folder. */
+  shellRunning(dir: string): Promise<boolean>
+  /** Whether core runs from this folder: its Node, with core.mjs. */
+  coreRunning(dir: string): Promise<boolean>
   /** Ends every process that runs from this folder. */
   forceQuit(dir: string): Promise<void>
   /** Starts the app from the install folder. */
@@ -183,6 +219,7 @@ async function readRecord(dir: string): Promise<InstallRecord | null> {
 
 const beside = (install: string) => ({
   fresh: `${install}.new`,
+  coreNew: `${install}.core.new`,
   prev: `${install}.prev`,
   older: `${install}.prev.old`,
   undone: `${install}.rolled-back`,
@@ -235,6 +272,72 @@ function refuseOwnFolder(stage: string, install: string, cwd: string): void {
   }
 }
 
+/** The shell stamp beside a folder's exe; null when it has none or it can't be read. */
+async function readShell(dir: string): Promise<z.infer<typeof ShellSchema> | null> {
+  try {
+    return ShellSchema.parse(JSON.parse(await readFile(join(dir, SHELL_FILE), 'utf8')))
+  } catch {
+    return null
+  }
+}
+
+/** Every file in a folder outside its core\, as paths relative to it. */
+async function filesOutsideCore(dir: string): Promise<string[]> {
+  const found: string[] = []
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of await readdir(join(dir, rel), { withFileTypes: true })) {
+      const path = rel === '' ? entry.name : join(rel, entry.name)
+      if (rel === '' && entry.name.toLowerCase() === 'core') continue
+      if (entry.isDirectory()) await walk(path)
+      else found.push(path)
+    }
+  }
+  await walk('')
+  return found.sort()
+}
+
+async function digest(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+async function sameBytes(a: string, b: string): Promise<boolean> {
+  if ((await stat(a)).size !== (await stat(b)).size) return false
+  return (await digest(a)) === (await digest(b))
+}
+
+/**
+ * Why the stage isn't a core-only change from the install (#198), in words that end a sentence;
+ * null when only core\ differs. It must be proven, never assumed: the installed shell knows
+ * `--restart-core` (it has a shell.json), both shell.json name the same shell, and every other
+ * file outside core\ is in both folders, the same byte for byte. The exe is the one file compared
+ * by its stamp: its bytes differ with every link, even for the same code.
+ */
+export async function notCoreOnly(stage: string, install: string): Promise<string | null> {
+  const installedShell = await readShell(install)
+  if (installedShell === null) {
+    return `the installed shell has no ${SHELL_FILE}, so it may not know --restart-core`
+  }
+  const stagedShell = await readShell(stage)
+  if (stagedShell === null) return `the staged build has no ${SHELL_FILE}`
+  if (stagedShell.id !== installedShell.id) return 'the shell (SilasPortals.exe) changed'
+  const staged = await filesOutsideCore(stage)
+  const installed = await filesOutsideCore(install)
+  const key = (p: string): string => p.toLowerCase()
+  const have = new Set(installed.map(key))
+  const extra = staged.find((p) => !have.has(key(p)))
+  if (extra !== undefined) return `${extra} is new`
+  const want = new Set(staged.map(key))
+  const gone = installed.find((p) => !want.has(key(p)))
+  if (gone !== undefined) return `${gone} is only in the installed build`
+  for (const file of staged) {
+    if (key(file) === key(SHELL_EXE)) continue
+    if (!(await sameBytes(join(stage, file), join(install, file)))) return `${file} changed`
+  }
+  return null
+}
+
 function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -276,9 +379,27 @@ async function withLock<T>(file: string, run: () => Promise<T>): Promise<T> {
 const tidy = (path: string): Promise<void> =>
   rm(path, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined)
 
-/** Puts right what a run that was cut off left behind: an older .prev that was set aside. */
-async function heal(install: string, sys: InstallSystem): Promise<void> {
+/**
+ * Puts right what a run that was cut off left behind: a core-only swap halfway through, its hold,
+ * and an older .prev that was set aside.
+ */
+async function heal(install: string, home: string, sys: InstallSystem): Promise<void> {
   const f = beside(install)
+  const core = join(install, 'core')
+  const oldCore = join(f.fresh, 'core')
+  // Cut off between the two renames of a core-only swap: the installed core\ goes back.
+  if (existsSync(install) && !existsSync(core) && existsSync(oldCore)) {
+    await sys.rename(oldCore, core)
+    sys.say(`An earlier run was cut off: the installed core\\ is back in ${core}.`)
+  }
+  // Cut off after a core-only swap, before the build it replaced became .prev.
+  if (!existsSync(f.prev) && existsSync(join(f.fresh, RECORD_FILE)) && existsSync(oldCore)) {
+    await sys.rename(f.fresh, f.prev)
+    sys.say(`An earlier run was cut off: the build it replaced is kept in ${f.prev}.`)
+  }
+  // This run holds the lock, so a hold left by another run is stale: core may start again.
+  await rm(resolvePaths(home).holdFile, { force: true })
+  await tidy(f.coreNew)
   if (!existsSync(f.older)) return
   if (existsSync(f.prev)) await tidy(f.older)
   else {
@@ -393,19 +514,245 @@ async function waitHealthy(
   }
 }
 
+/** Written again before each step: the shell honours a hold for 2 minutes from its last write. */
+const writeHold = (file: string): Promise<void> =>
+  writeFile(file, JSON.stringify({ by: 'install', pid: process.pid }) + '\n')
+
+/**
+ * Holds core and asks the shell to restart it, then waits until core has exited. False when it
+ * still runs after `coreStopMs`: a shell that doesn't know --restart-core. The hold stays.
+ */
+async function holdCore(
+  dir: string,
+  hold: string,
+  opts: InstallOptions,
+  sys: InstallSystem,
+): Promise<boolean> {
+  await writeHold(hold)
+  await sys.restartCore()
+  const started = sys.now()
+  while (await sys.coreRunning(dir)) {
+    if (sys.now() - started >= opts.coreStopMs) return false
+    await sys.sleep(250)
+  }
+  return true
+}
+
+/**
+ * A core-only install (#198): core\ is swapped while the shell and its windows keep running.
+ * Returns null, with nothing changed, when the running shell doesn't stop core when asked: the
+ * caller then does the full install.
+ */
+async function swapCore(
+  opts: InstallOptions,
+  sys: InstallSystem,
+  staged: BuildInfo,
+  installed: BuildInfo,
+): Promise<number | null> {
+  const { stage, install: dir, home } = opts
+  const f = beside(dir)
+  const { holdFile: hold, logs } = resolvePaths(home)
+  const core = join(dir, 'core')
+  // Where the installed core goes: .new, with the installed shell's own files, is then the
+  // installed build exactly, and becomes .prev.
+  const oldCore = join(f.fresh, 'core')
+  const letGo = (): Promise<void> => rm(hold, { force: true })
+
+  await tidy(f.fresh)
+  await tidy(f.coreNew)
+  try {
+    await cp(dir, f.fresh, { recursive: true, filter: (src) => !within(src, core) })
+    await cp(join(stage, 'core'), f.coreNew, { recursive: true })
+    if (!sameBuild(readBuild(f.coreNew), staged)) {
+      throw new CliError(`${stage} changed while it was copied. Nothing was changed: run it again.`)
+    }
+  } catch (err) {
+    await tidy(f.fresh)
+    await tidy(f.coreNew)
+    throw err
+  }
+  sys.say(`Copied the staged core\\ to ${f.coreNew}.`)
+
+  if (!(await holdCore(dir, hold, opts, sys))) {
+    await letGo()
+    await tidy(f.fresh)
+    await tidy(f.coreNew)
+    sys.say(
+      `Core still runs ${seconds(opts.coreStopMs)} s after the shell was asked to restart it, ` +
+        'so this is a full install instead.',
+    )
+    return null
+  }
+  sys.say('Core has stopped and is held; the shell and its windows keep running.')
+
+  let before: { file: string; applied: Applied[] } | null
+  try {
+    // Taken once core has closed the database, as for a full install.
+    before = await backUp(home)
+    sys.say(
+      before === null
+        ? `No database in ${home} yet: nothing to back up.`
+        : `Backed up the database to ${before.file}.`,
+    )
+    const record: InstallRecord = {
+      replacedBy: staged.id,
+      replacedAt: new Date(sys.now()).toISOString(),
+      backup: before?.file ?? null,
+      migrations: before?.applied ?? [],
+    }
+    await writeFile(join(f.fresh, RECORD_FILE), JSON.stringify(record, null, 2) + '\n')
+    await writeHold(hold)
+    if (await sys.coreRunning(dir)) throw new Error('core started again while it was held')
+    if (existsSync(f.prev)) await renameSoon(f.prev, f.older, sys)
+    await renameSoon(core, oldCore, sys)
+    try {
+      await renameSoon(f.coreNew, core, sys)
+    } catch (err) {
+      await sys.rename(oldCore, core)
+      throw err
+    }
+    try {
+      await renameSoon(f.fresh, f.prev, sys)
+    } catch (err) {
+      await sys.rename(core, f.coreNew)
+      await sys.rename(oldCore, core)
+      throw err
+    }
+  } catch (err) {
+    const why = (err as Error).message
+    await letGo()
+    if (!existsSync(core)) {
+      // Putting it back failed too: the next run does it first (heal).
+      throw new CliError(
+        `core\\ couldn't be swapped (${why}), and the installed core\\ couldn't be put back: ` +
+          `it is in ${oldCore}. Next: run this again, which puts it back first.`,
+      )
+    }
+    if (!existsSync(f.prev) && existsSync(f.older)) {
+      await sys.rename(f.older, f.prev).catch(() => undefined)
+    }
+    await tidy(f.fresh)
+    await tidy(f.coreNew)
+    throw new CliError(
+      `core\\ couldn't be swapped (${why}), so nothing was changed: build ` +
+        `${describe(installed)} is still in ${dir}, and the shell starts its core again. ` +
+        'Next: run this again.',
+    )
+  }
+  await letGo()
+  sys.say(
+    `Swapped core\\: build ${describe(staged)} is in ${core}, and the previous build is kept ` +
+      `in ${f.prev}. The shell starts the new core now.`,
+  )
+
+  const health = await waitHealthy(staged, opts, sys)
+  if (health.ok) {
+    await tidy(f.older)
+    sys.say(`Healthy: ${health.detail}.`)
+    return 0
+  }
+  sys.say(`Not healthy after ${seconds(health.waitedMs)} s: ${health.detail}.`)
+  const backupNote =
+    before === null ? '' : ` The database backup from before the install is ${before.file}.`
+  const stays = (migrated: readonly Applied[]): string =>
+    `The new core has already migrated the database (${names(migrated)}), and the previous ` +
+    `build refuses a database like that. So build ${describe(staged)} stays in ${dir}, ` +
+    `not healthy.${backupNote} Next: read ${join(logs, 'core.log')} for the cause; ` +
+    'a fixed build installs over this one with the same command.'
+  let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+  if (moved.length > 0) {
+    await tidy(f.older)
+    sys.say(stays(moved))
+    return 1
+  }
+
+  // Swap back: the same hand-off the other way.
+  if (!(await holdCore(dir, hold, opts, sys))) {
+    await letGo()
+    await tidy(f.older)
+    sys.say(
+      `The new core still runs, so build ${describe(staged)} stays in ${dir}, not healthy. ` +
+        `The previous build is in ${f.prev}. Next: run this command with --rollback.`,
+    )
+    return 1
+  }
+  // A slow start may have been migrating until it was stopped: look again now nothing runs.
+  moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+  if (moved.length > 0) {
+    await letGo()
+    await tidy(f.older)
+    sys.say(`${stays(moved)} Its core was started again.`)
+    return 1
+  }
+  try {
+    await tidy(f.undone)
+    await renameSoon(core, f.undone, sys)
+    try {
+      await renameSoon(join(f.prev, 'core'), core, sys)
+    } catch (err) {
+      await sys.rename(f.undone, core)
+      throw err
+    }
+  } catch (err) {
+    await letGo()
+    await tidy(f.older)
+    sys.say(
+      `The previous core couldn't be put back (${(err as Error).message}), so build ` +
+        `${describe(staged)} stays in ${dir}, not healthy, and its core starts again. The ` +
+        `previous build is in ${f.prev}. Next: run this command with --rollback.`,
+    )
+    return 1
+  }
+  await letGo()
+  // What is left of .prev is the shell's files without a core: the .prev from before goes back.
+  await tidy(f.fresh)
+  await renameSoon(f.prev, f.fresh, sys).catch(() => undefined)
+  if (!existsSync(f.prev) && existsSync(f.older)) await sys.rename(f.older, f.prev)
+  await tidy(f.fresh)
+  await tidy(f.undone)
+  sys.say(
+    `Swapped back: build ${describe(installed)}'s core is in ${core} again, and the shell ` +
+      'starts it.',
+  )
+  const again = await waitHealthy(installed, opts, sys)
+  sys.say(
+    again.ok
+      ? `Healthy: ${again.detail}.`
+      : `Not healthy either after ${seconds(again.waitedMs)} s: ${again.detail}. ` +
+          `Next: read ${join(logs, 'core.log')}.`,
+  )
+  sys.say(
+    `The install was undone, because build ${describe(staged)} wasn't healthy: ` +
+      `${health.detail}. The staged build is still in ${stage}.${backupNote}`,
+  )
+  return 1
+}
+
 export async function install(opts: InstallOptions, sys: InstallSystem): Promise<number> {
   const { stage, install: dir, home } = opts
   const f = beside(dir)
   const logs = resolvePaths(home).logs
   const staged = checkStage(stage)
   refuseOwnFolder(stage, dir, opts.cwd)
-  const installed = buildIn(dir)
+  let installed = buildIn(dir)
   sys.say(`Staged build ${describe(staged)}; installed build ${describe(installed)}.`)
 
   return withLock(f.lock, async () => {
-    await heal(dir, sys)
-    // An install with no stamp is from before builds had one, so it differs.
-    if (installed !== null && installed.id !== DEV_BUILD.id && sameBuild(staged, installed)) {
+    await heal(dir, home, sys)
+    // Healing may have put the installed core\ back.
+    installed = buildIn(dir)
+    const stagedShell = await readShell(stage)
+    const installedShell = await readShell(dir)
+    // An install with no stamp is from before builds had one, so it differs. So does one whose
+    // shell isn't proven the same: no shell.json on either side counts as another shell.
+    if (
+      installed !== null &&
+      installed.id !== DEV_BUILD.id &&
+      sameBuild(staged, installed) &&
+      stagedShell !== null &&
+      installedShell !== null &&
+      stagedShell.id === installedShell.id
+    ) {
       // Nothing to swap. A run that was cut off after its swap leaves the app stopped, though.
       await tidy(f.fresh)
       const now = await sys.probe(staged)
@@ -433,6 +780,19 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       )
       return 1
     }
+
+    if (installed !== null && installed.id !== DEV_BUILD.id) {
+      const why = await notCoreOnly(stage, dir)
+      if (why !== null) sys.say(`A full install: ${why}.`)
+      else if (!(await sys.shellRunning(dir))) {
+        sys.say("Only core\\ differs, but Silas Portals isn't running: a full install.")
+      } else {
+        sys.say('Only core\\ differs: swapping it while Silas Portals keeps running.')
+        const done = await swapCore(opts, sys, staged, installed)
+        if (done !== null) return done
+      }
+    }
+
     let before: { file: string; applied: Applied[] } | null
     // Whether this run moved the installed build to .prev.
     let setAside = false
@@ -619,10 +979,16 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
   refuseOwnFolder(stage, dir, opts.cwd)
 
   return withLock(f.lock, async () => {
-    await heal(dir, sys)
+    await heal(dir, home, sys)
     if (!existsSync(f.prev)) {
       throw new CliError(
         `There is no previous install at ${f.prev}: nothing to roll back to. Nothing was changed.`,
+      )
+    }
+    const incomplete = STAGE_FILES.filter((file) => !existsSync(join(f.prev, file)))
+    if (incomplete.length > 0) {
+      throw new CliError(
+        `${f.prev} isn't a complete build: it has no ${incomplete.join(', ')}. Nothing was changed.`,
       )
     }
     const record = await readRecord(f.prev)

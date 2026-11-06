@@ -1,7 +1,8 @@
 // The window self-test (ADR-0010). `silas-portals --selftest <report.json>` checks from Win32
 // that the widgets stay desktop widgets through what users and other apps do to windows, and that
-// core comes back after a crash with every widget in its place; then it writes a JSON report and
-// quits (exit code 1 if anything failed). It's the check for win/subclass.rs: run it after
+// core comes back after a crash, and after a core swap (#198), with every widget in its place;
+// then it writes a JSON report and quits (exit code 1 if anything failed). It's the check for
+// win/subclass.rs and for core's restart and hold (core_proc.rs): run it after
 // changing that or windows.rs, and after Windows updates (docs/testing/desktop-checklist.md).
 // It saves a place for one widget, so run it on a dev or test data home.
 use std::collections::BTreeMap;
@@ -10,9 +11,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
-use crate::core_proc;
+use crate::config::Config;
+use crate::core_proc::{self, CoreProc};
 use crate::log::{error, info};
 use crate::win::{Hwnd, focus, monitors, probe};
 use crate::windows::{self, hwnd, on_main, widget_windows};
@@ -151,6 +153,13 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     );
     snaps.push(s);
 
+    // A core-only install (#198), the shell's side of it.
+    let swap = core_swap(app);
+    let swap_ok = swap["ok"] == true;
+    let mut s = snapshot("after a core swap", app);
+    s["coreSwap"] = swap;
+    snaps.push(s);
+
     let restart_ok =
         killed && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some();
     let windows_ok = snaps.iter().all(|s| {
@@ -164,14 +173,71 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .map(|m| json!({ "scale": m.scale_factor(), "size": [m.size().width, m.size().height] }))
         .collect();
     json!({
-        "pass": windows_ok && focus_ok && restart_ok && places_kept,
+        "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok,
         "windowsOk": windows_ok,
         "userAppKeptFocus": focus_ok,
         "restartOk": restart_ok,
         "placesKept": places_kept,
+        "coreSwapOk": swap_ok,
         "msToWidgetsShown": shown_ms,
         "monitors": monitors,
         "snapshots": snaps,
+    })
+}
+
+/// How long the core swap holds core down, as an install does while it swaps core\.
+const SWAP_HOLD: Duration = Duration::from_secs(2);
+
+/// The shell's side of a core-only install (#198), done the way `cli install` does it: write the
+/// hold file, ask for a restart, wait, delete the file. Core must stop and stay down while held,
+/// the widgets must stay on screen meanwhile, and once the hold goes core must be back within the
+/// bar with every widget in its place. (The install's side, swapping core\, is tested in
+/// apps/core/test/install.test.ts.)
+fn core_swap(app: &AppHandle) -> Value {
+    let hold = app.state::<Config>().hold_file();
+    let pid = || app.state::<CoreProc>().pid();
+    let before = places(app);
+    let (generation, expected) = windows::generation(app);
+    if std::fs::write(&hold, r#"{"by":"selftest"}"#).is_err() {
+        return json!({ "ok": false, "error": "could not write the hold file" });
+    }
+    core_proc::restart(app);
+    let t = Instant::now();
+    while pid() != 0 && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    let stopped = pid() == 0;
+    // Held: nothing may start core, and the widgets stay where they are.
+    let t = Instant::now();
+    let mut stayed_down = stopped;
+    while t.elapsed() < SWAP_HOLD {
+        stayed_down &= pid() == 0 && windows::generation(app).0 == generation;
+        sleep(Duration::from_millis(50));
+    }
+    let ws = widget_windows(app);
+    let widgets_stayed = ws.len() == expected && ws.iter().all(|w| probe::is_visible(hwnd(w)));
+    let _ = std::fs::remove_file(&hold);
+    let t = Instant::now();
+    let mut core_back = None;
+    while t.elapsed() < Duration::from_secs(30) {
+        if windows::generation(app).0 > generation {
+            core_back = Some(t.elapsed());
+            break;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    let widgets_back = core_back.and(wait_for_widgets(app, generation, Duration::from_secs(30)));
+    sleep(Duration::from_secs(1));
+    let after = places(app);
+    let places_kept = !before.is_empty() && after == before;
+    json!({
+        "ok": stopped && stayed_down && widgets_stayed && places_kept
+            && core_back.is_some_and(|d| d <= RESTART_BAR) && widgets_back.is_some(),
+        "coreStopped": stopped,
+        "stayedDownWhileHeld": stayed_down,
+        "widgetsStayedOnScreen": widgets_stayed,
+        "msToCoreBackAfterHold": core_back.map(|d| d.as_millis()),
+        "placesKept": places_kept,
     })
 }
 

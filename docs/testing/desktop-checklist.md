@@ -16,13 +16,14 @@ apps\desktop\dist\SilasPortals.exe                                              
 
 `--selftest` checks these from Win32 and writes them to its report (`pass`, then each stage):
 
-| Check                                                                                                                                         | Report field                                    |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Widgets are tool windows, not app windows, and not in Alt+Tab or Task View: at start, after hide/show, activation, raising, `WS_EX_APPWINDOW` | `allToolWindows`, `noneInAltTab` in every stage |
-| Widgets stay below every other window, also when raised while another app has the focus                                                       | `allAtBottom` in every stage                    |
-| Showing widgets doesn't take the focus from the user's app                                                                                    | `userAppKeptFocus`                              |
-| A killed core is back within 5 s, with every widget reopened                                                                                  | `restartOk`, `msToCoreBack`, `msToWidgetsBack`  |
-| A widget dropped on another monitor (by code, as a drag ends) is saved there, and every widget is back in its place after core's restart      | `placesKept`, `placesBefore`, `placesAfter`     |
+| Check                                                                                                                                                                                                                         | Report field                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Widgets are tool windows, not app windows, and not in Alt+Tab or Task View: at start, after hide/show, activation, raising, `WS_EX_APPWINDOW`                                                                                 | `allToolWindows`, `noneInAltTab` in every stage |
+| Widgets stay below every other window, also when raised while another app has the focus                                                                                                                                       | `allAtBottom` in every stage                    |
+| Showing widgets doesn't take the focus from the user's app                                                                                                                                                                    | `userAppKeptFocus`                              |
+| A killed core is back within 5 s, with every widget reopened                                                                                                                                                                  | `restartOk`, `msToCoreBack`, `msToWidgetsBack`  |
+| A widget dropped on another monitor (by code, as a drag ends) is saved there, and every widget is back in its place after core's restart                                                                                      | `placesKept`, `placesBefore`, `placesAfter`     |
+| A core swap as a core-only install does it (#198): core stops when asked and stays down while `core.hold` is there, the widgets stay on screen, and once the hold goes core is back within 5 s with every widget in its place | `coreSwapOk`, `coreSwap` in its stage           |
 
 ## By hand
 

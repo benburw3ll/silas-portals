@@ -4,8 +4,8 @@
 //          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead.
 //   build  bundles core and the UI, builds the shell for release and puts a runnable copy in
 //          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle) and node.exe (this Node).
-//          core\build.json says which commit it is (scripts/lib/build-stamp.ts), and install.cmd
-//          installs it (docs/install.md).
+//          core\build.json says which commit it is (scripts/lib/build-stamp.ts), shell.json which
+//          shell (scripts/lib/shell-stamp.ts), and install.cmd installs it (docs/install.md).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 // Rust builds share one target folder across worktrees: CARGO_TARGET_DIR, by default
 // %LOCALAPPDATA%\cargo-target\silas-portals.
@@ -16,7 +16,8 @@ import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
-import { BUILD_FILE, type BuildStamp } from './lib/build-stamp.ts'
+import { BUILD_FILE, gitIn, type BuildStamp } from './lib/build-stamp.ts'
+import { SHELL_FILE, shellStamp } from './lib/shell-stamp.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const tauriDir = join(repo, 'apps', 'desktop', 'src-tauri')
@@ -80,6 +81,16 @@ switch (command) {
     await copyFile(process.execPath, join(out, 'node.exe'))
     // The bundle step stamped core\ before anything was built; the staged folder carries it.
     const stamp = JSON.parse(await readFile(join(out, 'core', BUILD_FILE), 'utf8')) as BuildStamp
+    // Which shell this is, so a change only in core\ installs without stopping it (#198).
+    const rustc = spawnSync('rustc', ['-V'], { cwd: tauriDir, encoding: 'utf8' })
+    const shell = shellStamp({
+      repo,
+      tauriDir: 'apps/desktop/src-tauri',
+      uiDist: 'apps/ui/dist',
+      git: gitIn(repo),
+      rustc: rustc.status === 0 ? rustc.stdout : 'unknown',
+    })
+    await writeFile(join(out, SHELL_FILE), JSON.stringify(shell, null, 2) + '\n')
     // Written last, so a stage that has its launcher has everything else.
     await writeFile(join(out, 'install.cmd'), INSTALL_CMD)
     console.log(

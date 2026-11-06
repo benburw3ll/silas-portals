@@ -3,7 +3,9 @@
 // in core, which it starts and keeps running.
 //
 //   silas-portals [--selftest <report.json>]
-//   silas-portals --quit    asks the shell running on this home to quit; starts nothing
+//   silas-portals --quit          asks the shell running on this home to quit; starts nothing
+//   silas-portals --restart-core  asks it to restart core (the tray's "Restart core"); starts
+//                                 nothing either
 //
 // Environment (everything is also passed on to core; see apps/core/src/config.ts):
 //   SILAS_HOME             data home (default %LOCALAPPDATA%\SilasPortals)
@@ -35,9 +37,11 @@ fn main() {
     let started = Instant::now();
     // The app the user is in, so the self-test can check widgets don't take its focus.
     let user_app = win::focus::foreground();
-    // --quit asks the shell that runs on this home to quit, and starts nothing itself. A script
-    // waits for it (`cli install`), so it shows no dialog, moves no home and opens no log.
-    let quit = config::asks_to_quit(std::env::args_os().skip(1));
+    // --quit and --restart-core hand a request to the shell that runs on this home, and start
+    // nothing themselves. A script waits for them (`cli install`), so they show no dialog, move
+    // no home and open no log.
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let quit = config::hands_over(&args);
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
@@ -64,6 +68,9 @@ fn main() {
             if config::asks_to_quit(args.iter().skip(1)) {
                 info!("a second launch asked to quit");
                 tray::quit(app);
+            } else if config::asks_to_restart_core(args.iter().skip(1)) {
+                info!("a second launch asked to restart core");
+                core_proc::restart(app);
             } else {
                 info!("a second launch: opening the hub");
                 windows::open_hub(app);
