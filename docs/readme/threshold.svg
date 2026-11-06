@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas the mad scientist gremlin moving between them" font-family="'Cascadia Code', Consolas, 'Liberation Mono', monospace">
-  <title>Silas Portals threshold: three luminous portals for Lights, Front Door and WHOOP, with Silas the mad scientist gremlin moving between them</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="Silas Portals threshold: Silas the logic goblin races through three cinematic circular portals and carries their colors in his leg" font-family="'Cascadia Code', Consolas, 'Liberation Mono', monospace">
+  <title>Silas Portals threshold: Silas the logic goblin races through three cinematic circular portals and carries their colors in his leg</title>
   <defs>
     <radialGradient id="night"><stop stop-color="#182137"/><stop offset=".55" stop-color="#0b1122"/><stop offset="1" stop-color="#070a14"/></radialGradient>
     <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182438"/><stop offset="1" stop-color="#0a0f1c"/></linearGradient>
@@ -28,11 +28,17 @@
       @keyframes wake-two { 0%, 25%, 52%, 100% { opacity: .22 } 29%, 44% { opacity: .95 } }
       @keyframes wake-three { 0%, 50%, 76%, 100% { opacity: .22 } 54%, 70% { opacity: .95 } }
       @keyframes wake-silas { 0%, 13%, 22%, 38%, 47%, 64%, 73%, 100% { opacity: .18 } 18%, 43%, 69% { opacity: .9 } }
+      @keyframes leg-pigment {
+        0%, 22%, 80%, 100% { fill: #f6bc79; stroke: #f6bc79 }
+        29%, 47% { fill: #77d6cf; stroke: #77d6cf }
+        54%, 76% { fill: #b6a0f7; stroke: #b6a0f7 }
+      }
       @keyframes think { 0%, 100% { transform: translateY(0); opacity: .42 } 50% { transform: translateY(-7px); opacity: .9 } }
       @media (prefers-reduced-motion: no-preference) {
         #silas-run { animation: roam 24s ease-in-out infinite }
         #silas-figure { animation: step .38s ease-in-out infinite }
         #silas-aura { animation: wake-silas 24s ease-in-out infinite }
+        .leg-charge { animation: leg-pigment 24s steps(1, end) infinite }
         #logic-trail { animation: think 1.9s ease-in-out infinite }
         #portal-substance-1 { animation: wake-one 24s ease-in-out infinite }
         #portal-substance-2 { animation: wake-two 24s ease-in-out infinite }
@@ -43,77 +49,99 @@
     <rect width="960" height="500" fill="url(#night)"/>
     <circle cx="11" cy="9" r="1.35" fill="#d9e8ff" opacity=".45"/><circle cx="307" cy="153" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="629" cy="311" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="39" cy="483" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="413" cy="187" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="813" cy="387" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="301" cy="119" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="753" cy="347" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="293" cy="107" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="797" cy="363" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="389" cy="151" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="945" cy="435" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="589" cy="251" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="259" cy="81" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="893" cy="407" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="615" cy="265" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="363" cy="137" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="137" cy="23" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="875" cy="405" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="701" cy="319" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="553" cy="247" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="431" cy="189" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="335" cy="145" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="265" cy="115" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="221" cy="99" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="203" cy="97" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="211" cy="109" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="245" cy="135" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="305" cy="175" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="391" cy="229" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="503" cy="297" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="641" cy="379" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="805" cy="475" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="57" cy="103" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="273" cy="227" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="515" cy="365" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="783" cy="35" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="139" cy="201" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="459" cy="381" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="805" cy="93" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="239" cy="301" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="637" cy="41" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="123" cy="277" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="573" cy="45" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="111" cy="309" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="613" cy="105" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="203" cy="397" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="757" cy="221" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="399" cy="59" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="67" cy="393" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="699" cy="259" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="419" cy="139" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="165" cy="33" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="875" cy="423" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="673" cy="345" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="497" cy="281" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="347" cy="231" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="223" cy="195" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="125" cy="173" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="53" cy="165" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="945" cy="171" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="925" cy="191" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="931" cy="225" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="25" cy="273" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="83" cy="335" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="167" cy="411" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="277" cy="19" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="413" cy="123" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="575" cy="241" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="763" cy="373" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="39" cy="37" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="279" cy="197" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="545" cy="371" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="837" cy="77" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="217" cy="279" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="561" cy="13" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="931" cy="243" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="389" cy="487" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="811" cy="263" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="321" cy="53" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="795" cy="339" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="357" cy="157" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="883" cy="471" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="497" cy="317" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="137" cy="177" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="741" cy="51" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="433" cy="421" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="151" cy="323" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="833" cy="239" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="603" cy="169" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="399" cy="113" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="221" cy="71" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="69" cy="43" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="881" cy="29" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="781" cy="29" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="707" cy="43" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="659" cy="71" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="637" cy="113" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="641" cy="169" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="671" cy="239" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="727" cy="323" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="809" cy="421" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="917" cy="51" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="113" cy="177" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="273" cy="317" r="1.35" fill="#d9e8ff" opacity=".16"/><circle cx="459" cy="471" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="671" cy="157" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="909" cy="339" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="235" cy="53" r="0.55" fill="#d9e8ff" opacity=".45"/><circle cx="525" cy="263" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="841" cy="487" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="245" cy="243" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="613" cy="13" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="69" cy="279" r="0.55" fill="#d9e8ff" opacity=".16"/><circle cx="489" cy="77" r="0.55" fill="#d9e8ff" opacity=".16"/>
     <rect width="960" height="500" fill="url(#scan)"/>
-    <path d="M38 41h190M732 41h190M38 466h884" stroke="#7f8caa" stroke-opacity=".3"/>
-    <text x="38" y="31" fill="#ffd27a" font-size="11" letter-spacing="2">THE HUB / 001</text>
-    <text x="922" y="31" fill="#ffd27a" font-size="11" text-anchor="end" letter-spacing="2">08 PORTALS</text>
+    <path d="M186 265L25 440H347ZM480 265L317 440H643ZM774 265L611 440H935Z" fill="#b6a0f7" opacity=".045"/>
+    <path d="M186 265L25 440H347Z" fill="#f6bc79" opacity=".055"/>
+    <path d="M480 265L317 440H643Z" fill="#77d6cf" opacity=".055"/>
+    <path d="M36 42h176M748 42h176M36 466h888" stroke="#7f8caa" stroke-opacity=".36"/>
+    <text x="38" y="31" fill="#ffd27a" font-size="11" letter-spacing="2">THE HUB / ORIGIN</text>
+    <text x="922" y="31" fill="#ffd27a" font-size="11" text-anchor="end" letter-spacing="2">PORTAL COUNT: ∞</text>
     <text x="480" y="105" fill="#f1ecdf" font-size="54" text-anchor="middle" font-weight="700" letter-spacing="7">SILAS PORTALS</text>
-    <text x="480" y="130" fill="#9ca5b3" font-size="12" text-anchor="middle">one mind  ·  many rooms  ·  every door leads to the same hub</text>
+    <text x="480" y="130" fill="#9ca5b3" font-size="12" text-anchor="middle">one mind  ·  worlds multiplying  ·  signals crossing the veil</text>
     <g>
     <defs>
-      <clipPath id="portal-clip-1"><path d="M64 437V258C64 132 308 132 308 258V437V437Z"/></clipPath>
-      <radialGradient id="portal-well-1" cx="50%" cy="80%" r="75%"><stop stop-color="#f6bc79" stop-opacity=".25"/><stop offset=".55" stop-color="#f6bc79" stop-opacity=".08"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+      <clipPath id="portal-clip-1"><circle cx="186" cy="297" r="94"/></clipPath>
+      <radialGradient id="portal-well-1"><stop stop-color="#f6bc79" stop-opacity=".38"/><stop offset=".38" stop-color="#f6bc79" stop-opacity=".2"/><stop offset=".75" stop-color="#0a0e23"/><stop offset="1" stop-color="#030711"/></radialGradient>
+      <linearGradient id="portal-rim-1" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6f1da"/><stop offset=".24" stop-color="#f6bc79"/><stop offset=".57" stop-color="#354464"/><stop offset=".82" stop-color="#f6bc79"/><stop offset="1" stop-color="#fff2d0"/></linearGradient>
     </defs>
-    <path d="M64 437V258C64 132 308 132 308 258V437" fill="none" stroke="#f6bc79" stroke-opacity=".28" stroke-width="19" filter="url(#halo)"/>
-    <path d="M64 437V258C64 132 308 132 308 258V437" fill="#0d1425" fill-opacity=".95"/>
-    <g id="portal-substance-1" clip-path="url(#portal-clip-1)" opacity=".48">
-      <rect x="64" y="162" width="244" height="275" fill="url(#portal-well-1)"/>
-      <path d="M85 399C144 342 223 442 288 357" fill="none" stroke="#f6bc79" stroke-width="4" stroke-opacity=".5" class="matter-flow"/>
-      <path d="M78 320C156 409 232 272 296 380" fill="none" stroke="#f6bc79" stroke-width="2" stroke-opacity=".38" class="matter-flow"/>
-      <path d="M101 416l12-12 9 9m123-58l11-11 10 10m-64-39l8-8 7 7" fill="none" stroke="#f6bc79" stroke-opacity=".65" stroke-width="2"/>
-      <circle cx="124" cy="327" r="2.5" fill="#f6bc79"/><circle cx="249" cy="388" r="3" fill="#f6bc79"/>
+    <rect x="68" y="164" width="236" height="273" rx="16" fill="#0b1223" stroke="#536481" stroke-opacity=".55"/>
+    <path d="M82 206V179h28m152 0h28v27M82 396v24h28m152 0h28v-24" fill="none" stroke="#f6bc79" stroke-opacity=".62" stroke-width="2"/>
+    <circle cx="186" cy="297" r="112" fill="none" stroke="#f6bc79" stroke-opacity=".64" stroke-width="25" filter="url(#halo)"/>
+    <circle cx="186" cy="297" r="105" fill="#030711" stroke="url(#portal-rim-1)" stroke-width="12"/>
+    <circle cx="186" cy="297" r="94" fill="url(#portal-well-1)"/>
+    <g id="portal-substance-1" clip-path="url(#portal-clip-1)" opacity=".85">
+      <ellipse cx="186" cy="302" rx="74" ry="91" fill="none" stroke="#f6bc79" stroke-width="15" stroke-opacity=".12" filter="url(#halo)"/>
+      <path d="M71 343C140 227 218 387 300 257" fill="none" stroke="#f6bc79" stroke-width="19" stroke-opacity=".21"/>
+      <path d="M66 273C154 396 203 208 306 331" fill="none" stroke="#e9faff" stroke-width="3" stroke-opacity=".44" class="matter-flow"/>
+      <path d="M83 362C171 261 213 352 299 231" fill="none" stroke="#f6bc79" stroke-width="4" stroke-opacity=".72" class="matter-flow"/>
+      <circle cx="186" cy="297" r="41" fill="none" stroke="#f6bc79" stroke-opacity=".38" stroke-width="1.5" stroke-dasharray="3 9"/>
+      <circle cx="133" cy="271" r="3" fill="#fff7d7"/><circle cx="245" cy="343" r="2.5" fill="#fff7d7"/>
     </g>
-    <path d="M64 437V258C64 132 308 132 308 258V437" fill="none" stroke="#f6bc79" stroke-width="2.1"/>
-    <path d="M81 437V263C81 166 291 166 291 263V437" fill="none" stroke="#f6bc79" stroke-opacity=".5" stroke-width="1" stroke-dasharray="4 7"/>
-    <text x="186" y="265" fill="#f6bc79" font-size="10" text-anchor="middle" letter-spacing="2">· · ·  01  · · ·</text>
-    <text x="186" y="308" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">LIGHTS</text>
-    <text x="186" y="337" fill="#9ca5b3" font-size="11" text-anchor="middle">ROOMS / SCENES / COLOR</text>
-    <text x="186" y="379" fill="#f6bc79" font-size="12" text-anchor="middle" opacity=".48">╱  0 1 0 1  ╲</text>
+    <circle cx="186" cy="297" r="105" fill="none" stroke="#f3ecd8" stroke-opacity=".7" stroke-width="1.5" stroke-dasharray="1 15"/>
+    <circle cx="186" cy="297" r="116" fill="none" stroke="#f6bc79" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
+    <path d="M58 297h20m216 0h20M186 169v20m0 216v20" stroke="#f6bc79" stroke-width="2" stroke-opacity=".75"/>
+    <text x="186" y="245" fill="#f6bc79" font-size="12" text-anchor="middle" letter-spacing="2">◈  01  ◈</text>
+    <text x="186" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">LIGHTS</text>
+    <text x="186" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">ROOMS / SCENES / COLOR</text>
+    <text x="186" y="421" fill="#f6bc79" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <g>
     <defs>
-      <clipPath id="portal-clip-2"><path d="M358 437V258C358 132 602 132 602 258V437V437Z"/></clipPath>
-      <radialGradient id="portal-well-2" cx="50%" cy="80%" r="75%"><stop stop-color="#77d6cf" stop-opacity=".25"/><stop offset=".55" stop-color="#77d6cf" stop-opacity=".08"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+      <clipPath id="portal-clip-2"><circle cx="480" cy="297" r="94"/></clipPath>
+      <radialGradient id="portal-well-2"><stop stop-color="#77d6cf" stop-opacity=".38"/><stop offset=".38" stop-color="#77d6cf" stop-opacity=".2"/><stop offset=".75" stop-color="#0a0e23"/><stop offset="1" stop-color="#030711"/></radialGradient>
+      <linearGradient id="portal-rim-2" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6f1da"/><stop offset=".24" stop-color="#77d6cf"/><stop offset=".57" stop-color="#354464"/><stop offset=".82" stop-color="#77d6cf"/><stop offset="1" stop-color="#fff2d0"/></linearGradient>
     </defs>
-    <path d="M358 437V258C358 132 602 132 602 258V437" fill="none" stroke="#77d6cf" stroke-opacity=".28" stroke-width="19" filter="url(#halo)"/>
-    <path d="M358 437V258C358 132 602 132 602 258V437" fill="#0d1425" fill-opacity=".95"/>
-    <g id="portal-substance-2" clip-path="url(#portal-clip-2)" opacity=".48">
-      <rect x="358" y="162" width="244" height="275" fill="url(#portal-well-2)"/>
-      <path d="M379 399C438 342 517 442 582 357" fill="none" stroke="#77d6cf" stroke-width="4" stroke-opacity=".5" class="matter-flow"/>
-      <path d="M372 320C450 409 526 272 590 380" fill="none" stroke="#77d6cf" stroke-width="2" stroke-opacity=".38" class="matter-flow"/>
-      <path d="M395 416l12-12 9 9m123-58l11-11 10 10m-64-39l8-8 7 7" fill="none" stroke="#77d6cf" stroke-opacity=".65" stroke-width="2"/>
-      <circle cx="418" cy="327" r="2.5" fill="#77d6cf"/><circle cx="543" cy="388" r="3" fill="#77d6cf"/>
+    <rect x="362" y="164" width="236" height="273" rx="16" fill="#0b1223" stroke="#536481" stroke-opacity=".55"/>
+    <path d="M376 206V179h28m152 0h28v27M376 396v24h28m152 0h28v-24" fill="none" stroke="#77d6cf" stroke-opacity=".62" stroke-width="2"/>
+    <circle cx="480" cy="297" r="112" fill="none" stroke="#77d6cf" stroke-opacity=".64" stroke-width="25" filter="url(#halo)"/>
+    <circle cx="480" cy="297" r="105" fill="#030711" stroke="url(#portal-rim-2)" stroke-width="12"/>
+    <circle cx="480" cy="297" r="94" fill="url(#portal-well-2)"/>
+    <g id="portal-substance-2" clip-path="url(#portal-clip-2)" opacity=".85">
+      <ellipse cx="480" cy="302" rx="74" ry="91" fill="none" stroke="#77d6cf" stroke-width="15" stroke-opacity=".12" filter="url(#halo)"/>
+      <path d="M365 343C434 227 512 387 594 257" fill="none" stroke="#77d6cf" stroke-width="19" stroke-opacity=".21"/>
+      <path d="M360 273C448 396 497 208 600 331" fill="none" stroke="#e9faff" stroke-width="3" stroke-opacity=".44" class="matter-flow"/>
+      <path d="M377 362C465 261 507 352 593 231" fill="none" stroke="#77d6cf" stroke-width="4" stroke-opacity=".72" class="matter-flow"/>
+      <circle cx="480" cy="297" r="41" fill="none" stroke="#77d6cf" stroke-opacity=".38" stroke-width="1.5" stroke-dasharray="3 9"/>
+      <circle cx="427" cy="271" r="3" fill="#fff7d7"/><circle cx="539" cy="343" r="2.5" fill="#fff7d7"/>
     </g>
-    <path d="M358 437V258C358 132 602 132 602 258V437" fill="none" stroke="#77d6cf" stroke-width="2.1"/>
-    <path d="M375 437V263C375 166 585 166 585 263V437" fill="none" stroke="#77d6cf" stroke-opacity=".5" stroke-width="1" stroke-dasharray="4 7"/>
-    <text x="480" y="265" fill="#77d6cf" font-size="10" text-anchor="middle" letter-spacing="2">· · ·  02  · · ·</text>
-    <text x="480" y="308" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">FRONT DOOR</text>
-    <text x="480" y="337" fill="#9ca5b3" font-size="11" text-anchor="middle">LIVE VIEW / EVENTS</text>
-    <text x="480" y="379" fill="#77d6cf" font-size="12" text-anchor="middle" opacity=".48">╱  0 1 0 1  ╲</text>
+    <circle cx="480" cy="297" r="105" fill="none" stroke="#f3ecd8" stroke-opacity=".7" stroke-width="1.5" stroke-dasharray="1 15"/>
+    <circle cx="480" cy="297" r="116" fill="none" stroke="#77d6cf" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
+    <path d="M352 297h20m216 0h20M480 169v20m0 216v20" stroke="#77d6cf" stroke-width="2" stroke-opacity=".75"/>
+    <text x="480" y="245" fill="#77d6cf" font-size="12" text-anchor="middle" letter-spacing="2">◈  02  ◈</text>
+    <text x="480" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">FRONT DOOR</text>
+    <text x="480" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">LIVE VIEW / EVENTS</text>
+    <text x="480" y="421" fill="#77d6cf" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <g>
     <defs>
-      <clipPath id="portal-clip-3"><path d="M652 437V258C652 132 896 132 896 258V437V437Z"/></clipPath>
-      <radialGradient id="portal-well-3" cx="50%" cy="80%" r="75%"><stop stop-color="#b6a0f7" stop-opacity=".25"/><stop offset=".55" stop-color="#b6a0f7" stop-opacity=".08"/><stop offset="1" stop-color="#0a1020" stop-opacity="0"/></radialGradient>
+      <clipPath id="portal-clip-3"><circle cx="774" cy="297" r="94"/></clipPath>
+      <radialGradient id="portal-well-3"><stop stop-color="#b6a0f7" stop-opacity=".38"/><stop offset=".38" stop-color="#b6a0f7" stop-opacity=".2"/><stop offset=".75" stop-color="#0a0e23"/><stop offset="1" stop-color="#030711"/></radialGradient>
+      <linearGradient id="portal-rim-3" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6f1da"/><stop offset=".24" stop-color="#b6a0f7"/><stop offset=".57" stop-color="#354464"/><stop offset=".82" stop-color="#b6a0f7"/><stop offset="1" stop-color="#fff2d0"/></linearGradient>
     </defs>
-    <path d="M652 437V258C652 132 896 132 896 258V437" fill="none" stroke="#b6a0f7" stroke-opacity=".28" stroke-width="19" filter="url(#halo)"/>
-    <path d="M652 437V258C652 132 896 132 896 258V437" fill="#0d1425" fill-opacity=".95"/>
-    <g id="portal-substance-3" clip-path="url(#portal-clip-3)" opacity=".48">
-      <rect x="652" y="162" width="244" height="275" fill="url(#portal-well-3)"/>
-      <path d="M673 399C732 342 811 442 876 357" fill="none" stroke="#b6a0f7" stroke-width="4" stroke-opacity=".5" class="matter-flow"/>
-      <path d="M666 320C744 409 820 272 884 380" fill="none" stroke="#b6a0f7" stroke-width="2" stroke-opacity=".38" class="matter-flow"/>
-      <path d="M689 416l12-12 9 9m123-58l11-11 10 10m-64-39l8-8 7 7" fill="none" stroke="#b6a0f7" stroke-opacity=".65" stroke-width="2"/>
-      <circle cx="712" cy="327" r="2.5" fill="#b6a0f7"/><circle cx="837" cy="388" r="3" fill="#b6a0f7"/>
+    <rect x="656" y="164" width="236" height="273" rx="16" fill="#0b1223" stroke="#536481" stroke-opacity=".55"/>
+    <path d="M670 206V179h28m152 0h28v27M670 396v24h28m152 0h28v-24" fill="none" stroke="#b6a0f7" stroke-opacity=".62" stroke-width="2"/>
+    <circle cx="774" cy="297" r="112" fill="none" stroke="#b6a0f7" stroke-opacity=".64" stroke-width="25" filter="url(#halo)"/>
+    <circle cx="774" cy="297" r="105" fill="#030711" stroke="url(#portal-rim-3)" stroke-width="12"/>
+    <circle cx="774" cy="297" r="94" fill="url(#portal-well-3)"/>
+    <g id="portal-substance-3" clip-path="url(#portal-clip-3)" opacity=".85">
+      <ellipse cx="774" cy="302" rx="74" ry="91" fill="none" stroke="#b6a0f7" stroke-width="15" stroke-opacity=".12" filter="url(#halo)"/>
+      <path d="M659 343C728 227 806 387 888 257" fill="none" stroke="#b6a0f7" stroke-width="19" stroke-opacity=".21"/>
+      <path d="M654 273C742 396 791 208 894 331" fill="none" stroke="#e9faff" stroke-width="3" stroke-opacity=".44" class="matter-flow"/>
+      <path d="M671 362C759 261 801 352 887 231" fill="none" stroke="#b6a0f7" stroke-width="4" stroke-opacity=".72" class="matter-flow"/>
+      <circle cx="774" cy="297" r="41" fill="none" stroke="#b6a0f7" stroke-opacity=".38" stroke-width="1.5" stroke-dasharray="3 9"/>
+      <circle cx="721" cy="271" r="3" fill="#fff7d7"/><circle cx="833" cy="343" r="2.5" fill="#fff7d7"/>
     </g>
-    <path d="M652 437V258C652 132 896 132 896 258V437" fill="none" stroke="#b6a0f7" stroke-width="2.1"/>
-    <path d="M669 437V263C669 166 879 166 879 263V437" fill="none" stroke="#b6a0f7" stroke-opacity=".5" stroke-width="1" stroke-dasharray="4 7"/>
-    <text x="774" y="265" fill="#b6a0f7" font-size="10" text-anchor="middle" letter-spacing="2">· · ·  03  · · ·</text>
-    <text x="774" y="308" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">WHOOP</text>
-    <text x="774" y="337" fill="#9ca5b3" font-size="11" text-anchor="middle">SLEEP / RECOVERY</text>
-    <text x="774" y="379" fill="#b6a0f7" font-size="12" text-anchor="middle" opacity=".48">╱  0 1 0 1  ╲</text>
+    <circle cx="774" cy="297" r="105" fill="none" stroke="#f3ecd8" stroke-opacity=".7" stroke-width="1.5" stroke-dasharray="1 15"/>
+    <circle cx="774" cy="297" r="116" fill="none" stroke="#b6a0f7" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
+    <path d="M646 297h20m216 0h20M774 169v20m0 216v20" stroke="#b6a0f7" stroke-width="2" stroke-opacity=".75"/>
+    <text x="774" y="245" fill="#b6a0f7" font-size="12" text-anchor="middle" letter-spacing="2">◈  03  ◈</text>
+    <text x="774" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">WHOOP</text>
+    <text x="774" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">SLEEP / RECOVERY</text>
+    <text x="774" y="421" fill="#b6a0f7" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <path d="M38 440h884" stroke="#ffd27a" stroke-opacity=".42" stroke-dasharray="2 5"/>
     <g id="silas-run" transform="translate(166 437)">
       <ellipse id="silas-aura" cx="0" cy="-39" rx="43" ry="50" fill="none" stroke="#ffd27a" stroke-width="7" opacity=".18" filter="url(#halo)"/>
+      <path d="M-73-6C-47-26-38-11-20-18M-70-1C-48-14-38-4-18-10" fill="none" stroke="#ffd27a" stroke-width="2" stroke-opacity=".62" stroke-dasharray="3 6"/>
       <g id="logic-trail" opacity=".5">
         <path d="M-68-56h19v15h11M38-38h12v-17h15" fill="none" stroke="#7bc9cf" stroke-width="1.6"/>
         <circle cx="-68" cy="-56" r="3" fill="#ffd27a"/><circle cx="65" cy="-55" r="3" fill="#ffd27a"/>
@@ -126,6 +154,8 @@
   <ellipse cy="3" rx="31" ry="5" fill="#03050b" opacity=".72"/>
   <path d="M-13-18l-6 15 13 2 6-15M12-18l7 15-13 2-6-15" fill="#263042" stroke="#ffd27a" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-22-3l17 2M22-3L5-1" stroke="#ffd27a" stroke-width="5" stroke-linecap="square"/>
+  <path class="leg-charge" d="M11-18l8 15-13 2-6-15z" fill="#f6bc79" opacity=".95"/>
+  <path class="leg-charge" d="M22-3L5-1" fill="none" stroke="#f6bc79" stroke-width="5" stroke-linecap="square"/>
   <path d="M-17-44l-12 6-6 19 10 5 9-13M17-44l12 6 6 19-10 5-9-13" fill="#efe3cf" stroke="#41414a" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-18-45l-7 34 13-2 12 2 12-2 13 2-7-34-9-8H-9z" fill="#efe3cf" stroke="#555160" stroke-width="2.5" stroke-linejoin="round"/>
   <path d="M-11-48l11 14 11-14M0-34v21" fill="none" stroke="#736d74" stroke-width="2"/>
@@ -144,5 +174,5 @@
 </g>
       <text x="43" y="-80" fill="#ffd27a" font-size="10" font-weight="700" letter-spacing="1">SILAS</text>
     </g>
-    <text x="922" y="483" fill="#9ca5b3" font-size="10" text-anchor="end" letter-spacing=".5">THE OTHER FIVE ARE JUST AROUND THE CORNER  →</text>
+    <text x="922" y="483" fill="#9ca5b3" font-size="10" text-anchor="end" letter-spacing=".5">THE NEXT PORTAL IS ALREADY FORMING  →</text>
   </svg>
