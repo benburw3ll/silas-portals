@@ -46,6 +46,8 @@ The build installed before this command existed doesn't know `--quit`. It opens 
 
 `--force` ends the app instead of waiting for you. It ends the processes that run from the install folder and the ones they started (core, the app's windows), and nothing else. Nothing is forced unless you pass it, with one exception: a new build that failed its health check and won't quit when asked is ended, so the previous one can go back.
 
+`--quit` has been run against a dev shell on a test home, where it quit the shell and its core cleanly. The first run against the installed app is yours.
+
 ## Flags
 
 - `--rollback`: put the previous install back.

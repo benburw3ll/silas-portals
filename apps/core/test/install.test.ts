@@ -1,6 +1,7 @@
 // `cli install` (#192) on a temp home and a temp install folder. The builds are a few small
 // files with a stamp, and the running app is a stand-in: asking it to quit, starting it and its
 // health are injected, so no shell runs and nothing outside the temp folder is touched.
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -220,6 +221,23 @@ describe('install', () => {
     expect(buildId(opts.install)).toBe(NEW)
     expect(buildId(`${opts.install}.prev`)).toBe(OLD)
     expect(await leftovers()).toEqual(['App.prev'])
+  })
+
+  it('finishes after a run that was cut off between its two renames', async () => {
+    // What such a run leaves: no install folder, the build it set aside, half a copy, its lock.
+    await rename(opts.install, `${opts.install}.prev`)
+    await mkdir(`${opts.install}.new`)
+    await writeFile(join(`${opts.install}.new`, 'node.exe'), 'half')
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    await writeFile(`${opts.install}.lock`, String(gone))
+
+    const { sys, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(buildId(`${opts.install}.prev`)).toBe(OLD)
+    expect(await leftovers()).toEqual(['App.prev'])
+    // Nothing was installed, so nothing was asked to quit.
+    expect(calls).toEqual(['start'])
   })
 
   it('refuses a half-made stage and a second run, changing nothing', async () => {
