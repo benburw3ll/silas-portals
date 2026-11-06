@@ -141,7 +141,7 @@ async function startLocked(
   let telegram: TelegramService
   let alerts: AlertService
   let telegramStore: TelegramStore
-  let assistantName = () => 'Silas'
+  let assistantName: () => string
   const pluginIds = registry.plugins.map((p) => p.manifest.id)
   try {
     const { applied } = await migrate(
