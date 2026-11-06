@@ -53,6 +53,15 @@ export interface RunResult {
 const oneLine = (err: unknown): string =>
   (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? ''
 
+/** For the log: the folders a file error may quote (the user name with them) become words. */
+const forLog = (message: string, places: Record<string, string | null>): string => {
+  let out = message
+  for (const [word, dir] of Object.entries(places)) {
+    if (dir !== null) out = out.split(dir).join(word).split(dir.replaceAll('\\', '/')).join(word)
+  }
+  return out
+}
+
 /** Runs in this process take turns: the job and a start's premigrate never overlap. */
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -72,6 +81,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
   const folder = await readFolder(deps.db)
   const status = await readStatus(deps.db)
   const workDir = workDirOf(deps.paths)
+  const places = { '<backup folder>': folder, '<data home backups>': deps.paths.backups }
   await sweepLeftovers(
     workDir,
     folder === null ? [deps.paths.backups] : [deps.paths.backups, folder],
@@ -141,13 +151,18 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
       deps.signal?.throwIfAborted()
       const failure: Failure = { at: now.toISOString(), place: 'folder', message: oneLine(err) }
       deps.log.warn(
-        { err: failure.message },
+        { err: forLog(failure.message, places) },
         'backup: the backup folder failed; using the data home',
       )
       try {
         result = { ...(await attempt('home', deps.paths.backups, true)), fellBack: failure }
       } catch (inner) {
-        await record(deps, failure)
+        // Both failed: the data home was the last place tried, and the message names both.
+        await record(deps, {
+          at: now.toISOString(),
+          place: 'home',
+          message: `the backup folder failed (${failure.message}), and the data home too (${oneLine(inner)})`,
+        })
         throw inner
       }
     }
@@ -155,19 +170,23 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
 
   const { outcome } = result
   if (outcome.made) {
+    const last = {
+      at: outcome.manifest.at,
+      verifiedAt: outcome.verifiedAt.toISOString(),
+      kind: outcome.manifest.kind,
+      name: outcome.name,
+      dir: result.dir,
+      place: result.place,
+      whole: outcome.whole,
+      fingerprint: outcome.fingerprint,
+    }
     await writeStatus(deps.db, {
-      last: {
-        at: outcome.manifest.at,
-        verifiedAt: outcome.verifiedAt.toISOString(),
-        kind: outcome.manifest.kind,
-        name: outcome.name,
-        dir: result.dir,
-        place: result.place,
-        whole: outcome.whole,
-        fingerprint: outcome.fingerprint,
-      },
+      last,
+      // A fallback doesn't hide how old the newest copy off this disk is.
+      lastFolder: result.place === 'folder' ? last : status.lastFolder,
       failed: result.fellBack,
       pruneStopped: result.pruned?.stopped ?? null,
+      blobProblems: outcome.problems,
     })
     deps.log.info(
       {
@@ -182,14 +201,14 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
       },
       'backup made and verified',
     )
-    if (outcome.damaged.length > 0) {
+    if (outcome.problems.length > 0) {
       deps.log.warn(
-        { blobs: outcome.damaged },
-        "backup: plugin files whose bytes don't match their id were left out",
+        { blobs: outcome.problems },
+        "backup: portal files that are damaged or can't be read were left out or kept as before",
       )
     }
     if (result.pruned?.stopped != null) {
-      deps.log.warn({ why: result.pruned.stopped }, 'backup: nothing was pruned')
+      deps.log.warn({ why: forLog(result.pruned.stopped, places) }, 'backup: nothing was pruned')
     }
   } else {
     if (result.fellBack !== null || status.failed !== null) {

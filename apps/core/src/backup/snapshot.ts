@@ -12,7 +12,7 @@
 // them can't be opened; files made under another key are never touched.
 import { BLOB_ID, BLOB_TYPES, blobExtension, PLUGIN_ID, type BlobType } from '@silas/sdk'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, rm, stat, utimes } from 'node:fs/promises'
+import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, type DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -158,16 +158,42 @@ async function usable(target: string, key: Buffer, bytes: number): Promise<boole
   }
 }
 
-/** Reads a blob file back: every chunk authenticated, and its bytes hash to its id. */
+/** A home blob that couldn't be read (EIO, EACCES, a lock): its run goes on without it. */
+class SourceError extends Error {
+  override name = 'SourceError'
+  constructor(cause: unknown) {
+    super('a portal file in the data home could not be read', { cause })
+  }
+}
+
+/** A home blob left out of a run, or kept only as its older sealed copy; reported by the doctor. */
+export interface BlobProblem {
+  plugin: string
+  /** The first 12 characters of its id. */
+  id: string
+  /** Its bytes don't match its id, or it can't be read. */
+  problem: 'damaged' | 'unreadable'
+  /** A good sealed copy from before is in the folder, and listed. */
+  saved: boolean
+}
+
+/**
+ * Reads a blob file back: every chunk authenticated (or BackupFormatError), and its bytes hashed.
+ * The number of bytes when they match `id`, null when they don't.
+ */
 export async function checkBlobFile(
   file: string,
   keys: readonly Buffer[],
   id: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<number | null> {
   const hash = createHash('sha256')
-  for await (const plain of readSealed(file, 'blob', keys, signal)) hash.update(plain)
-  return hash.digest('hex') === id
+  let bytes = 0
+  for await (const plain of readSealed(file, 'blob', keys, signal)) {
+    hash.update(plain)
+    bytes += plain.length
+  }
+  return hash.digest('hex') === id ? bytes : null
 }
 
 export interface SnapshotRead {
@@ -258,6 +284,8 @@ export interface SnapshotInput {
   /** Skip, making nothing, when the fingerprint is this one (an hourly run with no change). */
   unchanged?: string | null
   signal?: AbortSignal | undefined
+  /** Reads a home blob; tests stand in for a disk that fails. */
+  readFile?: (file: string, signal?: AbortSignal) => AsyncIterable<Buffer>
 }
 
 export type SnapshotOutcome =
@@ -271,8 +299,8 @@ export type SnapshotOutcome =
       whole: boolean
       /** Blobs sealed into the folder by this run. */
       newBlobs: number
-      /** Home blobs whose bytes don't match their id: left out, by the first 12 of their id. */
-      damaged: string[]
+      /** Home blobs that are damaged or can't be read: left out, or kept as their older copy. */
+      problems: BlobProblem[]
       verifiedAt: Date
     }
 
@@ -309,8 +337,9 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
 
     await mkdir(join(dest, BLOBS_DIR), { recursive: true })
     const listed: ManifestBlob[] = []
-    const damaged: string[] = []
+    const problems: BlobProblem[] = []
     let newBlobs = 0
+    const read = input.readFile ?? fileChunks
     for (const blob of homeBlobs) {
       signal?.throwIfAborted()
       const { file, ...entry } = blob
@@ -319,53 +348,68 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
         listed.push(entry)
         continue
       }
+      // Sealed already, at the size the home's file has: listed, and left untouched, so a sync
+      // client never sees it change.
       const there = await usable(target, key, blob.bytes)
       if (there === true) {
-        // Touched, so a prune in another process sees it as in use (BLOB_GRACE_MS).
-        const t = new Date()
-        await utimes(target, t, t).catch(() => undefined)
         listed.push(entry)
         continue
       }
-      if (there === false) await rm(target, { force: true })
       const hash = createHash('sha256')
       const source = async function* () {
-        for await (const data of fileChunks(file, signal)) {
-          hash.update(data)
-          yield data
+        try {
+          for await (const data of read(file, signal)) {
+            hash.update(data)
+            yield data
+          }
+        } catch (err) {
+          if (signal?.aborted === true) throw err
+          throw new SourceError(err)
         }
       }
       try {
+        // A copy already here (of another size) is replaced only by a complete new one whose
+        // bytes matched the id; otherwise it stays as it is.
         await writeSealed({
           file: target,
           kind: 'blob',
           key,
           source: source(),
           signal,
+          replace: there === false,
           beforeCommit: () => {
             if (hash.digest('hex') !== blob.id) throw new DamagedBlobError()
           },
         })
       } catch (err) {
-        if (err instanceof DamagedBlobError) {
-          damaged.push(blob.id.slice(0, 12))
+        // Deleted by its portal since it was listed: it isn't in this snapshot.
+        if (err instanceof SourceError && isMissing(err.cause)) continue
+        if (err instanceof DamagedBlobError || err instanceof SourceError) {
+          // The home's file broke, or can't be read. A sealed copy already here is never removed
+          // for that: it is kept, and listed while it still checks, so a restore brings it back.
+          const saved =
+            there === false
+              ? await checkBlobFile(target, [key], blob.id, signal).catch(() => null)
+              : null
+          if (saved !== null) listed.push({ ...entry, bytes: saved })
+          problems.push({
+            plugin: blob.plugin,
+            id: blob.id.slice(0, 12),
+            problem: err instanceof DamagedBlobError ? 'damaged' : 'unreadable',
+            saved: saved !== null,
+          })
           continue
         }
-        // Deleted by its portal since it was listed: it isn't in this snapshot.
-        if (isMissing(err)) continue
         // Another run sealed the same blob a moment ago: it is there, which is all that counts.
         if (!(err instanceof FileExistsError)) throw err
       }
-      // Read back. A file that doesn't authenticate or match its id goes, so the next run seals
-      // it again; an abort or a passing I/O error leaves it for that run's size check.
-      let good: boolean
-      try {
-        good = await checkBlobFile(target, [key], blob.id, signal)
-      } catch (err) {
-        if (!(err instanceof BackupFormatError)) throw err
-        good = false
-      }
-      if (!good) {
+      // Read back. A new file that doesn't authenticate or match its id goes, so the next run
+      // seals it again.
+      const bytes = await checkBlobFile(target, [key], blob.id, signal).catch((err: unknown) => {
+        if (err instanceof BackupFormatError) return null
+        throw err
+      })
+      if (bytes === null) {
         await rm(target, { force: true })
         throw new BackupFormatError("a portal file didn't read back as it was written")
       }
@@ -396,14 +440,15 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
 
     // Read back: a snapshot counts as good only once every chunk has been authenticated. One
     // that doesn't is this run's own file, so it goes; older snapshots are never touched here.
-    // An abort or a passing I/O error leaves it: it isn't good, and it isn't known to be bad.
+    // So does one whose read-back was cut off (a timeout, a stop): it was never verified, and
+    // left under its name, retention could count it in place of a verified one.
     try {
       const back = await readSnapshot(file, [key], { database: () => Promise.resolve(), signal })
       if (back.manifestText !== manifestText) {
         throw new BackupFormatError(`${name} didn't read back as it was written`)
       }
     } catch (err) {
-      if (err instanceof BackupFormatError) await rm(file, { force: true }).catch(() => undefined)
+      await rm(file, { force: true }).catch(() => undefined)
       throw err
     }
     const whole = (await missingBlobs(dest, key, manifest)).length === 0
@@ -414,7 +459,7 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
       fingerprint,
       whole,
       newBlobs,
-      damaged,
+      problems,
       verifiedAt: new Date(),
     }
   } finally {
@@ -592,8 +637,12 @@ export function chooseKind(now: Date, entries: readonly SnapshotEntry[]): Snapsh
   return 'hourly'
 }
 
-/** Our unfinished files' names (format.ts): `.<name>.<8 hex>.tmp`. Nothing else is touched. */
-const OUR_TEMP = /^..+.[0-9a-f]{8}.tmp$/
+/**
+ * The names this code gives unfinished files (format.ts): a dot, a snapshot's or a blob's own
+ * name, 8 hex digits and `.tmp`. Anything else in the owner's folder is never touched.
+ */
+const OUR_TEMP =
+  /^\.(?:silas-portals-\d{8}T\d{6}Z-[a-z]+(?:-\d+)?\.snapshot|[0-9a-f]{40}\.blob)\.[0-9a-f]{8}\.tmp$/
 
 /**
  * Removes what a crash left, once older than `olderThanMs`: everything in the work folder (plain
