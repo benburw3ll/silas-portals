@@ -294,6 +294,6 @@ The work after M8 is kept as GitHub milestones, and their issues are the work li
 - **N1** makes Silas answer every time. It took #138 and #139 from O3.
 - **N2** shortens the path from a written portal to an installed one. It took #140 from O3 and #86 from O5.
 - **N3** settles the contract every portal ships with, before many more are built. It took #142, #143, #144 and #108 from O5, and #155 from O4.
-- **N4** makes the door comfortable from a phone. It can run beside N3, because it touches the Telegram door, not the SDK.
+- **N4** makes the door comfortable from a phone. It ran beside N3, because it touches the Telegram door, not the SDK.
 
 O2 runs beside the lane's end: its restore is what makes a rollback fully safe. After the lane, build in order: O3 → O4 → O5 → O6. O7 can run beside O4–O6, because it touches the shell and UI, not Silas's core. Then O8, O9 and O10. O11 stays parked until someone else wants to run it. The old M9 (productize to sell) is not planned; it would follow O11.

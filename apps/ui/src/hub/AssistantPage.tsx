@@ -865,7 +865,7 @@ function DeliveryFields(props: {
       </label>
       <p className={styles.muted}>
         In quiet hours each alert goes anyway, waits until they end or is dropped, as set below.
-        Past the hourly limit, the rest go in one summary.
+        Past the hourly limit, the rest go in one summary, apart from those set to send anyway.
       </p>
       <div className={styles.row}>
         {quietHours !== null && (

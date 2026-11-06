@@ -24,7 +24,8 @@ async function setup() {
   return { home, local, config: devChatEnv({ SILAS_HOME: home, LOCALAPPDATA: local }, home).config }
 }
 
-// Noon UTC is the same day in every zone a test machine runs in.
+// Noon UTC is the same day from UTC-11 to UTC+11, where the test machines run (the profile
+// takes the machine's zone).
 const NOW = new Date('2031-07-09T12:00:00.000Z')
 
 describe('the fixture home in a dev home (#257)', () => {

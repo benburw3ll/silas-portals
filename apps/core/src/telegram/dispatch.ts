@@ -587,7 +587,7 @@ export class TelegramDispatch {
       ([id, l]) => `• <b>${esc(names.get(id) ?? id)}</b>: ${esc(l.line)}`,
     )
     const title = day === today ? `<b>Today, ${when}</b>, so far` : `<b>${when}</b>`
-    return { text: [title, ...(lines.length > 0 ? lines : ['No area had a line.'])].join('\n') }
+    return { text: [title, ...(lines.length > 0 ? lines : ['No portal had a line.'])].join('\n') }
   }
 
   #rules(): Reply {
