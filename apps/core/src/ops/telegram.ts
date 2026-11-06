@@ -14,7 +14,9 @@ import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS, type BotCommand, type TelegramClient } from '../telegram/client.ts'
+import { checkToken, describeLive, liveOf, type LiveLevel } from '../telegram/live.ts'
 import { createTelegramClient } from '../telegram/setup.ts'
+import { probeCore } from '../core-file.ts'
 import { TelegramStore, type TelegramMode } from '../telegram/store.ts'
 import { CliError, withDatabase } from './database.ts'
 
@@ -53,8 +55,32 @@ function withStores<T>(
   })
 }
 
-export const telegramStatus = (config: Config): Promise<TelegramReport> =>
-  withStores(config, (store, secrets) => report(config, store, secrets))
+export interface TelegramStatusReport extends TelegramReport {
+  /**
+   * What the poller is doing (#195): the running core's own word, or, with no core running and
+   * Telegram on, whether getMe takes the token. Null when there is nothing to ask.
+   */
+  live: { from: 'core' | 'token'; level: LiveLevel; detail: string } | null
+}
+
+export function telegramStatus(
+  config: Config,
+  opts: { client?: TelegramClient } = {},
+): Promise<TelegramStatusReport> {
+  return withStores(config, async (store, secrets) => {
+    const r = await report(config, store, secrets)
+    const probe = await probeCore(resolvePaths(config.home).coreFile)
+    const live = probe?.health == null ? null : liveOf(probe.health)
+    if (live !== null) return { ...r, live: { from: 'core', ...describeLive(live) } }
+    const client =
+      opts.client ??
+      (config.telegramClient === 'fake' || !r.tokenStored
+        ? null
+        : createTelegramClient(config, secrets, new Scrubber()))
+    if (r.mode !== 'on' || client === null) return { ...r, live: null }
+    return { ...r, live: { from: 'token', ...(await checkToken(client)) } }
+  })
+}
 
 export function setTelegramMode(config: Config, mode: TelegramMode): Promise<TelegramReport> {
   return withStores(config, async (store, secrets) => {

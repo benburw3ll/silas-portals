@@ -148,8 +148,13 @@ async function run(args: readonly string[]): Promise<number> {
       )
     }
     if (sub === 'status') {
-      show(await telegramStatus(config))
-      return 0
+      const r = await telegramStatus(config)
+      show(r)
+      if (r.live !== null) {
+        const label = (r.live.from === 'core' ? 'poller' : 'token').padEnd(9)
+        console.log(`${label}${MARK[r.live.level]} ${r.live.detail}`)
+      }
+      return r.live?.level === 'fail' ? 1 : 0
     }
     if (sub === 'enable' || sub === 'disable') {
       show(await setTelegramMode(config, sub === 'enable' ? 'on' : 'off'))

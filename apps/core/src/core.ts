@@ -18,6 +18,7 @@ import { TelegramStore } from './telegram/store.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
 import { recordBuildStart, type BuildStart } from './build-start.ts'
+import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram/back.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
@@ -67,6 +68,8 @@ export interface RunningCore {
   alerts: AlertService
   /** The build this core runs, and whether this is the first start on it (#191). */
   build: BuildStart
+  /** Whether this start said Silas is back (#195), once it has decided; it never rejects. */
+  back: Promise<Awaited<ReturnType<typeof sayBack>>>
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -78,6 +81,8 @@ export interface StartOptions {
   plugins?: readonly PluginDef[]
   /** Which of them have a widget UI (WIDGET_IDS in plugins.gen.ts) unless a test says. */
   widgets?: ReadonlySet<string>
+  /** Tests shorten how long the "back" line waits for the poller to settle (#195). */
+  backSettleMs?: number
   /** A Telegram client a test drives, instead of the one the config picks. */
   telegramClient?: TelegramClient
   /** Opens plugins' sign-in pages; the default browser unless a test stands in. */
@@ -135,6 +140,9 @@ async function startLocked(
   let assistant: Assistant
   let telegram: TelegramService
   let alerts: AlertService
+  let telegramStore: TelegramStore
+  let assistantName = () => 'Silas'
+  const pluginIds = registry.plugins.map((p) => p.manifest.id)
   try {
     const { applied } = await migrate(
       db.sqlite,
@@ -155,6 +163,7 @@ async function startLocked(
     const assistantStore = await AssistantStore.open(db, log, () =>
       dayKey(new Date(), profile.timeZone()),
     )
+    assistantName = () => assistantStore.get().name
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
     // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
@@ -176,9 +185,9 @@ async function startLocked(
       'AI ready',
     )
     const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
-    const telegramStore = new TelegramStore(db)
+    telegramStore = new TelegramStore(db)
     alerts = new AlertService({
-      defs: registry.alerts,
+      defs: [...registry.alerts, BACK_ALERT],
       db,
       telegram: telegramStore,
       client: telegramClient,
@@ -220,7 +229,10 @@ async function startLocked(
       alerts,
     })
 
-    const own = coreJobs({ db, backups: paths.backups, log })
+    const own = [
+      ...coreJobs({ db, backups: paths.backups, log }),
+      aliveJob({ db, plugins: pluginIds }),
+    ]
     for (const job of [...own, ...plugins.jobs()]) await scheduler.add(job)
   } catch (err) {
     db.close()
@@ -270,8 +282,30 @@ async function startLocked(
   // The server is up, so this start counts: note the build it runs.
   const build = await recordBuildStart(db, opts.build ?? BUILD, log)
   log.info({ build }, 'build')
+  // How long core was down: the last record before this start writes its own (#195).
+  const now = new Date()
+  const previousAlive = await readAlive(db).catch(() => null)
+  const alive = () => writeAlive(db, { at: new Date().toISOString(), plugins: pluginIds })
+  await alive().catch((err: unknown) => {
+    log.warn({ err }, "couldn't note that core is alive")
+  })
   scheduler.start()
   await telegram.start()
+  // Not awaited: the line waits for the poller, and the start never waits for the line.
+  const backStop = new AbortController()
+  const back = sayBack({
+    name: assistantName,
+    build,
+    previous: previousAlive,
+    plugins: pluginIds,
+    now,
+    alerts: alerts.forOwner('core'),
+    telegram,
+    store: telegramStore,
+    log,
+    signal: backStop.signal,
+    ...(opts.backSettleMs === undefined ? {} : { settleMs: opts.backSettleMs, tickMs: 10 }),
+  })
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -286,8 +320,14 @@ async function startLocked(
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
+      backStop.abort()
+      await back
       await telegram.stop()
       await scheduler.stop()
+      // A clean stop is the last moment core was alive.
+      await alive().catch((err: unknown) => {
+        log.warn({ err }, "couldn't note that core is alive")
+      })
       plugins.stop()
       await closeSockets(wss)
       await new Promise<void>((resolve) => {
@@ -318,6 +358,7 @@ async function startLocked(
     telegram,
     alerts,
     build,
+    back,
     stop,
   }
 }
