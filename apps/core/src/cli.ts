@@ -1,8 +1,9 @@
 // The command line, configured from the same environment as core: `pnpm silas <command>` (or
 // `node src/cli.ts <command>`) in dev, `node dist/cli.mjs <command>` from a bundle.
 import { formatUsd } from './ai/budget.ts'
+import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
-import { importLedger } from './ops/ai.ts'
+import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
 import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
@@ -31,6 +32,11 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
                                        Change an alert's options, such as hours=3.
+  ai caps                              The home's AI caps: daily, monthly, total, per caller
+                                       and the warning percent.
+  ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
+                                       caller=, warn= (a percent). A running core uses them
+                                       for its next call. The daily cap can't pass the monthly.
   ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
                                        data\\xai-usage.jsonl) to core's ledger, so the caps keep
                                        counting them. Running it again adds nothing.
@@ -147,6 +153,20 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`commands     ${p.commands.map((c) => '/' + c.command).join(' ')}`)
       return 0
     }
+  }
+
+  if (command === 'ai' && sub === 'caps' && rest.length === 0) {
+    console.log(formatCaps(await showCaps(config)).join('\n'))
+    return 0
+  }
+  if (command === 'ai' && sub === 'caps' && rest[0] === 'set' && rest.length > 1) {
+    const { before, after } = await setCaps(config, rest.slice(1))
+    const was = formatCaps(before)
+    for (const [i, line] of formatCaps(after).entries()) {
+      console.log(line === was[i] ? line : `${line}   (was: ${was[i] ?? ''})`)
+    }
+    if (raisesCaps(before, after)) console.log('\nA cap was raised. A running core uses it next.')
+    return 0
   }
 
   if (command === 'ai' && sub === 'import-ledger' && rest.length > 0) {

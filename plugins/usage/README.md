@@ -8,7 +8,7 @@ How much is left of the Claude and Codex plan limits, and of the Claude API budg
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex      | The last `rate_limits` line of the newest of the 10 latest session logs in `$CODEX_HOME\sessions` (default `~\.codex\sessions`). Files are read from the end, so large logs stay cheap. |
 | Claude     | `claude-limits.json` in the data home (`ctx.dataHome`), written by the Claude statusline script (below). Stale after 6 h.                                                               |
-| Claude API | `ctx.ai.usage()`: spend against the caps from core's ledger.                                                                                                                            |
+| Claude API | `ctx.ai.usage()`: spend against the home's caps from core's ledger, and a warning past 80% of the daily or monthly cap. With no total cap (the default) the total is a plain number.    |
 
 - **`usage.status`** (action, also a Claude tool) returns all three. A job, **`usage.refresh`**, sends **`usage.updated`** every minute; it is retained, so a new window gets the latest at once.
 - **`/usage`** in Telegram shows the Claude API spend against the caps, and today's callers, without asking the assistant. It replaces v0.1's `/usage` (M8).

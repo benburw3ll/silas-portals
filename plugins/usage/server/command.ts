@@ -7,13 +7,23 @@ const spent = (v: number) => `$${v.toFixed(v < 1 ? 4 : 2)}`
 const cap = (v: number) => `$${String(v)}`
 
 export function usageText(u: AiUsageStatus): string {
-  const { dailyUsd, monthlyUsd, totalUsd } = u.caps
+  const { dailyUsd, monthlyUsd, totalUsd, warnPct } = u.caps
   const lines = [
     '**Claude API**',
     `- today ${spent(u.today)} of ${cap(dailyUsd)}, ${String(u.todayCalls)} calls`,
     `- this month ${spent(u.month)} of ${cap(monthlyUsd)}`,
-    `- in total ${spent(u.total)} of ${cap(totalUsd)}`,
+    totalUsd === null
+      ? `- in total ${spent(u.total)}`
+      : `- in total ${spent(u.total)} of ${cap(totalUsd)}`,
   ]
+  const past = (s: number, c: number) => c > 0 && s >= (c * warnPct) / 100
+  const near = [
+    ...(past(u.today, dailyUsd) ? ['daily'] : []),
+    ...(past(u.month, monthlyUsd) ? ['monthly'] : []),
+  ]
+  if (near.length > 0) {
+    lines.push(`⚠️ Past ${String(warnPct)}% of the ${near.join(' and the ')} cap.`)
+  }
   const callers = Object.entries(u.todayBySource).sort(([, a], [, b]) => b - a)
   if (callers.length > 0) {
     lines.push(`Today by caller: ${callers.map(([n, v]) => `${n} ${spent(v)}`).join(', ')}`)

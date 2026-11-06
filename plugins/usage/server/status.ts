@@ -11,33 +11,49 @@ export interface UsageSources {
 /** Written by the Claude statusline (apps/core/src/tools/claude-statusline.ts). */
 const claudeLimitsFile = (dataHome: string) => join(dataHome, 'claude-limits.json')
 
-/** As v0.1 shows it: what is left of the tightest cap, and which cap blocks calls at zero. */
+/**
+ * What is left of the tightest cap (a total cap only if the home has one), which cap blocks calls
+ * at zero, and which cap the spend has passed the warning share of.
+ */
 export function apiBudget(u: AiUsageStatus): UsageStatus['api'] {
-  const { dailyUsd, monthlyUsd, totalUsd } = u.caps
-  const left = (spent: number, cap: number) => (100 * (cap - spent)) / cap
+  const { dailyUsd, monthlyUsd, totalUsd, warnPct } = u.caps
+  const left = (spent: number, cap: number) => (cap > 0 ? (100 * (cap - spent)) / cap : 0)
   const leftPct = roundHalfEven(
     Math.max(
       0,
-      Math.min(left(u.today, dailyUsd), left(u.month, monthlyUsd), left(u.total, totalUsd)),
+      Math.min(
+        left(u.today, dailyUsd),
+        left(u.month, monthlyUsd),
+        totalUsd === null ? Infinity : left(u.total, totalUsd),
+      ),
     ),
     1,
   )
   const blockedBy =
     leftPct >= 1
       ? null
-      : u.total >= totalUsd
+      : totalUsd !== null && u.total >= totalUsd
         ? 'total'
         : u.month >= monthlyUsd
           ? 'monthly'
           : 'daily'
+  const near = (spent: number, cap: number) => cap > 0 && spent >= (cap * warnPct) / 100
   return {
     leftPct: Math.min(100, leftPct),
     today: u.today,
     month: u.month,
     total: u.total,
     todayCalls: u.todayCalls,
-    caps: { dailyUsd, monthlyUsd, totalUsd },
+    caps: { dailyUsd, monthlyUsd, totalUsd, warnPct },
     blockedBy,
+    near:
+      blockedBy !== null
+        ? null
+        : near(u.today, dailyUsd)
+          ? 'daily'
+          : near(u.month, monthlyUsd)
+            ? 'monthly'
+            : null,
   }
 }
 

@@ -26,7 +26,7 @@ export const UsageStatus = z.object({
     stale: z.boolean(),
   }),
   api: z.object({
-    /** What is left of the tightest of the three caps, to one decimal. */
+    /** What is left of the tightest cap (daily, monthly, total if set), to one decimal. */
     leftPct: z.number().min(0).max(100),
     today: z.number().nonnegative(),
     month: z.number().nonnegative(),
@@ -35,10 +35,14 @@ export const UsageStatus = z.object({
     caps: z.object({
       dailyUsd: z.number(),
       monthlyUsd: z.number(),
-      totalUsd: z.number(),
+      /** null: no total cap. */
+      totalUsd: z.number().nullable(),
+      warnPct: z.number(),
     }),
     /** Which cap stops AI calls, when one does. */
     blockedBy: z.enum(['daily', 'monthly', 'total']).nullable(),
+    /** Which cap the spend has passed the warning share of, when no cap blocks yet. */
+    near: z.enum(['daily', 'monthly']).nullable(),
   }),
 })
 export type UsageStatus = z.output<typeof UsageStatus>
@@ -47,7 +51,7 @@ export type PlanWindow = z.output<typeof Window>
 export const status = defineAction({
   name: 'usage.status',
   description:
-    'How much is left of the Claude and Codex plan limits (5-hour and weekly windows, with reset times) and of the Claude API budget (daily, monthly and total caps).',
+    'How much is left of the Claude and Codex plan limits (5-hour and weekly windows, with reset times) and of the Claude API budget (daily and monthly caps, and the total cap if one is set).',
   input: z.object({}),
   output: UsageStatus,
 })

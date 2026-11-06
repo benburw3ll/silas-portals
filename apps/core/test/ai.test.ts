@@ -54,11 +54,23 @@ describe('Budget', () => {
   it('checks the month, the total and each caller’s day too', async () => {
     const earlier = new Date('2026-11-01T12:00:00Z')
     const lastMonth = new Date('2026-10-15T12:00:00Z')
-    const monthly = budgetOn(ledgerWith(spent(4.9, 'core:a', earlier)), { ...CAPS, totalUsd: 10 })
-    await expect(monthly.reserve('core:b', 0.2)).rejects.toThrow(/monthly AI cap of \$5\.00/)
+    const monthly = budgetOn(ledgerWith(spent(14.9, 'core:a', earlier)))
+    await expect(monthly.reserve('core:b', 0.2)).rejects.toThrow(/monthly AI cap of \$15\.00/)
 
-    const total = budgetOn(ledgerWith(spent(4.9, 'core:a', lastMonth)))
+    const total = budgetOn(ledgerWith(spent(4.9, 'core:a', lastMonth)), { ...CAPS, totalUsd: 5 })
     await expect(total.reserve('core:b', 0.2)).rejects.toThrow(/total AI cap of \$5\.00/)
+
+    // No total cap by default: a home that spent past the old $5 lifetime cap calls again.
+    expect(DEFAULT_CAPS).toEqual({
+      dailyUsd: 1,
+      monthlyUsd: 15,
+      totalUsd: null,
+      callerDailyUsd: 0.5,
+      warnPct: 80,
+    })
+    const old = budgetOn(ledgerWith(spent(9, 'core:a', lastMonth)))
+    await old.reserve('core:b', 0.2)
+    expect((await old.status()).spend.total).toBe(9)
 
     const caller = budgetOn(ledgerWith(spent(0.45)))
     await expect(caller.reserve('core:example', 0.1)).rejects.toThrow(
@@ -91,7 +103,7 @@ describe('Budget', () => {
     await expect(budget.reserve('core:b', 0.7)).rejects.toThrow(/daily AI cap of \$1\.00: \$0\.40/)
   })
 
-  it('warns once a day when spend passes the warning share of the daily cap', async () => {
+  it('warns once a day and once a month near the caps, and logs a raise', async () => {
     const lines: { msg: string }[] = []
     const sink = new Writable({
       write(chunk: Buffer, _enc, done) {
@@ -99,11 +111,32 @@ describe('Budget', () => {
         done()
       },
     })
-    const budget = budgetOn(new MemoryLedger(), CAPS, pino({ level: 'warn' }, sink))
+    const earlier = new Date('2026-11-01T12:00:00Z')
+    let caps: Caps = { ...CAPS }
+    const budget = new Budget({
+      ledger: ledgerWith(spent(11.3, 'core:y', earlier)),
+      log: pino({ level: 'warn' }, sink),
+      timeZone: () => 'UTC',
+      caps: () => Promise.resolve(caps),
+      now,
+    })
     for (const usd of [0.5, 0.31, 0.01]) {
       await budget.settle(await budget.reserve(`core:p${String(usd)}`, usd), spent(usd, 'core:x'))
     }
-    expect(lines.map((l) => l.msg)).toEqual(['AI spend today has passed 80% of the daily cap'])
+    expect(lines.map((l) => l.msg)).toEqual([
+      'AI spend today has passed 80% of the daily cap',
+      'AI spend this month has passed 80% of the monthly cap',
+    ])
+
+    // The owner raises the daily cap: the next reservation uses it, and the raise is logged.
+    await expect(budget.reserve('core:z', 0.4)).rejects.toThrow(/daily AI cap of \$1\.00/)
+    caps = { ...caps, dailyUsd: 2 }
+    budget.release(await budget.reserve('core:z', 0.4))
+    expect(lines.at(-1)).toMatchObject({
+      msg: 'the AI caps were raised',
+      from: { dailyUsd: 1 },
+      to: { dailyUsd: 2 },
+    })
   })
 })
 
