@@ -1,6 +1,6 @@
 # 0003. SQLite through node:sqlite + Drizzle; the database is the source of truth
 
-- Status: Accepted; backups superseded by [0021](0021-encrypted-backups-recovery-key.md)
+- Status: Accepted; amended by [0020](0020-data-and-database-rules.md); backups superseded by [0021](0021-encrypted-backups-recovery-key.md)
 - Date: 2026-11-01
 - Deciders: Benny
 

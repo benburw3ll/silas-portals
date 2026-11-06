@@ -65,11 +65,11 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 - **Jobs:** `defineJob({ name, schedule, catchUp, quiet, run })`. The cron schedule runs in the owner's time zone; a sixth field gives seconds (`*/10 * * * * *`). Use `catchUp: false` for jobs that only refresh something, and `quiet: true` for jobs that run every few seconds, so their runs log at debug.
 - **Alerts** (ADR-0015), when something should reach the owner unasked ("the kitchen has been on for 3 hours"): `defineAlert({ name, title, description, options, onButton })` in `definePlugin({ alerts })`, then `ctx.alerts.raise(alert, key, { text, buttons })` from a job and `ctx.alerts.resolve(alert, key)` once it's over. Core sends it over Telegram once per key, and holds repeats back after a press: `onButton` answers with a text and `snoozeMinutes`, `mute` or `resolve`. Keys are ids, never text. Options are numbers and switches with defaults and a `.describe()`; the owner edits them on the hub's Assistant page. `plugins/example` has one, and `apps/core/README.md` ("Alerts") has the details.
 - **Telegram commands** (ADR-0014), for things the owner asks often, with no AI: `defineCommand({ command, description, run, claim? })` in `definePlugin({ commands })`. `run` answers `{ text, buttons?, photo? }`; a `photo` (JPEG or PNG) is sent with the text as its caption.
-- **Tables** (ADR-0012), when the plugin keeps data of its own:
+- **Tables** (ADR-0012), when the plugin keeps data of its own. They follow the data rules at the end of this skill:
   - define them in `server/schema.ts` with `drizzle-orm/sqlite-core`, each named `<id>_…` (`-` becomes `_`); `pnpm check` refuses others;
   - copy `plugins/example/drizzle.config.ts`, add its `"db:generate": "drizzle-kit generate"` script and the `drizzle-orm` and `drizzle-kit` catalog entries to `package.json`;
   - run `pnpm --filter @silas/plugin-<id> db:generate --name <what>` and commit `migrations/`. Never edit a merged migration;
-  - pass `migrations: new URL('../migrations/', import.meta.url)` to `definePlugin`, and query through `ctx.db`.
+  - pass `migrations: new URL('../migrations/', import.meta.url)` to `definePlugin`, and query through awaited `ctx.db` calls, as `plugins/example` does (copy its calls, not its table, which is older than the data rules).
 - **Make sources testable:** export a factory, like `usagePlugin({ codexSessions })`, and keep the default export as the instance core loads.
 
 ## 5. Widget (`ui/index.tsx`)
@@ -93,3 +93,18 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 3. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
 4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
 5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
+
+## Data rules (ADR-0020)
+Every new table and column follows these twelve rules. Some older plugins break a few (the ADR lists them as known exceptions), so copy the rules, not an old table.
+1. **One owner per data home:** no `user_id` columns or tenant keys.
+2. **Own tables only:** your `<id>_…` tables and your own migrations (`pnpm check` refuses other names). Never read or write another plugin's tables: use its actions and events, or the shared timeline once it exists (#105).
+3. **Findable by id:** keep everything in your tables, `ctx.blobs` and `ctx.secrets`, so all of the plugin's data can be exported or deleted as one.
+4. **Ids:** a UUIDv7 as text for rows created over time. The SDK gets one id helper with the first table that needs it: add it there, not in the plugin. A natural key (one row per day, an outside id, a single settings row) is fine. No new autoincrement keys.
+5. **Times:** UTC ISO text, `ctx.now().toISOString()`. Every table has `created_at` and `updated_at`; other moments are `<what>_at`. Per-day data also stores `day` from `ctx.dayOf()`.
+6. **Units:** standard units (kg, cm, °C, ms, percent as 0 to 100; money as whole minor units plus a currency code, never a float). Put the unit in the column name (`weight_kg`), or in a column beside the value when it can differ by row. Convert only for display, with the owner's units.
+7. **Files in blobs:** rows hold blob ids. A JSON column is only for a small value that is always read whole.
+8. **Sensitivity class:** say each table's class in the README (`general`, `health`, `finance` or `media`) until the catalog takes it over (#106). Secrets go only in `ctx.secrets`.
+9. **Migrations only add:** tables, columns and indexes, and a new column is nullable or has a default. Never edit a merged migration. A drop, a rename, a table rebuild or rewriting rows so that information is lost needs an ADR; a rename is done as add, copy and keep.
+10. **Awaited calls only:** `await ctx.db.select()…`, never `.all()`, `.get()`, `.run()`, `.values()` or `ctx.db.transaction(…)`, and never import `node:sqlite`. Writes that must land together go through core's batch helper, which comes with #72. Until then, keep them to one statement where you can, and say so in the PR where you can't.
+11. **Portable SQLite:** no `ATTACH`, extensions or custom SQL functions.
+12. **Copies stay home:** stored data leaves the data home only through `ctx.exports` (folders the owner set), core's backups and an export the owner asks for.
