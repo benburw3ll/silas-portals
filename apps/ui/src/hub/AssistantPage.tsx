@@ -13,6 +13,7 @@ import {
   AlertView,
   AskOutput,
   AssistantView,
+  COACH_TONES,
   coreKey,
   DailyView,
   MastersView,
@@ -21,6 +22,7 @@ import {
   TelegramView,
   useCoreGet,
   type AssistantSettings,
+  type CoachTone,
   type PortalStatus,
 } from './api.ts'
 import styles from './Hub.module.css'
@@ -125,12 +127,12 @@ interface DraftProps {
   setDraft: (next: AssistantSettings) => void
 }
 
-/** The coach's tones (core's `COACH_TONES`, #144), each one fixed sentence in the prompt. */
-const TONES = [
-  ['gentle', 'Gentle: warm and patient'],
-  ['steady', 'Steady: calm and matter-of-fact'],
-  ['direct', 'Direct: plain and to the point'],
-] as const
+/** What each of the coach's tones (#144) sounds like; core holds each as one fixed sentence. */
+const TONE_TEXT: Record<CoachTone, string> = {
+  gentle: 'Gentle: warm and patient',
+  steady: 'Steady: calm and matter-of-fact',
+  direct: 'Direct: plain and to the point',
+}
 
 /**
  * What the assistant is called, its tone and how it sounds (ADR-0018, #144); one line each, as
@@ -155,12 +157,14 @@ function NameCard({ draft, setDraft }: DraftProps) {
           <select
             value={draft.coach.tone}
             onChange={(e) => {
-              setDraft({ ...draft, coach: { ...draft.coach, tone: e.currentTarget.value } })
+              const value = e.currentTarget.value
+              const tone = COACH_TONES.find((t) => t === value) ?? draft.coach.tone
+              setDraft({ ...draft, coach: { ...draft.coach, tone } })
             }}
           >
-            {TONES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {COACH_TONES.map((tone) => (
+              <option key={tone} value={tone}>
+                {TONE_TEXT[tone]}
               </option>
             ))}
           </select>
@@ -541,7 +545,7 @@ function AlertsCard() {
     <Card title="Alerts" accent="warn">
       {alerts.error !== null && <p className={styles.error}>{alerts.error.message}</p>}
       {data?.alerts.length === 0 && (
-        <p className={styles.muted}>No widget sends alerts from here yet.</p>
+        <p className={styles.muted}>No portal sends alerts from here yet.</p>
       )}
       {data?.alerts.map((a) => (
         <div key={a.name} className={styles.group}>

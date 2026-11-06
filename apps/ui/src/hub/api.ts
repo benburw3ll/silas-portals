@@ -131,12 +131,15 @@ export function useCoreGet<S extends z.ZodType>(
 
 export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`
 
+/** The coach's tones (#144), as core's `COACH_TONES` in settings.ts has them. */
+export const COACH_TONES = ['gentle', 'steady', 'direct'] as const
+export type CoachTone = (typeof COACH_TONES)[number]
+
 /** The assistant's settings (core's apps/core/src/assistant/settings.ts). */
 export const AssistantSettings = z.object({
   name: z.string(),
   voice: z.string(),
-  /** The coach's tone (#144): gentle, steady or direct. */
-  coach: z.object({ tone: z.string() }),
+  coach: z.object({ tone: z.enum(COACH_TONES) }),
   rules: z.array(
     z.object({
       id: z.string(),

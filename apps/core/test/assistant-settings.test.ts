@@ -473,10 +473,19 @@ describe('the coach prompt (#144)', () => {
       /^You are Silas, Sam's coach for focus, routines and habits\. Your tone is gentle: .+\n\nYou coach Sam across the portals of Silas Portals, .+ you reach each portal only through its tools:\n- Lamp: /,
     )
     expect(text).not.toMatch(/widget|butler|telegram/i)
+    // Core's own tools are no portal: they get their own list.
+    expect(text).toContain(
+      '- Usage: Claude and Codex limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
+    )
     expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
     // The proposals line waits for #148's tool, and "remember …" saves no rule until #152.
     expect(text).not.toContain('assistant_propose')
     expect(text).toContain('"Remember …" asks you to keep a fact, not to follow a new rule')
+    expect(text).toContain('"from now on …" saves it as a rule with assistant_rules.')
+    // With the rules tool off, the "from now on" hint goes with it, and so does the own list.
+    const off = system({ tools: { 'assistant.rules': false } })
+    expect(off).toContain('"Remember …" asks you to keep a fact')
+    expect(off).not.toMatch(/assistant_rules|Your own tools/)
   })
 
   it('keeps the never-claim, explicit-rules and never-shame lines with every tone', () => {
