@@ -14,7 +14,13 @@ export interface FakeLight {
     colormode?: string
     reachable?: boolean
   }
-  capabilities?: { control: { ct?: { min: number; max: number } } }
+  capabilities?: {
+    control: {
+      ct?: { min: number; max: number }
+      colorgamut?: [number, number][]
+      colorgamuttype?: string
+    }
+  }
 }
 
 export interface FakeGroup {

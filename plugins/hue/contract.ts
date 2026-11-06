@@ -1,16 +1,20 @@
 // Hue's public contract: what its widget, the assistant and HTTP callers see. No server code
 // here, so the widget imports it too. hue.status, hue.set and hue.mood keep v0.1's tool names
-// (hue_status, hue_set, hue_mood) and result shapes, so the assistant reads them as before.
+// (hue_status, hue_set, hue_mood) and result shapes, with fields only added. Silas's tools return
+// data and never call AI (#138): hue.mood stays for the widget, and Silas uses hue.paint.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
 /** "#rrggbb". */
 const Hex = z.string().regex(/^#[0-9a-f]{6}$/)
 
+/** What a light can show: colours and whites, whites only, or brightness only. */
+export const LightKind = z.enum(['color', 'ambiance', 'dimmable'])
+
 export const status = defineAction({
   name: 'hue.status',
   description:
-    'Smart lights: which rooms and lights are on, brightness, reachability, and scene names. Use it for questions about the lights.',
+    'Smart lights: which rooms and lights are on, brightness, reachability, what each light can show (kind: color, ambiance for whites only, dimmable for brightness only), and scene names. Use it for questions about the lights.',
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -29,6 +33,7 @@ export const status = defineAction({
         on: z.boolean(),
         bri_pct: z.number().optional(),
         reachable: z.boolean(),
+        kind: LightKind,
       }),
     ),
     scenes: z.array(z.string()),
@@ -38,7 +43,7 @@ export const status = defineAction({
 export const set = defineAction({
   name: 'hue.set',
   description:
-    'Smart lights: turn a room, zone or single light on/off, set brightness in percent, or apply a named scene. Use for "turn off the lights", "bedroom to 30%", "kitchen on". Use target "all" when no room is named. Returns the state re-read from the bridge.',
+    'Smart lights: turn a room, zone or single light on/off, set brightness in percent, or apply a named scene. Use for "turn off the lights", "bedroom to 30%", "kitchen on". Use target "all" when no room is named. For colours, white warmth or a mood ("cozy", "make it blue"), use hue_paint instead. Returns the state re-read from the bridge.',
   input: z.object({
     target: z
       .string()
@@ -69,10 +74,61 @@ export const set = defineAction({
   mutates: true,
 })
 
+export const paint = defineAction({
+  name: 'hue.paint',
+  description:
+    'Smart lights: set single lights to a colour, a white warmth and a brightness, for colours and moods ("cozy movie night", "make the den blue", "warm and dim"). Pick the lights from hue_status: its kind says what each can show (color: colours and whites; ambiance: whites only; dimmable: brightness only). Give a colour as #rrggbb or a white as kelvin (2200 warm, 2700 soft, 4000 neutral, 6500 daylight), not both. Unreachable lights are skipped. Returns each light re-read from the bridge.',
+  input: z.object({
+    lights: z
+      .array(
+        z.object({
+          light: z.string().min(1).max(100).describe('Light name, as hue_status shows it'),
+          on: z
+            .boolean()
+            .optional()
+            .describe('Turn it on or off; a colour or brightness turns it on'),
+          brightness: z.number().min(1).max(100).optional().describe('Brightness 1-100 percent'),
+          color: z
+            .string()
+            .regex(/^#[0-9a-fA-F]{6}$/)
+            .optional()
+            .describe('A colour as #rrggbb, for color lights'),
+          kelvin: z
+            .int()
+            .min(1000)
+            .max(10000)
+            .optional()
+            .describe('A white temperature in kelvin, for color or ambiance lights'),
+        }),
+      )
+      .min(1)
+      .max(50),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    /** Each light changed, as the bridge reports it afterwards. */
+    painted: z.array(
+      z.object({
+        light: z.string(),
+        on: z.boolean(),
+        bri_pct: z.number().optional(),
+        color: Hex.optional(),
+        kelvin: z.number().optional(),
+        /** Whether the bridge shows it on or off as asked. */
+        verified: z.boolean(),
+        error: z.string().optional(),
+      }),
+    ),
+    skipped_unreachable: z.array(z.string()),
+    error: z.string().optional(),
+  }),
+  mutates: true,
+})
+
 export const mood = defineAction({
   name: 'hue.mood',
   description:
-    'Smart lights AI: set colors or a vibe from a free description, e.g. "cozy movie night", "make the living room blue", "sunset colors". Use hue_set instead for plain on/off, brightness or a named scene.',
+    "Smart lights: Claude picks colours from a free description, for the widget's mood box. Silas uses hue_paint.",
   input: z.object({
     description: z
       .string()
@@ -88,10 +144,9 @@ export const mood = defineAction({
     error: z.string().optional(),
   }),
   mutates: true,
+  tool: false,
   timeoutMs: 90_000,
 })
-
-export const LightKind = z.enum(['color', 'ambiance', 'dimmable'])
 
 export const Light = z.object({
   id: z.string(),

@@ -37,7 +37,16 @@ export const BridgeLight = z
     capabilities: z
       .object({
         control: z
-          .object({ ct: z.object({ min: z.number(), max: z.number() }).optional() })
+          .object({
+            ct: z.object({ min: z.number(), max: z.number() }).optional(),
+            /** The colours it can show: three xy corners (red, green, blue). */
+            colorgamut: z
+              .array(z.tuple([z.number(), z.number()]))
+              .length(3)
+              .optional()
+              .catch(undefined),
+            colorgamuttype: z.string().optional().catch(undefined),
+          })
           .loose()
           .optional(),
       })

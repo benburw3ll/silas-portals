@@ -60,6 +60,7 @@ export function statusOf(
         on: l.state.on,
         ...(bri === undefined ? {} : { bri_pct: bri }),
         reachable: reachable(l),
+        kind: kindOf(l),
       }
     }),
     scenes: [...new Set(sceneNames)].slice(0, 60),
@@ -72,6 +73,13 @@ export interface Target {
   name: string
 }
 
+/** The first entry whose name, normalised and not empty, passes `pred`. */
+const pick = <T extends { name: string }>(obj: Record<string, T>, pred: (k: string) => boolean) =>
+  Object.entries(obj).find(([, x]) => {
+    const k = norm(x.name)
+    return k !== '' && pred(k)
+  })
+
 /**
  * The room, zone or light a name means, as v0.1's hue_set finds it: "all" (or nothing) is every
  * light; then a group by exact name, then by either name containing the other; then a light by
@@ -81,16 +89,30 @@ export function findTarget(groups: Groups, lights: Lights, target: string): Targ
   const n = norm(target)
   if (/^(all|everything|house|home)?$/.test(n))
     return { kind: 'group', id: '0', name: 'All lights' }
-  const pick = <T extends { name: string }>(obj: Record<string, T>, pred: (k: string) => boolean) =>
-    Object.entries(obj).find(([, x]) => {
-      const k = norm(x.name)
-      return k !== '' && pred(k)
-    })
   const group = pick(groups, (x) => x === n) ?? pick(groups, (x) => x.includes(n) || n.includes(x))
   if (group !== undefined) return { kind: 'group', id: group[0], name: group[1].name }
-  const light = pick(lights, (x) => x === n) ?? pick(lights, (x) => x.includes(n))
+  const light = findLight(lights, target)
   return light === undefined ? null : { kind: 'light', id: light[0], name: light[1].name }
 }
+
+/**
+ * A light by name, as hue_set finds one: its exact name, then a name containing it. A name that
+ * is only "the", "lamp" or "light" matches only a light named exactly that.
+ */
+export function findLight(lights: Lights, name: string): [string, BridgeLight] | undefined {
+  const n = norm(name)
+  if (n === '') {
+    const plain = name.trim().toLowerCase()
+    return Object.entries(lights).find(([, l]) => l.name.trim().toLowerCase() === plain)
+  }
+  return pick(lights, (x) => x === n) ?? pick(lights, (x) => x.includes(n))
+}
+
+/** The lights' names, for a name that matched none. */
+export const lightNames = (lights: Lights): string =>
+  Object.values(lights)
+    .map((l) => l.name.trim())
+    .join(', ')
 
 /** v0.1's "Rooms: …" list for a name it couldn't find. */
 export const roomNames = (groups: Groups): string =>
@@ -138,7 +160,7 @@ export function kindOf(l: BridgeLight): Light['kind'] {
 }
 
 /** The default white range, when a light doesn't say (v0.1's picker). */
-const CT_RANGE = { min: 153, max: 500 }
+export const CT_RANGE = { min: 153, max: 500 } as const
 
 function lightOf(id: string, l: BridgeLight): Light {
   const on = l.state.on && reachable(l)

@@ -16,15 +16,18 @@ import {
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { apply, dashboard, mood, set, status, updated, type Dashboard } from '../contract.ts'
+import { stateHex } from '../colour.ts'
+import { apply, dashboard, mood, paint, set, status, updated, type Dashboard } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
+  findLight,
   findScene,
   findSceneByName,
   findTarget,
   kindOf,
+  lightNames,
   minutes,
   moodLights,
   moodSystem,
@@ -34,6 +37,7 @@ import {
   type Groups,
   type Scenes,
 } from './model.ts'
+import { miredsFor, xyFor } from './paint.ts'
 import { onSince } from './schema.ts'
 
 /** How long the scene list and swatches are kept before the bridge is asked again. */
@@ -332,6 +336,100 @@ export function huePlugin(opts: HueOptions = {}) {
           requested,
           verified_state: verifiedState,
           ...(verified ? {} : { error: 'Bridge accepted the command but state did not change' }),
+        }
+      }),
+
+      implement(paint, async ({ lights: wanted }, ctx) => {
+        const bridge = await bridgeFor(ctx)
+        const lights = await bridge.lights()
+        // Every light is checked before any is changed, so a request it refuses changes nothing.
+        const plans: { id: string; name: string; body: Record<string, unknown> }[] = []
+        const skipped: string[] = []
+        for (const w of wanted) {
+          const hit = findLight(lights, w.light)
+          if (hit === undefined) {
+            throw new ActionError(
+              'not_found',
+              `No light named "${w.light}". Lights: ${lightNames(lights)}`,
+              404,
+            )
+          }
+          const [id, l] = hit
+          const name = l.name.trim()
+          const kind = kindOf(l)
+          if (w.color !== undefined && w.kelvin !== undefined) {
+            throw new ActionError('colour_and_white', `Give ${name} a colour or a white, not both.`)
+          }
+          if (w.color !== undefined && kind !== 'color') {
+            const can = kind === 'ambiance' ? 'only whites (give kelvin)' : 'only brightness'
+            throw new ActionError('cannot_show', `${name} can't show a colour: it does ${can}.`)
+          }
+          if (w.kelvin !== undefined && kind === 'dimmable') {
+            throw new ActionError(
+              'cannot_show',
+              `${name} can't change its white: it does only brightness.`,
+            )
+          }
+          const body: Record<string, unknown> = {}
+          if (w.on !== undefined) body.on = w.on
+          if (w.on !== false) {
+            if (w.brightness !== undefined) {
+              body.bri = Math.max(1, Math.min(254, Math.round(w.brightness * 2.54)))
+            }
+            if (w.color !== undefined) body.xy = xyFor(w.color.toLowerCase(), l)
+            if (w.kelvin !== undefined) body.ct = miredsFor(w.kelvin, l)
+          }
+          if (Object.keys(body).length === 0) {
+            throw new ActionError('nothing_to_change', `Nothing to change for ${name}.`)
+          }
+          // A colour or brightness turns the light on, as the bridge expects.
+          body.on ??= true
+          if (l.state.reachable === false) skipped.push(name)
+          else plans.push({ id, name, body: { ...body, transitiontime: 4 } })
+        }
+        const errors = new Map<string, string>()
+        for (const p of plans) {
+          const error = await bridge.put(`/lights/${p.id}/state`, p.body)
+          if (error !== null) errors.set(p.id, error)
+        }
+        // Read back, as hue.set does.
+        if (plans.length > 0) await sleep(VERIFY_MS)
+        const after = plans.length > 0 ? await bridge.lights() : {}
+        const painted = plans.map((p) => {
+          const st = after[p.id]?.state
+          const on = st?.on === true
+          const error = errors.get(p.id)
+          const bri = st?.bri
+          return {
+            light: p.name,
+            on,
+            ...(bri === undefined ? {} : { bri_pct: Math.round(bri / 2.54) }),
+            // `on` is true only when the light was read back, so `st` is there.
+            ...(on && (st.colormode === 'xy' || st.colormode === 'hs')
+              ? { color: stateHex(st) }
+              : {}),
+            ...(on && st.colormode === 'ct' && st.ct !== undefined
+              ? { kelvin: Math.round(1_000_000 / st.ct) }
+              : {}),
+            verified: error === undefined && st !== undefined && on === p.body.on,
+            ...(error === undefined ? {} : { error }),
+          }
+        })
+        const ok = painted.length > 0 && painted.every((p) => p.verified)
+        ctx.log.info({ painted: painted.length, skipped: skipped.length, ok }, 'lights painted')
+        if (plans.length > 0) await refresh(ctx)
+        return {
+          ok,
+          painted,
+          skipped_unreachable: skipped,
+          ...(ok
+            ? {}
+            : {
+                error:
+                  painted.length === 0
+                    ? 'No reachable lights were changed'
+                    : 'The bridge did not carry out every change',
+              }),
         }
       }),
 
