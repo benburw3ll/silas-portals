@@ -57,6 +57,14 @@
   outline: 2px solid #5b8cff;
 }
 
+/* Which build core runs, at the far end of the top bar. */
+.build {
+  margin-left: auto;
+  color: #9a9aa8;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .main {
   max-width: 760px;
   padding: 20px;
