@@ -78,7 +78,10 @@ export function readBuild(dir: string): BuildInfo {
  * Whether two builds hold the same code. A clean commit is one build however often it is staged;
  * a dirty or unknown one is the same only as itself (the same build time).
  */
-export function sameBuild(a: BuildInfo, b: BuildInfo): boolean {
+export function sameBuild(
+  a: Pick<BuildInfo, 'id' | 'dirty' | 'builtAt'>,
+  b: Pick<BuildInfo, 'id' | 'dirty' | 'builtAt'>,
+): boolean {
   return a.id === b.id && ((a.dirty === false && b.dirty === false) || a.builtAt === b.builtAt)
 }
 

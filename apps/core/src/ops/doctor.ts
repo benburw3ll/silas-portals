@@ -26,7 +26,7 @@ import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
 import { TelegramStore } from '../telegram/store.ts'
-import { API_VERSION, BUILD, DEV_BUILD, type BuildInfo } from '../version.ts'
+import { API_VERSION, BUILD, DEV_BUILD, sameBuild, type BuildInfo } from '../version.ts'
 
 export type CheckLevel = 'ok' | 'warn' | 'fail'
 
@@ -321,10 +321,11 @@ async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): P
     const health = (await res.json()) as {
       ok?: boolean
       apiVersion?: number
-      build?: { id?: unknown; builtAt?: unknown }
+      build?: { id?: unknown; dirty?: unknown; builtAt?: unknown }
     }
     // A core from before builds were stamped reports none.
-    const running = typeof health.build?.id === 'string' ? health.build.id : null
+    const theirs = health.build
+    const running = typeof theirs?.id === 'string' ? theirs.id : null
     const where = `running on port ${String(info.port)} (pid ${String(info.pid)}), version ${info.version}`
     if (health.ok !== true)
       add('Core', 'fail', `port ${String(info.port)} answers, but not healthy`)
@@ -335,7 +336,16 @@ async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): P
         `running API ${String(health.apiVersion)}, but this CLI is API ${String(API_VERSION)}`,
       )
     } else if (running === null) add('Core', 'ok', where)
-    else if (running !== build.id || (health.build?.builtAt ?? null) !== build.builtAt) {
+    else if (
+      !sameBuild(
+        {
+          id: running,
+          dirty: typeof theirs?.dirty === 'boolean' ? theirs.dirty : null,
+          builtAt: typeof theirs?.builtAt === 'string' ? theirs.builtAt : null,
+        },
+        build,
+      )
+    ) {
       // The code in memory isn't the code in this folder: an install that hasn't restarted core
       // yet, or a command line from another folder than the running core's.
       add(
