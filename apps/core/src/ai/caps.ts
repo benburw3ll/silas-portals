@@ -37,7 +37,8 @@ export const CAP_LIMITS = Object.freeze({
   callerDailyUsd: 50,
 })
 
-const usd = (max: number) => z.number().finite().min(0).max(max)
+// z.number() refuses NaN and the infinities.
+const usd = (max: number) => z.number().min(0).max(max)
 
 const FIELDS = {
   dailyUsd: usd(CAP_LIMITS.dailyUsd),
@@ -129,24 +130,40 @@ export class CapsStore {
           : `AI cap "${field}": ${issue?.message ?? 'invalid'}.`,
       )
     }
-    const before = await this.get()
-    const after: Caps = { ...before }
-    for (const field of FIELD_NAMES) {
-      const value = parsed.data[field]
-      if (value !== undefined) (after as unknown as Record<Field, number | null>)[field] = value
-    }
-    if (after.dailyUsd > after.monthlyUsd) {
-      throw new CapsError(
-        `The daily AI cap ($${String(after.dailyUsd)}) may not be above the monthly one ` +
-          `($${String(after.monthlyUsd)}).`,
-      )
-    }
-    const value = { ...after }
-    const updatedAt = at.toISOString()
-    await this.#db.orm
-      .insert(settings)
-      .values({ owner: OWNER, key: KEY, value, updatedAt })
-      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
-    return { before, after }
+    const changes = parsed.data
+    // Read, check and write in one transaction, so a change from the hub and one from the command
+    // line at the same time can't undo each other or pass the daily-under-monthly check together.
+    return this.#db.orm.transaction(
+      (tx) => {
+        const [row] = tx
+          .select({ value: settings.value })
+          .from(settings)
+          .where(and(eq(settings.owner, OWNER), eq(settings.key, KEY)))
+          .all()
+        const before = readCaps(row?.value)
+        const after: Caps = { ...before }
+        for (const field of FIELD_NAMES) {
+          const value = changes[field]
+          if (value !== undefined) (after as unknown as Record<Field, number | null>)[field] = value
+        }
+        if (after.dailyUsd > after.monthlyUsd) {
+          throw new CapsError(
+            `The daily AI cap ($${String(after.dailyUsd)}) may not be above the monthly one ` +
+              `($${String(after.monthlyUsd)}).`,
+          )
+        }
+        const value = { ...after }
+        const updatedAt = at.toISOString()
+        tx.insert(settings)
+          .values({ owner: OWNER, key: KEY, value, updatedAt })
+          .onConflictDoUpdate({
+            target: [settings.owner, settings.key],
+            set: { value, updatedAt },
+          })
+          .run()
+        return { before, after }
+      },
+      { behavior: 'immediate' },
+    )
   }
 }

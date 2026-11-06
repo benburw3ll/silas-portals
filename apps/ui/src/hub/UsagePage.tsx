@@ -136,17 +136,24 @@ function raises(before: AiCaps, after: AiCaps): string[] {
   return out
 }
 
-/** Edits the home's caps; a raise asks to confirm first. The next AI call uses them. */
+/**
+ * Edits the home's caps; a raise asks to confirm first. The next AI call uses them. Only the fields
+ * edited here are sent, so a change made meanwhile with the command line stays.
+ */
 function CapsForm({ initial }: { initial: AiCaps }) {
   const client = useCore()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState(() => draftOf(initial))
-  const [pending, setPending] = useState<{ caps: AiCaps; raised: string[] } | null>(null)
+  /** The caps the draft started from: what was loaded, or last saved here. */
+  const [base, setBase] = useState(() => draftOf(initial))
+  const [draft, setDraft] = useState(base)
+  const [pending, setPending] = useState<{ patch: Partial<AiCaps>; raised: string[] } | null>(null)
   const [invalid, setInvalid] = useState<string | null>(null)
-  const save = useMutation<AiCaps, CoreError, AiCaps>({
+  const save = useMutation<AiCaps, CoreError, Partial<AiCaps>>({
     mutationFn: (body) => client.request('PATCH', CAPS, AiCaps, { body }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       setPending(null)
+      setBase(draftOf(saved))
+      setDraft(draftOf(saved))
       void queryClient.invalidateQueries({ queryKey: coreKey(USAGE) })
     },
   })
@@ -158,9 +165,14 @@ function CapsForm({ initial }: { initial: AiCaps }) {
       setInvalid(`${caps}: not a number.`)
       return
     }
-    const raised = raises(initial, caps)
-    if (raised.length > 0) setPending({ caps, raised })
-    else save.mutate(caps)
+    const patch: Partial<AiCaps> = {}
+    for (const field of Object.keys(LABELS) as (keyof CapsDraft)[]) {
+      if (draft[field] !== base[field]) Object.assign(patch, { [field]: caps[field] })
+    }
+    // A raise is judged against the caps as they are now, not as this page loaded them.
+    const raised = raises(initial, { ...initial, ...patch })
+    if (raised.length > 0) setPending({ patch, raised })
+    else save.mutate(patch)
   }
   return (
     <Card title="Change caps" accent="gold">
@@ -175,6 +187,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
                 onChange={(e) => {
                   const value = e.currentTarget.value
                   setPending(null)
+                  save.reset()
                   setDraft((d) => ({ ...d, [field]: value }))
                 }}
               />
@@ -211,7 +224,7 @@ function CapsForm({ initial }: { initial: AiCaps }) {
                 variant="primary"
                 disabled={save.isPending}
                 onClick={() => {
-                  save.mutate(pending.caps)
+                  save.mutate(pending.patch)
                 }}
               >
                 Raise the caps
