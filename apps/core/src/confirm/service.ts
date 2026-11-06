@@ -82,12 +82,18 @@ export class ConfirmService {
 
   /**
    * Stores a question of a registered kind and answers the buttons for the message that asks
-   * it. The 30 minutes start now: the message goes out right after.
+   * it. The 30 minutes start now: the message goes out right after. `reuse`: the same question
+   * still pending (same kind and payload) is asked again with its own buttons, not a second one.
    */
-  async ask(kind: string, payload: unknown): Promise<Button[][]> {
+  async ask(kind: string, payload: unknown, opts: { reuse?: boolean } = {}): Promise<Button[][]> {
     const k = this.#kinds.get(kind)
     if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
     const now = this.#now()
+    const open = opts.reuse === true ? await this.#store.pending(kind, payload, now) : undefined
+    if (open !== undefined) {
+      this.#log.info({ id: open, kind }, 'asked the owner again')
+      return buttonsFor(open, k.buttons)
+    }
     await this.prune()
     const id = await this.#store.create(kind, payload, now)
     this.#log.info({ id, kind }, 'asked the owner')

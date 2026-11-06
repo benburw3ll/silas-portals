@@ -39,6 +39,27 @@ export interface CallSite {
   via: CallVia
 }
 
+/** An action call that reached its action, as a watcher sees it: never its input. */
+export interface WatchedCall {
+  action: string
+  /** The name the owner knows it by: the action's label, or its name. */
+  label: string
+  /** The action changes something (its contract's `mutates`). */
+  writes: boolean
+}
+
+/** How a watched call ended: `unsure` when it was cut off or its result refused. */
+export type CallEnd = (outcome: 'done' | 'failed' | 'unsure') => Promise<void>
+
+/**
+ * Sees each call before its action runs, and is awaited, so what it notes is kept before a write
+ * can land; answers what to call when the call ends, or null (#202).
+ */
+export type CallWatcher = (call: WatchedCall) => Promise<CallEnd | null>
+
+/** The endings of an action that ran, or may still be running: a write may have landed. */
+const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted', 'invalid_output'])
+
 /** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
 export interface ActionSource {
   readonly actions: readonly ActionImpl[]
@@ -88,6 +109,7 @@ export class PluginHost {
   readonly #extra: readonly ActionSource[]
   readonly #now: () => Date
   readonly #stopping = new AbortController()
+  readonly #watchers = new Set<CallWatcher>()
 
   constructor(
     registry: PluginRegistry,
@@ -202,8 +224,71 @@ export class PluginHost {
     if (!parsed.success) {
       return { ok: false, status: 400, error: 'invalid_input', issues: parsed.error.issues }
     }
-    const owner = ownerOf(name)
+    // Noted before it runs, so a write is on record before it can land (#202).
+    const end = await this.#watchStart({
+      action: name,
+      label: contract.label ?? name,
+      writes: contract.mutates,
+    })
+    const outcome = await this.#execute(action, name, parsed.data, opts)
+    await end(outcome.ok ? 'done' : CUT_OFF.has(outcome.error) ? 'unsure' : 'failed')
+    return outcome
+  }
 
+  /**
+   * Runs plugin code that is no action (a command, an alert's button) so watchers note it like
+   * one (#202). `signal` is the one it runs under: aborted, it may have changed something.
+   */
+  async watched<T>(call: WatchedCall, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+    const end = await this.#watchStart(call)
+    try {
+      const out = await run()
+      await end('done')
+      return out
+    } catch (err) {
+      await end(signal.aborted && !(err instanceof ActionError) ? 'unsure' : 'failed')
+      throw err
+    }
+  }
+
+  /** Adds a watcher of the calls that reach their action; answers what removes it. */
+  watch(watcher: CallWatcher): () => void {
+    this.#watchers.add(watcher)
+    return () => {
+      this.#watchers.delete(watcher)
+    }
+  }
+
+  /** Tells each watcher a call starts; answers what tells them how it ended. Never throws. */
+  async #watchStart(call: WatchedCall): Promise<CallEnd> {
+    const ends: CallEnd[] = []
+    for (const watcher of this.#watchers) {
+      try {
+        const end = await watcher(call)
+        if (end !== null) ends.push(end)
+      } catch (err) {
+        this.#log.warn({ action: call.action, err }, 'a call watcher failed')
+      }
+    }
+    return async (outcome) => {
+      for (const end of ends) {
+        try {
+          await end(outcome)
+        } catch (err) {
+          this.#log.warn({ action: call.action, err }, 'a call watcher failed')
+        }
+      }
+    }
+  }
+
+  async #execute(
+    action: ActionImpl,
+    name: string,
+    input: unknown,
+    opts: { signal?: AbortSignal; via?: CallVia },
+  ): Promise<ActionOutcome> {
+    const { contract } = action
+    const owner = ownerOf(name)
     const signal = AbortSignal.any([
       AbortSignal.timeout(contract.timeoutMs),
       this.#stopping.signal,
@@ -213,7 +298,7 @@ export class PluginHost {
     const ms = () => Math.round(performance.now() - t0)
     try {
       const ctx = this.context(owner, signal, { action: name, via: opts.via ?? 'http' })
-      const result = await abortable(action.run(parsed.data, ctx), signal)
+      const result = await abortable(action.run(input, ctx), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
         // Paths and codes only: the values could be personal.

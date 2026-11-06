@@ -13,6 +13,7 @@ import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './cli
 import { PluginCommands } from './commands.ts'
 import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
+import { TelegramJournal } from './journal.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
 
@@ -59,6 +60,9 @@ export function createTelegram(deps: {
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
     store: deps.store ?? new TelegramStore(deps.db),
+    // Every update and how far it got, with the action calls it made (#202).
+    journal: new TelegramJournal(deps.db),
+    host: deps.host,
     dispatch: new TelegramDispatch({
       client,
       assistant: deps.assistant,

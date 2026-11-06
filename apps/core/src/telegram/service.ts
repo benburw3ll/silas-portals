@@ -22,6 +22,17 @@
 // those in a catch-up poll, which takes only what is already waiting (no long poll), and is made
 // at start, and again whenever no poll has come back for over 5 minutes; and those in a poll that
 // took over 5 minutes, which the machine slept through.
+//
+// A restart loses no update and runs none twice (#202). Each update is noted in the journal
+// before the offset moves past it, and marked when its lane starts it and when it ends; its action
+// calls are noted as they run (the host's watch). After a start, updates that never began go
+// through the lanes again, in order, ahead of new ones. One a stop or crash cut off midway, if it
+// could act (words or a press), is never run again: the owner is told what it was and what ran,
+// with Run again. A stop stops polling first, lets a running task finish for STOP_FINISH_MS, then
+// cuts it short and gives it STOP_TELL_MS to say so; what is still running then is reported at
+// the next start. Nothing waiting starts once core is stopping.
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { CallEnd, CallWatcher, WatchedCall } from '../plugins/host.ts'
 import { LIMITS } from '../assistant/settings.ts'
 import type { Logger } from '../log.ts'
 import {
@@ -32,7 +43,8 @@ import {
   type TelegramClient,
   type TgUpdate,
 } from './client.ts'
-import type { TelegramDispatch } from './dispatch.ts'
+import type { Rerun, TelegramDispatch } from './dispatch.ts'
+import type { TelegramJournal, Unfinished } from './journal.ts'
 import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
 import { SEND_BUDGET_MS } from './send.ts'
@@ -57,6 +69,16 @@ export const TOKEN_RETRY_MS = 60_000
  * deadline's reply to go out, with its retries.
  */
 export const TURN_GRACE_MS = SEND_BUDGET_MS
+/**
+ * At a stop, how long a running task may take to finish, then how long it has to tell the owner
+ * it was cut short. Together well below the 5 seconds the shell gives core to stop.
+ */
+export const STOP_FINISH_MS = 2_000
+export const STOP_TELL_MS = 1_000
+/** How often done journal rows are pruned while core runs. */
+const PRUNE_EVERY_MS = 60 * 60_000
+/** Why core's stop aborts: the words the assistant quotes to the owner. */
+const CORE_STOPPING = 'core is stopping'
 
 /** The lanes updates are answered in: turns one at a time, the rest beside them. */
 type Lane = 'turn' | 'free'
@@ -112,6 +134,10 @@ export interface TelegramServiceDeps {
   client: TelegramClient
   store: TelegramStore
   dispatch: TelegramDispatch
+  /** Where each update and how far it got is noted (#202). */
+  journal: TelegramJournal
+  /** The host whose action calls are noted against the update that made them. */
+  host?: { watch(watcher: CallWatcher): () => void } | null
   log: Logger
   now?: () => Date
   /** Tests shorten the waits. */
@@ -120,6 +146,8 @@ export interface TelegramServiceDeps {
   turnMs?: () => number
   /** TURN_GRACE_MS unless given (tests shorten it). */
   graceMs?: number
+  /** STOP_FINISH_MS and STOP_TELL_MS unless given (tests shorten them). */
+  stopMs?: { finish: number; tell: number }
 }
 
 const realSleep = (ms: number, signal: AbortSignal) =>
@@ -145,7 +173,19 @@ export class TelegramService {
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
   readonly #turnMs: () => number
   readonly #graceMs: number
+  readonly #journal: TelegramJournal
+  readonly #host: { watch(watcher: CallWatcher): () => void } | null
+  readonly #stopMs: { finish: number; tell: number }
+  /** Ends the polling loop: the first thing a stop does. */
+  readonly #polling = new AbortController()
+  /** Cuts running tasks short: a stop's last resort. */
   readonly #stopping = new AbortController()
+  /** Set once a stop begins: nothing waiting starts after it. */
+  #closing = false
+  /** The update whose task is running here, so its action calls are noted against it. */
+  readonly #current = new AsyncLocalStorage<number>()
+  #unwatch: (() => void) | null = null
+  #prunedAt = 0
   #status: TelegramStatus = {
     state: 'off',
     reason: null,
@@ -178,6 +218,9 @@ export class TelegramService {
     this.#sleep = deps.sleep ?? realSleep
     this.#turnMs = deps.turnMs ?? (() => this.#dispatch.turnMs())
     this.#graceMs = deps.graceMs ?? TURN_GRACE_MS
+    this.#journal = deps.journal
+    this.#host = deps.host ?? null
+    this.#stopMs = deps.stopMs ?? { finish: STOP_FINISH_MS, tell: STOP_TELL_MS }
   }
 
   status(): TelegramStatus {
@@ -192,20 +235,37 @@ export class TelegramService {
   /** Starts polling if Telegram is switched on. Never throws. */
   async start(): Promise<void> {
     await this.#dispatch.prune()
-    const { mode } = await this.#store.get()
+    await this.#prune()
+    const { mode, chatId } = await this.#store.get()
+    this.#owner = chatId
     if (mode !== 'on') {
       this.#set('off', null)
       return
     }
     this.#set('starting', null)
+    this.#unwatch = this.#host?.watch((call) => this.#noteCall(call)) ?? null
+    // What the last run left goes first, so the lanes keep the order the owner sent things in.
+    await this.#recover()
     this.#loop = this.#poll()
   }
 
-  /** Stops polling and waits for the update being handled. */
+  /**
+   * Stops polling, lets a running task finish within STOP_FINISH_MS, then cuts it short and gives
+   * it STOP_TELL_MS to tell the owner. Never waits longer: what still runs then is reported at the
+   * next start. Updates still waiting stay in the journal for it.
+   */
   async stop(): Promise<void> {
-    this.#stopping.abort(new Error('core is stopping'))
+    this.#closing = true
+    this.#polling.abort(new Error(CORE_STOPPING))
     await this.#loop
-    await this.idle()
+    if (!(await this.#idleWithin(this.#stopMs.finish))) {
+      this.#stopping.abort(new Error(CORE_STOPPING))
+      if (!(await this.#idleWithin(this.#stopMs.tell))) {
+        this.#log.warn({}, 'a Telegram update still ran at the stop; the next start reports it')
+      }
+    }
+    this.#unwatch?.()
+    this.#unwatch = null
     this.#status.retryAt = null
     if (this.#status.state === 'polling' || this.#status.state === 'starting') {
       this.#set('stopped', null)
@@ -222,8 +282,21 @@ export class TelegramService {
     await Promise.all([this.#lanes.turn, this.#lanes.free])
   }
 
+  /** Whether every lane went idle within `ms`. */
+  async #idleWithin(ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false)
+      }, ms)
+    })
+    const idle = await Promise.race([this.idle().then(() => true as const), late])
+    clearTimeout(timer)
+    return idle
+  }
+
   #isStopping(): boolean {
-    return this.#stopping.signal.aborted
+    return this.#polling.signal.aborted
   }
 
   #set(state: TelegramRunState, reason: string | null): void {
@@ -233,7 +306,7 @@ export class TelegramService {
   }
 
   async #poll(): Promise<void> {
-    const signal = this.#stopping.signal
+    const signal = this.#polling.signal
     let offset: number | null = null
     this.#set('polling', null)
     this.#log.info('polling Telegram')
@@ -259,15 +332,23 @@ export class TelegramService {
         this.#catchingUp = catchUp && updates.length >= POLL_PAGE
         // A long poll can't take 5 minutes unless the machine slept through it.
         const backlog = catchUp || ended - started > OLD_MESSAGE_MS
+        // Noted before they are taken in and the offset moves past them (#202). Should the offset
+        // not be saved, Telegram sends them again, and one already noted isn't taken twice: it
+        // is answered here, or after a crash by the next start.
+        // Only the owner's (or a /start that may capture the chat): nothing of a stranger's is
+        // written down. Theirs go straight in, to be ignored.
+        const owners = updates.filter((u) => this.#ownersOrCapture(u))
+        const fresh = await this.#journal.receive(owners, backlog, this.#now())
         for (const u of updates) {
           // Moved on first: an update that can't be taken in is skipped, not tried forever.
           offset = Math.max(offset, u.update_id + 1)
-          await this.#take(u, backlog)
+          if (fresh.has(u.update_id) || !owners.includes(u)) await this.#take(u, backlog)
         }
         if (updates.length > 0) {
           this.#status.lastUpdateAt = this.#now().toISOString()
           await this.#store.update({ offset })
         }
+        if (ended - this.#prunedAt > PRUNE_EVERY_MS) await this.#prune()
       } catch (err) {
         // The poll may have ended because core is stopping.
         if (this.#isStopping()) break
@@ -335,13 +416,15 @@ export class TelegramService {
    * Takes one update in. Polling worked, so an update that fails here is that update's problem,
    * not a polling failure: the owner gets one plain reply and the poller carries on (#196).
    */
-  async #take(u: TgUpdate, backlog: boolean): Promise<void> {
+  async #take(u: TgUpdate, backlog: boolean, recovered = false): Promise<void> {
     const kind = updateKind(u)
     try {
-      await this.#receive(u, kind, backlog)
+      // An update that queues nothing, or fails here, is done at once in the journal.
+      if (!(await this.#receive(u, kind, backlog, recovered))) await this.#finish(u.update_id)
     } catch (err) {
       // The error only: whose update it was isn't known yet, so not even its kind.
       this.#log.error({ err }, 'a Telegram update failed')
+      await this.#finish(u.update_id)
       // Only to the chat last seen as the owner's: never a stranger.
       const chat = chatOf(u)
       if (chat !== undefined && chat === this.#owner)
@@ -350,16 +433,23 @@ export class TelegramService {
   }
 
   /**
-   * Checks the chat, captures it on a first private /start, and queues the update's answer.
-   * `backlog`: a press in it was made while core was away.
+   * Checks the chat, captures it on a first private /start, and queues the update's answer;
+   * answers whether it queued one. `backlog`: a press in it was made while core was away.
+   * `recovered`: taken in again after a start; its press was answered when it first came.
    */
-  async #receive(u: TgUpdate, kind: string, backlog: boolean): Promise<void> {
+  async #receive(
+    u: TgUpdate,
+    kind: string,
+    backlog: boolean,
+    recovered: boolean,
+  ): Promise<boolean> {
     const m = u.message
     const q = u.callback_query
     const chat = chatOf(u)
+    const id = u.update_id
     if (chat === undefined) {
       this.#log.info('skipped a Telegram update with no chat')
-      return
+      return false
     }
     let { chatId } = await this.#store.get()
     this.#owner = chatId
@@ -375,7 +465,7 @@ export class TelegramService {
     if (chat !== chatId) {
       // Not the id: it identifies a person. Nor the kind or content: nothing of a stranger's.
       this.#log.info('ignored a Telegram update from another chat')
-      return
+      return false
     }
     if (m !== undefined) {
       const words = wordsOf(m)
@@ -391,25 +481,31 @@ export class TelegramService {
           (signal) =>
             this.#dispatch.message(chat, words, signal, 'text', quoted, this.#lateOf(m.date)),
           this.#dispatch.limitMs(words),
+          id,
         )
       } else {
         this.#log.info({ kind }, 'a Telegram message Silas cannot read yet')
-        this.#line(chat, kind, { text: unreadLine(kindOf(m)) })
+        this.#line(chat, kind, { text: unreadLine(kindOf(m)) }, id)
       }
+      return true
     } else if (u.edited_message !== undefined) {
       // Edits aren't run again: the owner sends the message anew. Only an edit of words gets the
       // line: a live location arrives as an edit every few seconds, and those get none.
       const edited = u.edited_message
       const of = kindOf(edited)
       this.#log.info({ kind, of }, 'an edited Telegram message, not run')
-      if (wordsOf(edited) !== undefined) this.#line(chat, kind, { text: EDITED_LINE })
+      if (wordsOf(edited) === undefined) return false
+      this.#line(chat, kind, { text: EDITED_LINE }, id)
+      return true
     } else if (q !== undefined) {
-      const { id, data = '' } = q
+      const { data = '' } = q
       // Answered now, not when its lane gets to it, so the button stops spinning at once. Only
       // the spinner: what the button asks for runs once, below.
-      this.#client.answerCallbackQuery(id).catch((err: unknown) => {
-        this.#log.warn({ err }, 'could not answer a Telegram button press')
-      })
+      if (!recovered) {
+        this.#client.answerCallbackQuery(q.id).catch((err: unknown) => {
+          this.#log.warn({ err }, 'could not answer a Telegram button press')
+        })
+      }
       const lane = this.#dispatch.buttonNeedsTurn(data) ? 'turn' : 'free'
       this.#enqueue(
         lane,
@@ -417,8 +513,11 @@ export class TelegramService {
         kind,
         (signal) => this.#dispatch.callback(chat, u, data, signal, backlog),
         this.#dispatch.buttonLimitMs(data),
+        id,
       )
+      return true
     }
+    return false
   }
 
   /** Whether a message sent at `date` (Unix seconds) is late now; one with no date isn't. */
@@ -429,11 +528,18 @@ export class TelegramService {
     return ageMs > OLD_MESSAGE_MS ? { sentAt, ageMs } : null
   }
 
-  /** Queues one line of core's own in the free lane. */
-  #line(chat: number, kind: string, reply: Reply): void {
-    this.#enqueue('free', chat, kind, async () => {
-      await deliver(this.#client, chat, reply, this.#log)
-    })
+  /** Queues one line of core's own in the free lane; `id` when it is an update's answer. */
+  #line(chat: number, kind: string, reply: Reply, id: number | null = null): void {
+    this.#enqueue(
+      'free',
+      chat,
+      kind,
+      async () => {
+        await deliver(this.#client, chat, reply, this.#log)
+      },
+      0,
+      id,
+    )
   }
 
   /** The turn's deadline: the setting, or its default should reading it fail. */
@@ -453,6 +559,10 @@ export class TelegramService {
    * runs under its own limit (`limitMs`, a plugin command's or an alert button's), which the
    * deadline must not cut short. Nothing a task does can stop its lane: once the longer of the
    * deadline and its own limit has passed, plus TURN_GRACE_MS, the lane goes on without it.
+   *
+   * `id`: the update this task answers (#202). Once core is stopping it doesn't start, so the
+   * next start takes it in again. Otherwise it is `running` in the journal from its start, its
+   * action calls are noted against it, and it is `done` once it ended, however it ended.
    */
   #enqueue(
     lane: Lane,
@@ -460,8 +570,16 @@ export class TelegramService {
     kind: string,
     task: (signal: AbortSignal) => Promise<void>,
     limitMs = 0,
+    id: number | null = null,
   ): void {
     const run = async (): Promise<void> => {
+      if (id !== null) {
+        if (this.#closing) return
+        await this.#journal.start(id).catch((err: unknown) => {
+          // Answering it matters more than noting it.
+          this.#log.error({ id, err }, 'could not note a Telegram update as started')
+        })
+      }
       const deadline = this.#deadlineMs()
       const ms = lane === 'turn' ? deadline : Math.max(deadline, limitMs)
       const signal =
@@ -470,12 +588,13 @@ export class TelegramService {
           : this.#stopping.signal
       const done = (async () => {
         try {
-          await task(signal)
+          await (id === null ? task(signal) : this.#current.run(id, () => task(signal)))
         } catch (err) {
           this.#log.error({ kind, err }, 'a Telegram update failed')
           // A send that failed after its tries isn't followed by another send here.
           if (!(err instanceof TelegramError)) await this.#sorry(chat)
         }
+        if (id !== null) await this.#finish(id)
       })()
       let timer: ReturnType<typeof setTimeout> | undefined
       const late = new Promise<'late'>((resolve) => {
@@ -498,6 +617,106 @@ export class TelegramService {
     })
   }
 
+  /**
+   * What the last run left (#202). Updates that never began are taken in again, in order. One cut
+   * off midway that could act (words or a press) is reported in the turn lane, never run again;
+   * one that only got a line of core's (a sticker, an edit) is answered again. Never throws.
+   */
+  async #recover(): Promise<void> {
+    let rows: Unfinished[]
+    let chatId: number | null
+    try {
+      rows = await this.#journal.unfinished()
+      chatId = (await this.#store.get()).chatId
+    } catch (err) {
+      this.#log.error({ err }, 'could not read the Telegram journal')
+      return
+    }
+    if (rows.length === 0) return
+    const now = this.#now().getTime()
+    let again = 0
+    let cut = 0
+    let dropped = 0
+    for (const row of rows) {
+      const u = row.update
+      // Something of it ran, even if its start wasn't noted: cut off, not new.
+      const began = row.state === 'running' || row.ran.length > 0
+      const rerun = u === null || !began ? null : rerunOf(u)
+      if (u !== null && rerun === null) {
+        // A press is late unless it came in under 5 minutes ago, and not while core was away.
+        const backlog = row.backlog || now - row.received.getTime() > OLD_MESSAGE_MS
+        again++
+        await this.#take(u, backlog, true)
+        continue
+      }
+      const chat = u === null ? undefined : chatOf(u)
+      if (u === null || rerun === null || chat === undefined || chat !== chatId) {
+        // Its payload is gone or unreadable, or it isn't the owner's chat (any more).
+        dropped++
+        await this.#finish(row.id)
+        continue
+      }
+      cut++
+      this.#enqueue(
+        'turn',
+        chat,
+        updateKind(u),
+        () => this.#dispatch.cutOff(chat, rerun, row.ran, row.id),
+        0,
+        row.id,
+      )
+    }
+    const fields = { again, cutOff: cut, dropped }
+    if (dropped > 0) this.#log.warn(fields, 'dropped Telegram updates it could not take in again')
+    this.#log.info(fields, 'took in Telegram updates from before the start')
+  }
+
+  /**
+   * Whether an update is the owner's chat's (as last read), or, while none is captured, a private
+   * /start that may capture it: the only ones the journal keeps.
+   */
+  #ownersOrCapture(u: TgUpdate): boolean {
+    const chat = chatOf(u)
+    if (chat === undefined) return false
+    if (this.#owner !== null) return chat === this.#owner
+    const m = u.message
+    return m?.chat.type === 'private' && (m.text ?? '').startsWith('/start')
+  }
+
+  /** Notes an action call against the update whose task makes it, if any (the host's watch). */
+  async #noteCall(call: WatchedCall): Promise<CallEnd | null> {
+    const id = this.#current.getStore()
+    if (id === undefined) return null
+    const at = await this.#journal.callStarted(id, {
+      tool: call.action,
+      label: call.label,
+      writes: call.writes,
+    })
+    if (at === null) return null
+    return (outcome) => this.#journal.callEnded(id, at, outcome)
+  }
+
+  /** Marks an update done in the journal. Never throws. */
+  async #finish(id: number): Promise<void> {
+    try {
+      await this.#journal.finish(id)
+    } catch (err) {
+      this.#log.error({ id, err }, 'could not note a Telegram update as done')
+    }
+  }
+
+  /** Drops old done rows from the journal. Never throws. */
+  async #prune(): Promise<void> {
+    const now = this.#now()
+    this.#prunedAt = now.getTime()
+    try {
+      const gone = await this.#journal.prune(now)
+      if (gone > 0) this.#log.info({ gone }, 'pruned the Telegram journal')
+    } catch (err) {
+      this.#log.warn({ err }, 'could not prune the Telegram journal')
+    }
+  }
+
   /** The plain reply for an update whose handling failed. Never throws. */
   async #sorry(chat: number): Promise<void> {
     await deliver(this.#client, chat, { text: FAILED_LINE }, this.#log)
@@ -507,6 +726,26 @@ export class TelegramService {
 /** The chat an update came from, if it says. */
 const chatOf = (u: TgUpdate): number | undefined =>
   (u.message ?? u.edited_message ?? u.callback_query?.message)?.chat.id
+
+/**
+ * What a cut-off update was, when it could have acted: a message's words, or a press. Null for
+ * the rest, which only ever get a line of core's.
+ */
+function rerunOf(u: TgUpdate): Rerun | null {
+  const m = u.message
+  const words = m === undefined ? undefined : wordsOf(m)
+  if (m !== undefined && words !== undefined) {
+    const quoted = quotedOf(m)
+    return quoted === undefined ? { text: words } : { text: words, quoted }
+  }
+  const q = u.callback_query
+  if (q === undefined) return null
+  return {
+    data: q.data ?? '',
+    messageId: q.message?.message_id ?? null,
+    photo: q.message?.photo !== undefined,
+  }
+}
 
 /** What an update is, for the log: a message's kind, `edit`, `button` or `unknown`. */
 function updateKind(u: TgUpdate): string {

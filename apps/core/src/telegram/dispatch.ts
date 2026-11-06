@@ -4,7 +4,8 @@
 // - /reset, /rules, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
-// - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts).
+// - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
+//   Run again on an update a stop or a crash cut off (#202).
 // Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
 // reply. A tool's chat photo goes to the chat before the assistant's answer. Logs record the
 // command's name, how it came and lengths, never the text.
@@ -19,7 +20,7 @@ import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
-import { cancelText, type HeldCall } from '../assistant/loop.ts'
+import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assistant/loop.ts'
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
@@ -103,6 +104,27 @@ const AlertPressPayload = z.object({
   messageId: z.number().nullable(),
   photo: z.boolean(),
 })
+/** Questions about an update a stop or a crash cut off (#202). */
+const RERUN_KIND = 'rerun'
+const RerunPayload = z.union([
+  z.object({ text: z.string(), quoted: z.string().optional() }),
+  AlertPressPayload,
+])
+/** What a cut-off update was: a message's words (and its quote), or a press's button. */
+export type Rerun = z.output<typeof RerunPayload>
+
+/** The message a press was made on, as far as a question kept it. */
+const pressedOn = (
+  chat: number,
+  p: { messageId: number | null; photo: boolean },
+): TgMessage | undefined =>
+  p.messageId === null
+    ? undefined
+    : {
+        message_id: p.messageId,
+        chat: { id: chat, type: 'private' },
+        ...(p.photo ? { photo: [] } : {}),
+      }
 
 /** How much of a late command a question shows. */
 const SHOWN_CHARS = 200
@@ -156,19 +178,66 @@ export class TelegramDispatch {
     })
     // Run on a late alert press: the press, now; the alert's own message shows its answer.
     this.#confirms?.on(ALERT_PRESS_KIND, async (payload, _button, { chat, signal }) => {
-      const { data, messageId, photo } = AlertPressPayload.parse(payload)
-      const message =
-        messageId === null
-          ? undefined
-          : {
-              message_id: messageId,
-              chat: { id: chat, type: 'private' },
-              ...(photo ? { photo: [] } : {}),
-            }
+      const pressed = AlertPressPayload.parse(payload)
       if (this.#alerts === null) return 'That button no longer works.'
-      await this.#alerts.press(chat, message, data, signal)
+      await this.#alerts.press(chat, pressedOn(chat, pressed), pressed.data, signal)
       return '▶ Pressed it. The alert shows the answer.'
     })
+    // Run again on a cut-off update (#202): the message or the press, now, as if just sent.
+    this.#confirms?.on(RERUN_KIND, async (payload, _button, { chat, signal }) => {
+      const what = RerunPayload.parse(payload)
+      if ('text' in what) {
+        await this.message(chat, what.text, signal, 'text', what.quoted)
+      } else {
+        const message = pressedOn(chat, what)
+        const update: TgUpdate = {
+          update_id: 0,
+          callback_query: {
+            id: '',
+            data: what.data,
+            ...(message === undefined ? {} : { message }),
+          },
+        }
+        await this.callback(chat, update, what.data, signal)
+      }
+      return '▶ Ran it again. The answer is below.'
+    })
+  }
+
+  /**
+   * An update a stop or a crash cut off midway (#202). It never runs again by itself: the owner
+   * is told what it was, that its answer may have reached them, and what its action calls came
+   * to, with a button to run it again. A press of one of core's questions gets no button: the
+   * question was claimed by that press, so it can't run again (#86); the owner asks anew.
+   * `update` keys the question, so a report sent again after another crash reuses it.
+   */
+  async cutOff(chat: number, what: Rerun, ran: readonly ToolRun[], update: number): Promise<void> {
+    let shown = 'a button you pressed'
+    if ('text' in what) shown = `<code>${esc(clip(what.text))}</code>`
+    else if (what.data.startsWith(CORE_CALLBACK))
+      shown = `<code>${esc(clip(what.data.slice(CORE_CALLBACK.length)))}</code>`
+    const why = `⚠️ I was stopped while answering ${shown}. My answer may or may not have reached you.`
+    // Labels are the portals' own words: escaped, like everything in an HTML reply.
+    const text = earlyEndText(
+      why,
+      ran.map((r) => ({ ...r, label: esc(r.label) })),
+    )
+    const wrote = ran.filter((r) => r.writes && r.outcome !== 'failed').length
+    this.#log.info({ ran: ran.length, wrote }, 'told the owner about a cut-off update')
+    const claimed = 'data' in what && what.data.startsWith(CONFIRM_CALLBACK)
+    if (this.#confirms === null || claimed) {
+      const again = claimed ? 'Ask me again if you still want it.' : 'Send it again to run it.'
+      await deliver(this.#client, chat, { text: `${text}\n${again}` }, this.#log)
+      return
+    }
+    const buttons = await this.#confirms.ask(RERUN_KIND, { ...what, update }, { reuse: true })
+    const repeat = wrote > 0 ? ' Running it again may repeat the changes above.' : ''
+    await deliver(
+      this.#client,
+      chat,
+      { text: `${text}\nRun it again?${repeat}`, buttons },
+      this.#log,
+    )
   }
 
   /** Drops old questions (#86). Never throws. */

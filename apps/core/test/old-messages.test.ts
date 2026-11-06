@@ -15,6 +15,7 @@ import { ConfirmService } from '../src/confirm/service.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
+import { TelegramJournal } from '../src/telegram/journal.ts'
 import { TelegramService } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
 import { silentLogger, testApp } from './helpers.ts'
@@ -155,6 +156,7 @@ async function door(
       commands: new PluginCommands(t.host, log),
       confirms,
     }),
+    journal: new TelegramJournal(t.db),
     log,
     now,
     sleep: () => Promise.resolve(),
