@@ -10,6 +10,7 @@ import {
   createdNames,
   experimentalProblems,
   importsOf,
+  syncDbCalls,
 } from './check-plugins.ts'
 
 const plugins = fileURLToPath(new URL('../../plugins/', import.meta.url))
@@ -119,6 +120,30 @@ describe('plugin tables', () => {
       'ALTER TABLE notes_items RENAME TO [notes_old];',
     ].join('\n')
     expect(createdNames(sql)).toEqual(['notes_items', 'notes_items_day', 'notes_fts', 'notes_old'])
+  })
+
+  it('lets plugins through only the one async door to the database', () => {
+    const sync = [
+      'ctx.db.select().from(notes).all()',
+      'const row = ctx.db\n  .select()\n  .from(notes)\n  .where(eq(notes.id, id))\n  .get()',
+      'tx.insert(notes).values({ id }).run()',
+      'db.update(notes).set({ done }).where(eq(notes.id, id)).values()',
+      'ctx.db.transaction((tx) => {})',
+      'ctx.db.run(sql`DELETE FROM notes_items`)',
+      "import { DatabaseSync } from 'node:sqlite'",
+      "import { drizzle } from 'drizzle-orm/node-sqlite'",
+    ]
+    for (const source of sync) expect(syncDbCalls(source), source).not.toEqual([])
+    const fine = [
+      'const rows = await ctx.db.select().from(notes).where(eq(notes.id, id))',
+      'await ctx.db.batch([ctx.db.delete(notes), ctx.db.insert(notes).values(rows)])',
+      'for (const v of byDay.values()) total += v',
+      'for (const { s } of this.#sessions.values()) s.end()',
+      'onClick={() => item.run()}',
+      'const value = cache.get()',
+      '// no ctx.db.select().all() here, and no ctx.db.transaction(...)',
+    ]
+    for (const source of fine) expect(syncDbCalls(source), source).toEqual([])
   })
 
   it("keeps plugins off core's settings and AI ledger, where the caps live", () => {
