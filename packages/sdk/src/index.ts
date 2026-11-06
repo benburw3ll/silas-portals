@@ -98,7 +98,19 @@ export {
   type LoopbackResult,
   type PluginLoopback,
 } from './loopback.ts'
-export { defineManifest, SDK_API_VERSION, type PluginManifest } from './manifest.ts'
+export {
+  DEFAULT_LISTENER_TIMEOUT_MS,
+  defineListener,
+  type ListenerContext,
+  type ListenerDef,
+  type ListenerEvent,
+} from './listener.ts'
+export {
+  defineManifest,
+  listensProblems,
+  SDK_API_VERSION,
+  type PluginManifest,
+} from './manifest.ts'
 export {
   defaultMay,
   defineMaster,

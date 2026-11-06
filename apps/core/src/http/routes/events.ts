@@ -6,14 +6,18 @@
 // retained events for the new topics with "retained": true, then live ones as
 //   {"type":"event","topic","payload","at","seq"}
 // Mistakes come back as {"type":"error","error":"invalid_message"|"forbidden"|"too_many_topics"}.
+// A token "plugin:<id>" may subscribe to <id>'s topics and to the exact topics in <id>'s
+// manifest `listens` (ADR-0026). An old alias of a topic works too; its events come under the
+// name the client asked for.
 import { upgradeWebSocket } from '@hono/node-server'
 import { ownerOf } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
 import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
-import { TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
+import { matches, TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
 import type { Logger } from '../../log.ts'
+import type { PluginRegistry } from '../../plugins/registry.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
 export const EVENTS_PROTOCOL = 'silas.v1'
@@ -29,6 +33,33 @@ const ClientMessage = z.discriminatedUnion('type', [
 export const topicScope = (pattern: string): string =>
   pattern === '*' ? ADMIN : pluginScope(ownerOf(pattern))
 
+/**
+ * The topics a token may subscribe to besides its plugins' own (ADR-0026): for each scope
+ * `plugin:<id>` it holds exactly, `<id>`'s `listens`, aliases resolved. Exact topics only.
+ */
+export function listenedTopics(scopes: readonly string[], registry: PluginRegistry): Set<string> {
+  const prefix = pluginScope('')
+  const topics = new Set<string>()
+  for (const scope of scopes) {
+    if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
+    for (const topic of registry.listensOf(scope.slice(prefix.length))) topics.add(topic)
+  }
+  return topics
+}
+
+/**
+ * The topics, as the client subscribed to them, that an event reaches: its own topic when a
+ * subscription matches it, and an old alias of it the client asked for by that name.
+ */
+function labels(requested: Iterable<string>, topic: string, registry: PluginRegistry): string[] {
+  const found = new Set<string>()
+  for (const t of requested) {
+    if (matches(t, topic)) found.add(topic)
+    else if (registry.resolveTopic(t) === topic) found.add(t)
+  }
+  return [...found]
+}
+
 function parse(data: unknown): unknown {
   if (typeof data !== 'string') return null
   try {
@@ -38,7 +69,11 @@ function parse(data: unknown): unknown {
   }
 }
 
-export function eventRoutes(bus: EventBus, log: Logger): Hono<{ Variables: AuthVariables }> {
+export function eventRoutes(
+  bus: EventBus,
+  log: Logger,
+  registry: PluginRegistry,
+): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
   r.get(
@@ -46,19 +81,32 @@ export function eventRoutes(bus: EventBus, log: Logger): Hono<{ Variables: AuthV
     upgradeWebSocket(
       (c: Context<{ Variables: AuthVariables }>) => {
         const { id, scopes } = c.get('auth')
+        const listened = listenedTopics(scopes, registry)
+        const allowed = (t: string) =>
+          hasScope(scopes, topicScope(t)) || listened.has(registry.resolveTopic(t))
         const topics = new Set<string>()
         let unsubscribe: (() => void) | undefined
 
         const send = (ws: WSContext, message: object) => {
           if (ws.readyState === 1) ws.send(JSON.stringify(message))
         }
-        const sendEvent = (ws: WSContext, event: BusEvent, retained = false) => {
-          send(ws, { type: 'event', ...event, ...(retained ? { retained } : {}) })
+        // Topic, payload, time and sequence number only: an event's cause stays in core.
+        const sendEvents = (
+          ws: WSContext,
+          requested: Iterable<string>,
+          event: BusEvent,
+          retained = false,
+        ) => {
+          const { payload, at, seq } = event
+          for (const topic of labels(requested, event.topic, registry)) {
+            send(ws, { type: 'event', topic, payload, at, seq, ...(retained ? { retained } : {}) })
+          }
         }
         const resubscribe = (ws: WSContext) => {
           unsubscribe?.()
-          unsubscribe = bus.subscribe([...topics], (event) => {
-            sendEvent(ws, event)
+          const patterns = [...topics].map((t) => registry.resolveTopic(t))
+          unsubscribe = bus.subscribe(patterns, (event) => {
+            sendEvents(ws, topics, event)
           })
         }
 
@@ -77,7 +125,7 @@ export function eventRoutes(bus: EventBus, log: Logger): Hono<{ Variables: AuthV
               send(ws, { type: 'subscribed', topics: [...topics] })
               return
             }
-            const denied = requested.filter((t) => !hasScope(scopes, topicScope(t)))
+            const denied = requested.filter((t) => !allowed(t))
             if (denied.length > 0) {
               send(ws, { type: 'error', error: 'forbidden', topics: denied })
               return
@@ -90,7 +138,8 @@ export function eventRoutes(bus: EventBus, log: Logger): Hono<{ Variables: AuthV
             for (const t of added) topics.add(t)
             resubscribe(ws)
             send(ws, { type: 'subscribed', topics: [...topics] })
-            for (const event of bus.retainedFor(added)) sendEvent(ws, event, true)
+            const retained = bus.retainedFor(added.map((t) => registry.resolveTopic(t)))
+            for (const event of retained) sendEvents(ws, added, event, true)
           },
           onClose() {
             unsubscribe?.()

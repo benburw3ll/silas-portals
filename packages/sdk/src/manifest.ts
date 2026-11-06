@@ -1,5 +1,5 @@
 import type { PortalMaster } from './master.ts'
-import { PLUGIN_ID } from './names.ts'
+import { MAX_NAME_LENGTH, ownerOf, PLUGIN_ID, QUALIFIED_NAME } from './names.ts'
 
 /** The plugin API this SDK implements. Core refuses plugins built for another one. */
 export const SDK_API_VERSION = 1
@@ -47,6 +47,30 @@ export interface PluginManifest {
    * `pnpm check` asks every plugin for a named event or this.
    */
   noNamedEvents?: string
+  /**
+   * Other portals' events this one listens to (ADR-0026, #156): exact topics such as
+   * "ring.ding", or events core declares. No wildcards and none of its own. A listener
+   * (`defineListener`) may name only these or the plugin's own events, and a widget token
+   * `plugin:<id>` may subscribe to them too. `pnpm check` refuses a topic no plugin declares.
+   */
+  listens?: readonly string[]
+}
+
+/** Problems with a manifest's `listens`: each entry another plugin's exact topic, once. */
+export function listensProblems(id: string, listens: readonly string[]): string[] {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const topic of listens) {
+    if (!QUALIFIED_NAME.test(topic) || topic.length > MAX_NAME_LENGTH) {
+      problems.push(`"${topic}" in listens must be an exact topic like "ring.ding", no wildcards`)
+    } else if (ownerOf(topic) === id) {
+      problems.push(`"${topic}" in listens is its own event; listen to it without listing it`)
+    } else if (seen.has(topic)) {
+      problems.push(`"${topic}" is in listens twice`)
+    }
+    seen.add(topic)
+  }
+  return problems
 }
 
 export function defineManifest(manifest: PluginManifest): PluginManifest {
@@ -55,5 +79,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
       `Plugin id "${manifest.id}" must be lowercase words joined by "-", like "weight" or "hue-lights".`,
     )
   }
+  const problems = listensProblems(manifest.id, manifest.listens ?? [])
+  if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest
 }

@@ -4,6 +4,7 @@ import type { CommandDef } from './command.ts'
 import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
 import type { JobDef } from './job.ts'
+import type { ListenerDef } from './listener.ts'
 import type { PluginManifest } from './manifest.ts'
 import type { PortalStatusHook } from './status.ts'
 
@@ -20,6 +21,11 @@ export interface PluginDef {
   readonly commands: readonly CommandDef[]
   /** Alerts (ADR-0015), which core sends over Telegram and whose buttons come back here. */
   readonly alerts: readonly AlertDef[]
+  /**
+   * Code core runs after one of the plugin's own events or one in its manifest's `listens` is
+   * published (ADR-0026, #156), one event at a time per listener.
+   */
+  readonly listeners: readonly ListenerDef[]
   /** Folder of the plugin's drizzle-kit migrations (tables named "<id>_..."), if it has tables. */
   readonly migrations: URL | null
   /** Words from the owner's data that mean this portal (see `PortalTerms`), if it has any. */
@@ -71,6 +77,7 @@ export function definePlugin(def: {
   jobs?: readonly JobDef[]
   commands?: readonly CommandDef[]
   alerts?: readonly AlertDef[]
+  listeners?: readonly ListenerDef[]
   migrations?: URL
   terms?: PortalTerms
   knows?: PortalKnows
@@ -83,6 +90,7 @@ export function definePlugin(def: {
     jobs: def.jobs ?? [],
     commands: def.commands ?? [],
     alerts: def.alerts ?? [],
+    listeners: def.listeners ?? [],
     migrations: def.migrations ?? null,
     terms: def.terms ?? null,
     knows: def.knows ?? null,
