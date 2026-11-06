@@ -263,8 +263,8 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 | M6                            | WHOOP, Physique                                                                                                                           | Done                  |
 | M7                            | Ring (WebRTC live view)                                                                                                                   | Done                  |
 | M8                            | Retire v0.1. The finish line: everything runs on the new platform                                                                         | Done 2026-11-05       |
-| O1 Decide the shape           | The decisions the rest builds on, written as ADRs: one hub with many screens, data rules, backups, Silas with many doors, the terms       | Next                  |
-| O2 A safe base                | Encrypted backups with a restore drill, the hub comes back after a restart, one async door to the database, an empty-home boot test       | Planned               |
+| O1 Decide the shape           | The decisions the rest builds on, written as ADRs: one hub with many screens, data rules, backups, Silas with many doors, the terms       | Done 2026-11-05       |
+| O2 A safe base                | Encrypted backups with a restore drill, the hub comes back after a restart, one async door to the database, an empty-home boot test       | Next                  |
 | O3 AI on a budget             | Caps become owner settings ($15 a month, no lifetime cap), no AI inside assistant tools, Haiku by default, lean context, free paths first | Planned               |
 | O4 Portals talk to each other | Portals listen to each other's events and call each other's actions through core; automations run with no AI                              | Planned               |
 | O5 Silas the coach            | A portal master per portal, nudges with a ladder, a morning brief and an evening wrap-up, a proposals inbox                               | Planned               |

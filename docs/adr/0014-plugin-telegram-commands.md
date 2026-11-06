@@ -5,6 +5,8 @@
 - Deciders: Benny, drafted by Claude
 
 > **Since M8 (2026-11-05):** v0.1 is retired: nothing is handed to its hub any more, and there is no shadow mode. Plugins own their commands as below.
+>
+> **Since ADR-0023 (2026-11-05):** the lifetime cap named under "Cost" is gone, and the caps are per-home settings. Free paths stay the rule: what needs no AI answers without it.
 
 ## Context
 

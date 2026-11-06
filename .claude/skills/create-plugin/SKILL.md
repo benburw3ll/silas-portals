@@ -28,7 +28,7 @@ Ask, in one short round, about anything you can't work out:
   - a file;
   - an API, which needs a secret (`ctx.secrets`) and maybe an OAuth sign-in on a fixed port (`ctx.loopback`, ADR-0016); an unofficial one that can break without notice gets the manifest's `experimental`: one sentence on why, ending with a full stop, at most 300 characters;
   - another plugin.
-- **AI**: does it call Claude? Which model, and how many tokens at most? Every call counts against the $1 a day, $5 a month and $5 total caps, plus $0.50 a day per plugin.
+- **AI**: does it call Claude? Which model, and how many tokens at most? Every call counts against the home's caps: by default $1 a day, $15 a month and no lifetime cap, plus $0.50 a day per plugin (ADR-0023). Name the cheapest model that does the job; until #139, a call that names none runs on Opus 5.5, the most expensive.
 
 ## 2. Scaffold
 ```bash

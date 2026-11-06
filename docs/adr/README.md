@@ -13,10 +13,10 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0005](0005-api-and-contracts.md)              | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted                                                             |
 | [0006](0006-build-time-plugins.md)             | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8                                     |
 | [0007](0007-data-home-and-legacy-root.md)      | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018           |
-| [0008](0008-ai-ledger-bridge.md)               | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8                                     |
+| [0008](0008-ai-ledger-bridge.md)               | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8; cap amounts superseded by 0023     |
 | [0009](0009-tooling-and-workflow.md)           | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                     |
 | [0010](0010-shell-spike-results.md)            | Shell spike results (memory, windows, z-order)                            | Accepted                                                             |
-| [0011](0011-assistant-and-telegram-in-core.md) | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; chat memory changed by 0022        |
+| [0011](0011-assistant-and-telegram-in-core.md) | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; amended by 0022 and 0023           |
 | [0012](0012-plugin-data-modes-exports.md)      | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013; v0.1 parts ended at M8 |
 | [0013](0013-database-is-the-only-copy.md)      | The database is the only copy; exports only to folders the owner sets     | Accepted; v0.1 parts ended at M8                                     |
 | [0014](0014-plugin-telegram-commands.md)       | Plugins own Telegram commands, answered without the assistant             | Accepted; v0.1 parts ended at M8                                     |
@@ -28,3 +28,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0020](0020-data-and-database-rules.md)        | Data and database rules: twelve rules for every new table                 | Accepted                                                             |
 | [0021](0021-encrypted-backups-recovery-key.md) | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted                                                             |
 | [0022](0022-silas-one-assistant-many-doors.md) | Silas, one assistant, many doors; Telegram stays the everyday door        | Accepted                                                             |
+| [0023](0023-ai-budget-and-routing.md)          | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
