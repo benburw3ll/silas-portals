@@ -144,6 +144,8 @@ describe('the restore drill', () => {
 
     const report = await restore({ ...input(b, file, a), replace: true })
     expect(report.safety).toMatch(/-prerestore\.snapshot$/)
+    // And the replaced files as they were, kept until the owner deletes them.
+    expect(existsSync(join(report.replaced ?? '', 'silas-portals.db'))).toBe(true)
     // The safety snapshot opens with B's old key, which is kept, and holds B's old data.
     const [safety] = await listSnapshots(b.paths.backups, [b.key])
     expect(safety?.manifest?.kind).toBe('prerestore')

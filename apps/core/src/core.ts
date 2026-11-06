@@ -120,6 +120,9 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   // A home from before the rename (ADR-0018), adopted before anything opens a file in it.
   const legacyHome = adoptLegacyHome(config.home, config.localAppData)
   const paths = resolvePaths(config.home)
+  // A restore that stopped half way leaves the home half swapped: it is finished first (#71).
+  // Checked before any folder is made, so an empty one never stands in the swap's way.
+  if (await exists(paths.restoreMarker)) throw new Error(RESTORE_INTERRUPTED)
   await ensureDirs(paths)
   // One core per home (#193): taken before the log, the database or Telegram is touched, and
   // given up when the start fails or core stops.
@@ -137,8 +140,6 @@ async function startLocked(
   legacyHome: ReturnType<typeof adoptLegacyHome>,
   homeLock: HomeLock,
 ): Promise<RunningCore> {
-  // A restore that stopped half way leaves the home half swapped: finish it first (#71).
-  if (await exists(paths.restoreMarker)) throw new Error(RESTORE_INTERRUPTED)
   await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({

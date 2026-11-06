@@ -15,7 +15,7 @@
 // A restore that fails before the marker changes nothing in the home.
 import { blobExtension } from '@silas/sdk'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -24,10 +24,26 @@ import type { MigrationSource } from '../db/migrate.ts'
 import { lockHome } from '../home-lock.ts'
 import type { Paths } from '../paths.ts'
 import { open as openSecret } from '../secrets/crypto.ts'
-import { exists, fileChunks, keyIdOf, readHeader, WrongKeyError } from './format.ts'
+import {
+  blobFileName,
+  exists,
+  fileChunks,
+  keyIdOf,
+  readHeader,
+  renameRetrying,
+  WrongKeyError,
+} from './format.ts'
 import type { KeyStore } from './keys.ts'
 import { LOCAL_SETTINGS } from './db-check.ts'
-import { listHomeBlobs, makeSnapshot, type Manifest, type ManifestBlob } from './snapshot.ts'
+import { workDirOf } from './run.ts'
+import {
+  BLOBS_DIR,
+  checkBlobFile,
+  listHomeBlobs,
+  makeSnapshot,
+  type Manifest,
+  type ManifestBlob,
+} from './snapshot.ts'
 import { SnapshotRefusedError, stageSnapshot } from './stage.ts'
 
 const Marker = z.object({
@@ -119,10 +135,34 @@ export interface RestoreReport {
   safety: string | null
   /** The home's previous key, now kept under this id. */
   previousKeyId: string | null
+  /** The folder in the data home holding the replaced files as they were, until deleted. */
+  replaced: string | null
 }
 
 export class RestoreError extends Error {
   override name = 'RestoreError'
+}
+
+/** The swap is done, but a check after it failed: the data is restored. */
+export class AfterSwapError extends RestoreError {
+  override name = 'AfterSwapError'
+}
+
+/** The home's database can't be opened, so no safety snapshot of it can be made. */
+class UnreadableHomeError extends Error {
+  override name = 'UnreadableHomeError'
+}
+
+async function writeMarker(paths: Paths, marker: Marker): Promise<void> {
+  const tmp = `${paths.restoreMarker}.tmp`
+  const fh = await open(tmp, 'w')
+  try {
+    await fh.writeFile(JSON.stringify(marker))
+    await fh.sync()
+  } finally {
+    await fh.close()
+  }
+  await renameRetrying(tmp, paths.restoreMarker)
 }
 
 const stampOf = (d: Date) =>
@@ -138,8 +178,9 @@ export async function restore(input: RestoreInput): Promise<RestoreReport> {
   try {
     const marker = await readMarker(paths)
     if (marker !== null) {
-      await finishSwap(paths, marker, input)
+      const replaced = await finishSwap(paths, marker, input)
       return {
+        replaced,
         manifest: null,
         secrets: 0,
         blobs: 0,
@@ -163,8 +204,20 @@ async function readMarker(paths: Paths): Promise<Marker | null> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw err
   }
-  const parsed = Marker.safeParse(JSON.parse(text))
-  if (!parsed.success) throw new RestoreError(`${paths.restoreMarker} is damaged.`)
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    value = null
+  }
+  const parsed = Marker.safeParse(value)
+  if (!parsed.success) {
+    throw new RestoreError(
+      `${paths.restoreMarker} is damaged, so the interrupted restore can't be finished by itself. ` +
+        'Look in backups\\.work\\ for its restore-<time> folder: if the database is still there, ' +
+        'move it and its blobs folder into the data home by hand; then delete restore.json.',
+    )
+  }
   return parsed.data
 }
 
@@ -187,7 +240,8 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
 
   const now = (input.now ?? (() => new Date()))()
   const name = `restore-${stampOf(now)}`
-  const staging = join(paths.home, name)
+  const staging = join(workDirOf(paths), name)
+  await mkdir(workDirOf(paths), { recursive: true })
   await rm(staging, { recursive: true, force: true })
   const staged = await stageSnapshot({
     file,
@@ -242,8 +296,10 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
       const own = current ?? key
       await keys.keep(own)
       await mkdir(paths.backups, { recursive: true })
-      const db = openDatabase(paths.db)
+      const unreadable = found.some((f) => f.startsWith("a database that can't be read"))
+      const db = unreadable ? null : openDatabase(paths.db)
       try {
+        if (db === null) throw new UnreadableHomeError()
         const made = await makeSnapshot({
           sqlite: db.sqlite,
           blobsDir: paths.blobs,
@@ -255,22 +311,39 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
           copyBlobs: true,
         })
         if (!made.made || !made.whole) throw new RestoreError("The safety snapshot isn't whole.")
+        // Every file it lists read back and matched to its id, not only its size: the home's
+        // files are moved aside next.
+        for (const b of made.manifest.blobs) {
+          const copy = join(paths.backups, BLOBS_DIR, blobFileName(own, b.plugin, b.id))
+          if ((await checkBlobFile(copy, [own], b.id).catch(() => null)) === null) {
+            throw new RestoreError(
+              `The safety snapshot's copy of a portal file doesn't check (${b.plugin} ${b.id.slice(0, 12)}). ` +
+                'Nothing was restored; delete that copy in backups\\blobs\\ and run the restore again.',
+            )
+          }
+        }
         safety = made.name
+      } catch (err) {
+        // A home database too damaged to copy: its files are kept as they are, in the replaced
+        // folder, instead of a snapshot of them.
+        if (!(err instanceof UnreadableHomeError)) throw err
       } finally {
-        db.close()
+        db?.close()
       }
-      if (!(await exists(join(paths.backups, safety)))) {
+      if (safety !== null && !(await exists(join(paths.backups, safety)))) {
         throw new RestoreError('The safety snapshot is missing after it was written.')
       }
     }
 
     // The backup's key is kept under its id before the marker, so finishing never needs it typed.
     await keys.keep(key)
-    await writeFile(paths.restoreMarker, JSON.stringify({ staging: name, keyId: header.keyId }), {
-      flag: 'wx',
+    await writeMarker(paths, { staging: name, keyId: header.keyId })
+    const replaced = await finishSwap(paths, { staging: name, keyId: header.keyId }, input)
+    const secrets = await proveSecrets(paths, keys).catch((err: unknown) => {
+      if (err instanceof AfterSwapError) throw err
+      const why = err instanceof Error ? err.message : String(err)
+      throw new AfterSwapError(`a stored secret doesn't open with the home's key: ${why}`)
     })
-    await finishSwap(paths, { staging: name, keyId: header.keyId }, input)
-    const secrets = await proveSecrets(paths, keys)
     return {
       manifest: staged.manifest,
       secrets,
@@ -278,6 +351,7 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
       leftOut,
       safety,
       previousKeyId,
+      replaced,
     }
   } catch (err) {
     if (!(await exists(paths.restoreMarker))) await rm(staging, { recursive: true, force: true })
@@ -304,7 +378,7 @@ function clearLocalRows(file: string): void {
 /** Every stored secret opens with the home's key as it now is: the proof that they came back. */
 async function proveSecrets(paths: Paths, keys: KeyStore): Promise<number> {
   const key = await keys.current()
-  if (key === null) throw new RestoreError('The home has no master key after the restore.')
+  if (key === null) throw new AfterSwapError('the home has no master key after the restore')
   const db = openDatabase(paths.db)
   try {
     const rows = db.sqlite.prepare('SELECT name, nonce, ciphertext FROM secrets').all()
@@ -328,7 +402,7 @@ async function finishSwap(
   marker: Marker,
   input: RestoreInput,
 ): Promise<string | null> {
-  const staging = join(paths.home, marker.staging)
+  const staging = join(workDirOf(paths), marker.staging)
   const old = join(staging, 'old')
   let key = await input.keys.byId(marker.keyId)
   if (key === null) {
@@ -350,15 +424,20 @@ async function finishSwap(
   if (await exists(stagedDb)) {
     for (const suffix of ['', ...SIDECARS]) {
       const file = `${paths.db}${suffix}`
-      if (await exists(file)) await rename(file, join(old, `silas-portals.db${suffix}`))
+      if (await exists(file)) await renameRetrying(file, join(old, `silas-portals.db${suffix}`))
     }
     input.interrupt?.('aside')
-    await rename(stagedDb, paths.db)
+    await renameRetrying(stagedDb, paths.db)
   }
   const stagedBlobs = join(staging, 'blobs')
   if (await exists(stagedBlobs)) {
-    if (await exists(paths.blobs)) await rename(paths.blobs, join(old, 'blobs'))
-    await rename(stagedBlobs, paths.blobs)
+    if (await exists(paths.blobs)) {
+      const aside = (await exists(join(old, 'blobs')))
+        ? join(old, `blobs-${String(Date.now())}`)
+        : join(old, 'blobs')
+      await renameRetrying(paths.blobs, aside)
+    }
+    await renameRetrying(stagedBlobs, paths.blobs)
   }
   await mkdir(paths.blobs, { recursive: true })
   // The replaced files are kept as they were, beside the safety snapshot, until the owner deletes
@@ -366,7 +445,7 @@ async function finishSwap(
   const replaced = join(paths.home, `${marker.staging}-replaced`)
   let kept: string | null = null
   if ((await exists(old)) && (await readdir(old)).length > 0) {
-    if (!(await exists(replaced))) await rename(old, replaced)
+    if (!(await exists(replaced))) await renameRetrying(old, replaced)
     kept = replaced
   } else if (await exists(replaced)) kept = replaced
   await rm(staging, { recursive: true, force: true })

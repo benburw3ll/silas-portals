@@ -8,7 +8,7 @@ import { pino } from 'pino'
 import { BackupFormatError, exists, WrongKeyError } from '../backup/format.ts'
 import { KeyStoreError, keyStoreFor } from '../backup/keys.ts'
 import { decodeRecoveryKey, RecoveryKeyError } from '../backup/recovery-key.ts'
-import { restore, RestoreError, type RestoreReport } from '../backup/restore.ts'
+import { AfterSwapError, restore, RestoreError, type RestoreReport } from '../backup/restore.ts'
 import { runBackup, workDirOf, type RunResult } from '../backup/run.ts'
 import { readFolder, writeFolder } from '../backup/settings.ts'
 import {
@@ -367,6 +367,16 @@ export async function restoreBackup(
         'Silas Portals is running on this home: quit it (the tray, then Quit) first.',
       )
     }
+    const why = err instanceof Error ? err.message : String(err)
+    if (err instanceof AfterSwapError) {
+      throw new CliError(`The data is restored, but ${why}. Run "cli doctor".`)
+    }
+    // After the marker the home is part way through the swap: finishing is the way on.
+    if (await exists(paths.restoreMarker)) {
+      throw new CliError(
+        `The restore stopped part way (${why}). Run "cli backup restore --finish" to finish it.`,
+      )
+    }
     if (
       err instanceof RestoreError ||
       err instanceof WrongKeyError ||
@@ -385,7 +395,12 @@ export async function restoreBackup(
 /** What a restore did, and what the owner does next. */
 export function formatRestore(r: RestoreReport & { file: string | null }): string[] {
   if (r.manifest === null) {
-    return ['Finished the interrupted restore. Start Silas Portals, then run "cli doctor".']
+    return [
+      'Finished the interrupted restore. Start Silas Portals, then run "cli doctor".',
+      ...(r.replaced === null
+        ? []
+        : [`The replaced files are kept as they were in ${r.replaced}; delete it when happy.`]),
+    ]
   }
   const m = r.manifest
   const lines = [
@@ -398,6 +413,12 @@ export function formatRestore(r: RestoreReport & { file: string | null }): strin
   }
   if (r.safety !== null) {
     lines.push(`  What was here is in the snapshot ${r.safety}, in the data home's backups folder.`)
+  }
+  if (r.replaced !== null) {
+    lines.push(
+      `  The replaced files are kept as they were in ${r.replaced}: plain, so delete that folder`,
+      '  once you are happy with the restore.',
+    )
   }
   if (r.previousKeyId !== null) {
     lines.push(`  The home's previous key is kept under key id ${r.previousKeyId}.`)

@@ -122,7 +122,14 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'install') return installCommand(args.slice(1), process.env)
   const config = loadConfig(process.env)
   // A home from before the rename (ADR-0018) is adopted before any command opens it.
-  for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
+  // A home whose keyring entry was lost refuses that step, and the recovery commands are how
+  // the owner repairs it (#71): they go ahead, and prove the key themselves.
+  const recovering = command === 'recovery-key' || (command === 'backup' && sub === 'restore')
+  try {
+    for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
+  } catch (err) {
+    if (!(recovering && err instanceof LegacyHomeError)) throw err
+  }
 
   if (command === 'doctor' && sub === undefined) {
     const checks = await doctor(config)
