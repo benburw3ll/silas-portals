@@ -1,11 +1,14 @@
-// The meal portal master's daily line (ADR-0025), on synthetic rows only.
+// The meal portal master's daily line (ADR-0025), on synthetic rows only, in the tables' real
+// shapes: ticks by weekday for the week in progress, and a history record per ended day.
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
+import { fromLegacy } from '../server/plan.ts'
 import { mealPlugin } from '../server/index.ts'
-import { checks } from '../server/schema.ts'
+import { checks, history, planVersions, state } from '../server/schema.ts'
 
-const DAY = '2026-03-05'
+/** Thursday of the week of Monday 2026-03-02. */
+const TODAY = '2026-03-05'
 
 function setup() {
   const plugin = mealPlugin()
@@ -15,18 +18,76 @@ function setup() {
     now: new Date('2026-03-05T14:00:00.000Z'),
     owner: { timeZone: 'UTC' },
   })
-  const line = () => plugin.knows?.dailyLine(DAY, ctx)
-  return { plugin, ctx, line }
+  const line = (day: string) => plugin.knows?.dailyLine(day, ctx)
+  return { ctx, line }
 }
 
 describe('the meal master', () => {
-  it('says how much of the day is checked off', async () => {
+  it("counts the day in progress's ticks against what is due, optional items left out", async () => {
     const { ctx, line } = setup()
-    expect(await line()).toBeNull()
+    expect(await line(TODAY)).toBeNull()
+    const plan = fromLegacy(
+      {
+        split: [],
+        groups: [{ name: 'Meal 1', items: ['Oats', 'Eggs', 'Fruit (optional)'] }],
+        pins: [],
+      },
+      null,
+    )
+    const [oats, eggs, fruit] = plan.groups[0]?.items.map((i) => i.id) ?? []
+    await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
+    await ctx.db.insert(state).values({
+      id: 1,
+      week: '2026-03-02',
+      cur: 'Thu',
+      split: {},
+      trained: [],
+      left: null,
+      top: null,
+    })
     await ctx.db.insert(checks).values([
-      { day: DAY, item: 'Item A', done: true },
-      { day: DAY, item: 'Item B', done: false },
+      { day: 'Thu', item: oats ?? '', done: true },
+      { day: 'Thu', item: eggs ?? '', done: false },
+      { day: 'Thu', item: fruit ?? '', done: true },
+      // Another weekday's tick never counts for today.
+      { day: 'Wed', item: eggs ?? '', done: true },
     ])
-    expect(await line()).toBe('1 of 2 meal items checked off.')
+    expect(await line(TODAY)).toBe('1 of 2 meal items checked off.')
+    // A day that is neither ended nor in progress has no line.
+    expect(await line('2026-03-04')).toBeNull()
+  })
+
+  it("never stores a past day's half-ticked count: a meal day left open has no line", async () => {
+    const { ctx, line } = setup()
+    const plan = fromLegacy(
+      { split: [], groups: [{ name: 'Meal 1', items: ['Oats'] }], pins: [] },
+      null,
+    )
+    const oats = plan.groups[0]?.items[0]?.id ?? ''
+    await ctx.db.insert(planVersions).values({ savedAt: '2026-03-01', source: 'pdf', plan })
+    // End day wasn't pressed on Wednesday, so the meal day in progress is still Wed on Thursday.
+    await ctx.db.insert(state).values({
+      id: 1,
+      week: '2026-03-02',
+      cur: 'Wed',
+      split: {},
+      trained: [],
+      left: null,
+      top: null,
+    })
+    await ctx.db.insert(checks).values({ day: 'Wed', item: oats, done: true })
+    expect(await line('2026-03-04')).toBeNull()
+    expect(await line(TODAY)).toBeNull()
+  })
+
+  it('reads an ended day from its history record, the last one when it ended twice', async () => {
+    const { ctx, line } = setup()
+    await ctx.db.insert(history).values([
+      { date: '2026-03-04', record: { date: '2026-03-04', dueCount: 5, doneCount: 2 } },
+      { date: '2026-03-04', record: { date: '2026-03-04', dueCount: 5, doneCount: 5 } },
+      { date: '2026-03-03', record: { date: '2026-03-03', note: 'no counts' } },
+    ])
+    expect(await line('2026-03-04')).toBe('5 of 5 meal items checked off.')
+    expect(await line('2026-03-03')).toBeNull()
   })
 })

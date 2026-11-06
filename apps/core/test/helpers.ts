@@ -206,9 +206,11 @@ export async function testApp(
     respond?: FakeResponder
     /** The alerts' clock; the real one by default. */
     now?: () => Date
+    /** Where core logs; silent by default. */
+    log?: Logger
   } = {},
 ): Promise<TestApp> {
-  const log = silentLogger()
+  const log = opts.log ?? silentLogger()
   const scrubber = new Scrubber()
   const db = openDatabase(':memory:')
   const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])

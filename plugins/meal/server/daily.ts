@@ -1,12 +1,51 @@
-// The meal portal's daily line (ADR-0025): how much of the day's plan is checked off, from its
-// own table.
+// The meal portal's daily line (ADR-0025): how much of a day's plan was checked off, from its
+// own tables. An ended day reads its history record (what End day saved); the meal day in
+// progress counts its ticks against what is due, on the owner's today only. Ticks are kept by
+// weekday ("Mon".."Sun") for
+// the week in progress, so a date is matched through the week's state, never against them.
+// Like a finished day, the count leaves out optional items (#207).
 import type { PluginContext } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
-import { checks } from './schema.ts'
+import { desc, eq } from 'drizzle-orm'
+import type { Day } from '../contract.ts'
+import type { Plan } from './plan.ts'
+import { checks, history, planVersions, state } from './schema.ts'
+import { dayDate, dueOn, optionalItem } from './week.ts'
+
+const line = (done: number, due: number): string | null =>
+  due > 0 ? `${String(done)} of ${String(due)} meal items checked off.` : null
+
+/** An ended day's counts from its history record, read leniently (v0.1 wrote some of them). */
+function fromRecord(record: unknown): string | null {
+  const r = (typeof record === 'object' && record !== null ? record : {}) as {
+    doneCount?: unknown
+    dueCount?: unknown
+  }
+  return typeof r.doneCount === 'number' && typeof r.dueCount === 'number'
+    ? line(r.doneCount, r.dueCount)
+    : null
+}
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
-  const rows = await ctx.db.select({ done: checks.done }).from(checks).where(eq(checks.day, day))
-  if (rows.length === 0) return null
-  const done = rows.filter((r) => r.done).length
-  return `${String(done)} of ${String(rows.length)} meal items checked off.`
+  // A day ended twice (End day pressed again after a week rolled back) counts as it ended last.
+  const [ended] = await ctx.db
+    .select({ record: history.record })
+    .from(history)
+    .where(eq(history.date, day))
+    .orderBy(desc(history.id))
+    .limit(1)
+  if (ended !== undefined) return fromRecord(ended.record)
+  // The meal day moves only on End day, so it can be yesterday's still. A past day isn't
+  // counted from its ticks: the nightly row would keep a half-ticked day for good.
+  if (day !== ctx.dayOf()) return null
+  const [s] = await ctx.db.select().from(state).where(eq(state.id, 1))
+  if (s === undefined || dayDate(s.week, s.cur as Day) !== day) return null
+  const [version] = await ctx.db.select().from(planVersions).orderBy(desc(planVersions.id)).limit(1)
+  if (version === undefined) return null
+  const due = dueOn(version.plan as Plan, s.week, s.cur as Day).filter((e) => !optionalItem(e.text))
+  const ticked = new Set(
+    (await ctx.db.select().from(checks).where(eq(checks.day, s.cur)))
+      .filter((t) => t.done)
+      .map((t) => t.item),
+  )
+  return line(due.filter((e) => ticked.has(e.id)).length, due.length)
 }
