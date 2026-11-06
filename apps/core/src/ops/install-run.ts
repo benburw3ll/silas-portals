@@ -105,7 +105,11 @@ export async function probeHome(home: string, expect: BuildInfo): Promise<Health
   }
   const telegram = typeof body.telegram === 'string' ? body.telegram : null
   if (telegram !== null && telegram !== 'off' && telegram !== 'polling') {
-    return { ok: false, detail: `core runs, but Telegram isn't polling (${telegram})` }
+    return {
+      ok: false,
+      detail: `core runs, but Telegram isn't polling (${telegram})`,
+      coreUp: true,
+    }
   }
   return {
     ok: true,
@@ -176,6 +180,20 @@ async function inUse(file: string): Promise<boolean> {
   }
 }
 
+/** The command lines of the node.exe processes that run from a folder, read with PowerShell. */
+const NODE_LINES_IN_DIR =
+  'Get-CimInstance Win32_Process -Filter "Name = \'node.exe\'" | Where-Object { ' +
+  "$_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:SILAS_INSTALL_DIR + '\\', " +
+  '[System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.CommandLine }'
+
+/**
+ * Whether a command line runs core (`core\core.mjs`), not another script on the same Node, such
+ * as Claude Code's status line (`core\claude-statusline.mjs`), which runs every few seconds.
+ */
+export function runsCore(commandLine: string): boolean {
+  return /(?:^|[\s"\\/])core\.mjs(?=$|[\s"])/i.test(commandLine)
+}
+
 export function realSystem(o: {
   stage: string
   install: string
@@ -192,8 +210,24 @@ export function realSystem(o: {
     async askQuit() {
       await run(join(o.stage, SHELL_EXE), ['--quit'], env, 20_000)
     },
+    // The shell, or a Node from the folder that runs core. Any other script on that Node (the
+    // status line) is short-lived and doesn't count; the folder rename waits it out (renameSoon).
     async running(dir) {
-      return (await inUse(join(dir, SHELL_EXE))) || (await inUse(join(dir, 'node.exe')))
+      if (await inUse(join(dir, SHELL_EXE))) return true
+      if (!(await inUse(join(dir, 'node.exe')))) return false
+      try {
+        const found = await run(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', NODE_LINES_IN_DIR],
+          { ...o.env, SILAS_INSTALL_DIR: resolve(dir) },
+          30_000,
+        )
+        if (found.code !== 0) return true
+        return found.out.split(/\r?\n/).some(runsCore)
+      } catch {
+        // Can't tell which script it runs: count it, as before.
+        return true
+      }
     },
     async forceQuit(dir) {
       const found = await run(
