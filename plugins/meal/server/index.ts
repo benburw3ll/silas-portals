@@ -14,11 +14,13 @@ import { asc, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   ask,
+  changePlan,
   check,
   dashboard,
   DAYS,
   editPlan,
   endDay,
+  history as historyAction,
   importPdf,
   move,
   PINS,
@@ -31,6 +33,7 @@ import {
   type Day,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { applyChanges } from './change.ts'
 import {
   HISTORY_FILE,
   PLAN_FILE,
@@ -42,6 +45,7 @@ import {
 } from './export.ts'
 import { fromLegacy, idsOf, newId, toLegacy, type Plan } from './plan.ts'
 import { checks, history, perfect, planVersions, state } from './schema.ts'
+import { historyStats } from './stats.ts'
 import {
   dayDate,
   dueOn,
@@ -158,6 +162,15 @@ export function mealPlugin() {
 
   const savePlan = async (ctx: PluginContext, plan: Plan, source: string) => {
     await ctx.db.insert(planVersions).values({ savedAt: ctx.now().toISOString(), source, plan })
+  }
+
+  /** Saves a changed plan; ticks for items it no longer has go (v0.1's Remap-Checks). */
+  const replacePlan = async (ctx: PluginContext, next: Plan, source: string) => {
+    await savePlan(ctx, next, source)
+    const keep = idsOf(next)
+    for (const t of await readTicks(ctx)) {
+      if (!keep.has(t.item)) await ctx.db.delete(checks).where(eq(checks.item, t.item))
+    }
   }
 
   const readState = async (ctx: PluginContext): Promise<StateRow> => {
@@ -378,12 +391,7 @@ export function mealPlugin() {
       })
       const next = applyEdit(current, reply.output.plan)
       if (next.groups.length === 0) throw new ActionError('ai_no_plan', 'AI returned no plan', 422)
-      await savePlan(ctx, next, 'edit')
-      // v0.1's Remap-Checks: ticks for items the plan no longer has go.
-      const keep = idsOf(next)
-      for (const t of await readTicks(ctx)) {
-        if (!keep.has(t.item)) await ctx.db.delete(checks).where(eq(checks.item, t.item))
-      }
+      await replacePlan(ctx, next, 'edit')
       ctx.log.info({ groups: next.groups.length, usd: reply.usd }, 'plan edited')
       return reply.output.summary
     } finally {
@@ -412,6 +420,31 @@ export function mealPlugin() {
         ok: true,
         result: await edit(ctx, change),
       })),
+
+      implement(changePlan, async ({ changes }, ctx) => {
+        if (editing)
+          throw new ActionError('busy', 'Busy with another edit, try again in a moment.', 409)
+        const { plan: next, summary } = applyChanges(await readPlan(ctx), changes, ctx.dayOf())
+        await replacePlan(ctx, next, 'change')
+        ctx.log.info({ changes: changes.length, groups: next.groups.length }, 'plan changed')
+        await changed(ctx)
+        return { ok: true, result: summary }
+      }),
+
+      implement(historyAction, async ({ from, to }, ctx) => {
+        if (from !== undefined && to !== undefined && from > to) {
+          throw new ActionError(
+            'bad_range',
+            `The range starts (${from}) after it ends (${to}).`,
+            400,
+          )
+        }
+        const s = await readState(ctx)
+        const stats = historyStats(await readHistory(ctx), from, to)
+        const n = streak(new Set(await readPerfect(ctx)), s.week, s.cur)
+        ctx.log.info({ days: stats.days }, 'adherence stats read')
+        return { ok: true, streak: n, ...stats }
+      }),
 
       implement(endDay, async (_input, ctx) => {
         const result = await endTheDay(ctx)

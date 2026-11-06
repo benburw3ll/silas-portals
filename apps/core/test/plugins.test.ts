@@ -278,7 +278,7 @@ describe('ctx.ai during an action call (#138)', () => {
   const question = { maxTokens: 50, messages: [{ role: 'user' as const, content: 'hi' }] }
 
   /** An action that reaches ctx.ai through a helper, after waiting on `gate` when asked to. */
-  function setup(gate: Promise<void> = Promise.resolve()) {
+  function setup(gate: Promise<unknown> = Promise.resolve()) {
     const think = async (ctx: PluginContext) => (await ctx.ai.ask(question)).text
     const thinker = plugin('thinker', {
       actions: [
@@ -345,11 +345,11 @@ describe('ctx.ai during an action call (#138)', () => {
   })
 
   it('does not leak: a widget call made while a tool call waits still gets its AI', async () => {
-    const gate = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<undefined>()
     const { host, fake } = setup(gate.promise)
     const tool = host.call('thinker.think', { wait: true }, { via: 'assistant' })
     expect(await host.call('thinker.think', {})).toEqual({ ok: true, output: { text: 'thought' } })
-    gate.resolve()
+    gate.resolve(undefined)
     expect(await tool).toMatchObject({ ok: false, error: 'action_failed' })
     expect(fake.requests).toHaveLength(1)
   })
