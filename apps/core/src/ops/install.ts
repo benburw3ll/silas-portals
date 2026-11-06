@@ -401,7 +401,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       )
       return health.ok ? 0 : 1
     }
-    let before: { file: string; applied: Applied[] } | null = null
+    let before: { file: string; applied: Applied[] } | null
     // Whether this run moved the installed build to .prev.
     let setAside = false
     try {
