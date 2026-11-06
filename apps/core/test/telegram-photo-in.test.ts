@@ -240,18 +240,18 @@ describe('the real client fetches a file (#211)', () => {
     vi.stubGlobal('fetch', (url: string) =>
       Promise.reject(new TypeError(`fetch failed: ${url}`, { cause: new Error(url) })),
     )
-    const failed: unknown = await client.downloadFile('photos/a.jpg', 1000, signal()).catch(
-      (err: unknown) => err,
-    )
+    const failed: unknown = await client
+      .downloadFile('photos/a.jpg', 1000, signal())
+      .catch((err: unknown) => err)
     const e = failed as Error
     expect(`${e.message} ${String(e.cause)} ${e.stack ?? ''}`).not.toContain(token)
 
     // A refusal: its status, no URL.
     vi.stubGlobal('fetch', () => Promise.resolve(new Response('no', { status: 404 })))
-    const refused = await client.downloadFile('photos/a.jpg', 1000, signal()).catch(
-      (err: unknown) => err as Error,
-    )
-    expect(refused.message).toBe('downloadFile: HTTP 404')
+    const refused: unknown = await client
+      .downloadFile('photos/a.jpg', 1000, signal())
+      .catch((err: unknown) => err)
+    expect((refused as Error).message).toBe('downloadFile: HTTP 404')
   })
 })
 

@@ -77,7 +77,10 @@ export async function fetchPhoto(
     if (mediaType === null) {
       return { ok: false, why: 'failed', error: new Error('the file is not an image core reads') }
     }
-    return { ok: true, photo: { mediaType, data: got.data, width: size.width, height: size.height } }
+    return {
+      ok: true,
+      photo: { mediaType, data: got.data, width: size.width, height: size.height },
+    }
   }
   return { ok: false, why: 'too-big' }
 }

@@ -4,14 +4,7 @@
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type {
-  AiImageType,
-  AiModel,
-  May,
-  OwnerProfile,
-  PluginDef,
-  PortalStatus,
-} from '@silas/sdk'
+import type { AiImageType, AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'

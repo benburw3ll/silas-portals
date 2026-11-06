@@ -91,7 +91,11 @@ export function defineCommand(def: {
   claim?: (text: string, ctx: PluginContext) => string | null | Promise<string | null>
   photo?: {
     claim: (photo: IncomingPhoto, ctx: PluginContext) => string | null | Promise<string | null>
-    run: (arg: string, photo: IncomingPhoto, ctx: PluginContext) => CommandReply | Promise<CommandReply>
+    run: (
+      arg: string,
+      photo: IncomingPhoto,
+      ctx: PluginContext,
+    ) => CommandReply | Promise<CommandReply>
   }
 }): CommandDef {
   if (!COMMAND_NAME.test(def.command)) {

@@ -757,11 +757,11 @@ describe('Every kind the owner sends (#196)', () => {
     return { ...s, asked }
   }
 
-  it('answers a photo, a voice note, a document and a location once each, and no stranger', async () => {
+  it('answers a GIF, a voice note, a document and a location once each, and no stranger', async () => {
     const { client, asked } = await owned()
-    client.push(msg({ photo: [{ file_id: 'p' }] }, 77))
+    client.push(msg({ photo: [{ file_id: 'p', width: 90, height: 90 }] }, 77))
     client.push(msg({ voice: { file_id: 'v' } }, 77))
-    client.push(msg({ photo: [{ file_id: 'p' }] }))
+    client.push(msg({ animation: { file_id: 'a' } }))
     client.push(msg({ voice: { file_id: 'v', duration: 3 } }))
     client.push(msg({ document: { file_id: 'd', file_name: 'notes.txt' } }))
     client.push(msg({ location: { latitude: 1.5, longitude: 2.5 } }))
@@ -769,17 +769,19 @@ describe('Every kind the owner sends (#196)', () => {
       expect(client.sent).toHaveLength(4)
     })
     expect(client.sent.map((m) => [m.chat_id, m.text.split('.')[0]])).toEqual([
-      [CHAT, "I can't read photos yet"],
+      [CHAT, "I can't read GIFs yet"],
       [CHAT, "I can't read voice notes yet"],
       [CHAT, "I can't read files yet"],
       [CHAT, "I can't read locations yet"],
     ])
     expect(asked).toEqual([])
+    // A stranger's photo is never fetched (#211).
+    expect(client.calls.filter((c) => c.method === 'getFile')).toEqual([])
   })
 
   it('reads a caption as text, and carries a reply’s quoted text to Silas', async () => {
     const { service, client, asked } = await owned()
-    client.push(msg({ photo: [{ file_id: 'p' }], caption: 'what is in the fridge?' }))
+    client.push(msg({ document: { file_id: 'd' }, caption: 'what is in the fridge?' }))
     client.push(
       msg({ text: 'yes, that one', reply_to_message: { message_id: 1, text: 'Water the ferns?' } }),
     )
