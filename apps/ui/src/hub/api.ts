@@ -116,7 +116,18 @@ export const AssistantSettings = z.object({
   ),
   tools: z.record(z.string(), z.literal(false)),
   limits: z.object({ asksPerDay: z.number(), memoryTurns: z.number() }),
-  model: z.object({ model: z.string(), effort: z.string(), maxTokens: z.number() }),
+  model: z.object({
+    chat: z.string(),
+    escalation: z.string(),
+    effort: z.string(),
+    maxTokens: z.number(),
+  }),
+  escalation: z.object({
+    on: z.boolean(),
+    words: z.array(z.string()),
+    longChars: z.number(),
+    sticky: z.boolean(),
+  }),
   aboutMe: z.boolean(),
 })
 export type AssistantSettings = z.output<typeof AssistantSettings>
@@ -200,5 +211,8 @@ export const AskOutput = z.object({
     rounds: z.number(),
     usd: z.number(),
     stop: z.string(),
+    /** The model that answered and why (#139); null when no AI ran. */
+    model: z.string().nullable(),
+    reason: z.string().nullable(),
   }),
 })
