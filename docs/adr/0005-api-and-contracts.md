@@ -1,6 +1,6 @@
 # 0005. Hono API, zod contracts, actions as the single unit of behaviour
 
-- Status: Accepted
+- Status: Accepted; amended by [0026](0026-portals-talk-through-core.md) (events, aliases)
 - Date: 2026-11-01
 - Deciders: Benny
 

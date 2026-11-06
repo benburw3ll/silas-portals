@@ -10,8 +10,8 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0002](0002-strangler-migration.md)            | Migrate incrementally beside v0.1 (strangler)                             | Accepted; completed at M8                                            |
 | [0003](0003-storage-sqlite-drizzle.md)         | SQLite through node:sqlite + Drizzle; the database is the source of truth | Accepted; amended by 0020; backups superseded by 0021                |
 | [0004](0004-secrets.md)                        | Master key in Credential Manager, secrets encrypted in SQLite             | Accepted; v0.1 parts ended at M8; service name superseded by 0018    |
-| [0005](0005-api-and-contracts.md)              | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted                                                             |
-| [0006](0006-build-time-plugins.md)             | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8                                     |
+| [0005](0005-api-and-contracts.md)              | Hono API, zod contracts, actions as the single unit of behaviour          | Accepted; amended by 0026                                            |
+| [0006](0006-build-time-plugins.md)             | Plugins are compiled in at build time                                     | Accepted; v0.1 parts ended at M8; permissions filled by 0026         |
 | [0007](0007-data-home-and-legacy-root.md)      | Data home, app identity, legacy root                                      | Accepted; v0.1 parts ended at M8; names superseded by 0018           |
 | [0008](0008-ai-ledger-bridge.md)               | One AI cost ledger shared with v0.1 during the migration                  | Accepted; v0.1 parts ended at M8; cap amounts superseded by 0023     |
 | [0009](0009-tooling-and-workflow.md)           | Tooling, quality gates and the branch/PR workflow                         | Accepted; v0.1 parts ended at M8                                     |
@@ -31,3 +31,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0023](0023-ai-budget-and-routing.md)          | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
 | [0024](0024-telegram-door-holds.md)            | The Telegram door holds: the poller never gives up, every update answered | Accepted                                                             |
 | [0025](0025-portal-masters.md)                 | Portal masters: one brain, a charter per portal                           | Accepted                                                             |
+| [0026](0026-portals-talk-through-core.md)      | Portals talk through core: declared events and actions                    | Accepted                                                             |
