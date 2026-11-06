@@ -188,8 +188,8 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 - **Declared:** the manifest's `listens` names other portals' event topics, and `uses` their action names, exactly. `pnpm check` fails on a name no plugin has, or an import of another plugin.
 - **Listening:** `definePlugin({ listeners })` runs code when a listed event arrives. `emit` only queues: each listener gets its events in order, one at a time, under its own time limit, at most once and in memory.
-- **Calling:** `ctx.call(name, input)` refuses a name not in `uses`, and runs the target through `PluginHost.call()` with its own context and checks, the owner's switch and `may`, and an audit row.
-- **Safe:** every delivery and call carries a cause, so chains stop at depth 5 and never reach AI when they began in an assistant turn or an automation. Automations (#109) and Silas use the same paths.
+- **Calling:** `ctx.call(name, input)` refuses a name not in `uses`, and runs the target through `PluginHost.call()` with its own context and checks and the owner's switch. From a job or a listener it reaches only read actions. Otherwise a write runs when the target's `may` is `auto`, or `ask` in a chain the owner started with a click or a command, and is refused with `needs_ok` if not. Writes and refusals leave an audit row.
+- **Safe:** every delivery and call carries a cause and goes one level deeper, so chains stop at depth 5 (`loop`). Listeners, and chains that began with the assistant, MCP or an automation, never reach AI (`no_ai`). Automations (#109) and Silas use the same paths.
 
 `scripts/check-plugins.ts` verifies the wiring, and `pnpm new:plugin <id>` scaffolds a new plugin (the `create-plugin` skill).
 
