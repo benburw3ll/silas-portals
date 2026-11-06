@@ -16,7 +16,7 @@ pnpm --filter @silas/core dev        # node --watch src/main.ts
 pnpm --filter @silas/core cli doctor # in another terminal with the same variables
 ```
 
-Core binds a free port on `127.0.0.1` and writes it to `<home>\core.json`. Only `/v1/health` is open; everything else needs a bearer token, such as the bootstrap token above:
+Core binds a free port on `127.0.0.1` and writes it to `<home>\core.json`. A home runs one core at a time: a second core on the same home says so and exits with code 3, while the `cli` commands keep working beside the running one. Only `/v1/health` is open; everything else needs a bearer token, such as the bootstrap token above:
 
 ```powershell
 $port = (Get-Content .dev-home\core.json | ConvertFrom-Json).port
@@ -130,7 +130,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - `/help` lists them under "Widgets".
 - **Anything else:** an unknown command gets "Unknown command", and a button no one answers (such as one under an old v0.1 message) gets "That button no longer works", each pointing to `/help`. Core answers every button press, so none keeps spinning.
 - **Formatting, as v0.1 does it:** the assistant's Markdown becomes Telegram HTML; long answers are split under Telegram's limit, with the buttons on the last part; and a message whose HTML Telegram refuses is sent again as plain text.
-- **Safety:** a 409 conflict means another poller holds the token. Core backs off for 5, 10, 20 and 40 seconds, then stops in state `conflict`.
+- **The poller never gives up** (#193). After a failed poll it waits 5, 10, 20 and 40 seconds, then a minute each time, and polls again; no restart is needed once the cause is gone. Until a poll works, the state (`GET /v1/telegram`) names the cause: `conflict` (a 409: another poller holds the token), `unauthorized` (Telegram refused the token), `no-token`, `rate-limited` (a 429: core waits as long as Telegram's `retry_after` asks) or `error`. A token stored with `cli secrets set` while core runs is used by the next poll.
 - **Logs** record command names, lengths and durations, never message text, the chat's id or the token, which is masked everywhere.
 
 ## Alerts
@@ -286,6 +286,7 @@ Core never makes a new key over existing secrets: if no stored key opens them, i
 | `src/paths.ts`                         | Every location, derived from the data home                                                                |
 | `src/log.ts`                           | pino logger with redaction, startup log rotation                                                          |
 | `src/core-file.ts`                     | Atomic `core.json` write, read and remove                                                                 |
+| `src/home-lock.ts`                     | One core per data home: the lock on `core.lock`, held by the running core                                 |
 | `src/http/app.ts`                      | The Hono app and its routes                                                                               |
 | `src/http/middleware/host-origin.ts`   | Only our own Host and Origins get through                                                                 |
 | `src/http/middleware/auth.ts`          | Bearer tokens (header, or subprotocol for WebSockets) and scopes                                          |

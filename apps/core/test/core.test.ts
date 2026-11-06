@@ -59,8 +59,11 @@ describe('startCore', () => {
 
   it('fails clearly when the port is taken', async () => {
     core = await startCore(testConfig(home), { stdout: false })
+    // On a home of its own: a second core on the same home is refused before it binds a port.
+    const other = await tempHome()
     await expect(
-      startCore(testConfig(home, { port: core.port }), { stdout: false }),
+      startCore(testConfig(other.home, { port: core.port }), { stdout: false }),
     ).rejects.toThrow(/EADDRINUSE/)
+    await other.cleanup()
   })
 })

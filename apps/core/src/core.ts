@@ -25,6 +25,7 @@ import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
 import { CORE_MIGRATIONS } from './db/sources.ts'
 import { EventBus } from './events/bus.ts'
+import { lockHome, type HomeLock } from './home-lock.ts'
 import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
@@ -92,6 +93,22 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
   const legacyHome = adoptLegacyHome(config.home, config.localAppData)
   const paths = resolvePaths(config.home)
   await ensureDirs(paths)
+  // One core per home (#193): taken before the log, the database or Telegram is touched, and
+  // given up when the start fails or core stops.
+  const homeLock = await lockHome(paths)
+  return startLocked(config, opts, paths, legacyHome, homeLock).catch((err: unknown) => {
+    homeLock.release()
+    throw err
+  })
+}
+
+async function startLocked(
+  config: Config,
+  opts: StartOptions,
+  paths: Paths,
+  legacyHome: ReturnType<typeof adoptLegacyHome>,
+  homeLock: HomeLock,
+): Promise<RunningCore> {
   await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({
@@ -280,6 +297,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       })
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
+      homeLock.release()
       await flushLogger(log)
     })()
     return stopping
