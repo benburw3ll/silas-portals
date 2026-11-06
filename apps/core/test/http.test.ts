@@ -9,13 +9,15 @@ beforeAll(async () => {
 const port = String(TEST_PORT)
 
 describe('GET /v1/health', () => {
-  it('reports version and API version without a token', async () => {
+  it('reports version, API version and build without a token', async () => {
     const res = await t.call('GET', '/v1/health')
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({
       ok: true,
       version: APP_VERSION,
       apiVersion: API_VERSION,
+      // A run from source has no stamp.
+      build: { id: 'dev', commit: null },
     })
   })
 

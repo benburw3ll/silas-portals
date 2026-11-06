@@ -11,7 +11,7 @@ import type { LayoutStore } from '../layout/store.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { ProfileStore } from '../profile/store.ts'
-import { API_VERSION, APP_VERSION } from '../version.ts'
+import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
 import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
@@ -46,6 +46,8 @@ export interface AppDeps {
   /** The bound port (0 until listening). */
   port: () => number
   startedAt: number
+  /** The build core runs: the one beside its own code unless the caller says. */
+  build?: BuildInfo
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -73,6 +75,7 @@ export function createApp(deps: AppDeps): Hono {
       ok: true,
       version: APP_VERSION,
       apiVersion: API_VERSION,
+      build: deps.build ?? BUILD,
       uptimeMs: Date.now() - deps.startedAt,
     }),
   )

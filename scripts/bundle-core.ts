@@ -6,6 +6,7 @@
 //   assets/           files the code finds through new URL(..., import.meta.url): migrations
 //   node_modules/      only the keyring, whose native module can't be bundled
 //   licences.json      every third-party package in the bundle and its licence
+//   build.json         which commit this is (lib/build-stamp.ts); core reads it at start
 // It fails, leaving no bundle, if any of those packages isn't permissively licensed (see
 // lib/licences.ts) and isn't a reviewed exception in scripts/licences-allowed.json.
 // Usage: node scripts/bundle-core.ts [outDir]   (default apps/core/dist)
@@ -14,12 +15,15 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'rolldown'
+import { BUILD_FILE, buildStamp, gitIn } from './lib/build-stamp.ts'
 import { rewriteAssetUrls, type Asset } from './lib/bundle.ts'
 import { checkLicences, packagesOf, readExceptions, unusedExceptions } from './lib/licences.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const coreDir = join(repo, 'apps', 'core')
 const out = process.argv[2] ?? join(coreDir, 'dist')
+// Read first, so the tree is judged as it was before this build wrote anything.
+const stamp = buildStamp(gitIn(repo))
 
 /** Loaded at runtime, not bundled: the keyring's native module, and ws's optional speed-ups. */
 const KEYRING = '@napi-rs/keyring'
@@ -123,6 +127,7 @@ const inventory = [...packages.values()].sort((a, b) =>
   a.name === b.name ? a.version.localeCompare(b.version) : a.name.localeCompare(b.name),
 )
 await writeFile(join(out, 'licences.json'), JSON.stringify(inventory, null, 2) + '\n')
+await writeFile(join(out, BUILD_FILE), JSON.stringify(stamp, null, 2) + '\n')
 
 async function copyPackage(dir: string, name: string): Promise<void> {
   const target = join(out, 'node_modules', ...name.split('/'))
@@ -134,6 +139,6 @@ async function copyPackage(dir: string, name: string): Promise<void> {
 }
 
 console.log(
-  `Bundled core into ${out}: ${ENTRIES.map(([, file]) => file).join(', ')}, ${String(assets.size)} asset folders, ${copied.join(', ')}; ` +
+  `Bundled core (build ${stamp.id}) into ${out}: ${ENTRIES.map(([, file]) => file).join(', ')}, ${String(assets.size)} asset folders, ${copied.join(', ')}; ` +
     `licences checked for ${String(packages.size)} third-party packages`,
 )
