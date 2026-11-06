@@ -323,10 +323,11 @@ describe('pruning', () => {
     const second = await runBackup({ db, paths, key, log }, 'manual')
     expect(second.outcome).toMatchObject({ made: true, newBlobs: 1, whole: true })
 
-    const snapshot = join(offsite, first.outcome.name)
+    const { name } = first.outcome
+    const snapshot = join(offsite, name)
     await writeFile(snapshot, Buffer.concat([await readFile(snapshot), Buffer.alloc(32)]))
     const listed = await listSnapshots(offsite, [key])
-    expect(listed.find((s) => s.name === first.outcome.name)?.problem).toMatch(/size/)
+    expect(listed.find((s) => s.name === name)?.problem).toMatch(/size/)
   })
 })
 
