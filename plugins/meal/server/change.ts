@@ -58,14 +58,14 @@ function need<K extends Exclude<keyof Change, 'op'>>(
   return value
 }
 
-/** A pin's schedule from a change: weekdays, or every so many days from a start (today if none). */
+/** A pin's schedule from a change: weekdays, or every so many days counted from today. */
 function scheduleOf(change: Change, today: string): Omit<PlanPin, 'id' | 'name'> {
   if (change.days !== undefined && change.everyDays !== undefined) {
     throw new ActionError('invalid_change', `${change.op} takes days or everyDays, not both.`, 400)
   }
   if (change.days !== undefined) return { days: [...new Set(change.days)] }
   if (change.everyDays !== undefined) {
-    return { everyDays: change.everyDays, start: change.start ?? today }
+    return { everyDays: change.everyDays, start: today }
   }
   throw new ActionError('invalid_change', `${change.op} needs days or everyDays.`, 400)
 }
@@ -78,7 +78,7 @@ const when = (p: Omit<PlanPin, 'id' | 'name'>): string =>
 /**
  * The plan with every change made in order, and a one-line summary of what changed. New items
  * and pins get new ids; renamed and moved ones keep theirs, so their ticks follow them. `today`
- * (YYYY-MM-DD) starts an every-so-many-days pin given no start.
+ * (YYYY-MM-DD) is the first day of an every-so-many-days pin.
  */
 export function applyChanges(
   current: Plan,

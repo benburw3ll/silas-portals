@@ -97,7 +97,7 @@ const Name = z.string().min(1).max(200)
 export const changePlan = defineAction({
   name: 'meal.change_plan',
   description:
-    "Meal plan: change the plan itself, one or more changes saved together (all or none). Name items and pins by their text as meal_plan shows it; a distinctive part is enough when only one matches. Fields per op: add_item (group, text), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item, group), add_group (group), remove_group (group: its items go too), set_split (split: the training split's day names in order), add_pin (text, then days or everyDays with an optional start), remove_pin (item), reschedule_pin (item, then days or everyDays with an optional start). A swap is a rename_item. Returns a one-line summary.",
+    "Meal plan: change the plan itself, one or more changes saved together (all or none). Name items and pins by their text as meal_plan shows it; a distinctive part is enough when only one matches. Fields per op: add_item (group, text), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item, group), add_group (group), remove_group (group: its items go too), set_split (split: the training split's day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). A swap is a rename_item. Returns a one-line summary.",
   input: z.object({
     changes: z
       .array(
@@ -109,7 +109,6 @@ export const changePlan = defineAction({
           split: z.array(Name).min(1).max(14).optional().describe('The training split, in order'),
           days: z.array(Day).min(1).max(7).optional().describe('Weekdays a pin is due'),
           everyDays: z.int().min(1).max(365).optional().describe('A pin due every so many days'),
-          start: z.iso.date().optional().describe('The first day of an everyDays pin'),
         }),
       )
       .min(1)
