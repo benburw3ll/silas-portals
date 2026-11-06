@@ -1,7 +1,8 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled off the polling loop, so a slow answer never stalls the next poll. Only one
-// chat is answered, and everything it sends gets an answer (#196): a kind Silas can't read yet or
-// an edit gets one line, and a failed update a plain reply.
+// chat is answered, and everything it sends gets an answer (#196): a photo goes to a portal or
+// Silas (#211), a kind Silas can't read yet or an edit gets one line, and a failed update a plain
+// reply.
 //
 // Two lanes, each in arrival order (#194). Messages that may run an assistant turn, or change its
 // chat memory, take the turn lane, one at a time, under a deadline (the assistant's
