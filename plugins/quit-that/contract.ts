@@ -5,7 +5,7 @@
 // The owner keeps habits to quit or cut down on. Before each use they check in (the widget, or
 // the habit's name sent alone to the bot), see where they stand, then log "had" or "waited".
 // Each habit has a step-down plan: a daily limit that drops on a schedule down to a goal.
-import { defineAction, defineEvent } from '@silas/sdk'
+import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_HABITS = 20
@@ -315,4 +315,21 @@ export const updated = defineEvent({
   topic: 'quit-that.updated',
   description: 'Sent when a habit or its entries change. Carries no names.',
   payload: z.object({ at: At, habitId: z.string().nullable() }),
+})
+
+export const logged = defineEvent({
+  topic: 'quit-that.logged',
+  description:
+    'Sent when a decision is logged for a habit: had one, or waited out an urge. Carries the habit id, never its name.',
+  payload: z.object({
+    habitId: EventId,
+    /** The entry's id, as quit-that.undo takes it. */
+    entryId: z.number().int(),
+    kind: Kind,
+    /** The owner's day it counts for. */
+    day: Day,
+    /** When it happened: earlier than now when it was logged after the fact. */
+    at: At,
+  }),
+  retain: false,
 })

@@ -42,6 +42,9 @@ All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and
 ## Events, jobs and commands
 
 - **`meal.updated`:** sent after every change.
+- **Named events** (ADR-0026), not retained, with ids and never an item's text:
+  - **`meal.checked`:** an item of the plan was ticked or unticked (`meal.check`, `/check` or the widget). `{ itemId, day, done, pinned, at }`: the item's id, the weekday (`Mon`…`Sun`), whether it's done now, whether it's a pinned item (a supplement or a medication) rather than a food, and when.
+  - **`meal.dayEnded`:** the day in progress was ended (`meal.end_day` or `/endday`). `{ date, day, perfect, streak, at }`: its date and weekday, whether it was perfect, the streak after it, and when.
 - **`meal.export`** (nightly and after each change): the three files in v0.1's shapes, in the owner's export folders if they set any.
 - **Commands, as v0.1's:** `/meal` (and `/meals`), `/check <item>`, `/endday`, and `/plan <change>` (and `/mealedit`).
 

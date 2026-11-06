@@ -108,3 +108,19 @@ export const updated = defineEvent({
   description: 'Sent when the journal, its prompts or its reflection change. Carries no text.',
   payload: z.object({ at: z.iso.datetime() }),
 })
+
+export const added = defineEvent({
+  topic: 'gratitude.added',
+  description:
+    "Sent when an entry is saved in one of today's three slots, with how many are filled. Carries no text.",
+  payload: z.object({
+    day: Day,
+    slot: Slot,
+    /** It replaced what the slot held. */
+    replaced: z.boolean(),
+    /** Today's filled slots, 1 to 3: 3 means today's list is full. */
+    filled: z.number().int().min(1).max(3),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})

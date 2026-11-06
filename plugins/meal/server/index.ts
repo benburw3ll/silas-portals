@@ -16,8 +16,10 @@ import {
   ask,
   changePlan,
   check,
+  checked,
   dashboard,
   DAYS,
+  dayEnded,
   editPlan,
   endDay,
   history as historyAction,
@@ -233,12 +235,18 @@ export function mealPlugin() {
         .map((r) => [r.item, { done: r.done, checkedAt: r.checkedAt }]),
     )
 
+  /** Ticks or unticks an item, and sends meal.checked when it's one of the plan's. */
   const setTick = async (ctx: PluginContext, day: Day, item: string, done: boolean) => {
     const checkedAt = done ? localSeconds(ctx.now(), ctx.owner().timeZone) : null
     await ctx.db
       .insert(checks)
       .values({ day, item, done, checkedAt })
       .onConflictDoUpdate({ target: [checks.day, checks.item], set: { done, checkedAt } })
+    const plan = await readPlan(ctx)
+    const pinned = plan.pins.some((p) => p.id === item)
+    if (pinned || plan.groups.some((g) => g.items.some((i) => i.id === item))) {
+      ctx.emit(checked, { itemId: item, day, done, pinned, at: ctx.now().toISOString() })
+    }
   }
 
   const readPerfect = async (ctx: PluginContext): Promise<string[]> =>
@@ -367,6 +375,13 @@ export function mealPlugin() {
     ])
     const n = streak(new Set(await readPerfect(ctx)), next.week, next.cur)
     ctx.log.info({ perfect: isPerfect, streak: n, rolled: next.rolled }, 'meal day ended')
+    ctx.emit(dayEnded, {
+      date: record.date,
+      day: was,
+      perfect: isPerfect,
+      streak: n,
+      at: ctx.now().toISOString(),
+    })
     return `Ended ${was} (${record.date}). Perfect day: ${isPerfect ? 'True' : 'False'}. Streak: ${String(n)}. Now on ${next.cur}.`
   }
 
@@ -603,7 +618,7 @@ export function mealPlugin() {
         return await dashboardOf(ctx)
       }),
     ],
-    events: [updated],
+    events: [updated, checked, dayEnded],
     jobs: [
       defineJob({
         name: 'meal.export',

@@ -8,7 +8,13 @@ __DESCRIPTION__
 //#if table
 - **Actions:** `__ID__.status`, the current state, and `__ID__.add`, which adds one for today.
 //#end
-- **Events:** `__ID__.updated` (retained), sent when it changes.
+- **Events:** `__ID__.updated` (retained), sent when it changes, for the widget. Named events (ADR-0026), for other portals, automations and nudges:
+//#if table
+  - `__ID__.added` (not retained), when one is added for today: `{ day, count, at }`, today's date, its new count and when.
+//#end
+//#if !table
+  - `__ID__.refreshed` (not retained), after each refresh: `{ at }`, when it ran.
+//#end
 //#if !alert
 - **Jobs:** `__ID__.refresh`, every 15 minutes.
 //#end

@@ -3,7 +3,7 @@
 // CSV format, after each log and nightly. Logs carry counts and states only, never weights.
 import { ActionError, defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
-import { dashboard, history, log, updated } from '../contract.ts'
+import { dashboard, history, log, logged, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
@@ -100,6 +100,7 @@ export function weightPlugin() {
           at: now.toISOString(),
           count: rows.length + (prev === undefined ? 1 : 0),
         })
+        ctx.emit(logged, { day, replaced: prev !== undefined, at: now.toISOString() })
         return {
           unit,
           saved: { date: day, weight: stats.toUnit(lbs, unit) },
@@ -116,7 +117,7 @@ export function weightPlugin() {
         updatedAt: ctx.now().toISOString(),
       })),
     ],
-    events: [updated],
+    events: [updated, logged],
     jobs: [
       defineJob({
         name: 'weight.export',

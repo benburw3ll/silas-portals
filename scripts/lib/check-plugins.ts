@@ -280,8 +280,10 @@ export interface LoadedPlugin {
     keywords?: unknown
     devOnly?: unknown
     master?: unknown
+    noNamedEvents?: unknown
   }
   knows?: { dailyLine?: unknown } | null
+  events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
 }
@@ -339,9 +341,13 @@ export function toolProblems(pluginName: string, tools: readonly ToolView[]): st
 export const MAX_EXPERIMENTAL_CHARS = 300
 
 /** Problems with a manifest's `experimental` note, when it has one. */
-export function experimentalProblems(value: unknown): string[] {
+export const experimentalProblems = (value: unknown): string[] =>
+  sentenceProblems('experimental', value)
+
+/** Problems with a manifest field that holds one sentence on why, when it is set. */
+function sentenceProblems(field: string, value: unknown): string[] {
   if (value === undefined) return []
-  const why = 'the manifest\'s "experimental" must be one sentence on why'
+  const why = `the manifest's "${field}" must be one sentence on why`
   if (typeof value !== 'string' || value.trim() === '') return [`${why}, not empty`]
   if (value !== value.trim() || /[\r\n]/.test(value)) {
     return [`${why}, on one line without spaces around it`]
@@ -400,6 +406,29 @@ export function masterPresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * Every plugin declares at least one named event, an event other than "<id>.updated" that other
+ * portals, automations and nudges can listen to (ADR-0026, #205), or says why it has none in its
+ * manifest's `noNamedEvents`. Their payloads' shape is core's registry check, run below.
+ */
+export function namedEventPresenceProblems(def: LoadedPlugin): string[] {
+  const named = (def.events ?? []).filter(
+    (e) => typeof e.topic === 'string' && !e.topic.endsWith('.updated'),
+  )
+  const none = def.manifest?.noNamedEvents
+  if (none === undefined) {
+    return named.length > 0
+      ? []
+      : [
+          'it declares no named event (ADR-0026): add one that says what happened, such as "<id>.logged" with ids, numbers and enums, or say why there is none in the manifest\'s "noNamedEvents"',
+        ]
+  }
+  if (named.length > 0) {
+    return ['the manifest\'s "noNamedEvents" says it has none, but it declares named events']
+  }
+  return sentenceProblems('noNamedEvents', none)
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -421,6 +450,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
   problems.push(...masterPresenceProblems(def))
+  problems.push(...namedEventPresenceProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

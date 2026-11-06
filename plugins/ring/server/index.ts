@@ -1,9 +1,9 @@
 // Ring on the server: a port of v0.1's Ring widget, its Ring server and the hub's Ring code
 // (ring_events, ring_snapshot, /ring, watchRing).
 // - Core's own ring-client-api client (ring-client.ts). ring.poll reads cameras and history every
-//   minute and raises the doorbell, person and motion alerts for new events, with a fresh
-//   snapshot (ADR-0015), and ring.connectionDown while Ring can't be reached or wants a new
-//   sign-in.
+//   minute, sends ring.ding and ring.motion for new events (ADR-0026), and raises the doorbell,
+//   person and motion alerts for them, with a fresh snapshot (ADR-0015), and ring.connectionDown
+//   while Ring can't be reached or wants a new sign-in.
 // - Snapshots follow v0.1's battery rule: a battery camera gets a fresh one at most once an hour
 //   counted from the last try, a wired one every 25 s; only a forced one (Refresh, /ring snap new,
 //   ring.snapshot, an alert) skips the wait. Photos and clips are blobs (ADR-0016).
@@ -22,10 +22,12 @@ import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or } from 'drizzle-
 import {
   clip,
   dashboard,
+  ding as dingEvent,
   events as eventsAction,
   image,
   liveEnd,
   liveStart,
+  motion as motionEvent,
   signIn,
   snapshot as snapshotAction,
   takeSnapshot,
@@ -466,14 +468,34 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   // ---- reading Ring ----
 
-  /** Every new ding and motion under 15 minutes old: an alert with a fresh snapshot. */
-  async function alertNew(ctx: PluginContext, added: SourceEvent[], cams: SourceCamera[]) {
+  /** The new dings and motion under 15 minutes old, oldest first. */
+  const freshOf = (ctx: PluginContext, added: readonly SourceEvent[]): SourceEvent[] => {
     const now = ctx.now().getTime()
-    const fresh = added
+    return added
       .filter(
         (e) => (e.kind === 'ding' || e.kind === 'motion') && now - Date.parse(e.at) <= FRESH_MS,
       )
       .sort((a, b) => a.at.localeCompare(b.at))
+  }
+
+  /** ring.ding or ring.motion for each fresh event: ids and times, never names or photos. */
+  function announce(ctx: PluginContext, fresh: readonly SourceEvent[]): void {
+    for (const e of fresh) {
+      const at = new Date(e.at).toISOString()
+      if (e.kind === 'ding') ctx.emit(dingEvent, { cameraId: e.cameraId, eventId: e.id, at })
+      else {
+        ctx.emit(motionEvent, {
+          cameraId: e.cameraId,
+          eventId: e.id,
+          person: isPerson(e.detection),
+          at,
+        })
+      }
+    }
+  }
+
+  /** Each fresh event: an alert with a fresh snapshot. */
+  async function alertNew(ctx: PluginContext, fresh: SourceEvent[], cams: SourceCamera[]) {
     const photos = new Map<
       string,
       { mediaType: 'image/jpeg' | 'image/png'; data: Uint8Array } | null
@@ -551,7 +573,9 @@ export function ringPlugin(opts: RingOptions = {}) {
     await setConnection(ctx, 'ok', null)
     if (eventsChanged) emit(ctx, 'events')
     if (added.length > 0) ctx.log.info({ added: added.length }, 'new Ring events')
-    await alertNew(ctx, added, cams)
+    const fresh = freshOf(ctx, added)
+    announce(ctx, fresh)
+    await alertNew(ctx, fresh, cams)
     await source.sweep?.(ctx)
     await prune(ctx)
   }
@@ -815,7 +839,7 @@ export function ringPlugin(opts: RingOptions = {}) {
         return result
       }),
     ],
-    events: [updated],
+    events: [updated, dingEvent, motionEvent],
     jobs: [
       defineJob({
         name: 'ring.poll',

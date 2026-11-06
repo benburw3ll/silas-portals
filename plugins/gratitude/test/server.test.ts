@@ -117,7 +117,14 @@ describe('the gratitude plugin', () => {
     )
     // An entry re-exports only its own year.
     expect(t.files.has('gratitude-2025.md')).toBe(false)
-    expect(f.emitted.length).toBe(3)
+    expect(f.emitted.filter((e) => e.topic === 'gratitude.updated')).toHaveLength(3)
+    expect(f.emitted.filter((e) => e.topic === 'gratitude.added').map((e) => e.payload)).toEqual(
+      [
+        { slot: 1, replaced: false, filled: 2 },
+        { slot: 2, replaced: false, filled: 3 },
+        { slot: 1, replaced: true, filled: 3 },
+      ].map((p) => ({ day: '2026-01-02', ...p, at: '2026-01-02T22:00:00.000Z' })),
+    )
   })
 
   it('reflects on a bounded summary, keeps it, and appends it to the day’s file', async () => {

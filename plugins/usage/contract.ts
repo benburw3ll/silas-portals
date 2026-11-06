@@ -61,3 +61,16 @@ export const updated = defineEvent({
   description: 'The latest usage status, sent every minute.',
   payload: UsageStatus,
 })
+
+export const windowReset = defineEvent({
+  topic: 'usage.windowReset',
+  description:
+    'Sent once when a Claude or Codex plan window resets, a minute or so after its reset time, so the full window is free again.',
+  payload: z.object({
+    tool: z.enum(['claude', 'codex']),
+    window: z.enum(['fiveHour', 'weekly']),
+    /** The reset time the window had. */
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})

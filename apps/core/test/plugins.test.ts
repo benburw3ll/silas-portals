@@ -6,6 +6,7 @@ import {
   defineJob,
   defineManifest,
   definePlugin,
+  EventId,
   implement,
   SDK_API_VERSION,
   type PluginContext,
@@ -15,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { testDb } from '@silas/sdk/testing/db'
+import { pino } from 'pino'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { echoed } from '../../../plugins/example/contract.ts'
@@ -47,14 +49,14 @@ const act = (name: string, input: z.ZodType = z.object({})) =>
 const plugin = (id: string, parts: Omit<Parameters<typeof definePlugin>[0], 'manifest'> = {}) =>
   definePlugin({ manifest: manifest(id), ...parts })
 
-function hostFor(plugins: readonly PluginDef[]) {
+function hostFor(plugins: readonly PluginDef[], log = silentLogger()) {
   const bus = new EventBus(silentLogger())
   const { ai } = fakeAi()
   return {
     bus,
     host: new PluginHost(new PluginRegistry(plugins), {
       bus,
-      log: silentLogger(),
+      log,
       ai,
       profile: () => testProfile(),
     }),
@@ -85,6 +87,21 @@ describe('PluginRegistry', () => {
       /can't express/,
     ],
     ['an event outside its prefix', [plugin('a', { events: [ev('b.x')] })], /start with "a\."/],
+    [
+      'a named event with free text in its payload',
+      [
+        plugin('a', {
+          events: [
+            defineEvent({
+              topic: 'a.logged',
+              description: 'x',
+              payload: z.object({ id: EventId, note: z.string() }),
+            }),
+          ],
+        }),
+      ],
+      /ids \(EventId\), numbers, switches, enums, dates and times only: "note"/,
+    ],
     ['a duplicate job', [plugin('a', { jobs: [job('a.x'), job('a.x')] })], /twice/],
     ["one of core's Telegram commands", [plugin('a', { commands: [cmd('help')] })], /core's own/],
     ['a duplicate command', [plugin('a', { commands: [cmd('x'), cmd('x')] })], /twice/],
@@ -267,6 +284,58 @@ describe('PluginHost.call', () => {
     expect(await host.call('a.foreign', {})).toMatchObject({ status: 500 })
     expect(await host.call('a.unlisted', {})).toMatchObject({ status: 500 })
     expect(bus.retainedFor(['*'])).toEqual([])
+  })
+
+  it('refuses a payload with a field outside its schema, or of the wrong type, and logs it', async () => {
+    const logged = defineEvent({
+      topic: 'a.logged',
+      description: 'x',
+      payload: z.object({ id: EventId, count: z.int() }),
+      retain: false,
+    })
+    const emits = (name: string, payload: object) =>
+      implement(
+        defineAction({ name, description: 'x', input: z.object({}), output: z.object({}) }),
+        (_, ctx) => {
+          ctx.emit(logged, payload as never)
+          return {}
+        },
+      )
+    interface Line {
+      level: number
+      topic?: string
+      problems?: string[]
+      msg?: string
+    }
+    const lines: Line[] = []
+    const log = pino({ level: 'info' }, { write: (s: string) => lines.push(JSON.parse(s) as Line) })
+    const { host, bus } = hostFor(
+      [
+        plugin('a', {
+          actions: [
+            emits('a.extra', { id: 'h1', count: 1, note: 'synthetic text' }),
+            emits('a.wrongType', { id: 'h1', count: 'one' }),
+            emits('a.fine', { id: 'h1', count: 1 }),
+          ],
+          events: [logged],
+        }),
+      ],
+      log,
+    )
+    const seen: unknown[] = []
+    bus.subscribe(['a.*'], (e) => seen.push(e.payload))
+    expect(await host.call('a.extra', {})).toMatchObject({ ok: false, status: 500 })
+    expect(await host.call('a.wrongType', {})).toMatchObject({ ok: false, status: 500 })
+    expect(seen).toEqual([])
+    const refused = lines.filter((l) => l.msg === 'event refused')
+    expect(refused.map((l) => [l.level, l.topic, l.problems])).toEqual([
+      [50, 'a.logged', ['note: not in the schema']],
+      [50, 'a.logged', ['count: expected number']],
+    ])
+    // The log names fields, never their values.
+    expect(JSON.stringify(lines)).not.toContain('synthetic text')
+    expect(await host.call('a.fine', {})).toEqual({ ok: true, output: {} })
+    expect(seen).toEqual([{ id: 'h1', count: 1 }])
   })
 
   it('treats ActionError from the SDK as expected', () => {

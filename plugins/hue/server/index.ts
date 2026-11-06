@@ -17,7 +17,17 @@ import {
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { stateHex } from '../colour.ts'
-import { apply, dashboard, mood, paint, set, status, updated, type Dashboard } from '../contract.ts'
+import {
+  apply,
+  dashboard,
+  mood,
+  paint,
+  roomSwitched,
+  set,
+  status,
+  updated,
+  type Dashboard,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
@@ -129,6 +139,7 @@ export function huePlugin(opts: HueOptions = {}) {
   /**
    * A room seen on gets an on-since time, kept until it's seen off; then its alert
    * ends, so the next time it's on the timer (and any "keep on") starts afresh, as in v0.1.
+   * Each change sends hue.roomSwitched.
    */
   async function track(ctx: PluginContext, groups: Groups): Promise<void> {
     const known = new Map((await roomRows(ctx)).map((r) => [r.room, r]))
@@ -140,11 +151,13 @@ export function huePlugin(opts: HueOptions = {}) {
         if (row === undefined) continue
         await ctx.db.delete(onSince).where(eq(onSince.room, id))
         await ctx.alerts.resolve(onTooLong, id)
+        ctx.emit(roomSwitched, { roomId: id, type: g.type, on: false, at: now })
       } else if (row === undefined) {
         await ctx.db
           .insert(onSince)
           .values({ room: id, name: g.name, since: now })
           .onConflictDoNothing()
+        ctx.emit(roomSwitched, { roomId: id, type: g.type, on: true, at: now })
       } else if (row.name !== g.name) {
         await ctx.db.update(onSince).set({ name: g.name }).where(eq(onSince.room, id))
       }
@@ -518,7 +531,7 @@ export function huePlugin(opts: HueOptions = {}) {
         return await refresh(ctx)
       }),
     ],
-    events: [updated],
+    events: [updated, roomSwitched],
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.
     terms: () =>

@@ -4,7 +4,9 @@
 // assistant and Telegram all call actions through here.
 import {
   ActionError,
+  checkPayload,
   ownerOf,
+  PayloadError,
   type ActionImpl,
   type EventContract,
   type OwnerProfile,
@@ -172,8 +174,9 @@ export class PluginHost {
    */
   context(pluginId: string, signal: AbortSignal, call?: CallSite): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
+    const log = this.#log.child({ plugin: pluginId })
     return {
-      log: this.#log.child({ plugin: pluginId }),
+      log,
       signal,
       now: this.#now,
       owner: () => {
@@ -185,7 +188,14 @@ export class PluginHost {
         if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
           throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)
         }
-        this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
+        // A payload outside its schema (an unknown, missing or ill-typed field) is a bug: it
+        // fails loudly in the portal's log, and nothing reaches widgets or listeners (#205).
+        const checked = checkPayload(event, payload)
+        if (!checked.ok) {
+          log.error({ topic: event.topic, problems: checked.problems }, 'event refused')
+          throw new PayloadError(event.topic, checked.problems)
+        }
+        this.#bus.publish(event.topic, checked.payload, { retain: event.retain })
       },
       ai: this.#ai.forPlugin(pluginId, signal, call),
       db: this.#db,

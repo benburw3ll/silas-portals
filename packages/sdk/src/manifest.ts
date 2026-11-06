@@ -41,6 +41,12 @@ export interface PluginManifest {
    * `knows.dailyLine` hook in definePlugin(); `pnpm check` refuses one without.
    */
   master?: PortalMaster
+  /**
+   * Set only when the portal declares no named event (ADR-0026, #205): one sentence on why
+   * nothing happens in it that another portal, an automation or a nudge would wait for.
+   * `pnpm check` asks every plugin for a named event or this.
+   */
+  noNamedEvents?: string
 }
 
 export function defineManifest(manifest: PluginManifest): PluginManifest {

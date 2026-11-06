@@ -34,6 +34,8 @@ describe('scaffoldPlugin', () => {
 
     const contract = await readFile(join(dir, 'sleep-log', 'contract.ts'), 'utf8')
     expect(contract).toContain("name: 'sleep-log.status'")
+    // One named event besides the widget's (ADR-0026), which pnpm check asks every plugin for.
+    expect(contract).toContain("topic: 'sleep-log.refreshed'")
     const ui = await readFile(join(dir, 'sleep-log', 'ui', 'index.tsx'), 'utf8')
     expect(ui).toContain('family="panel"')
     expect(ui).toContain('title={manifest.name}')
@@ -65,6 +67,7 @@ describe('scaffoldPlugin', () => {
       expect(await read(f.slice('sleep-log/'.length))).not.toMatch(/__[A-Z]+__|\/\/#/)
     expect(await read('manifest.ts')).toContain('devOnly: true')
     expect(await read('server/index.ts')).toContain("command: 'sleep_log'")
+    expect(await read('server/index.ts')).toContain('ctx.emit(added, { day, count:')
     expect(await read('migrations/20260102030405_init/migration.sql')).toContain(
       'CREATE TABLE `sleep_log_days`',
     )

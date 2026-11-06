@@ -11,6 +11,7 @@ import {
   connect,
   dashboard,
   data,
+  recoveryScored,
   refresh,
   Snapshot,
   updated,
@@ -76,6 +77,24 @@ async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
 const lastGood = (prev: Snapshot | null): Data | undefined =>
   prev?.status === 'ok' ? prev : prev !== null && 'last_good' in prev ? prev.last_good : undefined
 
+/**
+ * whoop.recoveryScored's payload when `snap` has a scored recovery that `prev` (or the last good
+ * data it kept) didn't, else null.
+ */
+function newlyScored(
+  prev: Snapshot | null,
+  snap: Snapshot,
+  now: Date,
+): { cycleId: string; at: string } | null {
+  if (snap.status !== 'ok') return null
+  const { cycle_id: id, score_state: state, created_at: created } = snap.recovery
+  if (id === null || state !== 'SCORED') return null
+  const before = lastGood(prev)?.recovery
+  if (before?.score_state === 'SCORED' && String(before.cycle_id) === String(id)) return null
+  const at = Date.parse(created ?? '')
+  return { cycleId: String(id), at: new Date(Number.isNaN(at) ? now : at).toISOString() }
+}
+
 const isStale = (s: Stored | null, now: Date) =>
   s === null || now.getTime() - Date.parse(s.savedAt) >= STALE_MS
 
@@ -98,6 +117,8 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
       await api.ready()
       const snap = await snapshot((path) => api.get(path), ctx.now())
       await store(ctx, snap)
+      const scored = newlyScored(prev, snap, ctx.now())
+      if (scored !== null) ctx.emit(recoveryScored, scored)
       ctx.log.info({ days: snap.history.length }, 'WHOOP fetched')
     } catch (err) {
       if (ctx.signal.aborted) throw err
@@ -220,7 +241,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
         return { connected: result.ok, message: result.message }
       }),
     ],
-    events: [updated],
+    events: [updated, recoveryScored],
     jobs: [
       defineJob({
         name: 'whoop.fetch',

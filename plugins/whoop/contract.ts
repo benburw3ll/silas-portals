@@ -4,7 +4,7 @@
 //
 // The snapshot keeps v0.1's data\whoop\latest.json shape and field names exactly, so the
 // assistant reads the same thing it did through v0.1's whoop_data tool.
-import { defineAction, defineEvent } from '@silas/sdk'
+import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 const num = z.number().nullable()
@@ -130,4 +130,17 @@ export const updated = defineEvent({
   topic: 'whoop.updated',
   description: 'Sent when the snapshot changes: a fetch, an import or a sign-in.',
   payload: z.object({ at: z.iso.datetime(), status: z.string() }),
+})
+
+export const recoveryScored = defineEvent({
+  topic: 'whoop.recoveryScored',
+  description:
+    'Sent once when a fetch finds a newly scored recovery, usually soon after waking. Carries the cycle id, never the score: whoop.data has it.',
+  payload: z.object({
+    /** WHOOP's cycle id, as whoop.data gives it. */
+    cycleId: EventId,
+    /** When WHOOP made the recovery, if it says; else when the fetch found it. */
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })

@@ -131,11 +131,32 @@ describe('writing', () => {
 
   it('ends the day: perfect only with everything due but the optional, logged, streak kept', async () => {
     const s = await setup()
-    for (const item of ['oats', 'eggs', 'chicken']) await s.run('meal.check', { item })
-    expect(await s.run('meal.end_day', {})).toEqual({
+    const f = s.make()
+    const run = async (name: string, input: object = {}) =>
+      await s.action(name).run(s.action(name).contract.input.parse(input), f.ctx)
+    for (const item of ['oats', 'eggs', 'chicken']) await run('meal.check', { item })
+    expect(await run('meal.end_day', {})).toEqual({
       ok: true,
       result: 'Ended Wed (2026-03-04). Perfect day: True. Streak: 3. Now on Thu.',
     })
+    const named = f.emitted.filter((e) => e.topic !== 'meal.updated')
+    const at = NOW.toISOString()
+    expect(named).toEqual([
+      ...['oats', 'eggs', 'chicken'].map(() => ({
+        topic: 'meal.checked',
+        payload: {
+          itemId: expect.any(String) as unknown,
+          day: 'Wed',
+          done: true,
+          pinned: false,
+          at,
+        },
+      })),
+      {
+        topic: 'meal.dayEnded',
+        payload: { date: '2026-03-04', day: 'Wed', perfect: true, streak: 3, at },
+      },
+    ])
     const d = await s.dash()
     expect(d).toMatchObject({ cur: 'Thu', streak: 3, loggedDays: 2 })
     expect(d.split.find((x) => x.name === 'Push')?.on).toBe(true)
