@@ -383,11 +383,26 @@ function LimitsCard({ draft, setDraft }: DraftProps) {
   )
 }
 
+/** The long-message length core accepts (settings.ts). */
+const LONG = { min: 50, max: 4000 } as const
+
+/** Analysis words from the comma-separated field, as the strict PATCH takes them. */
+const parseWords = (text: string): string[] =>
+  text
+    .split(',')
+    .map((w) => w.trim().slice(0, 40))
+    .filter((w) => w !== '')
+    .slice(0, 30)
+
 /** When a message runs on the larger model instead of the chat model (#139). */
 function EscalationFields({ draft, setDraft }: DraftProps) {
   const esc = draft.escalation
-  // The words as typed; the draft gets the cleaned list.
-  const [words, setWords] = useState(esc.words.join(', '))
+  // The words as typed, while they still say what the draft holds; after a reset or a save the
+  // field follows the draft again.
+  const [typed, setTyped] = useState(esc.words.join(', '))
+  const words = parseWords(typed).join('\n') === esc.words.join('\n') ? typed : esc.words.join(', ')
+  // The length as typed while it is being edited: the draft only takes a value in range.
+  const [long, setLong] = useState<string | null>(null)
   const set = (patch: Partial<AssistantSettings['escalation']>) => {
     setDraft({ ...draft, escalation: { ...esc, ...patch } })
   }
@@ -411,14 +426,8 @@ function EscalationFields({ draft, setDraft }: DraftProps) {
             disabled={!esc.on}
             onChange={(e) => {
               const text = e.currentTarget.value
-              setWords(text)
-              set({
-                words: text
-                  .split(',')
-                  .map((w) => w.trim().slice(0, 40))
-                  .filter((w) => w !== '')
-                  .slice(0, 30),
-              })
+              setTyped(text)
+              set({ words: parseWords(text) })
             }}
           />
         </label>
@@ -426,13 +435,19 @@ function EscalationFields({ draft, setDraft }: DraftProps) {
           Long message (characters)
           <input
             type="number"
-            min={50}
-            max={4000}
+            min={LONG.min}
+            max={LONG.max}
             step={50}
             disabled={!esc.on}
-            value={esc.longChars}
+            value={long ?? esc.longChars}
             onChange={(e) => {
-              set({ longChars: Number.parseInt(e.currentTarget.value, 10) || 0 })
+              const text = e.currentTarget.value
+              setLong(text)
+              const n = Number.parseInt(text, 10)
+              if (n >= LONG.min && n <= LONG.max) set({ longChars: n })
+            }}
+            onBlur={() => {
+              setLong(null)
             }}
           />
         </label>

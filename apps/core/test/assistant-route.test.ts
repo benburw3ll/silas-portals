@@ -3,6 +3,7 @@ import type { ToolRun, TurnResult } from '../src/assistant/loop.ts'
 import {
   routeTurn,
   shouldRetry,
+  startsSticky,
   STICKY_MS,
   type RouteInput,
   type RouteReason,
@@ -58,6 +59,22 @@ describe('routeTurn', () => {
   ]
   it.each(cases)('%s', (_, input, model, reason) => {
     expect(routeTurn({ text: '', settings, now: NOW, ...input })).toEqual({ model, reason })
+  })
+})
+
+describe('startsSticky', () => {
+  const cases: [string, RouteReason, boolean, boolean][] = [
+    ['a plain turn', 'plain', false, false],
+    ['analysis words', 'analysis', false, true],
+    ['a long message', 'long', false, true],
+    ['many portals', 'portals', false, true],
+    ['a retry', 'retry', false, true],
+    ['/think', 'explicit', false, true],
+    ['a model picked in Try it', 'explicit', true, false],
+    ['a sticky turn does not renew itself', 'sticky', false, false],
+  ]
+  it.each(cases)('%s', (_, reason, picked, keeps) => {
+    expect(startsSticky({ model: SONNET, reason }, picked)).toBe(keeps)
   })
 })
 

@@ -153,6 +153,29 @@ describe('model routing (#139)', () => {
     })
     expect(models(t)).toEqual([HAIKU, SONNET])
   })
+
+  it('keeps the first answer when the caps refuse the retry', async () => {
+    const t = await appWith(script({ text: 'Partial', stop: 'max_tokens' }))
+    await t.assistant.store.update({ model: { maxTokens: 16_000 } })
+    // $0.95 spent: Haiku's worst case fits under $1 a day, Sonnet's ($0.16) does not.
+    t.db.sqlite.exec(
+      `INSERT INTO ai_usage (at, day, source, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, usd, stop, estimated)
+       VALUES ('${new Date().toISOString()}', '${new Date().toISOString().slice(0, 10)}', 'core:other', 'claude-sonnet-5-5', 0, 0, 0, 0, 0.95, 'end_turn', 0)`,
+    )
+    expect(await ask(t, 'which rooms')).toMatchObject({
+      text: 'Partial …(cut short)',
+      stop: 'cut-short',
+      model: HAIKU,
+      reason: 'plain',
+    })
+    expect(models(t)).toEqual([HAIKU])
+  })
+
+  it('does not carry a model picked in "Try it" over to the next message', async () => {
+    const t = await appWith(() => ({ text: 'Sure.' }))
+    await t.host.call('assistant.ask', { text: 'hello', model: SONNET })
+    expect(await ask(t, 'and now?')).toMatchObject({ model: HAIKU, reason: 'plain' })
+  })
 })
 
 describe('the tool loop', () => {

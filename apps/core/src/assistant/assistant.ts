@@ -19,7 +19,7 @@ import {
   userTurn,
   type ToolGroup,
 } from './prompt.ts'
-import { routeTurn, shouldRetry, type Route, type RouteReason } from './route.ts'
+import { routeTurn, shouldRetry, startsSticky, type Route, type RouteReason } from './route.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
@@ -164,17 +164,28 @@ export class Assistant {
       now: at,
     })
     const deps = { ai: this.#ai, host: this.#host, log: this.#log }
+    // A photo that reached the chat is something the owner already got: a retry would take and
+    // send another (and wake the camera again), so it doesn't run.
+    const sent = { photo: false }
+    const send = opts.sendPhoto
+    const sendPhoto: PhotoSender | null =
+      send === undefined
+        ? null
+        : async (photo, caption) => {
+            sent.photo = true
+            await send(photo, caption)
+          }
     const input = {
       prompt: this.prompt(settings),
       settings,
       history: await this.#memory.recent(channel, chat, turns),
       message: userTurn(text, at, profile.timeZone, opts.quoted),
       signal,
-      sendPhoto: opts.sendPhoto ?? null,
+      sendPhoto,
     }
     let result = await runTurn(deps, { ...input, model: route.model })
     let answered: Route = route
-    if (!signal.aborted && shouldRetry(route, result, settings)) {
+    if (!signal.aborted && !sent.photo && shouldRetry(route, result, settings)) {
       // Once more on the escalation model, from the same history without the chat model's
       // blocks. It is a second call reserved against the caps like any other; if it can't run
       // or stops before doing anything, the first answer stands.
@@ -203,7 +214,11 @@ export class Assistant {
     if (!endedEarly(result.stop) || result.ran.length > 0) {
       await this.#memory.countAsk(day, at)
       await this.#memory.remember(channel, chat, text, result.text, turns, at)
-      await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
+      // Only a real signal starts the sticky window: never a sticky turn (it would renew
+      // itself) or a model picked in "Try it".
+      if (startsSticky(answered, opts.model !== undefined)) {
+        await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
+      }
     }
     // Counts and names only: the message and answer are the owner's.
     this.#log.info(

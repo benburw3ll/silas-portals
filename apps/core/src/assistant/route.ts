@@ -83,6 +83,15 @@ export function routeTurn(input: RouteInput): Route {
 }
 
 /**
+ * Whether a turn's model is kept for stickiness: only after a real signal (analysis words, a long
+ * message, many portals, a retry, or /think). A sticky turn never renews its own window, and a
+ * model picked by hand for one message ("Try it") doesn't carry over, so a follow-up chain lasts
+ * at most `STICKY_MS` from the last real signal.
+ */
+export const startsSticky = (route: Route, picked: boolean): boolean =>
+  route.reason !== 'plain' && route.reason !== 'sticky' && !(route.reason === 'explicit' && picked)
+
+/**
  * Whether a chat-model turn runs once more on the escalation model: it was refused, cut short,
  * or used every tool round before answering, and no write went through. A write that is done,
  * or may be (`unsure`), keeps the answer as it is, so no write ever runs twice.
