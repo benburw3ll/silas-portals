@@ -118,8 +118,12 @@ export class CapsStore {
     return readCaps(row?.value)
   }
 
-  /** Changes some caps; throws a CapsError if the result doesn't fit. Returns before and after. */
-  async update(patch: unknown, at = new Date()): Promise<{ before: Caps; after: Caps }> {
+  /** Changes some caps; rejects with a CapsError if the result doesn't fit. */
+  update(patch: unknown, at = new Date()): Promise<{ before: Caps; after: Caps }> {
+    return Promise.resolve().then(() => this.#update(patch, at))
+  }
+
+  #update(patch: unknown, at: Date): { before: Caps; after: Caps } {
     const parsed = CapsPatch.safeParse(patch)
     if (!parsed.success) {
       const issue = parsed.error.issues[0]

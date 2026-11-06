@@ -163,7 +163,9 @@ async function run(args: readonly string[]): Promise<number> {
     const { before, after } = await setCaps(config, rest.slice(1))
     const was = formatCaps(before)
     for (const [i, line] of formatCaps(after).entries()) {
-      console.log(line === was[i] ? line : `${line}   (was: ${was[i] ?? ''})`)
+      // "monthly  $20.00   (was $15.00)"
+      const old = (was[i] ?? '').replace(/^\S+\s+/, '')
+      console.log(line === was[i] ? line : `${line}   (was ${old})`)
     }
     if (raisesCaps(before, after)) console.log('\nA cap was raised. A running core uses it next.')
     return 0
