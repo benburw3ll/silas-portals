@@ -9,6 +9,7 @@ import { AssistantPage } from './AssistantPage.tsx'
 const SETTINGS: AssistantSettings = {
   name: 'Silas',
   voice: '',
+  coach: { tone: 'gentle' },
   rules: [{ id: 'r1', text: 'Keep it short.', on: true, from: 'chat', added: '2026-11-01' }],
   tools: {},
   limits: { asksPerDay: 50, memoryTurns: 6 },
@@ -25,7 +26,7 @@ const SETTINGS: AssistantSettings = {
 /** Core's prompt for some settings, the way it lists rules and tools (synthetic). */
 const systemFor = (s: AssistantSettings) =>
   [
-    `You are ${s.name}, Sam's assistant in Silas Portals.`,
+    `You are ${s.name}, Sam's coach for focus, routines and habits. Your tone is ${s.coach.tone}.`,
     `- Lights: room lights: ${s.tools['lights.set'] === false ? '' : 'lights_set, '}lights_status`,
     '',
     "Sam's own rules:",
@@ -35,7 +36,7 @@ const systemFor = (s: AssistantSettings) =>
 const viewFor = (s: AssistantSettings): AssistantView => ({
   settings: s,
   updatedAt: '2026-11-03T12:00:00.000Z',
-  coreRules: ["Sam won't name the area."],
+  coreRules: ["Sam won't name the portal."],
   groups: [
     {
       key: 'lights',
@@ -245,7 +246,7 @@ describe('the Assistant tab', () => {
       '[Tuesday, November 3, 2026 at 12:00 PM]\n<the message>',
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
-    expect(screen.getByText("Sam won't name the area.")).toBeTruthy()
+    expect(screen.getByText("Sam won't name the portal.")).toBeTruthy()
     expect(await screen.findByText('experimental: It uses an unofficial API.')).toBeTruthy()
     const bot = await screen.findByText('Core’s bot')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
@@ -295,16 +296,18 @@ describe('the Assistant tab', () => {
     expect(core.patches).toEqual([])
   })
 
-  it('renames the assistant and gives it a voice on one line', async () => {
+  it('renames the assistant, picks its tone and gives it a voice on one line', async () => {
     const core = show()
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Ada' } })
+    fireEvent.change(screen.getByLabelText('Tone'), { target: { value: 'direct' } })
     fireEvent.change(screen.getByLabelText(/^Voice/), { target: { value: 'Dry\n and brief.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => {
-      expect(prompt().textContent).toContain("You are Ada, Sam's assistant")
+      expect(prompt().textContent).toContain("You are Ada, Sam's coach")
     })
+    expect(prompt().textContent).toContain('Your tone is direct.')
     expect(core.patches).toEqual([
-      expect.objectContaining({ name: 'Ada', voice: 'Dry and brief.' }),
+      expect.objectContaining({ name: 'Ada', voice: 'Dry and brief.', coach: { tone: 'direct' } }),
     ])
   })
 

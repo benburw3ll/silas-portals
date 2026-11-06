@@ -100,7 +100,8 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 The assistant is part of core, not a plugin (ADR-0011): it reaches every area through actions, as Claude tools. It came over from v0.1's hub in M3. Since M8 there is no bridge to v0.1 (ADR-0002's `legacy.*` actions are gone), so plugins' actions are all it has.
 
 - **Settings** (`src/assistant/settings.ts`, ported from v0.1's `hub/rules.mjs`):
-  - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
+  - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added. A built-in one still as shipped reads with its current text (the style rule became door-neutral in #144);
+  - the coach's tone, `coach.tone`: `gentle` (default), `steady` or `direct`;
   - tools switched off, by action name;
   - limits: `asksPerDay` (1–500, default 50), `memoryTurns` (0–20, default 6) and `turnSeconds` (15–600, default 120), how long one Telegram turn may run before it is stopped and the owner told what already ran (#194);
   - the model: Haiku 5.5 for a plain message and Sonnet 5.5 when one needs more (`src/assistant/route.ts`, #139), at effort `low` with 4,096 max tokens;
@@ -108,7 +109,9 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
 
   Stored settings are read leniently, cleaned the way v0.1 does it, and `PATCH /v1/assistant` is strict.
 
-- **The prompt** (`src/assistant/prompt.ts`) is v0.1's `buildSystem()`. Tools are listed by area, one per plugin with tools, from its manifest's name and description, in the plugins' order; the assistant's own come last.
+- **The prompt** (`src/assistant/prompt.ts`, `buildSystem()`) frames Silas as the owner's coach for focus, routines and habits (#144): its name and tone, then the portals, each reached only through its tools, listed from the manifest's name and description in the plugins' order (the assistant's own come last). Then the built-in rules (`CORE_RULES`): the coach's (brief, one suggestion at a time, encouraging and never shaming, one small next step, at most one question, saying less in a turn Silas starts), v0.1's routing rules, never claiming what a tool didn't confirm, and rules only on the owner's explicit "from now on …". A line that names one of core's own tools drops out while that tool is off: the rules line, and the proposals line until #148 builds its tool. "Remember …" saves no rule: Silas says memory is coming (#152).
+  - **Tone** (`coach.tone`): `gentle` (default), `steady` or `direct`, each one fixed sentence (`TONES`) that keeps every rule.
+  - The owner's voice and own rules come after the built-in rules, framed so they can't override them. The door a message came through is named in its user turn ("…, via Telegram]"), never in the system prompt, so the cached prefix is the same for every door.
   - Differences from v0.1: tool names are action names (`hue_set`, `assistant_rules`); "succeeded" replaces "returned ok:true"; and one line gives the profile's time zone and units.
 - **`assistant.rules`** is v0.1's `bot_rules` tool: list, add (a repeat switches the rule back on) and switch rules. The assistant's actions use the scope `plugin:assistant`, which only admins hold.
 - **The tool loop** (`src/assistant/loop.ts`) is v0.1's `hAsk()`:
@@ -125,7 +128,7 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
     - a turn that stops after a tool ran says why, then what ran: done, may be done, tried but failed, looked up. The stops are a cap, an AI error, and the turn's signal (a time limit, or core stopping). Chat memory keeps that reply, so asking again doesn't repeat a write. A cancelled turn drops the AI call in flight and leaves a running tool to finish.
   - Each round is one `AiService.converse()` call charged to `core:assistant`, under the per-caller cap.
 - **Chat memory** (`assistant_messages`) keeps the last `memoryTurns` questions and answers of each chat, as text only, so it survives restarts. Tool calls and thinking are never kept. `/reset` clears a chat.
-- **Name and voice** (ADR-0018): the assistant is called Silas until the owner names it otherwise on the hub's Assistant page, and an optional voice says how it sounds. The name opens the prompt ("You are Silas, <owner>'s assistant in Silas Portals…") and core's own Telegram replies (`/start`, `/help`); the voice is added to the prompt, and shapes how it writes, never what it reports.
+- **Name and voice** (ADR-0018): the assistant is called Silas until the owner names it otherwise on the hub's Assistant page, and an optional voice says how it sounds. The name opens the prompt ("You are Silas, <owner>'s coach for focus, routines and habits…") and core's own Telegram replies (`/start`, `/help`); the voice is added to the prompt after the rules, and shapes how it sounds, never what it reports.
 - **The daily limit** counts answered questions on the owner's day, across every channel.
 - **The hub's "Try it" box** is `assistant.ask { text }` and `assistant.reset`, one chat on the `hub` channel. Neither is a tool.
 - **Logs** record tool names, ok or error, lengths, rounds, cost and durations (and a chat photo's outcome and size), never message, answer or tool text, or a photo.

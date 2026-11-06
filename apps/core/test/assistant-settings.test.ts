@@ -6,21 +6,25 @@ import {
   ActionError,
   type ActionImpl,
 } from '@silas/sdk'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { AssistantActions } from '../src/assistant/actions.ts'
+import { AssistantActions, rulesAction } from '../src/assistant/actions.ts'
 import {
   buildSystem,
   claudeTools,
+  EXPLICIT_RULES,
   MAX_STRICT_OPTIONAL,
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
+  NEVER_CLAIM,
   strictCost,
+  TONES,
   toolGroups,
   userTurn,
 } from '../src/assistant/prompt.ts'
 import {
   cleanSettings,
+  COACH_TONES,
   defaultSettings,
   MAX_RULES,
   type AssistantSettings,
@@ -193,6 +197,21 @@ describe('cleanSettings (v0.1’s clean())', () => {
     })
     expect(s.aboutMe).toBe(false)
     expect([s.name, s.voice]).toEqual(['Silas', ''])
+    expect(s.coach).toEqual({ tone: 'gentle' })
+  })
+
+  it('reads an unknown tone as gentle, and the old door-bound style rule as the new one', () => {
+    const old =
+      'Write for a Telegram chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly.'
+    const saved = cleanSettings(
+      { rules: [{ id: 'default-2', text: old, from: 'default' }], coach: { tone: 'stern' } },
+      TODAY,
+    )
+    expect(saved.rules[0]?.text).toMatch(/^Write for a chat: plain and brief/)
+    expect(saved.coach).toEqual({ tone: 'gentle' })
+    // One the owner made their own stays as it is.
+    const edited = cleanSettings({ rules: [{ id: 'default-2', text: old, from: 'hub' }] }, TODAY)
+    expect(edited.rules[0]?.text).toBe(old)
   })
 })
 
@@ -397,7 +416,7 @@ describe('buildSystem', () => {
     })
     const groups = toolGroups({ plugins: PLUGINS, actions: ACTIONS, settings })
     const system = buildSystem(groups, settings, owner)
-    expect(system).toMatch(/^You are Silas, Sam's assistant in Silas Portals\. Sam reaches you /)
+    expect(system).toMatch(/^You are Silas, Sam's coach for focus, routines and habits\. /)
     expect(system).not.toContain('Your voice')
     expect(system).not.toContain('- Lamp:')
     expect(system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
@@ -418,8 +437,8 @@ describe('buildSystem', () => {
       settingsWith({ rules: [{ id: 'a', text: 'Be kind.', on: true, from: 'hub', added: TODAY }] }),
       nameless,
     )
-    expect(plain).toMatch(/^You are Silas, the owner's assistant/)
-    expect(plain).toContain("\n- The owner won't name the area.")
+    expect(plain).toMatch(/^You are Silas, the owner's coach/)
+    expect(plain).toContain("\n- The owner won't name the portal.")
     expect(plain).toContain("\n\nThe owner's own rules (follow these too")
     expect(plain).not.toContain('Likes tea.')
     expect(buildSystem(groups, settingsWith({ aboutMe: true }), nameless)).toContain(
@@ -431,6 +450,80 @@ describe('buildSystem', () => {
     expect(userTurn('Lights off', new Date('2026-11-03T18:05:00Z'), 'Europe/Oslo')).toBe(
       '[Tuesday, November 3, 2026 at 7:05 PM]\nLights off',
     )
+  })
+})
+
+describe('the coach prompt (#144)', () => {
+  const owner = testProfile({ name: 'Sam' })
+  // Core's own rules tool, so its line is in the prompt.
+  const RULES = implement(rulesAction, () => ({}))
+  const system = (patch: Partial<AssistantSettings> = {}) => {
+    const settings = { ...defaultSettings(TODAY), ...patch }
+    return buildSystem(
+      toolGroups({ plugins: PLUGINS, actions: [...ACTIONS, RULES], settings }),
+      settings,
+      owner,
+    )
+  }
+
+  it('frames Silas as a coach across the portals, naming no door and no widget', () => {
+    // The default settings, with the built-in style rules.
+    const text = system()
+    expect(text).toMatch(
+      /^You are Silas, Sam's coach for focus, routines and habits\. Your tone is gentle: .+\n\nYou coach Sam across the portals of Silas Portals, .+ you reach each portal only through its tools:\n- Lamp: /,
+    )
+    expect(text).not.toMatch(/widget|butler|telegram/i)
+    expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
+    // The proposals line waits for #148's tool, and "remember …" saves no rule until #152.
+    expect(text).not.toContain('assistant_propose')
+    expect(text).toContain('"Remember …" asks you to keep a fact, not to follow a new rule')
+  })
+
+  it('keeps the never-claim, explicit-rules and never-shame lines with every tone', () => {
+    for (const tone of COACH_TONES) {
+      const text = system({ coach: { tone } })
+      expect(text).toContain(TONES[tone])
+      expect(TONES[tone]).not.toMatch(/shame|guilt|blame|lazy|fail/i)
+      expect(text).toContain(`\n- ${NEVER_CLAIM}\n`)
+      expect(text).toContain(`\n- ${EXPLICIT_RULES.replaceAll('{owner}', 'Sam')}\n`)
+      expect(text).toContain('Never shame, guilt or lecture Sam: a missed goal is information')
+    }
+  })
+
+  it('changes only the tone’s own sentence when the tone changes', () => {
+    const gentle = system()
+    const direct = system({ coach: { tone: 'direct' } })
+    expect(direct).not.toBe(gentle)
+    expect(direct.replace(TONES.direct, TONES.gentle)).toBe(gentle)
+  })
+
+  it('opens with a new name, and puts the voice after the rules, unable to override them', () => {
+    const text = system({ name: 'Ada', voice: 'Dry and brief.' })
+    expect(text).toMatch(/^You are Ada, Sam's coach/)
+    expect(text).not.toContain('You are Silas')
+    const voice = text.indexOf('Your voice, in Sam')
+    expect(voice).toBeGreaterThan(text.indexOf(`- ${NEVER_CLAIM}`))
+    expect(text.slice(voice)).toMatch(/^[^\n]*never overrides the rules above\): Dry and brief\./)
+  })
+
+  it('sends a byte-identical system prompt and tools across turns; the door goes in the turn', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2030-03-04T10:00:00Z'))
+      const t = await testApp({ plugins: [LAMP], respond: () => ({ text: 'Done.' }) })
+      await t.assistant.ask('telegram', 'c1', 'lamp?', AbortSignal.timeout(10_000))
+      vi.setSystemTime(new Date('2030-03-04T15:30:00Z'))
+      await t.assistant.ask('hub', 'hub', 'the lamp again', AbortSignal.timeout(10_000))
+      const sent = t.fakeAi.requests.filter((p) => p.output_config?.format === undefined)
+      expect(sent).toHaveLength(2)
+      const [first, second] = sent.map((p) => JSON.stringify({ tools: p.tools, system: p.system }))
+      expect(first).toBe(second)
+      expect(first).not.toMatch(/telegram|the hub|2030/i)
+      expect(JSON.stringify(sent[0]?.messages)).toContain('at 10:00 AM, via Telegram]')
+      expect(JSON.stringify(sent[1]?.messages)).toContain('at 3:30 PM, via the hub]')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -456,7 +549,9 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)
     expect(view.userTurn).toMatch(/^\[.+\]\n<the message>$/)
-    expect(view.coreRules).toHaveLength(7)
+    // The "Always follows" card: the built-in rules exactly as the prompt states them.
+    expect(view.coreRules.length).toBeGreaterThan(5)
+    for (const rule of view.coreRules) expect(view.system).toContain(`\n- ${rule}\n`)
   })
 
   it('changes settings with a strict PATCH, and the prompt follows', async () => {
@@ -467,9 +562,11 @@ describe('/v1/assistant and assistant.rules', () => {
     expect((await patch({ rules: [{ text: 'two\nlines' }] })).status).toBe(400)
     expect((await patch({ name: ' ' })).status).toBe(400)
     expect((await patch({ voice: 'two\nlines' })).status).toBe(400)
+    expect((await patch({ coach: { tone: 'harsh' } })).status).toBe(400)
     const res = await patch({
       name: 'Ada',
       voice: 'Dry, warm and brief.',
+      coach: { tone: 'direct' },
       rules: [{ text: 'Answer in one line.' }],
       limits: { memoryTurns: 2 },
       tools: { 'assistant.rules': false },
@@ -485,7 +582,9 @@ describe('/v1/assistant and assistant.rules', () => {
     ])
     expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2, turnSeconds: 120 })
     expect(view.system).toMatch(/^You are Ada, /)
-    expect(view.system).toContain('never what you report): Dry, warm and brief.')
+    expect(view.system).toContain('never overrides the rules above): Dry, warm and brief.')
+    expect(view.settings.coach).toEqual({ tone: 'direct' })
+    expect(view.system).toContain(TONES.direct)
     expect(view.system).toContain('- Answer in one line.')
     expect(view.system).not.toContain('assistant_rules')
   })

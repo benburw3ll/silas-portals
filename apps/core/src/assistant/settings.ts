@@ -1,5 +1,5 @@
 // The assistant's settings (ADR-0011), ported from v0.1's hub/rules.mjs: its name and voice
-// (ADR-0018), the owner's rules, the tools switched off, the limits and the model. Stored rows
+// (ADR-0018), the coach's tone (#144), the owner's rules, the tools switched off, the limits and the model. Stored rows
 // are read leniently, cleaned the way v0.1's clean() does it (fields no longer used, such as the migration's `areas`, are dropped),
 // so a hand edit never stops the assistant. Changes over HTTP are checked strictly.
 import { AI_EFFORTS, AI_MODELS, QUALIFIED_NAME, type AiEffort, type AiModel } from '@silas/sdk'
@@ -27,11 +27,18 @@ export const DEFAULT_NAME = 'Silas'
 export const MAX_NAME_LEN = 64
 export const MAX_VOICE_LEN = 500
 
+/** How Silas coaches (#144): each is one fixed sentence in the prompt (`TONES` in prompt.ts). */
+export const COACH_TONES = ['gentle', 'steady', 'direct'] as const
+export type CoachTone = (typeof COACH_TONES)[number]
+export const DEFAULT_TONE: CoachTone = 'gentle'
+
 export interface AssistantSettings {
   /** What the assistant is called: in its prompt, its Telegram texts and the bot's profile. */
   name: string
   /** How it sounds, in the owner's words; empty for no particular voice. */
   voice: string
+  /** The coach's tone, picked from fixed ones so none can turn shaming. */
+  coach: { tone: CoachTone }
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
@@ -120,9 +127,24 @@ export const DEFAULT_RULES: readonly Pick<Rule, 'id' | 'text'>[] = [
   },
   {
     id: 'default-2',
-    text: 'Write for a Telegram chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly.',
+    text: 'Write for a chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly.',
   },
 ]
+
+/**
+ * Built-in rules whose text changed since a home saved them (#144: door-neutral), by id: a saved
+ * one still word for word as shipped reads as the new text; one the owner edited stays theirs.
+ */
+const OLD_DEFAULT_TEXT: Readonly<Record<string, string>> = {
+  'default-2':
+    'Write for a Telegram chat: plain and brief, one to three short sentences or a short bullet list, no headers or tables. **Bold** is fine sparingly.',
+}
+
+/** A rule's text, the built-in one's new wording when it is still as shipped. */
+function ruleText(id: string, from: RuleSource, text: string): string {
+  if (from !== 'default' || OLD_DEFAULT_TEXT[id] !== text) return text
+  return DEFAULT_RULES.find((r) => r.id === id)?.text ?? text
+}
 
 const RULE_ID = /^[\w-]{1,40}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
@@ -159,11 +181,12 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       let id = RULE_ID.test(str(r.id)) ? str(r.id) : newRuleId()
       while (ids.has(id)) id = newRuleId()
       ids.add(id)
+      const from = oneOf(RULE_SOURCES, r.from, 'hub')
       return {
         id,
-        text: oneLine(r.text).slice(0, MAX_RULE_LEN),
+        text: ruleText(id, from, oneLine(r.text).slice(0, MAX_RULE_LEN)),
         on: r.on !== false,
-        from: oneOf(RULE_SOURCES, r.from, 'hub'),
+        from,
         added: DAY.test(str(r.added)) ? str(r.added) : today,
       }
     })
@@ -176,6 +199,7 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   return {
     name: oneLine(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
     voice: oneLine(s.voice).slice(0, MAX_VOICE_LEN),
+    coach: { tone: oneOf(COACH_TONES, obj(s.coach).tone, DEFAULT_TONE) },
     rules,
     tools: Object.fromEntries(
       Object.entries(obj(s.tools))
@@ -240,6 +264,7 @@ export const SettingsPatch = z
   .strictObject({
     name: oneLineText(1, MAX_NAME_LEN, 'a name'),
     voice: oneLineText(0, MAX_VOICE_LEN, 'the voice'),
+    coach: z.strictObject({ tone: z.enum(COACH_TONES) }).partial(),
     rules: z
       .array(
         z.strictObject({
@@ -281,7 +306,7 @@ export const SettingsPatch = z
 export type SettingsPatch = z.output<typeof SettingsPatch>
 
 /**
- * Applies a checked patch: limits, model and escalation field by field, everything else
+ * Applies a checked patch: coach, limits, model and escalation field by field, everything else
  * replaced whole.
  */
 export function applyPatch(
@@ -293,6 +318,7 @@ export function applyPatch(
     {
       ...s,
       ...patch,
+      coach: { ...s.coach, ...patch.coach },
       limits: { ...s.limits, ...patch.limits },
       model: { ...s.model, ...patch.model },
       escalation: { ...s.escalation, ...patch.escalation },

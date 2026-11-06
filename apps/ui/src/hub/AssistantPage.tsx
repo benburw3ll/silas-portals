@@ -125,10 +125,20 @@ interface DraftProps {
   setDraft: (next: AssistantSettings) => void
 }
 
-/** What the assistant is called and how it sounds (ADR-0018); one line each, as core keeps them. */
+/** The coach's tones (core's `COACH_TONES`, #144), each one fixed sentence in the prompt. */
+const TONES = [
+  ['gentle', 'Gentle: warm and patient'],
+  ['steady', 'Steady: calm and matter-of-fact'],
+  ['direct', 'Direct: plain and to the point'],
+] as const
+
+/**
+ * What the assistant is called, its tone and how it sounds (ADR-0018, #144); one line each, as
+ * core keeps them.
+ */
 function NameCard({ draft, setDraft }: DraftProps) {
   return (
-    <Card title="Name and voice" accent="gold">
+    <Card title="Name, tone and voice" accent="gold">
       <div className={styles.row}>
         <label className={styles.field}>
           Name
@@ -139,6 +149,21 @@ function NameCard({ draft, setDraft }: DraftProps) {
               setDraft({ ...draft, name: e.currentTarget.value })
             }}
           />
+        </label>
+        <label className={styles.field}>
+          Tone
+          <select
+            value={draft.coach.tone}
+            onChange={(e) => {
+              setDraft({ ...draft, coach: { ...draft.coach, tone: e.currentTarget.value } })
+            }}
+          >
+            {TONES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
       </div>
       <label className={styles.field}>
@@ -155,7 +180,8 @@ function NameCard({ draft, setDraft }: DraftProps) {
       </label>
       <p className={styles.muted}>
         The name opens its prompt and its Telegram replies. To show a new name in Telegram’s bot
-        profile too, run <code>cli telegram profile</code> once it’s saved.
+        profile too, run <code>cli telegram profile</code> once it’s saved. Every tone keeps the
+        built-in rules: brief, encouraging, and never shaming.
       </p>
     </Card>
   )

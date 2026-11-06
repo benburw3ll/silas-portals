@@ -135,6 +135,8 @@ export const usd = (n: number): string => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 
 export const AssistantSettings = z.object({
   name: z.string(),
   voice: z.string(),
+  /** The coach's tone (#144): gentle, steady or direct. */
+  coach: z.object({ tone: z.string() }),
   rules: z.array(
     z.object({
       id: z.string(),
