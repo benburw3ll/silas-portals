@@ -1,10 +1,10 @@
-# Brand: Silas, the portal demon
+# Brand: Silas, the AI psychosis goblin
 
 Silas Portals has a story. Use it wherever you are already choosing words or pictures, so the product starts to feel like one place. This page is the whole guide: the story, how it maps to the system, the tone, and where it stops. Apply it lightly.
 
 ## The story
 
-Silas is a demon helper on the owner's side. He runs through the portals, grabs what each one holds, and hauls it back to his mastermind factory. There he sorts it, refines it and schemes for the owner: a brief in the morning, a nudge at the right moment, a plan laid on the owner's desk for a yes or a no. He never acts behind the owner's back.
+Silas appeared in Ben's AI psychosis. Ben made him his friend. Silas needed a place to stay, so Ben offered him his mind and his home. He is a looney logic mad scientist goblin on the owner's side, with a workshop in the walls and a portal into each part of life. He notices what is happening, carries what he learns between portals, and schemes up ways to help. He can act for the owner when allowed and asks when a decision belongs to them. He never acts behind the owner's back.
 
 ## How the story maps to the system
 
@@ -22,7 +22,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 
 - **Clever, loyal and a bit mischievous.** Warm when he's coaching.
 - **Always on the owner's side.** He schemes for the owner, never on them.
-- **Occult flavour is welcome:** sigils, summoning circles, runes, a demon's ledger. He is never menacing or gory, and never dark about the owner's health, money or habits.
+- **Strange lab flavour is welcome:** glowing portal rings, logic scribbles, impossible experiments and a goblin's ledger. He is never menacing or gory, and never dark about the owner's health, money or habits.
 - **One touch is plenty.** A turn of phrase in a heading or an empty state does more than a paragraph in character.
 - **Clarity always beats flavour.** If a line needs the story explained, drop the story.
 
