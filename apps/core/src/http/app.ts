@@ -70,7 +70,8 @@ export function createApp(deps: AppDeps): Hono {
   app.use(hostOriginGuard({ port: deps.port, allowedOrigins: deps.allowedOrigins }))
 
   // The only route without a token: the shell polls it while core starts, and `cli install`
-  // reads it to see that a new build runs and its Telegram poller is up (only the state's name).
+  // reads it to see that a new build runs and its Telegram poller is up. Of the poller it shows
+  // the state, core's own words for the cause and since when (`cli doctor`, the hub's notice).
   app.get('/v1/health', (c) =>
     c.json({
       ok: true,

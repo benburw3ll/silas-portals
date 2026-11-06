@@ -7,6 +7,10 @@
 // Downtime is read from the "last alive" record: one `settings` row (owner "core", key "alive")
 // that core writes at start, once a minute (the `core.alive` job) and on a clean stop. It also
 // keeps the portals the last start loaded, so the next new build can name the new ones.
+//
+// A known gap, accepted: the build start is recorded before the line goes out, and the line waits
+// for the poller. If core exits in between, the next start is no longer the first on this build,
+// so that build's line is lost (a long gap still gets one).
 import { defineAlert, type AlertStatus, type PluginAlerts } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'

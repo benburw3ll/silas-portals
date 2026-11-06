@@ -46,10 +46,13 @@ export function TelegramNotice() {
   if (telegram === 'polling' || telegram === 'off') return null
   const since = Date.parse(telegramSince)
   if (health.dataUpdatedAt - since < TELEGRAM_NOTICE_AFTER_MS) return null
+  const at = new Date(since)
+  const today = at.toDateString() === new Date(health.dataUpdatedAt).toDateString()
   return (
     <p className={styles.notice} role="status">
       Telegram isn&apos;t working ({telegramReason ?? telegram}) since{' '}
-      {new Date(since).toLocaleTimeString()}. Messages to the bot wait until it is back.
+      {today ? at.toLocaleTimeString() : at.toLocaleString()}. Messages to the bot wait until it is
+      back.
     </p>
   )
 }
