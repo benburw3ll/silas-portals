@@ -12,7 +12,7 @@
 // A caller may hear the answer as it is written (`onProgress`, #210): each round's text as the
 // API streams it, and the portals whose tools run in between. It is the same call either way.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ActionError, NOT_SET_UP, type AiModel } from '@silas/sdk'
+import { ActionError, NOT_SET_UP, type AiImageType, type AiModel } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiStreamListener } from '../ai/client.ts'
 import type { AiService } from '../ai/service.ts'
@@ -103,6 +103,11 @@ export interface TurnInput {
   history: readonly Remembered[]
   /** The message as Claude gets it: the owner's date and time, then the text. */
   message: string
+  /**
+   * A photo the owner sent with the message (#211), base64: it goes before the text in this
+   * turn's request only. Chat memory keeps the message's words, never the image.
+   */
+  image?: { mediaType: AiImageType; data: string } | null
   /**
    * Cancels the turn, and carries why: a time limit (`AbortSignal.timeout()`) or anything else,
    * such as core stopping. The AI call in flight is dropped; a tool that is running is left to
@@ -207,9 +212,22 @@ export async function runTurn(
   const switchedOff = new Set(
     prompt.groups.flatMap((g) => g.tools.filter((t) => !t.on).map((t) => t.tool)),
   )
+  const image = input.image ?? null
   const messages: Anthropic.MessageParam[] = [
     ...input.history.map((m) => ({ role: m.role, content: m.text })),
-    { role: 'user', content: input.message },
+    {
+      role: 'user',
+      content:
+        image === null
+          ? input.message
+          : [
+              {
+                type: 'image',
+                source: { type: 'base64', media_type: image.mediaType, data: image.data },
+              },
+              { type: 'text', text: input.message },
+            ],
+    },
   ]
   const used: string[] = []
   const ran: ToolRun[] = []

@@ -93,13 +93,26 @@ function ticks(plan: Plan, n: number) {
   return new Map(foods.map((f, k) => [f.id, { done: k < n, checkedAt: null }]))
 }
 
-/** Writes the fixture's rows into a home's plugin tables. */
-export async function seedBrainHome(db: PluginDb): Promise<void> {
+const DAY_MS = 86_400_000
+const dayMs = (day: string) => Date.parse(`${day}T00:00:00.000Z`)
+
+/** `day` moved by `by` days. */
+const moved = (day: string, by: number) =>
+  new Date(dayMs(day) + by * DAY_MS).toISOString().slice(0, 10)
+
+/**
+ * Writes the fixture's rows into a home's plugin tables. With `today`, every day moves so that
+ * the fixture's today is that day: `pnpm dev:fixture` loads it into a dev home that way, so a
+ * live check asks about the real past week. The test keeps TODAY.
+ */
+export async function seedBrainHome(db: PluginDb, today: string = TODAY): Promise<void> {
+  const by = Math.round((dayMs(today) - dayMs(TODAY)) / DAY_MS)
+  const days = DAYS.map((d) => ({ ...d, day: moved(d.day, by) }))
+  const before = moved('2030-02-28', by)
   const plan = fromLegacy(PLAN, null)
-  const ended = DAYS.filter((d) => d.day < TODAY)
-  const today = DAYS.find((d) => d.day === TODAY)
-  if (today === undefined) throw new Error('the fixture has no today')
-  const week = mondayOf(TODAY)
+  const ended = days.filter((d) => d.day < today)
+  if (!days.some((d) => d.day === today)) throw new Error('the fixture has no today')
+  const week = mondayOf(today)
   const records = ended.map((d) =>
     endOfDay({
       plan,
@@ -111,13 +124,13 @@ export async function seedBrainHome(db: PluginDb): Promise<void> {
     }),
   )
   // The week in progress keeps its ticks by weekday, its ended days' and today's.
-  const thisWeek = DAYS.filter((d) => d.day >= week)
+  const thisWeek = days.filter((d) => d.day >= week)
   await db.batch([
-    db.insert(planVersions).values({ savedAt: at('2030-02-28', 9), source: 'pdf', plan }),
+    db.insert(planVersions).values({ savedAt: at(before, 9), source: 'pdf', plan }),
     db.insert(state).values({
       id: 1,
       week,
-      cur: weekdayOf(TODAY),
+      cur: weekdayOf(today),
       split: {},
       trained: [],
       left: null,
@@ -147,15 +160,15 @@ export async function seedBrainHome(db: PluginDb): Promise<void> {
       stepBy: 1,
       // No step down inside the fixture's fortnight.
       stepEveryDays: 30,
-      planStart: DAYS[0]?.day ?? TODAY,
+      planStart: days[0]?.day ?? today,
       benefits: [],
       freshAi: false,
-      createdAt: at('2030-02-28', 9),
+      createdAt: at(before, 9),
       archivedAt: null,
     }),
     // Urges waited out in the morning, Zorbles had from noon.
     db.insert(habitLog).values(
-      DAYS.flatMap((d) =>
+      days.flatMap((d) =>
         [
           ...Array.from({ length: d.waited }, (_, k) => ['waited', 8 + k] as const),
           ...Array.from({ length: d.had }, (_, k) => ['had', 12 + k] as const),
@@ -170,7 +183,7 @@ export async function seedBrainHome(db: PluginDb): Promise<void> {
       ),
     ),
     db.insert(weighIns).values(
-      DAYS.flatMap((d) =>
+      days.flatMap((d) =>
         d.lbs === null
           ? []
           : [
@@ -185,14 +198,16 @@ export async function seedBrainHome(db: PluginDb): Promise<void> {
     ),
     // The portal the question doesn't touch: a journal line most days.
     db.insert(gratitude).values(
-      DAYS.filter((_, k) => k % 3 !== 0).map((d) => ({
-        day: d.day,
-        slot: 1,
-        text: 'A synthetic entry.',
-        correction: false,
-        savedAt: at(d.day, 21),
-        savedAtText: `${d.day}T21:00:00`,
-      })),
+      days
+        .filter((_, k) => k % 3 !== 0)
+        .map((d) => ({
+          day: d.day,
+          slot: 1,
+          text: 'A synthetic entry.',
+          correction: false,
+          savedAt: at(d.day, 21),
+          savedAtText: `${d.day}T21:00:00`,
+        })),
     ),
   ])
 }

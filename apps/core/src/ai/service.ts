@@ -38,6 +38,14 @@ const MAX_OUTPUT_TOKENS = 128_000
 const MAX_CONCURRENT = 2
 /** Token counting is documented as an estimate, so reserve a little more than it says. */
 const PROMPT_MARGIN = 1.05
+/**
+ * The most prompt tokens one image may cost (#211). Claude scales a large image down before it
+ * reads it, to about 1,600 tokens, or about 4,800 on a model that reads in high resolution. A
+ * request with images reserves this much more for each than its token count, so a photo is
+ * never reserved as if it were a few words. Only the reservation: the ledger records the real
+ * cost.
+ */
+export const IMAGE_RESERVE_TOKENS = 5_000
 
 const Content = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string().min(1) }),
@@ -363,6 +371,8 @@ export class AiService {
     } catch (err) {
       throw toActionError(err, signal)
     }
+    // On top of the count: an image's share of it is an estimate, and never trusted alone.
+    prompt += imagesIn(params.messages) * IMAGE_RESERVE_TOKENS
     const worst = worstCaseUsage(prompt, params.max_tokens, cache)
     const worstUsd = costUsd(model, worst)
     const reservation = await this.#budget.reserve(source, worstUsd)
@@ -486,6 +496,21 @@ const countable = (
   ...(p.tool_choice === undefined ? {} : { tool_choice: p.tool_choice }),
   ...(p.output_config === undefined ? {} : { output_config: p.output_config }),
 })
+
+/** The images in a request's messages, tool results' included. */
+function imagesIn(messages: readonly Anthropic.MessageParam[]): number {
+  let n = 0
+  for (const m of messages) {
+    if (typeof m.content === 'string') continue
+    for (const block of m.content) {
+      if (block.type === 'image') n++
+      else if (block.type === 'tool_result' && Array.isArray(block.content)) {
+        n += block.content.filter((c) => c.type === 'image').length
+      }
+    }
+  }
+  return n
+}
 
 const usageOf = (u: Anthropic.Usage): AiUsage => ({
   inputTokens: u.input_tokens,

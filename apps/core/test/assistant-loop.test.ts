@@ -659,6 +659,13 @@ describe('chat memory and limits', () => {
     expect(JSON.stringify(third?.messages.at(-1)?.content)).toContain(
       "Not working now: The sensor didn't answer.",
     )
+    // The hub reads the same states, so it shows the same short cause (#257).
+    const res = await t.call('GET', '/v1/portals/status', { token: t.admin })
+    expect(await res.json()).toMatchObject({
+      portals: expect.arrayContaining([
+        { id: 'sensor', name: 'Sensor', status: failing("The sensor didn't answer.") },
+      ]) as unknown,
+    })
   })
 
   it('serves the hub’s "Try it" box as actions, for admins only', async () => {

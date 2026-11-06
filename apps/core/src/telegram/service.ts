@@ -1,7 +1,8 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled off the polling loop, so a slow answer never stalls the next poll. Only one
-// chat is answered, and everything it sends gets an answer (#196): a kind Silas can't read yet or
-// an edit gets one line, and a failed update a plain reply.
+// chat is answered, and everything it sends gets an answer (#196): a photo goes to a portal or
+// Silas (#211), a kind Silas can't read yet or an edit gets one line, and a failed update a plain
+// reply.
 //
 // Two lanes, each in arrival order (#194). Messages that may run an assistant turn, or change its
 // chat memory, take the turn lane, one at a time, under a deadline (the assistant's
@@ -47,6 +48,7 @@ import type { Rerun, TelegramDispatch } from './dispatch.ts'
 import type { TelegramJournal, Unfinished } from './journal.ts'
 import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
+import { ALBUM_LINE, sentPhotoOf } from './photos.ts'
 import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
 import type { Late } from './dispatch.ts'
@@ -75,6 +77,8 @@ export const TURN_GRACE_MS = SEND_BUDGET_MS
  */
 export const STOP_FINISH_MS = 2_000
 export const STOP_TELL_MS = 1_000
+/** How many albums core remembers, to answer only the first photo of each (#211). */
+const ALBUMS_KEPT = 50
 /** How often done journal rows are pruned while core runs. */
 const PRUNE_EVERY_MS = 60 * 60_000
 /** Why core's stop aborts: the words the assistant quotes to the owner. */
@@ -207,6 +211,8 @@ export class TelegramService {
   #lastOk: number | null = null
   /** The next poll takes only what is waiting, and its presses are late (#86). */
   #catchingUp = true
+  /** Albums seen lately (#211), and whether the owner was told only the first photo is read. */
+  readonly #albums = new Map<string, boolean>()
 
   constructor(deps: TelegramServiceDeps) {
     this.#bot = deps.bot
@@ -468,9 +474,40 @@ export class TelegramService {
       return false
     }
     if (m !== undefined) {
+      const photo = sentPhotoOf(m)
+      if (photo !== undefined) {
+        // An album comes as one message per photo; the first is answered, and the rest get one
+        // line between them, so an album is never a turn per photo.
+        const album = m.media_group_id
+        if (album !== undefined) {
+          const told = this.#albums.get(album)
+          if (told === true) return false
+          this.#albums.set(album, told === false)
+          if (this.#albums.size > ALBUMS_KEPT) {
+            const oldest = this.#albums.keys().next().value
+            if (oldest !== undefined) this.#albums.delete(oldest)
+          }
+          if (told === false) {
+            // Done at once in the journal: after a crash it is neither answered again nor
+            // fetched as a first photo, since the albums seen before are gone with the memory.
+            this.#line(chat, kind, { text: ALBUM_LINE })
+            return false
+          }
+        }
+        // It may run a turn, so it waits its turn, and late is decided when it gets there.
+        this.#enqueue(
+          'turn',
+          chat,
+          kind,
+          (signal) => this.#dispatch.photo(chat, photo, signal, this.#lateOf(m.date)),
+          0,
+          id,
+        )
+        return true
+      }
       const words = wordsOf(m)
       if (words !== undefined) {
-        // A caption is the message's text; the file itself waits for #211.
+        // A caption is the message's text (a photo's goes with it, above).
         const quoted = quotedOf(m)
         const lane = this.#dispatch.needsTurn(words) ? 'turn' : 'free'
         this.#enqueue(
@@ -733,6 +770,9 @@ const chatOf = (u: TgUpdate): number | undefined =>
  */
 function rerunOf(u: TgUpdate): Rerun | null {
   const m = u.message
+  // A photo is run again from Telegram's copy: core never kept the bytes (#211).
+  const photo = m === undefined ? undefined : sentPhotoOf(m)
+  if (photo !== undefined) return { sentPhoto: photo }
   const words = m === undefined ? undefined : wordsOf(m)
   if (m !== undefined && words !== undefined) {
     const quoted = quotedOf(m)

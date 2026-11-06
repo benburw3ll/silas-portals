@@ -207,6 +207,10 @@ export const TelegramView = z.object({
   lastErrorCode: z.number().nullable(),
 })
 
+/** What an alert raised in quiet hours does: goes anyway, waits until they end, or is dropped. */
+export const QUIET_MODES = ['send', 'hold', 'drop'] as const
+export type QuietMode = (typeof QUIET_MODES)[number]
+
 /** One alert (GET /v1/alerts, ADR-0015): its switch, options and their JSON Schema. */
 export const AlertView = z.object({
   name: z.string(),
@@ -230,8 +234,18 @@ export const AlertView = z.object({
       .optional(),
   }),
   active: z.number(),
+  /** What it does when raised in quiet hours (#209). */
+  quiet: z.enum(QUIET_MODES),
 })
 export type AlertView = z.output<typeof AlertView>
+
+/** Quiet hours, the most alerts an hour and a failed alert's retry window (#209). */
+export const AlertDelivery = z.object({
+  quietHours: z.object({ start: z.string(), end: z.string() }).nullable(),
+  perHour: z.number().nullable(),
+  expiryMinutes: z.number(),
+})
+export type AlertDelivery = z.output<typeof AlertDelivery>
 
 /** One portal master with the owner's values (ADR-0025), as /v1/masters shows it. */
 export const MasterView = z.object({
@@ -279,6 +293,7 @@ export const PortalStates = z.object({
 
 export const AlertsView = z.object({
   telegram: z.object({ on: z.boolean(), chatSet: z.boolean() }),
+  delivery: AlertDelivery,
   alerts: z.array(AlertView),
 })
 

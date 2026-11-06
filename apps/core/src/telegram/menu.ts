@@ -21,7 +21,7 @@ const CORE_MENU: readonly BotCommand[] = [
   { command: 'ask', description: 'Ask me anything (or just type it)' },
   { command: 'think', description: 'Ask with the larger model' },
   { command: 'rules', description: 'The rules I follow' },
-  { command: 'day', description: 'How a day went: a line from each area' },
+  { command: 'day', description: 'How a day went: a line from each portal' },
   { command: 'reset', description: 'Clear our conversation memory' },
   { command: 'help', description: 'What I can do' },
 ]
@@ -84,10 +84,13 @@ export function botProfile(
   return {
     name,
     description: cut(
-      `${name} is the assistant in Silas Portals, a personal hub with many portals. Telegram is one of them. ${name} answers its owner's chat only.`,
+      `${name} is a coach for focus, routines and habits, in Silas Portals: a personal hub with a portal for each area of its owner's life. This chat is one door to it. ${name} answers its owner's chat only.`,
       MAX_DESCRIPTION,
     ),
-    shortDescription: cut(`${name}, the assistant in Silas Portals.`, MAX_SHORT_DESCRIPTION),
+    shortDescription: cut(
+      `${name}, a coach for focus, routines and habits.`,
+      MAX_SHORT_DESCRIPTION,
+    ),
     commands: fitMenu([...CORE_MENU, ...portalMenus(plugins).flatMap((p) => p.commands)], log),
   }
 }

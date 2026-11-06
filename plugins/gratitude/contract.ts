@@ -30,7 +30,7 @@ export const SavedReflection = z.object({
 export const entries = defineAction({
   name: 'gratitude.entries',
   description:
-    'Gratitude widget (journal): gratitude entries for a date range (default the last 14 days) plus the latest AI reflection.',
+    'Gratitude journal: gratitude entries for a date range (default the last 14 days) plus the latest AI reflection.',
   input: z.object({
     from: Day.optional().describe('First day (YYYY-MM-DD).'),
     to: Day.optional().describe('Last day (YYYY-MM-DD); default today.'),
@@ -45,7 +45,7 @@ export const entries = defineAction({
 export const add = defineAction({
   name: 'gratitude.add',
   description:
-    'Gratitude widget: save a gratitude journal entry for today ("grateful for ...", "add to my gratitude ..."). Up to 3 per day; it fills the next free slot. Pass number 1-3 only to replace that slot. Save the owner\'s words as they said them, lightly cleaned up.',
+    'Gratitude journal: save a gratitude journal entry for today ("grateful for ...", "add to my gratitude ..."). Up to 3 per day; it fills the next free slot. Pass number 1-3 only to replace that slot. Save the owner\'s words as they said them, lightly cleaned up.',
   input: z.object({
     text: z.string().min(1).max(2000).describe('The entry.'),
     number: Slot.optional().describe(

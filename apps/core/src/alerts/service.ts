@@ -12,9 +12,9 @@
 // that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
 // has expired by then; one that may have landed counts as sent and is never resent. With no
 // quiet hours and no ceiling set, alerts go as they always did. The `core.alerts` job ticks
-// every 10 seconds to send what waits. A portal's alert, its resolve line or the summary that
-// counts as sent joins the owner's conversation as a note (#208); one held or dropped makes
-// none, and neither do core's own alerts (core.back).
+// every 10 seconds to send what waits. A portal's alert, its resolve line, the answer to one of
+// its buttons or the summary that counts as sent joins the owner's conversation as a note (#208);
+// one held or dropped makes none, and neither do core's own alerts (core.back).
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -50,12 +50,13 @@ import type { AlertButtons } from '../telegram/dispatch.ts'
 import {
   ALERT_CALLBACK,
   CAPTION_CHARS,
+  deliverReply,
   esc,
   md2html,
   plain,
   sendReply,
   split,
-  type Reply,
+  type Landed,
 } from '../telegram/format.ts'
 import { mayHaveLanded, sendFailure, surelyNotLanded, trySend } from '../telegram/send.ts'
 import type { TelegramStore } from '../telegram/store.ts'
@@ -366,14 +367,16 @@ export class AlertService implements AlertButtons {
   }
 
   /**
-   * A portal's alert, or its end, as a note. Core's own (core.back) and those nothing answers
-   * make none: news about the hub, not something a follow-up refers to.
+   * A portal's alert, its end, or the answer to one of its buttons, as a note. Core's own
+   * (core.back) and those nothing answers make none: news about the hub, not something a
+   * follow-up refers to.
    */
   async #notedAlert(
     chat: number,
     def: AlertDef,
-    kind: 'alert' | 'alert-end',
+    kind: 'alert' | 'alert-end' | 'alert-answer',
     message: Pick<AlertMessage, 'text' | 'buttons' | 'photo'>,
+    button?: string,
   ): Promise<void> {
     const portal = ownerOf(def.name)
     if (portal === 'core' || this.#closeOnSend.has(def.name)) return
@@ -381,6 +384,7 @@ export class AlertService implements AlertButtons {
       kind,
       portal,
       about: def.title,
+      ...(button === undefined ? {} : { button }),
       text: message.text,
       buttons: (message.buttons ?? []).flat().map((b) => b.text),
       photo: message.photo !== undefined,
@@ -786,26 +790,32 @@ export class AlertService implements AlertButtons {
       { alert: def.name, button, ms: Math.round(performance.now() - t0) },
       'alert button answered',
     )
-    await this.#reply(chat, message, md2html(answer.text))
+    const landed = await this.#reply(chat, message, md2html(answer.text))
+    // The answer joins the conversation too (#257), unless it surely never reached the chat. The
+    // press and its write are done by now, and #noted never throws, so a note can't undo them.
+    if (landed !== 'no') {
+      await this.#notedAlert(chat, def, 'alert-answer', { text: answer.text }, button)
+    }
   }
 
   /**
    * Puts the text in place of the pressed message (its caption for a photo), which drops its
    * buttons, as v0.1 does. With `apart`, or when there's no message to edit or the edit fails,
-   * sends it as a message of its own instead.
+   * sends it as a message of its own instead. Never throws; says whether the owner got it.
    */
   async #reply(
     chat: number,
     message: TgMessage | undefined,
     html: string,
     apart = false,
-  ): Promise<void> {
+  ): Promise<Landed> {
+    let edit: Landed = 'no'
     if (!apart && message !== undefined) {
       const caption = message.photo !== undefined
       const body = { chat_id: chat, message_id: message.message_id, text: html }
       try {
         await this.#client.editMessage({ ...body, parse_mode: 'HTML' }, caption)
-        return
+        return 'yes'
       } catch (err) {
         if (err instanceof TelegramError && /parse entities/i.test(err.message)) {
           const edited = await this.#client
@@ -814,15 +824,14 @@ export class AlertService implements AlertButtons {
               () => true,
               () => false,
             )
-          if (edited) return
+          if (edited) return 'yes'
         }
+        if (mayHaveLanded(err)) edit = 'maybe'
         this.#log.warn({ err }, 'could not edit an alert; sending the answer instead')
       }
     }
-    const reply: Reply = { text: html }
-    await sendReply(this.#client, chat, reply).catch((err: unknown) => {
-      this.#log.warn({ err }, 'could not send an alert answer')
-    })
+    const sent = await deliverReply(this.#client, chat, { text: html }, this.#log)
+    return sent === 'no' ? edit : sent
   }
 
   /** Every alert, for GET /v1/alerts and the command line. */

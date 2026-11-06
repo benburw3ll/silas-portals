@@ -152,7 +152,7 @@ describe('Telegram polling', () => {
     const lines = client.sent.map((m) => m.text.split('\n')[0])
     expect(lines.filter((l) => l !== answer)).toEqual([
       'Silas here, online ✅ This chat is now the only one I answer.',
-      '<b>Silas</b>, your assistant in Silas Portals',
+      '<b>Silas</b>, your coach for focus, routines and habits',
       '<b>Your rules</b>',
     ])
     expect(lines).toContain(answer)
@@ -385,9 +385,11 @@ describe('Telegram commands', () => {
     expect(await say('/rules')).toMatch(
       /^<b>Your rules<\/b>\n✅ 1\. Be &lt;brief&gt;\.\n⏸ 2\. Off\.\n/,
     )
-    expect(await say('/help')).toMatch(/^<b>Silas<\/b>, your assistant in Silas Portals\n/)
+    expect(await say('/help')).toMatch(
+      /^<b>Silas<\/b>, your coach for focus, routines and habits\n/,
+    )
     await t.assistant.store.update({ name: 'Ada <3' })
-    expect(await say('/help')).toMatch(/^<b>Ada &lt;3<\/b>, your assistant/)
+    expect(await say('/help')).toMatch(/^<b>Ada &lt;3<\/b>, your coach/)
   })
 
   it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {
@@ -716,7 +718,7 @@ describe('Telegram in a running core', () => {
     expect(client.calls[0]).toEqual({ method: 'setMyName', name: 'Ada' })
     expect(client.calls[2]).toEqual({
       method: 'setMyShortDescription',
-      shortDescription: 'Ada, the assistant in Silas Portals.',
+      shortDescription: 'Ada, a coach for focus, routines and habits.',
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
     expect(menu.map((c) => c.command)).toEqual([
@@ -757,11 +759,11 @@ describe('Every kind the owner sends (#196)', () => {
     return { ...s, asked }
   }
 
-  it('answers a photo, a voice note, a document and a location once each, and no stranger', async () => {
+  it('answers a GIF, a voice note, a document and a location once each, and no stranger', async () => {
     const { client, asked } = await owned()
-    client.push(msg({ photo: [{ file_id: 'p' }] }, 77))
+    client.push(msg({ photo: [{ file_id: 'p', width: 90, height: 90 }] }, 77))
     client.push(msg({ voice: { file_id: 'v' } }, 77))
-    client.push(msg({ photo: [{ file_id: 'p' }] }))
+    client.push(msg({ animation: { file_id: 'a' } }))
     client.push(msg({ voice: { file_id: 'v', duration: 3 } }))
     client.push(msg({ document: { file_id: 'd', file_name: 'notes.txt' } }))
     client.push(msg({ location: { latitude: 1.5, longitude: 2.5 } }))
@@ -769,17 +771,19 @@ describe('Every kind the owner sends (#196)', () => {
       expect(client.sent).toHaveLength(4)
     })
     expect(client.sent.map((m) => [m.chat_id, m.text.split('.')[0]])).toEqual([
-      [CHAT, "I can't read photos yet"],
+      [CHAT, "I can't read GIFs yet"],
       [CHAT, "I can't read voice notes yet"],
       [CHAT, "I can't read files yet"],
       [CHAT, "I can't read locations yet"],
     ])
     expect(asked).toEqual([])
+    // A stranger's photo is never fetched (#211).
+    expect(client.calls.filter((c) => c.method === 'getFile')).toEqual([])
   })
 
   it('reads a caption as text, and carries a reply’s quoted text to Silas', async () => {
     const { service, client, asked } = await owned()
-    client.push(msg({ photo: [{ file_id: 'p' }], caption: 'what is in the fridge?' }))
+    client.push(msg({ document: { file_id: 'd' }, caption: 'what is in the fridge?' }))
     client.push(
       msg({ text: 'yes, that one', reply_to_message: { message_id: 1, text: 'Water the ferns?' } }),
     )
@@ -924,7 +928,7 @@ describe('One slow turn holds up nothing (#194)', () => {
     })
     // Answered while the turn still runs; the button stopped spinning when it arrived.
     expect(client.delivered.map((m) => m.text.split('\n')[0])).toEqual([
-      '<b>Silas</b>, your assistant in Silas Portals',
+      '<b>Silas</b>, your coach for focus, routines and habits',
       '<b>Your rules</b>',
     ])
     expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)

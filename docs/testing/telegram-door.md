@@ -43,6 +43,14 @@ you › :p 4
 - **The first run** pairs the chat with `/start`. Each run switches the home's bot on for itself, then back off afterwards.
 - **A dev home runs one core at a time.** Stop `pnpm dev` on it first, or give the chat its own `SILAS_HOME`.
 
+### A fixture home to ask across portals: `pnpm dev:fixture`
+
+`pnpm dev:fixture` loads the fixture home from the proof of the brain (#207, `apps/core/test/fixtures/brain-home.ts`) into a dev home: two weeks of synthetic data in Meal, Quit That, Weight and Gratitude, moved so its last day is today, with their daily lines. It prints the question the proof asks.
+
+- **Where:** `SILAS_HOME`, or `.dev-fixture-home` in the checkout. It refuses the real data home, a database no dev core made, and a home that already has data in those portals.
+- **Ask with the fake AI:** set `SILAS_HOME` to that folder, run `pnpm dev:chat`, and type the question. `/day` shows the lines.
+- **The one live check with the dev key** costs real money, under the home's caps. In the same terminal, with `SILAS_HOME` still set: `pnpm dev:chat secrets set anthropic.dev-api-key`, then `pnpm dev:chat --real-ai`, and ask the question once. Expect one call, then one more after the tools.
+
 ## The dev bot: `pnpm dev:bot`
 
 This runs a dev core on a second bot (the dev bot), beside the installed app and its real bot.

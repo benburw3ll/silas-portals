@@ -1,8 +1,9 @@
 // A plugin's Telegram command (ADR-0014): "/<command> <arg>", the buttons under its replies, and,
-// optionally, whole plain messages it claims. Core answers these without the assistant, so they
-// cost no AI unless the command itself calls ctx.ai. A command's reply is light Markdown that
-// core turns into Telegram's HTML, so plugins never write HTML.
+// optionally, whole plain messages and photos it claims (#211). Core answers these without the
+// assistant, so they cost no AI unless the command itself calls ctx.ai. A command's reply is
+// light Markdown that core turns into Telegram's HTML, so plugins never write HTML.
 import type { AlertPhotoType } from './alert.ts'
+import type { ImageBlobType } from './blobs.ts'
 import type { PluginContext } from './context.ts'
 
 /** A command's name, without the slash: Telegram's own rule ("quit" for /quit). */
@@ -52,6 +53,34 @@ export interface CommandDef {
    * answer fast: every plain message waits for this.
    */
   claim?(text: string, ctx: PluginContext): Promise<string | null>
+  /** Photos this command takes before Silas sees them (#211). */
+  readonly photo?: PhotoClaim
+}
+
+/**
+ * A photo the owner sent through a door (#211). Core holds it in memory only: it is gone once the
+ * command has answered, unless the command keeps it with `ctx.blobs`.
+ */
+export interface IncomingPhoto {
+  /** Told from the bytes themselves. */
+  mediaType: ImageBlobType
+  data: Uint8Array
+  width: number
+  height: number
+  /** The photo's caption, trimmed; "" when it has none. */
+  caption: string
+}
+
+/**
+ * How a command takes a photo away from Silas, at no AI cost. `claim` follows the rules of a text
+ * claim: decide by the caption, on an exact keyword, never a sentence, and answer fast (2 seconds
+ * at most; a slow or failing claim counts as none, and the photo goes to Silas).
+ */
+export interface PhotoClaim {
+  /** The argument to run with, or null to leave the photo alone. */
+  claim(photo: IncomingPhoto, ctx: PluginContext): Promise<string | null>
+  /** Answers a claimed photo, under the command's time limit. */
+  run(arg: string, photo: IncomingPhoto, ctx: PluginContext): Promise<CommandReply>
 }
 
 export function defineCommand(def: {
@@ -60,18 +89,34 @@ export function defineCommand(def: {
   timeoutMs?: number
   run: (arg: string, ctx: PluginContext) => CommandReply | Promise<CommandReply>
   claim?: (text: string, ctx: PluginContext) => string | null | Promise<string | null>
+  photo?: {
+    claim: (photo: IncomingPhoto, ctx: PluginContext) => string | null | Promise<string | null>
+    run: (
+      arg: string,
+      photo: IncomingPhoto,
+      ctx: PluginContext,
+    ) => CommandReply | Promise<CommandReply>
+  }
 }): CommandDef {
   if (!COMMAND_NAME.test(def.command)) {
     throw new Error(
       `Command "${def.command}" must be lowercase letters, digits and "_", at most 32, without the slash.`,
     )
   }
-  const { run, claim } = def
+  const { run, claim, photo } = def
   return {
     command: def.command,
     description: def.description,
     timeoutMs: def.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
     run: async (arg, ctx) => await run(arg, ctx),
     ...(claim === undefined ? {} : { claim: async (text, ctx) => await claim(text, ctx) }),
+    ...(photo === undefined
+      ? {}
+      : {
+          photo: {
+            claim: async (p, ctx) => await photo.claim(p, ctx),
+            run: async (arg, p, ctx) => await photo.run(arg, p, ctx),
+          },
+        }),
   }
 }
