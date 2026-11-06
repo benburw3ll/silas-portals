@@ -276,7 +276,10 @@ describe('the Assistant tab', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
     await waitFor(() => {
-      expect(core.asks).toEqual([{ text: 'Kitchen?' }, { text: 'Kitchen?', model: 'claude-sonnet-5-5' }])
+      expect(core.asks).toEqual([
+        { text: 'Kitchen?' },
+        { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
+      ])
     })
   })
 })

@@ -84,7 +84,7 @@ The assistant is part of core, not a plugin (ADR-0011): it reaches every area th
   - the owner's rules: at most 50, each one line of at most 300 characters, each with an id, a switch, a source (`default`, `hub` or `chat`) and the day it was added;
   - tools switched off, by action name;
   - limits: `asksPerDay` (1–500, default 50) and `memoryTurns` (0–20, default 6);
-  - the model: Sonnet 5.5 at effort `low` with 4,096 max tokens, as in v0.1;
+  - the model: Haiku 5.5 for a plain message and Sonnet 5.5 when one needs more (`src/assistant/route.ts`, #139), at effort `low` with 4,096 max tokens;
   - `aboutMe`: whether the profile's "about me" text goes with every message (off by default).
 
   Stored settings are read leniently, cleaned the way v0.1 does it, and `PATCH /v1/assistant` is strict.
@@ -121,7 +121,7 @@ Core's Telegram bot (ADR-0011), off until `cli telegram enable`. Only one `getUp
   - It long-polls messages and button presses, and saves the offset after each batch, so a restart neither loses nor repeats an update.
   - It handles updates one at a time in arrival order, off the polling loop.
   - It answers one chat, captured from the first private `/start` while none is set, and ignores all others.
-- **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`.
+- **What core answers:** plain text and `/ask` (the assistant, channel `telegram`, with the chat's own memory), `/think` (the same, on the larger model), `/reset`, `/rules`, `/start` and `/help`, and buttons whose data starts with `wb:`.
 - **Plugins' commands** (ADR-0014), in `telegram/commands.ts`:
   - A plugin's `/<command>` runs its `run` with the plugin's context, under its time limit.
   - Before a plain message reaches the assistant, each plugin's `claim` may take the whole message (exact matches only, 2 seconds at most). Claimed messages cost no AI and don't count toward the daily question limit.
@@ -174,7 +174,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 
 ## AI
 
-- **Models:** Claude Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5, priced per token in `src/ai/pricing.ts`. Messages take text, images and PDFs (`{ type: 'document', mediaType: 'application/pdf', data }`, base64, at most 10 MB), which Claude reads whole, text and pages.
+- **Models:** Claude Haiku 5.5 (the default), Sonnet 5.5 and Opus 5.5, priced per token in `src/ai/pricing.ts`. Messages take text, images and PDFs (`{ type: 'document', mediaType: 'application/pdf', data }`, base64, at most 10 MB), which Claude reads whole, text and pages.
 - **Caps** (ADR-0008, ADR-0023) are the home's setting: one `settings` row (owner `ai`, key `caps`, `src/ai/caps.ts`), read on every reservation, so a change applies to the next call with no restart.
   - A fresh home's caps: $1 a day, $15 a month, no total cap, $0.50 a day per caller, and a warning at 80%. Total spend is still counted and shown.
   - Only the owner changes them: `GET`/`PATCH /v1/ai/caps` (admin token only; the hub's Usage page, which asks to confirm a raise) or `cli ai caps` and `cli ai caps set daily=1 monthly=15 total=none caller=0.5 warn=80` (any of them). Plugins see them read-only in `ctx.ai.usage()`; no plugin, assistant tool or other token can change them.

@@ -449,8 +449,8 @@ function EscalationFields({ draft, setDraft }: DraftProps) {
       </label>
       <p className={styles.muted}>
         /think in Telegram always asks with the larger model. A plain message that the chat model
-        cuts short or can’t finish runs once more on the larger model, unless something was
-        already changed.
+        cuts short or can’t finish runs once more on the larger model, unless something was already
+        changed.
       </p>
     </>
   )

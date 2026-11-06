@@ -72,7 +72,8 @@ export function routeTurn(input: RouteInput): Route {
   if (!esc.on || input.lowBudget === true) return { model: chat, reason: 'plain' }
   if (hasAnalysisWord(input.text, esc.words)) return { model: up, reason: 'analysis' }
   if (input.text.length > esc.longChars) return { model: up, reason: 'long' }
-  if (input.portals != null && input.portals >= MANY_PORTALS) return { model: up, reason: 'portals' }
+  if (input.portals != null && input.portals >= MANY_PORTALS)
+    return { model: up, reason: 'portals' }
   const last = input.last ?? null
   if (esc.sticky && last !== null && last.model !== chat) {
     const ago = now.getTime() - last.at.getTime()
