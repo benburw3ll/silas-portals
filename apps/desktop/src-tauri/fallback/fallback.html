@@ -1,0 +1,78 @@
+<!doctype html>
+<!--
+  The one page built into the exe (#204): a window shows it while core is down or restarting, in
+  place of its page from core (src/ui.rs). It asks for its own page again every second, through
+  the shell, which answers from memory while core is down, and loads it once core serves it. It
+  talks to nothing else.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Silas Portals</title>
+    <script>
+      document.documentElement.dataset.page = location.pathname.endsWith('/hub.html')
+        ? 'hub'
+        : 'widget'
+      function retry() {
+        fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
+          .then(function (res) {
+            if (res.ok && res.headers.get('x-silas-page') === 'ui') location.reload()
+            else setTimeout(retry, 1000)
+          })
+          .catch(function () {
+            setTimeout(retry, 1000)
+          })
+      }
+      setTimeout(retry, 1000)
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: transparent;
+        overflow: hidden;
+      }
+      html[data-page='hub'] {
+        background: #141418;
+      }
+      body {
+        display: flow-root;
+        width: max-content;
+        color: #e8e6f0;
+        font:
+          13px/1.4 'Segoe UI',
+          system-ui,
+          sans-serif;
+      }
+      html[data-page='hub'] body {
+        width: auto;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+      }
+      main {
+        margin: 4px;
+        padding: 10px 14px;
+        max-width: 18rem;
+        background: #1c1c22;
+        border: 1px solid #34343e;
+        border-radius: 10px;
+      }
+      strong {
+        display: block;
+        margin-bottom: 2px;
+      }
+      p {
+        margin: 0;
+        color: #a9a6b8;
+      }
+    </style>
+  </head>
+  <body>
+    <main role="status" aria-live="polite">
+      <strong>Waiting for core</strong>
+      <p>Silas Portals' core isn't answering yet. This window comes back by itself.</p>
+    </main>
+  </body>
+</html>

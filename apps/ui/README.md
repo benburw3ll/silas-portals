@@ -1,6 +1,6 @@
 # @silas/app
 
-The Silas Portals web UI, served to the desktop shell's windows:
+The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and the desktop shell's windows load it from there (#204, ADR-0027), so a change here installs with core, with no Rust build:
 
 - **`hub.html`:** the hub window, with pages on hash routes:
   - `#/widgets`: the plugins and scheduled jobs core has loaded;
@@ -28,7 +28,9 @@ A window needs core's address and its own token:
   - `watchLayout()` asks the shell whether edit mode is on and the widget is locked (`widget_layout`), then follows `wb:layout` events.
   - The pin calls `setLocked()` (`widget_lock`), and a mouse-down where the widget can be dragged calls `startDrag()` (`widget_drag`). Windows runs the drag, and the shell saves where it ends.
 
-Pages are served from another origin than core's, so core answers CORS preflights, but only for its allowed origins (the app's, plus `SILAS_DEV_ORIGINS`).
+Pages have another origin than core's (the app's `http://tauri.localhost`, or Vite's in dev), so core answers CORS preflights, but only for its allowed origins (the app's, plus `SILAS_DEV_ORIGINS`).
+
+Every page runs under core's content security policy: scripts and styles from the page's origin only (its own `<style>` blocks by their hashes), connections to core only. Inline scripts and style attributes in markup don't run.
 
 ## Run it
 
@@ -42,4 +44,4 @@ Open them on 127.0.0.1, not localhost: only that origin is allowed.
 ## Tests
 
 - **Unit:** `pnpm test` runs `src/**/*.test.ts` with the rest of the repo.
-- **Smoke:** `pnpm --filter @silas/app e2e` runs Playwright (`e2e/`) against `pnpm dev` on a fresh `.e2e-home`. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).
+- **Smoke:** `pnpm --filter @silas/app e2e` runs Playwright (`e2e/`) against the built UI as core serves it (`scripts/dev.ts` with `SILAS_DEV_UI=served`, core on port 5199, a fresh `.e2e-home`). `e2e/fixtures.ts` injects `window.__WB__` as the shell does, and fails a test on any content security policy violation. Locally it uses the installed Edge; CI installs Chromium (the "UI smoke" job).

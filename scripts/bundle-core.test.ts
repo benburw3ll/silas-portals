@@ -55,6 +55,15 @@ describe('the core bundle', () => {
       }
       expect(stamp.id).toMatch(/^([0-9a-f]{10}(-dirty)?|unknown)$/)
       expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, build: stamp })
+      // The built UI travels in the bundle, and core serves it to the shell's windows (#204).
+      const hub = await fetch(`http://127.0.0.1:${String(port)}/hub.html`)
+      expect(hub.status).toBe(200)
+      expect(hub.headers.get('content-security-policy')).toContain("script-src 'self'")
+      const script = /src="(\/assets\/hub-[^"]+\.js)"/.exec(await hub.text())?.[1]
+      expect(script).toBeDefined()
+      const asset = await fetch(`http://127.0.0.1:${String(port)}${script ?? ''}`)
+      expect(asset.status).toBe(200)
+      expect(asset.headers.get('cache-control')).toContain('immutable')
       const echo = await fetch(`${base}/actions/example.echo`, {
         method: 'POST',
         headers,

@@ -29,6 +29,7 @@ import { pluginRoutes } from './routes/plugins.ts'
 import { portalRoutes } from './routes/portals.ts'
 import { profileRoutes } from './routes/profile.ts'
 import { telegramRoutes } from './routes/telegram.ts'
+import { serveUi, UI_DIR } from './ui.ts'
 
 export interface AppDeps {
   log: Logger
@@ -56,6 +57,10 @@ export interface AppDeps {
   startedAt: number
   /** The build core runs: the one beside its own code unless the caller says. */
   build?: BuildInfo
+  /** The built UI core serves (#204); UI_DIR unless a test says otherwise. */
+  uiDir?: string
+  /** The shell's bootstrap token, which signs the UI's answers for it (ui.ts); null without one. */
+  uiKey?: string | null
 }
 
 export function createApp(deps: AppDeps): Hono {
@@ -77,7 +82,7 @@ export function createApp(deps: AppDeps): Hono {
   })
   app.use(hostOriginGuard({ port: deps.port, allowedOrigins: deps.allowedOrigins }))
 
-  // The only route without a token: the shell polls it while core starts, and `cli install`
+  // The only API route without a token: the shell polls it while core starts, and `cli install`
   // reads it to see that a new build runs and its Telegram poller is up. Of the poller it shows
   // the state, core's own words for the cause and since when (`cli doctor`, the hub's notice).
   app.get('/v1/health', (c) =>
@@ -128,6 +133,8 @@ export function createApp(deps: AppDeps): Hono {
     )
   }
   app.route('/v1', v1)
+  // The UI's pages and files, for every GET outside /v1, without a token (ui.ts).
+  serveUi(app, { dir: deps.uiDir ?? UI_DIR, port: deps.port, key: deps.uiKey ?? null })
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))
   app.onError((err, c) => {

@@ -305,6 +305,7 @@ async function startLocked(
     port: () => port,
     startedAt,
     build: opts.build ?? BUILD,
+    uiKey: config.bootstrapToken,
   })
   const wss = new WebSocketServer({
     noServer: true,
