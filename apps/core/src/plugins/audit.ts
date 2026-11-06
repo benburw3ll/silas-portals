@@ -1,7 +1,7 @@
 // The call audit (ADR-0026, #157): one row per write and per refused call a portal or an
 // automation made to another portal's action. Metadata only, never the input, the output or an
 // error's message, so nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
-import { desc, lt } from 'drizzle-orm'
+import { desc, getTableColumns, lt } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { callAudit } from '../db/schema/core.ts'
 
@@ -35,12 +35,22 @@ export class CallAudit {
 
   /** The newest rows first, at most `limit`. */
   async newest(limit: number): Promise<AuditRow[]> {
+    const c = getTableColumns(callAudit)
     const rows = await this.#db.orm
-      .select()
+      .select({
+        at: c.at,
+        callerKind: c.callerKind,
+        callerId: c.callerId,
+        action: c.action,
+        outcome: c.outcome,
+        ms: c.ms,
+        causeId: c.causeId,
+        depth: c.depth,
+      })
       .from(callAudit)
       .orderBy(desc(callAudit.id))
       .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_AUDIT_ROWS))
-    return rows.map(({ id: _id, ...row }) => row as AuditRow)
+    return rows as AuditRow[]
   }
 
   /** Drops the rows older than AUDIT_DAYS; answers how many went. */

@@ -319,7 +319,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       if (!checked.ok) throw new PayloadError(event.topic, checked.problems)
       emitted.push({ topic: event.topic, payload: checked.payload })
     },
-    call: (async (name: string, input: object, callOpts?: { output?: z.ZodType }) => {
+    call: async (name: string, input: object, callOpts?: { output?: z.ZodType }) => {
       const handler = opts.calls?.[name]
       if (handler === undefined) {
         throw new Error(`fakeContext: "${name}" isn't in calls (core refuses a name not in uses)`)
@@ -327,7 +327,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       called.push({ name, input })
       const output: unknown = await handler(input)
       return callOpts?.output === undefined ? output : callOpts.output.parse(output)
-    }) as PluginContext['call'],
+    },
     ai,
     db: opts.db ?? noDb,
     exports: fakeExports(files),

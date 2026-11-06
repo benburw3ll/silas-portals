@@ -316,7 +316,7 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, checked.payload, { retain: event.retain, cause: chain })
       },
-      call: callOther as PluginContext['call'],
+      call: callOther,
       ai: noAiWhy === null ? ai : noAi(ai, noAiWhy),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),

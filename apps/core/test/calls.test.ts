@@ -242,9 +242,8 @@ describe('/v1/actions and /v1/audit with uses (#157)', () => {
     core.tokens.addEphemeral(widget, 'widget', ['plugin:alpha'])
     const api = (path: string, token: string, body?: object) =>
       fetch(`http://127.0.0.1:${String(core.port)}/v1${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
       })
     try {
       const listed = (await (await api('/actions', widget)).json()) as {
