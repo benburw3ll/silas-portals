@@ -39,6 +39,8 @@ export function groqTranscriber(secrets: SecretStore, keyName: string): Transcri
       form.append('response_format', 'json')
       form.append('temperature', '0')
       if (audio.language !== undefined) form.append('language', audio.language)
+      // Ended before anything was sent: not a charge.
+      signal.throwIfAborted()
       let res: Response
       try {
         res = await fetch(URL, {

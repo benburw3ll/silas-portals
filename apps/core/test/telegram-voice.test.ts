@@ -12,7 +12,8 @@ import type { TgVoice } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
-import { VOICE_SETUP_LINE, voiceTooLongLine } from '../src/telegram/voice.ts'
+import { VOICE_FAILED_LINE, VOICE_SETUP_LINE, voiceTooLongLine } from '../src/telegram/voice.ts'
+import { TranscribeRefused, TranscribeSentError } from '../src/ai/transcribe.ts'
 import { startCore } from '../src/core.ts'
 import { setVoice, showVoice } from '../src/ops/ai.ts'
 import { silentLogger, tempHome, testApp, testConfig } from './helpers.ts'
@@ -143,6 +144,19 @@ describe('a voice note (#212)', () => {
     ])
     expect(t.fakeVoice.heard).toEqual([])
     expect(t.fakeAi.requests).toHaveLength(0)
+  })
+
+  it('costs nothing when refused, and is recorded as estimated once the audio may have arrived', async () => {
+    const { t, client, say } = await setup()
+    t.fakeVoice.failNext = new TranscribeRefused(401)
+    await say('first')
+    t.fakeVoice.failNext = new TranscribeSentError(new Error('the connection dropped'))
+    await say('second')
+    expect(client.delivered.map((m) => m.text)).toEqual([VOICE_FAILED_LINE, VOICE_FAILED_LINE])
+    const rows = await t.db.orm.select().from(aiUsage)
+    expect(rows.map((r) => [r.source, r.stop, r.estimated])).toEqual([
+      ['core:voice', 'failed', true],
+    ])
   })
 
   it('is the owner’s to turn on: groq needs its key stored, unless the fake answers', async () => {

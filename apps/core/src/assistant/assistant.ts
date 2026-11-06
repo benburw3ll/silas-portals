@@ -194,15 +194,15 @@ export class Assistant {
     })
   }
 
-  /**
-   * What an action may do now (ADR-0025), with the owner's values read afresh: checked again
-   * when #86's Run button is pressed. An action that isn't one of Silas's tools is `never`.
-   */
   /** Core's AI service: a door turns a voice note into text with it (#212). */
   get ai(): AiService {
     return this.#ai
   }
 
+  /**
+   * What an action may do now (ADR-0025), with the owner's values read afresh: checked again
+   * when #86's Run button is pressed. An action that isn't one of Silas's tools is `never`.
+   */
   async may(action: string): Promise<May> {
     await this.#masters.refresh()
     const tool = this.#groups(this.store.get())

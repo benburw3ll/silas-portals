@@ -239,7 +239,6 @@ export class AiService {
         : {}),
     }
     const started = performance.now()
-    const limited = AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)])
     const fields = {
       source,
       model: transcriber.model,
@@ -259,13 +258,16 @@ export class AiService {
         feature: 'transcribe',
       })
     }
-    // Set once a slot is taken and the call begins: before that, nothing can have reached it.
-    const progress = { sent: false }
     try {
-      const { text } = await this.#slots.run(() => {
-        progress.sent = true
-        return transcriber.transcribe(heard, limited)
-      }, signal)
+      // The 60 seconds start once a slot is free: time spent waiting for one isn't the call's.
+      const { text } = await this.#slots.run(
+        () =>
+          transcriber.transcribe(
+            heard,
+            AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]),
+          ),
+        signal,
+      )
       await record('transcribed', false)
       const ms = Math.round(performance.now() - started)
       this.#log.info(
@@ -274,8 +276,9 @@ export class AiService {
       )
       return { text, usd: reservation === null ? 0 : usd, model: transcriber.model }
     } catch (err) {
-      // The audio may have arrived: a break after sending, a time limit or an abort mid-call.
-      const charged = progress.sent && (err instanceof TranscribeSentError || limited.aborted)
+      // Only the transcriber knows whether the audio may have arrived (a break after sending, a
+      // time limit or an abort mid-call): it says so with a TranscribeSentError.
+      const charged = err instanceof TranscribeSentError
       if (charged) await record(signal.aborted ? 'aborted' : 'failed', true)
       else if (reservation !== null) this.#budget.release(reservation)
       const error = err instanceof Error ? err.name : typeof err
