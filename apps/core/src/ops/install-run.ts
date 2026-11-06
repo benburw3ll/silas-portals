@@ -207,7 +207,8 @@ export function realSystem(o: {
         .map(Number)
         .filter((pid) => Number.isInteger(pid) && pid > 0 && pid !== process.pid)
       // The whole tree: the shell's core and its WebView2 processes go with it.
-      for (const pid of pids) await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], o.env, 30_000)
+      for (const pid of pids)
+        await run('taskkill.exe', ['/PID', String(pid), '/T', '/F'], o.env, 30_000)
     },
     async start() {
       const exe = join(o.install, SHELL_EXE)
@@ -243,7 +244,8 @@ export async function installCommand(
   const stage = flags.stage ?? resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const to =
     flags.to ?? (config.localAppData === null ? null : join(config.localAppData, INSTALL_DIR))
-  if (to === null) throw new CliError('Name the install folder with --to (LOCALAPPDATA is not set).')
+  if (to === null)
+    throw new CliError('Name the install folder with --to (LOCALAPPDATA is not set).')
   const opts: InstallOptions = {
     ...DEFAULT_TIMES,
     stage,

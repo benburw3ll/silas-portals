@@ -170,12 +170,14 @@ describe('install', () => {
     expect(existsSync(join(opts.install, RECORD_FILE))).toBe(false)
     expect(await leftovers()).toEqual([])
     expect(calls).toEqual(['quit', 'start', 'quit', 'start'])
-    expect(said).toContain("Not healthy after 5 s: core runs, but Telegram isn't polling (conflict).")
+    expect(said).toContain(
+      "Not healthy after 5 s: core runs, but Telegram isn't polling (conflict).",
+    )
     expect(said).toContain(`Swapped back: build ${OLD} is in ${opts.install} again.`)
     expect(said.at(-1)).toContain(`build ${NEW} wasn't healthy`)
   })
 
-  it("leaves an unhealthy build in place when it has migrated the database, and says so", async () => {
+  it('leaves an unhealthy build in place when it has migrated the database, and says so', async () => {
     const { sys, said } = fakeSystem({
       // The new build migrates core as it starts, then never gets healthy.
       start: () => {

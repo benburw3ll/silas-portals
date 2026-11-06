@@ -408,7 +408,9 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
       await tidy(f.fresh)
       await cp(stage, f.fresh, { recursive: true })
       if (!sameBuild(checkStage(f.fresh, 'a complete copy of the staged build'), staged)) {
-        throw new CliError(`${stage} changed while it was copied. Nothing was changed: run it again.`)
+        throw new CliError(
+          `${stage} changed while it was copied. Nothing was changed: run it again.`,
+        )
       }
       sys.say(`Copied the staged build to ${f.fresh}.`)
 
