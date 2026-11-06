@@ -69,7 +69,7 @@ export interface SendOptions extends TryOptions {
 }
 
 /** Telegram refused the HTML, so the same words go again as plain text. */
-const refusedHtml = (err: unknown): boolean =>
+export const refusedHtml = (err: unknown): boolean =>
   err instanceof TelegramError && /parse entities/i.test(err.message)
 
 /**

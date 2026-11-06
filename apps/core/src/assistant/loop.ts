@@ -8,16 +8,21 @@
 // A turn can end early: an AI cap, an AI error, or its signal (a deadline, core stopping). If a
 // tool ran before that, the reply says why the turn stopped and what its tools already did, built
 // from the turn's own record with no AI call, so the owner doesn't ask for the same write twice.
+//
+// A caller may hear the answer as it is written (`onProgress`, #210): each round's text as the
+// API streams it, and the portals whose tools run in between. It is the same call either way.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, type AiModel } from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
+import type { AiStreamListener } from '../ai/client.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
 import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-photo.ts'
 import type { Remembered } from './memory.ts'
-import { offeredTools } from './prompt.ts'
+import type { ProgressListener, TurnProgress } from './progress.ts'
+import { ASSISTANT_PLUGIN, offeredTools } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
 
@@ -116,6 +121,11 @@ export interface TurnInput {
    * button, as an old message's writes are; only `auto` runs.
    */
   started?: boolean
+  /**
+   * Hears the answer as it is written (#210): each round's text so far, and the portals whose
+   * tools run. None: the turn answers once, as before. Either way the calls are the same.
+   */
+  onProgress?: ProgressListener | null
 }
 
 /** What Claude gets in place of an `ask` call's result in a turn Silas started (ADR-0025). */
@@ -219,6 +229,42 @@ export async function runTurn(
     early(timedOut(signal) ? 'deadline' : 'cancelled', cancelText(signal), rounds)
   /** Asked afresh each time: the signal can abort during any await. */
   const aborted = (): boolean => signal.aborted
+
+  const listen = input.onProgress ?? null
+  /** Each tool's portal name, by the name Claude calls it; core's own tools have none. */
+  const portalOf = new Map(
+    prompt.groups
+      .filter((g) => g.key !== ASSISTANT_PLUGIN)
+      .flatMap((g) => g.tools.map((t) => [t.tool, g.name] as const)),
+  )
+  /**
+   * Hears one round as the API streams it (the AI service drops a listener that throws): its
+   * text so far, until it calls a tool; then only which portals it calls. A cancelled turn tells
+   * nothing more.
+   */
+  const hear = (): AiStreamListener | undefined => {
+    if (listen === null) return undefined
+    const tell = (p: TurnProgress) => {
+      if (!aborted()) listen(p)
+    }
+    let said = ''
+    const calling: string[] = []
+    return (piece) => {
+      if (piece.type === 'tool') {
+        calling.push(piece.name)
+        tell({
+          kind: 'tools',
+          portals: [...new Set(calling.flatMap((t) => portalOf.get(t) ?? []))],
+        })
+        return
+      }
+      // A round that calls a tool isn't the answer: its words stop showing.
+      if (calling.length > 0) return
+      said += piece.text
+      const text = said.trim()
+      if (text !== '') tell({ kind: 'text', text })
+    }
+  }
 
   const runTool = async (call: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> => {
     used.push(call.name)
@@ -343,6 +389,7 @@ export async function runTurn(
           cache: true,
         },
         signal,
+        hear(),
       )
     } catch (err) {
       if (err instanceof ActionError && err.code === 'ai_cap_reached') {
