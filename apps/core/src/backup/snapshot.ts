@@ -12,7 +12,7 @@
 // them can't be opened; files made under another key are never touched.
 import { BLOB_ID, BLOB_TYPES, blobExtension, PLUGIN_ID, type BlobType } from '@silas/sdk'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, open, readdir, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, type DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -27,7 +27,7 @@ import {
   keyIdOf,
   readHeader,
   readSealed,
-  TEMP_SUFFIX,
+  sealedSize,
   WrongKeyError,
   writeSealed,
 } from './format.ts'
@@ -121,15 +121,41 @@ export async function listHomeBlobs(dir: string): Promise<HomeBlob[]> {
       const type = m?.[2] === undefined ? undefined : EXTENSIONS.get(m[2])
       if (!entry.isFile() || m?.[1] === undefined || type === undefined) continue
       const file = join(dir, portal.name, entry.name)
-      found.push({ plugin: portal.name, id: m[1], type, bytes: (await stat(file)).size, file })
+      // A portal may delete a file while this runs: then it simply isn't in this snapshot.
+      const size = await stat(file).then(
+        (s) => s.size,
+        (err: unknown) => {
+          if (isMissing(err)) return null
+          throw err
+        },
+      )
+      if (size !== null) found.push({ plugin: portal.name, id: m[1], type, bytes: size, file })
     }
   }
   return found.sort((a, b) => `${a.plugin}/${a.id}`.localeCompare(`${b.plugin}/${b.id}`))
 }
 
+const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
+
 /** A home blob whose bytes don't match its id: it is left out of the snapshot and reported. */
 class DamagedBlobError extends Error {
   override name = 'DamagedBlobError'
+}
+
+/**
+ * Whether a blob file already in the folder can be listed as it is: sealed under this key, and the
+ * size its plaintext implies. Cheap, so it runs every time; a file cut short or damaged by a sync
+ * client or a crash is sealed again rather than listed for good.
+ */
+async function usable(target: string, key: Buffer, bytes: number): Promise<boolean | null> {
+  try {
+    const { size } = await stat(target)
+    return size === sealedSize(bytes) && (await readHeader(target)).keyId === keyIdOf(key)
+  } catch (err) {
+    if (isMissing(err)) return null
+    if (err instanceof BackupFormatError) return false
+    throw err
+  }
 }
 
 /** Reads a blob file back: every chunk authenticated, and its bytes hash to its id. */
@@ -225,8 +251,9 @@ export interface SnapshotInput {
   dest: string
   key: Buffer
   kind: SnapshotKind
-  at: Date
-  /** Seal the blobs this folder doesn't have yet; false only lists them (premigrate). */
+  /** The clock: a snapshot's time is read just before the database is copied. */
+  now: () => Date
+  /** Seal the blobs this folder doesn't have yet; false only lists them (premigrate, fallback). */
   copyBlobs: boolean
   /** Skip, making nothing, when the fingerprint is this one (an hourly run with no change). */
   unchanged?: string | null
@@ -259,6 +286,7 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
   await mkdir(input.workDir, { recursive: true })
   const copy = join(input.workDir, `${randomUUID()}.db`)
   try {
+    const at = input.now()
     await backup(input.sqlite, copy, { rate: 256 })
     signal?.throwIfAborted()
     const checked = await checkCopy(copy, { prepare: true })
@@ -287,10 +315,19 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
       signal?.throwIfAborted()
       const { file, ...entry } = blob
       const target = join(dest, BLOBS_DIR, blobFileName(key, blob.plugin, blob.id))
-      if (!input.copyBlobs || (await exists(target))) {
+      if (!input.copyBlobs) {
         listed.push(entry)
         continue
       }
+      const there = await usable(target, key, blob.bytes)
+      if (there === true) {
+        // Touched, so a prune in another process sees it as in use (BLOB_GRACE_MS).
+        const t = new Date()
+        await utimes(target, t, t).catch(() => undefined)
+        listed.push(entry)
+        continue
+      }
+      if (there === false) await rm(target, { force: true })
       const hash = createHash('sha256')
       const source = async function* () {
         for await (const data of fileChunks(file, signal)) {
@@ -314,12 +351,23 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
           damaged.push(blob.id.slice(0, 12))
           continue
         }
+        // Deleted by its portal since it was listed: it isn't in this snapshot.
+        if (isMissing(err)) continue
         // Another run sealed the same blob a moment ago: it is there, which is all that counts.
         if (!(err instanceof FileExistsError)) throw err
       }
-      if (!(await checkBlobFile(target, [key], blob.id, signal))) {
+      // Read back. A file that doesn't authenticate or match its id goes, so the next run seals
+      // it again; an abort or a passing I/O error leaves it for that run's size check.
+      let good: boolean
+      try {
+        good = await checkBlobFile(target, [key], blob.id, signal)
+      } catch (err) {
+        if (!(err instanceof BackupFormatError)) throw err
+        good = false
+      }
+      if (!good) {
         await rm(target, { force: true })
-        throw new BackupFormatError("a blob didn't read back as it was written")
+        throw new BackupFormatError("a portal file didn't read back as it was written")
       }
       newBlobs++
       listed.push(entry)
@@ -328,7 +376,7 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
     const manifest: Manifest = {
       format: 1,
       kind: input.kind,
-      at: input.at.toISOString(),
+      at: at.toISOString(),
       app: APP_VERSION,
       build: BUILD.id,
       schema: checked.schema,
@@ -342,19 +390,20 @@ export async function makeSnapshot(input: SnapshotInput): Promise<SnapshotOutcom
       yield Buffer.concat([length, Buffer.from(manifestText, 'utf8')])
       yield* fileChunks(copy, signal)
     }
-    const name = await freeName(dest, input.kind, input.at)
+    const name = await freeName(dest, input.kind, at)
     const file = join(dest, name)
     await writeSealed({ file, kind: 'snapshot', key, source: source(), signal })
 
     // Read back: a snapshot counts as good only once every chunk has been authenticated. One
     // that doesn't is this run's own file, so it goes; older snapshots are never touched here.
+    // An abort or a passing I/O error leaves it: it isn't good, and it isn't known to be bad.
     try {
       const back = await readSnapshot(file, [key], { database: () => Promise.resolve(), signal })
       if (back.manifestText !== manifestText) {
         throw new BackupFormatError(`${name} didn't read back as it was written`)
       }
     } catch (err) {
-      await rm(file, { force: true }).catch(() => undefined)
+      if (err instanceof BackupFormatError) await rm(file, { force: true }).catch(() => undefined)
       throw err
     }
     const whole = (await missingBlobs(dest, key, manifest)).length === 0
@@ -415,7 +464,14 @@ export async function listSnapshots(
     }
     try {
       entry.keyId = (await readHeader(file)).keyId
-      entry.manifest = (await readSnapshot(file, keys)).manifest
+      const read = await readSnapshot(file, keys)
+      // Only the manifest's chunks were read: a file cut short or added to after them shows in
+      // its size, which the manifest fixes. Such a file counts as damaged, not as a good one.
+      const plain = 4 + Buffer.byteLength(read.manifestText) + read.manifest.database.bytes
+      if ((await stat(file)).size !== sealedSize(plain)) {
+        throw new BackupFormatError("its size doesn't match its manifest: cut short or added to")
+      }
+      entry.manifest = read.manifest
     } catch (err) {
       entry.foreign = err instanceof WrongKeyError
       entry.problem = message(err)
@@ -426,19 +482,26 @@ export async function listSnapshots(
   return entries.sort((a, b) => at(b).localeCompare(at(a)) || b.name.localeCompare(a.name))
 }
 
-/** Which snapshot files retention removes: each kind keeps its newest, by manifest time. */
-export function planRetention(entries: readonly SnapshotEntry[]): SnapshotEntry[] {
+/**
+ * Which snapshot files retention removes: each kind keeps its newest, by manifest time. `keep`,
+ * the snapshot a run just made, is never among them, even when the clock was wrong.
+ */
+export function planRetention(
+  entries: readonly SnapshotEntry[],
+  keep: string | null = null,
+): SnapshotEntry[] {
   const byKind = new Map<SnapshotKind, SnapshotEntry[]>()
   for (const e of entries) {
-    if (e.manifest === null) continue
+    if (e.manifest === null || e.name === keep) continue
     byKind.set(e.manifest.kind, [...(byKind.get(e.manifest.kind) ?? []), e])
   }
   return [...byKind].flatMap(([kind, list]) => {
-    const keep = SNAPSHOT_RETENTION[kind]
-    if (keep === undefined) return []
+    const count = SNAPSHOT_RETENTION[kind]
+    if (count === undefined) return []
+    const reserved = entries.some((e) => e.name === keep && e.manifest?.kind === kind) ? 1 : 0
     return list
       .sort((a, b) => (b.manifest?.at ?? '').localeCompare(a.manifest?.at ?? ''))
-      .slice(keep)
+      .slice(Math.max(0, count - reserved))
   })
 }
 
@@ -460,21 +523,26 @@ export interface PruneResult {
 export async function pruneFolder(
   dir: string,
   key: Buffer,
-  opts: { graceMs: number; now: Date },
+  opts: { graceMs: number; now: Date; keep?: string | null },
 ): Promise<PruneResult> {
   const entries = await listSnapshots(dir, [key])
   const broken = entries.find((e) => e.problem !== null && !e.foreign)
   if (broken !== undefined) {
     return { snapshots: [], blobs: 0, stopped: `${broken.name}: ${broken.problem ?? ''}` }
   }
-  const doomed = planRetention(entries)
+  const doomed = planRetention(entries, opts.keep ?? null)
   const gone = new Set(doomed.map((e) => e.name))
   for (const e of doomed) await rm(e.file, { force: true })
 
-  const kept = new Set<string>()
+  const listed = new Set<string>()
   for (const e of entries) {
     if (gone.has(e.name) || e.manifest === null) continue
-    for (const b of e.manifest.blobs) kept.add(blobFileName(key, b.plugin, b.id))
+    for (const b of e.manifest.blobs) listed.add(`${b.plugin}/${b.id}`)
+  }
+  const kept = new Set<string>()
+  for (const both of listed) {
+    const [plugin = '', id = ''] = both.split('/')
+    kept.add(blobFileName(key, plugin, id))
   }
   const ours = keyIdOf(key)
   let blobs = 0
@@ -509,22 +577,27 @@ const SLACK = 10 * 60_000
  * newest daily or weekly is a day old, and hourly otherwise (skipped when nothing changed).
  */
 export function chooseKind(now: Date, entries: readonly SnapshotEntry[]): SnapshotKind {
+  const t = now.getTime()
+  // A snapshot dated ahead of now (the clock was wrong) doesn't put the next daily off.
   const newest = (kinds: readonly SnapshotKind[]) =>
     Math.max(
       ...entries
         .filter((e) => e.manifest !== null && kinds.includes(e.manifest.kind))
-        .map((e) => Date.parse(e.manifest?.at ?? '')),
+        .map((e) => Date.parse(e.manifest?.at ?? ''))
+        .filter((at) => at <= t + HOUR),
       Number.NEGATIVE_INFINITY,
     )
-  const t = now.getTime()
   if (t - newest(['weekly']) >= 7 * 24 * HOUR - SLACK) return 'weekly'
   if (t - newest(['daily', 'weekly']) >= 24 * HOUR - SLACK) return 'daily'
   return 'hourly'
 }
 
+/** Our unfinished files' names (format.ts): `.<name>.<8 hex>.tmp`. Nothing else is touched. */
+const OUR_TEMP = /^..+.[0-9a-f]{8}.tmp$/
+
 /**
- * Removes what a crash left, once older than `olderThanMs`: every file in the work folder (plain
- * copies), and in a backup folder and its blobs only our unfinished `.<name>.<id>.tmp` files.
+ * Removes what a crash left, once older than `olderThanMs`: everything in the work folder (plain
+ * copies and staging folders), and in a backup folder and its blobs only our unfinished files.
  */
 export async function sweepLeftovers(
   workDir: string,
@@ -547,11 +620,13 @@ export async function sweepLeftovers(
       continue
     }
     for (const name of names) {
-      if (!all && !(name.startsWith('.') && name.endsWith(TEMP_SUFFIX))) continue
+      if (!all && !OUR_TEMP.test(name)) continue
       const file = join(dir, name)
       try {
         const s = await stat(file)
-        if (s.isFile() && now - s.mtimeMs > olderThanMs) await rm(file, { force: true })
+        if (now - s.mtimeMs <= olderThanMs) continue
+        if (s.isFile()) await rm(file, { force: true })
+        else if (all && s.isDirectory()) await rm(file, { recursive: true, force: true })
       } catch {
         // Gone already, or in use: the next run tries again.
       }

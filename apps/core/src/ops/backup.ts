@@ -58,7 +58,7 @@ export interface ListedPlace {
   place: 'folder' | 'home'
   dir: string
   snapshots: ListedSnapshot[]
-  /** Plain database copies from before encryption (`silas-portals-...db`), in the data home. */
+  /** Plain database copies (`silas-portals-...db`) in the data home: `cli install` makes them. */
   plain: number
 }
 
@@ -214,7 +214,7 @@ export function formatBackupList(list: { folder: string | null; places: ListedPl
     }
     if (p.plain > 0) {
       lines.push(
-        `  and ${String(p.plain)} plain database copies from before encryption (silas-portals-*.db)`,
+        `  and ${String(p.plain)} plain database copies (silas-portals-*.db: cli install's, and older ones)`,
       )
     }
   }

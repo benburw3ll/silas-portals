@@ -67,7 +67,8 @@ export function runBackup(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<
 }
 
 async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunResult> {
-  const now = (deps.now ?? (() => new Date()))()
+  const clock = deps.now ?? (() => new Date())
+  const now = clock()
   const folder = await readFolder(deps.db)
   const status = await readStatus(deps.db)
   const workDir = workDirOf(deps.paths)
@@ -77,14 +78,27 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
     LEFTOVER_MS,
   )
 
-  const attempt = async (place: Place, dir: string): Promise<Omit<RunResult, 'fellBack'>> => {
+  /**
+   * One place. A fallback to the data home lists the portal files but seals none: the live ones
+   * are on the same disk, so a second copy there adds nothing, and it is an hourly whatever the
+   * folder was due, so retention lets it go within a day.
+   */
+  const attempt = async (
+    place: Place,
+    dir: string,
+    fallback: boolean,
+  ): Promise<Omit<RunResult, 'fellBack'>> => {
     if (place === 'folder') {
       // The owner's folder is never created here: a missing one is an unplugged disk or a share
       // that is offline, and a new folder in its place would only hide that.
       if (!(await exists(dir))) throw new Error('the backup folder is missing or offline')
     } else await mkdir(dir, { recursive: true })
     const kind: SnapshotKind =
-      mode === 'manual' ? 'manual' : chooseKind(now, await listSnapshots(dir, [deps.key]))
+      mode === 'manual'
+        ? 'manual'
+        : fallback
+          ? 'hourly'
+          : chooseKind(now, await listSnapshots(dir, [deps.key]))
     const outcome = await makeSnapshot({
       sqlite: deps.db.sqlite,
       blobsDir: deps.paths.blobs,
@@ -92,8 +106,8 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
       dest: dir,
       key: deps.key,
       kind,
-      at: now,
-      copyBlobs: true,
+      now: clock,
+      copyBlobs: !fallback,
       unchanged: kind === 'hourly' && status.last?.dir === dir ? status.last.fingerprint : null,
       signal: deps.signal,
     })
@@ -103,6 +117,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
         pruned = await pruneFolder(dir, deps.key, {
           graceMs: deps.blobGraceMs ?? BLOB_GRACE_MS,
           now: new Date(),
+          keep: outcome.name,
         })
       } catch (err) {
         pruned = { snapshots: [], blobs: 0, stopped: oneLine(err) }
@@ -114,14 +129,14 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
   let result: RunResult
   if (folder === null) {
     try {
-      result = { ...(await attempt('home', deps.paths.backups)), fellBack: null }
+      result = { ...(await attempt('home', deps.paths.backups, false)), fellBack: null }
     } catch (err) {
       await record(deps, { at: now.toISOString(), place: 'home', message: oneLine(err) })
       throw err
     }
   } else {
     try {
-      result = { ...(await attempt('folder', folder)), fellBack: null }
+      result = { ...(await attempt('folder', folder, false)), fellBack: null }
     } catch (err) {
       deps.signal?.throwIfAborted()
       const failure: Failure = { at: now.toISOString(), place: 'folder', message: oneLine(err) }
@@ -130,7 +145,7 @@ async function runNow(deps: RunDeps, mode: 'scheduled' | 'manual'): Promise<RunR
         'backup: the backup folder failed; using the data home',
       )
       try {
-        result = { ...(await attempt('home', deps.paths.backups)), fellBack: failure }
+        result = { ...(await attempt('home', deps.paths.backups, true)), fellBack: failure }
       } catch (inner) {
         await record(deps, failure)
         throw inner
@@ -196,8 +211,9 @@ async function record(deps: RunDeps, failure: Failure): Promise<void> {
 
 /**
  * The snapshot core takes before it applies migrations (ADR-0003): in the data home, at once.
- * It lists the blobs but seals none, so a start never waits on them; the next run in the data
- * home seals any that are missing, and a migration never touches a blob.
+ * It lists the portal files but seals none, so a start never waits on them: a migration never
+ * touches them, and the live ones are on the same disk. It is whole only when the data home's
+ * backups already hold them (while no backup folder is set).
  */
 export async function premigrateSnapshot(
   deps: Omit<RunDeps, 'db'> & {
@@ -207,7 +223,6 @@ export async function premigrateSnapshot(
   const run = queue
     .catch(() => undefined)
     .then(async () => {
-      const now = (deps.now ?? (() => new Date()))()
       await mkdir(deps.paths.backups, { recursive: true })
       const outcome = await makeSnapshot({
         sqlite: deps.sqlite,
@@ -216,7 +231,7 @@ export async function premigrateSnapshot(
         dest: deps.paths.backups,
         key: deps.key,
         kind: 'premigrate',
-        at: now,
+        now: deps.now ?? (() => new Date()),
         copyBlobs: false,
         signal: deps.signal,
       })
@@ -225,6 +240,7 @@ export async function premigrateSnapshot(
         await pruneFolder(deps.paths.backups, deps.key, {
           graceMs: deps.blobGraceMs ?? BLOB_GRACE_MS,
           now: new Date(),
+          keep: outcome.name,
         })
       } catch (err) {
         deps.log.warn({ err: oneLine(err) }, 'backup: pruning after the premigrate snapshot failed')

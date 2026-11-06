@@ -74,9 +74,20 @@ export const keyIdOf = (masterKey: Buffer): string =>
  * key can tell whether a known file is among them (ADR-0021).
  */
 export function blobFileName(masterKey: Buffer, plugin: string, id: string): string {
-  const nameKey = derive(masterKey, Buffer.alloc(0), LABELS.blobName)
+  let nameKey = nameKeys.get(masterKey)
+  if (nameKey === undefined) {
+    nameKey = derive(masterKey, Buffer.alloc(0), LABELS.blobName)
+    nameKeys.set(masterKey, nameKey)
+  }
   return `${createHmac('sha256', nameKey).update(`${plugin}/${id}`).digest('hex').slice(0, 40)}.blob`
 }
+
+/** Derived once per master key: pruning names every blob of every kept snapshot. */
+const nameKeys = new WeakMap<Buffer, Buffer>()
+
+/** The size of a sealed file holding `plain` bytes: header, the bytes, and a tag per chunk. */
+export const sealedSize = (plain: number): number =>
+  HEADER_BYTES + plain + TAG_BYTES * Math.max(1, Math.ceil(plain / CHUNK_BYTES))
 
 export interface Header {
   kind: SealedKind

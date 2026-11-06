@@ -13,7 +13,15 @@ import { DatabaseNewerError, planMigrations, type MigrationSource } from '../db/
 import { DB_FILE } from '../paths.ts'
 import { open as openSecret, type Sealed } from '../secrets/crypto.ts'
 import { checkCopy } from './db-check.ts'
-import { blobFileName, exists, keyFor, readHeader, readSealed } from './format.ts'
+import {
+  BackupFormatError,
+  blobFileName,
+  exists,
+  keyFor,
+  readHeader,
+  readSealed,
+  WrongKeyError,
+} from './format.ts'
 import { BLOBS_DIR, fileSink, readSnapshot, type Manifest, type ManifestBlob } from './snapshot.ts'
 
 /** A snapshot that can't be restored as it is, said in one line for the owner. */
@@ -96,14 +104,15 @@ export async function stageSnapshot(opts: {
       } finally {
         await out?.close()
       }
-      if (hash.digest('hex') !== b.id) throw new Error('mismatch')
+      if (hash.digest('hex') !== b.id) throw new BackupFormatError("it doesn't match its id")
       if (opts.writeBlobs) await rename(tmp, target)
       blobs++
     } catch (err) {
       signal?.throwIfAborted()
       if (opts.writeBlobs) await rm(tmp, { force: true })
-      // A blob that can't be read at all (a full disk, say) isn't the snapshot's fault.
-      if (err instanceof Error && 'code' in err && err.code === 'ENOSPC') throw err
+      // Only a file that doesn't authenticate, or doesn't match its id, is bad. Any other error
+      // (a full disk, a busy or offline file) isn't the snapshot's fault, and stops the staging.
+      if (!(err instanceof BackupFormatError) && !(err instanceof WrongKeyError)) throw err
       bad.push(b)
     }
   }

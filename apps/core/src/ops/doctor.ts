@@ -5,7 +5,7 @@
 import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
@@ -58,6 +58,37 @@ export interface DoctorOptions {
   telegramClient?: TelegramClient
   /** The clock the backup age is read against; tests set it. */
   now?: () => Date
+  /** Where the synced folders are (OneDrive's variables); this process's unless a test says. */
+  env?: Record<string, string | undefined>
+}
+
+/** Folder names the common sync clients use; OneDrive's also come from its variables. */
+const SYNCED_NAMES = [
+  'onedrive',
+  'dropbox',
+  'google drive',
+  'my drive',
+  'icloud drive',
+  'iclouddrive',
+]
+
+/** The synced folder `home` sits in, when the doctor can tell; null otherwise. */
+export function syncedFolderOf(
+  home: string,
+  env: Record<string, string | undefined>,
+): string | null {
+  const full = resolve(home)
+  for (const root of [env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial]) {
+    if (root === undefined || root === '') continue
+    const rel = relative(resolve(root), full)
+    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return root
+  }
+  const parts = full.split(/[\\/]+/)
+  const at = parts.findIndex((p) => {
+    const name = p.toLowerCase()
+    return SYNCED_NAMES.includes(name) || name.startsWith('onedrive - ')
+  })
+  return at === -1 ? null : parts.slice(0, at + 1).join(sep)
 }
 
 /** One build in words: its id, when its commit was made, and what the id can't say. */
@@ -196,6 +227,17 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     } catch (err) {
       add('Backups', 'fail', message(err))
     }
+  }
+  // The live database never goes in a synced folder (ADR-0021): its write-ahead log would upload
+  // apart from it. Said only when the doctor can tell.
+  const synced = syncedFolderOf(paths.home, opts.env ?? process.env)
+  if (synced !== null) {
+    add(
+      'Synced folder',
+      'warn',
+      `the data home is inside ${synced}, which a sync client uploads: a copy there can be a ` +
+        'half-write. Keep the data home on this disk, and set that folder as the backup folder instead',
+    )
   }
 
   try {

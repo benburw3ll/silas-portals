@@ -20,6 +20,7 @@ import {
   BLOBS_DIR,
   chooseKind,
   listSnapshots,
+  planRetention,
   pruneFolder,
   type SnapshotEntry,
 } from '../src/backup/snapshot.ts'
@@ -28,7 +29,7 @@ import { startCore } from '../src/core.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { doctor } from '../src/ops/doctor.ts'
+import { doctor, syncedFolderOf } from '../src/ops/doctor.ts'
 import { ensureDirs, resolvePaths, type Paths } from '../src/paths.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
@@ -263,7 +264,7 @@ describe('pruning', () => {
         name: `${kind}-${String(hour)}`,
         manifest: { kind, at: new Date(Date.UTC(2026, 10, 1, hour)).toISOString() },
       }) as unknown as SnapshotEntry
-    const { planRetention } = await import('../src/backup/snapshot.ts')
+
     const doomed = planRetention([
       ...Array.from({ length: 26 }, (_, h) => entry('hourly', h)),
       ...Array.from({ length: 3 }, (_, h) => entry('manual', h)),
@@ -271,6 +272,11 @@ describe('pruning', () => {
     expect(doomed.map((e) => e.name)).toEqual(['hourly-1', 'hourly-0'])
     const now = new Date(Date.UTC(2026, 10, 8))
     expect(chooseKind(now, [entry('weekly', 0)])).toBe('weekly')
+    // A weekly dated far ahead (a wrong clock) doesn't put the next one off.
+    expect(chooseKind(now, [entry('weekly', 24 * 400)])).toBe('weekly')
+    // The snapshot a run just made is kept, even when the clock put it among the oldest.
+    const list = Array.from({ length: 25 }, (_, h) => entry('hourly', h))
+    expect(planRetention(list, 'hourly-0').map((e) => e.name)).toEqual(['hourly-1'])
 
     await writeFolder(db, offsite)
     const run = await runBackup({ db, paths, key, log, blobGraceMs: 0 }, 'manual')
@@ -305,5 +311,30 @@ describe('pruning', () => {
     expect(left).not.toContain('orphan.blob')
     expect(left).toContain('unlisted.blob')
     expect(await readdir(offsite)).toContain('silas-portals-20200101T000000Z-hourly.snapshot')
+  })
+
+  it('seals a cut-short portal file again, and counts a resized snapshot as damaged', async () => {
+    await writeFolder(db, offsite)
+    const first = await runBackup({ db, paths, key, log }, 'manual')
+    if (!first.outcome.made) throw new Error('not made')
+    const [blob] = await readdir(join(offsite, BLOBS_DIR))
+    const blobFile = join(offsite, BLOBS_DIR, blob ?? '')
+    await writeFile(blobFile, (await readFile(blobFile)).subarray(0, 5000))
+    const second = await runBackup({ db, paths, key, log }, 'manual')
+    expect(second.outcome).toMatchObject({ made: true, newBlobs: 1, whole: true })
+
+    const snapshot = join(offsite, first.outcome.name)
+    await writeFile(snapshot, Buffer.concat([await readFile(snapshot), Buffer.alloc(32)]))
+    const listed = await listSnapshots(offsite, [key])
+    expect(listed.find((s) => s.name === first.outcome.name)?.problem).toMatch(/size/)
+  })
+})
+
+describe('the doctor', () => {
+  it('can tell a data home inside a synced folder', () => {
+    const root = join(tmpdir(), 'Synced')
+    expect(syncedFolderOf(join(root, 'Home'), { OneDrive: root })).toBe(root)
+    expect(syncedFolderOf(join(tmpdir(), 'Dropbox', 'Home'), {})).toMatch(/Dropbox$/)
+    expect(syncedFolderOf(join(tmpdir(), 'Home'), {})).toBeNull()
   })
 })
