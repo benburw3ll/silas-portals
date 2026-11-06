@@ -454,17 +454,22 @@ describe('ctx.db', () => {
 })
 
 describe('cli plugins list', () => {
-  it('lists the plugins core loads, with why one is experimental', () => {
+  it('lists every portal with its default before core first starts, and why one is experimental', async () => {
     const a = plugin('a')
     const note = 'Uses an unofficial API.'
     const plugins = [examplePlugin, { ...a, manifest: { ...a.manifest, experimental: note } }]
     const home = join(tmpdir(), 'unused')
-    expect(listPlugins(testConfig(home), plugins)).toEqual([
-      { id: 'a', name: 'a', experimental: note },
+    expect(
+      (await listPlugins(testConfig(home), plugins)).map(({ id, on, experimental }) => ({
+        id,
+        on,
+        experimental,
+      })),
+    ).toEqual([
+      { id: 'example', on: false, experimental: null },
+      { id: 'a', on: true, experimental: note },
     ])
-    expect(listPlugins(testConfig(home, { devPlugins: true }), plugins).map((p) => p.id)).toEqual([
-      'example',
-      'a',
-    ])
+    const dev = await listPlugins(testConfig(home, { devPlugins: true }), plugins)
+    expect(dev.map((p) => p.on)).toEqual([true, true])
   })
 })

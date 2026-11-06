@@ -26,6 +26,22 @@ test('the hub lists what core loaded', async ({ page }) => {
   await expect(page.getByRole('banner')).toContainText('build dev')
 })
 
+test('a portal switches off and back on in the hub', async ({ page }) => {
+  await page.goto('/hub.html')
+  const portals = page.getByRole('region', { name: 'Portals' })
+  const example = portals.getByRole('switch', { name: 'Example' })
+  await expect(example).toHaveAttribute('aria-checked', 'true')
+  await example.click()
+  await expect(example).toHaveAttribute('aria-checked', 'false')
+  await expect(portals).toContainText('off after the restart')
+  await expect(portals.getByRole('status')).toContainText('Core restarts in a few seconds')
+  // Back on: nothing waits for a restart any more. (This core's settle is ten minutes, so it never
+  // restarts under the tests: playwright.config.ts.)
+  await example.click()
+  await expect(example).toHaveAttribute('aria-checked', 'true')
+  await expect(portals.getByRole('status')).toHaveCount(0)
+})
+
 test('settings save the owner profile in core', async ({ page }) => {
   await page.goto('/hub.html#/settings')
   await page.getByLabel('Time zone').fill('Asia/Tokyo')

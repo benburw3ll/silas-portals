@@ -241,7 +241,7 @@ export class TelegramDispatch {
         const plugin = commands?.find(cmd.slice(1))
         if (commands !== null && plugin !== undefined)
           return await commands.run(plugin, arg, signal)
-        return { text: UNKNOWN_COMMAND }
+        return { text: esc(commands?.off(cmd.slice(1)) ?? UNKNOWN_COMMAND) }
       }
     }
   }

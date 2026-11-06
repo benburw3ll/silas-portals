@@ -9,6 +9,7 @@ import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
+import { PortalSwitches } from '../plugins/switches.ts'
 import { resolvePaths } from '../paths.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
@@ -156,8 +157,9 @@ export function setTelegramProfile(
     }
     const today = new Date().toISOString().slice(0, 10)
     const settings = (await AssistantStore.open(db, pino({ level: 'silent' }), () => today)).get()
+    // The portals switched on in this home (#201) give the menu its commands.
     const registry = new PluginRegistry(
-      (opts.plugins ?? PLUGINS).filter((p) => config.devPlugins || p.manifest.devOnly !== true),
+      await new PortalSwitches(db, opts.plugins ?? PLUGINS, config.devPlugins).on(),
     )
     const profile = botProfile(
       settings.name,

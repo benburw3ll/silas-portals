@@ -20,6 +20,7 @@ import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
+import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
@@ -91,15 +92,15 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   const build = opts.build ?? BUILD
   add('Build', 'ok', describeBuild(build))
 
+  // Every compiled-in plugin is checked, on or off, as core does when it starts.
+  const compiled = opts.plugins ?? PLUGINS
   let registry: PluginRegistry | null = null
   try {
-    registry = new PluginRegistry(
-      (opts.plugins ?? PLUGINS).filter((p) => config.devPlugins || p.manifest.devOnly !== true),
-    )
+    registry = new PluginRegistry(compiled)
     add(
       'Plugins',
       'ok',
-      `${String(registry.plugins.length)} loaded, ${String(registry.actions.length)} actions`,
+      `${String(registry.plugins.length)} compiled in, ${String(registry.actions.length)} actions`,
     )
     // A plugin on an unofficial API can break without notice; the doctor says which, not a fault.
     for (const { manifest } of registry.plugins) {
@@ -141,7 +142,19 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
       add('Database', 'warn', 'not created yet; core creates it on its first start')
     } else {
       db = openDatabase(paths.db)
-      const sources = [CORE_MIGRATIONS, ...(registry?.migrationSources() ?? [])]
+      // Only the portals switched on in this home migrate (#201); an off one's wait for it.
+      const states = await new PortalSwitches(db, compiled, config.devPlugins).list()
+      const off = states.filter((p) => !p.on).map((p) => p.id)
+      add(
+        'Portals',
+        'ok',
+        `${String(states.length - off.length)} on${off.length === 0 ? '' : `, off: ${off.join(', ')}`}`,
+      )
+      const onIds = new Set(states.filter((p) => p.on).map((p) => p.id))
+      const sources = [
+        CORE_MIGRATIONS,
+        ...(registry?.migrationSources().filter((s) => onIds.has(s.owner)) ?? []),
+      ]
       const plan = await planMigrations(db.sqlite, sources)
       if (plan.pending.length === 0)
         add('Database', 'ok', `${String(plan.applied)} migrations applied`)

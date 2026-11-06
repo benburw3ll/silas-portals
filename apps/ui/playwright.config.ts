@@ -22,6 +22,9 @@ export default defineConfig({
       SILAS_HOME: join(import.meta.dirname, '.e2e-home'),
       SILAS_UI_PORT: String(PORT),
       SILAS_DEV_FRESH: '1',
+      // A portal switch never restarts this core (scripts/dev.ts ends with it): the hub's switch
+      // test sees the change wait for its restart, and switches back, with no race against it.
+      SILAS_SWITCH_SETTLE_MS: '600000',
     },
     reuseExistingServer: false,
     timeout: 60_000,

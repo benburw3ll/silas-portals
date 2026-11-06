@@ -10,7 +10,7 @@ import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { listLayout } from './ops/layout.ts'
 import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
-import { listPlugins } from './ops/plugins.ts'
+import { formatPlugin, listPlugins, switchPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import {
   setTelegramMode,
@@ -27,7 +27,11 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   secrets set <name>                   Store a secret, such as anthropic.api-key or
                                        telegram.bot-token, read from stdin (never an argument),
                                        then restart the shell.
-  plugins list                         Each plugin, and whether it's experimental.
+  plugins list                         Each portal: on or off in this home, dev only, and
+                                       whether it's experimental.
+  plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
+                                       A running core restarts by itself a few seconds later to
+                                       apply it; core's own (assistant, telegram) stay on.
   layout list                          Each widget's lock and saved places.
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
@@ -107,10 +111,17 @@ async function run(args: readonly string[]): Promise<number> {
   }
 
   if (command === 'plugins' && sub === 'list' && rest.length === 0) {
-    for (const p of listPlugins(config)) {
-      console.log(`${p.id.padEnd(12)} ${p.name}`)
-      if (p.experimental !== null) console.log(`${''.padEnd(13)}experimental: ${p.experimental}`)
-    }
+    for (const p of await listPlugins(config)) console.log(formatPlugin(p).join('\n'))
+    return 0
+  }
+  if (command === 'plugins' && (sub === 'enable' || sub === 'disable') && rest.length > 0) {
+    // Each id is checked before any is switched, so a typo switches none.
+    const states = await switchPlugins(config, rest, sub === 'enable')
+    for (const p of states) console.log(formatPlugin(p).join('\n'))
+    console.log(
+      '\nA running core restarts by itself in a few seconds to apply it, and the widget ' +
+        'windows open again. A stopped one applies it when it next starts.',
+    )
     return 0
   }
 

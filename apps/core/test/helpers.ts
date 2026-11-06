@@ -32,6 +32,7 @@ import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
+import { PortalSwitches } from '../src/plugins/switches.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -78,6 +79,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     // Tests never reach Telegram, and never with the real bot.
     telegramClient: 'fake',
     telegramKey: 'dev',
+    switchSettleMs: 3_000,
     ...overrides,
   }
 }
@@ -279,6 +281,8 @@ export async function testApp(
     assistant,
     telegram,
     alerts,
+    // Every test plugin is on, as if the owner had switched each one on.
+    switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
     port: () => TEST_PORT,
     startedAt: Date.now(),
