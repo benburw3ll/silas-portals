@@ -33,6 +33,13 @@ When he has permission to act, Silas can take care of a forgotten light. When he
 
 Each portal owns its own data and actions. The core is where events, rules and Silas meet, so portals can work together without being wired directly to one another. The [architecture and roadmap](docs/ARCHITECTURE.md) explain the contracts, the hub and what comes next.
 
+## Road to v1
+
+<p align="center"><a href="https://github.com/benburw3ll/silas-portals/milestones"><img src="https://raw.githubusercontent.com/benburw3ll/benburw3ll/main/outcomes/operations.svg" width="960" alt="Live board of the Silas Portals milestones: issues closed per milestone and pull requests merged" /></a></p>
+<p align="center"><sub>Live from the GitHub milestones, refreshed every three hours.</sub></p>
+
+The next-up lane (N1–N4) comes before the remaining outcomes (O1–O11). The [roadmap](docs/ARCHITECTURE.md#roadmap) says what each one delivers.
+
 ## The machine beneath the myth
 
 - **Local first.** Core runs on the owner's PC and listens on `127.0.0.1`. Personal data leaves it only for Claude when an AI feature needs it and Telegram when the assistant is used there.
