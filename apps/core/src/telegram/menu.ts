@@ -6,11 +6,7 @@ import { createHash } from 'node:crypto'
 import { COMMAND_NAME, type PluginDef } from '@silas/sdk'
 import type { Logger } from '../log.ts'
 import { pollerUp, type PollerWait } from './back.ts'
-import {
-  TelegramError,
-  type BotCommand,
-  type TelegramClient,
-} from './client.ts'
+import { TelegramError, type BotCommand, type TelegramClient } from './client.ts'
 import type { TelegramBot } from './service.ts'
 import type { MenuMarks, TelegramStore } from './store.ts'
 
@@ -120,7 +116,8 @@ async function setPart(client: TelegramClient, part: 'profile' | 'commands', p: 
 }
 
 /** What a start did about the menu; one log line says it too. */
-export type MenuSync = 'off' | 'dev' | 'unchanged' | 'set' | 'waiting' | 'failed' | 'gave-up' | 'stopped'
+export type MenuSync =
+  'off' | 'dev' | 'unchanged' | 'set' | 'waiting' | 'failed' | 'gave-up' | 'stopped'
 
 export interface MenuSyncDeps extends PollerWait {
   client: TelegramClient
