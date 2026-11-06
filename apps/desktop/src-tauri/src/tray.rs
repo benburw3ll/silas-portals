@@ -119,7 +119,8 @@ fn set_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {
     }
 }
 
-fn quit(app: &AppHandle) {
+/// Stops core, then exits: the tray's Quit, and what a second launch with `--quit` asks for.
+pub fn quit(app: &AppHandle) {
     let app = app.clone();
     // Off the main thread: stopping core waits for it to exit.
     thread::spawn(move || {

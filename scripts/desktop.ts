@@ -4,14 +4,15 @@
 //          `pnpm desktop dev --selftest <report.json>` runs the window self-test instead.
 //   build  bundles core and the UI, builds the shell for release and puts a runnable copy in
 //          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle) and node.exe (this Node).
-//          core\build.json says which commit it is (scripts/lib/build-stamp.ts).
+//          core\build.json says which commit it is (scripts/lib/build-stamp.ts), and install.cmd
+//          installs it (docs/install.md).
 //   check  cargo fmt --check, clippy with warnings as errors, and the Rust tests (as CI does).
 // Rust builds share one target folder across worktrees: CARGO_TARGET_DIR, by default
 // %LOCALAPPDATA%\cargo-target\silas-portals.
 //   SILAS_HOME       dev's data home (default <repo>/.dev-home)
 //   SILAS_AI_CLIENT  dev's AI client: "anthropic" for real calls (default "fake")
 import { spawnSync } from 'node:child_process'
-import { copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises'
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
@@ -32,6 +33,17 @@ function cargo(args: string[], env: NodeJS.ProcessEnv = cargoEnv): void {
   if (result.error !== undefined) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
+
+/**
+ * The launcher at the stage's root: the one line the owner runs (docs/install.md). It runs core's
+ * `cli install` on the stage's own Node, so it needs nothing the stage doesn't hold.
+ */
+const INSTALL_CMD = [
+  '@echo off',
+  'rem Installs this staged build of Silas Portals; --rollback puts the previous one back.',
+  '"%~dp0node.exe" "%~dp0core\\cli.mjs" install %*',
+  '',
+].join('\r\n')
 
 /** The shell embeds the built UI (tauri.conf.json's frontendDist), so it's built first. */
 async function buildUi(): Promise<void> {
@@ -68,9 +80,12 @@ switch (command) {
     await copyFile(process.execPath, join(out, 'node.exe'))
     // The bundle step stamped core\ before anything was built; the staged folder carries it.
     const stamp = JSON.parse(await readFile(join(out, 'core', BUILD_FILE), 'utf8')) as BuildStamp
+    // Written last, so a stage that has its launcher has everything else.
+    await writeFile(join(out, 'install.cmd'), INSTALL_CMD)
     console.log(
       `Built ${join(out, 'SilasPortals.exe')} (build ${stamp.id}), with core\\ and node.exe beside it.`,
     )
+    console.log(`The owner installs it with:  & "${join(out, 'install.cmd')}"  (docs/install.md)`)
     break
   }
   case 'check': {

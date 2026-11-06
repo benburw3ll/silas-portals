@@ -1,7 +1,7 @@
 // Where things are: the data home (shared with core, ADR-0007), node.exe and core's entry file.
 // All of it comes from the environment and the exe's own folder; nothing user-specific is here.
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 pub struct Config {
@@ -103,6 +103,12 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether these arguments (without the exe's own path) ask the running shell to quit: `--quit`.
+/// `cli install` sends it before it swaps the app's folder (apps/core/src/ops/install-run.ts).
+pub fn asks_to_quit<A: AsRef<OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|arg| arg.as_ref() == "--quit")
+}
+
 fn selftest_arg(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
     while let Some(arg) = args.next() {
         if arg == "--selftest" {
@@ -156,6 +162,22 @@ mod tests {
             Ok(Some("r.json".into()))
         );
         assert!(selftest_arg(args(&["--selftest"])).is_err());
+    }
+
+    #[test]
+    fn quit_is_asked_with_a_flag() {
+        assert!(asks_to_quit(["--quit"]));
+        assert!(asks_to_quit([OsString::from("--quit")]));
+        assert!(!asks_to_quit(Vec::<&str>::new()));
+        assert!(!asks_to_quit(["--selftest", "r.json"]));
+        assert!(!asks_to_quit(["quit", "--quitting", "--QUIT"]));
+        // What a second launch hands the first: the exe's path, then its arguments.
+        let handed = [
+            r"C:\Apps\--quit\SilasPortals.exe".to_string(),
+            "--quit".to_string(),
+        ];
+        assert!(asks_to_quit(handed.iter().skip(1)));
+        assert!(!asks_to_quit(handed.iter().take(1)));
     }
 
     #[test]
