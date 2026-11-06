@@ -255,8 +255,8 @@ describe('a turn that stops midway', () => {
   })
 
   it('stops at its signal, and leaves a write that is running to finish', async () => {
-    const started = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
     let cutOff: boolean | null = null
     const blinds = definePlugin({
       manifest: defineManifest({
@@ -277,7 +277,7 @@ describe('a turn that stops midway', () => {
             mutates: true,
           }),
           async (_input, ctx) => {
-            started.resolve()
+            started.resolve(undefined)
             await release.promise
             cutOff = ctx.signal.aborted
             return {}
@@ -305,7 +305,7 @@ describe('a turn that stops midway', () => {
         '- Done: lights.set\n- May be done (cut off before it answered): Close the blinds',
     })
     expect(cutOff).toBeNull()
-    release.resolve()
+    release.resolve(undefined)
     await vi.waitFor(() => {
       expect(cutOff).toBe(false)
     })

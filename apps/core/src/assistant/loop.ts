@@ -166,6 +166,8 @@ export async function runTurn(
   }
   const cancelled = (rounds: number): TurnResult =>
     early(timedOut(signal) ? 'deadline' : 'cancelled', cancelText(signal), rounds)
+  /** Asked afresh each time: the signal can abort during any await. */
+  const aborted = (): boolean => signal.aborted
 
   const runTool = async (call: Anthropic.ToolUseBlock): Promise<Anthropic.ToolResultBlockParam> => {
     used.push(call.name)
@@ -232,7 +234,7 @@ export async function runTurn(
   }
 
   for (let round = 0; ; round++) {
-    if (signal.aborted) return cancelled(round)
+    if (aborted()) return cancelled(round)
     let reply
     try {
       reply = await deps.ai.converse(
@@ -256,7 +258,7 @@ export async function runTurn(
           ? { text, tools: used, rounds: round, usd, stop: 'cap', ran }
           : early('cap', text, round)
       }
-      if (signal.aborted) return cancelled(round)
+      if (aborted()) return cancelled(round)
       // With nothing run there is nothing to report: the caller gets the error, as before.
       if (ran.length === 0) throw err
       if (err instanceof ActionError) return early('error', `⚠️ ${err.message}`, round)
@@ -287,14 +289,14 @@ export async function runTurn(
         ? { text: `${text} …(cut short)`, tools: used, rounds, usd, stop: 'cut-short', ran }
         : { text, tools: used, rounds, usd, stop: 'answered', ran }
     }
-    if (signal.aborted) return cancelled(rounds)
+    if (aborted()) return cancelled(rounds)
     // Parallel calls run together, and their results go back together in one message. A
     // cancelled turn stops waiting for them; they finish by themselves.
     let results
     try {
       results = await abortable(Promise.all(calls.map(runTool)), signal)
     } catch (err) {
-      if (signal.aborted) return cancelled(rounds)
+      if (aborted()) return cancelled(rounds)
       throw err
     }
     messages.push({ role: 'user', content: results })
