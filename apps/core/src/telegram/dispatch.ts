@@ -38,6 +38,8 @@ export interface AlertButtons {
     data: string,
     signal: AbortSignal,
   ): Promise<void>
+  /** The longest a press may take by the alerts' own limits. */
+  limitMs?(): number
 }
 
 /** How a message reached its handler, for the log. */
@@ -111,8 +113,11 @@ export class TelegramDispatch {
 
   /**
    * Whether a message may run an assistant turn or touch its chat memory. Those wait their turn,
-   * one at a time; everything else uses no AI and is answered at once (#194). A plain message may
-   * be a plugin's claim, but that is only known by asking the plugins, so it waits too.
+   * one at a time, under the turn's deadline. Everything else is answered at once (#194): core's
+   * own commands, and plugins' commands under their own time limits. A plugin command may still
+   * call AI (ctx.ai, reserved against the caps up front), but it is no assistant turn and keeps
+   * no chat memory. A plain message may be a plugin's claim, but only the plugins can say, so it
+   * waits its turn too.
    */
   needsTurn(text: string): boolean {
     const t = text.trim()
@@ -122,6 +127,18 @@ export class TelegramDispatch {
   /** The same for a button: one of core's that carries such a command. Alerts' buttons don't. */
   buttonNeedsTurn(data: string): boolean {
     return data.startsWith(CORE_CALLBACK) && this.needsTurn(data.slice(CORE_CALLBACK.length))
+  }
+
+  /** The longest a command that doesn't wait its turn may take: a plugin's own limit, else 0. */
+  limitMs(text: string): number {
+    const name = commandName(text.trim()).slice(1)
+    return this.#commands?.find(name)?.def.timeoutMs ?? 0
+  }
+
+  /** The same for a button: its command's limit, or the alerts' for one of theirs. */
+  buttonLimitMs(data: string): number {
+    if (data.startsWith(CORE_CALLBACK)) return this.limitMs(data.slice(CORE_CALLBACK.length))
+    return data.startsWith(ALERT_CALLBACK) ? (this.#alerts?.limitMs?.() ?? 0) : 0
   }
 
   /** A text message from the allowed chat, or the command a button carries. */

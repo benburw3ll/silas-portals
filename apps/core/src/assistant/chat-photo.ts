@@ -10,6 +10,7 @@ import {
   type ChatPhotoNote,
   type CommandPhoto,
 } from '@silas/sdk'
+import { mayHaveLanded } from '../telegram/send.ts'
 
 /** Sends a photo, with an optional plain-text caption, to the chat being answered. */
 export type PhotoSender = (photo: CommandPhoto, caption: string | undefined) => Promise<void>
@@ -53,6 +54,7 @@ export async function handOverChatPhoto(
     await send({ mediaType: parsed.data.type, data }, parsed.data.caption)
     return done('sent', data.length)
   } catch (err) {
-    return done('failed', data.length, err)
+    // A send that may have landed must not read as a refusal: Claude would take another (#194).
+    return done(mayHaveLanded(err) ? 'unsure' : 'failed', data.length, err)
   }
 }

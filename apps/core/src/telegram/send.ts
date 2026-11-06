@@ -1,10 +1,10 @@
 // How core sends to Telegram (#194). Every try has a time limit, and a send as a whole has one
 // too, tries and waits together. A try is repeated only when it surely did not land: Telegram
-// asked core to slow down (429, after the wait it names), its server failed (5xx), or core never
-// reached it. Any other refusal is final. So is a try with no clear answer (its time limit ran
-// out, or the connection broke mid-way): Telegram may already show it, and the same reply twice
-// is worse than a gap the log explains. Retries live here only: a failed send never runs a turn,
-// a tool or an AI call again.
+// asked core to slow down (429, after the wait it names), said it is unavailable (503), or core
+// never reached it. Any other refusal is final. So is a try with no clear answer: its time limit
+// ran out, the connection broke mid-way, or a gateway gave up (another 5xx, such as 502 or 504).
+// Telegram may already show it, and the same reply twice is worse than a gap the log explains.
+// Retries live here only: a failed send never runs a turn, a tool or an AI call again.
 import { abortable, timedOut } from '../abort.ts'
 import { MAX_RETRY_AFTER_MS, TelegramError, TelegramUnreachable } from './client.ts'
 
@@ -64,7 +64,17 @@ function retryWait(err: unknown, signal: AbortSignal, attempt: number): number |
     // Telegram's own wait wins over a shorter one of core's.
     return Math.max(backoff, Math.min((err.retryAfter ?? 0) * 1000, MAX_RETRY_AFTER_MS))
   }
-  return err.code >= 500 ? backoff : null
+  return err.code === 503 ? backoff : null
+}
+
+/**
+ * True when a failed send may still have reached the chat: a time limit, a connection lost
+ * mid-way, or a 5xx other than 503. Then nothing should send it again.
+ */
+export function mayHaveLanded(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'TimeoutError') return true
+  if (err instanceof TelegramUnreachable) return err.mayHaveLanded
+  return err instanceof TelegramError && err.code >= 500 && err.code !== 503
 }
 
 /** A failed send for the log: what kind of failure, never Telegram's words (they may quote). */
@@ -73,11 +83,9 @@ export function sendFailure(err: unknown): {
   code: number | null
   mayHaveLanded: boolean
 } {
-  const name = err instanceof Error ? err.name : typeof err
   return {
-    error: name,
+    error: err instanceof Error ? err.name : typeof err,
     code: err instanceof TelegramError ? err.code : null,
-    mayHaveLanded:
-      name === 'TimeoutError' || (err instanceof TelegramUnreachable && err.mayHaveLanded),
+    mayHaveLanded: mayHaveLanded(err),
   }
 }

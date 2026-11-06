@@ -82,9 +82,14 @@ function testClock() {
 /** A service over a test app's fake client and store, switched on, with the waits removed. */
 async function serviceFor(
   t: TestApp,
-  opts: { client?: FakeTelegramClient; clock?: ReturnType<typeof testClock>; turnMs?: number } = {},
+  opts: {
+    client?: FakeTelegramClient
+    clock?: ReturnType<typeof testClock>
+    turnMs?: number
+    graceMs?: number
+  } = {},
 ) {
-  const { turnMs } = opts
+  const { turnMs, graceMs } = opts
   const client = opts.client ?? t.fakeTelegram
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on' })
@@ -97,6 +102,7 @@ async function serviceFor(
     sleep: opts.clock?.sleep ?? noWait,
     ...(opts.clock === undefined ? {} : { now: opts.clock.now }),
     ...(turnMs === undefined ? {} : { turnMs: () => turnMs }),
+    ...(graceMs === undefined ? {} : { graceMs }),
   })
   return { service, store, client }
 }
@@ -560,7 +566,12 @@ describe('Telegram messages', () => {
       waits.push(ms)
       return Promise.resolve()
     }
-    client.fail('sendMessage', 502, 'Bad Gateway', 2)
+    // Core never reached Telegram, twice: nothing landed, so the third try goes.
+    const failures: Error[] = [
+      new TelegramUnreachable('sendMessage', false, null),
+      new TelegramUnreachable('sendMessage', false, null),
+    ]
+    client.outage = (method) => (method === 'sendMessage' ? failures.shift() : undefined)
     await sendReply(client, CHAT, { text: 'Done.' }, { sleep })
     expect(client.sent).toHaveLength(3)
     expect(client.delivered.map((m) => m.text)).toEqual(['Done.'])
@@ -571,12 +582,12 @@ describe('Telegram messages', () => {
     expect(waits.at(-1)).toBe(7_000)
 
     // Only a send that surely did not land goes again: never a refusal, nor one that may have.
-    const failures: Error[] = [
+    failures.push(
       new TelegramError('sendMessage', 403, 'Forbidden: bot was blocked by the user'),
       new TelegramUnreachable('sendMessage', true, null),
-      new TelegramUnreachable('sendMessage', false, null),
-    ]
-    client.outage = (method) => (method === 'sendMessage' ? failures.shift() : undefined)
+      new TelegramError('sendMessage', 502, 'Bad Gateway'),
+      new TelegramError('sendMessage', 503, 'Service Unavailable'),
+    )
     const tries = async (words: string) => {
       const before = client.sent.length
       const ok = await sendReply(client, CHAT, { text: words }, { sleep }).then(
@@ -587,8 +598,9 @@ describe('Telegram messages', () => {
     }
     expect(await tries('refused')).toEqual([false, 1])
     expect(await tries('maybe there')).toEqual([false, 1])
-    expect(await tries('not reached')).toEqual([true, 2])
-    expect(client.delivered.map((m) => m.text)).toEqual(['Done.', 'Again.', 'not reached'])
+    expect(await tries('a gateway gave up')).toEqual([false, 1])
+    expect(await tries('unavailable')).toEqual([true, 2])
+    expect(client.delivered.map((m) => m.text)).toEqual(['Done.', 'Again.', 'unavailable'])
   })
 
   it('resends as plain text when Telegram refuses the HTML', async () => {
@@ -907,5 +919,21 @@ describe('One slow turn holds up nothing (#194)', () => {
     expect(client.delivered.map((m) => m.text)[2]).toBe('Thought it through.')
     expect(client.delivered).toHaveLength(3)
     expect(t.fakeAi.requests).toHaveLength(1)
+  })
+  it("a task that ignores its signal can't hold its lane past the deadline", async () => {
+    const t = await testApp({
+      respond: (params) =>
+        JSON.stringify(params.messages).includes('stuck')
+          ? new Promise(() => undefined) // never ends, whatever its signal says
+          : { text: 'Next.' },
+    })
+    const { service, store, client } = await serviceFor(t, { turnMs: 50, graceMs: 50 })
+    await store.update({ chatId: CHAT })
+    await started(service)
+    client.push(text('stuck'))
+    client.push(text('next one'))
+    await vi.waitFor(() => {
+      expect(client.delivered.map((m) => m.text)).toEqual(['Next.'])
+    })
   })
 })

@@ -4,16 +4,19 @@
 // an edit gets one line, and a failed update a plain reply.
 //
 // Two lanes, each in arrival order (#194). Messages that may run an assistant turn, or change its
-// chat memory, take the turn lane, one at a time. Everything else uses no AI and takes the free
-// lane, so /help or a plugin's command is answered while a slow turn runs. A button press is
-// answered when it arrives, so it stops spinning, and what it asks for then runs once in its lane.
-// Every task has a deadline (the assistant's `turnSeconds`): past it, the turn is cancelled and
-// the owner told what already ran, and should a task still hang, its lane moves on anyway.
+// chat memory, take the turn lane, one at a time, under a deadline (the assistant's
+// `turnSeconds`): past it, the turn is cancelled and the owner told what already ran. Everything
+// else takes the free lane, so /help, a plugin's command or an alert's button is answered while a
+// slow turn runs. A plugin command there may call AI too (reserved against the caps up front),
+// but it is no assistant turn and keeps no chat memory, and it runs under its own time limit,
+// not the deadline. A button press is answered when it arrives, so it stops spinning, and what it
+// asks for then runs once in its lane. Should a task still hang, its lane moves on anyway.
 //
 // The poller never gives up (#193). A failed poll is tried again after a wait that grows to a
 // minute, and the state names the cause until a poll works again: `conflict` (a 409: another
 // poller holds the token), `unauthorized` (Telegram refused the token), `no-token`,
 // `rate-limited` (a 429, waiting as long as Telegram asks) or `error` (anything else).
+import { LIMITS } from '../assistant/settings.ts'
 import type { Logger } from '../log.ts'
 import {
   MAX_RETRY_AFTER_MS,
@@ -103,8 +106,10 @@ export interface TelegramServiceDeps {
   now?: () => Date
   /** Tests shorten the waits. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
-  /** Each task's deadline; the assistant's `turnSeconds` when not given (tests shorten it). */
+  /** A turn's deadline; the assistant's `turnSeconds` when not given (tests shorten it). */
   turnMs?: () => number
+  /** TURN_GRACE_MS unless given (tests shorten it). */
+  graceMs?: number
 }
 
 const realSleep = (ms: number, signal: AbortSignal) =>
@@ -129,6 +134,7 @@ export class TelegramService {
   readonly #now: () => Date
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
   readonly #turnMs: () => number
+  readonly #graceMs: number
   readonly #stopping = new AbortController()
   #status: TelegramStatus = {
     state: 'off',
@@ -157,6 +163,7 @@ export class TelegramService {
     this.#now = deps.now ?? (() => new Date())
     this.#sleep = deps.sleep ?? realSleep
     this.#turnMs = deps.turnMs ?? (() => this.#dispatch.turnMs())
+    this.#graceMs = deps.graceMs ?? TURN_GRACE_MS
   }
 
   status(): TelegramStatus {
@@ -338,8 +345,12 @@ export class TelegramService {
         // A caption is the message's text; the file itself waits for #211.
         const quoted = quotedOf(m)
         const lane = this.#dispatch.needsTurn(words) ? 'turn' : 'free'
-        this.#enqueue(lane, chat, kind, (signal) =>
-          this.#dispatch.message(chat, words, signal, 'text', quoted),
+        this.#enqueue(
+          lane,
+          chat,
+          kind,
+          (signal) => this.#dispatch.message(chat, words, signal, 'text', quoted),
+          this.#dispatch.limitMs(words),
         )
       } else {
         this.#log.info({ kind }, 'a Telegram message Silas cannot read yet')
@@ -360,7 +371,13 @@ export class TelegramService {
         this.#log.warn({ err }, 'could not answer a Telegram button press')
       })
       const lane = this.#dispatch.buttonNeedsTurn(data) ? 'turn' : 'free'
-      this.#enqueue(lane, chat, kind, (signal) => this.#dispatch.callback(chat, u, data, signal))
+      this.#enqueue(
+        lane,
+        chat,
+        kind,
+        (signal) => this.#dispatch.callback(chat, u, data, signal),
+        this.#dispatch.buttonLimitMs(data),
+      )
     }
   }
 
@@ -371,20 +388,38 @@ export class TelegramService {
     })
   }
 
+  /** The turn's deadline: the setting, or its default should reading it fail. */
+  #deadlineMs(): number {
+    try {
+      const ms = this.#turnMs()
+      if (Number.isFinite(ms) && ms > 0) return ms
+    } catch (err) {
+      this.#log.warn({ err }, 'could not read the turn deadline; using the default')
+    }
+    return LIMITS.turnSeconds.default * 1000
+  }
+
   /**
-   * Queues an update's answer in its lane. The task gets a signal that ends at its deadline or
-   * when core stops; one that throws still gets one plain reply. Nothing a task does can stop
-   * its lane: past the deadline and TURN_GRACE_MS, the lane goes on without it.
+   * Queues an update's answer in its lane; one that throws still gets one plain reply. A turn's
+   * signal ends at its deadline or when core stops. A free task's ends only when core stops: it
+   * runs under its own limit (`limitMs`, a plugin command's or an alert button's), which the
+   * deadline must not cut short. Nothing a task does can stop its lane: once the longer of the
+   * deadline and its own limit has passed, plus TURN_GRACE_MS, the lane goes on without it.
    */
   #enqueue(
     lane: Lane,
     chat: number,
     kind: string,
     task: (signal: AbortSignal) => Promise<void>,
+    limitMs = 0,
   ): void {
     const run = async (): Promise<void> => {
-      const ms = this.#turnMs()
-      const signal = AbortSignal.any([this.#stopping.signal, AbortSignal.timeout(ms)])
+      const deadline = this.#deadlineMs()
+      const ms = lane === 'turn' ? deadline : Math.max(deadline, limitMs)
+      const signal =
+        lane === 'turn'
+          ? AbortSignal.any([this.#stopping.signal, AbortSignal.timeout(deadline)])
+          : this.#stopping.signal
       const done = (async () => {
         try {
           await task(signal)
@@ -398,7 +433,7 @@ export class TelegramService {
       const late = new Promise<'late'>((resolve) => {
         timer = setTimeout(() => {
           resolve('late')
-        }, ms + TURN_GRACE_MS)
+        }, ms + this.#graceMs)
       })
       const ended = await Promise.race([done.then(() => 'done' as const), late])
       clearTimeout(timer)

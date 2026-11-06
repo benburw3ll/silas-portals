@@ -178,9 +178,13 @@ describe('raising an alert', () => {
 
   it('records nothing when Telegram refuses it, so the next raise tries again', async () => {
     const t = await app()
-    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
     expect(await call(t, { key: 'kitchen' })).toBe('failed')
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
+    // A gateway that gave up (502) may have delivered it: kept as sent, never sent twice (#194).
+    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    expect(await call(t, { key: 'hall' })).toBe('sent')
+    expect(await call(t, { key: 'hall' })).toBe('open')
   })
 
   it('keeps an older hold when a resend fails', async () => {
@@ -188,7 +192,7 @@ describe('raising an alert', () => {
     await call(t, { key: 'kitchen' })
     await press(t, 'wa:1:snooze')
     clock = new Date(T0.getTime() + 61 * 60_000)
-    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
     expect(await call(t, { key: 'kitchen' })).toBe('failed')
     expect(await call(t, { key: 'kitchen' })).toBe('sent')
   })

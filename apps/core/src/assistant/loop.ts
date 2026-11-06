@@ -231,7 +231,7 @@ export async function runTurn(
     content = cut(content)
     // Metadata only: arguments, results and photos are the owner's data.
     const sent = photo?.photo ?? null
-    deps.log[sent === 'failed' ? 'warn' : 'info'](
+    deps.log[sent === 'failed' || sent === 'unsure' ? 'warn' : 'info'](
       {
         tool: call.name,
         ok: !failed,

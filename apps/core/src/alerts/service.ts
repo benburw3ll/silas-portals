@@ -39,7 +39,7 @@ import {
   sendReply,
   type Reply,
 } from '../telegram/format.ts'
-import { trySend } from '../telegram/send.ts'
+import { mayHaveLanded, sendFailure, trySend } from '../telegram/send.ts'
 import type { TelegramStore } from '../telegram/store.ts'
 import { AlertSettings, type AlertPatch, type AlertSetting } from './settings.ts'
 import { AlertStore } from './store.ts'
@@ -135,6 +135,11 @@ export class AlertService implements AlertButtons {
     return this.#defs.get(name)
   }
 
+  /** The longest any alert's button may take to answer: the Telegram lane's bound for a press. */
+  limitMs(): number {
+    return Math.max(0, ...[...this.#defs.values()].map((d) => d.buttonTimeoutMs))
+  }
+
   /** ctx.alerts for one plugin (or "core"): only its own alerts. */
   forOwner(owner: string): PluginAlerts {
     const own = (alert: AlertDef): AlertDef => {
@@ -190,6 +195,14 @@ export class AlertService implements AlertButtons {
     try {
       await this.#send(chat, id, message)
     } catch (err) {
+      if (mayHaveLanded(err)) {
+        // It may be in the chat already: kept as sent, so the next raise doesn't send it twice.
+        this.#log.warn(
+          { alert: def.name, ...sendFailure(err) },
+          'an alert may have been sent; kept as sent',
+        )
+        return this.#logged(def, 'sent')
+      }
       await this.#store.restore(id, previous)
       if (err instanceof TelegramNotConfigured) return this.#logged(def, 'no-telegram')
       this.#log.warn(
