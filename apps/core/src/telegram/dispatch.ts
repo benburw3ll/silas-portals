@@ -32,7 +32,7 @@ import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { Logger } from '../log.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
-import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
+import type { TelegramClient, TgMessage, TgUpdate, TgVoice } from './client.ts'
 import type { PluginCommands } from './commands.ts'
 import { AnswerDrafts, type DraftOptions, type DraftSwitch } from './drafts.ts'
 import {
@@ -53,7 +53,7 @@ import {
   SentPhoto,
 } from './photos.ts'
 import { fetchCapped } from './download.ts'
-import { MAX_VOICE_BYTES } from '../ai/transcribe.ts'
+import { MAX_VOICE_BYTES, type VoiceSettings } from '../ai/transcribe.ts'
 import {
   forClaims,
   VOICE_EMPTY_LINE,
@@ -528,8 +528,7 @@ export class TelegramDispatch {
       )
       await deliver(this.#client, chat, { text }, this.#log)
     }
-    const ai = this.#assistant.ai
-    const settings = await ai.voiceSettings()
+    const settings = await this.#assistant.ai.voiceSettings()
     if (settings.transcriber === 'off') {
       if (sent.caption !== '') {
         await this.message(chat, sent.caption, signal, 'text', sent.quoted, late)
@@ -543,50 +542,63 @@ export class TelegramDispatch {
     }
     typing()
     const timer = setInterval(typing, TYPING_EVERY_MS)
-    let text: string
+    let heard: { text: string } | { line: string; why: string }
     try {
-      const v = sent.voice
-      if (v === null || v.duration === undefined) return await say(VOICE_FAILED_LINE, 'unreadable')
-      if (v.mime_type !== undefined && v.mime_type !== 'audio/ogg') {
-        return await say(VOICE_KIND_LINE, 'kind')
-      }
-      if (v.duration > settings.maxSeconds || (v.file_size ?? 0) > MAX_VOICE_BYTES) {
-        return await say(voiceTooLongLine(settings.maxSeconds), 'too-long')
-      }
-      const fetched = await fetchCapped(
-        this.#client,
-        v.file_id,
-        v.file_size,
-        MAX_VOICE_BYTES,
-        signal,
-      )
-      if (!fetched.ok) {
-        return fetched.why === 'too-big'
-          ? await say(voiceTooLongLine(settings.maxSeconds), 'too-big')
-          : await say(VOICE_FAILED_LINE, `download: ${errorName(fetched.error)}`)
-      }
-      try {
-        const audio = { data: fetched.data, mediaType: 'audio/ogg' as const, seconds: v.duration }
-        text = (await ai.transcribe('voice', audio, signal)).text.trim()
-      } catch (err) {
-        if (signal.aborted || (err instanceof ActionError && err.code === 'ai_cap_reached')) {
-          await this.#failed(chat, name, err, t0, signal)
-          return
-        }
-        const code = err instanceof ActionError ? err.code : errorName(err)
-        if (code === 'voice_not_set_up') return await say(VOICE_SETUP_LINE, code)
-        if (code === 'voice_too_long') return await say(voiceTooLongLine(settings.maxSeconds), code)
-        return await say(VOICE_FAILED_LINE, code)
-      }
+      heard = await this.#hear(sent.voice, settings, signal)
+    } catch (err) {
+      // A stop, the turn's deadline or the caps' refusal: each says so in its own words.
+      await this.#failed(chat, name, err, t0, signal)
+      return
     } finally {
       clearInterval(timer)
     }
-    if (text === '') return await say(VOICE_EMPTY_LINE, 'no-words')
+    if ('line' in heard) {
+      await say(heard.line, heard.why)
+      return
+    }
+    const { text } = heard
     // What was heard, before anything acts on it: the transcriber's words, quietly.
     await deliver(this.#client, chat, { text: `🎤 ${esc(text)}` }, this.#log, { silent: true })
     // A caption goes first, both as plain words: a command in it doesn't run.
     const words = sent.caption === '' ? text : `${sent.caption}\n${text}`
     await this.spoken(chat, words, signal, sent.quoted, late)
+  }
+
+  /**
+   * A note's text, or the one line the owner gets instead (#212): checked before anything is
+   * fetched, downloaded under the cap, then transcribed. Throws only an abort or the caps'
+   * refusal, which the caller answers in their own words.
+   */
+  async #hear(
+    v: TgVoice | null,
+    settings: VoiceSettings,
+    signal: AbortSignal,
+  ): Promise<{ text: string } | { line: string; why: string }> {
+    const tooLong = (why: string) => ({ line: voiceTooLongLine(settings.maxSeconds), why })
+    if (v?.duration === undefined) return { line: VOICE_FAILED_LINE, why: 'unreadable' }
+    if (v.mime_type !== undefined && v.mime_type !== 'audio/ogg') {
+      return { line: VOICE_KIND_LINE, why: 'kind' }
+    }
+    if (v.duration > settings.maxSeconds || (v.file_size ?? 0) > MAX_VOICE_BYTES) {
+      return tooLong('too-long')
+    }
+    const fetched = await fetchCapped(this.#client, v.file_id, v.file_size, MAX_VOICE_BYTES, signal)
+    if (!fetched.ok) {
+      return fetched.why === 'too-big'
+        ? tooLong('too-big')
+        : { line: VOICE_FAILED_LINE, why: `download: ${errorName(fetched.error)}` }
+    }
+    try {
+      const audio = { data: fetched.data, mediaType: 'audio/ogg' as const, seconds: v.duration }
+      const text = (await this.#assistant.ai.transcribe('voice', audio, signal)).text.trim()
+      return text === '' ? { line: VOICE_EMPTY_LINE, why: 'no-words' } : { text }
+    } catch (err) {
+      if (signal.aborted || (err instanceof ActionError && err.code === 'ai_cap_reached')) throw err
+      const code = err instanceof ActionError ? err.code : errorName(err)
+      if (code === 'voice_not_set_up') return { line: VOICE_SETUP_LINE, why: code }
+      if (code === 'voice_too_long') return tooLong(code)
+      return { line: VOICE_FAILED_LINE, why: code }
+    }
   }
 
   /**

@@ -38,6 +38,7 @@ you › :p 4
 
 - **`:p <n>`** presses button `[n]`. **`:p <data>`** presses by data, as an old button would.
 - **`:action <name> [json]`** calls an action as a widget does, and **`:job <name>`** runs a job now, so the alerts they raise show up.
+- **`:voice <seconds> <text>`** sends a voice note that says `<text>` (#212): the fake transcriber reads it back. Turn voice notes on for the dev home first with `pnpm dev:chat ai voice set transcriber=groq` (the fake needs no key).
 - **`:help`** lists these commands, and **`:q`** quits. Lines can be piped in. The chat exits with 1 if anything printed a `✗`.
 - **`pnpm dev:chat <command>`** runs a `cli` command on the same dev home, such as `secrets set` or `doctor`.
 - **The first run** pairs the chat with `/start`. Each run switches the home's bot on for itself, then back off afterwards.

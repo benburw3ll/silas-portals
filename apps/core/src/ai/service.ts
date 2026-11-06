@@ -259,10 +259,11 @@ export class AiService {
         feature: 'transcribe',
       })
     }
-    let sent = false
+    // Set once a slot is taken and the call begins: before that, nothing can have reached it.
+    const progress = { sent: false }
     try {
       const { text } = await this.#slots.run(() => {
-        sent = true
+        progress.sent = true
         return transcriber.transcribe(heard, limited)
       }, signal)
       await record('transcribed', false)
@@ -274,7 +275,7 @@ export class AiService {
       return { text, usd: reservation === null ? 0 : usd, model: transcriber.model }
     } catch (err) {
       // The audio may have arrived: a break after sending, a time limit or an abort mid-call.
-      const charged = sent && (err instanceof TranscribeSentError || limited.aborted)
+      const charged = progress.sent && (err instanceof TranscribeSentError || limited.aborted)
       if (charged) await record(signal.aborted ? 'aborted' : 'failed', true)
       else if (reservation !== null) this.#budget.release(reservation)
       const error = err instanceof Error ? err.name : typeof err
