@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "9bee22c0-70f4-47dd-a3e4-95e36ab89c1d",
   "prevIds": [
-    "5fcd9adc-18e8-4230-95e1-13b120e34291"
+    "9b14b9d2-853a-4eeb-af92-f4f0a15fad2e"
   ],
   "ddl": [
     {
@@ -40,6 +40,10 @@
     },
     {
       "name": "settings",
+      "entityType": "tables"
+    },
+    {
+      "name": "telegram_updates",
       "entityType": "tables"
     },
     {
@@ -627,6 +631,66 @@
       "entityType": "columns"
     },
     {
+      "table": "telegram_updates",
+      "name": "id",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "payload",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "received",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "backlog",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "state",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "ran",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'[]'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "tokens",
       "name": "id",
       "type": "text",
@@ -731,6 +795,20 @@
       "entityType": "indexes"
     },
     {
+      "table": "telegram_updates",
+      "name": "telegram_updates_state",
+      "columns": [
+        {
+          "value": "state",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "layout_positions",
       "name": "layout_positions_pk",
       "columns": [
@@ -809,6 +887,15 @@
       "name": "secrets_pk",
       "columns": [
         "name"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "telegram_updates",
+      "name": "telegram_updates_pk",
+      "columns": [
+        "id"
       ],
       "nameExplicit": false,
       "entityType": "pks"
