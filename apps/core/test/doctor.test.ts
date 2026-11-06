@@ -42,14 +42,16 @@ describe('doctor', () => {
     const checks = await run(testConfig(fresh))
     expect(levels(checks)).toEqual({
       Node: 'ok',
+      Build: 'ok',
       Plugins: 'ok',
       'Data home': 'warn',
       Database: 'warn',
       'Master key': 'warn',
       Core: 'warn',
     })
+    expect(detail(checks, 'Build')).toBe('dev (run from source)')
     // Still nothing there afterwards. With every plugin, the doctor also lists experimental ones (ring).
-    expect(await doctor(testConfig(fresh))).toHaveLength(7)
+    expect(await doctor(testConfig(fresh))).toHaveLength(8)
     await expect(import('node:fs/promises').then((fs) => fs.stat(fresh))).rejects.toThrow()
   })
 

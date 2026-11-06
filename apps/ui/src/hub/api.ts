@@ -37,6 +37,19 @@ export const Profile = z.object({
   updatedAt: z.string().nullable(),
 })
 
+/** GET /v1/health: core's version and the build it runs (apps/core/src/version.ts). */
+export const Health = z.object({
+  version: z.string(),
+  /** Missing from a core older than the stamp. */
+  build: z
+    .object({
+      /** A commit's first 10 characters, plus "-dirty" for a dirty tree; "unknown" or "dev". */
+      id: z.string(),
+      commitTime: z.string().nullable(),
+    })
+    .optional(),
+})
+
 /** GET /v1/plugins: the plugins core loaded. */
 export const Plugins = z.object({
   plugins: z.array(
