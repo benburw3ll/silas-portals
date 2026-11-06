@@ -206,29 +206,38 @@ export class TelegramDispatch {
 
   /**
    * An update a stop or a crash cut off midway (#202). It never runs again by itself: the owner
-   * is told what it was and what its action calls came to, with a button to run it again.
+   * is told what it was, that its answer may have reached them, and what its action calls came
+   * to, with a button to run it again. A press of one of core's questions gets no button: the
+   * question was claimed by that press, so it can't run again (#86); the owner asks anew.
+   * `update` keys the question, so a report sent again after another crash reuses it.
    */
-  async cutOff(chat: number, what: Rerun, ran: readonly ToolRun[]): Promise<void> {
+  async cutOff(chat: number, what: Rerun, ran: readonly ToolRun[], update: number): Promise<void> {
     let shown = 'a button you pressed'
     if ('text' in what) shown = `<code>${esc(clip(what.text))}</code>`
     else if (what.data.startsWith(CORE_CALLBACK))
       shown = `<code>${esc(clip(what.data.slice(CORE_CALLBACK.length)))}</code>`
-    const why = `⚠️ I was stopped while answering ${shown}, so I may not have finished.`
+    const why = `⚠️ I was stopped while answering ${shown}. My answer may or may not have reached you.`
     // Labels are the portals' own words: escaped, like everything in an HTML reply.
     const text = earlyEndText(
       why,
       ran.map((r) => ({ ...r, label: esc(r.label) })),
     )
-    this.#log.info(
-      { ran: ran.length, wrote: ran.filter((r) => r.writes).length },
-      'told the owner about a cut-off update',
-    )
-    if (this.#confirms === null) {
-      await deliver(this.#client, chat, { text: `${text}\nSend it again to run it.` }, this.#log)
+    const wrote = ran.filter((r) => r.writes && r.outcome !== 'failed').length
+    this.#log.info({ ran: ran.length, wrote }, 'told the owner about a cut-off update')
+    const claimed = 'data' in what && what.data.startsWith(CONFIRM_CALLBACK)
+    if (this.#confirms === null || claimed) {
+      const again = claimed ? 'Ask me again if you still want it.' : 'Send it again to run it.'
+      await deliver(this.#client, chat, { text: `${text}\n${again}` }, this.#log)
       return
     }
-    const buttons = await this.#confirms.ask(RERUN_KIND, what)
-    await deliver(this.#client, chat, { text: `${text}\nRun it again?`, buttons }, this.#log)
+    const buttons = await this.#confirms.ask(RERUN_KIND, { ...what, update }, { reuse: true })
+    const repeat = wrote > 0 ? ' Running it again may repeat the changes above.' : ''
+    await deliver(
+      this.#client,
+      chat,
+      { text: `${text}\nRun it again?${repeat}`, buttons },
+      this.#log,
+    )
   }
 
   /** Drops old questions (#86). Never throws. */

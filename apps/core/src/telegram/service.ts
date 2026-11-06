@@ -236,7 +236,8 @@ export class TelegramService {
   async start(): Promise<void> {
     await this.#dispatch.prune()
     await this.#prune()
-    const { mode } = await this.#store.get()
+    const { mode, chatId } = await this.#store.get()
+    this.#owner = chatId
     if (mode !== 'on') {
       this.#set('off', null)
       return
@@ -334,11 +335,14 @@ export class TelegramService {
         // Noted before they are taken in and the offset moves past them (#202). Should the offset
         // not be saved, Telegram sends them again, and one already noted isn't taken twice: it
         // is answered here, or after a crash by the next start.
-        const fresh = await this.#journal.receive(updates, backlog, this.#now())
+        // Only the owner's (or a /start that may capture the chat): nothing of a stranger's is
+        // written down. Theirs go straight in, to be ignored.
+        const owners = updates.filter((u) => this.#ownersOrCapture(u))
+        const fresh = await this.#journal.receive(owners, backlog, this.#now())
         for (const u of updates) {
           // Moved on first: an update that can't be taken in is skipped, not tried forever.
           offset = Math.max(offset, u.update_id + 1)
-          if (fresh.has(u.update_id)) await this.#take(u, backlog)
+          if (fresh.has(u.update_id) || !owners.includes(u)) await this.#take(u, backlog)
         }
         if (updates.length > 0) {
           this.#status.lastUpdateAt = this.#now().toISOString()
@@ -632,9 +636,12 @@ export class TelegramService {
     const now = this.#now().getTime()
     let again = 0
     let cut = 0
+    let dropped = 0
     for (const row of rows) {
       const u = row.update
-      const rerun = u === null || row.state === 'waiting' ? null : rerunOf(u)
+      // Something of it ran, even if its start wasn't noted: cut off, not new.
+      const began = row.state === 'running' || row.ran.length > 0
+      const rerun = u === null || !began ? null : rerunOf(u)
       if (u !== null && rerun === null) {
         // A press is late unless it came in under 5 minutes ago, and not while core was away.
         const backlog = row.backlog || now - row.received.getTime() > OLD_MESSAGE_MS
@@ -644,6 +651,8 @@ export class TelegramService {
       }
       const chat = u === null ? undefined : chatOf(u)
       if (u === null || rerun === null || chat === undefined || chat !== chatId) {
+        // Its payload is gone or unreadable, or it isn't the owner's chat (any more).
+        dropped++
         await this.#finish(row.id)
         continue
       }
@@ -652,12 +661,26 @@ export class TelegramService {
         'turn',
         chat,
         updateKind(u),
-        () => this.#dispatch.cutOff(chat, rerun, row.ran),
+        () => this.#dispatch.cutOff(chat, rerun, row.ran, row.id),
         0,
         row.id,
       )
     }
-    this.#log.info({ again, cutOff: cut }, 'took in Telegram updates from before the start')
+    const fields = { again, cutOff: cut, dropped }
+    if (dropped > 0) this.#log.warn(fields, 'dropped Telegram updates it could not take in again')
+    this.#log.info(fields, 'took in Telegram updates from before the start')
+  }
+
+  /**
+   * Whether an update is the owner's chat's (as last read), or, while none is captured, a private
+   * /start that may capture it: the only ones the journal keeps.
+   */
+  #ownersOrCapture(u: TgUpdate): boolean {
+    const chat = chatOf(u)
+    if (chat === undefined) return false
+    if (this.#owner !== null) return chat === this.#owner
+    const m = u.message
+    return m?.chat.type === 'private' && (m.text ?? '').startsWith('/start')
   }
 
   /** Notes an action call against the update whose task makes it, if any (the host's watch). */

@@ -154,6 +154,10 @@ describe('a restart loses no message (#202)', () => {
     const stopping = a.stop()
     // Sent while core is down: Telegram keeps it.
     telegram.push(msg('third'))
+    // A stranger's message: ignored, and never written down.
+    const stranger = msg('hello')
+    if (stranger.message !== undefined) stranger.message.chat.id = 99
+    telegram.push(stranger)
     // The first answer is done within the stop's grace; the second never began.
     release()
     await stopping
@@ -178,8 +182,9 @@ describe('a restart loses no message (#202)', () => {
     const rounds = [
       () => ({ content: [denOff()] }),
       hang,
+      // Run again: the write, then core dies once more.
       () => ({ content: [denOff()] }),
-      () => ({ text: 'The den is off.' }),
+      hang,
     ]
     const h = await home(() => (rounds.shift() ?? hang)())
     const first = new FakeTelegramClient()
@@ -191,15 +196,16 @@ describe('a restart loses no message (#202)', () => {
       expect(h.t.fakeAi.requests).toHaveLength(2)
     })
 
-    const telegram = new FakeTelegramClient()
-    const b = await h.boot(telegram)
+    const second = new FakeTelegramClient()
+    await h.boot(second)
     await vi.waitFor(() => {
-      expect(telegram.delivered).toHaveLength(1)
+      expect(second.delivered).toHaveLength(1)
     })
-    const report = telegram.delivered[0]
+    const report = second.delivered[0]
     expect(report?.text).toBe(
-      '⚠️ I was stopped while answering <code>den off</code>, so I may not have finished.\n\n' +
-        'What ran before that:\n- Done: Switch a room\nRun it again?',
+      '⚠️ I was stopped while answering <code>den off</code>. My answer may or may not have ' +
+        'reached you.\n\nWhat ran before that:\n- Done: Switch a room\n' +
+        'Run it again? Running it again may repeat the changes above.',
     )
     // Not run again by itself: no write, no AI call.
     expect(switched).toHaveLength(1)
@@ -207,14 +213,27 @@ describe('a restart loses no message (#202)', () => {
 
     const run = report?.reply_markup?.inline_keyboard[0]?.[0]?.callback_data ?? ''
     expect(run).toMatch(/^wc:\d+:run$/)
-    telegram.push(press(run))
+    second.push(press(run))
     await vi.waitFor(() => {
-      expect(texts(telegram)).toContain('The den is off.')
+      expect(switched).toHaveLength(2)
+      expect(h.t.fakeAi.requests).toHaveLength(4)
     })
-    await b.idle()
-    telegram.push(press(run))
+
+    // The Run press itself was cut off: its question is spent, so no button, only what ran.
+    const third = new FakeTelegramClient()
+    await h.boot(third)
     await vi.waitFor(() => {
-      expect(texts(telegram)).toContain('That already ran.')
+      expect(third.delivered).toHaveLength(1)
+    })
+    expect(third.delivered[0]?.text).toBe(
+      '⚠️ I was stopped while answering a button you pressed. My answer may or may not have ' +
+        'reached you.\n\nWhat ran before that:\n- Done: Switch a room\n' +
+        'Ask me again if you still want it.',
+    )
+    expect(third.delivered[0]?.reply_markup).toBeUndefined()
+    third.push(press(run))
+    await vi.waitFor(() => {
+      expect(texts(third)).toContain('That already ran.')
     })
     expect(switched).toHaveLength(2)
   })
@@ -229,14 +248,22 @@ describe('a restart loses no message (#202)', () => {
       expect(texts(dying)).toEqual(['The den is off.'])
     })
 
+    // The next core dies too, right after its report went out.
+    const reporting = new DiesAfterSend()
+    await h.boot(reporting)
+    await vi.waitFor(() => {
+      expect(reporting.delivered).toHaveLength(1)
+    })
+    expect(reporting.delivered[0]?.text).toMatch(
+      /^⚠️ I was stopped while answering <code>den off<\/code>.*\n- Done: Switch a room\n/s,
+    )
     const telegram = new FakeTelegramClient()
     await h.boot(telegram)
     await vi.waitFor(() => {
       expect(telegram.delivered).toHaveLength(1)
     })
-    expect(telegram.delivered[0]?.text).toMatch(
-      /^⚠️ I was stopped while answering <code>den off<\/code>.*\n- Done: Switch a room\n/s,
-    )
+    // The same question again, not a second one to press.
+    expect(telegram.delivered[0]?.reply_markup).toEqual(reporting.delivered[0]?.reply_markup)
     expect(switched).toHaveLength(1)
     expect(h.t.fakeAi.requests).toHaveLength(2)
   })
