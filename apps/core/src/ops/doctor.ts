@@ -293,7 +293,7 @@ function ageOf(ms: number): string {
  */
 async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): Promise<void> {
   const folder = await readFolder(db)
-  const { last, failed, pruneStopped } = await readStatus(db)
+  const { last, failed, pruneStopped, lastFolder, blobProblems } = await readStatus(db)
   if (folder === null) {
     add(
       'Backup folder',
@@ -337,7 +337,27 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       add('Backups', 'warn', `${text}; over a day old: is core running? "cli backup now" makes one`)
     } else if (failed?.place === 'home') {
       add('Backups', 'warn', `${text}; the last run failed at ${failed.at}: ${failed.message}`)
+    } else if (folder !== null && last.place === 'home') {
+      // A fallback in the data home is fresh, but the copy off this disk is what counts.
+      const off =
+        lastFolder === null
+          ? 'none has reached the backup folder yet'
+          : `the last one in the backup folder is ${ageOf(now.getTime() - Date.parse(lastFolder.at))} old`
+      add('Backups', 'warn', `${text}; ${off}`)
     } else add('Backups', 'ok', text)
+  }
+  if (blobProblems.length > 0) {
+    const list = blobProblems
+      .map(
+        (p) =>
+          `${p.plugin} ${p.id} (${p.problem}, ${p.saved ? 'its older copy kept' : 'left out'})`,
+      )
+      .join(', ')
+    add(
+      'Portal files',
+      'warn',
+      `${String(blobProblems.length)} in the data home are damaged or can't be read: ${list}`,
+    )
   }
   if (pruneStopped !== null) {
     add(

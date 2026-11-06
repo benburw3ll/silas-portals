@@ -3,7 +3,8 @@
 // hour is skipped; an offline folder falls back to the home; pruning never runs on a damaged set;
 // and verify checks a snapshot as a restore would.
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -20,8 +21,10 @@ import {
   BLOBS_DIR,
   chooseKind,
   listSnapshots,
+  makeSnapshot,
   planRetention,
   pruneFolder,
+  sweepLeftovers,
   type SnapshotEntry,
 } from '../src/backup/snapshot.ts'
 import { stageSnapshot } from '../src/backup/stage.ts'
@@ -247,7 +250,10 @@ describe('a backup run', () => {
     const checks = await doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
     const level = (n: string) => checks.find((c) => c.name === n)?.level
     expect(level('Backup folder')).toBe('warn')
-    expect(level('Backups')).toBe('ok')
+    // The fallback is fresh, but no copy has reached the folder: that is what the line says.
+    expect(checks.find((c) => c.name === 'Backups')?.detail).toMatch(
+      /none has reached the backup folder/,
+    )
     const later = await doctor(config, {
       plugins: [examplePlugin],
       nodeVersion: '26.13.0',
@@ -328,6 +334,67 @@ describe('pruning', () => {
     await writeFile(snapshot, Buffer.concat([await readFile(snapshot), Buffer.alloc(32)]))
     const listed = await listSnapshots(offsite, [key])
     expect(listed.find((s) => s.name === name)?.problem).toMatch(/size/)
+  })
+})
+
+describe('a broken source never costs a good copy', () => {
+  it('keeps the sealed copy when the home file is cut short, lists it, and the doctor says so', async () => {
+    await writeFolder(db, offsite)
+    await runBackup({ db, paths, key, log }, 'manual')
+    const [blob] = await readdir(join(offsite, BLOBS_DIR))
+    const copy = join(offsite, BLOBS_DIR, blob ?? '')
+    const before = await readFile(copy)
+    await writeFile(join(paths.blobs, 'example', `${photoId}.jpg`), PHOTO.subarray(0, 1000))
+
+    const run = await runBackup({ db, paths, key, log }, 'manual')
+    if (!run.outcome.made) throw new Error('not made')
+    const problem = { plugin: 'example', id: photoId.slice(0, 12), problem: 'damaged', saved: true }
+    expect(run.outcome.problems).toEqual([problem])
+    expect(run.outcome.manifest.blobs).toEqual([
+      { plugin: 'example', id: photoId, type: 'image/jpeg', bytes: PHOTO.length },
+    ])
+    expect(run.outcome.whole).toBe(true)
+    expect((await readFile(copy)).equals(before)).toBe(true)
+    expect((await readStatus(db)).blobProblems).toEqual([problem])
+    const checks = await doctor(testConfig(home), {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+    })
+    expect(checks.find((c) => c.name === 'Portal files')).toMatchObject({ level: 'warn' })
+  })
+
+  it('goes on without a home file that cannot be read, and records it', async () => {
+    const eio = Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })
+    const out = await makeSnapshot({
+      sqlite: db.sqlite,
+      blobsDir: paths.blobs,
+      workDir: join(paths.backups, '.work'),
+      dest: offsite,
+      key,
+      kind: 'manual',
+      now: () => new Date(),
+      copyBlobs: true,
+      readFile: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(eio) }) }),
+    })
+    if (!out.made) throw new Error('not made')
+    expect(out.problems).toEqual([
+      { plugin: 'example', id: photoId.slice(0, 12), problem: 'unreadable', saved: false },
+    ])
+    expect(out.manifest.blobs).toEqual([])
+    expect(await readdir(join(offsite, BLOBS_DIR))).toEqual([])
+  })
+
+  it('sweeps only the unfinished files it made, never the files of the owner', async () => {
+    const old = new Date(Date.now() - 3 * 24 * 60 * 60_000)
+    const theirs = [join(offsite, 'notes-20251231.tmp'), join(offsite, '.notes.20251231.tmp')]
+    const ours = join(offsite, '.silas-portals-20261106T120700Z-hourly.snapshot.0a1b2c3d.tmp')
+    for (const f of [...theirs, ours]) {
+      await writeFile(f, 'x')
+      await utimes(f, old, old)
+    }
+    await sweepLeftovers(join(paths.backups, '.work'), [offsite], 24 * 60 * 60_000)
+    expect(theirs.map((f) => existsSync(f))).toEqual([true, true])
+    expect(existsSync(ours)).toBe(false)
   })
 })
 
