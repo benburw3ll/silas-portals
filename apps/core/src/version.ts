@@ -19,11 +19,12 @@ export const API_VERSION = 1
  */
 export interface BuildInfo {
   /**
-   * What to show and compare: the short commit ("1a2b3c4"), with "-dirty" after it when the tree
-   * had uncommitted changes, "unknown" when git couldn't be read at build time, or "dev".
+   * What to show and compare: the commit's first 10 characters ("1a2b3c4d5e"), with "-dirty"
+   * after them when the tree had uncommitted changes, "unknown" when git couldn't be read at
+   * build time, or "dev".
    */
   id: string
-  /** The short commit; null for "unknown" and "dev". */
+  /** The commit's first 10 characters; null for "unknown" and "dev". */
   commit: string | null
   /** When that commit was made (ISO 8601, UTC). */
   commitTime: string | null

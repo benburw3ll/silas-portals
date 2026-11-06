@@ -337,6 +337,10 @@ async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): P
       )
     } else if (running === null) add('Core', 'ok', where)
     else if (
+      // Only two stamped builds can be told apart this way. With a run from source on either
+      // side, the command line and core are simply different code, and no restart changes that.
+      running !== DEV_BUILD.id &&
+      build.id !== DEV_BUILD.id &&
       !sameBuild(
         {
           id: running,

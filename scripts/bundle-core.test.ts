@@ -53,7 +53,7 @@ describe('the core bundle', () => {
       const stamp = JSON.parse(await readFile(join(tmp, 'app', 'build.json'), 'utf8')) as {
         id: string
       }
-      expect(stamp.id).toMatch(/^([0-9a-f]{4,40}(-dirty)?|unknown)$/)
+      expect(stamp.id).toMatch(/^([0-9a-f]{10}(-dirty)?|unknown)$/)
       expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, build: stamp })
       const echo = await fetch(`${base}/actions/example.echo`, {
         method: 'POST',

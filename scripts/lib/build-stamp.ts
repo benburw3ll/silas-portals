@@ -6,10 +6,16 @@ import { execFileSync } from 'node:child_process'
 /** The stamp's file name, beside core.mjs and cli.mjs. */
 export const BUILD_FILE = 'build.json'
 
+/**
+ * How much of the commit the stamp keeps. Fixed here, not left to `git rev-parse --short`, whose
+ * length grows with the repo: one commit must get one id in every clone, now and later.
+ */
+export const COMMIT_LENGTH = 10
+
 export interface BuildStamp {
-  /** The short commit, with "-dirty" after it for a dirty tree; "unknown" when git can't say. */
+  /** The commit, with "-dirty" after it for a dirty tree; "unknown" when git can't say. */
   id: string
-  /** The short commit; null when git couldn't be read. */
+  /** The commit's first 10 characters; null when git couldn't be read. */
   commit: string | null
   /** When that commit was made (ISO 8601, UTC). */
   commitTime: string | null
@@ -39,12 +45,14 @@ export const gitIn =
 export function buildStamp(git: Git, now = new Date()): BuildStamp {
   const builtAt = now.toISOString()
   try {
-    const commit = git(['rev-parse', '--short', 'HEAD']).trim()
+    const full = git(['rev-parse', 'HEAD']).trim()
     const seconds = Number(git(['log', '-1', '--format=%ct']).trim())
     const dirty = git(['status', '--porcelain']).trim() !== ''
-    if (!/^[0-9a-f]{4,40}$/.test(commit) || !Number.isInteger(seconds) || seconds <= 0) {
+    // A full commit name: 40 hex characters, or 64 in a SHA-256 repo.
+    if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(full) || !Number.isInteger(seconds) || seconds <= 0) {
       throw new Error('git answered, but not with a commit')
     }
+    const commit = full.slice(0, COMMIT_LENGTH)
     return {
       id: dirty ? `${commit}-dirty` : commit,
       commit,

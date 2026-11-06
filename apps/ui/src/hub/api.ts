@@ -43,7 +43,7 @@ export const Health = z.object({
   /** Missing from a core older than the stamp. */
   build: z
     .object({
-      /** A short commit, with "-dirty" after it for uncommitted changes; "unknown" or "dev". */
+      /** A commit's first 10 characters, plus "-dirty" for a dirty tree; "unknown" or "dev". */
       id: z.string(),
       commitTime: z.string().nullable(),
     })

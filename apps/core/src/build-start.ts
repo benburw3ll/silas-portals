@@ -9,7 +9,7 @@ import { DEV_BUILD, sameBuild, type BuildInfo } from './version.ts'
 
 /** What a start knows about its build. */
 export interface BuildStart {
-  /** The build this core runs: BuildInfo's id ("1a2b3c4", "1a2b3c4-dirty", "unknown" or "dev"). */
+  /** The build this core runs: BuildInfo's id (a commit, "<commit>-dirty", "unknown" or "dev"). */
   id: string
   /**
    * True on the first start since the home last ran another build, and on the first start of a
