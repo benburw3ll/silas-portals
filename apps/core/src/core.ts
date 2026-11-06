@@ -227,6 +227,7 @@ async function startLocked(
       log,
       off: (id) => registry.offPlugin(id),
       timeZone,
+      closeOnSend: [BACK_ALERT.name],
       portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
     })
     plugins = new PluginHost(registry, {

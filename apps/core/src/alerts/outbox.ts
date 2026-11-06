@@ -1,8 +1,9 @@
 // What waits to be sent (#209): alerts held through quiet hours, a failed send's one retry, the
-// alerts folded into the summary of an hour over the ceiling, and when recent alerts went (for
-// the ceiling). Kept in memory and written to one `settings` row (owner "alerts", key "outbox")
-// on every change, so a restart neither loses a held alert nor resets the hour. A photo isn't
-// written: a held photo alert that lives through a restart goes as its text alone.
+// alerts folded into the next summary, and when recent alerts went (for the ceiling). Kept in
+// memory and written to one `settings` row (owner "alerts", key "outbox") on every change, so a
+// restart neither loses a held alert nor resets the hour. The row stays small: at most one held
+// alert and one held resolve line per alert name (older ones are folded or dropped), folded keys
+// as ids, and no photos. A held photo alert that lives through a restart goes as its text alone.
 import type { AlertMessage } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -15,7 +16,17 @@ export const HOUR_MS = 60 * 60_000
 
 /** An alert waiting: until quiet hours end, or for its one retry. Times are epoch ms. */
 export type Waiting =
-  | { kind: 'held'; name: string; key: string; message: AlertMessage; at: number }
+  | {
+      kind: 'held'
+      name: string
+      key: string
+      message: AlertMessage
+      at: number
+      /** A resolve's line, not the alert: it goes as a plain message. */
+      note?: true
+      /** Held when its retry came due: that retry is the last try, and it expires then. */
+      expires?: number
+    }
   | {
       kind: 'retry'
       name: string
@@ -26,6 +37,9 @@ export type Waiting =
       due: number
       expires: number
     }
+
+/** Alert name → the keys folded into the next summary. */
+export type Folded = Map<string, Set<string>>
 
 const Button = z.object({ text: z.string(), id: z.string() })
 const Saved = z.object({
@@ -39,6 +53,7 @@ const Saved = z.object({
         buttons: z.array(z.array(Button)).optional(),
         silent: z.boolean().optional(),
         at: z.number(),
+        note: z.boolean().optional(),
         due: z.number().optional(),
         expires: z.number().optional(),
       }),
@@ -54,8 +69,7 @@ export class Outbox {
   readonly #db: Db
   #loading: Promise<void> | null = null
   readonly #waiting = new Map<string, Waiting>()
-  /** Alert name → the keys folded into the next summary. */
-  readonly folded = new Map<string, Set<string>>()
+  #folded: Folded = new Map()
   /** When each alert in the last hour went, oldest first. */
   #sent: number[] = []
 
@@ -63,9 +77,12 @@ export class Outbox {
     this.#db = db
   }
 
-  /** Reads the saved row once; later calls wait for that read. */
+  /** Reads the saved row once; later calls wait for that read. A failed read is tried again. */
   load(): Promise<void> {
-    this.#loading ??= this.#read()
+    this.#loading ??= this.#read().catch((err: unknown) => {
+      this.#loading = null
+      throw err
+    })
     return this.#loading
   }
 
@@ -86,12 +103,17 @@ export class Outbox {
       this.#waiting.set(
         id(w.name, w.key),
         w.kind === 'held'
-          ? { kind: 'held', ...base }
+          ? {
+              kind: 'held',
+              ...base,
+              ...(w.note === true ? { note: true } : {}),
+              ...(w.expires === undefined ? {} : { expires: w.expires }),
+            }
           : { kind: 'retry', ...base, due: w.due ?? w.at, expires: w.expires ?? w.at },
       )
     }
     for (const [name, keys] of Object.entries(saved.data.folded)) {
-      this.folded.set(name, new Set(keys))
+      this.#folded.set(name, new Set(keys))
     }
     this.#sent = saved.data.sent
   }
@@ -106,9 +128,11 @@ export class Outbox {
         ...(w.message.buttons === undefined ? {} : { buttons: w.message.buttons }),
         ...(w.message.silent === true ? { silent: true } : {}),
         at: w.at,
-        ...(w.kind === 'retry' ? { due: w.due, expires: w.expires } : {}),
+        ...(w.kind === 'held' && w.note === true ? { note: true } : {}),
+        ...(w.kind === 'retry' ? { due: w.due } : {}),
+        ...(w.expires === undefined ? {} : { expires: w.expires }),
       })),
-      folded: Object.fromEntries([...this.folded].map(([name, keys]) => [name, [...keys]])),
+      folded: Object.fromEntries([...this.#folded].map(([name, keys]) => [name, [...keys]])),
       sent: this.#sent,
     }
     const updatedAt = at.toISOString()
@@ -127,8 +151,18 @@ export class Outbox {
     return [...this.#waiting.values()].sort((a, b) => a.at - b.at)
   }
 
+  /** The alert's held alert (or held resolve line), whatever its key. */
+  heldOf(name: string, note: boolean): Waiting | undefined {
+    for (const w of this.#waiting.values()) {
+      if (w.kind === 'held' && w.name === name && (w.note === true) === note) return w
+    }
+    return undefined
+  }
+
+  /** Puts a key in waiting; it leaves the summary, since it goes on its own. */
   put(w: Waiting): void {
     this.#waiting.set(id(w.name, w.key), w)
+    this.unfold(w.name, w.key)
   }
 
   /** Removes the key's waiting alert, if any, and answers it. */
@@ -138,13 +172,42 @@ export class Outbox {
     return w
   }
 
-  /** Adds the key to the next summary; answers whether it wasn't in it yet. */
+  isFolded(name: string, key: string): boolean {
+    return this.#folded.get(name)?.has(key) === true
+  }
+
+  /** Moves the key into the next summary (out of waiting); answers whether anything changed. */
   fold(name: string, key: string): boolean {
-    const keys = this.folded.get(name) ?? new Set<string>()
-    if (keys.has(key)) return false
+    const waited = this.take(name, key) !== undefined
+    const keys = this.#folded.get(name) ?? new Set<string>()
+    if (keys.has(key)) return waited
     keys.add(key)
-    this.folded.set(name, keys)
+    this.#folded.set(name, keys)
     return true
+  }
+
+  /** Takes the key out of the next summary (it went, or was resolved); answers whether it was in. */
+  unfold(name: string, key: string): boolean {
+    const keys = this.#folded.get(name)
+    if (keys?.delete(key) !== true) return false
+    if (keys.size === 0) this.#folded.delete(name)
+    return true
+  }
+
+  hasFolded(): boolean {
+    return this.#folded.size > 0
+  }
+
+  /** Empties the summary and answers what was in it. */
+  takeFolded(): Folded {
+    const folded = this.#folded
+    this.#folded = new Map()
+    return folded
+  }
+
+  /** Puts a summary that surely didn't go back, beside anything folded since. */
+  refold(folded: Folded): void {
+    for (const [name, keys] of folded) for (const key of keys) this.fold(name, key)
   }
 
   /** How many alerts went in the hour before `now`. */
@@ -160,14 +223,14 @@ export class Outbox {
 
   /** Nothing waits and nothing is folded: a tick has nothing to do. */
   idle(): boolean {
-    return this.#waiting.size === 0 && this.folded.size === 0
+    return this.#waiting.size === 0 && this.#folded.size === 0
   }
 
   counts(): { held: number; retrying: number; folded: number } {
     let held = 0
     for (const w of this.#waiting.values()) if (w.kind === 'held') held++
     let folded = 0
-    for (const keys of this.folded.values()) folded += keys.size
+    for (const keys of this.#folded.values()) folded += keys.size
     return { held, retrying: this.#waiting.size - held, folded }
   }
 }
