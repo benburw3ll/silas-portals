@@ -12,6 +12,8 @@ Read `AGENTS.md` first. Its hard rules apply in full:
 - AI caps;
 - never commit `data/` or `secrets/`.
 
+Its "Built for one, ready for two" rules apply too. What they mean for a plugin is listed in "Built for one, ready for two", just before "Data rules (ADR-0020)".
+
 ## 1. Settle the design with the user
 Ask, in one short round, about anything you can't work out:
 - **Id**: lowercase words joined by "-", such as `sleep` or `hue-lights`. It names the folder, every action, event and job (`<id>.<name>`), its tables (`<id>_…`), its token scope (`plugin:<id>`) and its widget URL (`widget.html#/<id>`). Changing it later means aliases, so get it right now.
@@ -93,6 +95,21 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 3. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
 4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
 5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
+
+## Built for one, ready for two (`AGENTS.md`)
+The app is for one owner now, and a second person later should mean packaging, not a rewrite. These are the twelve rules in `AGENTS.md`, as they apply to a plugin. Each says what `pnpm check` does about it today; "review" means nothing automatic does.
+1. **One owner per data home:** no user ids anywhere (data rule 1). Review.
+2. **Nothing personal in code:** names, accounts, chat ids, URLs, machine names, locations and keys come from `ctx.owner()`, the plugin's own settings and `ctx.secrets`, never from code. An environment variable may only say where something is on this machine, as `CODEX_HOME` does for usage. `pnpm check` refuses Windows user folders, time zones outside tests and, when the checkout has `profile.local.json`, the owner's name; the rest is review.
+3. **An outside account is a connection:** its key or token lives in `ctx.secrets`, stored with `cli secrets set <id>.<name>` or by the plugin's own sign-in. Review.
+4. **Setup is commands with a short doc:** the plugin's README says exactly what the owner runs. Review.
+5. **An empty data home boots healthy:** with nothing set up, every read action that needs no input and every job, of every plugin that ships, works or throws an `ActionError` that asks for the connection. Never an unexpected error, and never an error-level log line. `pnpm check` and CI test this for every plugin (`apps/core/test/empty-home.test.ts`).
+6. **Don't assume the owner's accounts:** a plugin whose service the owner doesn't use sits quietly: no alerts, no AI calls, no noise in the log. Review; a per-owner switch isn't built yet.
+7. **Per home:** keys, AI caps, the bot and the relay belong to the home. A plugin uses core's AI service and bot, and never brings its own Claude key, AI cap, bot or relay. Review.
+8. **Owner data lives in the database:** what the owner sets and what Silas learns go in your tables, never in files beside the code. Review.
+9. **Versioned contracts:** keep the manifest's `apiVersion` at the SDK's (`SDK_API_VERSION`). A merged action, event or job name is public, and renaming one needs an alias. `pnpm check` refuses a wrong `apiVersion` and a name without its `<id>.` prefix.
+10. **One async door:** data rule 10. Review, until #72 adds the check.
+11. **Talk through core:** never import another plugin's files or read its tables. Reaching another portal's events and actions comes after #155. `pnpm check` refuses tables without your prefix, and at run time `ctx.emit` takes only your own events.
+12. **A portal master, defaults off:** automations, nudges and goals a plugin ships (#143) start off, and the owner turns them on. Review, until #143.
 
 ## Data rules (ADR-0020)
 Every new table and column follows these twelve rules. Some older plugins break a few (the ADR lists them as known exceptions), so copy the rules, not an old table.

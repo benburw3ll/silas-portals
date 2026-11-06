@@ -40,6 +40,25 @@ Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin"
 3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Benny approved $15 a month with no lifetime cap on 2026-11-05; #136 makes that change, and anything beyond it needs Benny again. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
+## Built for one, ready for two
+
+The app is for one owner now. A second person later should mean packaging, not a rewrite, so every change follows these twelve rules. Each rule says what checks it today. "Review" means nothing automatic does, so the author and the reviewer have to.
+
+1. **One owner per data home.** No user ids, user accounts or tenant keys. A second person gets their own home and core (ADR-0020). _Review._
+2. **Nothing personal in code.** Names, accounts, chat ids, URLs, machine names, locations and keys come from settings and encrypted secrets, never from code. Environment variables carry none of them: they only say how core runs, and where things are on this machine (the data home, another tool's folder). _`pnpm check` refuses Windows user folders, time zones outside tests and, when the checkout has `profile.local.json`, the owner's name (`scripts/check-personal.ts`). CI's gitleaks job refuses committed keys. The rest is review._
+3. **Every outside account is a connection,** set up through one path: settings and secrets, with a `cli` command. _Review. Today the path is `cli secrets set <id>.<name>` or the plugin's own sign-in._
+4. **Setup steps are commands with a short doc,** not notes. _Review._
+5. **An empty data home boots healthy:** every plugin works or asks for its connection. _Enforced: `apps/core/test/empty-home.test.ts` runs in `pnpm check`, and in CI on Linux and Windows (#161)._
+6. **Plugins don't assume the owner's accounts,** and are switched on per owner. _Review. There is no per-owner switch yet: every compiled-in plugin loads (dev-only ones only with `SILAS_DEV_PLUGINS`)._
+7. **Keys, AI caps, the bot and the relay are per home.** _Review. The caps become a per-home setting with #136._
+8. **Owner data lives in the home's settings and database:** themes, devices, Silas's rules, goals, automations, nudges, memory and brain data. _Review._
+9. **Contracts stay versioned:** `apiVersion`, and aliases for renamed actions and events. _`pnpm check` refuses a plugin whose `apiVersion` isn't the SDK's, and any name without its `<id>.` prefix. Aliases aren't built yet._
+10. **One async door to the database:** awaited `ctx.db` calls and `ctx.blobs` only (ADR-0020). _Review, until #72 adds the check._
+11. **Portals talk through core only:** declared events and actions, never imports or another portal's tables. _`pnpm check` refuses tables without the plugin's prefix, and at run time a plugin can emit only its own events. #155 decides the rest._
+12. **Every portal has a portal master.** The automations, nudges and goals it ships are defaults that start off; the owner turns them on. _Review, until #143._
+
+**Not now:** user accounts, multi-tenant tables, an onboarding UI, an installer, an updater, signing, a store, billing, hosting.
+
 ## Workflow
 
 - **Picking work:** take the next issue from the current outcome's milestone, in the order in `docs/ARCHITECTURE.md` ("Roadmap"). Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the outcome's milestone, with the labels `area: *`, `adr`, `security`, `later` or `parked`. Issues are public: no personal details, only "the owner".
