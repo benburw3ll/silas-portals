@@ -1012,32 +1012,46 @@ describe('Answers as they are written (#210)', () => {
   it('a draft that fails ends the drafts, and the answer still arrives whole, once', async () => {
     const t = await testApp({ respond: () => ({ text: answer }) })
     const client = new FakeTelegramClient()
-    // Telegram can't parse the first draft: the next go as plain text. The fourth fails.
+    const dispatch = dispatchFor(t, client)
+    const ask = () => dispatch.message(CHAT, 'how do I water it?', new AbortController().signal)
+    // Telegram can't parse the first draft: the next go as plain text. The fourth gets no clear
+    // answer: this answer's drafts end.
     client.fail('sendMessageDraft', 400, "Bad Request: can't parse entities: unclosed tag")
     client.outage = (method) =>
       method === 'sendMessageDraft' && client.drafts.length === 4
         ? new TelegramError('sendMessageDraft', 502, 'Bad Gateway')
         : undefined
-    await dispatchFor(t, client).message(CHAT, 'how do I water it?', new AbortController().signal)
+    await ask()
     expect(client.drafts.map((d) => d.parse_mode)).toEqual([
       'HTML',
       undefined,
       undefined,
       undefined,
     ])
-    expect(client.delivered).toEqual(await unstreamed())
+    const whole = await unstreamed()
+    expect(client.delivered).toEqual(whole)
     expect(client.sent).toHaveLength(client.delivered.length)
+    // The next answer drafts again, until Telegram refuses one: then none until a restart.
+    client.outage = null
+    client.fail('sendMessageDraft', 403, 'Forbidden: drafts are not allowed here')
+    await ask()
+    expect(client.drafts).toHaveLength(5)
+    await ask()
+    expect(client.drafts).toHaveLength(5)
+    expect(client.delivered).toEqual([...whole, ...whole, ...whole])
   })
 
-  it('a turn that is stopped sends no more drafts', async () => {
+  it('a turn that is stopped sends no more drafts, and drops the one in flight', async () => {
     const t = await testApp({ respond: () => ({ text: answer }) })
     const client = new FakeTelegramClient()
     const turn = new AbortController()
-    client.outage = (method) => {
-      if (method === 'sendMessageDraft' && client.drafts.length === 3) {
-        turn.abort(new Error('core is stopping'))
-      }
-      return undefined
+    const draft = client.sendMessageDraft.bind(client)
+    client.sendMessageDraft = async (body) => {
+      await draft(body)
+      if (client.drafts.length < 3) return
+      turn.abort(new Error('core is stopping'))
+      // No answer from Telegram: core stopping must not wait the draft's 5 seconds for it.
+      await new Promise(() => undefined)
     }
     await dispatchFor(t, client).message(CHAT, 'how do I water it?', turn.signal)
     expect(client.drafts).toHaveLength(3)

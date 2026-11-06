@@ -230,23 +230,31 @@ export async function runTurn(
   /** Asked afresh each time: the signal can abort during any await. */
   const aborted = (): boolean => signal.aborted
 
-  const listen = input.onProgress ?? null
+  /** The caller's listener; dropped for the rest of the turn once it throws. */
+  let listen = input.onProgress ?? null
   /** Each tool's portal name, by the name Claude calls it; core's own tools have none. */
   const portalOf = new Map(
     prompt.groups
       .filter((g) => g.key !== ASSISTANT_PLUGIN)
       .flatMap((g) => g.tools.map((t) => [t.tool, g.name] as const)),
   )
+  const tell = (p: TurnProgress) => {
+    if (listen === null || aborted()) return
+    try {
+      listen(p)
+    } catch (err) {
+      listen = null
+      // The error's name only: a listener's error can quote the answer.
+      const error = err instanceof Error ? err.name : typeof err
+      deps.log.warn({ error }, 'a progress listener failed; the turn goes on without it')
+    }
+  }
   /**
-   * Hears one round as the API streams it (the AI service drops a listener that throws): its
-   * text so far, until it calls a tool; then only which portals it calls. A cancelled turn tells
-   * nothing more.
+   * Hears one round as the API streams it: its text so far, until it calls a tool; then only
+   * which portals it calls. A cancelled turn tells nothing more.
    */
   const hear = (): AiStreamListener | undefined => {
     if (listen === null) return undefined
-    const tell = (p: TurnProgress) => {
-      if (!aborted()) listen(p)
-    }
     let said = ''
     const calling: string[] = []
     return (piece) => {

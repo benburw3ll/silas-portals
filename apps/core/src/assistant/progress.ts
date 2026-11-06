@@ -12,7 +12,7 @@ export type TurnProgress =
   /** Tools are running: the names of their portals, in order and each once; none for core's own. */
   | { kind: 'tools'; portals: string[] }
 
-/** Hears a turn's progress. A listener that throws is dropped; the turn goes on. */
+/** Hears a turn's progress. One that throws hears no more of that turn; the turn goes on. */
 export type ProgressListener = (progress: TurnProgress) => void
 
 /** A short line for while tools run, from the portals' names only: "Checking Meals…". */

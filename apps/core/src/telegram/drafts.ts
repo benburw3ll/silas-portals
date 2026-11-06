@@ -4,17 +4,21 @@
 // still goes as the reply always did (format.ts): the same words, formatting and split, and never
 // a second copy to clean up.
 // - Drafts are calm: at most one a second, and only once enough new text has come, or the line
-//   changes. While tools run, the draft is a short line with their portals' names.
+//   changes. While tools run, the draft is a short line with their portals' names. While nothing
+//   new comes, the shown draft is renewed before Telegram drops it.
 // - A long answer goes in parts, and a draft shows the part being written.
 // - Each draft gets one short try. One whose HTML Telegram can't parse goes again as plain text,
-//   and the rest of the turn's drafts stay plain. Any other failure ends the drafts: the reply
-//   goes as usual. The turn's signal (its deadline, core stopping) ends them too.
+//   and the rest of the turn's drafts stay plain. A renewal that fails only ends the renewals.
+//   Any other refusal (a 4xx but a 429) turns drafts off until core starts again, with one
+//   warning; any other failure ends the turn's drafts. Either way the reply goes as usual.
+// - The turn's signal ends them too. The reply waits for a draft in flight, so no draft lands
+//   after it, unless core is stopping: then that draft is dropped.
 // Logs have counts and kinds, never the words.
 import { randomInt } from 'node:crypto'
-import { abortable } from '../abort.ts'
+import { abortable, timedOut } from '../abort.ts'
 import { workingLine, type TurnProgress } from '../assistant/progress.ts'
 import type { Logger } from '../log.ts'
-import type { MessageDraft, TelegramClient } from './client.ts'
+import { TelegramError, type MessageDraft, type TelegramClient } from './client.ts'
 import { md2html, plain, refusedHtml, split } from './format.ts'
 import { sendFailure } from './send.ts'
 
@@ -34,6 +38,15 @@ export interface DraftOptions {
   refreshMs?: number
 }
 
+/** Whether this core shows drafts: one start's dispatcher holds it for every answer. */
+export interface DraftSwitch {
+  off: boolean
+}
+
+/** Telegram refused a draft for good: a 4xx other than a 429 (its HTML is handled apart). */
+const refused = (err: unknown): boolean =>
+  err instanceof TelegramError && err.code >= 400 && err.code < 500 && err.code !== 429
+
 /** A draft to show, and what it was made from, to tell whether something new came. */
 interface Draft {
   from: string
@@ -49,22 +62,29 @@ export class AnswerDrafts {
   readonly #chat: number
   readonly #log: Logger
   readonly #signal: AbortSignal
+  readonly #switch: DraftSwitch
   readonly #everyMs: number
   readonly #minChars: number
   readonly #refreshMs: number
   /** One id for the answer, so each draft replaces the one before it. */
   readonly #id = randomInt(1, 2 ** 31 - 1)
+  /** Aborted when core stops: a draft in flight is dropped, not waited for. */
+  readonly #cut = new AbortController()
   #progress: TurnProgress | null = null
   /** What the last draft showed, and when it went. */
   #shown: { from: string; at: number } | null = null
   /** Telegram couldn't parse a draft's HTML: the rest go as plain text. */
   #plain = false
+  /** A renewal failed: the shown draft isn't renewed again this turn. */
+  #renew = true
   #done = false
   #sent = 0
   #flying: Promise<void> | null = null
   #timer: ReturnType<typeof setTimeout> | undefined
   readonly #onAbort = () => {
     this.#end()
+    // A deadline still gets its reply after the last draft; core stopping doesn't wait.
+    if (!timedOut(this.#signal)) this.#cut.abort(this.#signal.reason)
   }
 
   constructor(
@@ -73,16 +93,18 @@ export class AnswerDrafts {
     log: Logger,
     /** The turn's signal: once it aborts, no more drafts go. */
     signal: AbortSignal,
+    drafts: DraftSwitch,
     opts: DraftOptions = {},
   ) {
     this.#client = client
     this.#chat = chat
     this.#log = log
     this.#signal = signal
+    this.#switch = drafts
     this.#everyMs = opts.everyMs ?? DRAFT_EVERY_MS
     this.#minChars = opts.minChars ?? DRAFT_MIN_CHARS
     this.#refreshMs = opts.refreshMs ?? DRAFT_REFRESH_MS
-    if (signal.aborted) this.#done = true
+    if (signal.aborted || drafts.off) this.#done = true
     else signal.addEventListener('abort', this.#onAbort, { once: true })
   }
 
@@ -94,8 +116,8 @@ export class AnswerDrafts {
   }
 
   /**
-   * Ends the drafts, and waits for one still in flight, so the reply goes after the last draft
-   * and Telegram drops it. Never throws.
+   * Ends the drafts, and waits for one still in flight (at most DRAFT_TRY_MS, none once core is
+   * stopping), so the reply goes after the last draft and Telegram drops it. Never throws.
    */
   async stop(): Promise<void> {
     this.#end()
@@ -136,8 +158,8 @@ export class AnswerDrafts {
     const draft = this.#want()
     if (draft === null) return
     const worth = this.#worth(draft)
-    if (!worth && this.#shown === null) return
     // Nothing new enough: the shown draft is only renewed, before Telegram drops it.
+    if (!worth && (this.#shown === null || !this.#renew)) return
     const since = this.#shown === null ? Infinity : Date.now() - this.#shown.at
     const wait = (worth ? this.#everyMs : this.#refreshMs) - since
     if (wait > 0) {
@@ -147,10 +169,10 @@ export class AnswerDrafts {
       this.#timer.unref()
       return
     }
-    this.#send(draft)
+    this.#send(draft, !worth)
   }
 
-  #send(draft: Draft): void {
+  #send(draft: Draft, renewal: boolean): void {
     const before = this.#shown
     this.#shown = { from: draft.from, at: Date.now() }
     const body: MessageDraft = {
@@ -159,7 +181,7 @@ export class AnswerDrafts {
       text: draft.text,
       ...(draft.html ? { parse_mode: 'HTML' as const } : {}),
     }
-    const signal = AbortSignal.timeout(DRAFT_TRY_MS)
+    const signal = AbortSignal.any([AbortSignal.timeout(DRAFT_TRY_MS), this.#cut.signal])
     // Async, so a client that throws at once fails like one that rejects.
     const attempt = async () => {
       await abortable(this.#client.sendMessageDraft(body, signal), signal)
@@ -170,22 +192,41 @@ export class AnswerDrafts {
           this.#sent++
         },
         (err: unknown) => {
-          if (draft.html && refusedHtml(err)) {
-            // Text cut mid-way can't always be parsed: plain text from here on.
-            this.#plain = true
-            this.#shown = before
-            return
-          }
-          this.#log.warn(
-            { drafts: this.#sent, ...sendFailure(err) },
-            'answer drafts stopped; the answer goes as usual',
-          )
-          this.#end()
+          this.#failed(err, draft, renewal, before)
         },
       )
       .finally(() => {
         this.#flying = null
         this.#kick()
       })
+  }
+
+  #failed(
+    err: unknown,
+    draft: Draft,
+    renewal: boolean,
+    before: { from: string; at: number } | null,
+  ): void {
+    // Core is stopping: the draft was dropped on purpose.
+    if (this.#cut.signal.aborted) return
+    const failure = { drafts: this.#sent, ...sendFailure(err) }
+    if (draft.html && refusedHtml(err)) {
+      // Text cut mid-way can't always be parsed: plain text from here on.
+      this.#plain = true
+      this.#shown = before
+    } else if (renewal) {
+      // The docs don't say Telegram takes the same draft twice: new text still goes.
+      this.#renew = false
+      this.#log.debug(failure, 'a draft could not be renewed')
+    } else if (refused(err)) {
+      this.#end()
+      if (!this.#switch.off) {
+        this.#switch.off = true
+        this.#log.warn(failure, 'Telegram refused a draft: drafts are off until core restarts')
+      }
+    } else {
+      this.#end()
+      this.#log.warn(failure, 'answer drafts stopped for this answer; it goes as usual')
+    }
   }
 }

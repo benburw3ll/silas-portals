@@ -30,7 +30,7 @@ import type { Logger } from '../log.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
-import { AnswerDrafts, type DraftOptions } from './drafts.ts'
+import { AnswerDrafts, type DraftOptions, type DraftSwitch } from './drafts.ts'
 import {
   ALERT_CALLBACK,
   CORE_CALLBACK,
@@ -168,6 +168,8 @@ export class TelegramDispatch {
   readonly #confirms: ConfirmService | null
   readonly #daily: DailySummary | null
   readonly #drafts: DraftOptions
+  /** Off once Telegram refuses a draft, until core starts again (#210). */
+  readonly #draftSwitch: DraftSwitch = { off: false }
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -523,7 +525,14 @@ export class TelegramDispatch {
       sendReply(this.#client, chat, { text: caption === undefined ? '' : esc(caption), photo })
     const sentAt = late?.sentAt ?? null
     // The answer as it is written (#210). The reply below is the answer itself, unchanged.
-    const drafts = new AnswerDrafts(this.#client, chat, this.#log, signal, this.#drafts)
+    const drafts = new AnswerDrafts(
+      this.#client,
+      chat,
+      this.#log,
+      signal,
+      this.#draftSwitch,
+      this.#drafts,
+    )
     try {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
