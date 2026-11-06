@@ -35,6 +35,7 @@ import {
   type Checkin,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { judgePhotos, type JudgeImage, type JudgeReference } from './judge.ts'
 import {
   ARCHIVE,
@@ -230,6 +231,7 @@ export function physiquePlugin() {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(checkinsAction, async ({ limit }, ctx) => {
         const all = await list(ctx, checkins)

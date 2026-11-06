@@ -1,4 +1,4 @@
-import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: '__ID__',
@@ -9,6 +9,9 @@ export const manifest = defineManifest({
   // Words besides the name that mean this portal, such as 'lamp' or 'scene': a message with one
   // of them gets this portal's tools. Words from the owner's data come from definePlugin's terms.
   keywords: [],
+  // The portal master (ADR-0025): what it knows, wants, watches, nudges, may do and learns. Wants
+  // default to no goal, nudges and automations ship off, and a write ships as ask, never auto.
+  master: defineMaster({}),
 //#if devOnly
   // For development only (examples, fixtures): see devOnly in packages/sdk/src/manifest.ts.
   devOnly: true,

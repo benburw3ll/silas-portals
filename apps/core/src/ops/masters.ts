@@ -1,0 +1,132 @@
+// `cli masters list|show|set` (ADR-0025): each portal master's values, the same ones /v1/masters
+// changes. Only the owner runs these; a running core reads a change at its next message.
+import type { PluginDef } from '@silas/sdk'
+import { pino } from 'pino'
+import { AssistantStore } from '../assistant/store.ts'
+import type { Config } from '../config.ts'
+import type { Db } from '../db/client.ts'
+import {
+  MasterPatch,
+  MasterSettingError,
+  MasterStore,
+  type MasterView,
+} from '../masters/masters.ts'
+import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { PortalSwitches } from '../plugins/switches.ts'
+import { CliError, withDatabase } from './database.ts'
+
+async function open(db: Db, config: Config, plugins: readonly PluginDef[]) {
+  const on = await new PortalSwitches(db, plugins, config.devPlugins).on()
+  const store = await MasterStore.open(db)
+  const tools = (await AssistantStore.open(db, pino({ level: 'silent' }), () => '')).get().tools
+  const off = new Set(Object.keys(tools))
+  const mastered = on.filter((p) => p.manifest.master !== undefined)
+  const find = (id: string): PluginDef => {
+    const p = mastered.find((x) => x.manifest.id === id)
+    if (p === undefined)
+      throw new CliError(`No portal master "${id}". "cli masters list" lists them.`)
+    return p
+  }
+  return { store, off, mastered, find }
+}
+
+export function listMasters(
+  config: Config,
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<MasterView[]> {
+  return withDatabase(config, async (db) => {
+    const { store, off, mastered } = await open(db, config, plugins)
+    return mastered.map((p) => store.view(p, off))
+  })
+}
+
+export function showMaster(
+  config: Config,
+  id: string,
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<MasterView> {
+  return withDatabase(config, async (db) => {
+    const { store, off, find } = await open(db, config, plugins)
+    return store.view(find(id), off)
+  })
+}
+
+export function setMaster(
+  config: Config,
+  id: string,
+  args: readonly string[],
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<MasterView> {
+  const patch = MasterPatch.safeParse(parseMasterArgs(args))
+  if (!patch.success) throw new CliError(patch.error.issues[0]?.message ?? 'Invalid change.')
+  return withDatabase(config, async (db) => {
+    const { store, off, find } = await open(db, config, plugins)
+    const plugin = find(id)
+    try {
+      await store.update(plugin, patch.data)
+      // The owner's choice replaces a stored tool switch-off, as in the hub.
+      const changed = Object.keys(patch.data.may ?? {})
+      const assistant = await AssistantStore.open(db, pino({ level: 'silent' }), () =>
+        new Date().toISOString().slice(0, 10),
+      )
+      const tools = assistant.get().tools
+      if (changed.some((name) => name in tools)) {
+        await assistant.update({
+          tools: Object.fromEntries(Object.entries(tools).filter(([k]) => !changed.includes(k))),
+        })
+      }
+    } catch (err) {
+      if (err instanceof MasterSettingError) throw new CliError(err.message)
+      throw err
+    }
+    const cleared = Object.keys(patch.data.may ?? {})
+    return store.view(plugin, new Set([...off].filter((k) => !cleared.includes(k))))
+  })
+}
+
+const value = (raw: string): unknown => {
+  if (raw === 'null' || raw === 'default') return null
+  if (raw === 'on' || raw === 'true') return true
+  if (raw === 'off' || raw === 'false') return false
+  const n = Number(raw)
+  return raw !== '' && Number.isFinite(n) ? n : raw
+}
+
+/**
+ * "want.<field>=<value>", "may.<action>=auto|ask|never|default", "nudge.<name>=on|off" and
+ * "memory=on|off|default" as a change; "null" or "default" takes the owner's value back out.
+ */
+export function parseMasterArgs(args: readonly string[]): MasterPatch {
+  const patch: {
+    wants?: Record<string, unknown>
+    may?: Record<string, unknown>
+    nudges?: Record<string, { on: unknown }>
+    memory?: unknown
+  } = {}
+  for (const arg of args) {
+    const m = /^(want|may|nudge)\.([^=]+)=(.*)$|^(memory)=(.*)$/.exec(arg)
+    if (m === null)
+      throw new CliError(`"${arg}" isn't want.<field>=, may.<action>=, nudge.<name>= or memory=.`)
+    const [, part, key = '', raw = '', memory, memoryRaw = ''] = m
+    if (memory !== undefined) patch.memory = value(memoryRaw)
+    else if (part === 'want') patch.wants = { ...patch.wants, [key]: value(raw) }
+    else if (part === 'may') patch.may = { ...patch.may, [key]: raw === 'default' ? null : raw }
+    else patch.nudges = { ...patch.nudges, [key]: { on: value(raw) } }
+  }
+  return patch as MasterPatch
+}
+
+/** One master as lines for the terminal; `full` adds every action and want. */
+export function formatMaster(v: MasterView, full = false): string[] {
+  const goals = v.wants.filter((w) => w.value !== null && w.value !== false)
+  const asks = v.may.filter((a) => a.may === 'ask').length
+  const never = v.may.filter((a) => a.may === 'never').length
+  const head = `${v.id}  ${String(goals.length)} goals set, ${String(asks)} ask, ${String(never)} never, memory ${v.memory ? 'on' : 'off'}`
+  if (!full) return [head]
+  return [
+    head,
+    ...v.wants.map((w) => `  want.${w.field}=${String(w.value)}  (${w.describe})`),
+    ...v.may.map((a) => `  may.${a.action}=${a.may}${a.mutates ? '  (writes)' : ''}`),
+    ...v.nudges.map((n) => `  nudge.${n.name}=${n.on ? 'on' : 'off'}  (${n.title})`),
+  ]
+}

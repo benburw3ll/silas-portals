@@ -5,6 +5,7 @@ import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
 import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
+import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
@@ -37,6 +38,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
                                        Change an alert's options, such as hours=3.
+  masters list                         Each portal master: goals set, ask and never actions.
+  masters show <id>                    One master's wants, may per action and nudges.
+  masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,
+                                       nudge.<name>=on|off, memory=on|off|default.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
@@ -147,6 +152,22 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'alerts' && sub === 'set' && alertName !== undefined && settings.length > 0) {
     const options = Object.fromEntries(settings.map(parseOption))
     console.log(formatAlert(await setAlert(config, alertName, { options })).join('\n'))
+    return 0
+  }
+
+  if (command === 'masters' && sub === 'list' && rest.length === 0) {
+    const masters = await listMasters(config)
+    if (masters.length === 0) console.log('No portal has a master.')
+    for (const m of masters) console.log(formatMaster(m).join('\n'))
+    return 0
+  }
+  if (command === 'masters' && sub === 'show' && rest.length === 1 && rest[0] !== undefined) {
+    console.log(formatMaster(await showMaster(config, rest[0]), true).join('\n'))
+    return 0
+  }
+  const [masterId, ...changes] = rest
+  if (command === 'masters' && sub === 'set' && masterId !== undefined && changes.length > 0) {
+    console.log(formatMaster(await setMaster(config, masterId, changes), true).join('\n'))
     return 0
   }
 

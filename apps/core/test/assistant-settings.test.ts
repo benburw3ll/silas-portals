@@ -301,6 +301,7 @@ describe('toolGroups', () => {
       label: 'Lights',
       description: "The lamp's set.",
       on: true,
+      may: 'ask',
     })
     expect(groups[1]).not.toHaveProperty('experimental')
   })

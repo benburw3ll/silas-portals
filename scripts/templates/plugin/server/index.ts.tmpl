@@ -42,6 +42,19 @@ const summary = async (ctx: PluginContext) => {
 const summary = (ctx: PluginContext) =>
   Promise.resolve({ message: 'Hello from __SQNAME__.', at: ctx.now().toISOString() })
 //#end
+//#if table
+
+/** The portal master's daily line (ADR-0025): deterministic, from its own table only. */
+const dailyLine = async (day: string, ctx: PluginContext) => {
+  const [row] = await ctx.db.select({ count: days.count }).from(days).where(eq(days.day, day))
+  return row === undefined ? null : `Counted ${String(row.count)}.`
+}
+//#end
+//#if !table
+
+/** The portal master's daily line (ADR-0025): null while there is nothing to say. */
+const dailyLine = (_day: string, _ctx: PluginContext): string | null => null
+//#end
 //#if command
 
 /** /__COMMAND__'s answer: the status, with a button that asks again. */
@@ -53,6 +66,7 @@ const reply = (message: string): CommandReply => ({
 
 export default definePlugin({
   manifest,
+  knows: { dailyLine },
   actions: [
     implement(status, (_input, ctx) => summary(ctx)),
 //#if table

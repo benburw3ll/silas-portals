@@ -272,8 +272,16 @@ export async function snapshotChainProblems(dir: string): Promise<string[]> {
 }
 
 /** What a plugin's server entry must export, as far as these checks look. */
-interface LoadedPlugin {
-  manifest?: { id?: unknown; name?: unknown; experimental?: unknown; keywords?: unknown }
+export interface LoadedPlugin {
+  manifest?: {
+    id?: unknown
+    name?: unknown
+    experimental?: unknown
+    keywords?: unknown
+    devOnly?: unknown
+    master?: unknown
+  }
+  knows?: { dailyLine?: unknown } | null
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
 }
@@ -376,6 +384,22 @@ export function keywordProblems(value: unknown): string[] {
 }
 
 /**
+ * Every portal that isn't `devOnly` has a portal master and a `knows.dailyLine` hook (ADR-0025).
+ * Its shape (`may`, nudges, wants) is core's registry check, run below.
+ */
+export function masterPresenceProblems(def: LoadedPlugin): string[] {
+  if (def.manifest?.devOnly === true) return []
+  const problems: string[] = []
+  if (def.manifest?.master === undefined) {
+    problems.push('the manifest has no portal master (`master: defineMaster(...)`, ADR-0025)')
+  }
+  if (typeof def.knows?.dailyLine !== 'function') {
+    problems.push('definePlugin() has no `knows.dailyLine` hook (ADR-0025)')
+  }
+  return problems
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -396,6 +420,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   }
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
+  problems.push(...masterPresenceProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

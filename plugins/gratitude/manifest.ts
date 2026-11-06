@@ -1,4 +1,4 @@
-import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: 'gratitude',
@@ -8,4 +8,7 @@ export const manifest = defineManifest({
     'A daily gratitude journal: three entries a day with AI-written prompts, and an AI reflection on the journey so far.',
   apiVersion: SDK_API_VERSION,
   keywords: ['grateful', 'thankful', 'journal'],
+  // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
+  // writes ask, until the owner says otherwise.
+  master: defineMaster({}),
 })

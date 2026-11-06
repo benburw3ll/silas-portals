@@ -1,4 +1,4 @@
-import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: 'whoop',
@@ -10,4 +10,7 @@ export const manifest = defineManifest({
   keywords: ['recovery', 'strain', 'sleep', 'slept', 'hrv', 'heart rate', 'workout'],
   // WHOOP's registered redirect URI, http://localhost:8767/callback (ADR-0016).
   callbackPorts: [8767],
+  // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
+  // writes ask, until the owner says otherwise.
+  master: defineMaster({}),
 })

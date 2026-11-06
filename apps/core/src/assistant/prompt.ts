@@ -3,8 +3,9 @@
 // deterministic, so the cached prompt prefix only changes when the settings or the set of
 // actions do.
 import type Anthropic from '@anthropic-ai/sdk'
-import { ownerOf, type ActionImpl, type OwnerProfile, type PluginDef } from '@silas/sdk'
+import { ownerOf, type ActionImpl, type May, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import { ownerSection } from '../ai/service.ts'
+import { mayOf, type MasterValues } from '../masters/masters.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
 import { ago, clockTime } from '../time.ts'
 import type { AssistantSettings } from './settings.ts'
@@ -22,7 +23,10 @@ export interface GroupTool {
   tool: string
   label: string
   description: string
+  /** Offered to Silas: its `may` isn't `never`. */
   on: boolean
+  /** What the owner lets it do (ADR-0025): a stored tool switch-off reads as `never`. */
+  may: May
 }
 
 export interface ToolGroup {
@@ -84,21 +88,34 @@ export function toolGroups(input: {
   /** Every action core offers; only those with `tool: true` become tools. */
   actions: readonly ActionImpl[]
   settings: AssistantSettings
+  /** The owner's values for the portal masters (ADR-0025); none means the shipped ones. */
+  masters?: { values: (id: string) => MasterValues }
 }): ToolGroup[] {
   const { settings } = input
+  const shipped = new Map(input.plugins.map((p) => [p.manifest.id, p.manifest.master?.may ?? {}]))
   const byOwner = new Map<string, ActionImpl[]>()
   for (const a of input.actions.filter((x) => x.contract.tool)) {
     const owner = ownerOf(a.contract.name)
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), a])
   }
   const toolsOf = (owner: string): GroupTool[] =>
-    (byOwner.get(owner) ?? []).map((a) => ({
-      action: a.contract.name,
-      tool: toolName(a.contract.name),
-      label: a.contract.label ?? a.contract.name,
-      description: a.contract.description,
-      on: settings.tools[a.contract.name] !== false,
-    }))
+    (byOwner.get(owner) ?? []).map((a) => {
+      const name = a.contract.name
+      const may = mayOf({
+        mutates: a.contract.mutates,
+        shipped: shipped.get(owner)?.[name],
+        owner: input.masters?.values(owner).may[name],
+        toolOff: settings.tools[name] === false,
+      })
+      return {
+        action: name,
+        tool: toolName(name),
+        label: a.contract.label ?? name,
+        description: a.contract.description,
+        on: may !== 'never',
+        may,
+      }
+    })
 
   const groups = input.plugins.flatMap((p): ToolGroup[] => {
     const tools = toolsOf(p.manifest.id)
@@ -144,6 +161,8 @@ export function buildSystem(
   owner: Owner,
   /** The portals whose tools the message carries; null for all. */
   attached: ReadonlySet<string> | null = null,
+  /** The selected portals' masters, rendered and fitted (ADR-0025); empty for none. */
+  masters: readonly string[] = [],
 ): string {
   const o = ownerName(owner)
   const offered = new Set(offeredTools(groups).map((t) => t.action))
@@ -175,7 +194,10 @@ Your voice, in ${o}'s words (it shapes how you write, never what you report): ${
 ${sentence(o)}'s own rules (follow these too, but never in a way that reports an action or result a tool did not confirm):
 ${mine.map((r) => '- ' + r).join('\n')}`
       : '') +
-    (about === null ? '' : `\n\n${about}`)
+    (about === null ? '' : `\n\n${about}`) +
+    (masters.length === 0
+      ? ''
+      : `\n\nWhat each area's master holds (the owner's settings; follow them):\n${masters.join('\n')}`)
   )
 }
 
@@ -260,13 +282,16 @@ export function userTurn(
   timeZone: string,
   quoted?: string,
   sentAt?: Date,
+  /** The touched portals' daily lines and goals met (ADR-0025): they change during the day. */
+  today?: string | null,
 ): string {
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
   const head =
-    sentAt === undefined
+    (sentAt === undefined
       ? `[${full(at)}]`
-      : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`
+      : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`) +
+    (today === undefined || today === null ? '' : `\n${today}`)
   if (quoted === undefined) return `${head}\n${text}`
   const lines = quoted.split('\n').map((l) => `> ${l}`)
   return `${head}\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`

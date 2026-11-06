@@ -29,6 +29,7 @@ import {
   updateHabit,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { addDays, dayRange, daysBetween } from './days.ts'
 import {
@@ -76,6 +77,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   const freshTimeoutMs = opts.freshTimeoutMs ?? FRESH_TIMEOUT_MS
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(habits, async (_input, ctx) => ({
         today: ctx.dayOf(),

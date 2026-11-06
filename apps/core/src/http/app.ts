@@ -18,6 +18,8 @@ import { hostOriginGuard } from './middleware/host-origin.ts'
 import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
+import { masterRoutes } from './routes/masters.ts'
+import type { MasterStore } from '../masters/masters.ts'
 import { assistantRoutes } from './routes/assistant.ts'
 import { authRoutes } from './routes/auth.ts'
 import { eventRoutes } from './routes/events.ts'
@@ -40,6 +42,8 @@ export interface AppDeps {
   caps: CapsStore
   profile: ProfileStore
   layout: LayoutStore
+  /** The owner's values for the portal masters (ADR-0025); without it, no /v1/masters. */
+  masters?: MasterStore
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
@@ -103,6 +107,24 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
+  const masters = deps.masters
+  if (masters !== undefined) {
+    v1.route(
+      '/masters',
+      masterRoutes({
+        plugins: deps.host.registry.plugins,
+        masters,
+        toolsOff: () => new Set(Object.keys(deps.assistant.store.get().tools)),
+        clearToolsOff: async (actions) => {
+          const tools = deps.assistant.store.get().tools
+          if (!actions.some((name) => name in tools)) return
+          await deps.assistant.store.update({
+            tools: Object.fromEntries(Object.entries(tools).filter(([k]) => !actions.includes(k))),
+          })
+        },
+      }),
+    )
+  }
   app.route('/v1', v1)
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))

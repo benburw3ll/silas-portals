@@ -52,7 +52,7 @@ export function createTelegram(deps: {
     HELD_KIND,
     heldHandler({
       host: deps.host,
-      toolOff: (action) => deps.assistant.store.get().tools[action] === false,
+      may: (action) => deps.assistant.may(action),
       log: deps.log,
     }),
   )

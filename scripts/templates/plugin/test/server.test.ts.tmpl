@@ -21,6 +21,19 @@ const action = (contract: unknown) => {
 //#end
 
 describe('__ID__ on the server', () => {
+  it('gives its portal master a daily line', async () => {
+//#if table
+    const { ctx } = fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+    await action(add).run({}, ctx)
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBe('Counted 1.')
+//#end
+//#if !table
+    const { ctx } = fakeContext({ now: NOW })
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+//#end
+  })
+
 //#if !table
   it('answers __ID__.status within its contract', async () => {
     const { ctx } = fakeContext({ now: NOW })

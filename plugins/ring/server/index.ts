@@ -33,6 +33,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
 import { CoreRing, createRingApi, type RingApiFactory } from './ring-client.ts'
 import * as t from './schema.ts'
@@ -688,6 +689,7 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(eventsAction, async ({ limit }, ctx) => {
         await freshen(ctx)

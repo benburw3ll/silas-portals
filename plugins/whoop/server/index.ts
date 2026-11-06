@@ -18,6 +18,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import {
   apiGetter,
   AUTH_URL,
@@ -147,6 +148,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(data, async (_input, ctx) => {
         await fresh(ctx)

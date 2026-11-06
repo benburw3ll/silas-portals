@@ -71,6 +71,20 @@ function fakeCore() {
   const patches: unknown[] = []
   const asks: unknown[] = []
   const alertPatches: unknown[] = []
+  const masterPatches: unknown[] = []
+  const master = {
+    id: 'lights',
+    name: 'Lights',
+    experimental: 'It uses an unofficial API.',
+    wants: [],
+    may: [
+      { action: 'lights.set', may: 'ask', mutates: true },
+      { action: 'lights.status', may: 'auto', mutates: false },
+    ],
+    nudges: [],
+    memory: false,
+    catalog: [],
+  }
   const alert = {
     name: 'lights.onTooLong',
     owner: 'lights',
@@ -115,6 +129,15 @@ function fakeCore() {
       alert.options = { ...alert.options, ...patch.options }
       return Promise.resolve(json(alert))
     }
+    if (url.pathname === '/v1/masters' && method === 'GET') {
+      return Promise.resolve(json({ masters: [master] }))
+    }
+    if (url.pathname === '/v1/masters/lights' && method === 'PATCH') {
+      masterPatches.push(body)
+      const may = (body as { may: Record<string, string> }).may
+      master.may = master.may.map((a) => ({ ...a, may: may[a.action] ?? a.may }))
+      return Promise.resolve(json(master))
+    }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
         json({
@@ -147,7 +170,7 @@ function fakeCore() {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, patches, asks, alertPatches }
+  return { client, patches, asks, alertPatches, masterPatches }
 }
 
 afterEach(() => {
@@ -193,7 +216,7 @@ describe('the Assistant tab', () => {
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the area.")).toBeTruthy()
-    expect(screen.getByText('experimental: It uses an unofficial API.')).toBeTruthy()
+    expect(await screen.findByText('experimental: It uses an unofficial API.')).toBeTruthy()
     const bot = await screen.findByText('Core’s bot')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
   })
@@ -226,15 +249,16 @@ describe('the Assistant tab', () => {
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
   })
 
-  it('switches a tool off, and the saved prompt leaves it out', async () => {
+  it('sets a portal tool to Never in the masters card, saving at once', async () => {
     const core = show()
     const lights = await screen.findByRole('group', { name: 'Lights' })
-    fireEvent.click(within(lights).getByRole('switch', { name: 'Turn lights on or off' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const set = await within(lights).findByLabelText('lights.set')
+    expect((set as HTMLSelectElement).value).toBe('ask')
+    fireEvent.change(set, { target: { value: 'never' } })
     await waitFor(() => {
-      expect(prompt().textContent).toContain('- Lights: room lights: lights_status')
+      expect(core.masterPatches).toEqual([{ may: { 'lights.set': 'never' } }])
     })
-    expect(core.patches).toEqual([expect.objectContaining({ tools: { 'lights.set': false } })])
+    expect(core.patches).toEqual([])
   })
 
   it('renames the assistant and gives it a voice on one line', async () => {

@@ -14,6 +14,10 @@ export const defaultSources = (): UsageSources => ({
 export function usagePlugin(sources: UsageSources = defaultSources()): PluginDef {
   return definePlugin({
     manifest,
+    knows: {
+      // Its numbers come from live sources, not tables of its own: nothing for the day.
+      dailyLine: () => null,
+    },
     actions: [implement(status, (_input, ctx) => usageStatus(ctx, sources))],
     events: [updated],
     commands: [usageCommand],

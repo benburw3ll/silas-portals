@@ -109,7 +109,17 @@ export interface TurnInput {
    * run, and Claude gets `{ held: true, reason }` as its result. Reads run as usual.
    */
   hold?: string | null
+  /**
+   * Silas started the turn (ADR-0025): a call whose `may` is `ask` is held for the owner's Run
+   * button, as an old message's writes are; only `auto` runs.
+   */
+  started?: boolean
 }
+
+/** What Claude gets in place of an `ask` call's result in a turn Silas started (ADR-0025). */
+export const STARTED_HOLD =
+  "you started this turn, and the owner's settings ask for their OK first; they get a Run button " +
+  "for this after your answer. Don't call this tool again: say what is waiting for them."
 
 /** Each name once, with a count when it ran more than once. */
 function named(runs: readonly ToolRun[]): string {
@@ -216,14 +226,24 @@ export async function runTurn(
     let photo: HandedOver | null = null
     let kept = false
     const impl = tool === undefined ? undefined : deps.host.action(tool.action)
-    if (tool === undefined) {
+    // An old message holds every write (#86), whatever `may` says; a turn Silas started holds
+    // every `ask` call (ADR-0025). `never` isn't offered, and is refused here if asked for.
+    const why =
+      tool === undefined
+        ? null
+        : hold !== null && (impl?.contract.mutates ?? true)
+          ? hold
+          : input.started === true && tool.may !== 'auto'
+            ? STARTED_HOLD
+            : null
+    if (tool === undefined || tool.may === 'never') {
       failed = true
       content = JSON.stringify({
         error: switchedOff.has(call.name)
-          ? 'This tool is switched off in the Assistant settings.'
+          ? "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings)."
           : 'Unknown tool.',
       })
-    } else if (hold !== null && (impl?.contract.mutates ?? true)) {
+    } else if (why !== null) {
       // An old message: nothing that changes something runs now (#86). Input the action would
       // refuse goes back to Claude as the host would answer it, so what is held can run.
       const parsed = impl?.contract.input.safeParse(call.input)
@@ -241,7 +261,7 @@ export async function runTurn(
         if (!held.some((h) => h.action === tool.action && JSON.stringify(h.input) === same)) {
           held.push({ tool: call.name, action: tool.action, label: tool.label, input: call.input })
         }
-        content = JSON.stringify({ held: true, reason: hold })
+        content = JSON.stringify({ held: true, reason: why })
       }
     } else {
       const run: ToolRun = {

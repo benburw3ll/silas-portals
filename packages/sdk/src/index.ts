@@ -88,13 +88,28 @@ export {
 } from './loopback.ts'
 export { defineManifest, SDK_API_VERSION, type PluginManifest } from './manifest.ts'
 export {
+  defaultMay,
+  defineMaster,
+  describedAs,
+  MASTER_HOOK_TIMEOUT_MS,
+  masterProblems,
+  MAX_DAILY_LINE_CHARS,
+  MAX_MASTER_ITEMS,
+  MAX_MASTER_TEXT_CHARS,
+  MAY_LEVELS,
+  wantKind,
+  type MasterCheckIn,
+  type May,
+  type PortalMaster,
+} from './master.ts'
+export {
   assertQualifiedName,
   MAX_NAME_LENGTH,
   ownerOf,
   PLUGIN_ID,
   QUALIFIED_NAME,
 } from './names.ts'
-export { definePlugin, type PluginDef, type PortalTerms } from './plugin.ts'
+export { definePlugin, type PluginDef, type PortalKnows, type PortalTerms } from './plugin.ts'
 export {
   canonicalTimeZone,
   ExportFolders,

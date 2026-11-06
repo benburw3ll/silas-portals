@@ -33,6 +33,7 @@ import {
   type Day,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { applyChanges } from './change.ts'
 import {
   HISTORY_FILE,
@@ -402,6 +403,7 @@ export function mealPlugin() {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(today, async (_input, ctx) => ({ ok: true, ...(await mealDay(ctx)) })),
 

@@ -23,6 +23,31 @@ export interface PluginDef {
   readonly migrations: URL | null
   /** Words from the owner's data that mean this portal (see `PortalTerms`), if it has any. */
   readonly terms: PortalTerms | null
+  /** The portal master's hooks (ADR-0025), if it has a master. */
+  readonly knows: PortalKnows | null
+}
+
+/**
+ * A portal master's hooks (ADR-0025). Each has MASTER_HOOK_TIMEOUT_MS: one that is late or fails
+ * is left out, and core logs the plugin's id only, never what it returned. Deterministic: no AI
+ * (core refuses it) and only the plugin's own tables.
+ */
+export interface PortalKnows {
+  /**
+   * One line on the owner's `day` (YYYY-MM-DD, their time zone), at most MAX_DAILY_LINE_CHARS,
+   * or null when there is nothing to say. Silas reads it in the user turn of a message that
+   * touches the portal.
+   */
+  dailyLine: (day: string, ctx: PluginContext) => Promise<string | null> | string | null
+  /**
+   * Whether the owner's goal for one of the master's `wants` is met on `day`: `want` names the
+   * field and carries the owner's value for it (never "no goal": core asks only about set goals).
+   */
+  met?: (
+    want: { name: string; value: unknown },
+    day: string,
+    ctx: PluginContext,
+  ) => Promise<boolean> | boolean
 }
 
 /**
@@ -42,6 +67,7 @@ export function definePlugin(def: {
   alerts?: readonly AlertDef[]
   migrations?: URL
   terms?: PortalTerms
+  knows?: PortalKnows
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -52,5 +78,6 @@ export function definePlugin(def: {
     alerts: def.alerts ?? [],
     migrations: def.migrations ?? null,
     terms: def.terms ?? null,
+    knows: def.knows ?? null,
   }
 }

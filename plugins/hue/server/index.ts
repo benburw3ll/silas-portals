@@ -19,6 +19,7 @@ import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import { apply, dashboard, mood, paint, set, status, updated, type Dashboard } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
@@ -266,6 +267,7 @@ export function huePlugin(opts: HueOptions = {}) {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(status, async (_input, ctx) => {
         const bridge = await bridgeFor(ctx)
