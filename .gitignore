@@ -27,6 +27,7 @@ target/
 # Dev data homes, test results, local worktrees and local agent settings
 .dev-home/
 .dev-bot-home/
+.dev-fixture-home/
 .e2e-home/
 test-results/
 playwright-report/

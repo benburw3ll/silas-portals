@@ -98,6 +98,9 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )
+  // The Alerts card read core's delivery settings (#209), so its fields are there.
+  await expect(page.getByRole('switch', { name: 'Quiet hours' })).toBeVisible()
+  await expect(page.getByLabel('Most alerts an hour')).toBeVisible()
   // The dev core answers with the fake AI client, so nothing is spent.
   await page.getByLabel('Message to the assistant').fill('Hello?')
   await page.getByRole('button', { name: 'Ask' }).click()

@@ -272,11 +272,11 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 | M7                                | Ring (WebRTC live view)                                                                                                                                                                   | Done                  |
 | M8                                | Retire v0.1. The finish line: everything runs on the new platform                                                                                                                         | Done 2026-11-05       |
 | O1 Decide the shape               | The decisions the rest builds on, written as ADRs: one hub with many screens, data rules, backups, Silas with many doors, the terms                                                       | Done 2026-11-05       |
-| N1 Silas answers, every time      | The Telegram door holds: a poller that never gives up, replies that are retried, a build that knows its commit, one command to install it, no AI inside assistant tools, Haiku by default | Next                  |
-| N2 A new portal in a day          | A portal written in the morning is in use the same day: a core-only install with no Rust build, the Telegram door in dev, a scaffold Silas can use, a switch per portal, lean context     | Planned               |
-| N3 Every portal is born connected | The contract before more portals are built: a portal master, named events, a state and a daily line for each, and one question answered across three portals                              | Planned               |
-| N4 The door fits a phone          | Telegram from a phone: answers as they are written, photos and voice notes in, alerts with quiet hours, and Silas remembering what it sent                                                | Planned, beside N3    |
-| O2 A safe base                    | Encrypted backups with a restore drill, the hub comes back after a restart, one async door to the database, an empty-home boot test                                                       | Beside N1–N2          |
+| N1 Silas answers, every time      | The Telegram door holds: a poller that never gives up, replies that are retried, a build that knows its commit, one command to install it, no AI inside assistant tools, Haiku by default | Done 2026-11-06       |
+| N2 A new portal in a day          | A portal written in the morning is in use the same day: a core-only install with no Rust build, the Telegram door in dev, a scaffold Silas can use, a switch per portal, lean context     | Done 2026-11-06       |
+| N3 Every portal is born connected | The contract before more portals are built: a portal master, named events, a state and a daily line for each, and one question answered across three portals                              | Done 2026-11-06       |
+| N4 The door fits a phone          | Telegram from a phone: answers as they are written, photos and voice notes in, alerts with quiet hours, and Silas remembering what it sent                                                | In progress           |
+| O2 A safe base                    | Encrypted backups with a restore drill, the hub comes back after a restart, one async door to the database, an empty-home boot test                                                       | Started, beside N4    |
 | O3 AI on a budget                 | Caps become owner settings ($15 a month, no lifetime cap), spend by feature with a forecast, free paths first and a low-budget mode, MCP on the owner's Claude subscription               | Planned               |
 | O4 Portals talk to each other     | Portals listen to each other's events and call each other's actions through core; automations run with no AI                                                                              | Planned               |
 | O5 Silas the coach                | Nudges with a ladder, a morning brief and an evening wrap-up, a proposals inbox, a Today portal                                                                                           | Planned               |
@@ -289,11 +289,11 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 
 The work after M8 is kept as GitHub milestones, and their issues are the work list: <https://github.com/benburw3ll/silas-portals/milestones>.
 
-**Next up is the lane N1 → N2 → N3 → N4.** It was pulled ahead of the remaining outcomes on 2026-11-05, because the owner leans on Telegram every day and keeps adding portals:
+**The lane N1 → N2 → N3 → N4 comes first.** It was pulled ahead of the remaining outcomes on 2026-11-05, because the owner leans on Telegram every day and keeps adding portals. N1, N2 and N3 were done on 2026-11-06, and N4 is in progress:
 
 - **N1** makes Silas answer every time. It took #138 and #139 from O3.
 - **N2** shortens the path from a written portal to an installed one. It took #140 from O3 and #86 from O5.
 - **N3** settles the contract every portal ships with, before many more are built. It took #142, #143, #144 and #108 from O5, and #155 from O4.
-- **N4** makes the door comfortable from a phone. It can run beside N3, because it touches the Telegram door, not the SDK.
+- **N4** makes the door comfortable from a phone. It ran beside N3, because it touches the Telegram door, not the SDK.
 
-O2 runs beside the lane: its restore is what makes a rollback fully safe. After the lane, build in order: O3 → O4 → O5 → O6. O7 can run beside O4–O6, because it touches the shell and UI, not Silas's core. Then O8, O9 and O10. O11 stays parked until someone else wants to run it. The old M9 (productize to sell) is not planned; it would follow O11.
+O2 runs beside the lane's end: its restore is what makes a rollback fully safe. After the lane, build in order: O3 → O4 → O5 → O6. O7 can run beside O4–O6, because it touches the shell and UI, not Silas's core. Then O8, O9 and O10. O11 stays parked until someone else wants to run it. The old M9 (productize to sell) is not planned; it would follow O11.

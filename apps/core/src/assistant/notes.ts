@@ -1,5 +1,5 @@
-// What Silas already sent outside a turn (#208): an alert, an alert's end, a portal command's reply
-// or the summary of alerts held back. Each joins the owner's conversation as a short note, made
+// What Silas already sent outside a turn (#208): an alert, an alert's end, the answer that replaces
+// an alert after a button press, a portal command's reply or the summary of alerts held back. Each joins the owner's conversation as a short note, made
 // with no AI call, where the message is sent: after a send that landed or may have landed, never
 // one that surely failed, and not while an alert waits for the end of quiet hours. Notes live in
 // chat memory beside the turns, never in their place (memory.ts): a read shares the limit
@@ -8,7 +8,7 @@
 // with the portal's words as data. Logs never hold a note's words.
 import type { Kept, Remembered } from './memory.ts'
 
-export const SENT_KINDS = ['alert', 'alert-end', 'reply', 'summary'] as const
+export const SENT_KINDS = ['alert', 'alert-end', 'alert-answer', 'reply', 'summary'] as const
 export type SentKind = (typeof SENT_KINDS)[number]
 
 /** What was sent, door-neutral: the words the owner read, no HTML and no button data. */
@@ -18,6 +18,8 @@ export interface SentNote {
   portal: string | null
   /** An alert's title, or a command ("/plan"). */
   about?: string
+  /** The button pressed, by its id, for an alert's answer: a press carries no label. */
+  button?: string
   /** The text, in plain words or light Markdown. */
   text: string
   /** Its buttons' labels, in order. */
@@ -48,9 +50,11 @@ const clean = (s: string): string =>
 export function noteLine(note: SentNote, portalName: (id: string) => string): string {
   const from = note.portal === null ? '' : ` from ${clean(portalName(note.portal))}`
   const about = note.about === undefined ? '' : clean(cut(note.about, 80))
+  const button = clean(cut(note.button ?? '', BUTTON_CHARS))
   const head = {
     alert: `alert “${about}”${from}`,
     'alert-end': `alert “${about}”${from} is over`,
+    'alert-answer': `answer to “${button}” on alert “${about}”${from}`,
     reply: `reply to ${about}${from}`,
     summary: 'summary of alerts held back',
   }[note.kind]

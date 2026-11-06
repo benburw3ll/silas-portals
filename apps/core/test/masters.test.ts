@@ -206,7 +206,7 @@ describe('the owner’s side', () => {
       [failing, late, fine],
       '2030-03-04',
     )
-    expect(text).toBe('[Today in these areas:]\n- Fine: All good.')
+    expect(text).toBe('[Today in these portals:]\n- Fine: All good.')
     const logged: unknown[] = warn.mock.calls.map((args: unknown[]) => args[0])
     expect(logged).toHaveLength(2)
     expect(logged[0]).toEqual({ plugin: 'failing', err: 'Error' })
