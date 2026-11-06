@@ -54,7 +54,10 @@ export interface ToolRun {
   label: string
   /** The action changes something (its contract's `mutates`). */
   writes: boolean
-  /** `unsure`: cut off, or still running when the turn stopped, so a write may have gone through. */
+  /**
+   * `unsure`: cut off, still running when the turn stopped, or its result was refused, so a
+   * write may have gone through.
+   */
   outcome: 'done' | 'failed' | 'unsure'
 }
 
@@ -103,7 +106,7 @@ export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
   const wrote = ran.filter((r) => r.writes)
   const lists: [string, ToolRun[]][] = [
     ['Done', wrote.filter((r) => r.outcome === 'done')],
-    ['May be done (cut off before it answered)', wrote.filter((r) => r.outcome === 'unsure')],
+    ['May be done (no clear answer)', wrote.filter((r) => r.outcome === 'unsure')],
     ['Tried, but failed', ran.filter((r) => r.outcome === 'failed')],
     ['Looked up', read.filter((r) => r.outcome === 'done')],
     ['Did not finish', read.filter((r) => r.outcome === 'unsure')],
@@ -119,16 +122,25 @@ export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
   ].join('\n')
 }
 
+/** The reason core's own stop paths abort with (the Telegram service and the plugin host). */
+const CORE_STOPPING = 'core is stopping'
+
 /** Why the signal ended the turn, for the owner. */
 function cancelText(signal: AbortSignal): string {
   if (timedOut(signal)) return '⚠️ This took too long, so I stopped.'
+  // Only core's own reason is quoted. Any other is technical ("This operation was aborted").
   const reason: unknown = signal.reason
-  const said = reason instanceof Error && reason.message !== '' ? ` (${reason.message})` : ''
-  return `⚠️ I was stopped before I finished${said}.`
+  const stopping = reason instanceof Error && reason.message === CORE_STOPPING
+  return `⚠️ I was stopped before I finished${stopping ? ` (${CORE_STOPPING})` : ''}.`
 }
 
-/** The host's own endings for an action it stopped waiting for; its write may still land. */
-const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted'])
+/**
+ * The host's endings for an action that ran, or may still be running: it stopped waiting for it,
+ * or refused its result. Either way a write may have landed.
+ */
+const CUT_OFF: ReadonlySet<string> = new Set(['timeout', 'aborted', 'invalid_output'])
+/** The host's endings for a call it turned away: the action never ran. */
+const TURNED_AWAY: ReadonlySet<string> = new Set(['invalid_input', 'unknown_action'])
 
 const cut = (s: string): string =>
   s.length > MAX_RESULT_CHARS ? s.slice(0, MAX_RESULT_CHARS) + '…[trimmed]' : s
@@ -195,7 +207,10 @@ export async function runTurn(
       // still ends at its own time limit and when core stops.
       const outcome = await deps.host.call(tool.action, call.input)
       failed = !outcome.ok
-      run.outcome = outcome.ok ? 'done' : CUT_OFF.has(outcome.error) ? 'unsure' : 'failed'
+      if (outcome.ok) run.outcome = 'done'
+      // A call the host turned away never reached its action: nothing ran, nothing to report.
+      else if (TURNED_AWAY.has(outcome.error)) ran.splice(ran.indexOf(run), 1)
+      else run.outcome = CUT_OFF.has(outcome.error) ? 'unsure' : 'failed'
       if (outcome.ok) {
         // A photo for the chat goes there, never to Claude: it gets a note in its place.
         photo = await handOverChatPhoto(outcome.output, input.sendPhoto ?? null)

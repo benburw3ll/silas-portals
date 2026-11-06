@@ -302,7 +302,7 @@ describe('a turn that stops midway', () => {
       stop: 'deadline',
       text:
         '⚠️ This took too long, so I stopped.\n\nWhat ran before that:\n' +
-        '- Done: lights.set\n- May be done (cut off before it answered): Close the blinds',
+        '- Done: lights.set\n- May be done (no clear answer): Close the blinds',
     })
     expect(cutOff).toBeNull()
     release.resolve(undefined)
@@ -339,6 +339,56 @@ describe('a turn that stops midway', () => {
       ran: [],
     })
     expect(remembered(waiting)).toEqual([])
+  })
+
+  it('leaves out a call that never ran, and is unsure of a write whose result was refused', async () => {
+    const fan = definePlugin({
+      manifest: defineManifest({
+        id: 'fan',
+        name: 'Fan',
+        version: '0.1.0',
+        description: 'A ceiling fan.',
+        apiVersion: 1,
+      }),
+      actions: [
+        implement(
+          defineAction({
+            name: 'fan.spin',
+            description: 'Spins the fan, and answers off contract.',
+            input: z.object({}),
+            output: z.object({ speed: z.number() }),
+            mutates: true,
+          }),
+          () => ({ speed: 'fast' }) as unknown as { speed: number },
+        ),
+      ],
+    })
+    const t = await testApp({
+      plugins: [lights, fan],
+      respond: (params, signal) =>
+        params.messages.length === 1
+          ? { content: [use('lights_set', { room: 3 }), use('fan_spin')] }
+          : new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                reject(signal.reason as Error)
+              })
+            }),
+    })
+    const caller = new AbortController()
+    const asking = t.assistant.ask('hub', 'hub', 'cool down', caller.signal)
+    await vi.waitFor(() => {
+      expect(t.fakeAi.requests).toHaveLength(2)
+    })
+    // The caller went away: a technical reason, which the reply doesn't quote.
+    caller.abort()
+    expect(await asking).toMatchObject({
+      stop: 'cancelled',
+      text:
+        '⚠️ I was stopped before I finished.\n\nWhat ran before that:\n' +
+        '- May be done (no clear answer): fan.spin',
+      tools: ['lights_set', 'fan_spin'],
+      ran: [{ tool: 'fan_spin', outcome: 'unsure' }],
+    })
   })
 
   it('throws an AI error as before when nothing ran, and says what ran when something did', async () => {
