@@ -16,6 +16,11 @@ export interface Paths {
   coreFile: string
   /** Held by the one core running on this home (home-lock.ts); always empty. */
   lockFile: string
+  /**
+   * While it is fresh, the shell doesn't start core: a core-only install is swapping core\
+   * (ops/install.ts, #198; apps/desktop/src-tauri/src/core_proc.rs).
+   */
+  holdFile: string
   /** Master key for SILAS_KEY_PROVIDER=file (dev and tests only). */
   devMasterKey: string
 }
@@ -31,6 +36,7 @@ export function resolvePaths(home: string): Paths {
     backups: join(home, 'backups'),
     coreFile: join(home, 'core.json'),
     lockFile: join(home, 'core.lock'),
+    holdFile: join(home, 'core.hold'),
     devMasterKey: join(home, 'dev-master.key'),
   }
 }

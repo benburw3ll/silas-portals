@@ -4,13 +4,21 @@
 //   shuts down cleanly (core's "stdin lifeline"); the job is the backstop.
 // - If core exits, it's restarted after a backoff that grows while it keeps failing, and the
 //   windows are reopened against the new core (its tokens and port are new).
+// - A restart on purpose (the tray's "Restart core", `--restart-core`) stops core the same clean
+//   way and starts it again at once, with the backoff reset.
+// - Core is never started while <home>\core.hold is fresh: a core-only install (#198) writes it,
+//   asks for a restart, swaps core\ once core has exited, and deletes it. So the old core can't
+//   start from a half-swapped folder, and the new one starts the moment the file goes. A run that
+//   was cut off can't keep core down: a hold not written again within HOLD_LIMIT is ignored.
+//   Only one core runs at a time either way: a start waits for the previous core to have exited.
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Manager};
 
@@ -38,6 +46,11 @@ const HEALTHY_RUN: Duration = Duration::from_secs(60);
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a quit waits for core to shut down cleanly before the job ends it.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a hold counts after it was last written (`cli install` writes it again before each
+/// step). Longer than any step of a core-only install, short enough to come back by itself.
+const HOLD_LIMIT: Duration = Duration::from_secs(120);
+/// How often a hold, or a waiting restart, is looked at.
+const TICK: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub struct CoreProc {
@@ -46,6 +59,8 @@ pub struct CoreProc {
     /// The running core's pid, or 0.
     pid: AtomicU32,
     stopping: AtomicBool,
+    /// A restart on purpose was asked for: the next start comes without a backoff.
+    restarting: AtomicBool,
 }
 
 impl CoreProc {
@@ -74,6 +89,10 @@ fn supervise(app: &AppHandle) {
     let token = win::random::token();
     let mut failures = 0;
     while !proc.stopping.load(Ordering::SeqCst) {
+        wait_while_held(app, &config.hold_file(), &proc);
+        if proc.stopping.load(Ordering::SeqCst) {
+            break;
+        }
         tray::set_status(app, "Core: starting");
         let started = Instant::now();
         match spawn(&config, &token) {
@@ -118,15 +137,62 @@ fn supervise(app: &AppHandle) {
         if proc.stopping.load(Ordering::SeqCst) {
             break;
         }
+        tray::set_status(app, "Core: restarting");
+        if proc.restarting.swap(false, Ordering::SeqCst) {
+            failures = 0;
+            info!("restarting core, as asked");
+            continue;
+        }
         if started.elapsed() >= HEALTHY_RUN {
             failures = 0;
         }
         let wait = BACKOFF[failures.min(BACKOFF.len() - 1)];
         failures += 1;
-        tray::set_status(app, "Core: restarting");
         info!("restarting core in {} ms", wait.as_millis());
-        thread::sleep(wait);
+        // A restart asked for meanwhile cuts the wait short.
+        let until = Instant::now() + wait;
+        while Instant::now() < until && !proc.restarting.load(Ordering::SeqCst) {
+            thread::sleep(TICK.min(until.saturating_duration_since(Instant::now())));
+        }
+        if proc.restarting.swap(false, Ordering::SeqCst) {
+            failures = 0;
+        }
     }
+}
+
+/// Whether a hold file asks the shell not to start core: it exists and was written within
+/// HOLD_LIMIT (either way, in case the clock moved).
+fn held(file: &Path) -> bool {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|written| {
+            let age = SystemTime::now()
+                .duration_since(written)
+                .unwrap_or_else(|e| e.duration());
+            age < HOLD_LIMIT
+        })
+}
+
+/// Waits while a core-only install swaps core\ (its hold file), or until the shell quits.
+fn wait_while_held(app: &AppHandle, file: &Path, proc: &CoreProc) {
+    if !held(file) {
+        return;
+    }
+    info!("core is held: an install is swapping core\\");
+    tray::set_status(app, "Core: paused for an update");
+    let since = Instant::now();
+    while held(file) && !proc.stopping.load(Ordering::SeqCst) {
+        thread::sleep(TICK);
+    }
+    info!(
+        "core's hold ended after {} ms{}",
+        since.elapsed().as_millis(),
+        if file.exists() {
+            " (it was not written again in time)"
+        } else {
+            ""
+        }
+    );
 }
 
 fn spawn(config: &Config, token: &str) -> std::io::Result<Child> {
@@ -199,8 +265,62 @@ pub fn stop(app: &AppHandle) {
     }
 }
 
+/// Restarts core on purpose: the tray's "Restart core" and `--restart-core`. Core gets its clean
+/// shutdown (the lifeline) and is ended if it hasn't exited within STOP_TIMEOUT. The supervisor
+/// then starts it again at once, unless a hold file asks it to wait. The windows stay open
+/// meanwhile and are reopened against the new core, as after a crash.
+pub fn restart(app: &AppHandle) {
+    let app = app.clone();
+    // Off the main thread: it waits for core to exit.
+    thread::spawn(move || {
+        let proc = app.state::<CoreProc>();
+        if proc.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        let pid = proc.pid();
+        info!("restarting core on request");
+        proc.restarting.store(true, Ordering::SeqCst);
+        drop(proc.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if pid == 0 {
+            // Between two starts: the supervisor's next start comes at once.
+            return;
+        }
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        while proc.pid() == pid && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if proc.pid() == pid {
+            warn!(
+                "core {pid} did not stop within {} s: ending it",
+                STOP_TIMEOUT.as_secs()
+            );
+            job::kill(pid);
+        }
+    });
+}
+
 /// Ends core at once, as a crash would. The self-test uses it to check the restart.
 pub fn kill(app: &AppHandle) -> bool {
     let pid = app.state::<CoreProc>().pid();
     pid != 0 && job::kill(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hold_counts_while_fresh_and_never_for_long() {
+        let file = std::env::temp_dir().join(format!("silas-hold-test-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        assert!(!held(&file), "no file, no hold");
+        std::fs::write(&file, "{}").unwrap();
+        assert!(held(&file), "a hold just written counts");
+        let stale = SystemTime::now() - HOLD_LIMIT - Duration::from_secs(1);
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(stale).unwrap();
+        drop(f);
+        assert!(!held(&file), "a run that was cut off can't keep core down");
+        let _ = std::fs::remove_file(&file);
+    }
 }

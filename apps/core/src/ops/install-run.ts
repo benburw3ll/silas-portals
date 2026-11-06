@@ -203,6 +203,25 @@ export function realSystem(o: {
   env: NodeJS.ProcessEnv
 }): InstallSystem {
   const env = { ...o.env, SILAS_HOME: o.home }
+  const shellRunning = (dir: string): Promise<boolean> => inUse(join(dir, SHELL_EXE))
+  // The Node that runs core. Any other script on that Node (the status line) is short-lived and
+  // doesn't count; the folder renames wait it out (renameSoon).
+  const coreRunning = async (dir: string): Promise<boolean> => {
+    if (!(await inUse(join(dir, 'node.exe')))) return false
+    try {
+      const found = await run(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', NODE_LINES_IN_DIR],
+        { ...o.env, SILAS_INSTALL_DIR: resolve(dir) },
+        30_000,
+      )
+      if (found.code !== 0) return true
+      return found.out.split(/\r?\n/).some(runsCore)
+    } catch {
+      // Can't tell which script it runs: count it, as before.
+      return true
+    }
+  }
   return {
     // The staged shell asks, because it knows --quit whatever the installed one knows. For this
     // home it is a second launch: a running shell takes the request, and with none running the
@@ -210,25 +229,15 @@ export function realSystem(o: {
     async askQuit() {
       await run(join(o.stage, SHELL_EXE), ['--quit'], env, 20_000)
     },
-    // The shell, or a Node from the folder that runs core. Any other script on that Node (the
-    // status line) is short-lived and doesn't count; the folder rename waits it out (renameSoon).
-    async running(dir) {
-      if (await inUse(join(dir, SHELL_EXE))) return true
-      if (!(await inUse(join(dir, 'node.exe')))) return false
-      try {
-        const found = await run(
-          'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-Command', NODE_LINES_IN_DIR],
-          { ...o.env, SILAS_INSTALL_DIR: resolve(dir) },
-          30_000,
-        )
-        if (found.code !== 0) return true
-        return found.out.split(/\r?\n/).some(runsCore)
-      } catch {
-        // Can't tell which script it runs: count it, as before.
-        return true
-      }
+    // The same way as --quit: the staged shell hands the request to the running one, and with
+    // none running exits without starting anything.
+    async restartCore() {
+      await run(join(o.stage, SHELL_EXE), ['--restart-core'], env, 20_000)
     },
+    // The shell, or a Node from the folder that runs core.
+    running: async (dir) => (await shellRunning(dir)) || (await coreRunning(dir)),
+    shellRunning,
+    coreRunning,
     async forceQuit(dir) {
       const found = await run(
         'powershell.exe',
