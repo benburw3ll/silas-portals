@@ -35,7 +35,11 @@ export interface AssistantSettings {
   rules: Rule[]
   /** Action names switched off for the assistant; only `false` is ever stored. */
   tools: Record<string, false>
-  limits: { asksPerDay: number; memoryTurns: number }
+  /**
+   * `turnSeconds`: how long one Telegram turn may run before it is stopped and the owner is told
+   * what already ran (#194).
+   */
+  limits: { asksPerDay: number; memoryTurns: number; turnSeconds: number }
   /**
    * The chat model for a plain message, the one a message escalates to (#139), and the effort
    * and length both run with. Effort is always sent: Haiku 5.5's API default is `medium`.
@@ -58,6 +62,7 @@ export interface AssistantSettings {
 export const LIMITS = {
   asksPerDay: { min: 1, max: 500, default: 50 },
   memoryTurns: { min: 0, max: 20, default: 6 },
+  turnSeconds: { min: 15, max: 600, default: 120 },
   maxTokens: { min: 1024, max: 16_000, default: 4096 },
   longChars: { min: 50, max: 4000, default: 600 },
 } as const
@@ -167,7 +172,7 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
   const limits = obj(s.limits)
   const model = obj(s.model)
   const escalation = obj(s.escalation)
-  const { asksPerDay, memoryTurns, maxTokens, longChars } = LIMITS
+  const { asksPerDay, memoryTurns, turnSeconds, maxTokens, longChars } = LIMITS
   return {
     name: oneLine(s.name).slice(0, MAX_NAME_LEN) || DEFAULT_NAME,
     voice: oneLine(s.voice).slice(0, MAX_VOICE_LEN),
@@ -183,6 +188,9 @@ export function cleanSettings(raw: unknown, today: string): AssistantSettings {
       ),
       memoryTurns: Math.round(
         clamp(limits.memoryTurns, memoryTurns.min, memoryTurns.max, memoryTurns.default),
+      ),
+      turnSeconds: Math.round(
+        clamp(limits.turnSeconds, turnSeconds.min, turnSeconds.max, turnSeconds.default),
       ),
     },
     model: {
@@ -248,6 +256,7 @@ export const SettingsPatch = z
       .strictObject({
         asksPerDay: z.int().min(LIMITS.asksPerDay.min).max(LIMITS.asksPerDay.max),
         memoryTurns: z.int().min(LIMITS.memoryTurns.min).max(LIMITS.memoryTurns.max),
+        turnSeconds: z.int().min(LIMITS.turnSeconds.min).max(LIMITS.turnSeconds.max),
       })
       .partial(),
     model: z

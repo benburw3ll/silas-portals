@@ -25,6 +25,7 @@ import type { Logger } from '../log.ts'
 import {
   TelegramError,
   TelegramNotConfigured,
+  type SendPhoto,
   type TelegramClient,
   type TgMessage,
 } from '../telegram/client.ts'
@@ -38,6 +39,7 @@ import {
   sendReply,
   type Reply,
 } from '../telegram/format.ts'
+import { mayHaveLanded, sendFailure, trySend } from '../telegram/send.ts'
 import type { TelegramStore } from '../telegram/store.ts'
 import { AlertSettings, type AlertPatch, type AlertSetting } from './settings.ts'
 import { AlertStore } from './store.ts'
@@ -133,6 +135,11 @@ export class AlertService implements AlertButtons {
     return this.#defs.get(name)
   }
 
+  /** The longest any alert's button may take to answer: the Telegram lane's bound for a press. */
+  limitMs(): number {
+    return Math.max(0, ...[...this.#defs.values()].map((d) => d.buttonTimeoutMs))
+  }
+
   /** ctx.alerts for one plugin (or "core"): only its own alerts. */
   forOwner(owner: string): PluginAlerts {
     const own = (alert: AlertDef): AlertDef => {
@@ -188,6 +195,14 @@ export class AlertService implements AlertButtons {
     try {
       await this.#send(chat, id, message)
     } catch (err) {
+      if (mayHaveLanded(err)) {
+        // It may be in the chat already: kept as sent, so the next raise doesn't send it twice.
+        this.#log.warn(
+          { alert: def.name, ...sendFailure(err) },
+          'an alert may have been sent; kept as sent',
+        )
+        return this.#logged(def, 'sent')
+      }
       await this.#store.restore(id, previous)
       if (err instanceof TelegramNotConfigured) return this.#logged(def, 'no-telegram')
       this.#log.warn(
@@ -244,26 +259,34 @@ export class AlertService implements AlertButtons {
       .filter((row) => row.length > 0)
     const keyboard = rows.length > 0 ? { inline_keyboard: rows } : undefined
     const html = md2html(message.text)
+    // One try each, with its time limit: a failed alert is raised again by its plugin, and
+    // retrying alerts is #209's.
+    const once = { retry: false, silent: message.silent === true }
     if (message.photo === undefined) {
-      await sendReply(this.#client, chat, {
-        text: html,
-        ...(rows.length > 0 ? { buttons: rows } : {}),
-      })
+      await sendReply(
+        this.#client,
+        chat,
+        { text: html, ...(rows.length > 0 ? { buttons: rows } : {}) },
+        once,
+      )
       return
     }
     const base = {
       chat_id: chat,
       photo: message.photo,
       ...(keyboard === undefined ? {} : { reply_markup: keyboard }),
+      ...(once.silent ? { disable_notification: true } : {}),
     }
+    const photo = (body: SendPhoto) =>
+      trySend('photo', (signal) => this.#client.sendPhoto(body, signal), once)
     // Cutting HTML can break a tag; Telegram then refuses it and the plain text goes instead.
     const caption = (text: string) =>
       text.length <= CAPTION_CHARS ? text : `${text.slice(0, CAPTION_CHARS - 1)}…`
     try {
-      await this.#client.sendPhoto({ ...base, caption: caption(html), parse_mode: 'HTML' })
+      await photo({ ...base, caption: caption(html), parse_mode: 'HTML' })
     } catch (err) {
       if (!(err instanceof TelegramError && /parse entities/i.test(err.message))) throw err
-      await this.#client.sendPhoto({ ...base, caption: caption(plain(html)) })
+      await photo({ ...base, caption: caption(plain(html)) })
     }
   }
 
@@ -276,11 +299,14 @@ export class AlertService implements AlertButtons {
     if (message !== undefined && (await this.#settings.get(def)).on) {
       const telegram = await this.#telegram.get()
       if (telegram.mode === 'on' && telegram.chatId !== null) {
-        await sendReply(this.#client, telegram.chatId, { text: md2html(message.text) }).catch(
-          (err: unknown) => {
-            this.#log.warn({ err, alert: def.name }, 'a resolved alert could not be sent')
-          },
-        )
+        await sendReply(
+          this.#client,
+          telegram.chatId,
+          { text: md2html(message.text) },
+          { retry: false },
+        ).catch((err: unknown) => {
+          this.#log.warn({ err, alert: def.name }, 'a resolved alert could not be sent')
+        })
       }
     }
     return true

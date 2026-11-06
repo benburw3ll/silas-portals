@@ -27,5 +27,6 @@ export const CHAT_PHOTO_NOTES = {
   invalid: 'not sent: not a JPEG or PNG photo',
   'too-big': 'not sent: over 10 MB',
   failed: 'not sent: Telegram refused it',
+  unsure: 'may be in the chat: Telegram did not confirm it, so do not send it again',
 } as const
 export type ChatPhotoNote = keyof typeof CHAT_PHOTO_NOTES

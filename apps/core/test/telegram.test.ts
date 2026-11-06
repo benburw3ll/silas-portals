@@ -16,6 +16,7 @@ import {
   parseUpdates,
   TelegramError,
   TelegramNotConfigured,
+  TelegramUnreachable,
   telegramClient,
 } from '../src/telegram/client.ts'
 import { EDITED_LINE, FAILED_LINE, QUOTE_CHARS, quotedOf } from '../src/telegram/kinds.ts'
@@ -81,8 +82,14 @@ function testClock() {
 /** A service over a test app's fake client and store, switched on, with the waits removed. */
 async function serviceFor(
   t: TestApp,
-  opts: { client?: FakeTelegramClient; clock?: ReturnType<typeof testClock> } = {},
+  opts: {
+    client?: FakeTelegramClient
+    clock?: ReturnType<typeof testClock>
+    turnMs?: number
+    graceMs?: number
+  } = {},
 ) {
+  const { turnMs, graceMs } = opts
   const client = opts.client ?? t.fakeTelegram
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on' })
@@ -94,6 +101,8 @@ async function serviceFor(
     log: silentLogger(),
     sleep: opts.clock?.sleep ?? noWait,
     ...(opts.clock === undefined ? {} : { now: opts.clock.now }),
+    ...(turnMs === undefined ? {} : { turnMs: () => turnMs }),
+    ...(graceMs === undefined ? {} : { graceMs }),
   })
   return { service, store, client }
 }
@@ -130,12 +139,15 @@ describe('Telegram polling', () => {
       expect(client.sent).toHaveLength(4)
     })
     expect((await store.get()).chatId).toBe(CHAT)
-    expect(client.sent.map((m) => m.text.split('\n')[0])).toEqual([
+    // Commands keep their order; the assistant's answer comes when its turn ends (#194).
+    const answer = 'The <b>kitchen</b> is on.'
+    const lines = client.sent.map((m) => m.text.split('\n')[0])
+    expect(lines.filter((l) => l !== answer)).toEqual([
       'Silas here, online ✅ This chat is now the only one I answer.',
       '<b>Silas</b>, your assistant in Silas Portals',
-      'The <b>kitchen</b> is on.',
       '<b>Your rules</b>',
     ])
+    expect(lines).toContain(answer)
     expect(client.sent.every((m) => m.chat_id === CHAT && m.parse_mode === 'HTML')).toBe(true)
     expect(client.calls.some((c) => c.method === 'sendChatAction')).toBe(true)
     expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)
@@ -371,9 +383,8 @@ describe('Telegram commands', () => {
 
   it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {
     expect(await say('/status')).toBe('Unknown command. /help lists what I can do.')
-    await dispatch().callback(CHAT, press('hoff:3'), 'cb1', 'hoff:3', new AbortController().signal)
+    await dispatch().callback(CHAT, press('hoff:3'), 'hoff:3', new AbortController().signal)
     expect(client.sent.at(-1)?.text).toBe('That button no longer works. /help lists what I can do.')
-    expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)
   })
 
   it('passes an error the owner can act on, and hides one that is a bug', async () => {
@@ -425,7 +436,7 @@ describe('Plugin commands (ADR-0014)', () => {
       return client.sent.at(-1)
     }
     const tap = async (data: string) => {
-      await dispatch.callback(CHAT, press(data), 'cb', data, signal)
+      await dispatch.callback(CHAT, press(data), data, signal)
       return client.sent.at(-1)
     }
     return { t, client, say, tap }
@@ -546,6 +557,50 @@ describe('Telegram messages', () => {
       PART_CHARS,
       5,
     ])
+  })
+
+  it('a send that fails twice and then succeeds reaches the chat once (#194)', async () => {
+    const client = new FakeTelegramClient()
+    const waits: number[] = []
+    const sleep = (ms: number) => {
+      waits.push(ms)
+      return Promise.resolve()
+    }
+    // Core never reached Telegram, twice: nothing landed, so the third try goes.
+    const failures: Error[] = [
+      new TelegramUnreachable('sendMessage', false, null),
+      new TelegramUnreachable('sendMessage', false, null),
+    ]
+    client.outage = (method) => (method === 'sendMessage' ? failures.shift() : undefined)
+    await sendReply(client, CHAT, { text: 'Done.' }, { sleep })
+    expect(client.sent).toHaveLength(3)
+    expect(client.delivered.map((m) => m.text)).toEqual(['Done.'])
+    expect(waits).toEqual([1_000, 3_000])
+    // A 429 waits as long as Telegram asks.
+    client.fail('sendMessage', 429, 'Too Many Requests: retry after 7', 1, 7)
+    await sendReply(client, CHAT, { text: 'Again.' }, { sleep })
+    expect(waits.at(-1)).toBe(7_000)
+
+    // Only a send that surely did not land goes again: never a refusal, nor one that may have.
+    failures.push(
+      new TelegramError('sendMessage', 403, 'Forbidden: bot was blocked by the user'),
+      new TelegramUnreachable('sendMessage', true, null),
+      new TelegramError('sendMessage', 502, 'Bad Gateway'),
+      new TelegramError('sendMessage', 503, 'Service Unavailable'),
+    )
+    const tries = async (words: string) => {
+      const before = client.sent.length
+      const ok = await sendReply(client, CHAT, { text: words }, { sleep }).then(
+        () => true,
+        () => false,
+      )
+      return [ok, client.sent.length - before]
+    }
+    expect(await tries('refused')).toEqual([false, 1])
+    expect(await tries('maybe there')).toEqual([false, 1])
+    expect(await tries('a gateway gave up')).toEqual([false, 1])
+    expect(await tries('unavailable')).toEqual([true, 2])
+    expect(client.delivered.map((m) => m.text)).toEqual(['Done.', 'Again.', 'unavailable'])
   })
 
   it('resends as plain text when Telegram refuses the HTML', async () => {
@@ -788,5 +843,97 @@ describe('Every kind the owner sends (#196)', () => {
     expect(updates.map((u) => u.update_id)).toEqual([1, 2])
     expect(updates[0]?.message).toMatchObject({ message_id: 1, chat: { id: 9 } })
     expect(updates[0]?.message?.date).toBeUndefined()
+  })
+})
+
+describe('One slow turn holds up nothing (#194)', () => {
+  it('a turn past its deadline ends with a reply, and the next message is handled', async () => {
+    let aiCallAborted = false
+    const t = await testApp({
+      respond: (params, signal) =>
+        JSON.stringify(params.messages).includes('a slow one')
+          ? new Promise((_, reject) => {
+              // Like the real API call: it ends only when its signal aborts.
+              signal.addEventListener(
+                'abort',
+                () => {
+                  aiCallAborted = true
+                  reject(signal.reason as Error)
+                },
+                { once: true },
+              )
+            })
+          : { text: 'Quick answer.' },
+    })
+    const { service, store, client } = await serviceFor(t, { turnMs: 200 })
+    await store.update({ chatId: CHAT })
+    await started(service)
+    client.push(text('a slow one'))
+    await vi.waitFor(() => {
+      expect(client.delivered).toHaveLength(1)
+    })
+    expect(aiCallAborted).toBe(true)
+    expect(client.delivered[0]?.text).toBe(
+      '⚠️ This took too long, so I stopped. Nothing ran before that, so nothing was changed.',
+    )
+    client.push(text('and now?'))
+    await vi.waitFor(() => {
+      expect(client.delivered).toHaveLength(2)
+    })
+    expect(client.delivered[1]?.text).toBe('Quick answer.')
+  })
+
+  it('a free command sent during a slow AI turn is answered before that turn ends', async () => {
+    let release: () => void = () => undefined
+    const t = await testApp({
+      respond: () =>
+        new Promise((resolve) => {
+          release = () => {
+            resolve({ text: 'Thought it through.' })
+          }
+        }),
+    })
+    const { service, store, client } = await serviceFor(t)
+    await store.update({ chatId: CHAT })
+    await started(service)
+    client.push(text('think it through'))
+    await vi.waitFor(() => {
+      expect(t.fakeAi.requests).toHaveLength(1)
+    })
+    client.push(text('/help'))
+    client.push(press('wb:/rules'))
+    await vi.waitFor(() => {
+      expect(client.delivered).toHaveLength(2)
+    })
+    // Answered while the turn still runs; the button stopped spinning when it arrived.
+    expect(client.delivered.map((m) => m.text.split('\n')[0])).toEqual([
+      '<b>Silas</b>, your assistant in Silas Portals',
+      '<b>Your rules</b>',
+    ])
+    expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)
+    release()
+    await vi.waitFor(() => {
+      expect(client.delivered).toHaveLength(3)
+    })
+    await service.idle()
+    expect(client.delivered.map((m) => m.text)[2]).toBe('Thought it through.')
+    expect(client.delivered).toHaveLength(3)
+    expect(t.fakeAi.requests).toHaveLength(1)
+  })
+  it("a task that ignores its signal can't hold its lane past the deadline", async () => {
+    const t = await testApp({
+      respond: (params) =>
+        JSON.stringify(params.messages).includes('stuck')
+          ? new Promise(() => undefined) // never ends, whatever its signal says
+          : { text: 'Next.' },
+    })
+    const { service, store, client } = await serviceFor(t, { turnMs: 50, graceMs: 50 })
+    await store.update({ chatId: CHAT })
+    await started(service)
+    client.push(text('stuck'))
+    client.push(text('next one'))
+    await vi.waitFor(() => {
+      expect(client.delivered.map((m) => m.text)).toEqual(['Next.'])
+    })
   })
 })

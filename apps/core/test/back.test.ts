@@ -44,6 +44,8 @@ async function start(config: Config, build?: BuildInfo) {
   const status = await core.back
   await core.stop('restart')
   core = undefined
+  // News, not a call to act: it never makes a sound (#194).
+  expect(client.sent.every((m) => m.disable_notification === true)).toBe(true)
   return { status, sent: client.sent.map((m) => m.text) }
 }
 

@@ -128,7 +128,7 @@ export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
 const CORE_STOPPING = 'core is stopping'
 
 /** Why the signal ended the turn, for the owner. */
-function cancelText(signal: AbortSignal): string {
+export function cancelText(signal: AbortSignal): string {
   if (timedOut(signal)) return '⚠️ This took too long, so I stopped.'
   // Only core's own reason is quoted. Any other is technical ("This operation was aborted").
   const reason: unknown = signal.reason
@@ -231,7 +231,7 @@ export async function runTurn(
     content = cut(content)
     // Metadata only: arguments, results and photos are the owner's data.
     const sent = photo?.photo ?? null
-    deps.log[sent === 'failed' ? 'warn' : 'info'](
+    deps.log[sent === 'failed' || sent === 'unsure' ? 'warn' : 'info'](
       {
         tool: call.name,
         ok: !failed,
