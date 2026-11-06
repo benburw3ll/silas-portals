@@ -106,6 +106,9 @@ describe("The bot's menu follows the portals", () => {
       sets: ['setMyName'],
     })
     expect(await start(config, [regular])).toMatchObject({ sync: 'waiting', sets: [] })
+    // A run from source never touches the live bot.
+    const live: Config = { ...config, telegramKey: 'live' }
+    expect(await start(live, [regular])).toMatchObject({ sync: 'dev', sets: [] })
   })
 
   it("leaves a switched-off portal's commands out of the menu and /help", async () => {

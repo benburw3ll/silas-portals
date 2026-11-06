@@ -48,7 +48,7 @@ import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
 import { dayKey } from './time.ts'
-import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
+import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
@@ -347,6 +347,7 @@ async function startLocked(
     bot: { key: config.telegramKey, client: config.telegramClient },
     name: assistant.store.updatedAt === null ? null : assistant.store.get().name,
     plugins: registry.plugins,
+    dev: config.devPlugins || (opts.build ?? BUILD).id === DEV_BUILD.id,
     telegram,
     log,
     signal: backStop.signal,

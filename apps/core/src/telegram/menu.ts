@@ -7,7 +7,6 @@ import { COMMAND_NAME, type PluginDef } from '@silas/sdk'
 import type { Logger } from '../log.ts'
 import { pollerUp, type PollerWait } from './back.ts'
 import {
-  MAX_RETRY_AFTER_MS,
   TelegramError,
   type BotCommand,
   type TelegramClient,
@@ -121,7 +120,7 @@ async function setPart(client: TelegramClient, part: 'profile' | 'commands', p: 
 }
 
 /** What a start did about the menu; one log line says it too. */
-export type MenuSync = 'off' | 'unchanged' | 'set' | 'waiting' | 'failed' | 'gave-up' | 'stopped'
+export type MenuSync = 'off' | 'dev' | 'unchanged' | 'set' | 'waiting' | 'failed' | 'gave-up' | 'stopped'
 
 export interface MenuSyncDeps extends PollerWait {
   client: TelegramClient
@@ -134,6 +133,11 @@ export interface MenuSyncDeps extends PollerWait {
   name: string | null
   /** The portals that run in this home. */
   plugins: readonly PluginDef[]
+  /**
+   * Dev portals are on (SILAS_DEV_PLUGINS) or core runs from source: the live bot is then left
+   * alone, so a dev run never puts dev commands in its menu.
+   */
+  dev: boolean
   log: Logger
   now?: () => Date
 }
@@ -150,6 +154,10 @@ export async function syncMenu(deps: MenuSyncDeps): Promise<MenuSync> {
   const bot = botKey(deps.bot)
   try {
     if ((await deps.store.get()).mode !== 'on') return 'off'
+    if (deps.dev && deps.bot.key === 'live') {
+      log.info({}, "a dev run leaves the live bot's profile and menu alone")
+      return 'dev'
+    }
     let marks = await deps.store.menu(bot)
     if (marks.retryAt !== null && Date.parse(marks.retryAt) > now().getTime()) {
       log.info({ retryAt: marks.retryAt }, "the bot's menu waits until Telegram lets core call")
@@ -158,7 +166,8 @@ export async function syncMenu(deps: MenuSyncDeps): Promise<MenuSync> {
     const profile = botProfile(deps.name ?? '', deps.plugins, log)
     const want = profileMarks(profile)
     if (deps.name === null) log.debug({}, "the assistant's settings were never saved: name kept")
-    const todo = (['profile', 'commands'] as const).filter(
+    // The menu first: a rate-limited name call must not hold a new command out of it.
+    const todo = (['commands', 'profile'] as const).filter(
       (part) => !(part === 'profile' && deps.name === null) && want[part] !== marks[part],
     )
     if (todo.length === 0) return 'unchanged'
@@ -178,8 +187,8 @@ export async function syncMenu(deps: MenuSyncDeps): Promise<MenuSync> {
   } catch (err) {
     const retryAfter = err instanceof TelegramError ? err.retryAfter : null
     if (retryAfter !== null) {
-      const waitMs = Math.min(retryAfter * 1000, MAX_RETRY_AFTER_MS)
-      const retryAt = new Date(now().getTime() + waitMs).toISOString()
+      // Telegram's own wait, uncapped: setMyName can be limited for hours.
+      const retryAt = new Date(now().getTime() + retryAfter * 1000).toISOString()
       await deps.store
         .menu(bot)
         .then((marks) => deps.store.noteMenu(bot, { ...marks, retryAt }))
