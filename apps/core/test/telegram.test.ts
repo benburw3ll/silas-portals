@@ -347,6 +347,11 @@ describe('Telegram commands', () => {
   it('answers its own commands as v0.1 does', async () => {
     expect(await say('/ask')).toBe('Usage: /ask &lt;question&gt; — or just type a question.')
     expect(await say('/ask@WidgetBot how are things')).toBe('Fine.')
+    expect(t.fakeAi.requests.at(-1)?.model).toBe('claude-haiku-5-5')
+    // /think asks with the escalation model (#139).
+    expect(await say('/think')).toMatch(/^Usage: \/think/)
+    expect(await say('/think how are things')).toBe('Fine.')
+    expect(t.fakeAi.requests.at(-1)?.model).toBe('claude-sonnet-5-5')
     expect(await say('/reset')).toBe('🧹 Conversation memory cleared.')
     await t.assistant.store.update({ rules: [] })
     expect(await say('/rules')).toMatch(/^No rules yet\. Say "from now on …" to teach me one\./)
@@ -650,7 +655,7 @@ describe('Telegram in a running core', () => {
       shortDescription: 'Ada, the assistant in Silas Portals.',
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
-    expect(menu.map((c) => c.command)).toEqual(['ask', 'rules', 'reset', 'help', 'echo'])
+    expect(menu.map((c) => c.command)).toEqual(['ask', 'think', 'rules', 'reset', 'help', 'echo'])
   })
 })
 
