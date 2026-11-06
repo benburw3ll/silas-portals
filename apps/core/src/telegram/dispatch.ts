@@ -97,6 +97,8 @@ export class TelegramDispatch {
     text: string,
     signal: AbortSignal,
     from: 'text' | 'button' = 'text',
+    /** The words of the message this one replies to, as context for Silas (#196). */
+    quoted?: string,
   ): Promise<void> {
     const t0 = performance.now()
     const name: LogName = {
@@ -104,7 +106,7 @@ export class TelegramDispatch {
       via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
     }
     try {
-      await sendReply(this.#client, chat, await this.#command(chat, text, signal, name))
+      await sendReply(this.#client, chat, await this.#command(chat, text, signal, name, quoted))
       this.#log.info(
         { ...name, ok: true, ms: Math.round(performance.now() - t0), inChars: text.length },
         'telegram message',
@@ -146,7 +148,13 @@ export class TelegramDispatch {
     })
   }
 
-  async #command(chat: number, text: string, signal: AbortSignal, name: LogName): Promise<Reply> {
+  async #command(
+    chat: number,
+    text: string,
+    signal: AbortSignal,
+    name: LogName,
+    quoted: string | undefined,
+  ): Promise<Reply> {
     const trimmed = text.trim()
     const commands = this.#commands
     if (!trimmed.startsWith('/')) {
@@ -157,7 +165,7 @@ export class TelegramDispatch {
         name.via = 'claim'
         return await commands.run(claimed.command, claimed.arg, signal)
       }
-      return await this.#ask(chat, trimmed, signal)
+      return await this.#ask(chat, trimmed, signal, quoted)
     }
     const [first = '', ...rest] = trimmed.split(/\s+/)
     const cmd = first.toLowerCase().replace(/@.*$/, '')
@@ -172,7 +180,7 @@ export class TelegramDispatch {
       case '/ask':
         return arg === ''
           ? { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
-          : await this.#ask(chat, arg, signal)
+          : await this.#ask(chat, arg, signal, quoted)
       case '/reset':
         await this.#assistant.reset('telegram', String(chat))
         return { text: '🧹 Conversation memory cleared.' }
@@ -187,7 +195,12 @@ export class TelegramDispatch {
     }
   }
 
-  async #ask(chat: number, question: string, signal: AbortSignal): Promise<Reply> {
+  async #ask(
+    chat: number,
+    question: string,
+    signal: AbortSignal,
+    quoted: string | undefined,
+  ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
     }
@@ -200,6 +213,7 @@ export class TelegramDispatch {
     try {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
+        ...(quoted === undefined ? {} : { quoted }),
       })
       return { text: md2html(result.text) }
     } finally {

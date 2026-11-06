@@ -232,8 +232,13 @@ export function claudeTools(
   })
 }
 
-/** How each message reaches Claude: the owner's date and time, then the text (as in v0.1). */
-export function userTurn(text: string, at: Date, timeZone: string): string {
+/**
+ * How each message reaches Claude: the owner's date and time, then the text (as in v0.1). A reply
+ * first shows the earlier message it quotes, marked so it isn't read as the owner's words now.
+ */
+export function userTurn(text: string, at: Date, timeZone: string, quoted?: string): string {
   const now = at.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
-  return `[${now}]\n${text}`
+  if (quoted === undefined) return `[${now}]\n${text}`
+  const lines = quoted.split('\n').map((l) => `> ${l}`)
+  return `[${now}]\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
 }

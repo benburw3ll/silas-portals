@@ -1,6 +1,7 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled one at a time in arrival order, off the polling loop, so a slow answer never
-// stalls the next poll. Only one chat is answered.
+// stalls the next poll. Only one chat is answered, and everything it sends gets an answer (#196):
+// a kind Silas can't read yet or an edit gets one line, and a failed update a plain reply.
 //
 // The poller never gives up (#193). A failed poll is tried again after a wait that grows to a
 // minute, and the state names the cause until a poll works again: `conflict` (a 409: another
@@ -16,6 +17,7 @@ import {
 } from './client.ts'
 import type { TelegramDispatch } from './dispatch.ts'
 import { esc, sendReply } from './format.ts'
+import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
 
 /** Long-poll length in seconds. */
@@ -120,6 +122,8 @@ export class TelegramService {
   }
   #queue: Promise<void> = Promise.resolve()
   #loop: Promise<void> = Promise.resolve()
+  /** The owner's chat as last read from the store, so a failed update is answered only there. */
+  #owner: number | null = null
 
   constructor(deps: TelegramServiceDeps) {
     this.#bot = deps.bot
@@ -192,7 +196,7 @@ export class TelegramService {
         for (const u of updates) {
           // Moved on first: an update that can't be taken in is skipped, not tried forever.
           offset = Math.max(offset, u.update_id + 1)
-          await this.#receive(u)
+          await this.#take(u)
         }
         if (updates.length > 0) {
           this.#status.lastUpdateAt = this.#now().toISOString()
@@ -261,41 +265,104 @@ export class TelegramService {
     this.#status.lastPollAt = this.#now().toISOString()
   }
 
-  /** Checks the chat, captures it on a first private /start, and queues the update. */
-  async #receive(u: TgUpdate): Promise<void> {
+  /**
+   * Takes one update in. Polling worked, so an update that fails here is that update's problem,
+   * not a polling failure: the owner gets one plain reply and the poller carries on (#196).
+   */
+  async #take(u: TgUpdate): Promise<void> {
+    const kind = updateKind(u)
+    try {
+      await this.#receive(u, kind)
+    } catch (err) {
+      // The error only: whose update it was isn't known yet, so not even its kind.
+      this.#log.error({ err }, 'a Telegram update failed')
+      // Only to the chat last seen as the owner's: never a stranger.
+      const chat = chatOf(u)
+      if (chat !== undefined && chat === this.#owner)
+        this.#enqueue(chat, kind, () => this.#sorry(chat))
+    }
+  }
+
+  /** Checks the chat, captures it on a first private /start, and queues the update's answer. */
+  async #receive(u: TgUpdate, kind: string): Promise<void> {
     const m = u.message
     const q = u.callback_query
-    const chat = m?.chat.id ?? q?.message?.chat.id
-    if (chat === undefined) return
+    const chat = chatOf(u)
+    if (chat === undefined) {
+      this.#log.info('skipped a Telegram update with no chat')
+      return
+    }
     let { chatId } = await this.#store.get()
+    this.#owner = chatId
     if (chatId === null && m?.chat.type === 'private' && (m.text ?? '').startsWith('/start')) {
       chatId = chat
       await this.#store.update({ chatId })
+      this.#owner = chatId
       this.#log.info('Telegram chat captured')
-      this.#enqueue(() =>
+      this.#enqueue(chat, kind, () =>
         sendReply(this.#client, chat, {
           text: `${esc(this.#dispatch.assistantName())} here, online ✅ This chat is now the only one I answer.`,
         }),
       )
     }
     if (chat !== chatId) {
-      // Not the id: it identifies a person.
+      // Not the id: it identifies a person. Nor the kind or content: nothing of a stranger's.
       this.#log.info('ignored a Telegram update from another chat')
       return
     }
     const signal = this.#stopping.signal
-    if (m?.text !== undefined) {
-      const text = m.text
-      this.#enqueue(() => this.#dispatch.message(chat, text, signal))
+    if (m !== undefined) {
+      const words = wordsOf(m)
+      if (words !== undefined) {
+        // A caption is the message's text; the file itself waits for #211.
+        const quoted = quotedOf(m)
+        this.#enqueue(chat, kind, () => this.#dispatch.message(chat, words, signal, 'text', quoted))
+      } else {
+        this.#log.info({ kind }, 'a Telegram message Silas cannot read yet')
+        this.#enqueue(chat, kind, () =>
+          sendReply(this.#client, chat, { text: unreadLine(kindOf(m)) }),
+        )
+      }
+    } else if (u.edited_message !== undefined) {
+      // Edits aren't run again: the owner sends the message anew. Only an edit of words gets the
+      // line: a live location arrives as an edit every few seconds, and those get none.
+      const edited = u.edited_message
+      const of = kindOf(edited)
+      this.#log.info({ kind, of }, 'an edited Telegram message, not run')
+      if (wordsOf(edited) !== undefined) {
+        this.#enqueue(chat, kind, () => sendReply(this.#client, chat, { text: EDITED_LINE }))
+      }
     } else if (q !== undefined) {
       const { id, data = '' } = q
-      this.#enqueue(() => this.#dispatch.callback(chat, u, id, data, signal))
+      this.#enqueue(chat, kind, () => this.#dispatch.callback(chat, u, id, data, signal))
     }
   }
 
-  #enqueue(task: () => Promise<void>): void {
-    this.#queue = this.#queue.then(task).catch((err: unknown) => {
-      this.#log.error({ err }, 'a Telegram update failed')
+  /** Queues an update's answer; one that throws still gets one plain reply. */
+  #enqueue(chat: number, kind: string, task: () => Promise<void>): void {
+    this.#queue = this.#queue.then(task).catch(async (err: unknown) => {
+      this.#log.error({ kind, err }, 'a Telegram update failed')
+      // A send that Telegram refused isn't followed by another send here (retries are #194's).
+      if (!(err instanceof TelegramError)) await this.#sorry(chat)
     })
   }
+
+  /** The plain reply for an update whose handling failed. Never throws. */
+  async #sorry(chat: number): Promise<void> {
+    await sendReply(this.#client, chat, { text: FAILED_LINE }).catch((err: unknown) => {
+      this.#log.warn({ err }, 'could not send a Telegram error reply')
+    })
+  }
+}
+
+/** The chat an update came from, if it says. */
+const chatOf = (u: TgUpdate): number | undefined =>
+  (u.message ?? u.edited_message ?? u.callback_query?.message)?.chat.id
+
+/** What an update is, for the log: a message's kind, `edit`, `button` or `unknown`. */
+function updateKind(u: TgUpdate): string {
+  if (u.message !== undefined) return kindOf(u.message)
+  if (u.edited_message !== undefined) return 'edit'
+  if (u.callback_query !== undefined) return 'button'
+  return 'unknown'
 }

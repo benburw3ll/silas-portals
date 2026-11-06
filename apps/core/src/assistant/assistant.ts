@@ -113,7 +113,14 @@ export class Assistant {
     chat: string,
     text: string,
     signal: AbortSignal,
-    opts: { sendPhoto?: PhotoSender } = {},
+    opts: {
+      sendPhoto?: PhotoSender
+      /**
+       * The words of the earlier message the owner replied to (Telegram, #196). Context for this
+       * turn only: chat memory keeps just what the owner typed.
+       */
+      quoted?: string
+    } = {},
   ): Promise<TurnResult> {
     const settings = this.store.get()
     const profile = this.#profile()
@@ -138,7 +145,7 @@ export class Assistant {
         prompt: this.prompt(settings),
         settings,
         history: await this.#memory.recent(channel, chat, turns),
-        message: userTurn(text, at, profile.timeZone),
+        message: userTurn(text, at, profile.timeZone, opts.quoted),
         signal,
         sendPhoto: opts.sendPhoto ?? null,
       },
