@@ -4,7 +4,8 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, type DatabaseSync } from 'node:sqlite'
 
-export const BACKUP_KINDS = ['daily', 'weekly', 'premigrate', 'manual'] as const
+/** "install" is taken by `cli install` before it swaps the app's folder (ops/install.ts). */
+export const BACKUP_KINDS = ['daily', 'weekly', 'premigrate', 'install', 'manual'] as const
 export type BackupKind = (typeof BACKUP_KINDS)[number]
 
 /** How many of each kind to keep; manual backups are never pruned. */
@@ -12,12 +13,13 @@ export const RETENTION: Readonly<Record<Exclude<BackupKind, 'manual'>, number>> 
   daily: 7,
   weekly: 4,
   premigrate: 5,
+  install: 5,
 }
 
 /** Every backup's name starts with this; ops/legacy-home.ts renames older ones to it. */
 export const BACKUP_PREFIX = 'silas-portals-'
 
-const NAME = /^silas-portals-(\d{8}T\d{6}Z)-(daily|weekly|premigrate|manual)\.db$/
+const NAME = new RegExp(`^${BACKUP_PREFIX}(\\d{8}T\\d{6}Z)-(${BACKUP_KINDS.join('|')})\\.db$`)
 
 /** 2026-11-02T07:37:16.123Z -> 20261102T073716Z: sortable, and safe in Windows file names. */
 const stamp = (d: Date): string =>

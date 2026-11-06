@@ -7,6 +7,7 @@ import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
 import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
 import { CliError } from './ops/database.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
+import { installCommand } from './ops/install-run.ts'
 import { listLayout } from './ops/layout.ts'
 import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
 import { listPlugins } from './ops/plugins.ts'
@@ -45,6 +46,13 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        Enabling needs the bot's token stored.
   telegram profile                     Set the bot's name, descriptions and command menu from
                                        the assistant's settings (its name is Silas by default).
+  install [--rollback] [--force]       Install the staged build this CLI runs from (its
+                                       install.cmd runs this): back up the database, ask the app
+                                       to quit, swap the folders, start it and check it. A build
+                                       that isn't healthy is swapped back. --rollback puts the
+                                       previous install back; --force ends an app that won't
+                                       quit. Also --stage, --to and --home <folder>, and
+                                       --wait <seconds> (docs/install.md).
 
 The data home and the rest come from the same SILAS_* variables as core.`
 
@@ -52,6 +60,9 @@ const MARK: Record<CheckLevel, string> = { ok: '✓', warn: '!', fail: '✗' }
 
 async function run(args: readonly string[]): Promise<number> {
   const [command, sub, ...rest] = args
+  // Before anything opens the home: it takes its own flags, and the staged build it runs from
+  // may be newer than the database.
+  if (command === 'install') return installCommand(args.slice(1), process.env)
   const config = loadConfig(process.env)
   // A home from before the rename (ADR-0018) is adopted before any command opens it.
   for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)

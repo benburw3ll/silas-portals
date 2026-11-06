@@ -18,6 +18,8 @@ describe('GET /v1/health', () => {
       apiVersion: API_VERSION,
       // A run from source has no stamp.
       build: { id: 'dev', commit: null },
+      // Only the poller's state, for `cli install`: Telegram is off in this home.
+      telegram: 'off',
     })
   })
 
