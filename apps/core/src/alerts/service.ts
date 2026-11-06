@@ -3,6 +3,16 @@
 // Core keeps one alert open per name and key, holds repeats back after a button press (snooze,
 // mute until resolved) or within an alert's cooldown, and keeps each alert's switch and options.
 // Logs carry alert names, statuses and timings, never a message's text or a key.
+//
+// Delivery (#209), once an alert should go: in the owner's quiet hours it goes, waits until they
+// end or is dropped, as its `quiet` setting says. Only the newest key of each alert waits; older
+// ones are folded into one silent summary, and when quiet hours end the newest RELEASE_MAX go one
+// by one and the rest join the summary. Past the ceiling per hour an alert is folded too, unless
+// it's set to `send` (the doorbell), which breaks the ceiling as it breaks quiet hours. A send
+// that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
+// has expired by then; one that may have landed counts as sent and is never resent. With no
+// quiet hours and no ceiling set, alerts go as they always did. The `core.alerts` job ticks
+// every 10 seconds to send what waits.
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -22,6 +32,7 @@ import {
 import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { Db } from '../db/client.ts'
+import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage } from '../plugins/registry.ts'
@@ -40,12 +51,25 @@ import {
   md2html,
   plain,
   sendReply,
+  split,
   type Reply,
 } from '../telegram/format.ts'
-import { mayHaveLanded, sendFailure, trySend } from '../telegram/send.ts'
+import { mayHaveLanded, sendFailure, surelyNotLanded, trySend } from '../telegram/send.ts'
 import type { TelegramStore } from '../telegram/store.ts'
+import { systemTimeZone } from '../time.ts'
+import { AlertDelivery, inQuietHours, type Delivery } from './delivery.ts'
+import { Outbox, type Folded, type Waiting } from './outbox.ts'
 import { AlertSettings, type AlertPatch, type AlertSetting } from './settings.ts'
 import { AlertStore } from './store.ts'
+
+/** How long after a send that surely did not land its one retry goes, at the soonest. */
+export const ALERT_RETRY_MS = 30_000
+
+/**
+ * When quiet hours end, at most this many held alerts go one by one (the newest); the rest are
+ * folded into one silent summary, with or without a ceiling.
+ */
+export const RELEASE_MAX = 3
 
 /** The longest snooze a button may ask for: a week. */
 const MAX_SNOOZE_MINUTES = 7 * 24 * 60
@@ -77,11 +101,17 @@ export interface AlertView {
   schema: unknown
   /** Keys open, or held back after a press. */
   active: number
+  /** What it does when raised in quiet hours (#209). */
+  quiet: AlertSetting['quiet']
 }
 
 export interface AlertsView {
   /** Whether core's Telegram bot is on, with a chat to send to. */
   telegram: { on: boolean; chatSet: boolean }
+  /** Quiet hours, the ceiling per hour and the retry's expiry (#209). */
+  delivery: Delivery
+  /** Alerts held for quiet hours, waiting for their retry, or folded into the next summary. */
+  waiting: { held: number; retrying: number; folded: number }
   alerts: AlertView[]
 }
 
@@ -101,14 +131,21 @@ export class AlertService implements AlertButtons {
   readonly #defs = new Map<string, AlertDef>()
   readonly #store: AlertStore
   readonly #settings: AlertSettings
+  readonly #delivery: AlertDelivery
+  readonly #outbox: Outbox
   readonly #telegram: TelegramStore
   readonly #client: TelegramClient
   readonly #host: () => AlertHost
   readonly #log: Logger
   readonly #now: () => Date
+  readonly #timeZone: () => string
+  readonly #portalName: (id: string) => string
+  readonly #closeOnSend: ReadonlySet<string>
   readonly #off: (id: string) => PluginDef | undefined
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
+  /** After a summary surely didn't land: not again before this time (epoch ms). */
+  #summaryNotBefore = 0
 
   constructor(deps: {
     /** Every alert: the plugins' (registry.alerts) and core's own. */
@@ -119,10 +156,22 @@ export class AlertService implements AlertButtons {
     host: () => AlertHost
     log: Logger
     now?: () => Date
+    /** The owner's time zone, which quiet hours are read in; the machine's by default. */
+    timeZone?: () => string
+    /** A portal's name for the summary; its id by default. */
+    portalName?: (id: string) => string
+    /**
+     * Alerts nothing answers (core.back): resolved as soon as they go, even after a hold or a
+     * retry, so the next raise sends afresh and the hub shows none active.
+     */
+    closeOnSend?: readonly string[]
     /** The portal with this id when it's switched off in this home (#201); none by default. */
     off?: (id: string) => PluginDef | undefined
   }) {
     this.#off = deps.off ?? (() => undefined)
+    this.#timeZone = deps.timeZone ?? systemTimeZone
+    this.#portalName = deps.portalName ?? ((id) => id)
+    this.#closeOnSend = new Set(deps.closeOnSend ?? [])
     for (const def of deps.defs) {
       const owner = ownerOf(def.name)
       if (owner !== 'core' && !PLUGIN_ID.test(owner)) {
@@ -133,6 +182,8 @@ export class AlertService implements AlertButtons {
     }
     this.#store = new AlertStore(deps.db)
     this.#settings = new AlertSettings(deps.db)
+    this.#delivery = new AlertDelivery(deps.db)
+    this.#outbox = new Outbox(deps.db)
     this.#telegram = deps.telegram
     this.#client = deps.client
     this.#host = deps.host
@@ -192,12 +243,54 @@ export class AlertService implements AlertButtons {
     }
     const status = await this.#decide(def, key)
     if (status !== null) return this.#logged(def, status)
+    const chat = await this.#chat()
+    if (chat === null) return this.#logged(def, 'no-telegram')
+    await this.#outbox.load()
+    return this.#deliver(def, key, message, chat, { since: this.#now().getTime() })
+  }
 
+  /** Core's chat, while its Telegram is on; else null. */
+  async #chat(): Promise<number | null> {
     const telegram = await this.#telegram.get()
-    if (telegram.mode !== 'on' || telegram.chatId === null) return this.#logged(def, 'no-telegram')
-    const chat = telegram.chatId
+    return telegram.mode === 'on' && telegram.chatId !== null ? telegram.chatId : null
+  }
 
+  /**
+   * An alert that should go: held or dropped in quiet hours, folded past the ceiling, or sent.
+   * `since` is when it was raised (or released after quiet hours), which its expiry counts
+   * from. With `last` (the retry's expiry), this is its one retry: a failure is final, and a
+   * hold keeps that expiry.
+   */
+  async #deliver(
+    def: AlertDef,
+    key: string,
+    message: AlertMessage,
+    chat: number,
+    opts: { since: number; last?: number },
+  ): Promise<AlertStatus> {
     const now = this.#now()
+    const t = now.getTime()
+    const delivery = await this.#delivery.get()
+    const { quiet } = await this.#settings.get(def)
+    if (quiet !== 'send' && inQuietHours(delivery.quietHours, now, this.#timeZone())) {
+      if (quiet === 'drop') {
+        if (this.#outbox.take(def.name, key) !== undefined) await this.#outbox.save(now)
+        return this.#logged(def, 'off', 'dropped in quiet hours')
+      }
+      const extra = opts.last === undefined ? {} : { expires: opts.last }
+      if (this.#hold(def.name, key, message, t, extra)) await this.#outbox.save(now)
+      return this.#logged(def, 'snoozed', 'held for quiet hours')
+    }
+    // An alert that may break quiet hours (the doorbell) breaks the ceiling too; it still counts.
+    if (
+      quiet !== 'send' &&
+      delivery.perHour !== null &&
+      this.#outbox.sentInHour(t) >= delivery.perHour
+    ) {
+      if (this.#outbox.fold(def.name, key)) await this.#outbox.save(now)
+      return this.#logged(def, 'cooldown', 'folded into the summary')
+    }
+
     await this.#store.prune(now)
     const previous = await this.#store.find(def.name, key)
     const id = await this.#store.open(def.name, key, now)
@@ -205,22 +298,260 @@ export class AlertService implements AlertButtons {
       await this.#send(chat, id, message)
     } catch (err) {
       if (mayHaveLanded(err)) {
-        // It may be in the chat already: kept as sent, so the next raise doesn't send it twice.
+        // It may be in the chat already: kept as sent, so nothing sends it twice.
         this.#log.warn(
           { alert: def.name, ...sendFailure(err) },
           'an alert may have been sent; kept as sent',
         )
+        await this.#sent(delivery, now, def.name, key, id)
         return this.#logged(def, 'sent')
       }
       await this.#store.restore(id, previous)
-      if (err instanceof TelegramNotConfigured) return this.#logged(def, 'no-telegram')
+      this.#outbox.take(def.name, key)
+      if (err instanceof TelegramNotConfigured) {
+        await this.#outbox.save(now)
+        return this.#logged(def, 'no-telegram')
+      }
+      // Surely not in the chat: one more try later, unless it would come too late. A message
+      // in parts isn't, since an earlier part may have gone.
+      const last = opts.last !== undefined
+      const asked = last || !oneSend(message) ? null : surelyNotLanded(err)
+      const due = asked === null ? null : t + Math.max(ALERT_RETRY_MS, asked)
+      const expires = opts.since + delivery.expiryMinutes * 60_000
+      const retry = due !== null && due <= expires
+      if (retry) {
+        this.#outbox.put({
+          kind: 'retry',
+          name: def.name,
+          key,
+          message,
+          at: opts.since,
+          due,
+          expires,
+        })
+      }
+      await this.#outbox.save(now)
       this.#log.warn(
-        { err, alert: def.name, code: err instanceof TelegramError ? err.code : undefined },
+        {
+          err,
+          alert: def.name,
+          code: err instanceof TelegramError ? err.code : undefined,
+          retry: retry ? 'once' : last ? 'was the retry' : due === null ? 'final' : 'expired',
+        },
         'an alert could not be sent',
       )
       return this.#logged(def, 'failed')
     }
+    await this.#sent(delivery, now, def.name, key, id)
     return this.#logged(def, 'sent')
+  }
+
+  /**
+   * Holds a message for the end of quiet hours. Per alert, only the newest key's alert waits,
+   * with its photo, and only the newest resolve line: an older alert is folded into the
+   * summary, an older line dropped. A key already folded stays folded. Answers whether the
+   * outbox changed, so a raise every poll writes nothing new.
+   */
+  #hold(
+    name: string,
+    key: string,
+    message: AlertMessage,
+    t: number,
+    extra: { note?: true; expires?: number },
+  ): boolean {
+    const note = extra.note === true
+    const before = this.#outbox.take(name, key)
+    if (!note && before === undefined && this.#outbox.isFolded(name, key)) return false
+    let changed =
+      before?.kind !== 'held' ||
+      (before.note === true) !== note ||
+      before.expires !== extra.expires ||
+      !sameMessage(before.message, message)
+    const older = this.#outbox.heldOf(name, note)
+    if (older !== undefined) {
+      if (note) this.#outbox.take(older.name, older.key)
+      else this.#outbox.fold(older.name, older.key)
+      changed = true
+    }
+    this.#outbox.put({ kind: 'held', name, key, message, at: before?.at ?? t, ...extra })
+    return changed
+  }
+
+  /**
+   * An alert went (or may have): nothing waits for its key, it leaves the summary, it counts
+   * toward the hour, and one nothing answers is closed at once.
+   */
+  async #sent(
+    delivery: Delivery,
+    now: Date,
+    name: string,
+    key: string,
+    row: number,
+  ): Promise<void> {
+    const waited = this.#outbox.take(name, key) !== undefined
+    const unfolded = this.#outbox.unfold(name, key)
+    if (delivery.perHour !== null) this.#outbox.noteSent(now.getTime())
+    if (waited || unfolded || delivery.perHour !== null) await this.#outbox.save(now)
+    if (this.#closeOnSend.has(name)) await this.#store.resolve(row, now)
+  }
+
+  /** A resolve's line, as a plain message; it counts toward the hour, never held back by it. */
+  async #sendNote(
+    def: AlertDef,
+    chat: number,
+    text: string,
+    opts: { silent: boolean },
+  ): Promise<void> {
+    const now = this.#now()
+    const sent = await sendReply(
+      this.#client,
+      chat,
+      { text: md2html(text) },
+      { retry: false, silent: opts.silent },
+    )
+      .then(() => true)
+      .catch((err: unknown) => {
+        this.#log.warn({ err, alert: def.name }, 'a resolved alert could not be sent')
+        return mayHaveLanded(err)
+      })
+    if (sent && (await this.#delivery.get()).perHour !== null) {
+      this.#outbox.noteSent(now.getTime())
+      await this.#outbox.save(now)
+    }
+  }
+
+  /**
+   * Sends what waits (the `core.alerts` job, every 10 seconds): once quiet hours are over, the
+   * newest RELEASE_MAX held alerts, with the rest folded; retries that are due (or drops them
+   * once expired); then, outside quiet hours, the summary once the hour allows. Each send is its
+   * own turn in the queue, so a press never waits behind a long list.
+   */
+  async tick(): Promise<void> {
+    await this.#outbox.load()
+    if (this.#outbox.idle()) return
+    const now = this.#now()
+    const { quietHours } = await this.#delivery.get()
+    const quiet = inQuietHours(quietHours, now, this.#timeZone())
+    if (!quiet) await this.#serial(() => this.#capRelease())
+    for (const w of this.#outbox.list()) {
+      if (w.kind === 'held' ? quiet : w.due > now.getTime()) continue
+      await this.#serial(() => this.#release(w))
+    }
+    if (!quiet) await this.#serial(() => this.#summarize())
+  }
+
+  /** At the end of quiet hours: held alerts past the newest few go into the summary instead. */
+  async #capRelease(): Promise<void> {
+    const held = this.#outbox
+      .list()
+      .filter((w) => w.kind === 'held' && w.note !== true)
+      .reverse()
+    const past = held.slice(RELEASE_MAX)
+    for (const w of past) this.#outbox.fold(w.name, w.key)
+    if (past.length === 0) return
+    await this.#outbox.save(this.#now())
+    this.#log.info({ folded: past.length }, 'held alerts past the newest few went into the summary')
+  }
+
+  async #release(w: Waiting): Promise<void> {
+    // A raise or a resolve since the tick began may have replaced or removed it.
+    if (this.#outbox.get(w.name, w.key) !== w) return
+    const now = this.#now()
+    const def = this.#defs.get(w.name)
+    const note = w.kind === 'held' && w.note === true
+    const expired = w.expires !== undefined && now.getTime() > w.expires
+    let why: string | null = def === undefined ? 'unknown' : expired ? 'expired' : null
+    if (def !== undefined && why === null) {
+      why = note
+        ? (await this.#settings.get(def)).on
+          ? null
+          : 'off'
+        : await this.#decide(def, w.key)
+    }
+    const chat = why === null ? await this.#chat() : null
+    if (def === undefined || chat === null || note) {
+      this.#outbox.take(w.name, w.key)
+      await this.#outbox.save(now)
+    }
+    if (def === undefined || chat === null) {
+      this.#log.info(
+        { alert: w.name, waited: w.kind, why: why ?? 'no-telegram' },
+        'a waiting alert was dropped',
+      )
+      return
+    }
+    // A held resolve line goes quietly: news, not a call to act.
+    if (note) return this.#sendNote(def, chat, w.message.text, { silent: true })
+    // A held alert's expiry counts from the end of quiet hours; a retry, or an alert held when
+    // its retry came due, gets its last try.
+    await this.#deliver(
+      def,
+      w.key,
+      w.message,
+      chat,
+      w.expires === undefined ? { since: now.getTime() } : { since: w.at, last: w.expires },
+    )
+  }
+
+  /**
+   * One silent message for what was folded (past the ceiling, or held in quiet hours past the
+   * newest of its alert): counts by portal and alert, no text. Marked sent before it goes, so a
+   * crash in between loses it rather than sends it twice (ADR-0024); put back only when it
+   * surely didn't land.
+   */
+  async #summarize(): Promise<void> {
+    if (!this.#outbox.hasFolded()) return
+    const now = this.#now()
+    const t = now.getTime()
+    const delivery = await this.#delivery.get()
+    if (t < this.#summaryNotBefore) return
+    if (delivery.perHour !== null && this.#outbox.sentInHour(t) >= delivery.perHour) return
+    const chat = await this.#chat()
+    if (chat === null) return
+    const folded = this.#outbox.takeFolded()
+    const count = [...folded.values()].reduce((n, keys) => n + keys.size, 0)
+    await this.#outbox.save(now)
+    let went: boolean
+    try {
+      await sendReply(
+        this.#client,
+        chat,
+        { text: this.#summary(folded) },
+        { retry: false, silent: true },
+      )
+      this.#log.info({ count }, 'alert summary sent')
+      went = true
+    } catch (err) {
+      const asked = surelyNotLanded(err)
+      this.#log.warn({ ...sendFailure(err), count }, 'the alert summary could not be sent')
+      if (asked !== null) {
+        // Surely not in the chat: put back for a later tick.
+        this.#outbox.refold(folded)
+        await this.#outbox.save(now)
+        this.#summaryNotBefore = t + Math.max(ALERT_RETRY_MS, asked)
+        return
+      }
+      // It may have gone, or never will (a refusal): either way it isn't sent again.
+      went = mayHaveLanded(err)
+    }
+    if (went && delivery.perHour !== null) {
+      this.#outbox.noteSent(t)
+      await this.#outbox.save(now)
+    }
+  }
+
+  #summary(folded: Folded): string {
+    const byPortal = new Map<string, string[]>()
+    let total = 0
+    for (const [name, keys] of folded) {
+      const portal = this.#portalName(ownerOf(name))
+      const title = this.#defs.get(name)?.title ?? name
+      byPortal.set(portal, [...(byPortal.get(portal) ?? []), `${esc(title)} ×${String(keys.size)}`])
+      total += keys.size
+    }
+    const head = `🔕 <b>${String(total)} more alert${total === 1 ? '' : 's'}</b> came in while the chat was kept quiet:`
+    const lines = [...byPortal].map(([portal, parts]) => `• ${esc(portal)}: ${parts.join(', ')}`)
+    return [head, ...lines].join('\n')
   }
 
   /** Why nothing should be sent now, or null to send. */
@@ -246,8 +577,8 @@ export class AlertService implements AlertButtons {
    * A sent alert is logged at info. Plugins raise on every poll while a condition holds (Hue's
    * every 10 seconds), so "already open", "held back", "off" and the like are debug.
    */
-  #logged(def: AlertDef, status: AlertStatus): AlertStatus {
-    const line = { alert: def.name, status }
+  #logged(def: AlertDef, status: AlertStatus, delivery?: string): AlertStatus {
+    const line = { alert: def.name, status, ...(delivery === undefined ? {} : { delivery }) }
     if (status === 'sent') this.#log.info(line, 'alert raised')
     else this.#log.debug(line, 'alert raised')
     return status
@@ -268,8 +599,7 @@ export class AlertService implements AlertButtons {
       .filter((row) => row.length > 0)
     const keyboard = rows.length > 0 ? { inline_keyboard: rows } : undefined
     const html = md2html(message.text)
-    // One try each, with its time limit: a failed alert is raised again by its plugin, and
-    // retrying alerts is #209's.
+    // One try each, with its time limit: #deliver decides on the one retry.
     const once = { retry: false, silent: message.silent === true }
     if (message.photo === undefined) {
       await sendReply(
@@ -301,23 +631,39 @@ export class AlertService implements AlertButtons {
 
   async #resolve(def: AlertDef, key: string, message?: { text: string }): Promise<boolean> {
     checkKey(key)
+    // One still waiting (held, or for its retry) never goes, and one folded leaves the summary:
+    // what it said is over.
+    await this.#outbox.load()
+    const waited = this.#outbox.take(def.name, key) !== undefined
+    const unfolded = this.#outbox.unfold(def.name, key)
+    const now = this.#now()
+    if (waited || unfolded) await this.#outbox.save(now)
     const row = await this.#store.find(def.name, key)
-    if (row === undefined || row.state === 'resolved') return false
-    await this.#store.resolve(row.id, this.#now())
+    if (row === undefined || row.state === 'resolved') return waited || unfolded
+    await this.#store.resolve(row.id, now)
     this.#log.info({ alert: def.name }, 'alert resolved')
-    if (message !== undefined && (await this.#settings.get(def)).on) {
-      const telegram = await this.#telegram.get()
-      if (telegram.mode === 'on' && telegram.chatId !== null) {
-        await sendReply(
-          this.#client,
-          telegram.chatId,
-          { text: md2html(message.text) },
-          { retry: false },
-        ).catch((err: unknown) => {
-          this.#log.warn({ err, alert: def.name }, 'a resolved alert could not be sent')
-        })
+    const setting = await this.#settings.get(def)
+    const chat = message === undefined || !setting.on ? null : await this.#chat()
+    if (message === undefined || chat === null) return true
+    const delivery = await this.#delivery.get()
+    if (setting.quiet !== 'send' && inQuietHours(delivery.quietHours, now, this.#timeZone())) {
+      // The owner saw the alert, so its end waits for the end of quiet hours too ("reachable
+      // again"), as the newest line of its alert; or it's dropped with the alert's own.
+      const held = setting.quiet === 'hold'
+      if (
+        held &&
+        this.#hold(def.name, key, { text: message.text }, now.getTime(), { note: true })
+      ) {
+        await this.#outbox.save(now)
       }
+      this.#log.debug(
+        { alert: def.name, delivery: held ? 'held for quiet hours' : 'dropped in quiet hours' },
+        "a resolved alert's line",
+      )
+      return true
     }
+    // Counted toward the hour, never held back by it: one at most for each alert that went.
+    await this.#sendNote(def, chat, message.text, { silent: false })
     return true
   }
 
@@ -448,7 +794,13 @@ export class AlertService implements AlertButtons {
     for (const def of this.#defs.values()) {
       alerts.push(await this.#viewOf(def, active.get(def.name) ?? 0))
     }
-    return { telegram: { on: telegram.mode === 'on', chatSet: telegram.chatId !== null }, alerts }
+    await this.#outbox.load()
+    return {
+      telegram: { on: telegram.mode === 'on', chatSet: telegram.chatId !== null },
+      delivery: await this.#delivery.get(),
+      waiting: this.#outbox.counts(),
+      alerts,
+    }
   }
 
   async #viewOf(def: AlertDef, active: number): Promise<AlertView> {
@@ -464,20 +816,64 @@ export class AlertService implements AlertButtons {
       options: setting.options,
       schema: z.toJSONSchema(def.options, { io: 'input' }),
       active,
+      quiet: setting.quiet,
     }
   }
 
-  /** PATCH /v1/alerts/<name>: switches it, or changes some of its options. */
+  /** PATCH /v1/alerts/<name>: switches it, changes some of its options or its quiet hours. */
   async update(name: string, patch: AlertPatch): Promise<AlertView | null> {
     const def = this.#defs.get(name)
     if (def === undefined) return null
     await this.#settings.update(def, patch, this.#now())
     this.#log.info(
-      { alert: name, on: patch.on, options: Object.keys(patch.options ?? {}) },
+      { alert: name, on: patch.on, options: Object.keys(patch.options ?? {}), quiet: patch.quiet },
       'alert settings changed',
     )
     return this.#viewOf(def, (await this.#store.active()).get(name) ?? 0)
   }
+
+  /** PATCH /v1/alerts: quiet hours, the ceiling per hour or the expiry (#209). */
+  async updateDelivery(patch: unknown): Promise<Delivery> {
+    const delivery = await this.#delivery.update(patch, this.#now())
+    this.#log.info(
+      {
+        quietHours: delivery.quietHours !== null,
+        perHour: delivery.perHour,
+        expiryMinutes: delivery.expiryMinutes,
+      },
+      'alert delivery changed',
+    )
+    return delivery
+  }
+}
+
+/** The job that sends what waits: every 10 seconds, logged at debug. */
+export function alertsJob(alerts: AlertService): ScheduledJob {
+  return {
+    name: 'core.alerts',
+    description:
+      'Sends alerts held for quiet hours once they end, retries a failed one once, and sends ' +
+      'the summary of what went over the hourly limit.',
+    schedule: '*/10 * * * * *',
+    catchUp: false,
+    timeoutMs: 5 * 60_000,
+    quiet: true,
+    run: () => alerts.tick(),
+  }
+}
+
+/** The same text, buttons and sound: the photo is left out, as the outbox's row leaves it. */
+function sameMessage(a: AlertMessage, b: AlertMessage): boolean {
+  return (
+    a.text === b.text &&
+    a.silent === b.silent &&
+    JSON.stringify(a.buttons ?? []) === JSON.stringify(b.buttons ?? [])
+  )
+}
+
+/** Whether the message goes as one send, so a failure surely left nothing in the chat. */
+function oneSend(message: AlertMessage): boolean {
+  return message.photo !== undefined || split(md2html(message.text)).length === 1
 }
 
 function checkKey(key: string): void {

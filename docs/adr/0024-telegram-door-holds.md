@@ -50,7 +50,7 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 
 - **A message or photo is resent only when it surely did not land** (`apps/core/src/telegram/send.ts`): a 429 after its `retry_after`, a 503, or a connection that was never made. At most three tries, waiting 1 and then 3 seconds, or longer if `retry_after` says so. Each try has 20 seconds (60 for a photo), and the whole send 60 seconds. Edits and button acknowledgements get one try of up to 30 seconds.
 - **Everything else is final:** the other 4xx, 502, 504 and the other 5xx, a try that timed out and a connection lost mid-way. Telegram may already have delivered those, and the same reply twice is worse than one logged as lost. A reply that can't be sent is logged by its size and kind, never its text.
-- **A retry never reaches further back than the send.** A failed send never runs a turn, a tool or an AI call again. Alerts are sent once (#209). An alert or chat photo that may have landed counts as sent and is never sent again.
+- **A retry never reaches further back than the send.** A failed send never runs a turn, a tool or an AI call again. An alert gets one try, and one retry at least 30 seconds later (longer if `retry_after` says so) when that try surely did not land, unless the alert is older than its expiry by then (`expiryMinutes`, 30 by default; #209, `apps/core/src/alerts/service.ts`). An alert or chat photo that may have landed counts as sent and is never sent again.
 - **Two lanes.** Plain text, `/ask`, `/think`, `/reset` and the buttons that carry them go in the turn lane: one at a time, in order. Every other command, plugin commands (some call AI, under the caps as usual), alert buttons and core's own lines go in the free lane, so they never wait behind a slow answer.
 - **A deadline per turn:** the setting `limits.turnSeconds`, 120 seconds by default, from 15 to 600. Past it the turn is stopped through #197's signal, and the owner is told what already ran. Free-lane tasks keep their own time limits.
 - **A stuck task can't hold a lane.** If a task ignores its signal, its lane moves on after the deadline plus 60 seconds; in the free lane, after the larger of the deadline and the task's own limit, plus 60 seconds.
@@ -67,7 +67,7 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 
 - After the first start of a new build, or after core was down longer than `downtimeMinutes` (5 by default) for any reason, Silas sends one line: it is back, with the build, how long it was away and any new portals. A quick restart says nothing, and a dev build never sends it (`apps/core/src/telegram/back.ts`).
 - It goes out silently, as the alert `core.back`, once the poller is up, and gives up after 30 minutes. At a stop, core waits for it at most 2 seconds.
-- A line that can't be sent is logged once and not retried.
+- A line that surely didn't land is retried once, like any alert, and one raised in quiet hours waits for their end (#209). Otherwise a line that can't be sent is logged once.
 - Core writes a `core`/`alive` row at start, every minute and at a clean stop, which is how the next start knows how long it was down.
 
 **What core keeps**
@@ -83,7 +83,7 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 - **To watch:**
   - the home lock's test runs only on Linux in CI (#230);
   - a new build's "back" line can be lost if core stops again within seconds of starting;
-  - alerts are still sent once, with no retry (#209);
+  - an alert's one retry (#209) is lost if both its tries fail, as a reply is after its three;
   - a task that ignores its signal may still run after its lane has moved on, until its own limits end it.
 
 ## Alternatives considered

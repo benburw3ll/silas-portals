@@ -1,8 +1,17 @@
-// `cli alerts list|on|off|set` (ADR-0015): each alert's switch and options, the same ones the
-// hub's Assistant page edits. Settings are read on every use, so a change applies to a running
+// `cli alerts list|on|off|set|delivery` (ADR-0015, #209): each alert's switch, options and
+// quiet-hours mode, the same ones the hub's Assistant page edits, and the quiet hours, ceiling
+// and expiry for all of them. Settings are read on every use, so a change applies to a running
 // core at once.
 import type { PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
+import {
+  AlertDelivery,
+  DeliveryError,
+  parseQuietHours,
+  QUIET_MODES,
+  type Delivery,
+  type QuietMode,
+} from '../alerts/delivery.ts'
 import { AlertService, type AlertView, type AlertsView } from '../alerts/service.ts'
 import { AlertSettingError, type AlertPatch } from '../alerts/settings.ts'
 import type { Config } from '../config.ts'
@@ -79,14 +88,79 @@ export function parseOption(arg: string): [string, number | boolean] {
   return [field, n]
 }
 
+/** `alerts set` arguments: "quiet=hold" as the quiet-hours mode, the rest as options. */
+export function parseAlertSettings(args: readonly string[]): AlertPatch {
+  const options: Record<string, number | boolean> = {}
+  let quiet: QuietMode | undefined
+  for (const arg of args) {
+    if (arg.startsWith('quiet=')) {
+      const mode = arg.slice('quiet='.length)
+      if (!(QUIET_MODES as readonly string[]).includes(mode)) {
+        throw new CliError(`"quiet" is one of ${QUIET_MODES.join(', ')}.`)
+      }
+      quiet = mode as QuietMode
+      continue
+    }
+    const [field, value] = parseOption(arg)
+    options[field] = value
+  }
+  return {
+    ...(Object.keys(options).length > 0 ? { options } : {}),
+    ...(quiet === undefined ? {} : { quiet }),
+  }
+}
+
 /** One alert as lines for the terminal. */
 export function formatAlert(a: AlertView): string[] {
   const options = Object.entries(a.options)
     .map(([k, v]) => `${k}=${String(v)}`)
     .join(' ')
+  const active = a.active > 0 ? `  ${String(a.active)} active` : ''
   return [
-    `${a.name}  ${a.on ? 'on' : 'off'}${a.active > 0 ? `  ${String(a.active)} active` : ''}`,
+    `${a.name}  ${a.on ? 'on' : 'off'}${active}  quiet=${a.quiet}`,
     `  ${a.title}: ${a.description}`,
     ...(options === '' ? [] : [`  ${options}`]),
+  ]
+}
+
+/** The home's alert delivery: quiet hours, the ceiling per hour and the retry's expiry. */
+export function showDelivery(config: Config): Promise<Delivery> {
+  return withDatabase(config, (db) => new AlertDelivery(db).get())
+}
+
+/** `alerts delivery quiet=22:00-07:00 perHour=6 expiry=30` (quiet=none and perHour=none unset). */
+export function setDelivery(config: Config, args: readonly string[]): Promise<Delivery> {
+  const patch: Record<string, unknown> = {}
+  for (const arg of args) {
+    const m = /^(quiet|perHour|expiry)=(.+)$/.exec(arg)
+    if (m === null) throw new CliError(`"${arg}" isn't quiet=, perHour= or expiry=.`)
+    const [, field = '', raw = ''] = m
+    if (field === 'quiet') {
+      const quiet = parseQuietHours(raw)
+      if (quiet === undefined) throw new CliError(`"${raw}" isn't HH:MM-HH:MM or none.`)
+      patch.quietHours = quiet
+    } else if (field === 'perHour') {
+      patch.perHour = raw === 'none' ? null : Number(raw)
+    } else {
+      patch.expiryMinutes = Number(raw)
+    }
+  }
+  return withDatabase(config, async (db) => {
+    try {
+      return await new AlertDelivery(db).update(patch)
+    } catch (err) {
+      if (err instanceof DeliveryError) throw new CliError(err.message)
+      throw err
+    }
+  })
+}
+
+/** The delivery settings as lines for the terminal. */
+export function formatDelivery(d: Delivery): string[] {
+  const q = d.quietHours
+  return [
+    `quiet hours  ${q === null ? 'none' : `${q.start}-${q.end}`}`,
+    `per hour     ${d.perHour === null ? 'no limit' : `${String(d.perHour)}, the rest in one summary`}`,
+    `expiry       ${String(d.expiryMinutes)} min for a failed alert's one retry`,
   ]
 }

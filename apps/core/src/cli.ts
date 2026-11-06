@@ -4,7 +4,15 @@ import { formatUsd } from './ai/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
 import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
-import { formatAlert, listAlerts, parseOption, setAlert } from './ops/alerts.ts'
+import {
+  formatAlert,
+  formatDelivery,
+  listAlerts,
+  parseAlertSettings,
+  setAlert,
+  setDelivery,
+  showDelivery,
+} from './ops/alerts.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import { CliError } from './ops/database.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
@@ -38,7 +46,12 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
-                                       Change an alert's options, such as hours=3.
+                                       Change an alert's options, such as hours=3, and what it
+                                       does in quiet hours: quiet=send|hold|drop (hold).
+  alerts delivery [<setting>=<value>...]
+                                       Show or change, for every alert: quiet=22:00-07:00 or
+                                       none, perHour=<n> or none (the rest go in one summary),
+                                       expiry=<minutes> for a failed alert's one retry (30).
   masters list                         Each portal master: goals set, ask and never actions.
   masters show <id>                    One master's wants, may per action and nudges.
   masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,
@@ -134,8 +147,14 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
 
+  if (command === 'alerts' && sub === 'delivery') {
+    const d = rest.length === 0 ? await showDelivery(config) : await setDelivery(config, rest)
+    console.log(formatDelivery(d).join('\n'))
+    return 0
+  }
   if (command === 'alerts' && sub === 'list' && rest.length === 0) {
-    const { telegram, alerts } = await listAlerts(config)
+    const { telegram, delivery, alerts } = await listAlerts(config)
+    console.log(`${formatDelivery(delivery).join('\n')}\n`)
     if (alerts.length === 0) console.log('No alerts are defined.')
     for (const a of alerts) console.log(formatAlert(a).join('\n'))
     if (!telegram.on || !telegram.chatSet) {
@@ -154,8 +173,8 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
   if (command === 'alerts' && sub === 'set' && alertName !== undefined && settings.length > 0) {
-    const options = Object.fromEntries(settings.map(parseOption))
-    console.log(formatAlert(await setAlert(config, alertName, { options })).join('\n'))
+    const patch = parseAlertSettings(settings)
+    console.log(formatAlert(await setAlert(config, alertName, patch)).join('\n'))
     return 0
   }
 

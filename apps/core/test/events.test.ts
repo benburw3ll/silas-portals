@@ -208,6 +208,7 @@ describe('the running core', () => {
       'core.backup',
       'core.dailySummary',
       'core.alive',
+      'core.alerts',
       ...expected,
     ])
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
