@@ -58,8 +58,13 @@ export async function checkStatus(
     log.warn({ plugin: id }, 'portal status is not a status')
     return { status: failing(ODD_CAUSE), late: false }
   } catch (err) {
-    if (err instanceof NotSetUpError) return { status: needsSetup(err.step), late: false }
-    if (err instanceof ActionError) return { status: failing(err.message), late: false }
+    // Cleaned like an answer: one line, cut to the limit; an empty step or cause is odd.
+    if (err instanceof NotSetUpError) {
+      return { status: cleanStatus(needsSetup(err.step)) ?? failing(ODD_CAUSE), late: false }
+    }
+    if (err instanceof ActionError) {
+      return { status: cleanStatus(failing(err.message)) ?? failing(ODD_CAUSE), late: false }
+    }
     const late = timedOut(signal)
     // The plugin's id and the error's name only: what a hook reads is the owner's data.
     log.warn(
@@ -75,8 +80,11 @@ export class PortalStatuses {
   readonly #host: Pick<PluginHost, 'context' | 'registry'>
   readonly #log: Logger
   readonly #now: () => number
-  readonly #known = new Map<string, { status: PortalStatus; at: number }>()
+  /** The last state of each portal, when it was asked, and the generation it was asked in. */
+  readonly #known = new Map<string, { status: PortalStatus; at: number; gen: number }>()
   readonly #asking = new Map<string, Promise<PortalStatus>>()
+  /** Goes up with each "<id>.updated": a state asked in an older generation is asked again. */
+  readonly #gens = new Map<string, number>()
 
   constructor(deps: {
     host: Pick<PluginHost, 'context' | 'registry'>
@@ -91,10 +99,10 @@ export class PortalStatuses {
     for (const p of deps.host.registry.plugins) {
       if (p.status === null) continue
       const id = p.manifest.id
-      // Kept until asked again, so a hook that is then late still has a state to fall back on.
+      // The known state stays, so a hook that is then late still has one to fall back on. An
+      // event during a check makes that check's answer old too, so the next read asks again.
       deps.bus?.subscribe([`${id}.updated`], () => {
-        const known = this.#known.get(id)
-        if (known !== undefined) this.#known.set(id, { ...known, at: -Infinity })
+        this.#gens.set(id, this.#gen(id) + 1)
       })
     }
   }
@@ -121,23 +129,32 @@ export class PortalStatuses {
     }))
   }
 
+  #gen(id: string): number {
+    return this.#gens.get(id) ?? 0
+  }
+
   #of(plugin: PluginDef): Promise<PortalStatus> {
     if (plugin.status === null) return Promise.resolve(READY)
     const id = plugin.manifest.id
     const known = this.#known.get(id)
-    if (known !== undefined && this.#now() - known.at < STATUS_FRESH_MS) {
+    const gen = this.#gen(id)
+    if (known?.gen === gen && this.#now() - known.at < STATUS_FRESH_MS) {
       return Promise.resolve(known.status)
     }
     const asking = this.#asking.get(id)
     if (asking !== undefined) return asking
     const next = checkStatus(this.#host, plugin, this.#log)
       .then(({ status, late }) => {
-        // A late hook keeps the state it last gave, if it gave one.
-        const kept = late && known !== undefined ? known.status : status
+        // A late hook keeps the state it last gave, unless that was "needs setup": right after
+        // a connect, a slow check mustn't keep the portal's tools away.
+        const kept =
+          late && known !== undefined && known.status.state !== 'needs-setup'
+            ? known.status
+            : status
         if (known?.status.state !== kept.state) {
           this.#log.info({ plugin: id, state: kept.state }, 'portal state')
         }
-        this.#known.set(id, { status: kept, at: this.#now() })
+        this.#known.set(id, { status: kept, at: this.#now(), gen })
         return kept
       })
       .finally(() => this.#asking.delete(id))

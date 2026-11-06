@@ -49,6 +49,7 @@ export function toolError(outcome: Extract<ActionOutcome, { ok: false }>): ToolE
 
 /** Texts and lists cut ever shorter until the result fits: [longest text, most items]. */
 const LEVELS: readonly (readonly [number, number])[] = [
+  [4000, 100],
   [1000, 50],
   [300, 20],
   [100, 10],

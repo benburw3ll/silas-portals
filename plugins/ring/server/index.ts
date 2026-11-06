@@ -739,9 +739,8 @@ export function ringPlugin(opts: RingOptions = {}) {
       if (connection.status === 'reauth_needed') return needsSetup(REAUTH_MESSAGE)
       const noToken = opts.source === undefined && (await readToken(ctx)) === null
       if (connection.status === 'signed_out' || noToken) return needsSetup(SIGNED_OUT_MESSAGE)
-      if (connection.status === 'down') {
-        return failing(connection.message ?? "Ring didn't answer.")
-      }
+      // Ring's own words (a library's error) stay in the widget and the log: Silas gets this.
+      if (connection.status === 'down') return failing("Ring isn't answering.")
       return READY
     },
     actions: [

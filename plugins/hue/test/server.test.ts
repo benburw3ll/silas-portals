@@ -115,8 +115,11 @@ describe('hue.status (v0.1’s hue_status)', () => {
     await poll()
     expect(await status?.(make().ctx)).toEqual({
       state: 'failing',
-      cause: "The Hue bridge didn't answer.",
+      cause: "The Hue bridge isn't answering.",
     })
+    bridge.down = false
+    await poll()
+    expect(await status?.(make().ctx)).toEqual({ state: 'ready' })
   })
 })
 

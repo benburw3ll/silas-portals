@@ -221,11 +221,14 @@ async function checkExports(db: Db, add: Add, log: Logger): Promise<void> {
   }
 }
 
-/** How a portal's state reads in the doctor: needs setup warns, failing fails. */
+/**
+ * How a portal's state reads in the doctor: needs setup and failing both warn. A service that is
+ * down isn't a broken install, so it never makes the doctor exit 1.
+ */
 const STATE_LEVEL: Record<PortalStatus['state'], CheckLevel> = {
   ready: 'ok',
   'needs-setup': 'warn',
-  failing: 'fail',
+  failing: 'warn',
 }
 
 /**

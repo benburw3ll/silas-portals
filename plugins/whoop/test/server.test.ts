@@ -293,6 +293,15 @@ describe('the token', () => {
     })
   })
 
+  it('reads a 400 on a data request as a failure, not a lost sign-in (#206)', async () => {
+    const bad = fakeWhoop(typical(), { before: () => new Response('bad', { status: 400 }) })
+    const s = await goodThen(bad.http)
+    const dash = Dashboard.parse(await s.call('whoop.dashboard', LATER))
+    expect(dash).toMatchObject({ connected: true, snapshot: { status: 'error' } })
+    // Silas keeps WHOOP's tool: the last good data, with why the fetch failed.
+    expect(await s.plugin.status?.(s.make(LATER).ctx)).toMatchObject({ state: 'failing' })
+  })
+
   it('without tokens, says WHOOP isn’t connected and calls nobody', async () => {
     const whoop = fakeWhoop(typical())
     const { job, call, plugin, make } = setup(whoop.http, { seed: { client: CLIENT } })

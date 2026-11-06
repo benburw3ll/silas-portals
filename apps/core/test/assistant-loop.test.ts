@@ -329,8 +329,8 @@ describe('the tool loop', () => {
     expect(text.length).toBeLessThanOrEqual(8000)
     const trimmed = JSON.parse(text) as { trimmed: string; result: { s: string; list: unknown[] } }
     expect(trimmed.trimmed).toMatch(/^The result had \d+ characters/)
-    expect(trimmed.result.s).toBe('x'.repeat(1000) + '…')
-    expect(trimmed.result.list.at(-1)).toBe('…450 more')
+    expect(trimmed.result.s).toBe('x'.repeat(4000) + '…')
+    expect(trimmed.result.list.at(-1)).toBe('…400 more')
     expect(dump?.is_error).toBeUndefined()
   })
 

@@ -12,6 +12,7 @@ import {
   definePlugin,
   failing,
   implement,
+  NOT_SET_UP,
   READY,
   type AlertDef,
   type PluginContext,
@@ -109,6 +110,8 @@ export function huePlugin(opts: HueOptions = {}) {
   let scenes: { list: Scenes; at: number } | null = null
   let last: Dashboard | null = null
   let lastJson = ''
+  /** The code of the last read's failure, or null when it worked (for the portal's state). */
+  let lastFailure: string | null = null
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
 
@@ -214,6 +217,7 @@ export function huePlugin(opts: HueOptions = {}) {
         updatedAt: ctx.now().toISOString(),
         error: null,
       })
+      lastFailure = null
     } catch (err) {
       if (!(err instanceof ActionError)) throw err
       // Keep showing the last state, marked with why it's stale.
@@ -231,6 +235,7 @@ export function huePlugin(opts: HueOptions = {}) {
             }
           : { ...last }
       next.error = err.message
+      lastFailure = err.code
     }
     last = next
     const json = JSON.stringify({ ...next, updatedAt: null })
@@ -292,10 +297,16 @@ export function huePlugin(opts: HueOptions = {}) {
     knows: { dailyLine },
     // Needs setup without a usable bridge secret; failing while the last read failed (#206).
     // The poll reads the bridge every 10 seconds, so its last answer is fresh enough.
+    // The cause is Hue's own sentence, never the bridge's words (#206): they reach Silas's turn.
     status: async (ctx) => {
       await bridgeConfig(ctx)
-      const error = last?.error ?? null
-      return error === null ? READY : failing(error)
+      // Not set up at the last poll, but the bridge is stored now: the next poll reads it.
+      if (lastFailure === null || lastFailure === NOT_SET_UP) return READY
+      return failing(
+        lastFailure === 'bridge_refused'
+          ? 'The Hue bridge refuses to answer: check its key in hue.bridge.'
+          : "The Hue bridge isn't answering.",
+      )
     },
     actions: [
       implement(status, async (_input, ctx) => {
