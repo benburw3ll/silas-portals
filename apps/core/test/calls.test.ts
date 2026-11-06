@@ -172,7 +172,9 @@ describe('ctx.call (#157)', () => {
     expect(Object.keys(rows[0] ?? {}).sort()).toEqual(
       ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome'].sort(),
     )
-    expect(JSON.stringify(rows)).not.toMatch(/41|42/)
+    const values: unknown[] = rows.flatMap((r) => Object.values(r) as unknown[])
+    expect(values.filter((v) => v === 41 || v === 42)).toEqual([])
+    expect(JSON.stringify(rows)).not.toMatch(/"n"|total/)
     // A read that ran isn't audited (ADR-0026); by its alias it reaches the same action.
     expect(await host.call('alpha.relay', relay('beta.look', {}))).toMatchObject({ ok: true })
     expect(rows).toHaveLength(2)
