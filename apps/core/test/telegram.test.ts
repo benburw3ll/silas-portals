@@ -271,6 +271,25 @@ describe('Telegram polling', () => {
     expect(service.status()).toMatchObject({ state: 'polling', lastErrorCode: 502 })
   })
 
+  it('keeps polling after a failure while taking an update in', async () => {
+    const t = await testApp()
+    const clock = testClock()
+    const { service, store, client } = await serviceFor(t, { clock })
+    await store.update({ chatId: CHAT })
+    // Saving the offset fails once, as a busy database would make it.
+    vi.spyOn(store, 'update').mockRejectedValueOnce(new Error('database is locked'))
+    await started(service)
+    client.push(text('/reset'))
+    await vi.waitFor(() => {
+      expect(clock.waits).toEqual([5_000])
+    })
+    client.push(text('/reset'))
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(2)
+    })
+    expect(service.status()).toMatchObject({ state: 'polling', failures: 0 })
+  })
+
   it('the real client reads the token on every call, and carries the wait Telegram asks for', async () => {
     const t = await testApp()
     const secrets = await SecretStore.open(t.db, randomBytes(32), new Scrubber())

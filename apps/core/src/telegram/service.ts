@@ -179,29 +179,30 @@ export class TelegramService {
 
   async #poll(): Promise<void> {
     const signal = this.#stopping.signal
-    let { offset } = await this.#store.get()
+    let offset: number | null = null
     this.#set('polling', null)
     this.#log.info('polling Telegram')
     while (!signal.aborted) {
-      let updates: TgUpdate[]
+      // Nothing in here ends the loop but a stop: whatever goes wrong, with Telegram or while
+      // taking an update in, core waits and polls again.
       try {
-        updates = await this.#client.getUpdates(offset, POLL_TIMEOUT_SEC, signal)
+        offset ??= (await this.#store.get()).offset
+        const updates = await this.#client.getUpdates(offset, POLL_TIMEOUT_SEC, signal)
+        this.#worked()
+        for (const u of updates) {
+          // Moved on first: an update that can't be taken in is skipped, not tried forever.
+          offset = Math.max(offset, u.update_id + 1)
+          await this.#receive(u)
+        }
+        if (updates.length > 0) {
+          this.#status.lastUpdateAt = this.#now().toISOString()
+          await this.#store.update({ offset })
+        }
       } catch (err) {
         // The poll may have ended because core is stopping.
         if (this.#isStopping()) break
-        // Never a return: whatever went wrong, core waits and polls again.
         await this.#sleep(this.#failed(err), signal)
         this.#status.retryAt = null
-        continue
-      }
-      this.#worked()
-      for (const u of updates) {
-        offset = Math.max(offset, u.update_id + 1)
-        await this.#receive(u)
-      }
-      if (updates.length > 0) {
-        this.#status.lastUpdateAt = this.#now().toISOString()
-        await this.#store.update({ offset })
       }
     }
   }
@@ -243,7 +244,7 @@ export class TelegramService {
     }
     const fields = { state, code, failures, waitMs: wait }
     if (state === this.#status.state) this.#log.debug(fields, 'Telegram poll failed again')
-    else this.#log.warn({ ...fields, err }, `Telegram poll failed (${reason}); core keeps trying`)
+    else this.#log.warn({ ...fields, reason, err }, 'Telegram poll failed; core keeps trying')
     this.#set(state, reason)
     this.#status.lastErrorCode = code
     this.#status.failures = failures
