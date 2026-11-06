@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
-import { TelegramError, TelegramNotConfigured, telegramClient } from '../src/telegram/client.ts'
+import {
+  parseUpdates,
+  TelegramError,
+  TelegramNotConfigured,
+  telegramClient,
+} from '../src/telegram/client.ts'
+import { EDITED_LINE, FAILED_LINE } from '../src/telegram/kinds.ts'
 import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -645,5 +651,118 @@ describe('Telegram in a running core', () => {
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
     expect(menu.map((c) => c.command)).toEqual(['ask', 'rules', 'reset', 'help', 'echo'])
+  })
+})
+
+describe('Every kind the owner sends (#196)', () => {
+  const msg = (fields: Record<string, unknown>, chat = CHAT): TgUpdate => ({
+    update_id: next++,
+    message: {
+      message_id: next,
+      chat: { id: chat, type: 'private' },
+      date: 1_900_000_000,
+      ...fields,
+    },
+  })
+
+  /** A switched-on service whose chat is set, with each AI request's messages kept in `asked`. */
+  async function owned() {
+    const asked: string[] = []
+    const t = await testApp({
+      respond: (params) => {
+        asked.push(params.messages.map((m) => JSON.stringify(m.content)).join(' | '))
+        return { text: 'Done.' }
+      },
+    })
+    const s = await serviceFor(t)
+    await s.store.update({ chatId: CHAT })
+    await started(s.service)
+    return { ...s, asked }
+  }
+
+  it('answers a photo, a voice note, a document and a location once each, and no stranger', async () => {
+    const { client, asked } = await owned()
+    client.push(msg({ photo: [{ file_id: 'p' }] }, 77))
+    client.push(msg({ voice: { file_id: 'v' } }, 77))
+    client.push(msg({ photo: [{ file_id: 'p' }] }))
+    client.push(msg({ voice: { file_id: 'v', duration: 3 } }))
+    client.push(msg({ document: { file_id: 'd', file_name: 'notes.txt' } }))
+    client.push(msg({ location: { latitude: 1.5, longitude: 2.5 } }))
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(4)
+    })
+    expect(client.sent.map((m) => [m.chat_id, m.text.split('.')[0]])).toEqual([
+      [CHAT, "I can't read photos yet"],
+      [CHAT, "I can't read voice notes yet"],
+      [CHAT, "I can't read files yet"],
+      [CHAT, "I can't read locations yet"],
+    ])
+    expect(asked).toEqual([])
+  })
+
+  it('reads a caption as text, and carries a reply’s quoted text to Silas', async () => {
+    const { service, client, asked } = await owned()
+    client.push(msg({ photo: [{ file_id: 'p' }], caption: 'what is in the fridge?' }))
+    client.push(
+      msg({ text: 'yes, that one', reply_to_message: { message_id: 1, text: 'Water the ferns?' } }),
+    )
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(2)
+    })
+    await service.idle()
+    expect(client.sent.map((m) => m.text)).toEqual(['Done.', 'Done.'])
+    expect(asked[0]).toContain('what is in the fridge?')
+    // The quote is this turn's context; chat memory keeps the caption as the owner sent it.
+    expect(asked[1]).toContain(
+      String.raw`[Replying to this earlier message:]\n> Water the ferns?\n[The reply:]\nyes, that one`,
+    )
+    expect(asked[1]).toMatch(/^"what is in the fridge\?" \| /)
+  })
+
+  it('answers an edit with one line and does not run it', async () => {
+    const { client, asked } = await owned()
+    client.push({
+      update_id: next++,
+      edited_message: {
+        message_id: 5,
+        chat: { id: CHAT, type: 'private' },
+        edit_date: 1_900_000_100,
+        text: 'turn the lights off',
+      },
+    })
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(1)
+    })
+    expect(client.sent[0]?.text).toBe(EDITED_LINE)
+    expect(asked).toEqual([])
+  })
+
+  it('replies plainly to an update that fails, and the poller stays healthy', async () => {
+    const { service, store, client } = await owned()
+    client.push(text('/reset'))
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(1)
+    })
+    vi.spyOn(store, 'get').mockRejectedValueOnce(new Error('database is locked'))
+    client.push(text('/reset'))
+    await vi.waitFor(() => {
+      expect(client.sent).toHaveLength(2)
+    })
+    expect(client.sent[1]?.text).toBe(FAILED_LINE)
+    expect(service.status()).toMatchObject({ state: 'polling', failures: 0 })
+  })
+
+  it('parses leniently, and keeps an update it cannot read as its id', () => {
+    const updates = parseUpdates([
+      {
+        update_id: 1,
+        message: { message_id: 1, chat: { id: 9, type: 'private' }, date: 'x', story: {} },
+      },
+      { update_id: 2, edited_message: { chat: 'not a chat' } },
+      { update_id: 'three' },
+    ])
+    expect(updates.map((u) => u.update_id)).toEqual([1, 2])
+    expect(updates[0]?.message).toMatchObject({ message_id: 1, chat: { id: 9 } })
+    expect(updates[0]?.message?.date).toBeUndefined()
   })
 })
