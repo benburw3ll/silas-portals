@@ -229,6 +229,8 @@ async function startLocked(
       timeZone,
       closeOnSend: [BACK_ALERT.name],
       portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
+      // What went joins the owner's conversation (#208); alerts go only to the owner's chat.
+      noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
     })
     plugins = new PluginHost(registry, {
       bus,

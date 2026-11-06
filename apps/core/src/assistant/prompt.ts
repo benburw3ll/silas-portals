@@ -15,6 +15,7 @@ import { ownerSection } from '../ai/service.ts'
 import { mayOf, type MasterValues } from '../masters/masters.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
 import { ago, clockTime } from '../time.ts'
+import { withSent } from './notes.ts'
 import type { AssistantSettings } from './settings.ts'
 
 /** The assistant's own actions are filed under this id (reserved). */
@@ -316,7 +317,8 @@ export function claudeTools(
 /**
  * How each message reaches Claude: the owner's date and time, then the text (as in v0.1). A reply
  * first shows the earlier message it quotes, marked so it isn't read as the owner's words now.
- * An old message (#86, `sentAt`) also says when it was sent.
+ * An old message (#86, `sentAt`) also says when it was sent. What Silas sent since the last turn
+ * (#208) comes before what the owner wrote, marked as Silas's and as data.
  */
 export function userTurn(
   text: string,
@@ -326,6 +328,8 @@ export function userTurn(
   sentAt?: Date,
   /** The touched portals' daily lines and goals met (ADR-0025): they change during the day. */
   today?: string | null,
+  /** What Silas sent since the chat's last turn (#208, notes.ts `sentBlock`). */
+  sent?: string | null,
 ): string {
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
@@ -334,9 +338,13 @@ export function userTurn(
       ? `[${full(at)}]`
       : `[${full(at)}]\n[Sent ${full(sentAt)}, ${ago(at.getTime() - sentAt.getTime())} ago: it waited before core could answer. Changes wait for the owner's OK.]`) +
     (today === undefined || today === null ? '' : `\n${today}`)
-  if (quoted === undefined) return `${head}\n${text}`
-  const lines = quoted.split('\n').map((l) => `> ${l}`)
-  return `${head}\n[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
+  const lines = quoted?.split('\n').map((l) => `> ${l}`)
+  const said =
+    lines === undefined
+      ? text
+      : `[Replying to this earlier message:]\n${lines.join('\n')}\n[The reply:]\n${text}`
+  // What Silas sent since the last turn goes first, apart from what the owner wrote.
+  return `${head}\n${sent === undefined || sent === null ? said : withSent(sent, said)}`
 }
 
 /** What an old message's reply starts with (#86): when it was sent, and when it was answered. */

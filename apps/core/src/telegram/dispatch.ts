@@ -7,8 +7,9 @@
 // - Buttons whose data starts with "wc:" answer core's questions (confirm/service.ts), such as
 //   Run again on an update a stop or a crash cut off (#202).
 // Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
-// reply. A tool's chat photo goes to the chat before the assistant's answer. Logs record the
-// command's name, how it came and lengths, never the text.
+// reply. A tool's chat photo goes to the chat before the assistant's answer. A portal command's
+// reply, once sent, joins the owner's conversation as a note (#208), so "why?" has something to
+// refer to. Logs record the command's name, how it came and lengths, never the text.
 //
 // Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
 // press made while core was away, is "late": a question to Silas runs with every call that would
@@ -31,6 +32,7 @@ import {
   ALERT_CALLBACK,
   CORE_CALLBACK,
   deliver,
+  deliverReply,
   esc,
   md2html,
   sendReply,
@@ -170,7 +172,7 @@ export class TelegramDispatch {
       const t0 = performance.now()
       const name: LogName = { command: commandName(command), via: 'button' }
       try {
-        await deliver(this.#client, chat, await this.#run(chat, command, arg, signal), this.#log)
+        await this.#send(chat, await this.#run(chat, command, arg, signal))
       } catch (err) {
         await this.#failed(chat, name, err, t0, signal)
       }
@@ -319,7 +321,7 @@ export class TelegramDispatch {
     }
     // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to
     // run it again, and deliver logs it.
-    const sent = await deliver(this.#client, chat, reply, this.#log)
+    const sent = await this.#send(chat, reply)
     for (const next of after) await deliver(this.#client, chat, next, this.#log)
     this.#log.info(
       {
@@ -545,6 +547,18 @@ export class TelegramDispatch {
     return {
       text: `<b>Your rules</b>\n${list.join('\n')}\nSay "from now on …" to teach me a new one. ${WHERE}`,
     }
+  }
+
+  /**
+   * Sends a reply; true when it went out whole. A portal command's reply joins the owner's
+   * conversation as a note (#208) unless it surely didn't land.
+   */
+  async #send(chat: number, reply: Reply): Promise<boolean> {
+    const landed = await deliverReply(this.#client, chat, reply, this.#log)
+    if (reply.note !== undefined && landed !== 'no') {
+      await this.#assistant.noteSent('telegram', String(chat), reply.note)
+    }
+    return landed === 'yes'
   }
 
   async #failed(

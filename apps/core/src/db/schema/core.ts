@@ -127,12 +127,14 @@ export const assistantMessages = sqliteTable(
     channel: text('channel').notNull(),
     /** The chat within the channel: a Telegram chat id, or "hub". */
     chat: text('chat').notNull(),
-    role: text('role', { enum: ['user', 'assistant'] }).notNull(),
+    /** A question, an answer, or a note of what Silas sent outside a turn (#208). */
+    role: text('role', { enum: ['user', 'assistant', 'note'] }).notNull(),
     text: text('text').notNull(),
     at: text('at').notNull(),
     /**
-     * On an answer: the portal ids its turn used (#140), so a short follow-up keeps them. Null
-     * when it used none, on questions, and on rows from before.
+     * On an answer: the portal ids its turn used (#140), so a short follow-up keeps them; on a
+     * note, the portal that sent it (#208). Null when it used none, on questions, and on rows
+     * from before.
      */
     portals: text('portals', { mode: 'json' }).$type<string[]>(),
   },

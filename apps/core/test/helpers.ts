@@ -233,6 +233,7 @@ export async function testApp(
     timeZone,
     log,
     ...(opts.now === undefined ? {} : { now: opts.now }),
+    noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
   })
   const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const host = new PluginHost(registry, {
