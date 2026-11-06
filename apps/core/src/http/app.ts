@@ -115,6 +115,13 @@ export function createApp(deps: AppDeps): Hono {
         plugins: deps.host.registry.plugins,
         masters,
         toolsOff: () => new Set(Object.keys(deps.assistant.store.get().tools)),
+        clearToolsOff: async (actions) => {
+          const tools = deps.assistant.store.get().tools
+          if (!actions.some((name) => name in tools)) return
+          await deps.assistant.store.update({
+            tools: Object.fromEntries(Object.entries(tools).filter(([k]) => !actions.includes(k))),
+          })
+        },
       }),
     )
   }

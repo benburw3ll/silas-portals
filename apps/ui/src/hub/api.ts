@@ -232,6 +232,7 @@ export type AlertView = z.output<typeof AlertView>
 export const MasterView = z.object({
   id: z.string(),
   name: z.string(),
+  experimental: z.string().optional(),
   wants: z.array(
     z.object({
       field: z.string(),

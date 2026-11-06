@@ -14,6 +14,11 @@ export function masterRoutes(deps: {
   masters: MasterStore
   /** The actions switched off in the Assistant settings: they read as `never`. */
   toolsOff: () => ReadonlySet<string>
+  /**
+   * Takes the stored switch-offs of these actions out: the owner's choice in the masters card
+   * replaces them (it replaced the tool switches, ADR-0025).
+   */
+  clearToolsOff: (actions: readonly string[]) => Promise<void>
 }): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(ADMIN))
@@ -37,6 +42,7 @@ export function masterRoutes(deps: {
     if (!patch.success) return c.json({ error: 'invalid_input', issues: patch.error.issues }, 400)
     try {
       await deps.masters.update(plugin, patch.data)
+      await deps.clearToolsOff(Object.keys(patch.data.may ?? {}))
     } catch (err) {
       if (err instanceof MasterSettingError) {
         return c.json({ error: 'invalid_value', message: err.message }, 400)

@@ -78,7 +78,6 @@ export function AssistantPage() {
         <>
           <NameCard draft={draft} setDraft={setDraft} />
           <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
-          <ToolsCard view={view.data} draft={draft} setDraft={setDraft} />
           <LimitsCard draft={draft} setDraft={setDraft} />
           <TelegramCard />
           <AlertsCard />
@@ -233,44 +232,6 @@ function RulesCard({ draft, setDraft, coreRules }: DraftProps & { coreRules: str
         </ul>
       </Card>
     </>
-  )
-}
-
-function ToolsCard({ view, draft, setDraft }: DraftProps & { view: AssistantView }) {
-  const setTool = (action: string, on: boolean) => {
-    const others = Object.entries(draft.tools).filter(([name]) => name !== action)
-    setDraft({ ...draft, tools: Object.fromEntries(on ? others : [...others, [action, false]]) })
-  }
-  return (
-    <Card title="What it can do" accent="good">
-      <p className={styles.muted}>
-        Switch off anything the assistant shouldn’t do. The widgets themselves keep working. Saved
-        changes update the prompt below.
-      </p>
-      {view.groups.map((g) => (
-        <div key={g.key} className={styles.group} role="group" aria-label={g.name}>
-          <div className={styles.groupHead}>
-            <b>{g.name}</b>
-            <span className={styles.muted}>{g.about}</span>
-          </div>
-          {g.experimental !== undefined && (
-            <p className={styles.experimental}>experimental: {g.experimental}</p>
-          )}
-          {g.tools.map((t) => (
-            <label key={t.action} className={styles.line} title={t.description}>
-              <Toggle
-                checked={draft.tools[t.action] !== false}
-                label={t.label}
-                onChange={(on) => {
-                  setTool(t.action, on)
-                }}
-              />
-              {t.label}
-            </label>
-          ))}
-        </div>
-      ))}
-    </Card>
   )
 }
 
@@ -629,8 +590,8 @@ function MastersCard() {
   return (
     <Card title="Portal masters" accent="good">
       <p className={styles.muted}>
-        Auto runs; Ask waits for your OK when Silas starts a turn itself; Never is never offered. A
-        tool switched off above stays Never.
+        What Silas may do with each portal’s tools: Auto runs; Ask runs when you ask for it and
+        waits for your OK when Silas starts a turn itself; Never is never offered.
       </p>
       {masters.error !== null && <p className={styles.error}>{masters.error.message}</p>}
       {masters.data?.masters.map((m) => (
@@ -638,6 +599,9 @@ function MastersCard() {
           <div className={styles.groupHead}>
             <b>{m.name}</b>
           </div>
+          {m.experimental !== undefined && (
+            <p className={styles.experimental}>experimental: {m.experimental}</p>
+          )}
           {m.wants.map((w) =>
             w.kind === 'switch' ? (
               <label key={w.field} className={styles.line}>

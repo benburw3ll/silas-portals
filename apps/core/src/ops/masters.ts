@@ -64,11 +64,23 @@ export function setMaster(
     const plugin = find(id)
     try {
       await store.update(plugin, patch.data)
+      // The owner's choice replaces a stored tool switch-off, as in the hub.
+      const changed = Object.keys(patch.data.may ?? {})
+      const assistant = await AssistantStore.open(db, pino({ level: 'silent' }), () =>
+        new Date().toISOString().slice(0, 10),
+      )
+      const tools = assistant.get().tools
+      if (changed.some((name) => name in tools)) {
+        await assistant.update({
+          tools: Object.fromEntries(Object.entries(tools).filter(([k]) => !changed.includes(k))),
+        })
+      }
     } catch (err) {
       if (err instanceof MasterSettingError) throw new CliError(err.message)
       throw err
     }
-    return store.view(plugin, off)
+    const cleared = Object.keys(patch.data.may ?? {})
+    return store.view(plugin, new Set([...off].filter((k) => !cleared.includes(k))))
   })
 }
 

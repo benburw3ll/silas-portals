@@ -128,6 +128,8 @@ export type MasterPatch = z.output<typeof MasterPatch>
 export interface MasterView {
   id: string
   name: string
+  /** The plugin's note that it can break without notice, shown wherever portals are listed. */
+  experimental?: string
   wants: {
     field: string
     describe: string
@@ -181,22 +183,28 @@ export class MasterStore {
     return {
       id: plugin.manifest.id,
       name: plugin.manifest.name,
+      ...(plugin.manifest.experimental === undefined
+        ? {}
+        : { experimental: plugin.manifest.experimental }),
       wants: Object.entries(shape).map(([field, schema]) => ({
         field,
         describe: describedAs(schema) ?? field,
         value: wants[field] ?? null,
         ...(wantKind(schema) ?? { kind: 'number' as const }),
       })),
-      may: plugin.actions.map(({ contract: c }) => ({
-        action: c.name,
-        mutates: c.mutates,
-        may: mayOf({
+      // Only Silas's tools: `may` for an action that is no tool does nothing yet (#109, #157).
+      may: plugin.actions
+        .filter((a) => a.contract.tool)
+        .map(({ contract: c }) => ({
+          action: c.name,
           mutates: c.mutates,
-          shipped: master.may?.[c.name],
-          owner: values.may[c.name],
-          toolOff: toolsOff.has(c.name),
-        }),
-      })),
+          may: mayOf({
+            mutates: c.mutates,
+            shipped: master.may?.[c.name],
+            owner: values.may[c.name],
+            toolOff: toolsOff.has(c.name),
+          }),
+        })),
       nudges: (master.nudges ?? []).map((n) => ({
         name: n.name,
         title: n.title,
@@ -226,9 +234,11 @@ export class MasterStore {
       next.wants = without(next.wants, field)
       if (value !== null) next.wants[field] = value
     }
-    const actions = new Set(plugin.actions.map((a) => a.contract.name))
+    const actions = new Set(
+      plugin.actions.filter((a) => a.contract.tool).map((a) => a.contract.name),
+    )
     for (const [action, level] of Object.entries(patch.may ?? {})) {
-      if (!actions.has(action)) throw new MasterSettingError(`"${action}" isn't one of its actions`)
+      if (!actions.has(action)) throw new MasterSettingError(`"${action}" isn't one of its tools`)
       next.may = without(next.may, action)
       if (level !== null) next.may[action] = level
     }
@@ -306,6 +316,9 @@ export function renderMaster(input: {
  * allows, an equal share of `total`. A longer text is cut at a line end (or, one line, at the
  * limit) and the plugin's id logged, never the text.
  */
+/** The texts already reported cut since core started: each is logged once, not every turn. */
+const reported = new Set<string>()
+
 export function fit(
   parts: readonly { id: string; text: string }[],
   limits: { one: number; total: number },
@@ -315,7 +328,11 @@ export function fit(
   const each = Math.min(limits.one, Math.floor(limits.total / Math.max(parts.length, 1)))
   return parts.map(({ id, text }) => {
     if (text.length <= each) return text
-    log.warn({ plugin: id, limit: each }, `${what} cut to its limit`)
+    const key = `${what}:${id}:${String(each)}`
+    if (!reported.has(key)) {
+      reported.add(key)
+      log.warn({ plugin: id, limit: each }, `${what} cut to its limit`)
+    }
     const head = text.slice(0, each)
     const end = head.lastIndexOf('\n')
     return end > 0 ? head.slice(0, end) : head.slice(0, Math.max(each - 1, 0)) + '…'

@@ -14,7 +14,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { masterPresenceProblems } from '../../../scripts/lib/check-plugins.ts'
 import type { FakeReply } from '../src/ai/fake-client.ts'
-import { MASTERS_CHARS } from '../src/masters/masters.ts'
+import { pino } from 'pino'
+import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
+import type { Logger } from '../src/log.ts'
+import { MASTERS_CHARS, MasterStore, todayPart } from '../src/masters/masters.ts'
 import { testApp } from './helpers.ts'
 
 let ran: string[] = []
@@ -146,6 +149,69 @@ describe('may at run time', () => {
     })
     expect(r.status).toBe(200)
     expect(await app.assistant.may('lights.set')).toBe('auto')
+  })
+})
+
+describe('the owner’s side', () => {
+  it('refuses a held call set to never when Run is pressed', async () => {
+    const call = vi.fn()
+    const run = heldHandler({
+      host: { call },
+      may: () => Promise.resolve('never'),
+      log: pino({ level: 'silent' }),
+    })
+    const payload = { calls: [{ action: 'lights.set', label: 'Lights', input: {} }] }
+    const text = await run(payload, 'run', { signal: AbortSignal.timeout(1_000) } as never)
+    expect(text).toMatch(/not run, the owner set it to Never/)
+    expect(call).not.toHaveBeenCalled()
+    expect(HELD_KIND).toBe('held')
+  })
+
+  it('lets only admins read or change the masters', async () => {
+    const { app } = await setup([portal('lights', defineMaster({}))])
+    const widget = (await app.tokens.create('widget:lights', ['plugin:lights'])).token
+    expect((await app.call('GET', '/v1/masters', { token: widget })).status).toBe(403)
+    const body = { may: { 'lights.set': 'auto' } }
+    expect((await app.call('PATCH', '/v1/masters/lights', { token: widget, body })).status).toBe(
+      403,
+    )
+    expect(await app.assistant.may('lights.set')).toBe('ask')
+  })
+
+  it('leaves out a late or failing hook, logging its plugin id only', async () => {
+    const warn = vi.fn()
+    const log = { warn } as unknown as Logger
+    const failing = definePlugin({
+      manifest: defineManifest({
+        id: 'failing',
+        name: 'Failing',
+        version: '0.1.0',
+        description: 'Fails.',
+        apiVersion: 1,
+        master: defineMaster({}),
+      }),
+      knows: {
+        dailyLine: () => {
+          throw new Error('private detail')
+        },
+      },
+    })
+    const late = definePlugin({
+      manifest: { ...failing.manifest, id: 'late', name: 'Late' },
+      knows: { dailyLine: () => new Promise<string>(() => undefined) },
+    })
+    const fine = portal('fine', defineMaster({}), 'All good.')
+    const text = await todayPart(
+      { host: { context: () => ({}) as never }, log, masters: new MasterStore(null) },
+      [failing, late, fine],
+      '2030-03-04',
+    )
+    expect(text).toBe('[Today in these areas:]\n- Fine: All good.')
+    const logged: unknown[] = warn.mock.calls.map((args: unknown[]) => args[0])
+    expect(logged).toHaveLength(2)
+    expect(logged[0]).toEqual({ plugin: 'failing', err: 'Error' })
+    expect(logged[1]).toMatchObject({ plugin: 'late' })
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private detail/)
   })
 })
 
