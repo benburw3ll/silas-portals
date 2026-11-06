@@ -7,14 +7,17 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
+import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Scrubber } from '../src/secrets/scrubber.ts'
+import { SecretStore } from '../src/secrets/store.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
-import { TelegramNotConfigured } from '../src/telegram/client.ts'
+import { TelegramError, TelegramNotConfigured, telegramClient } from '../src/telegram/client.ts'
 import { PluginCommands, toTelegram } from '../src/telegram/commands.ts'
 import { commandName, TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { md2html, PART_CHARS, sendReply, split } from '../src/telegram/format.ts'
-import { TelegramService } from '../src/telegram/service.ts'
+import { TelegramService, type TelegramStatus } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
 import { setTelegramMode, setTelegramProfile, telegramStatus } from '../src/ops/telegram.ts'
 import { startCore } from '../src/core.ts'
@@ -45,8 +48,35 @@ const press = (data: string, chat = CHAT): TgUpdate => ({
 
 const noWait = () => Promise.resolve()
 
+const START = Date.UTC(2030, 0, 1)
+
+/**
+ * A clock the test owns, so minutes of failed polls pass at once: every wait the poller asks
+ * for is noted in `waits` and moves the clock on by that much.
+ */
+function testClock() {
+  const clock = {
+    waits: [] as number[],
+    elapsed: 0,
+    /** Called at the start of each wait, while the poller is in its failed state. */
+    onWait: () => {},
+    at: (ms: number) => new Date(START + ms).toISOString(),
+    now: () => new Date(START + clock.elapsed),
+    sleep: (ms: number) => {
+      clock.onWait()
+      clock.waits.push(ms)
+      clock.elapsed += ms
+      return Promise.resolve()
+    },
+  }
+  return clock
+}
+
 /** A service over a test app's fake client and store, switched on, with the waits removed. */
-async function serviceFor(t: TestApp, opts: { client?: FakeTelegramClient } = {}) {
+async function serviceFor(
+  t: TestApp,
+  opts: { client?: FakeTelegramClient; clock?: ReturnType<typeof testClock> } = {},
+) {
   const client = opts.client ?? t.fakeTelegram
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on' })
@@ -56,7 +86,8 @@ async function serviceFor(t: TestApp, opts: { client?: FakeTelegramClient } = {}
     store,
     dispatch: new TelegramDispatch({ client, assistant: t.assistant, log: silentLogger() }),
     log: silentLogger(),
-    sleep: noWait,
+    sleep: opts.clock?.sleep ?? noWait,
+    ...(opts.clock === undefined ? {} : { now: opts.clock.now }),
   })
   return { service, store, client }
 }
@@ -148,45 +179,129 @@ describe('Telegram polling', () => {
     expect(t.fakeAi.requests).toEqual([])
   })
 
-  it('backs off on 409 conflicts, then stops instead of fighting the other poller', async () => {
+  /** Starts a poller on a test clock, with `outage` failing its polls, and notes each wait. */
+  async function failingPoller(outage: (elapsed: number) => Error | undefined) {
     const t = await testApp()
-    const { service, client } = await serviceFor(t)
-    client.fail('getUpdates', 409, 'Conflict: terminated by other getUpdates request', 5)
+    const clock = testClock()
+    const { service, store, client } = await serviceFor(t, { clock })
+    await store.update({ chatId: CHAT })
+    const during: TelegramStatus[] = []
+    clock.onWait = () => during.push(service.status())
+    client.outage = (method) => (method === 'getUpdates' ? outage(clock.elapsed) : undefined)
     await started(service)
-    await vi.waitFor(() => {
-      expect(service.status().state).toBe('conflict')
-    })
-    expect(client.calls.filter((c) => c.method === 'getUpdates')).toHaveLength(5)
-    expect(service.status()).toMatchObject({
-      lastErrorCode: 409,
+    /** Resolves once the poller has taken a message again and answered it. */
+    const answers = async () => {
+      client.push(text('/reset'))
+      await vi.waitFor(() => {
+        expect(client.sent).toHaveLength(1)
+      })
+    }
+    const polls = () => client.calls.filter((c) => c.method === 'getUpdates').length
+    return { service, clock, during, answers, polls }
+  }
+  const MINUTE = 60_000
+
+  it('keeps trying through five minutes of 409 conflicts, then polls again with no restart', async () => {
+    const { service, clock, during, answers, polls } = await failingPoller((elapsed) =>
+      elapsed < 5 * MINUTE
+        ? new TelegramError('getUpdates', 409, 'Conflict: terminated by other getUpdates request')
+        : undefined,
+    )
+    await answers()
+    // Four quick tries, then one a minute: eight failed polls in five minutes, not a tight loop.
+    expect(clock.waits).toEqual([5_000, 10_000, 20_000, 40_000, MINUTE, MINUTE, MINUTE, MINUTE])
+    expect(polls()).toBeLessThanOrEqual(clock.waits.length + 2)
+    expect(new Set(during.map((s) => s.state))).toEqual(new Set(['conflict']))
+    expect(during[0]).toMatchObject({
       reason: expect.stringMatching(/another poller/) as unknown,
+      lastErrorCode: 409,
+      failures: 1,
+      stateSince: clock.at(0),
+      retryAt: clock.at(5_000),
+    })
+    expect(service.status()).toMatchObject({
+      state: 'polling',
+      reason: null,
+      failures: 0,
+      retryAt: null,
+      lastPollAt: clock.at(clock.elapsed),
     })
   })
 
-  it('a conflict that clears in time is forgotten, and other errors retry', async () => {
-    const t = await testApp()
-    const { service, store, client } = await serviceFor(t)
-    await store.update({ chatId: CHAT })
-    client.fail('getUpdates', 409, 'Conflict', 3)
-    client.fail('getUpdates', 502, 'Bad Gateway', 1)
-    await started(service)
-    client.push(text('/reset'))
-    await vi.waitFor(() => {
-      expect(client.sent).toHaveLength(1)
+  it('names a missing and a refused token, and looks again once a minute', async () => {
+    const { service, clock, during, answers } = await failingPoller((elapsed) =>
+      elapsed < 2 * MINUTE
+        ? new TelegramNotConfigured('No "telegram.dev-bot-token" bot token is stored.')
+        : elapsed < 5 * MINUTE
+          ? new TelegramError('getUpdates', 401, 'Unauthorized')
+          : undefined,
+    )
+    await answers()
+    expect(clock.waits).toEqual([MINUTE, MINUTE, MINUTE, MINUTE, MINUTE])
+    expect(during.map((s) => s.state)).toEqual([
+      'no-token',
+      'no-token',
+      'unauthorized',
+      'unauthorized',
+      'unauthorized',
+    ])
+    expect(during[2]).toMatchObject({
+      reason: 'Telegram refused the "telegram.dev-bot-token" bot token (401)',
+      lastErrorCode: 401,
+      stateSince: clock.at(2 * MINUTE),
     })
     expect(service.status().state).toBe('polling')
   })
 
-  it('stops when no bot token is stored', async () => {
+  it('waits as long as a 429 asks, and backs off from other errors up to a minute', async () => {
+    const failures = [
+      new TelegramError('getUpdates', 429, 'Too Many Requests: retry after 90', 90),
+      new TelegramError('getUpdates', 429, 'Too Many Requests: retry after 3', 3),
+      ...Array.from({ length: 4 }, () => new TelegramError('getUpdates', 502, 'Bad Gateway')),
+    ]
+    const { service, clock, during, answers } = await failingPoller(() => failures.shift())
+    await answers()
+    // Telegram's 90 seconds beat core's 5; core's 10 beat Telegram's 3; then 20, 40 and a minute.
+    expect(clock.waits).toEqual([90_000, 10_000, 20_000, 40_000, MINUTE, MINUTE])
+    expect(during.map((s) => [s.state, s.reason])).toEqual([
+      ['rate-limited', 'Telegram asked core to slow down (429)'],
+      ['rate-limited', 'Telegram asked core to slow down (429)'],
+      ...Array.from({ length: 4 }, () => ['error', 'polling failed (502)']),
+    ])
+    expect(service.status()).toMatchObject({ state: 'polling', lastErrorCode: 502 })
+  })
+
+  it('the real client reads the token on every call, and carries the wait Telegram asks for', async () => {
     const t = await testApp()
-    const client = new FakeTelegramClient()
-    client.getUpdates = () =>
-      Promise.reject(new TelegramNotConfigured('No "telegram.dev-bot-token" bot token is stored.'))
-    const { service } = await serviceFor(t, { client })
-    await started(service)
-    await vi.waitFor(() => {
-      expect(service.status().state).toBe('no-token')
+    const secrets = await SecretStore.open(t.db, randomBytes(32), new Scrubber())
+    const name = 'telegram.dev-bot-token'
+    const client = telegramClient(secrets, name, new Scrubber())
+    const urls: string[] = []
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      urls.push(String(input instanceof Request ? input.url : input))
+      return Promise.resolve(
+        urls.length === 1
+          ? Response.json(
+              { ok: false, error_code: 429, description: 'slow', parameters: { retry_after: 7 } },
+              { status: 429 },
+            )
+          : Response.json({ ok: true, result: [] }),
+      )
     })
+    try {
+      const { signal } = new AbortController()
+      await secrets.set(name, ['first', 'synthetic', 'token'].join('-'))
+      await expect(client.getUpdates(0, 0, signal)).rejects.toMatchObject({
+        code: 429,
+        retryAfter: 7,
+      })
+      // A token replaced while core runs (`cli secrets set`) is used by the very next call.
+      await secrets.set(name, ['second', 'synthetic', 'token'].join('-'))
+      expect(await client.getUpdates(0, 0, signal)).toEqual([])
+      expect(urls[1]).toContain(['second', 'synthetic', 'token'].join('-'))
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
 
@@ -458,6 +573,10 @@ describe('Telegram in a running core', () => {
       reason: null,
       lastUpdateAt: null,
       lastErrorCode: null,
+      stateSince: null,
+      lastPollAt: null,
+      failures: 0,
+      retryAt: null,
     })
   })
 

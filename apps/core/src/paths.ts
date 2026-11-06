@@ -14,6 +14,8 @@ export interface Paths {
   backups: string
   /** Written once core listens: port, pid and API version, for the shell and dev tools. */
   coreFile: string
+  /** Held by the one core running on this home (home-lock.ts); always empty. */
+  lockFile: string
   /** Master key for SILAS_KEY_PROVIDER=file (dev and tests only). */
   devMasterKey: string
 }
@@ -28,6 +30,7 @@ export function resolvePaths(home: string): Paths {
     blobs: join(home, 'blobs'),
     backups: join(home, 'backups'),
     coreFile: join(home, 'core.json'),
+    lockFile: join(home, 'core.lock'),
     devMasterKey: join(home, 'dev-master.key'),
   }
 }
