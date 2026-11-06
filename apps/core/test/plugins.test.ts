@@ -23,7 +23,14 @@ import { listPlugins } from '../src/ops/plugins.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { strictSchema, toClaudeTool, toolName } from '../src/plugins/tools.ts'
-import { examplePlugin, fakeAi, silentLogger, testConfig, testProfile } from './helpers.ts'
+import {
+  examplePlugin,
+  fakeAi,
+  MemoryLedger,
+  silentLogger,
+  testConfig,
+  testProfile,
+} from './helpers.ts'
 
 const manifest = (id: string) =>
   defineManifest({
@@ -264,6 +271,87 @@ describe('PluginHost.call', () => {
 
   it('treats ActionError from the SDK as expected', () => {
     expect(new ActionError('x', 'y')).toBeInstanceOf(Error)
+  })
+})
+
+describe('ctx.ai during an action call (#138)', () => {
+  const question = { maxTokens: 50, messages: [{ role: 'user' as const, content: 'hi' }] }
+
+  /** An action that reaches ctx.ai through a helper, after waiting on `gate` when asked to. */
+  function setup(gate: Promise<unknown> = Promise.resolve()) {
+    const think = async (ctx: PluginContext) => (await ctx.ai.ask(question)).text
+    const thinker = plugin('thinker', {
+      actions: [
+        implement(
+          defineAction({
+            name: 'thinker.think',
+            description: 'test',
+            input: z.object({ wait: z.boolean().default(false) }),
+            output: z.object({ text: z.string() }),
+          }),
+          async ({ wait }, ctx) => {
+            if (wait) await gate
+            return { text: await think(ctx) }
+          },
+        ),
+      ],
+    })
+    const ledger = new MemoryLedger()
+    const { ai, fake } = fakeAi({ ledger, respond: () => ({ text: 'thought' }) })
+    const host = new PluginHost(new PluginRegistry([thinker]), {
+      bus: new EventBus(silentLogger()),
+      log: silentLogger(),
+      ai,
+      profile: () => testProfile(),
+    })
+    return { host, ai, fake, ledger }
+  }
+
+  it('refuses AI for an assistant tool, MCP or automation, even through a helper', async () => {
+    const { host, fake, ledger } = setup()
+    for (const via of ['assistant', 'mcp', 'automation'] as const) {
+      expect(await host.call('thinker.think', {}, { via })).toEqual({
+        ok: false,
+        status: 500,
+        error: 'action_failed',
+      })
+    }
+    // Refused before anything was reserved, sent or recorded.
+    expect(fake.requests).toEqual([])
+    expect(ledger.entries).toEqual([])
+    for (const via of ['http', 'command', undefined] as const) {
+      expect(await host.call('thinker.think', {}, via === undefined ? {} : { via })).toEqual({
+        ok: true,
+        output: { text: 'thought' },
+      })
+    }
+    expect(ledger.entries.map((e) => e.source)).toEqual([
+      'core:thinker',
+      'core:thinker',
+      'core:thinker',
+    ])
+  })
+
+  it('names the action and the caller, and still answers usage', async () => {
+    const { ai } = setup()
+    const tool = ai.forPlugin('thinker', new AbortController().signal, {
+      action: 'thinker.think',
+      via: 'assistant',
+    })
+    const refusal = 'thinker.think asked for AI during an assistant tool call.'
+    await expect(tool.ask(question)).rejects.toThrow(refusal)
+    await expect(tool.askJson(z.object({ a: z.string() }), question)).rejects.toThrow(refusal)
+    expect(await tool.usage()).toMatchObject({ todayCalls: 0 })
+  })
+
+  it('does not leak: a widget call made while a tool call waits still gets its AI', async () => {
+    const gate = Promise.withResolvers<undefined>()
+    const { host, fake } = setup(gate.promise)
+    const tool = host.call('thinker.think', { wait: true }, { via: 'assistant' })
+    expect(await host.call('thinker.think', {})).toEqual({ ok: true, output: { text: 'thought' } })
+    gate.resolve(undefined)
+    expect(await tool).toMatchObject({ ok: false, error: 'action_failed' })
+    expect(fake.requests).toHaveLength(1)
   })
 })
 

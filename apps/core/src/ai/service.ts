@@ -21,6 +21,7 @@ import {
 } from '@silas/sdk'
 import { z } from 'zod'
 import type { Logger } from '../log.ts'
+import type { CallSite, CallVia } from '../plugins/host.ts'
 import { strictSchema, toJsonSchema } from '../plugins/tools.ts'
 import { Semaphore } from '../semaphore.ts'
 import type { Budget } from './budget.ts'
@@ -123,6 +124,16 @@ type Format = Anthropic.JSONOutputFormat
 
 type Owner = Pick<OwnerProfile, 'name' | 'aboutMe'>
 
+/**
+ * The calls whose actions may not use AI (#138): one model, Silas, does the thinking, and a
+ * tool only returns data or makes the change; an automation runs with no AI at all.
+ */
+const NO_AI: Partial<Record<CallVia, string>> = {
+  assistant: 'an assistant tool call',
+  mcp: 'an MCP tool call',
+  automation: 'an automation',
+}
+
 /** One call made and recorded: the API's message and what it cost. */
 interface Called {
   message: Anthropic.Message
@@ -162,11 +173,29 @@ export class AiService {
     return this.#budget
   }
 
-  /** What a plugin's context gets: calls are charged to the plugin and end with `signal`. */
-  forPlugin(pluginId: string, signal: AbortSignal): PluginAi {
+  /**
+   * What a plugin's context gets: calls are charged to the plugin and end with `signal`. During
+   * an action call made for an assistant tool, an MCP tool or an automation (`call`), ask and
+   * askJson refuse before anything is reserved: that is a bug in the action, not the owner's.
+   */
+  forPlugin(pluginId: string, signal: AbortSignal, call?: CallSite): PluginAi {
+    const during = call === undefined ? undefined : NO_AI[call.via]
+    const allowed = () => {
+      if (call !== undefined && during !== undefined) {
+        throw new Error(
+          `${call.action} asked for AI during ${during}. Tools return data and never call AI themselves: Silas does the thinking.`,
+        )
+      }
+    }
     return {
-      ask: (request) => this.ask(pluginId, request, signal),
-      askJson: (schema, request) => this.askJson(pluginId, schema, request, signal),
+      ask: async (request) => {
+        allowed()
+        return await this.ask(pluginId, request, signal)
+      },
+      askJson: async (schema, request) => {
+        allowed()
+        return await this.askJson(pluginId, schema, request, signal)
+      },
       usage: async () => {
         const { spend, caps } = await this.#budget.status()
         const { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd, warnPct } = caps

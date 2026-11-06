@@ -168,6 +168,15 @@ describe('ending a day (v0.1’s End-Day)', () => {
     expect(findDue(plan, '2026-03-02', 'Wed', 'vitamin')?.text).toBe('Vitamin D (1 cap)')
     expect(findDue(plan, '2026-03-02', 'Tue', 'vitamin')).toBeUndefined()
   })
+
+  it('prefers an item named exactly over an earlier one that contains the words', () => {
+    const cakesFirst = {
+      ...plan,
+      groups: [{ name: 'Snack', items: [{ id: 'c1', text: 'Rice cakes (2)' }] }, ...plan.groups],
+    }
+    expect(findDue(cakesFirst, '2026-03-02', 'Wed', 'rice (1 cup)')?.text).toBe('Rice (1 cup)')
+    expect(findDue(cakesFirst, '2026-03-02', 'Wed', 'rice')?.text).toBe('Rice cakes (2)')
+  })
 })
 
 describe('the plan’s ids', () => {

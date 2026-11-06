@@ -86,10 +86,28 @@ export function streak(perfect: ReadonlySet<string>, week: string, cur: Day): nu
   return n
 }
 
-/** v0.1's "check": the first item due today whose text contains the words, any case. */
-export function findDue(plan: Plan, week: string, day: Day, words: string): Entry | undefined {
+/**
+ * What `words` names in a list, any case: the entries one of whose names is exactly the words,
+ * and those one of whose names contains them. /check takes the first of either; meal.change_plan
+ * refuses words that fit more than one.
+ */
+export function textMatches<T>(
+  list: readonly T[],
+  words: string,
+  names: (t: T) => readonly string[],
+): { exact: T[]; part: T[] } {
   const q = words.toLowerCase()
-  return dueOn(plan, week, day).find((e) => e.text.toLowerCase().includes(q))
+  const lower = (t: T) => names(t).map((n) => n.toLowerCase())
+  return {
+    exact: list.filter((t) => lower(t).some((n) => n === q)),
+    part: list.filter((t) => lower(t).some((n) => n.includes(q))),
+  }
+}
+
+/** v0.1's "check": the item due today named exactly, else the first that contains the words. */
+export function findDue(plan: Plan, week: string, day: Day, words: string): Entry | undefined {
+  const { exact, part } = textMatches(dueOn(plan, week, day), words, (e) => [e.text])
+  return exact[0] ?? part[0]
 }
 
 /** The local time as v0.1 writes it ((Get-Date).ToString('s')): "2026-11-04T08:12:33". */

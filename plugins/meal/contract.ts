@@ -1,6 +1,8 @@
 // Meal's public contract: what its widget, the assistant and HTTP callers see. No server code
-// here, so the widget imports it too. The six tools keep v0.1's names (meal_today … meal_ask) and
-// result shapes, so the assistant reads them as before.
+// here, so the widget imports it too. v0.1's six tools keep their action names (meal.today …
+// meal.ask) and result shapes. Silas's tools return data and never call AI (#138), so meal.ask
+// and meal.edit_plan are no longer tools: they stay for the widget and /plan, and Silas uses
+// meal.history and meal.change_plan.
 import { defineAction, defineEvent } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -66,11 +68,105 @@ export const check = defineAction({
 export const editPlan = defineAction({
   name: 'meal.edit_plan',
   description:
-    'Meal plan: change the meal plan itself with a plain-language edit ("swap chicken for turkey in meal 3"). Uses AI.',
+    'Meal plan: Claude rewrites the plan from a plain-language edit ("swap chicken for turkey in meal 3"), for the widget\'s edit box and /plan. Silas changes the plan with meal_change_plan.',
   input: z.object({ change: z.string().min(1).max(1000).describe('The change to make') }),
   output: Result,
   mutates: true,
+  tool: false,
   timeoutMs: 180_000,
+})
+
+/** How many ended days meal.history looks at by default, and at most. */
+export const HISTORY_DAYS = 30
+export const HISTORY_MAX_DAYS = 120
+
+export const CHANGE_OPS = [
+  'add_item',
+  'remove_item',
+  'rename_item',
+  'move_item',
+  'add_group',
+  'remove_group',
+  'set_split',
+  'add_pin',
+  'remove_pin',
+  'reschedule_pin',
+] as const
+
+const Name = z.string().min(1).max(200)
+
+export const changePlan = defineAction({
+  name: 'meal.change_plan',
+  description:
+    "Meal plan: change the plan itself, one or more changes saved together (all or none). Name items and pins by their text as meal_plan shows it; a distinctive part is enough when only one matches. Fields per op: add_item (group, text), remove_item (item), rename_item (item, text: the new text, amount included), move_item (item, group), add_group (group), remove_group (group: its items go too), set_split (split: the training split's day names in order), add_pin (text, then days or everyDays, counted from today), remove_pin (item), reschedule_pin (item, then days or everyDays, counted from today). A swap is a rename_item. Returns a one-line summary.",
+  input: z.object({
+    changes: z
+      .array(
+        z.object({
+          op: z.enum(CHANGE_OPS),
+          item: Name.optional().describe('The item or pin to change, as meal_plan shows it'),
+          text: Name.optional().describe('The new item or pin text, with its amount or dose'),
+          group: Name.optional().describe('The meal group to add to, move to, add or remove'),
+          split: z.array(Name).min(1).max(14).optional().describe('The training split, in order'),
+          days: z.array(Day).min(1).max(7).optional().describe('Weekdays a pin is due'),
+          everyDays: z.int().min(1).max(365).optional().describe('A pin due every so many days'),
+        }),
+      )
+      .min(1)
+      .max(20),
+  }),
+  output: Result,
+  mutates: true,
+})
+
+export const history = defineAction({
+  name: 'meal.history',
+  description:
+    "Meal plan: adherence stats over ended days, for questions about streaks, misses, consistency and trends. Perfect days and the streak, each item's done-of-due count, the items missed most, a weekday pattern and the training days. Defaults to the last 30 ended days; at most 120. For today's checklist use meal_today.",
+  input: z.object({
+    from: z.iso.date().optional().describe('First day (YYYY-MM-DD); the last 30 days if left out'),
+    to: z.iso.date().optional().describe('Last day (YYYY-MM-DD); the last ended day if left out'),
+  }),
+  output: z.object({
+    ok: z.boolean(),
+    /** The ended days looked at: the first and last date, and how many. */
+    from: z.iso.date().nullable(),
+    to: z.iso.date().nullable(),
+    days: z.number(),
+    /** Ended days in the range left out because only the latest HISTORY_MAX_DAYS count. */
+    leftOut: z.number(),
+    perfectDays: z.number(),
+    /** Perfect days in a row up to the day in progress, as the widget shows it. */
+    streak: z.number(),
+    /** The longest run of perfect days in the range. */
+    bestStreak: z.number(),
+    /** Each item ("Group: item"): the days it was done of the days it was due. */
+    items: z.array(
+      z.object({
+        item: z.string(),
+        done: z.number(),
+        due: z.number(),
+        optional: z.boolean().optional(),
+      }),
+    ),
+    /** Items in the history beyond the first 60, left out of `items`. */
+    moreItems: z.number(),
+    /** The non-optional items missed most, most first (at most 5). */
+    missedMost: z.array(z.object({ item: z.string(), missed: z.number() })),
+    /** Per weekday: ended days, perfect ones, and non-optional items done of due. */
+    weekdays: z.array(
+      z.object({
+        day: Day,
+        days: z.number(),
+        perfect: z.number(),
+        done: z.number(),
+        due: z.number(),
+      }),
+    ),
+    /** Days with any training, and how often each split day was trained. */
+    trainedDays: z.number(),
+    training: z.array(z.object({ split: z.string(), days: z.number() })),
+  }),
 })
 
 export const endDay = defineAction({
@@ -85,9 +181,10 @@ export const endDay = defineAction({
 export const ask = defineAction({
   name: 'meal.ask',
   description:
-    "Meal plan AI: analysis of diet adherence over past days (streaks, what gets missed, consistency, trends). Uses AI. For today's checklist use meal_today instead.",
+    "Meal plan: Claude answers a question about adherence over past days, for the widget's Ask panel. Silas uses meal_history.",
   input: z.object({ question: z.string().min(1).max(1000).describe('The question, in full') }),
   output: z.object({ ok: z.boolean(), answer: z.string() }),
+  tool: false,
   timeoutMs: 120_000,
 })
 

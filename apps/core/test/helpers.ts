@@ -163,6 +163,8 @@ export interface TestApp {
   db: Db
   tokens: TokenRegistry
   host: PluginHost
+  /** Core's secret store, which plugins see through ctx.secrets. */
+  secrets: SecretStore
   bus: EventBus
   scheduler: Scheduler
   ai: AiService
@@ -228,12 +230,14 @@ export async function testApp(
     log,
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
+  const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const host = new PluginHost(registry, {
     bus,
     log,
     ai,
     profile: () => profile.get(),
     db: db.plugins,
+    secrets,
     alerts,
     extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
   })
@@ -251,7 +255,7 @@ export async function testApp(
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
     db,
-    secrets: await SecretStore.open(db, randomBytes(32), scrubber),
+    secrets,
     scrubber,
     assistant,
     log,
@@ -294,6 +298,7 @@ export async function testApp(
     db,
     tokens,
     host,
+    secrets,
     bus,
     scheduler,
     ai,

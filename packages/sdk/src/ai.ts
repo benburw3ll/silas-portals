@@ -94,7 +94,9 @@ export interface AiUsageStatus {
 /**
  * Claude, as core offers it to plugins: every call is priced, counted against the AI caps and
  * logged under the plugin's id. Expected failures (a cap reached, no API key, Claude down) are
- * ActionErrors, so an action that lets them through gives its caller a clear message.
+ * ActionErrors, so an action that lets them through gives its caller a clear message. During a
+ * call made for an assistant tool, an MCP tool or an automation, ask and askJson throw (a plain
+ * Error, a bug in the action): there Silas does the thinking, and tools only return data (#138).
  */
 export interface PluginAi {
   ask(request: AiRequest): Promise<AiReply>

@@ -43,7 +43,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 - **A photo for the chat:** a top-level `chatPhoto: ChatPhoto` in an action's output is sent to the Telegram chat when the assistant calls it, and Claude sees a note instead of the bytes.
 - **Action options:**
   - `mutates: true` for anything that changes state;
-  - `tool: false` for actions Claude should never call (for example, actions that call the AI themselves);
+  - `tool: false` for actions Claude should never call. An action that calls `ctx.ai` must be one: core refuses `ctx.ai` during an assistant tool, MCP or automation call (#138), so give Silas a tool that returns data instead;
   - `timeoutMs` for slow ones (30 s by default).
 - **Events:** retained by default, so a widget that opens late gets the last value; set `retain: false` for one-off signals. Payloads are checked on emit.
 - **Times:** ISO strings (`z.iso.datetime()`), in UTC. For daily records, store `ctx.dayOf()` alongside.

@@ -26,6 +26,19 @@ import type { LoopbackService } from './loopback.ts'
 import type { PluginRegistry } from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
+/**
+ * Whom an action call is for (#138). A widget or HTTP call, a Telegram command and an alert
+ * button may use AI. An assistant tool, an MCP tool and an automation may not: there Silas does
+ * the thinking (or no AI at all), and the action only returns data or makes the change.
+ */
+export type CallVia = 'http' | 'command' | 'assistant' | 'mcp' | 'automation'
+
+/** One action call as its plugin's context knows it. */
+export interface CallSite {
+  action: string
+  via: CallVia
+}
+
 /** Actions that aren't a compiled-in plugin's: v0.1's through the bridge, and the assistant's. */
 export interface ActionSource {
   readonly actions: readonly ActionImpl[]
@@ -130,8 +143,12 @@ export class PluginHost {
     )
   }
 
-  /** The context one plugin's code runs with. */
-  context(pluginId: string, signal: AbortSignal): PluginContext {
+  /**
+   * The context one plugin's code runs with. `call` is the action call it serves, when it serves
+   * one; its `via` travels with this context alone, so it decides what ctx.ai allows for this
+   * call and nothing else.
+   */
+  context(pluginId: string, signal: AbortSignal, call?: CallSite): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     return {
       log: this.#log.child({ plugin: pluginId }),
@@ -148,7 +165,7 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
       },
-      ai: this.#ai.forPlugin(pluginId, signal),
+      ai: this.#ai.forPlugin(pluginId, signal, call),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
       secrets:
@@ -163,11 +180,14 @@ export class PluginHost {
     }
   }
 
-  /** Validates the input, runs the action under its time limit and validates its result. */
+  /**
+   * Validates the input, runs the action under its time limit and validates its result. `via`
+   * says whom the call is for; a widget or HTTP call when not given.
+   */
   async call(
     name: string,
     input: unknown,
-    opts: { signal?: AbortSignal } = {},
+    opts: { signal?: AbortSignal; via?: CallVia } = {},
   ): Promise<ActionOutcome> {
     const action = this.action(name)
     if (action === undefined) return { ok: false, status: 404, error: 'unknown_action' }
@@ -186,7 +206,8 @@ export class PluginHost {
     const t0 = performance.now()
     const ms = () => Math.round(performance.now() - t0)
     try {
-      const result = await abortable(action.run(parsed.data, this.context(owner, signal)), signal)
+      const ctx = this.context(owner, signal, { action: name, via: opts.via ?? 'http' })
+      const result = await abortable(action.run(parsed.data, ctx), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
         // Paths and codes only: the values could be personal.

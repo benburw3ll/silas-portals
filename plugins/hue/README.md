@@ -11,11 +11,14 @@ Philips Hue lights through the bridge on the home network: rooms and zones with 
 
 | Action          | Tool | What                                                                                                                               |
 | --------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `hue.status`    | yes  | v0.1's `hue_status`: rooms and zones (all/some/off, brightness), lights with their room, and scene names with their room.          |
+| `hue.status`    | yes  | v0.1's `hue_status`: rooms and zones (all/some/off, brightness), lights with their room and kind, and scene names with their room. |
 | `hue.set`       | yes  | v0.1's `hue_set`: a room, zone or light by name (or "all"), on/off, brightness in %, or a scene; reads the change back.            |
-| `hue.mood`      | yes  | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light. |
+| `hue.paint`     | yes  | Sets lights one by one, with no AI: on/off, brightness in %, and a colour (#rrggbb, to xy in its gamut) or a white (kelvin).       |
+| `hue.mood`      | no   | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light. |
 | `hue.dashboard` | no   | What the widget shows.                                                                                                             |
 | `hue.apply`     | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                     |
+
+Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
 ## Events, jobs, command and alert
 

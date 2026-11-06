@@ -9,6 +9,7 @@ import {
   status as statusContract,
 } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
+import { clampToGamut, GAMUTS, miredsFor, xyFor } from '../server/paint.ts'
 import { fakeBridge, KEY, secrets, type FakeBridge } from './fake-bridge.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -46,11 +47,39 @@ describe('hue.status (v0.1’s hue_status)', () => {
       { name: 'Reading corner', type: 'Zone', on: 'all' },
     ])
     expect(out.lights).toEqual([
-      { name: 'Desk lamp', room: 'Den', on: true, bri_pct: 100, reachable: true },
-      { name: 'Shelf strip', room: 'Den', on: false, bri_pct: 39, reachable: true },
-      { name: 'Floor light', room: 'Studio', on: true, bri_pct: 50, reachable: true },
-      { name: 'Porch bulb', room: 'Studio', on: false, bri_pct: 20, reachable: false },
-      { name: 'Signe gradient', room: 'Studio', on: false, bri_pct: 4, reachable: true },
+      { name: 'Desk lamp', room: 'Den', on: true, bri_pct: 100, reachable: true, kind: 'color' },
+      {
+        name: 'Shelf strip',
+        room: 'Den',
+        on: false,
+        bri_pct: 39,
+        reachable: true,
+        kind: 'ambiance',
+      },
+      {
+        name: 'Floor light',
+        room: 'Studio',
+        on: true,
+        bri_pct: 50,
+        reachable: true,
+        kind: 'ambiance',
+      },
+      {
+        name: 'Porch bulb',
+        room: 'Studio',
+        on: false,
+        bri_pct: 20,
+        reachable: false,
+        kind: 'dimmable',
+      },
+      {
+        name: 'Signe gradient',
+        room: 'Studio',
+        on: false,
+        bri_pct: 4,
+        reachable: true,
+        kind: 'color',
+      },
     ])
     expect(out.scenes).toEqual(['Relax (Den)', 'Bright (Studio)', 'Relax (Studio)', 'Wake up'])
   })
@@ -411,5 +440,122 @@ describe('colours (v0.1’s widget maths)', () => {
     expect(stateHex({ colormode: 'xy', xy: [0.6915, 0.3083], ct: 153 })).toBe('#ff2700')
     expect(stateHex({ colormode: 'hs', hue: 0, sat: 0 })).toBe('#ffffff')
     expect(stateHex({})).toBe('#ffd6a0')
+  })
+})
+
+describe('hue.paint, with no AI (#138)', () => {
+  const puts = (s: ReturnType<typeof setup>) => s.bridge.calls.filter((c) => c.method === 'PUT')
+
+  it('is Silas’s tool for colours, and hue.mood stays for the widget only', () => {
+    const tools = huePlugin()
+      .actions.filter((a) => a.contract.tool)
+      .map((a) => a.contract.name)
+    expect(tools).toContain('hue.paint')
+    expect(tools).not.toContain('hue.mood')
+  })
+
+  it('turns a colour into xy within the light’s gamut, and kelvin into mireds within its range', () => {
+    const light = (control?: object) =>
+      ({
+        name: 'Lamp',
+        state: { on: true },
+        ...(control ? { capabilities: { control } } : {}),
+      }) as never
+    // Pure red lies outside Gamut C, so it lands on its red corner; white stays inside.
+    expect(xyFor('#ff0000', light())).toEqual([0.6915, 0.3083])
+    expect(xyFor('#ffffff', light())).toEqual([0.3227, 0.329])
+    // Green on a light that reports Gamut B, by type and by its corners.
+    expect(xyFor('#00ff00', light({ colorgamuttype: 'B' }))).toEqual([0.409, 0.518])
+    expect(xyFor('#00ff00', light({ colorgamut: GAMUTS.B }))).toEqual([0.409, 0.518])
+    // A point beyond the red–green edge moves to the closest point on it.
+    const [x, y] = clampToGamut([0.5, 0.5], GAMUTS.C)
+    expect(x).toBeCloseTo(0.477, 3)
+    expect(y).toBeCloseTo(0.4694, 3)
+    expect(clampToGamut([0.3, 0.3], GAMUTS.C)).toEqual([0.3, 0.3])
+    expect(miredsFor(2700, light())).toBe(370)
+    expect(miredsFor(2000, light({ ct: { min: 153, max: 454 } }))).toBe(454)
+    expect(miredsFor(10_000, light())).toBe(153)
+  })
+
+  it('sets a warm, dim room light by light, skips the unreachable, and reads it back', async () => {
+    const s = setup()
+    const warmDim = { kelvin: 2200, brightness: 20 }
+    const out = await s.action('hue.paint').run(
+      {
+        lights: [
+          { light: 'floor', ...warmDim },
+          { light: 'Shelf strip', ...warmDim },
+          { light: 'Porch bulb', brightness: 20 },
+          { light: 'Desk lamp', color: '#FF0000' },
+        ],
+      },
+      s.make().ctx,
+    )
+    expect(puts(s)).toEqual([
+      {
+        method: 'PUT',
+        path: '/lights/3/state',
+        body: { bri: 51, ct: 455, on: true, transitiontime: 4 },
+      },
+      {
+        method: 'PUT',
+        path: '/lights/2/state',
+        body: { bri: 51, ct: 455, on: true, transitiontime: 4 },
+      },
+      {
+        method: 'PUT',
+        path: '/lights/1/state',
+        body: { xy: [0.6915, 0.3083], on: true, transitiontime: 4 },
+      },
+    ])
+    expect(out).toEqual({
+      ok: true,
+      painted: [
+        { light: 'Floor light', on: true, bri_pct: 20, kelvin: 2198, verified: true },
+        { light: 'Shelf strip', on: true, bri_pct: 20, kelvin: 2198, verified: true },
+        {
+          light: 'Desk lamp',
+          on: true,
+          bri_pct: 100,
+          color: expect.stringMatching(/^#[0-9a-f]{6}$/) as unknown,
+          verified: true,
+        },
+      ],
+      skipped_unreachable: ['Porch bulb'],
+    })
+  })
+
+  it('refuses a colour a light can’t show, or a light it can’t find, and changes nothing', async () => {
+    const s = setup()
+    const paint = (light: string, more: object) =>
+      s.action('hue.paint').run(
+        {
+          lights: [
+            { light: 'Desk lamp', kelvin: 3000 },
+            { light, ...more },
+          ],
+        },
+        s.make().ctx,
+      )
+    await expect(paint('Floor light', { color: '#0000ff' })).rejects.toMatchObject({
+      code: 'cannot_show',
+      message: 'Floor light can’t show a colour: it does only whites (give kelvin).'.replace(
+        '’',
+        "'",
+      ),
+    })
+    await expect(paint('Porch bulb', { kelvin: 2700 })).rejects.toMatchObject({
+      code: 'cannot_show',
+    })
+    await expect(paint('Attic', { on: false })).rejects.toMatchObject({
+      code: 'not_found',
+      status: 404,
+    })
+    await expect(paint('Desk lamp', { color: '#ffffff', kelvin: 2700 })).rejects.toBeInstanceOf(
+      ActionError,
+    )
+    // Black would light it up white: dark means off.
+    await expect(paint('Desk lamp', { color: '#000000' })).rejects.toMatchObject({ code: 'black' })
+    expect(puts(s)).toEqual([])
   })
 })

@@ -9,6 +9,7 @@ import {
 } from '../contract.ts'
 import type { TrackerFile } from '../server/export.ts'
 import { mealPlugin } from '../server/index.ts'
+import { checks, history, planVersions } from '../server/schema.ts'
 import { HISTORY, PLAN, seed, TRACKER } from './fixtures.ts'
 
 // Wednesday 2026-03-04, 18:00 UTC; the owner is in UTC.
@@ -386,5 +387,159 @@ describe('logs', () => {
     await s.run('meal.end_day', {})
     expect(lines.length).toBeGreaterThan(1)
     expect(lines.join('\n')).not.toMatch(/Oats|Chicken|Vitamin|Push/)
+  })
+})
+
+describe('Silas’s tools, with no AI (#138)', () => {
+  /** A synthetic ended day: Oats always done, Eggs only on perfect days. */
+  const day = (date: string, perfect: boolean, trained: string[] = []) => ({
+    date,
+    perfect,
+    trained,
+    items: [
+      { group: 'Meal 1', item: 'Oats (1 cup)', due: true, checked: true, optional: false },
+      { group: 'Meal 1', item: 'Eggs (3)', due: true, checked: perfect, optional: false },
+      { group: 'Meal 2', item: 'Greens (optional)', due: true, checked: false, optional: true },
+    ],
+  })
+
+  it('offers the data tools, and keeps the AI ones for the widget and /plan', () => {
+    const tools = mealPlugin()
+      .actions.filter((a) => a.contract.tool)
+      .map((a) => a.contract.name)
+    expect(tools).toEqual(expect.arrayContaining(['meal.history', 'meal.change_plan']))
+    expect(tools).not.toContain('meal.ask')
+    expect(tools).not.toContain('meal.edit_plan')
+  })
+
+  it('meal.history counts perfect days, streaks, misses, weekdays and training', async () => {
+    const s = await setup()
+    const days = [
+      day('2026-02-23', true, ['Push']),
+      day('2026-02-24', true),
+      day('2026-02-25', false, ['Pull', 'Pull']),
+      day('2026-02-26', true, ['Push']),
+    ]
+    await s.db.insert(history).values(days.map((record) => ({ date: record.date, record })))
+    // The fixture's 2026-03-02, ended again: it counts once, with its last record.
+    const again = day('2026-03-02', false)
+    await s.db.insert(history).values({ date: again.date, record: again })
+    // A record with an impossible date is skipped, not a crash.
+    const odd = day('2026-13-01', true)
+    await s.db.insert(history).values({ date: odd.date, record: odd })
+    const all = await s.run('meal.history', {})
+    expect(all).toMatchObject({
+      ok: true,
+      from: '2026-02-23',
+      to: '2026-03-02',
+      days: 5,
+      leftOut: 0,
+      perfectDays: 3,
+      streak: 2,
+      bestStreak: 2,
+      items: [
+        { item: 'Meal 1: Oats (1 cup)', done: 5, due: 5 },
+        { item: 'Meal 1: Eggs (3)', done: 3, due: 5 },
+        { item: 'Meal 2: Greens (optional)', done: 0, due: 5, optional: true },
+      ],
+      missedMost: [{ item: 'Meal 1: Eggs (3)', missed: 2 }],
+      weekdays: [
+        { day: 'Mon', days: 2, perfect: 1, done: 3, due: 4 },
+        { day: 'Tue', days: 1, perfect: 1, done: 2, due: 2 },
+        { day: 'Wed', days: 1, perfect: 0, done: 1, due: 2 },
+        { day: 'Thu', days: 1, perfect: 1, done: 2, due: 2 },
+      ],
+      trainedDays: 3,
+      training: [
+        { split: 'Push', days: 2 },
+        { split: 'Pull', days: 1 },
+      ],
+    })
+    expect(await s.run('meal.history', { from: '2026-02-24', to: '2026-02-25' })).toMatchObject({
+      days: 2,
+      perfectDays: 1,
+    })
+  })
+
+  it('meal.history stays small: 120 days of a long plan fit a tool result', async () => {
+    const s = await setup()
+    const long = Array.from({ length: 80 }, (_, i) => ({
+      group: `Meal ${String(i % 6)}`,
+      item: `Synthetic food number ${String(i)} with a long description (${String(i)} oz)`,
+      due: true,
+      checked: i % 3 === 0,
+      optional: false,
+    }))
+    const records = Array.from({ length: 150 }, (_, i) => {
+      const date = new Date(Date.UTC(2025, 8, 1 + i)).toISOString().slice(0, 10)
+      return { date, record: { date, perfect: i % 2 === 0, trained: ['Legs'], items: long } }
+    })
+    await s.db.insert(history).values(records)
+    const out = await s.run('meal.history', { from: '2025-01-01' })
+    expect(out).toMatchObject({ days: 120, leftOut: 31 })
+    expect(JSON.stringify(out).length).toBeLessThan(8000)
+    expect((out as { moreItems: number }).moreItems).toBeGreaterThan(0)
+  })
+
+  it('meal.change_plan swaps one item by name, keeps its tick, and saves as an edit does', async () => {
+    const s = await setup()
+    const before = await s.dash()
+    const riceId = row(before, 'Rice (1 cup)').id
+    const eggsId = row(before, 'Eggs (3)').id
+    expect((await s.db.select().from(checks)).map((c) => c.item)).toContain(eggsId)
+    expect(
+      await s.run('meal.change_plan', {
+        changes: [
+          { op: 'rename_item', item: 'rice', text: 'Quinoa (1 cup)' },
+          { op: 'remove_item', item: 'Eggs (3)' },
+          { op: 'add_item', group: 'meal 1', text: 'Yogurt (1 cup)' },
+          { op: 'reschedule_pin', item: 'fish', days: ['Tue', 'Sat'] },
+        ],
+      }),
+    ).toEqual({
+      ok: true,
+      result:
+        'Changed Rice (1 cup) to Quinoa (1 cup) in Meal 2; removed Eggs (3) from Meal 1; added Yogurt (1 cup) to Meal 1; Fish oil (2 caps) is now due on Tue/Sat.',
+    })
+    const after = await s.dash()
+    expect(row(after, 'Quinoa (1 cup)').id).toBe(riceId)
+    expect(cell(after, 'Quinoa (1 cup)', 'Wed')?.done).toBe(true)
+    expect(after.groups.flatMap((g) => g.rows.map((r) => r.text))).not.toContain('Eggs (3)')
+    // As an edit: the removed item's ticks go.
+    expect((await s.db.select().from(checks)).map((c) => c.item)).not.toContain(eggsId)
+    expect((await s.db.select().from(planVersions)).at(-1)?.source).toBe('change')
+  })
+
+  it('meal.change_plan refuses a name that fits several, lists them, and saves nothing', async () => {
+    const s = await setup()
+    const versions = (await s.db.select().from(planVersions)).length
+    await expect(
+      s.run('meal.change_plan', {
+        changes: [
+          { op: 'add_item', group: 'Meal 2', text: 'Rice cakes (2)' },
+          { op: 'remove_item', item: 'rice' },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: 'ambiguous',
+      message:
+        'Change 2 (remove_item): "rice" fits more than one item: Meal 2: Rice (1 cup); Meal 2: Rice cakes (2). Name one exactly. Nothing was saved.',
+    })
+    await expect(
+      s.run('meal.change_plan', { changes: [{ op: 'move_item', item: 'pizza', group: 'Meal 1' }] }),
+    ).rejects.toMatchObject({ code: 'no_match', status: 404 })
+    // Two items with one text in one group could never be named apart; "Pins" is the pins' place.
+    for (const change of [
+      { op: 'rename_item', item: 'oats', text: 'eggs (3)' },
+      { op: 'move_item', item: 'Meal 2: Rice (1 cup)', group: 'Meal 1' },
+      { op: 'add_group', group: 'pins' },
+    ]) {
+      const twin =
+        change.op === 'move_item' ? [{ op: 'add_item', group: 'Meal 1', text: 'Rice (1 cup)' }] : []
+      await expect(s.run('meal.change_plan', { changes: [...twin, change] })).rejects.toMatchObject(
+        { code: 'exists' },
+      )
+    }
+    expect(await s.db.select().from(planVersions)).toHaveLength(versions)
   })
 })

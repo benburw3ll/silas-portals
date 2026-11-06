@@ -14,23 +14,25 @@ All in core's database (ADR-0013):
 
 ## Actions
 
-| Action            | Tool | What                                                                                                   |
-| ----------------- | ---- | ------------------------------------------------------------------------------------------------------ |
-| `meal.today`      | yes  | v0.1's `meal_today`: the meal day in progress by group (pins due included), each item done or not.     |
-| `meal.plan`       | yes  | v0.1's `meal_plan`: the plan in v0.1's shape.                                                          |
-| `meal.check`      | yes  | v0.1's `meal_check`: ticks the first item due today whose text contains the words.                     |
-| `meal.edit_plan`  | yes  | v0.1's `meal_edit_plan`: Claude changes the plan from a request, one edit at a time.                   |
-| `meal.end_day`    | yes  | v0.1's `meal_end_day`: logs the day (perfect or not), moves on, and rolls the week over after Sunday.  |
-| `meal.ask`        | yes  | v0.1's `meal_ask`: Claude answers over the plan, the last 120 ended days and the week in progress.     |
-| `meal.dashboard`  | no   | What the widget shows.                                                                                 |
-| `meal.toggle`     | no   | Ticks or unticks one cell of the week.                                                                 |
-| `meal.split`      | no   | Switches a split chip, or clears them ("reset"). When every chip is on, they start over, as in v0.1.   |
-| `meal.move`       | no   | Moves a food to another meal (drag and drop); its ticks go with it.                                    |
-| `meal.import_pdf` | no   | Claude reads a new plan from the coach's PDF; the split and the week's ticks start afresh, as in v0.1. |
+| Action             | Tool | What                                                                                                      |
+| ------------------ | ---- | --------------------------------------------------------------------------------------------------------- |
+| `meal.today`       | yes  | v0.1's `meal_today`: the meal day in progress by group (pins due included), each item done or not.        |
+| `meal.plan`        | yes  | v0.1's `meal_plan`: the plan in v0.1's shape.                                                             |
+| `meal.check`       | yes  | v0.1's `meal_check`: ticks the item due today named exactly, else the first that contains the words.      |
+| `meal.change_plan` | yes  | Changes the plan with no AI: add, remove, rename or move items, groups, the split and pins (all or none). |
+| `meal.history`     | yes  | Adherence stats with no AI: perfect days, streaks, done-of-due per item, misses, weekdays, training.      |
+| `meal.edit_plan`   | no   | v0.1's `meal_edit_plan`: Claude changes the plan from a request, one edit at a time (widget, `/plan`).    |
+| `meal.end_day`     | yes  | v0.1's `meal_end_day`: logs the day (perfect or not), moves on, and rolls the week over after Sunday.     |
+| `meal.ask`         | no   | v0.1's `meal_ask`: Claude answers over the plan, the last 120 ended days and the week (Ask panel).        |
+| `meal.dashboard`   | no   | What the widget shows.                                                                                    |
+| `meal.toggle`      | no   | Ticks or unticks one cell of the week.                                                                    |
+| `meal.split`       | no   | Switches a split chip, or clears them ("reset"). When every chip is on, they start over, as in v0.1.      |
+| `meal.move`        | no   | Moves a food to another meal (drag and drop); its ticks go with it.                                       |
+| `meal.import_pdf`  | no   | Claude reads a new plan from the coach's PDF; the split and the week's ticks start afresh, as in v0.1.    |
 
 ## AI
 
-All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and the per-plugin cap. They set `aboutOwner: true`, so the profile's "About me" goes with them.
+All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and the per-plugin cap. They set `aboutOwner: true`, so the profile's "About me" goes with them. They serve the widget and `/plan` only: Silas's tools never call AI (#138), and core refuses `ctx.ai` during an assistant tool call. Silas answers adherence questions from `meal.history` and changes the plan with `meal.change_plan`, which names items as `/check` does but refuses a name that fits more than one, listing them.
 
 - **The prompts are neutral.** v0.1's had personal details written into them (who the plan is for, which foods to keep), which hard rule 2 forbids in code. The owner's food rules now come from "About me". So add them there, for example which carbs you eat when a plan offers a choice.
 - **Plan edits** (effort low, at most 8,000 tokens out): Claude sees the plan with its ids and keeps each kept or moved item's id. Ids it invents are replaced, and ticks for items it removed go (v0.1's Remap-Checks).
