@@ -228,6 +228,36 @@ export const AlertView = z.object({
 })
 export type AlertView = z.output<typeof AlertView>
 
+/** One portal master with the owner's values (ADR-0025), as /v1/masters shows it. */
+export const MasterView = z.object({
+  id: z.string(),
+  name: z.string(),
+  wants: z.array(
+    z.object({
+      field: z.string(),
+      describe: z.string(),
+      value: z.unknown(),
+      kind: z.enum(['number', 'switch', 'time', 'enum']),
+      options: z.array(z.string()).optional(),
+    }),
+  ),
+  may: z.array(
+    z.object({ action: z.string(), may: z.enum(['auto', 'ask', 'never']), mutates: z.boolean() }),
+  ),
+  nudges: z.array(
+    z.object({
+      name: z.string(),
+      title: z.string(),
+      on: z.boolean(),
+      share: z.number().nullable(),
+    }),
+  ),
+  memory: z.boolean(),
+  catalog: z.array(z.string()),
+})
+export type MasterView = z.output<typeof MasterView>
+export const MastersView = z.object({ masters: z.array(MasterView) })
+
 export const AlertsView = z.object({
   telegram: z.object({ on: z.boolean(), chatSet: z.boolean() }),
   alerts: z.array(AlertView),

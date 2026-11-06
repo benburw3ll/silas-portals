@@ -1,3 +1,4 @@
+import type { PortalMaster } from './master.ts'
 import { PLUGIN_ID } from './names.ts'
 
 /** The plugin API this SDK implements. Core refuses plugins built for another one. */
@@ -34,6 +35,12 @@ export interface PluginManifest {
    * each. Words from the owner's own data (room or habit names) come from `terms` instead.
    */
   keywords?: readonly string[]
+  /**
+   * The portal master (ADR-0025), built with `defineMaster()`: what the portal knows, wants,
+   * watches, nudges, may do and learns. Every portal that isn't `devOnly` has one, with a
+   * `knows.dailyLine` hook in definePlugin(); `pnpm check` refuses one without.
+   */
+  master?: PortalMaster
 }
 
 export function defineManifest(manifest: PluginManifest): PluginManifest {

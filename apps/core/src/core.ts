@@ -7,6 +7,7 @@ import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
 import { AlertService } from './alerts/service.ts'
+import { MasterStore } from './masters/masters.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
@@ -158,6 +159,7 @@ async function startLocked(
   let telegram: TelegramService
   let telegramClient: TelegramClient
   let alerts: AlertService
+  let masters: MasterStore
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -193,6 +195,7 @@ async function startLocked(
       dayKey(new Date(), profile.timeZone()),
     )
     assistantName = () => assistantStore.get().name
+    masters = await MasterStore.open(db)
     scheduler = new Scheduler({ db, log, scrubber, timeZone })
 
     // Before the key loads: the new Credential Manager entry gets the old key, never a new one.
@@ -240,6 +243,7 @@ async function startLocked(
     })
     assistant = new Assistant({
       store: assistantStore,
+      masters,
       memory: new ChatMemory(db),
       bus,
       host: plugins,
@@ -295,6 +299,7 @@ async function startLocked(
     assistant,
     telegram,
     alerts,
+    masters,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

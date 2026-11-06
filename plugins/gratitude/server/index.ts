@@ -14,6 +14,7 @@ import {
   updated,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { promptsRequest, PromptsReply, reflectionRequest, ReflectionReply } from './ai.ts'
 import {
   appendReflection,
@@ -115,6 +116,7 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(entriesAction, async ({ from, to }, ctx) => {
         const t = to ?? ctx.dayOf()

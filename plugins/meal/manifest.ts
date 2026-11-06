@@ -1,4 +1,4 @@
-import { defineManifest, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
 
 export const manifest = defineManifest({
   id: 'meal',
@@ -23,4 +23,7 @@ export const manifest = defineManifest({
     'pill',
     'checklist',
   ],
+  // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
+  // writes ask, until the owner says otherwise.
+  master: defineMaster({}),
 })

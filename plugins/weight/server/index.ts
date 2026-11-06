@@ -5,6 +5,7 @@ import { ActionError, defineJob, definePlugin, implement, type PluginContext } f
 import { asc } from 'drizzle-orm'
 import { dashboard, history, log, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { dailyLine } from './daily.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
 import { entries } from './schema.ts'
 import * as stats from './stats.ts'
@@ -61,6 +62,7 @@ export function weightPlugin() {
 
   return definePlugin({
     manifest,
+    knows: { dailyLine },
     actions: [
       implement(history, async ({ from, to }, ctx) =>
         stats.history(await readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),

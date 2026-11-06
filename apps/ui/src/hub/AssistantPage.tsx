@@ -14,6 +14,8 @@ import {
   AskOutput,
   AssistantView,
   coreKey,
+  MastersView,
+  MasterView,
   TelegramView,
   useCoreGet,
   type AssistantSettings,
@@ -80,6 +82,7 @@ export function AssistantPage() {
           <LimitsCard draft={draft} setDraft={setDraft} />
           <TelegramCard />
           <AlertsCard />
+          <MastersCard />
           <PromptCard view={view.data} dirty={dirty} />
           <TryCard />
         </>
@@ -602,6 +605,120 @@ function AlertsCard() {
       )}
       {data !== undefined && (!data.telegram.on || !data.telegram.chatSet) && (
         <p className={styles.muted}>Core’s Telegram bot is off, so no alert can be sent yet.</p>
+      )}
+    </Card>
+  )
+}
+
+const MASTERS = '/v1/masters'
+
+/**
+ * Portal masters (ADR-0025): for each portal, the owner's goals, what Silas may do with each of
+ * its actions, its check-ins and its memory switch. A change saves at once, as `cli masters`
+ * does. Only the owner sets these: a write is never Auto until they say so.
+ */
+function MastersCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const masters = useCoreGet(MASTERS, MastersView)
+  const save = useMutation<MasterView, CoreError, { id: string; body: object }>({
+    mutationFn: ({ id, body }) =>
+      client.request('PATCH', `${MASTERS}/${encodeURIComponent(id)}`, MasterView, { body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
+  })
+  return (
+    <Card title="Portal masters" accent="good">
+      <p className={styles.muted}>
+        Auto runs; Ask waits for your OK when Silas starts a turn itself; Never is never offered. A
+        tool switched off above stays Never.
+      </p>
+      {masters.error !== null && <p className={styles.error}>{masters.error.message}</p>}
+      {masters.data?.masters.map((m) => (
+        <div key={m.id} className={styles.group} role="group" aria-label={m.name}>
+          <div className={styles.groupHead}>
+            <b>{m.name}</b>
+          </div>
+          {m.wants.map((w) =>
+            w.kind === 'switch' ? (
+              <label key={w.field} className={styles.line}>
+                <Toggle
+                  checked={w.value === true}
+                  label={w.describe}
+                  disabled={save.isPending}
+                  onChange={(v) => {
+                    save.mutate({ id: m.id, body: { wants: { [w.field]: v } } })
+                  }}
+                />
+                {w.describe}
+              </label>
+            ) : (
+              <label key={w.field} className={styles.field}>
+                {w.describe}
+                <input
+                  defaultValue={
+                    typeof w.value === 'number' || typeof w.value === 'string'
+                      ? String(w.value)
+                      : ''
+                  }
+                  placeholder={w.options?.join(' / ') ?? 'no goal'}
+                  disabled={save.isPending}
+                  onBlur={(e) => {
+                    const raw = e.currentTarget.value.trim()
+                    const value = raw === '' ? null : w.kind === 'number' ? Number(raw) : raw
+                    if (value !== w.value) {
+                      save.mutate({ id: m.id, body: { wants: { [w.field]: value } } })
+                    }
+                  }}
+                />
+              </label>
+            ),
+          )}
+          {m.may.map((a) => (
+            <label key={a.action} className={styles.field}>
+              {a.action}
+              <select
+                value={a.may}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  save.mutate({ id: m.id, body: { may: { [a.action]: e.currentTarget.value } } })
+                }}
+              >
+                <option value="auto">Auto</option>
+                <option value="ask">Ask</option>
+                <option value="never">Never</option>
+              </select>
+            </label>
+          ))}
+          {m.nudges.map((n) => (
+            <label key={n.name} className={styles.line}>
+              <Toggle
+                checked={n.on}
+                label={n.title}
+                disabled={save.isPending}
+                onChange={(on) => {
+                  save.mutate({ id: m.id, body: { nudges: { [n.name]: { on } } } })
+                }}
+              />
+              {n.title}
+            </label>
+          ))}
+          <label className={styles.line}>
+            <Toggle
+              checked={m.memory}
+              label={`Remember things about ${m.name}`}
+              disabled={save.isPending}
+              onChange={(on) => {
+                save.mutate({ id: m.id, body: { memory: on } })
+              }}
+            />
+            Memory
+          </label>
+        </div>
+      ))}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
       )}
     </Card>
   )

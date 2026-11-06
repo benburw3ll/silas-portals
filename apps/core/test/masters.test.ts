@@ -1,0 +1,190 @@
+// Portal masters (ADR-0025): the checks, `may` at run time, the cached prefix and the limits.
+// Synthetic portals and a fake AI only.
+import type Anthropic from '@anthropic-ai/sdk'
+import {
+  defineAction,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  implement,
+  masterProblems,
+  type PortalMaster,
+} from '@silas/sdk'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { masterPresenceProblems } from '../../../scripts/lib/check-plugins.ts'
+import type { FakeReply } from '../src/ai/fake-client.ts'
+import { MASTERS_CHARS } from '../src/masters/masters.ts'
+import { testApp } from './helpers.ts'
+
+let ran: string[] = []
+
+const portal = (id: string, master: PortalMaster | undefined, line: string | null = null) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name: id.charAt(0).toUpperCase() + id.slice(1),
+      version: '0.1.0',
+      description: `The ${id} portal for the tests.`,
+      apiVersion: 1,
+      ...(master === undefined ? {} : { master }),
+    }),
+    actions: [
+      implement(
+        defineAction({
+          name: `${id}.status`,
+          description: `The state of the ${id} portal.`,
+          input: z.object({}),
+          output: z.object({ ok: z.boolean() }),
+        }),
+        () => ({ ok: true }),
+      ),
+      implement(
+        defineAction({
+          name: `${id}.set`,
+          description: `Changes the ${id} portal.`,
+          input: z.object({}),
+          output: z.object({ ok: z.boolean() }),
+          mutates: true,
+        }),
+        () => {
+          ran.push(`${id}.set`)
+          return { ok: true }
+        },
+      ),
+    ],
+    knows: { dailyLine: () => line },
+  })
+
+const WANTS = z.object({
+  steps: z.int().min(1).nullable().default(null).describe('Steps a day'),
+})
+
+let ids = 0
+const call = (name: string): FakeReply => ({
+  content: [
+    { type: 'tool_use', id: `t${String(++ids)}`, name, input: {}, caller: { type: 'direct' } },
+  ],
+})
+
+async function setup(plugins: ReturnType<typeof portal>[], script: FakeReply[] = []) {
+  const app = await testApp({ plugins, respond: () => script.shift() ?? { text: 'Done.' } })
+  const turns = () => app.fakeAi.requests.filter((p) => p.output_config?.format === undefined)
+  const toolsOf = (p: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
+    (p?.tools ?? []).map((t) => (t as Anthropic.Tool).name)
+  return { app, turns, toolsOf }
+}
+
+afterEach(() => {
+  ran = []
+  vi.useRealTimers()
+})
+
+describe('portal master checks', () => {
+  it('check-plugins refuses a portal with no master or no daily line; devOnly is exempt', () => {
+    expect(masterPresenceProblems({ manifest: { id: 'x' }, knows: null })).toHaveLength(2)
+    expect(masterPresenceProblems({ manifest: { id: 'x', devOnly: true }, knows: null })).toEqual(
+      [],
+    )
+    const ok = portal('lights', defineMaster({}))
+    expect(masterPresenceProblems(ok)).toEqual([])
+  })
+
+  it('refuses a write shipped as auto, a foreign action, and wants with a goal or no describe', () => {
+    const problems = masterProblems(
+      'lights',
+      {
+        may: { 'lights.set': 'auto', 'other.set': 'ask' },
+        wants: z.object({ n: z.number().default(3), m: z.boolean().default(false) }),
+        nudges: [{ name: 'evening', title: 'Evening', checkIn: { label: 'Go', command: 'nope' } }],
+      },
+      { actions: [{ name: 'lights.set', mutates: true }], commands: [] },
+    )
+    expect(problems.join('\n')).toMatch(/ships the write "lights.set" as auto/)
+    expect(problems.join('\n')).toMatch(/"other.set", not one of its actions/)
+    expect(problems.join('\n')).toMatch(/want "n" must default to no goal/)
+    expect(problems.join('\n')).toMatch(/want "m" needs a .describe/)
+    expect(problems.join('\n')).toMatch(/nudge "evening" must start with "lights."/)
+  })
+})
+
+describe('may at run time', () => {
+  it('never offers or runs a never action, and a stored tool switch-off reads as never', async () => {
+    const lights = portal('lights', defineMaster({ may: { 'lights.set': 'never' } }))
+    const meals = portal('meals', defineMaster({}))
+    const { app, turns, toolsOf } = await setup(
+      [lights, meals],
+      [call('lights_set'), { text: 'Could not.' }],
+    )
+    await app.assistant.store.update({ tools: { 'meals.set': false } })
+    await app.assistant.ask('hub', 'c', 'lights and meals', AbortSignal.timeout(10_000))
+    const tools = toolsOf(turns()[0])
+    expect(tools).toContain('lights_status')
+    expect(tools).not.toContain('lights_set')
+    expect(tools).not.toContain('meals_set')
+    // Asked for anyway, core refuses it.
+    expect(ran).toEqual([])
+    expect(JSON.stringify(turns()[1]?.messages)).toMatch(/doesn't let you use this tool/)
+    expect(await app.assistant.may('meals.set')).toBe('never')
+  })
+
+  it('runs an ask write in the owner’s message, holds it in a turn Silas starts', async () => {
+    const lights = portal('lights', defineMaster({}))
+    const script = [call('lights_set'), { text: 'Done.' }, call('lights_set'), { text: 'Held.' }]
+    const { app } = await setup([lights], script)
+    await app.assistant.ask('hub', 'c', 'lights on', AbortSignal.timeout(10_000))
+    expect(ran).toEqual(['lights.set'])
+    const started = await app.assistant.ask('hub', 'c', 'lights on', AbortSignal.timeout(10_000), {
+      started: true,
+    })
+    expect(ran).toEqual(['lights.set'])
+    expect(started.held?.map((h) => h.action)).toEqual(['lights.set'])
+    // Only the owner makes it auto; then it runs.
+    const r = await app.call('PATCH', '/v1/masters/lights', {
+      token: app.admin,
+      body: { may: { 'lights.set': 'auto' } },
+    })
+    expect(r.status).toBe(200)
+    expect(await app.assistant.may('lights.set')).toBe('auto')
+  })
+})
+
+describe('masters in the prompt', () => {
+  it('keeps tools and system prompt byte-identical; the daily line goes in the user turn', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-03-04T10:00:00Z'))
+    const lights = portal('lights', defineMaster({ wants: WANTS }), 'Two rooms on.')
+    const { app, turns } = await setup([lights])
+    await app.call('PATCH', '/v1/masters/lights', {
+      token: app.admin,
+      body: { wants: { steps: 9 } },
+    })
+    await app.assistant.ask('hub', 'a', 'lights?', AbortSignal.timeout(10_000))
+    vi.setSystemTime(new Date('2030-03-04T15:00:00Z'))
+    await app.assistant.ask('hub', 'b', 'the lights again', AbortSignal.timeout(10_000))
+    const sent = turns()
+    expect(sent).toHaveLength(2)
+    const prefix = (p: Anthropic.MessageCreateParamsNonStreaming) =>
+      JSON.stringify({ tools: p.tools, system: p.system })
+    const [first, second] = sent.map(prefix)
+    expect(first).toBe(second)
+    expect(first).toMatch(/Steps a day: 9/)
+    expect(first).toMatch(/lights_set/)
+    expect(first).not.toMatch(/Two rooms on|2030/)
+    expect(JSON.stringify(sent[0]?.messages)).toMatch(/Lights: Two rooms on\./)
+  })
+
+  it('keeps all masters within the per-turn limit when every portal is loaded', async () => {
+    const big = (id: string) =>
+      portal(
+        id,
+        defineMaster({ knows: { catalog: Array.from({ length: 20 }, () => 'x'.repeat(110)) } }),
+      )
+    const plugins = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => `portal-${id}`).map(big)
+    const { app } = await setup(plugins)
+    const system = app.assistant.prompt().system
+    const masters = system.slice(system.indexOf("What each area's master holds"))
+    expect(masters.length).toBeLessThan(MASTERS_CHARS + 200)
+    expect(masters).toMatch(/Portal-f/)
+  })
+})

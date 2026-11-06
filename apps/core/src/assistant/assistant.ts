@@ -4,10 +4,18 @@
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AiModel, OwnerProfile } from '@silas/sdk'
+import type { AiModel, May, OwnerProfile, PluginDef } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Logger } from '../log.ts'
+import {
+  fit,
+  MASTERS_CHARS,
+  MasterStore,
+  ONE_MASTER_CHARS,
+  renderMaster,
+  todayPart,
+} from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { PhotoSender } from './chat-photo.ts'
@@ -72,6 +80,8 @@ export type Channel = 'telegram' | 'hub'
 
 export interface AssistantDeps {
   store: AssistantStore
+  /** The owner's values for the portal masters (ADR-0025); none: the shipped ones. */
+  masters?: MasterStore
   memory: ChatMemory
   host: PluginHost
   ai: AiService
@@ -85,9 +95,17 @@ export interface AssistantDeps {
 /** The portals Silas has tools for, as selection sees them, in the groups' order. */
 export const portalsOf = (
   groups: readonly ToolGroup[],
-  plugins: readonly { manifest: { id: string; keywords?: readonly string[] } }[],
-): PortalInfo[] =>
-  groups
+  plugins: readonly {
+    manifest: {
+      id: string
+      name?: string
+      description?: string
+      keywords?: readonly string[]
+      master?: unknown
+    }
+  }[],
+): PortalInfo[] => {
+  const withTools = groups
     .filter((g) => g.key !== ASSISTANT_PLUGIN && g.tools.some((t) => t.on))
     .map((g) => ({
       id: g.key,
@@ -95,6 +113,20 @@ export const portalsOf = (
       about: g.about,
       keywords: plugins.find((p) => p.manifest.id === g.key)?.manifest.keywords ?? [],
     }))
+  // A portal with a master and no tools brings its master and no tools (ADR-0025).
+  const masterOnly = plugins
+    .filter(
+      (p) => p.manifest.master !== undefined && !withTools.some((w) => w.id === p.manifest.id),
+    )
+    .map(({ manifest: m }) => ({
+      id: m.id,
+      name: m.name ?? m.id,
+      about: (m.description ?? '').replace(/\.$/, ''),
+      keywords: m.keywords ?? [],
+    }))
+  const order = plugins.map((p) => p.manifest.id)
+  return [...withTools, ...masterOnly].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+}
 
 /** The portals whose tools a turn called. Core's own aren't a portal. */
 function calledPortals(sent: readonly ToolGroup[], called: readonly string[]): string[] {
@@ -112,6 +144,7 @@ export class Assistant {
   readonly #profile: () => OwnerProfile
   readonly #now: () => Date
   readonly #terms: PortalTermsCache
+  readonly #masters: MasterStore
 
   constructor(deps: AssistantDeps) {
     this.store = deps.store
@@ -121,6 +154,7 @@ export class Assistant {
     this.#log = deps.log.child({ component: 'assistant' })
     this.#profile = deps.profile
     this.#now = deps.now ?? (() => new Date())
+    this.#masters = deps.masters ?? new MasterStore(null)
     this.#terms = new PortalTermsCache({
       host: deps.host,
       log: this.#log,
@@ -133,7 +167,49 @@ export class Assistant {
       plugins: this.#host.registry.plugins,
       actions: this.#host.actions(),
       settings,
+      masters: this.#masters,
     })
+  }
+
+  /**
+   * What an action may do now (ADR-0025), with the owner's values read afresh: checked again
+   * when #86's Run button is pressed. An action that isn't one of Silas's tools is `never`.
+   */
+  async may(action: string): Promise<May> {
+    await this.#masters.refresh()
+    const tool = this.#groups(this.store.get())
+      .flatMap((g) => g.tools)
+      .find((t) => t.action === action)
+    return tool?.may ?? 'never'
+  }
+
+  /**
+   * The masters of the attached portals (all when `attached` is null), rendered from their
+   * charters and the owner's values in the plugins' order, and fitted to the per-turn limits.
+   */
+  #masterTexts(groups: readonly ToolGroup[], attached: ReadonlySet<string> | null): string[] {
+    const asks = new Map(
+      groups.map((g) => [g.key, g.tools.filter((t) => t.on && t.may === 'ask').map((t) => t.tool)]),
+    )
+    const parts = this.#mastered(attached).flatMap((p) => {
+      const master = p.manifest.master
+      if (master === undefined) return []
+      const text = renderMaster({
+        name: p.manifest.name,
+        master,
+        values: this.#masters.values(p.manifest.id),
+        asks: asks.get(p.manifest.id) ?? [],
+      })
+      return text === '' ? [] : [{ id: p.manifest.id, text }]
+    })
+    return fit(parts, { one: ONE_MASTER_CHARS, total: MASTERS_CHARS }, this.#log, 'master text')
+  }
+
+  /** The running portals with a master that a selection loads (all when `attached` is null). */
+  #mastered(attached: ReadonlySet<string> | null): PluginDef[] {
+    return this.#host.registry.plugins.filter(
+      (p) => p.manifest.master !== undefined && (attached === null || attached.has(p.manifest.id)),
+    )
   }
 
   /**
@@ -150,7 +226,13 @@ export class Assistant {
     const groups = all.filter((g) => isAttached(g.key, attached))
     return {
       groups,
-      system: buildSystem(all, settings, this.#profile(), attached),
+      system: buildSystem(
+        all,
+        settings,
+        this.#profile(),
+        attached,
+        this.#masterTexts(all, attached),
+      ),
       tools: claudeTools(groups, (name) => this.#host.action(name)),
     }
   }
@@ -225,6 +307,11 @@ export class Assistant {
       /** The hub's "Try it" picked this model for the message (#139). */
       model?: AiModel
       /**
+       * Silas started this turn (a job, the morning brief): an `ask` call is held for the owner's
+       * Run button instead of running; only `auto` runs (ADR-0025).
+       */
+      started?: boolean
+      /**
        * An old message (#86): when it was sent. Claude sees both times, every call that would
        * change something is held for the owner's OK (`held`), and the answer starts with when
        * it was sent and answered. Chat memory keeps the answer without that line.
@@ -233,6 +320,8 @@ export class Assistant {
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
+    // A change made with `cli masters` reaches a running core here.
+    await this.#masters.refresh()
     const profile = this.#profile()
     const at = this.#now()
     const day = dayKey(at, profile.timeZone)
@@ -285,7 +374,19 @@ export class Assistant {
       prompt: this.prompt(settings, picked),
       settings,
       history: await this.#memory.recent(channel, chat, turns),
-      message: userTurn(text, at, profile.timeZone, opts.quoted, opts.late?.sentAt),
+      message: userTurn(
+        text,
+        at,
+        profile.timeZone,
+        opts.quoted,
+        opts.late?.sentAt,
+        await todayPart(
+          { host: this.#host, log: this.#log, masters: this.#masters },
+          this.#mastered(picked.all ? null : new Set(picked.ids)),
+          day,
+        ),
+      ),
+      started: opts.started === true,
       signal,
       sendPhoto,
       hold: opts.late === undefined ? null : holdReason(at.getTime() - opts.late.sentAt.getTime()),

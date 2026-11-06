@@ -1,0 +1,400 @@
+// Portal masters (ADR-0025): the owner's values for each portal's charter, what `may` an action
+// has, the masters' text for the system prompt and their daily lines for the user turn. The
+// plugin ships defaults in its manifest; the owner's values are `settings` rows (owner
+// "masters", key = the plugin id), read leniently so a hand edit never stops the assistant, and
+// changed only through the hub or `cli masters` (admins). A plugin, Silas or a proposal never
+// changes `may`.
+import {
+  defaultMay,
+  describedAs,
+  MASTER_HOOK_TIMEOUT_MS,
+  MAX_DAILY_LINE_CHARS,
+  MAY_LEVELS,
+  wantKind,
+  type May,
+  type PluginDef,
+  type PortalMaster,
+} from '@silas/sdk'
+import { eq } from 'drizzle-orm'
+import { z } from 'zod'
+import { abortable } from '../abort.ts'
+import type { Db } from '../db/client.ts'
+import { settings } from '../db/schema/core.ts'
+import type { Logger } from '../log.ts'
+import type { PluginHost } from '../plugins/host.ts'
+
+const OWNER = 'masters'
+
+/** Per turn: all rendered masters together, and one master (ADR-0025). */
+export const MASTERS_CHARS = 4_800
+export const ONE_MASTER_CHARS = 1_200
+/** Per turn: all user-turn parts (daily lines, wants met) together, and one portal's. */
+export const TODAY_CHARS = 1_600
+export const ONE_TODAY_CHARS = 400
+
+/** The owner's values for one portal's master. Only what the owner set is stored. */
+export interface MasterValues {
+  wants: Record<string, unknown>
+  /** Overrides of the shipped `may`. */
+  may: Record<string, May>
+  /** Nudge and check-in switches, and their budget shares (#145). */
+  nudges: Record<string, { on: boolean; share: number | null }>
+  /** The memory switch (#150); null leaves the plugin's choice. */
+  memory: boolean | null
+}
+
+export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, memory: null })
+
+const Saved = z.object({
+  wants: z.record(z.string(), z.unknown()).catch({}),
+  may: z.record(z.string(), z.unknown()).catch({}),
+  nudges: z.record(z.string(), z.unknown()).catch({}),
+  memory: z.boolean().nullable().catch(null),
+})
+
+/** A stored row, cleaned: whatever doesn't fit is dropped, never an error. */
+export function cleanValues(raw: unknown): MasterValues {
+  const s = Saved.safeParse({ wants: {}, may: {}, nudges: {}, memory: null, ...(raw as object) })
+  if (!s.success) return noValues()
+  const may: Record<string, May> = {}
+  for (const [k, v] of Object.entries(s.data.may)) {
+    if ((MAY_LEVELS as readonly unknown[]).includes(v)) may[k] = v as May
+  }
+  const nudges: MasterValues['nudges'] = {}
+  for (const [k, v] of Object.entries(s.data.nudges)) {
+    const n = (typeof v === 'object' && v !== null ? v : {}) as { on?: unknown; share?: unknown }
+    const share = typeof n.share === 'number' && n.share >= 0 && n.share <= 1 ? n.share : null
+    nudges[k] = { on: n.on === true, share }
+  }
+  return { wants: s.data.wants, may, nudges, memory: s.data.memory }
+}
+
+/** The master's wants: the owner's values over the shipped "no goal", keeping those that fit. */
+export function wantsOf(
+  master: PortalMaster | undefined,
+  values: MasterValues,
+): Record<string, unknown> {
+  const schema = master?.wants
+  if (schema === undefined) return {}
+  let wants = schema.safeParse({}).data ?? {}
+  for (const [field, value] of Object.entries(values.wants)) {
+    if (!(field in schema.shape)) continue
+    const tried = schema.safeParse({ ...wants, [field]: value })
+    if (tried.success) wants = tried.data
+  }
+  return wants
+}
+
+/**
+ * What an action may do. A stored tool switch-off (`AssistantSettings.tools`) reads as `never`
+ * and always wins; then the owner's choice; then the shipped one. A write the plugin ships as
+ * `auto` is `ask`: only the owner makes a write `auto` (AGENTS.md rule 12).
+ */
+export function mayOf(input: {
+  mutates: boolean
+  shipped: May | undefined
+  owner: May | undefined
+  toolOff: boolean
+}): May {
+  if (input.toolOff) return 'never'
+  if (input.owner !== undefined) return input.owner
+  const shipped = input.shipped ?? defaultMay(input.mutates)
+  return input.mutates && shipped === 'auto' ? 'ask' : shipped
+}
+
+/** A change the master can't take: the message names the field. */
+export class MasterSettingError extends Error {
+  override name = 'MasterSettingError'
+}
+
+/** A change from the hub or `cli masters set`. `null` takes an owner's value back out. */
+export const MasterPatch = z.strictObject({
+  wants: z.record(z.string(), z.union([z.number(), z.boolean(), z.string(), z.null()])).optional(),
+  may: z.record(z.string(), z.enum(MAY_LEVELS).nullable()).optional(),
+  nudges: z
+    .record(
+      z.string(),
+      z.strictObject({
+        on: z.boolean().optional(),
+        share: z.number().min(0).max(1).nullable().optional(),
+      }),
+    )
+    .optional(),
+  memory: z.boolean().nullable().optional(),
+})
+export type MasterPatch = z.output<typeof MasterPatch>
+
+/** One portal's master as the hub and `cli masters show` see it. */
+export interface MasterView {
+  id: string
+  name: string
+  wants: {
+    field: string
+    describe: string
+    value: unknown
+    kind: 'number' | 'switch' | 'time' | 'enum'
+    options?: string[]
+  }[]
+  may: { action: string; may: May; mutates: boolean }[]
+  nudges: { name: string; title: string; on: boolean; share: number | null }[]
+  memory: boolean
+  catalog: readonly string[]
+}
+
+/**
+ * The owner's values for every master, cached in memory and read again with `refresh()` (at each
+ * message and before a held call runs), so a change made with `cli masters` reaches a running
+ * core at its next message.
+ */
+export class MasterStore {
+  readonly #db: Db | null
+  #values = new Map<string, MasterValues>()
+
+  constructor(db: Db | null) {
+    this.#db = db
+  }
+
+  static async open(db: Db): Promise<MasterStore> {
+    const store = new MasterStore(db)
+    await store.refresh()
+    return store
+  }
+
+  async refresh(): Promise<void> {
+    if (this.#db === null) return
+    const rows = await this.#db.orm
+      .select({ key: settings.key, value: settings.value })
+      .from(settings)
+      .where(eq(settings.owner, OWNER))
+    this.#values = new Map(rows.map((r) => [r.key, cleanValues(r.value)]))
+  }
+
+  values(id: string): MasterValues {
+    return this.#values.get(id) ?? noValues()
+  }
+
+  view(plugin: PluginDef, toolsOff: ReadonlySet<string>): MasterView {
+    const master = plugin.manifest.master ?? {}
+    const values = this.values(plugin.manifest.id)
+    const wants = wantsOf(master, values)
+    const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
+    return {
+      id: plugin.manifest.id,
+      name: plugin.manifest.name,
+      wants: Object.entries(shape).map(([field, schema]) => ({
+        field,
+        describe: describedAs(schema) ?? field,
+        value: wants[field] ?? null,
+        ...(wantKind(schema) ?? { kind: 'number' as const }),
+      })),
+      may: plugin.actions.map(({ contract: c }) => ({
+        action: c.name,
+        mutates: c.mutates,
+        may: mayOf({
+          mutates: c.mutates,
+          shipped: master.may?.[c.name],
+          owner: values.may[c.name],
+          toolOff: toolsOff.has(c.name),
+        }),
+      })),
+      nudges: (master.nudges ?? []).map((n) => ({
+        name: n.name,
+        title: n.title,
+        on: values.nudges[n.name]?.on ?? false,
+        share: values.nudges[n.name]?.share ?? null,
+      })),
+      memory: values.memory ?? master.learns?.memory ?? false,
+      catalog: master.knows?.catalog ?? [],
+    }
+  }
+
+  /** Checks a change against the plugin's master and actions, then saves it. */
+  async update(plugin: PluginDef, patch: MasterPatch, at = new Date()): Promise<MasterValues> {
+    if (this.#db === null) throw new Error('masters are not stored in this core')
+    const master = plugin.manifest.master
+    if (master === undefined) throw new MasterSettingError(`"${plugin.manifest.id}" has no master`)
+    await this.refresh()
+    const id = plugin.manifest.id
+    const next = structuredClone(this.values(id))
+    const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
+    for (const [field, value] of Object.entries(patch.wants ?? {})) {
+      const schema = shape[field]
+      if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
+      if (!schema.safeParse(value).success) {
+        throw new MasterSettingError(`"${field}" doesn't take ${JSON.stringify(value)}`)
+      }
+      next.wants = without(next.wants, field)
+      if (value !== null) next.wants[field] = value
+    }
+    const actions = new Set(plugin.actions.map((a) => a.contract.name))
+    for (const [action, level] of Object.entries(patch.may ?? {})) {
+      if (!actions.has(action)) throw new MasterSettingError(`"${action}" isn't one of its actions`)
+      next.may = without(next.may, action)
+      if (level !== null) next.may[action] = level
+    }
+    const nudges = new Set((master.nudges ?? []).map((n) => n.name))
+    for (const [name, change] of Object.entries(patch.nudges ?? {})) {
+      if (!nudges.has(name)) throw new MasterSettingError(`"${name}" isn't one of its nudges`)
+      const was = next.nudges[name] ?? { on: false, share: null }
+      next.nudges[name] = {
+        on: change.on ?? was.on,
+        share: change.share === undefined ? was.share : change.share,
+      }
+    }
+    if (patch.memory !== undefined) next.memory = patch.memory
+    const updatedAt = at.toISOString()
+    await this.#db.orm
+      .insert(settings)
+      .values({ owner: OWNER, key: id, value: next, updatedAt })
+      .onConflictDoUpdate({
+        target: [settings.owner, settings.key],
+        set: { value: next, updatedAt },
+      })
+    this.#values.set(id, next)
+    return next
+  }
+}
+
+/** A copy of a record without one key. */
+const without = <T>(r: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(r).filter(([k]) => k !== key))
+
+const show = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
+
+/**
+ * One master's text for the system prompt, from its charter and the owner's values only: no
+ * plugin text beyond its descriptions, nothing that depends on the time or the message. Wants
+ * with no goal are left out, and of `may` only the `ask` tools are named. Empty when there is
+ * nothing to say.
+ */
+export function renderMaster(input: {
+  name: string
+  master: PortalMaster
+  values: MasterValues
+  /** The portal's tools whose `may` is `ask`, as Claude names them, in prompt order. */
+  asks: readonly string[]
+}): string {
+  const { master, values } = input
+  const wants = wantsOf(master, values)
+  const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
+  const goals = Object.entries(shape).flatMap(([field, schema]) => {
+    const v = wants[field]
+    return v === null || v === false || v === undefined
+      ? []
+      : [`${describedAs(schema) ?? field}: ${show(v)}`]
+  })
+  const lines: string[] = []
+  if (goals.length > 0) lines.push(`  The owner's goals: ${goals.join('; ')}`)
+  if (input.asks.length > 0) {
+    lines.push(
+      `  Wait for the owner's OK unless they asked in this message: ${input.asks.join(', ')}`,
+    )
+  }
+  const checkIns = (master.nudges ?? []).filter((n) => values.nudges[n.name]?.on === true)
+  if (checkIns.length > 0) {
+    lines.push(
+      `  Evening check-ins (the wrap-up offers them): ${checkIns.map((n) => n.title).join('; ')}`,
+    )
+  }
+  const catalog = master.knows?.catalog ?? []
+  if (catalog.length > 0) lines.push(`  Knows: ${catalog.join('; ')}`)
+  return lines.length === 0 ? '' : [`- ${input.name}`, ...lines].join('\n')
+}
+
+/**
+ * Keeps texts within their limits: each at most `one`, and when there are more than `total`
+ * allows, an equal share of `total`. A longer text is cut at a line end (or, one line, at the
+ * limit) and the plugin's id logged, never the text.
+ */
+export function fit(
+  parts: readonly { id: string; text: string }[],
+  limits: { one: number; total: number },
+  log: Logger,
+  what: string,
+): string[] {
+  const each = Math.min(limits.one, Math.floor(limits.total / Math.max(parts.length, 1)))
+  return parts.map(({ id, text }) => {
+    if (text.length <= each) return text
+    log.warn({ plugin: id, limit: each }, `${what} cut to its limit`)
+    const head = text.slice(0, each)
+    const end = head.lastIndexOf('\n')
+    return end > 0 ? head.slice(0, end) : head.slice(0, Math.max(each - 1, 0)) + '…'
+  })
+}
+
+/** A hook's answer within MASTER_HOOK_TIMEOUT_MS, or null when it is late or fails. */
+async function hook<T>(
+  host: Pick<PluginHost, 'context'>,
+  log: Logger,
+  id: string,
+  name: string,
+  run: (ctx: ReturnType<PluginHost['context']>) => Promise<T> | T,
+): Promise<T | null> {
+  const signal = AbortSignal.timeout(MASTER_HOOK_TIMEOUT_MS)
+  try {
+    // As a call for the assistant: a hook that asks for AI is refused (#138).
+    const ctx = host.context(id, signal, { action: `${id}.${name}`, via: 'assistant' })
+    return await abortable(Promise.resolve(run(ctx)), signal)
+  } catch (err) {
+    // The plugin's id and the error's name only: what a hook reads is the owner's data.
+    log.warn(
+      { plugin: id, err: err instanceof Error ? err.name : 'unknown' },
+      `master ${name} left out`,
+    )
+    return null
+  }
+}
+
+/**
+ * The user turn's part for the portals a message touches: each one's daily line for `day`, and
+ * which of the owner's goals are met so far. Changes during the day, so never in the system
+ * prompt. Null when no portal has anything to say.
+ */
+export async function todayPart(
+  deps: { host: Pick<PluginHost, 'context'>; log: Logger; masters: Pick<MasterStore, 'values'> },
+  plugins: readonly PluginDef[],
+  day: string,
+): Promise<string | null> {
+  const parts = await Promise.all(
+    plugins.map(async (p) => {
+      const knows = p.knows
+      if (knows === null || p.manifest.master === undefined) return null
+      const id = p.manifest.id
+      const line = await hook(deps.host, deps.log, id, 'dailyLine', (ctx) =>
+        knows.dailyLine(day, ctx),
+      )
+      const wants = wantsOf(p.manifest.master, deps.masters.values(id))
+      const goals = Object.keys(wants).filter((k) => wants[k] !== null && wants[k] !== false)
+      const met = knows.met
+      const results =
+        met === undefined
+          ? []
+          : await Promise.all(
+              goals.map(
+                async (g) =>
+                  [
+                    g,
+                    await hook(deps.host, deps.log, id, 'met', (ctx) =>
+                      met({ name: g, value: wants[g] }, day, ctx),
+                    ),
+                  ] as const,
+              ),
+            )
+      const done = results.filter(([, m]) => m === true).map(([g]) => g)
+      const open = results.filter(([, m]) => m === false).map(([g]) => g)
+      let text = typeof line === 'string' ? line.replace(/\s+/g, ' ').trim() : ''
+      if (text.length > MAX_DAILY_LINE_CHARS) {
+        deps.log.warn({ plugin: id }, 'daily line cut to its limit')
+        text = text.slice(0, MAX_DAILY_LINE_CHARS - 1) + '…'
+      }
+      if (done.length > 0) text += ` Goals met: ${done.join(', ')}.`
+      if (open.length > 0) text += ` Not yet: ${open.join(', ')}.`
+      text = text.trim()
+      return text === '' ? null : { id, text: `- ${p.manifest.name}: ${text}` }
+    }),
+  )
+  const kept = parts.filter((x): x is { id: string; text: string } => x !== null)
+  if (kept.length === 0) return null
+  const fitted = fit(kept, { one: ONE_TODAY_CHARS, total: TODAY_CHARS }, deps.log, 'today part')
+  return `[Today in these areas:]\n${fitted.join('\n')}`
+}

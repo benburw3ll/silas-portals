@@ -1,7 +1,8 @@
 // An old message's held tool calls (#86): Silas asked for them, core kept them back, and the
 // owner's Run sends them through the plugin host, with no AI, in the order Claude asked. Each
-// is checked again as it runs: its contract, its portal (switched off by now?) and its tool
-// switch in the Assistant settings.
+// is checked again as it runs: its contract, its portal (switched off by now?) and what the
+// owner lets it do now (`may`, ADR-0025): `never` doesn't run; the Run press is the OK for `ask`.
+import type { May } from '@silas/sdk'
 import { z } from 'zod'
 import type { HeldCall } from '../assistant/loop.ts'
 import type { Logger } from '../log.ts'
@@ -35,8 +36,8 @@ export function heldLines(calls: readonly HeldCall[]): string[] {
 
 export function heldHandler(deps: {
   host: Pick<PluginHost, 'call'>
-  /** The action's tool is switched off in the Assistant settings now. */
-  toolOff: (action: string) => boolean
+  /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
+  may: (action: string) => Promise<May>
   log: Logger
 }): ConfirmHandler {
   const log = deps.log.child({ component: 'confirm' })
@@ -46,9 +47,9 @@ export function heldHandler(deps: {
     let failed = 0
     for (const call of calls) {
       const label = esc(call.label)
-      if (deps.toolOff(call.action)) {
+      if ((await deps.may(call.action)) === 'never') {
         failed++
-        lines.push(`⚠️ ${label}: not run, it's switched off in the Assistant settings.`)
+        lines.push(`⚠️ ${label}: not run, the owner set it to Never.`)
         continue
       }
       const outcome = await deps.host.call(call.action, call.input, { via: 'assistant', signal })

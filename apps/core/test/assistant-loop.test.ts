@@ -253,7 +253,13 @@ describe('the tool loop', () => {
     expect(
       resultsOf(second).map((r) => [r.is_error, JSON.parse(r.content as string) as unknown]),
     ).toEqual([
-      [true, { error: 'This tool is switched off in the Assistant settings.' }],
+      [
+        true,
+        {
+          error:
+            "The owner doesn't let you use this tool (Never, in the portal masters or Assistant settings).",
+        },
+      ],
       [true, { error: 'Unknown tool.' }],
       [true, { error: 'bridge_down', message: 'The bridge is not answering.' }],
     ])

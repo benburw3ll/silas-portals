@@ -16,6 +16,7 @@ import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { AssistantStore } from '../src/assistant/store.ts'
+import { MasterStore } from '../src/masters/masters.ts'
 import { ProfileStore } from '../src/profile/store.ts'
 import { dayKey } from '../src/time.ts'
 import { LayoutStore } from '../src/layout/store.ts'
@@ -243,8 +244,10 @@ export async function testApp(
     alerts,
     extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
   })
+  const masters = await MasterStore.open(db)
   const assistant: Assistant = new Assistant({
     store: assistantStore,
+    masters,
     memory: new ChatMemory(db),
     bus,
     host,
@@ -282,6 +285,7 @@ export async function testApp(
     assistant,
     telegram,
     alerts,
+    masters,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],

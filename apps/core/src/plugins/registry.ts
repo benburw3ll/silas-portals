@@ -4,6 +4,7 @@
 import { fileURLToPath } from 'node:url'
 import {
   COMMAND_NAME,
+  masterProblems,
   ownerOf,
   PLUGIN_ID,
   SDK_API_VERSION,
@@ -22,7 +23,7 @@ import { actionSchemas } from './tools.ts'
  * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
  * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
  * (ADR-0016), so "anthropic" is reserved too: core's Claude keys live under it. "ai" holds core's
- * AI settings (the caps).
+ * AI settings (the caps). "masters" holds the owner's values for the portal masters (ADR-0025).
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',
@@ -31,6 +32,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'telegram',
   'anthropic',
   'ai',
+  'masters',
 ])
 
 /** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
@@ -147,6 +149,13 @@ export class PluginRegistry {
       for (const alert of alerts) {
         own('alert', alert.name, this.#alerts)
         this.#alerts.set(alert.name, alert)
+      }
+      if (manifest.master !== undefined) {
+        const problems = masterProblems(id, manifest.master, {
+          actions: actions.map((a) => ({ name: a.contract.name, mutates: a.contract.mutates })),
+          commands: commands.map((c) => c.command),
+        })
+        if (problems.length > 0) fail(problems.join('; '))
       }
     }
   }

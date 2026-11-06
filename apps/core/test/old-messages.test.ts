@@ -141,7 +141,7 @@ async function door(
   // The host Run goes through: a test swaps in one where the portal is off (#201).
   const held = { host: t.host }
   const viaHeld = { call: (...a: Parameters<PluginHost['call']>) => held.host.call(...a) }
-  confirms.on(HELD_KIND, heldHandler({ host: viaHeld, toolOff: () => false, log }))
+  confirms.on(HELD_KIND, heldHandler({ host: viaHeld, may: () => Promise.resolve('ask'), log }))
   await opts.setup?.(confirms)
   const store = new TelegramStore(t.db)
   await store.update({ mode: 'on', chatId: CHAT })

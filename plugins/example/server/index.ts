@@ -2,6 +2,7 @@ import { ActionError, defineCommand, defineJob, definePlugin, implement } from '
 import { desc } from 'drizzle-orm'
 import { addNote, ask, convert, echo, echoed, heartbeat, listNotes, nudge } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { knows } from './daily.ts'
 import { reminder } from './alerts.ts'
 import { notes } from './schema.ts'
 
@@ -9,6 +10,7 @@ const KG_PER_LB = 0.45359237
 
 export default definePlugin({
   manifest,
+  knows,
   actions: [
     implement(echo, ({ text, times }, ctx) => {
       if (text.trim() === '') throw new ActionError('blank_text', 'The text is only whitespace.')

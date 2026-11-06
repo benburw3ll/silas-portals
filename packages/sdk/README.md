@@ -19,6 +19,7 @@ Details are in `apps/core/README.md` ("Plugins", "The assistant", "Telegram").
 - **Chat photos:** give an action's output a top-level `chatPhoto: ChatPhoto` (`{ type: 'image/jpeg' | 'image/png', data: base64, caption? }`, field name `CHAT_PHOTO_FIELD`); the assistant sends it to the chat and Claude sees one of `CHAT_PHOTO_NOTES` instead.
 - **Photos in command replies:** `CommandReply.photo` (`CommandPhoto`: `{ mediaType, data: Uint8Array }`) is sent with the reply's text as its caption and the buttons under it.
 - **Blobs:** `ctx.blobs.put(bytes, { types? })` keeps JPEG, PNG, GIF and WebP images and MP4 videos (`sniffBlobType`); pass `{ types: IMAGE_BLOB_TYPES }` to take images only, and narrow a `get` with `isImageBlobType`.
+- **Portal master** (ADR-0025): `defineMaster()` builds the manifest's `master` (knows, wants, watches, nudges, may, learns; data only, so widgets read it too), and `definePlugin({ knows: { dailyLine, met } })` adds its two hooks. `masterProblems()` is the check core and `pnpm check` run; `MAX_DAILY_LINE_CHARS` and `MASTER_HOOK_TIMEOUT_MS` are its limits. `plugins/example` shows every part.
 - **Experimental:** a manifest's `experimental` is one sentence on why the plugin can break without notice (an unofficial API); it's shown wherever plugins are listed.
 
 ## In a widget
