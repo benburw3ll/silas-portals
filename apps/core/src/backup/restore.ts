@@ -15,7 +15,7 @@
 // A restore that fails before the marker changes nothing in the home.
 import { blobExtension } from '@silas/sdk'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -30,7 +30,10 @@ import { LOCAL_SETTINGS } from './db-check.ts'
 import { listHomeBlobs, makeSnapshot, type Manifest, type ManifestBlob } from './snapshot.ts'
 import { SnapshotRefusedError, stageSnapshot } from './stage.ts'
 
-const Marker = z.object({ staging: z.string().regex(/^restore-[0-9TZ]+$/), keyId: z.string() })
+const Marker = z.object({
+  staging: z.string().regex(/^restore-[0-9TZ]+$/),
+  keyId: z.string().regex(/^[0-9a-f]{16}$/),
+})
 type Marker = z.output<typeof Marker>
 
 /** Written by core as it runs; a home with rows only here has no data of the owner's yet. */
@@ -54,7 +57,15 @@ export async function homeData(paths: Pick<Paths, 'db' | 'blobs'>): Promise<stri
   if (blobs.length > 0) found.push(`${String(blobs.length)} portal files`)
   if (!(await exists(paths.db))) return found
   // Read-write: a read-only connection can't open a WAL database whose -shm file is gone.
-  const db = new DatabaseSync(paths.db)
+  let db: DatabaseSync
+  try {
+    db = new DatabaseSync(paths.db)
+  } catch (err) {
+    found.push(
+      `a database that can't be read (${err instanceof Error ? err.message : String(err)})`,
+    )
+    return found
+  }
   try {
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -72,6 +83,10 @@ export async function homeData(paths: Pick<Paths, 'db' | 'blobs'>): Promise<stri
     ) {
       found.push('a saved owner profile')
     }
+  } catch (err) {
+    found.push(
+      `a database that can't be read (${err instanceof Error ? err.message : String(err)})`,
+    )
   } finally {
     db.close()
   }
@@ -308,14 +323,24 @@ async function proveSecrets(paths: Paths, keys: KeyStore): Promise<number> {
 const SIDECARS = ['-wal', '-shm', '-journal'] as const
 
 /** The swap after the marker. Every step checks where it stands, so running it again finishes. */
-async function finishSwap(paths: Paths, marker: Marker, input: RestoreInput): Promise<void> {
+async function finishSwap(
+  paths: Paths,
+  marker: Marker,
+  input: RestoreInput,
+): Promise<string | null> {
   const staging = join(paths.home, marker.staging)
   const old = join(staging, 'old')
-  const key = await input.keys.byId(marker.keyId)
+  let key = await input.keys.byId(marker.keyId)
   if (key === null) {
-    throw new RestoreError(
-      `The restore's key (key id ${marker.keyId}) isn't in the keyring: run "cli recovery-key import" with it, then the restore again.`,
-    )
+    // The keyring lost it since the marker was written: the recovery key finishes the swap.
+    const typed = await input.typedKey()
+    if (typed === null || keyIdOf(typed) !== marker.keyId) {
+      throw new RestoreError(
+        `Finishing needs the recovery key with key id ${marker.keyId}, which isn't in the keyring.`,
+      )
+    }
+    await input.keys.keep(typed)
+    key = typed
   }
   await input.keys.makeCurrent(key)
   input.interrupt?.('keys')
@@ -336,9 +361,17 @@ async function finishSwap(paths: Paths, marker: Marker, input: RestoreInput): Pr
     await rename(stagedBlobs, paths.blobs)
   }
   await mkdir(paths.blobs, { recursive: true })
-  await rm(paths.restoreMarker, { force: true })
-  // The old data is in the safety snapshot when there was any; a fresh home's is nothing to keep.
+  // The replaced files are kept as they were, beside the safety snapshot, until the owner deletes
+  // them: a restore never deletes the only copy of anything. A fresh home's left nothing.
+  const replaced = join(paths.home, `${marker.staging}-replaced`)
+  let kept: string | null = null
+  if ((await exists(old)) && (await readdir(old)).length > 0) {
+    if (!(await exists(replaced))) await rename(old, replaced)
+    kept = replaced
+  } else if (await exists(replaced)) kept = replaced
   await rm(staging, { recursive: true, force: true })
+  await rm(paths.restoreMarker, { force: true })
+  return kept
 }
 
 /** Core and the command line refuse a home whose restore was interrupted. */
