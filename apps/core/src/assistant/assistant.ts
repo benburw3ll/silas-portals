@@ -198,6 +198,11 @@ export class Assistant {
    * What an action may do now (ADR-0025), with the owner's values read afresh: checked again
    * when #86's Run button is pressed. An action that isn't one of Silas's tools is `never`.
    */
+  /** Core's AI service: a door turns a voice note into text with it (#212). */
+  get ai(): AiService {
+    return this.#ai
+  }
+
   async may(action: string): Promise<May> {
     await this.#masters.refresh()
     const tool = this.#groups(this.store.get())
@@ -366,6 +371,8 @@ export class Assistant {
        * reserved against the caps with the image counted. Chat memory keeps `text` only.
        */
       image?: { mediaType: AiImageType; data: Uint8Array }
+      /** The words are a voice note's text (#212): Claude is told names may be misheard. */
+      spoken?: boolean
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -453,6 +460,7 @@ export class Assistant {
         ),
         noted,
         DOORS[channel],
+        opts.spoken === true,
       ),
       image:
         opts.image === undefined

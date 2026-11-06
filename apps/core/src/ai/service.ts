@@ -28,6 +28,16 @@ import type { Budget } from './budget.ts'
 import { AiResponseError, type AiClient, type AiStreamListener } from './client.ts'
 import { coreSource } from './ledger.ts'
 import { costUsd, isPricedModel, worstCaseUsage } from './pricing.ts'
+import {
+  DEFAULT_VOICE,
+  MAX_VOICE_BYTES,
+  TranscribeRefused,
+  TranscribeSentError,
+  type Transcriber,
+  type TranscriberName,
+  type VoiceAudio,
+  type VoiceSettings,
+} from './transcribe.ts'
 
 /** A call that names no model gets the cheapest; a plugin that needs more names its own (#139). */
 export const DEFAULT_MODEL: AiModel = 'claude-haiku-5-5'
@@ -158,6 +168,23 @@ export interface AiServiceOptions {
   owner?: () => Owner
   defaultModel?: AiModel
   now?: () => Date
+  /** Voice notes (ADR-0028): the home's setting, and the transcriber it names. Off without. */
+  voice?: {
+    settings: () => Promise<VoiceSettings>
+    transcriber: (name: Exclude<TranscriberName, 'off'>) => Transcriber
+  }
+}
+
+/** The caller voice notes are charged to (ADR-0028). */
+export const VOICE_SOURCE = coreSource('voice')
+/** How long one transcription may take; it is never tried again. */
+export const TRANSCRIBE_TIMEOUT_MS = 60_000
+
+/** What a transcription came to. */
+export interface Transcribed {
+  text: string
+  usd: number
+  model: string
 }
 
 export class AiService {
@@ -168,6 +195,7 @@ export class AiService {
   readonly #defaultModel: AiModel
   readonly #now: () => Date
   readonly #slots = new Semaphore(MAX_CONCURRENT)
+  readonly #voice: NonNullable<AiServiceOptions['voice']> | null
 
   constructor(opts: AiServiceOptions) {
     this.#client = opts.client
@@ -176,6 +204,75 @@ export class AiService {
     this.#owner = opts.owner ?? (() => ({ name: '', aboutMe: '' }))
     this.#defaultModel = opts.defaultModel ?? DEFAULT_MODEL
     this.#now = opts.now ?? (() => new Date())
+    this.#voice = opts.voice ?? null
+  }
+
+  /** The home's voice setting, read afresh (ADR-0028): off when this core has none. */
+  async voiceSettings(): Promise<VoiceSettings> {
+    return this.#voice === null ? { ...DEFAULT_VOICE } : await this.#voice.settings()
+  }
+
+  /**
+   * A voice note as text (ADR-0028), charged to `caller` ("voice" is "core:voice"). Core's own,
+   * like converse(): plugins don't get it. Refuses while the setting is off and past its length
+   * or MAX_VOICE_BYTES, whatever the door checked. The price by length is reserved, then recorded
+   * as the charge; a call the provider refused, or never got, costs nothing, and one that broke
+   * off after the audio may have arrived is recorded as estimated. Logs carry the model, seconds,
+   * bytes, dollars and time, never the text.
+   */
+  async transcribe(caller: string, audio: VoiceAudio, signal: AbortSignal): Promise<Transcribed> {
+    const voice = await this.voiceSettings()
+    if (voice.transcriber === 'off' || this.#voice === null) {
+      throw new ActionError('voice_not_set_up', 'Voice notes are not set up.', 503)
+    }
+    if (audio.seconds > voice.maxSeconds || audio.data.length > MAX_VOICE_BYTES) {
+      throw new ActionError('voice_too_long', 'That voice note is too long.', 422)
+    }
+    const transcriber = this.#voice.transcriber(voice.transcriber)
+    const source = coreSource(caller)
+    const usd = transcriber.priceUsd(audio.seconds)
+    const reservation = usd > 0 ? await this.#budget.reserve(source, usd) : null
+    const heard: VoiceAudio = {
+      ...audio,
+      ...(audio.language === undefined && voice.language !== 'auto'
+        ? { language: voice.language }
+        : {}),
+    }
+    const started = performance.now()
+    const limited = AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)])
+    const fields = { source, model: transcriber.model, seconds: audio.seconds, bytes: audio.data.length }
+    const record = async (stop: string, estimated: boolean) => {
+      if (reservation === null) return
+      await this.#budget.settle(reservation, {
+        at: this.#now(),
+        source,
+        model: transcriber.model,
+        usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+        usd,
+        stop,
+        estimated,
+        feature: 'transcribe',
+      })
+    }
+    let sent = false
+    try {
+      const { text } = await this.#slots.run(() => {
+        sent = true
+        return transcriber.transcribe(heard, limited)
+      }, signal)
+      await record('transcribed', false)
+      const ms = Math.round(performance.now() - started)
+      this.#log.info({ ...fields, usd: reservation === null ? 0 : usd, ms }, 'voice note transcribed')
+      return { text, usd: reservation === null ? 0 : usd, model: transcriber.model }
+    } catch (err) {
+      // The audio may have arrived: a break after sending, a time limit or an abort mid-call.
+      const charged = sent && (err instanceof TranscribeSentError || limited.aborted)
+      if (charged) await record(signal.aborted ? 'aborted' : 'failed', true)
+      else if (reservation !== null) this.#budget.release(reservation)
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ ...fields, error, chargedUsd: charged ? usd : 0 }, 'voice note failed')
+      throw voiceError(err, signal)
+    }
   }
 
   get budget(): Budget {
@@ -528,6 +625,21 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined
   }
+}
+
+/** A transcriber's failure as the door reads it (ADR-0028); the caller's own abort goes on. */
+function voiceError(err: unknown, signal: AbortSignal): unknown {
+  if (signal.aborted) return signal.reason
+  if (err instanceof ActionError) return err
+  if (err instanceof TranscribeRefused) {
+    if (err.status === 401 || err.status === 403) {
+      return new ActionError('voice_key_invalid', 'The transcriber refused its key.', 503)
+    }
+    if (err.status === 429) {
+      return new ActionError('voice_rate_limited', 'The transcriber is limiting requests.', 429)
+    }
+  }
+  return new ActionError('voice_unavailable', 'The transcriber is unavailable right now.', 503)
 }
 
 /**

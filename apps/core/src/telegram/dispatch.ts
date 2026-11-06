@@ -3,6 +3,8 @@
 //   goes to the assistant, as /ask does.
 // - A photo (#211) is fetched under a size cap and offered to the plugins' photo claims the same
 //   way; unclaimed, it goes to the assistant as an image, with "[photo] <caption>" as its words.
+// - A voice note (#212, ADR-0028) becomes text through the AI service, is shown back in one line,
+//   and is then handled as typed words (spoken()), never as a command.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
@@ -50,6 +52,17 @@ import {
   photoNote,
   SentPhoto,
 } from './photos.ts'
+import { fetchCapped } from './download.ts'
+import { MAX_VOICE_BYTES } from '../ai/transcribe.ts'
+import {
+  forClaims,
+  VOICE_EMPTY_LINE,
+  VOICE_FAILED_LINE,
+  VOICE_KIND_LINE,
+  VOICE_SETUP_LINE,
+  voiceTooLongLine,
+  type SentVoice,
+} from './voice.ts'
 
 export { CORE_CALLBACK }
 
@@ -69,7 +82,7 @@ export interface AlertButtons {
 }
 
 /** How a message reached its handler, for the log. */
-type Via = 'text' | 'slash' | 'button' | 'claim' | 'photo'
+type Via = 'text' | 'slash' | 'button' | 'claim' | 'photo' | 'voice'
 
 interface LogName {
   command: string
@@ -126,6 +139,8 @@ const RERUN_KIND = 'rerun'
 const RerunPayload = z.union([
   // First: the text variant would read a photo's payload as a message with no words.
   z.object({ sentPhoto: SentPhoto }),
+  // A voice note (#212): core keeps neither its audio nor its text, so it is never run again.
+  z.object({ voice: z.literal(true) }),
   z.object({ text: z.string(), quoted: z.string().optional() }),
   AlertPressPayload,
 ])
@@ -233,6 +248,7 @@ export class TelegramDispatch {
     // Run again on a cut-off update (#202): the message or the press, now, as if just sent.
     this.#confirms?.on(RERUN_KIND, async (payload, _button, { chat, signal }) => {
       const what = RerunPayload.parse(payload)
+      if ('voice' in what) return 'Send it again to run it.'
       if ('sentPhoto' in what) {
         await this.photo(chat, what.sentPhoto, signal)
       } else if ('text' in what) {
@@ -263,6 +279,7 @@ export class TelegramDispatch {
   async cutOff(chat: number, what: Rerun, ran: readonly ToolRun[], update: number): Promise<void> {
     let shown = 'a button you pressed'
     if ('sentPhoto' in what) shown = photoShown(what.sentPhoto)
+    else if ('voice' in what) shown = 'a voice note'
     else if ('text' in what) shown = `<code>${esc(clip(what.text))}</code>`
     else if (what.data.startsWith(CORE_CALLBACK))
       shown = `<code>${esc(clip(what.data.slice(CORE_CALLBACK.length)))}</code>`
@@ -275,7 +292,8 @@ export class TelegramDispatch {
     const wrote = ran.filter((r) => r.writes && r.outcome !== 'failed').length
     this.#log.info({ ran: ran.length, wrote }, 'told the owner about a cut-off update')
     const claimed = 'data' in what && what.data.startsWith(CONFIRM_CALLBACK)
-    if (this.#confirms === null || claimed) {
+    // A voice note has nothing to run again with: core kept neither its audio nor its text.
+    if (this.#confirms === null || claimed || 'voice' in what) {
       const again = claimed ? 'Ask me again if you still want it.' : 'Send it again to run it.'
       await deliver(this.#client, chat, { text: `${text}\n${again}` }, this.#log)
       return
@@ -485,6 +503,131 @@ export class TelegramDispatch {
   }
 
   /**
+   * A voice note from the allowed chat (#212, ADR-0028). While voice notes are off, nothing is
+   * fetched: a caption runs as typed, as before, or the owner gets the setup line. Otherwise a
+   * note that isn't OGG, or is over the home's length or MAX_VOICE_BYTES, gets one line before
+   * anything is fetched; then it is downloaded under the size cap, turned into text through the
+   * AI service (reserved against the caps and recorded), shown back in one quiet line, and
+   * handled as typed words by spoken(). A late one (#86) is transcribed, which changes nothing,
+   * and then handled as a late typed message. The audio is never kept.
+   */
+  async voice(
+    chat: number,
+    sent: SentVoice,
+    signal: AbortSignal,
+    late: Late | null = null,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const name: LogName = { command: 'voice', via: 'voice' }
+    const say = async (text: string, why: string) => {
+      this.#log.info({ ...name, ok: false, why, ms: Math.round(performance.now() - t0) }, 'telegram voice')
+      await deliver(this.#client, chat, { text }, this.#log)
+    }
+    const ai = this.#assistant.ai
+    const settings = await ai.voiceSettings()
+    if (settings.transcriber === 'off') {
+      if (sent.caption !== '') {
+        await this.message(chat, sent.caption, signal, 'text', sent.quoted, late)
+        return
+      }
+      await say(VOICE_SETUP_LINE, 'off')
+      return
+    }
+    const typing = () => {
+      this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
+    }
+    typing()
+    const timer = setInterval(typing, TYPING_EVERY_MS)
+    let text: string
+    try {
+      const v = sent.voice
+      if (v === null || v.duration === undefined) return await say(VOICE_FAILED_LINE, 'unreadable')
+      if (v.mime_type !== undefined && v.mime_type !== 'audio/ogg') {
+        return await say(VOICE_KIND_LINE, 'kind')
+      }
+      if (v.duration > settings.maxSeconds || (v.file_size ?? 0) > MAX_VOICE_BYTES) {
+        return await say(voiceTooLongLine(settings.maxSeconds), 'too-long')
+      }
+      const fetched = await fetchCapped(this.#client, v.file_id, v.file_size, MAX_VOICE_BYTES, signal)
+      if (!fetched.ok) {
+        return fetched.why === 'too-big'
+          ? await say(voiceTooLongLine(settings.maxSeconds), 'too-big')
+          : await say(VOICE_FAILED_LINE, `download: ${errorName(fetched.error)}`)
+      }
+      try {
+        const audio = { data: fetched.data, mediaType: 'audio/ogg' as const, seconds: v.duration }
+        text = (await ai.transcribe('voice', audio, signal)).text.trim()
+      } catch (err) {
+        if (signal.aborted || (err instanceof ActionError && err.code === 'ai_cap_reached')) {
+          await this.#failed(chat, name, err, t0, signal)
+          return
+        }
+        const code = err instanceof ActionError ? err.code : errorName(err)
+        if (code === 'voice_not_set_up') return await say(VOICE_SETUP_LINE, code)
+        if (code === 'voice_too_long') return await say(voiceTooLongLine(settings.maxSeconds), code)
+        return await say(VOICE_FAILED_LINE, code)
+      }
+    } finally {
+      clearInterval(timer)
+    }
+    if (text === '') return await say(VOICE_EMPTY_LINE, 'no-words')
+    // What was heard, before anything acts on it: the transcriber's words, quietly.
+    await deliver(this.#client, chat, { text: `🎤 ${esc(text)}` }, this.#log, { silent: true })
+    // A caption goes first, both as plain words: a command in it doesn't run.
+    const words = sent.caption === '' ? text : `${sent.caption}\n${text}`
+    await this.spoken(chat, words, signal, sent.quoted, late)
+  }
+
+  /**
+   * Spoken words, handled as a typed message would be, but never as a command (#212): a portal's
+   * claim first (it sees them without their last full stop, question or exclamation mark), then
+   * Silas, told they were spoken. A late one is asked about, or its changes held, as typed words.
+   */
+  async spoken(
+    chat: number,
+    text: string,
+    signal: AbortSignal,
+    quoted?: string,
+    late: Late | null = null,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const name: LogName = { command: 'ask', via: 'voice' }
+    const after: Reply[] = []
+    let reply: Reply
+    try {
+      const commands = this.#commands
+      const said = forClaims(text)
+      const claimed = commands === null ? null : await commands.claim(said, signal)
+      if (commands !== null && claimed !== null) {
+        name.command = `/${claimed.command.def.command}`
+        name.via = 'claim'
+        reply =
+          late === null
+            ? await commands.run(claimed.command, claimed.arg, signal)
+            : await this.#askFirst(`/${claimed.command.def.command}`, claimed.arg, said, late)
+      } else {
+        reply = await this.#ask(chat, text, signal, quoted, false, late, after, undefined, true)
+      }
+    } catch (err) {
+      await this.#failed(chat, name, err, t0, signal)
+      return
+    }
+    const landed = await this.#send(chat, reply)
+    for (const next of after) await deliver(this.#client, chat, next, this.#log)
+    this.#log.info(
+      {
+        ...name,
+        ok: true,
+        sent: landed,
+        ms: Math.round(performance.now() - t0),
+        inChars: text.length,
+        ...(late === null ? {} : { lateMs: late.ageMs ?? 'away' }),
+      },
+      'telegram voice',
+    )
+  }
+
+  /**
    * A button press in the allowed chat. The service answered the press when it arrived, so the
    * button stopped spinning; this runs what it asks for. A press made while core was away
    * (`late`, #86) runs nothing until the owner says so again.
@@ -649,6 +792,8 @@ export class TelegramDispatch {
     after: Reply[],
     /** A photo the owner sent (#211), for this turn only. */
     image?: TurnImage,
+    /** The words were a voice note's (#212): Silas is told so. */
+    spoken = false,
   ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
@@ -676,6 +821,7 @@ export class TelegramDispatch {
         think,
         ...(sentAt === null ? {} : { late: { sentAt } }),
         ...(image === undefined ? {} : { image }),
+        ...(spoken ? { spoken } : {}),
         onProgress: drafts.update,
       })
       const held = result.held ?? []

@@ -9,6 +9,9 @@ import { Budget } from './budget.ts'
 import { CapsStore } from './caps.ts'
 import { AI_KEY_SECRETS, anthropicClient } from './client.ts'
 import { FakeAiClient } from './fake-client.ts'
+import { FakeTranscriber } from './fake-transcribe.ts'
+import { groqTranscriber } from './transcribe-groq.ts'
+import { GROQ_KEY_SECRETS, VoiceStore } from './transcribe.ts'
 import { SqliteLedger } from './ledger.ts'
 import { AiService } from './service.ts'
 
@@ -25,8 +28,15 @@ export function createAiService(deps: {
     config.aiClient === 'fake'
       ? new FakeAiClient()
       : anthropicClient(deps.secrets, AI_KEY_SECRETS[config.aiKey])
+  // Voice notes (ADR-0028): off until the owner sets them up; the fake answers in dev and tests.
+  const voice = new VoiceStore(deps.db)
+  const transcriber =
+    config.aiClient === 'fake'
+      ? new FakeTranscriber()
+      : groqTranscriber(deps.secrets, GROQ_KEY_SECRETS[config.aiKey])
   return new AiService({
     client,
+    voice: { settings: () => voice.get(), transcriber: () => transcriber },
     // The caps' days are the owner's.
     budget: new Budget({
       ledger: new SqliteLedger(deps.db),

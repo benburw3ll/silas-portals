@@ -205,7 +205,7 @@ export class FakeTelegramClient implements TelegramClient {
       return Promise.reject(new TelegramError('getFile', 400, 'Bad Request: invalid file_id'))
     }
     const size = file.reportedSize === undefined ? file.data.length : file.reportedSize
-    return Promise.resolve({ fileSize: size, filePath: `photos/${fileId}.jpg` })
+    return Promise.resolve({ fileSize: size, filePath: `files/${fileId}` })
   }
 
   /** Streams the file in small chunks, so the cap is enforced while reading, as for real. */
@@ -213,7 +213,7 @@ export class FakeTelegramClient implements TelegramClient {
     this.calls.push({ method: 'downloadFile', filePath, maxBytes })
     this.#failure('downloadFile')
     signal.throwIfAborted()
-    const id = /^photos\/(.+)\.jpg$/.exec(filePath)?.[1] ?? ''
+    const id = /^files\/(.+)$/.exec(filePath)?.[1] ?? ''
     const file = this.files.get(id)
     if (file === undefined) throw new TelegramError('downloadFile', 404, 'HTTP 404')
     const { data } = file
