@@ -383,8 +383,14 @@ async function readSecretLine(prompt: string): Promise<string> {
     }
     const onData = (chunk: string) => {
       for (const c of chunk) {
-        if (c === '\r' || c === '\n') return done()
-        if (c === '\u0003') return done(new CliError('Cancelled.'))
+        if (c === '\r' || c === '\n') {
+          done()
+          return
+        }
+        if (c === '\u0003') {
+          done(new CliError('Cancelled.'))
+          return
+        }
         if (c === '\u007f' || c === '\b') text = text.slice(0, -1)
         else text += c
       }

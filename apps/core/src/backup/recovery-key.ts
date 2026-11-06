@@ -28,11 +28,11 @@ export function encodeRecoveryKey(key: Buffer): string {
     value = (value << 8) | byte
     bits += 8
     while (bits >= 5) {
-      out += ALPHABET[(value >>> (bits - 5)) & 31]
+      out += ALPHABET.charAt((value >>> (bits - 5)) & 31)
       bits -= 5
     }
   }
-  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31]
+  if (bits > 0) out += ALPHABET.charAt((value << (5 - bits)) & 31)
   return [PREFIX, ...(out.match(/.{1,4}/g) ?? [])].join('-')
 }
 
@@ -43,7 +43,7 @@ export function decodeRecoveryKey(text: string): Buffer {
     throw new RecoveryKeyError(`That isn't a recovery key: one starts with ${PREFIX}-.`)
   }
   const body = clean.slice(PREFIX.length)
-  if (body.length !== CHARS || [...body].some((c) => !ALPHABET.includes(c))) {
+  if (body.length !== CHARS || !/^[0-9A-HJKMNP-TV-Z]+$/.test(body)) {
     throw new RecoveryKeyError(
       "That recovery key has the wrong length or a character it can't have: check it again.",
     )
