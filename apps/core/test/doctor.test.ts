@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
@@ -9,6 +9,9 @@ import { CliError } from '../src/ops/database.ts'
 import { listSecrets, setSecret } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
 import { ProfileStore } from '../src/profile/store.ts'
+import { TelegramError } from '../src/telegram/client.ts'
+import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
+import { TelegramStore } from '../src/telegram/store.ts'
 import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
 
 let home: string
@@ -111,6 +114,75 @@ describe('doctor', () => {
     expect(levels(checks)).toMatchObject({ Database: 'fail', 'Master key': 'fail' })
     expect(detail(checks, 'Database')).toMatch(/newer version/)
     expect(detail(checks, 'Master key')).toMatch(/1 secrets need it/)
+  })
+})
+
+describe('doctor and the live poller (#195)', () => {
+  /** A prepared home with Telegram on and a chat, as the owner's would be. */
+  async function telegramHome(): Promise<Config> {
+    const config = await preparedHome()
+    const db = openDatabase(resolvePaths(home).db)
+    await new TelegramStore(db).update({ mode: 'on', chatId: 4242 })
+    db.close()
+    return config
+  }
+
+  /** Starts core with a fake bot whose polls fail with `code`, and waits for the poller to say. */
+  async function coreFailing(config: Config, code: number, state: string): Promise<void> {
+    const client = new FakeTelegramClient()
+    client.outage = (method) =>
+      method === 'getUpdates' ? new TelegramError(method, code, 'synthetic') : undefined
+    core = await startCore(config, {
+      stdout: false,
+      plugins: [examplePlugin],
+      telegramClient: client,
+    })
+    await vi.waitFor(() => {
+      expect(core?.telegram.status().state).toBe(state)
+    })
+  }
+
+  it('shows ✗ with the cause for a conflicted, unauthorised or stopped poller', async () => {
+    const config = await telegramHome()
+
+    await coreFailing(config, 409, 'conflict')
+    let checks = await run(config)
+    expect(levels(checks).Telegram).toBe('fail')
+    expect(detail(checks, 'Telegram')).toMatch(/conflict: another poller is using this bot token/)
+    expect(levels(checks).Core).toBe('ok')
+    await core?.stop('next')
+
+    await coreFailing(config, 401, 'unauthorized')
+    checks = await run(config)
+    expect(levels(checks).Telegram).toBe('fail')
+    expect(detail(checks, 'Telegram')).toMatch(/unauthorized: Telegram refused/)
+    await core?.stop('next')
+
+    core = await startCore(config, {
+      stdout: false,
+      plugins: [examplePlugin],
+      telegramClient: new FakeTelegramClient(),
+    })
+    expect(detail(await run(config), 'Telegram')).toMatch(/polling/)
+    await core.telegram.stop()
+    checks = await run(config)
+    expect(levels(checks).Telegram).toBe('fail')
+    expect(detail(checks, 'Telegram')).toMatch(/stopped: core isn't polling/)
+  })
+
+  it('checks the token with getMe when no core runs, and never polls', async () => {
+    const config = await telegramHome()
+    const client = new FakeTelegramClient()
+    const opts = { plugins: [examplePlugin], nodeVersion: '26.13.0', telegramClient: client }
+    let checks = await doctor(config, opts)
+    expect(levels(checks).Telegram).toBe('ok')
+    expect(detail(checks, 'Telegram')).toMatch(/token works \(@fake_test_bot\)/)
+
+    client.fail('getMe', 401, 'Unauthorized')
+    checks = await doctor(config, opts)
+    expect(levels(checks).Telegram).toBe('fail')
+    expect(detail(checks, 'Telegram')).toMatch(/refused the token \(401\)/)
+    expect(client.calls.map((c) => c.method)).toEqual(['getMe', 'getMe'])
   })
 })
 

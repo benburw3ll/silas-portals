@@ -146,6 +146,8 @@ export interface TelegramClient {
   setMyDescription(description: string): Promise<void>
   setMyShortDescription(shortDescription: string): Promise<void>
   setMyCommands(commands: BotCommand[]): Promise<void>
+  /** Checks the token (`cli doctor` with no core running): the bot's username, nothing more. */
+  getMe(signal: AbortSignal): Promise<{ username: string | null }>
 }
 
 /** One entry of the bot's command menu: a name without the slash, and what it does. */
@@ -249,6 +251,10 @@ export function telegramClient(
     },
     async setMyCommands(commands) {
       await call('setMyCommands', { commands })
+    },
+    async getMe(signal) {
+      const me = z.object({ username: z.string() }).safeParse(await call('getMe', {}, signal))
+      return { username: me.success ? me.data.username : null }
     },
   }
 }

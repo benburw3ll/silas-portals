@@ -10,7 +10,7 @@ import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { Config } from '../config.ts'
-import { readCoreFile } from '../core-file.ts'
+import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { secrets as secretsTable } from '../db/schema/core.ts'
 import { planMigrations } from '../db/migrate.ts'
@@ -24,7 +24,9 @@ import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
-import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
+import { TELEGRAM_KEY_SECRETS, type TelegramClient } from '../telegram/client.ts'
+import { checkToken, describeLive, liveOf } from '../telegram/live.ts'
+import { createTelegramClient } from '../telegram/setup.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { API_VERSION, BUILD, DEV_BUILD, sameBuild, type BuildInfo } from '../version.ts'
 
@@ -43,6 +45,8 @@ export interface DoctorOptions {
   plugins?: ConstructorParameters<typeof PluginRegistry>[0]
   /** Defaults to the build this command line runs from. */
   build?: BuildInfo
+  /** The client the token check uses when no core runs; tests pass the fake. */
+  telegramClient?: TelegramClient
 }
 
 /** One build in words: its id, when its commit was made, and what the id can't say. */
@@ -76,6 +80,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
   const log: Logger = pino({ level: 'silent' })
   const paths = resolvePaths(config.home)
+  // Asked first: a running core's own word on its poller beats the stored settings (#195).
+  const probe = await probeCore(paths.coreFile)
 
   const node = opts.nodeVersion ?? process.versions.node
   if (nodeOk(node)) add('Node', 'ok', node)
@@ -160,14 +166,14 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
 
   try {
-    await checkKeyAndData(config, db, add, log)
+    await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)
   } catch (err) {
     add('Stored data', 'fail', message(err))
   } finally {
     db?.close()
   }
 
-  await checkRunningCore(paths.coreFile, build, add)
+  checkRunningCore(probe, build, add)
   return checks
 }
 
@@ -195,6 +201,8 @@ async function checkKeyAndData(
   db: Db | null,
   add: Add,
   log: Logger,
+  probe: CoreProbe,
+  telegramClient: TelegramClient | undefined,
 ): Promise<void> {
   const paths = resolvePaths(config.home)
   const provider =
@@ -238,7 +246,7 @@ async function checkKeyAndData(
     )
   }
 
-  await checkTelegram(config, db, secrets, add)
+  await checkTelegram(config, db, secrets, add, probe, telegramClient)
 
   const profile = await ProfileStore.open(db, log)
   if (profile.updatedAt === null) {
@@ -277,24 +285,50 @@ async function checkTelegram(
   db: Db,
   secrets: SecretStore | null,
   add: Add,
+  probe: CoreProbe,
+  client: TelegramClient | undefined,
 ): Promise<void> {
   const state = await new TelegramStore(db).get().catch(() => null)
   if (state === null) return
+  const bot = `the ${config.telegramKey} bot`
+  const noChat = `${bot}; no chat yet: send /start to the bot in a private chat`
+
+  // A running core says what its poller is doing; the stored mode only says what was asked for.
+  const live = probe?.health == null ? null : liveOf(probe.health)
+  if (live !== null) {
+    const { level, detail } = describeLive(live)
+    if (live.state === 'off') {
+      if (state.mode === 'on') {
+        add('Telegram', 'warn', 'switched on after core started: restart Silas Portals to poll')
+      } else add('Telegram', 'ok', detail)
+    } else if (level === 'ok' && state.chatId === null) add('Telegram', 'warn', `on, ${noChat}`)
+    else add('Telegram', level, `on, ${bot}, ${detail}`)
+    return
+  }
+
   if (state.mode === 'off') {
     add('Telegram', 'ok', "off: core doesn't poll the bot")
     return
   }
-  const bot = `the ${config.telegramKey} bot`
-  if (config.telegramClient === 'fake') {
+  if (client === undefined && config.telegramClient === 'fake') {
     add('Telegram', 'ok', `on, ${bot}, with the fake client (nothing reaches Telegram)`)
     return
   }
   const token = TELEGRAM_KEY_SECRETS[config.telegramKey]
-  if (secrets === null || !(await secrets.has(token))) {
+  if (client === undefined && (secrets === null || !(await secrets.has(token)))) {
     add('Telegram', 'fail', `on, but no "${token}" token is stored`)
-  } else if (state.chatId === null) {
-    add('Telegram', 'warn', `on, ${bot}; no chat yet: send /start to the bot in a private chat`)
-  } else add('Telegram', 'ok', `on, ${bot}, answering one chat`)
+    return
+  }
+  // No core answers: one getMe says whether the token works, without polling.
+  const checked =
+    client ?? (secrets === null ? null : createTelegramClient(config, secrets, new Scrubber()))
+  const tokenCheck =
+    checked === null
+      ? { level: 'warn' as const, detail: "the token couldn't be read" }
+      : await checkToken(checked)
+  if (tokenCheck.level === 'fail') add('Telegram', 'fail', `on, ${bot}, but ${tokenCheck.detail}`)
+  else if (state.chatId === null) add('Telegram', 'warn', `on, ${noChat}; ${tokenCheck.detail}`)
+  else add('Telegram', tokenCheck.level, `on, ${bot}, answering one chat; ${tokenCheck.detail}`)
 }
 
 async function countSecrets(db: Db): Promise<number> {
@@ -308,17 +342,14 @@ async function countSecrets(db: Db): Promise<number> {
   }
 }
 
-async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): Promise<void> {
-  const info = await readCoreFile(coreFile).catch(() => null)
-  if (info === null) {
+function checkRunningCore(probe: CoreProbe, build: BuildInfo, add: Add): void {
+  if (probe === null) {
     add('Core', 'warn', 'not running')
     return
   }
-  try {
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/health`, {
-      signal: AbortSignal.timeout(2_000),
-    })
-    const health = (await res.json()) as {
+  const { info } = probe
+  if (probe.health !== null) {
+    const health = probe.health as {
       ok?: boolean
       apiVersion?: number
       build?: { id?: unknown; dirty?: unknown; builtAt?: unknown }
@@ -359,11 +390,12 @@ async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): P
           'if a new build was just installed, restart Silas Portals to run it',
       )
     } else add('Core', 'ok', `${where}, build ${running}`)
-  } catch {
+  } else {
     add(
       'Core',
-      'warn',
-      `core.json names port ${String(info.port)}, but nothing answers there (a stale file)`,
+      'fail',
+      `core.json names port ${String(info.port)}, but core didn't answer there ` +
+        '(it has stopped, or hangs); restart Silas Portals',
     )
   }
 }

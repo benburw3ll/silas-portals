@@ -189,6 +189,7 @@ describe('the running core', () => {
     const { jobs } = (await res.json()) as { jobs: { name: string; nextRunAt: string }[] }
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
+      'core.alive',
       'example.heartbeat',
       'gratitude.export',
       'gratitude.prompts',

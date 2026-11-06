@@ -22,6 +22,7 @@ export type FakeCall =
   | { method: 'setMyDescription'; description: string }
   | { method: 'setMyShortDescription'; shortDescription: string }
   | { method: 'setMyCommands'; commands: BotCommand[] }
+  | { method: 'getMe' }
 
 export class FakeTelegramClient implements TelegramClient {
   /** Every call made, in order. */
@@ -150,5 +151,12 @@ export class FakeTelegramClient implements TelegramClient {
     this.calls.push({ method: 'setMyCommands', commands })
     this.#failure('setMyCommands')
     return Promise.resolve()
+  }
+
+  getMe(signal: AbortSignal): Promise<{ username: string | null }> {
+    this.calls.push({ method: 'getMe' })
+    this.#failure('getMe')
+    signal.throwIfAborted()
+    return Promise.resolve({ username: 'fake_test_bot' })
   }
 }

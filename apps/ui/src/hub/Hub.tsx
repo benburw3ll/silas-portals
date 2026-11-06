@@ -32,6 +32,31 @@ function Build() {
   )
 }
 
+/** How long the poller may be down before every hub page says so (#195). */
+export const TELEGRAM_NOTICE_AFTER_MS = 5 * 60_000
+
+/**
+ * Telegram can't tell the owner it is down, so the hub does: shown while the poller has not been
+ * polling for a while, gone once it recovers. Health is looked at once a minute.
+ */
+export function TelegramNotice() {
+  const health = useCoreGet('/v1/health', Health, { refetchMs: 60_000 })
+  const { telegram, telegramReason, telegramSince } = health.data ?? {}
+  if (telegram === undefined || telegramSince == null) return null
+  if (telegram === 'polling' || telegram === 'off') return null
+  const since = Date.parse(telegramSince)
+  if (health.dataUpdatedAt - since < TELEGRAM_NOTICE_AFTER_MS) return null
+  const at = new Date(since)
+  const today = at.toDateString() === new Date(health.dataUpdatedAt).toDateString()
+  return (
+    <p className={styles.notice} role="status">
+      Telegram isn&apos;t working ({telegramReason ?? telegram}) since{' '}
+      {today ? at.toLocaleTimeString() : at.toLocaleString()}. Messages to the bot wait until it is
+      back.
+    </p>
+  )
+}
+
 const pageFromHash = (): PageId => {
   const id = location.hash.replace(/^#\/?/, '')
   return Object.hasOwn(PAGES, id) ? (id as PageId) : 'widgets'
@@ -62,6 +87,7 @@ export function Hub() {
         </nav>
         <Build />
       </header>
+      <TelegramNotice />
       <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
         <Page />
       </main>

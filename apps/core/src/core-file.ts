@@ -27,6 +27,27 @@ export async function readCoreFile(path: string): Promise<CoreFile | null> {
   }
 }
 
+/** What the running core said about itself: none when no core.json, health null when no answer. */
+export type CoreProbe = { info: CoreFile; health: Record<string, unknown> | null } | null
+
+/** Asks the core core.json names for GET /v1/health. Read-only, and quick: two seconds at most. */
+export async function probeCore(path: string): Promise<CoreProbe> {
+  const info = await readCoreFile(path)
+  if (info === null) return null
+  try {
+    const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/health`, {
+      signal: AbortSignal.timeout(2_000),
+    })
+    const body: unknown = await res.json()
+    return {
+      info,
+      health: typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {},
+    }
+  } catch {
+    return { info, health: null }
+  }
+}
+
 /** Removes core.json only if it still describes this process (another core may have replaced it). */
 export async function removeCoreFile(path: string, pid: number): Promise<void> {
   const current = await readCoreFile(path)
