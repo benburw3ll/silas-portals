@@ -284,6 +284,7 @@ export interface LoadedPlugin {
     noNamedEvents?: unknown
   }
   knows?: { dailyLine?: unknown } | null
+  status?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
@@ -407,6 +408,19 @@ export function masterPresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * Every plugin reports its state (#206): `definePlugin({ status })`, ready, needs setup with the
+ * step or failing with the cause, from what it stored. Dev-only ones too: the empty-home test
+ * asks each portal that runs.
+ */
+export function statusPresenceProblems(def: LoadedPlugin): string[] {
+  return typeof def.status === 'function'
+    ? []
+    : [
+        'definePlugin() has no `status` hook (#206): say whether the portal is ready, needs setup (with the step) or is failing (with the cause), from what it stored',
+      ]
+}
+
+/**
  * Every plugin declares at least one named event, an event other than "<id>.updated" that other
  * portals, automations and nudges can listen to (ADR-0026, #205), or says why it has none in its
  * manifest's `noNamedEvents`. Their payloads' shape is core's registry check, run below.
@@ -451,6 +465,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...experimentalProblems(def.manifest?.experimental))
   problems.push(...keywordProblems(def.manifest?.keywords))
   problems.push(...masterPresenceProblems(def))
+  problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')

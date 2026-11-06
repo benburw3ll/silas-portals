@@ -44,7 +44,11 @@ const TokenReply = z.looseObject({
   scope: z.string().nullish(),
 })
 
-/** A WHOOP request that failed. `reauth` means only a new sign-in will fix it. */
+/**
+ * A WHOOP request that failed. `reauth` means only a new sign-in will fix it: no refresh token,
+ * or the token endpoint answering invalid_grant or a 400 (as v0.1 does). A data request that
+ * fails, a 400 included, isn't one (#206): the sign-in still holds.
+ */
 export class WhoopError extends Error {
   override name = 'WhoopError'
   readonly status: number
@@ -52,8 +56,7 @@ export class WhoopError extends Error {
   constructor(message: string, opts: { status?: number; reauth?: boolean } = {}) {
     super(message)
     this.status = opts.status ?? 0
-    // v0.1 asks for a new sign-in on "no refresh token", "invalid_grant" or any 400.
-    this.reauth = opts.reauth ?? this.status === 400
+    this.reauth = opts.reauth ?? false
   }
 }
 
@@ -192,6 +195,7 @@ export function apiGetter(ctx: PluginContext, http: Fetch, tokens: Tokens) {
         const where = path.split('?')[0] ?? path
         throw new WhoopError(`WHOOP answered ${String(res.status)} for ${where}`, {
           status: res.status,
+          reauth: false,
         })
       }
       return await res.json()

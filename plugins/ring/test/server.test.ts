@@ -249,6 +249,11 @@ describe('the Ring plugin', () => {
 
     const view = dashboardContract.output.parse(await s.action('ring.dashboard').run({}, ctx.ctx))
     expect(view.connection).toMatchObject({ status: 'reauth_needed' })
+    // The portal needs setup, and its tools say so the one way every portal does (#206).
+    expect(await s.plugin.status?.(ctx.ctx)).toMatchObject({ state: 'needs-setup' })
+    await expect(s.action('ring.snapshot').run({ fresh: true }, ctx.ctx)).rejects.toMatchObject({
+      code: 'not_set_up',
+    })
     expect(ctx.raised.at(-1)).toMatchObject({
       alert: 'ring.connectionDown',
       key: 'server',
