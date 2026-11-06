@@ -120,7 +120,7 @@ export function oneEdit(a: string, b: string): boolean {
 export const wordMatches = (word: string, term: string): boolean =>
   word === term ||
   singular(word) === singular(term) ||
-  (term.length >= FUZZY_MIN && word[0] === term[0] && oneEdit(word, term))
+  (term.length >= FUZZY_MIN && word.startsWith(term.charAt(0)) && oneEdit(word, term))
 
 /** The message's words contain the term's words, in order and next to each other. */
 export function hasTerm(message: readonly string[], term: readonly string[]): boolean {

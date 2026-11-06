@@ -78,7 +78,7 @@ async function setup(respond: FakeResponder) {
   const turns = () => app.fakeAi.requests.filter((p) => !isRouter(p))
   const routerCalls = () => app.fakeAi.requests.filter(isRouter).length
   const toolsOf = (p: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
-    (p?.tools ?? []).map((t) => t.name)
+    (p?.tools ?? []).map((t) => (t as Anthropic.Tool).name)
   const ask = (chat: string, text: string) =>
     app.assistant.ask('telegram', chat, text, AbortSignal.timeout(10_000))
   return { app, turns, routerCalls, toolsOf, ask }
@@ -148,7 +148,7 @@ describe('lean context (#140)', () => {
       JSON.stringify({ tools: p.tools, system: p.system })
     expect(new Set(sent.map(prefix)).size).toBe(1)
     // Nothing per message in it: the time is in the user turn only.
-    expect(prefix(sent[0] as Anthropic.MessageCreateParamsNonStreaming)).not.toMatch(/2030/)
+    expect(sent.map(prefix).join()).not.toMatch(/2030/)
   })
 
   it('calls the router only when nothing matched, as its own feature, and sends all if it fails', async () => {
