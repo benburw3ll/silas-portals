@@ -1,6 +1,8 @@
 // What core does with a message or a button press from the allowed chat (ADR-0011, ADR-0014).
 // - Plain text: a plugin command that claims the whole message answers it (no AI); anything else
 //   goes to the assistant, as /ask does.
+// - A photo (#211) is fetched under a size cap and offered to the plugins' photo claims the same
+//   way; unclaimed, it goes to the assistant as an image, with "[photo] <caption>" as its words.
 // - /reset, /rules, /day, /start and /help are core's; then plugins' commands.
 // - Buttons whose data starts with "wb:" are core's, and carry a command (a plugin's, too).
 // - Buttons whose data starts with "wa:" are alerts' (ADR-0015), and go to the alert's plugin.
@@ -17,7 +19,7 @@
 // change something held for a Run button, and a command, a claimed message or a button press is
 // asked about first ("This came in 3 h ago: /x. Run it now?"). Core's read-only commands (/help,
 // /start, /rules, /day) just answer.
-import { ActionError } from '@silas/sdk'
+import { ActionError, type AiImageType } from '@silas/sdk'
 import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
@@ -41,6 +43,13 @@ import {
   sendReply,
   type Reply,
 } from './format.ts'
+import {
+  fetchPhoto,
+  PHOTO_FAILED_LINE,
+  PHOTO_TOO_BIG_LINE,
+  photoNote,
+  SentPhoto,
+} from './photos.ts'
 
 export { CORE_CALLBACK }
 
@@ -60,7 +69,7 @@ export interface AlertButtons {
 }
 
 /** How a message reached its handler, for the log. */
-type Via = 'text' | 'slash' | 'button' | 'claim'
+type Via = 'text' | 'slash' | 'button' | 'claim' | 'photo'
 
 interface LogName {
   command: string
@@ -110,14 +119,28 @@ const AlertPressPayload = z.object({
   messageId: z.number().nullable(),
   photo: z.boolean(),
 })
+/** Questions about a photo that came in late (#86, #211): Run fetches it again. */
+const PHOTO_KIND = 'photo'
 /** Questions about an update a stop or a crash cut off (#202). */
 const RERUN_KIND = 'rerun'
 const RerunPayload = z.union([
+  // First: the text variant would read a photo's payload as a message with no words.
+  z.object({ sentPhoto: SentPhoto }),
   z.object({ text: z.string(), quoted: z.string().optional() }),
   AlertPressPayload,
 ])
-/** What a cut-off update was: a message's words (and its quote), or a press's button. */
+/** What a cut-off update was: a message's words (and its quote), a photo, or a press's button. */
 export type Rerun = z.output<typeof RerunPayload>
+
+/** How a question names a photo: "a photo" and its caption, if any. */
+const photoShown = (p: SentPhoto): string =>
+  p.caption === '' ? 'a photo' : `a photo, <code>${esc(clip(p.caption))}</code>`
+
+/** An image for Silas's turn (#211): held in memory for the turn only. */
+export interface TurnImage {
+  mediaType: AiImageType
+  data: Uint8Array
+}
 
 /** The message a press was made on, as far as a question kept it. */
 const pressedOn = (
@@ -135,6 +158,9 @@ const pressedOn = (
 /** How much of a late command a question shows. */
 const SHOWN_CHARS = 200
 const clip = (s: string): string => (s.length > SHOWN_CHARS ? `${s.slice(0, SHOWN_CHARS)}…` : s)
+
+/** An error's name for the log, never its message. */
+const errorName = (err: unknown): string => (err instanceof Error ? err.name : typeof err)
 
 /** How a late message or press is introduced. */
 const lateLead = (late: Late): string =>
@@ -199,10 +225,17 @@ export class TelegramDispatch {
       await this.#alerts.press(chat, pressedOn(chat, pressed), pressed.data, signal)
       return '▶ Pressed it. The alert shows the answer.'
     })
+    // Run on a late photo (#86, #211): fetched again and answered now, as if just sent.
+    this.#confirms?.on(PHOTO_KIND, async (payload, _button, { chat, signal }) => {
+      await this.photo(chat, SentPhoto.parse(payload), signal)
+      return '▶ Ran it. The answer is below.'
+    })
     // Run again on a cut-off update (#202): the message or the press, now, as if just sent.
     this.#confirms?.on(RERUN_KIND, async (payload, _button, { chat, signal }) => {
       const what = RerunPayload.parse(payload)
-      if ('text' in what) {
+      if ('sentPhoto' in what) {
+        await this.photo(chat, what.sentPhoto, signal)
+      } else if ('text' in what) {
         await this.message(chat, what.text, signal, 'text', what.quoted)
       } else {
         const message = pressedOn(chat, what)
@@ -229,7 +262,8 @@ export class TelegramDispatch {
    */
   async cutOff(chat: number, what: Rerun, ran: readonly ToolRun[], update: number): Promise<void> {
     let shown = 'a button you pressed'
-    if ('text' in what) shown = `<code>${esc(clip(what.text))}</code>`
+    if ('sentPhoto' in what) shown = photoShown(what.sentPhoto)
+    else if ('text' in what) shown = `<code>${esc(clip(what.text))}</code>`
     else if (what.data.startsWith(CORE_CALLBACK))
       shown = `<code>${esc(clip(what.data.slice(CORE_CALLBACK.length)))}</code>`
     const why = `⚠️ I was stopped while answering ${shown}. My answer may or may not have reached you.`
@@ -347,6 +381,92 @@ export class TelegramDispatch {
         ...(late === null ? {} : { lateMs: late.ageMs ?? 'away' }),
       },
       'telegram message',
+    )
+  }
+
+  /**
+   * A photo from the allowed chat (#211). It is fetched under the size cap (one line when it is
+   * over it or can't be fetched), offered with its caption to the portals' photo claims (no AI),
+   * and otherwise goes to Silas as an image, its cost reserved against the caps like any call.
+   * It is held in memory only: a portal that claims it may keep it with ctx.blobs; chat memory
+   * keeps "[photo] <caption>". A late one (#86) isn't fetched: the owner is asked first.
+   */
+  async photo(
+    chat: number,
+    sent: SentPhoto,
+    signal: AbortSignal,
+    late: Late | null = null,
+  ): Promise<void> {
+    const t0 = performance.now()
+    const name: LogName = { command: 'photo', via: 'photo' }
+    const after: Reply[] = []
+    const got = { bytes: 0 }
+    let reply: Reply
+    try {
+      reply = await this.#photo(chat, sent, signal, name, late, after, got)
+    } catch (err) {
+      await this.#failed(chat, name, err, t0, signal)
+      return
+    }
+    const landed = await this.#send(chat, reply)
+    for (const next of after) await deliver(this.#client, chat, next, this.#log)
+    this.#log.info(
+      {
+        ...name,
+        ok: true,
+        sent: landed,
+        ms: Math.round(performance.now() - t0),
+        bytes: got.bytes,
+        inChars: sent.caption.length,
+        ...(late === null ? {} : { lateMs: late.ageMs ?? 'away' }),
+      },
+      'telegram photo',
+    )
+  }
+
+  async #photo(
+    chat: number,
+    sent: SentPhoto,
+    signal: AbortSignal,
+    name: LogName,
+    late: Late | null,
+    after: Reply[],
+    got: { bytes: number },
+  ): Promise<Reply> {
+    if (late !== null) {
+      // Nothing old acts unasked, and nothing is fetched or paid for until the owner says so.
+      const what = `${lateLead(late)}: ${photoShown(sent)}.`
+      if (this.#confirms === null) return { text: `${what} Send it again to run it.` }
+      const buttons = await this.#confirms.ask(PHOTO_KIND, sent)
+      return { text: `${what} Run it now?`, buttons }
+    }
+    const fetched = await fetchPhoto(this.#client, sent.sizes, signal)
+    if (!fetched.ok) {
+      // The error's name only: never a URL, which holds the bot token.
+      const error = fetched.why === 'failed' ? errorName(fetched.error) : undefined
+      this.#log.info({ ...name, ok: false, why: fetched.why, error }, 'telegram photo declined')
+      return { text: fetched.why === 'too-big' ? PHOTO_TOO_BIG_LINE : PHOTO_FAILED_LINE }
+    }
+    got.bytes = fetched.photo.data.length
+    const photo = { ...fetched.photo, caption: sent.caption }
+    const commands = this.#commands
+    // A portal that takes photos answers it, at no AI cost (ADR-0014).
+    const claimed = commands === null ? null : await commands.claimPhoto(photo, signal)
+    if (commands !== null && claimed !== null) {
+      name.command = `/${claimed.command.def.command}`
+      name.via = 'claim'
+      return await commands.runPhoto(claimed.command, claimed.arg, photo, signal)
+    }
+    const image = { mediaType: photo.mediaType, data: photo.data }
+    return await this.#ask(
+      chat,
+      photoNote(sent.caption),
+      signal,
+      sent.quoted,
+      false,
+      null,
+      after,
+      image,
     )
   }
 
@@ -513,6 +633,8 @@ export class TelegramDispatch {
     think: boolean,
     late: Late | null,
     after: Reply[],
+    /** A photo the owner sent (#211), for this turn only. */
+    image?: TurnImage,
   ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
@@ -539,6 +661,7 @@ export class TelegramDispatch {
         ...(quoted === undefined ? {} : { quoted }),
         think,
         ...(sentAt === null ? {} : { late: { sentAt } }),
+        ...(image === undefined ? {} : { image }),
         onProgress: drafts.update,
       })
       const held = result.held ?? []

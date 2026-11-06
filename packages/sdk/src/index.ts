@@ -75,6 +75,8 @@ export {
   type CommandDef,
   type CommandPhoto,
   type CommandReply,
+  type IncomingPhoto,
+  type PhotoClaim,
 } from './command.ts'
 export type { ActionContext, JobContext, PluginContext, PluginDb, PluginLogger } from './context.ts'
 export {

@@ -1,8 +1,15 @@
 // Plugins' Telegram commands (ADR-0014): which plugin answers a slash command, which one claims a
-// whole plain message before the assistant sees it, and their replies as Telegram messages.
+// whole plain message or a photo (#211) before the assistant sees it, and their replies as
+// Telegram messages.
 // Commands of a plugin in shadow mode don't answer: v0.1 still owns them until the cutover.
 // Logs name the command, never the message, its argument or the reply.
-import { ActionError, MAX_BUTTON_DATA_BYTES, type CommandReply } from '@silas/sdk'
+import {
+  ActionError,
+  MAX_BUTTON_DATA_BYTES,
+  type CommandReply,
+  type IncomingPhoto,
+  type PluginContext,
+} from '@silas/sdk'
 import { abortable, timedOut } from '../abort.ts'
 import type { SentNote } from '../assistant/notes.ts'
 import type { Logger } from '../log.ts'
@@ -99,8 +106,58 @@ export class PluginCommands {
     return null
   }
 
+  /**
+   * The first plugin command that claims this photo (#211), with the argument to run it with;
+   * null when none does. Like a text claim: one that fails or is slow counts as no claim, so the
+   * photo still reaches Silas.
+   */
+  async claimPhoto(
+    photo: IncomingPhoto,
+    signal: AbortSignal,
+  ): Promise<{ command: PluginCommand; arg: string } | null> {
+    for (const command of this.#active()) {
+      const { def, pluginId } = command
+      if (def.photo === undefined) continue
+      const limited = AbortSignal.any([AbortSignal.timeout(CLAIM_TIMEOUT_MS), signal])
+      try {
+        const claiming = def.photo.claim(photo, this.#host.context(pluginId, limited))
+        const arg = await abortable(claiming, limited)
+        if (arg !== null) return { command, arg }
+      } catch (err) {
+        if (signal.aborted) throw err
+        this.#log.warn(
+          { err: timedOut(limited) ? undefined : err, command: command.def.command },
+          timedOut(limited)
+            ? 'a plugin command was too slow to check a photo'
+            : 'a plugin command failed to check a photo',
+        )
+      }
+    }
+    return null
+  }
+
   /** Runs a command under its time limit; its reply as a Telegram message. */
   async run(command: PluginCommand, arg: string, signal: AbortSignal): Promise<Reply> {
+    return await this.#run(command, signal, (ctx) => command.def.run(arg, ctx))
+  }
+
+  /** Runs a command on the photo it claimed (#211), as `run` does with text. */
+  async runPhoto(
+    command: PluginCommand,
+    arg: string,
+    photo: IncomingPhoto,
+    signal: AbortSignal,
+  ): Promise<Reply> {
+    const handler = command.def.photo
+    if (handler === undefined) throw new Error(`/${command.def.command} takes no photos`)
+    return await this.#run(command, signal, (ctx) => handler.run(arg, photo, ctx))
+  }
+
+  async #run(
+    command: PluginCommand,
+    signal: AbortSignal,
+    answer: (ctx: PluginContext) => Promise<CommandReply>,
+  ): Promise<Reply> {
     const { def, pluginId } = command
     const limited = AbortSignal.any([AbortSignal.timeout(def.timeoutMs), signal])
     let reply: CommandReply
@@ -109,7 +166,7 @@ export class PluginCommands {
       const name = `/${def.command}`
       const call = { action: name, label: name, writes: true }
       reply = await this.#host.watched(call, limited, () =>
-        abortable(def.run(arg, this.#host.context(pluginId, limited)), limited),
+        abortable(answer(this.#host.context(pluginId, limited)), limited),
       )
     } catch (err) {
       if (timedOut(limited)) {

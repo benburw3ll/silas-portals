@@ -7,6 +7,7 @@
 import {
   ActionError,
   blobExtension,
+  defineCommand,
   defineJob,
   definePlugin,
   IMAGE_BLOB_TYPES,
@@ -68,6 +69,19 @@ const round1 = (v: number) => Math.round(v * 10) / 10
 const decode = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'))
 /** Physique keeps photos only: blobs would also take an MP4. */
 const IMAGES_ONLY = { types: IMAGE_BLOB_TYPES }
+
+/** The caption keyword that makes a photo from a door a check-in (#211). */
+export const PHOTO_KEYWORD = 'physique'
+
+/**
+ * A photo's caption as a check-in's note: the words after the keyword, which must come first
+ * ("physique" or "physique after the gym"). Null for any other caption: an exact keyword, never a
+ * sentence about physique, so everything else still reaches Silas.
+ */
+export function checkinNote(caption: string): string | null {
+  const [first = '', ...rest] = caption.trim().split(/\s+/)
+  return first.toLowerCase() === PHOTO_KEYWORD ? rest.join(' ') : null
+}
 
 export function physiquePlugin() {
   const list = async (
@@ -231,6 +245,57 @@ export function physiquePlugin() {
   const consented = async (ctx: PluginContext) =>
     (await settingsRow(ctx))?.consentVersion === CONSENT_VERSION
 
+  /** Saves a check-in: from the widget (physique.addCheckin), or a photo from a door (#211). */
+  async function saveCheckin(
+    ctx: PluginContext,
+    { weight, note, photos }: z.output<typeof addCheckin.input>,
+  ): Promise<{ index: number; photos: number }> {
+    const unit = ctx.owner().units.weight
+    let lbs: number | null = null
+    if (weight !== undefined) {
+      const asLbs = unit === 'lb' ? weight : weight * LB_PER_KG
+      if (!(asLbs > MIN_LBS && asLbs < MAX_LBS)) {
+        throw new ActionError(
+          'out_of_range',
+          unit === 'lb' ? 'Enter a weight in lb (e.g. 192.4)' : 'Enter a weight in kg (e.g. 87.3)',
+        )
+      }
+      lbs = round1(asLbs)
+    }
+    if (lbs === null && photos.length === 0) {
+      throw new ActionError('empty', 'Add photos or a weight')
+    }
+    const now = ctx.now()
+    const tz = ctx.owner().timeZone
+    const tag = stamp(now, tz)
+    const names: string[] = []
+    for (const [i, p] of photos.entries()) {
+      names.push(await storeUpload(ctx, PHOTOS, `${tag}-${String(i + 1)}`, p))
+    }
+    const all = await list(ctx, checkins)
+    const entry: Entry = {
+      date: ctx.dayOf(now),
+      saved_at: localIso(now, tz),
+      weight: lbs,
+      note: note.trim(),
+      photos: names,
+      status: 'pending review',
+      scores: null,
+    }
+    await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
+    ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
+    await exportAll(ctx)
+    changed(ctx)
+    ctx.emit(checkedIn, {
+      index: all.length,
+      day: ctx.dayOf(now),
+      photos: names.length,
+      withWeight: lbs !== null,
+      at: now.toISOString(),
+    })
+    return { index: all.length, photos: names.length }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
@@ -295,54 +360,7 @@ export function physiquePlugin() {
         return { type: blob.type, data: Buffer.from(blob.data).toString('base64') }
       }),
 
-      implement(addCheckin, async ({ weight, note, photos }, ctx) => {
-        const unit = ctx.owner().units.weight
-        let lbs: number | null = null
-        if (weight !== undefined) {
-          const asLbs = unit === 'lb' ? weight : weight * LB_PER_KG
-          if (!(asLbs > MIN_LBS && asLbs < MAX_LBS)) {
-            throw new ActionError(
-              'out_of_range',
-              unit === 'lb'
-                ? 'Enter a weight in lb (e.g. 192.4)'
-                : 'Enter a weight in kg (e.g. 87.3)',
-            )
-          }
-          lbs = round1(asLbs)
-        }
-        if (lbs === null && photos.length === 0) {
-          throw new ActionError('empty', 'Add photos or a weight')
-        }
-        const now = ctx.now()
-        const tz = ctx.owner().timeZone
-        const tag = stamp(now, tz)
-        const names: string[] = []
-        for (const [i, p] of photos.entries()) {
-          names.push(await storeUpload(ctx, PHOTOS, `${tag}-${String(i + 1)}`, p))
-        }
-        const all = await list(ctx, checkins)
-        const entry: Entry = {
-          date: ctx.dayOf(now),
-          saved_at: localIso(now, tz),
-          weight: lbs,
-          note: note.trim(),
-          photos: names,
-          status: 'pending review',
-          scores: null,
-        }
-        await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
-        ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
-        await exportAll(ctx)
-        changed(ctx)
-        ctx.emit(checkedIn, {
-          index: all.length,
-          day: ctx.dayOf(now),
-          photos: names.length,
-          withWeight: lbs !== null,
-          at: now.toISOString(),
-        })
-        return { index: all.length, photos: names.length }
-      }),
+      implement(addCheckin, async (input, ctx) => await saveCheckin(ctx, input)),
 
       implement(addInspiration, async ({ label, note, images }, ctx) => {
         const now = ctx.now()
@@ -512,6 +530,31 @@ export function physiquePlugin() {
       }),
     ],
     events: [updated, checkedIn],
+    commands: [
+      defineCommand({
+        command: 'physique',
+        description: 'Your last check-in. Send a photo captioned "physique" to save one',
+        run: async (_arg, ctx) => {
+          const all = await list(ctx, checkins)
+          const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
+          const how = `Send a photo with the caption **${PHOTO_KEYWORD}** (and a note after it, if you like) to save a check-in.`
+          if (last === undefined) return { text: `No check-ins yet. ${how}` }
+          return {
+            text: `Last check-in: **${String(last.date)}**, ${String(photosOf(last).length)} photo(s). ${how}`,
+          }
+        },
+        // A photo captioned "physique" (#211) is a check-in, at no AI cost: the words after the
+        // keyword are its note. Kept in Physique's blobs, like the widget's uploads.
+        photo: {
+          claim: (photo) => checkinNote(photo.caption),
+          run: async (note, photo, ctx) => {
+            const original = Buffer.from(photo.data).toString('base64')
+            await saveCheckin(ctx, { note, photos: [{ original }] })
+            return { text: 'Saved a check-in with that photo. Open Physique in the hub to see it.' }
+          },
+        },
+      }),
+    ],
     jobs: [
       defineJob({
         name: 'physique.export',

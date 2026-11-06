@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import { timedOut } from '../abort.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
+import { FileTooBig, readCapped } from './download.ts'
 import type { SecretStore } from '../secrets/store.ts'
 
 export const TELEGRAM_KEY_SECRETS = {
@@ -24,6 +25,15 @@ const present = opt(z.unknown())
 /** The earlier message a reply quotes: only its words are read. */
 const Quoted = z.object({ text: opt(z.string()), caption: opt(z.string()) })
 
+/** One size Telegram offers a photo in (#211); `file_size` may be missing. */
+export const TgPhotoSize = z.object({
+  file_id: z.string(),
+  width: z.number(),
+  height: z.number(),
+  file_size: opt(z.number()),
+})
+export type TgPhotoSize = z.output<typeof TgPhotoSize>
+
 export const TgMessage = z.object({
   message_id: z.number(),
   chat: Chat,
@@ -37,8 +47,13 @@ export const TgMessage = z.object({
   caption: opt(z.string()),
   /** The message this one replies to. */
   reply_to_message: opt(Quoted),
-  /** Present when the message is a photo; its text is then the caption. */
-  photo: opt(z.array(z.unknown())),
+  /**
+   * Present when the message is a photo, in every size Telegram offers it; its text is then the
+   * caption. A size that doesn't fit is null, so one odd size can't hide the photo.
+   */
+  photo: opt(z.array(TgPhotoSize.nullable().catch(null))),
+  /** Set on each photo of an album; they share it. */
+  media_group_id: opt(z.string()),
   // Kinds Silas can't read yet (kinds.ts names them); only their presence is kept in mind.
   animation: present,
   audio: present,
@@ -215,7 +230,23 @@ export interface TelegramClient {
   setMyCommands(commands: BotCommand[]): Promise<void>
   /** Checks the token (`cli doctor` with no core running): the bot's username, nothing more. */
   getMe(signal: AbortSignal): Promise<{ username: string | null }>
+  /** A file the owner sent (#211): its size, if Telegram says, and the path to download it by. */
+  getFile(fileId: string, signal: AbortSignal): Promise<TgFile>
+  /**
+   * Downloads a file by getFile's path, held in memory. Throws FileTooBig (download.ts) once it is
+   * over `maxBytes`, by its length or as read. Its errors never carry the URL: it holds the token.
+   */
+  downloadFile(filePath: string, maxBytes: number, signal: AbortSignal): Promise<Uint8Array>
 }
+
+/** getFile's answer: no path when Telegram won't hand the file to bots (over 20 MB). */
+export interface TgFile {
+  fileSize: number | null
+  filePath: string | null
+}
+
+/** How long a file's download may take. */
+export const DOWNLOAD_TIMEOUT_MS = 60_000
 
 /** One entry of the bot's command menu: a name without the slash, and what it does. */
 export interface BotCommand {
@@ -231,10 +262,14 @@ export function telegramClient(
   keyName: string,
   scrubber: Scrubber,
 ): TelegramClient {
-  const call = async (method: string, body: unknown, signal?: AbortSignal): Promise<unknown> => {
+  const tokenOf = async (): Promise<string> => {
     const token = await secrets.get(keyName)
     if (token === null) throw new TelegramNotConfigured(`No "${keyName}" bot token is stored.`)
     scrubber.add(token)
+    return token
+  }
+  const call = async (method: string, body: unknown, signal?: AbortSignal): Promise<unknown> => {
+    const token = await tokenOf()
     const limit = signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS)
     let res: Response
     try {
@@ -338,6 +373,50 @@ export function telegramClient(
     async getMe(signal) {
       const me = z.object({ username: z.string() }).safeParse(await call('getMe', {}, signal))
       return { username: me.success ? me.data.username : null }
+    },
+    async getFile(fileId, signal) {
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(CALL_TIMEOUT_MS)])
+      const file = z
+        .object({ file_size: opt(z.number()), file_path: opt(z.string()) })
+        .safeParse(await call('getFile', { file_id: fileId }, limit))
+      return {
+        fileSize: file.success ? (file.data.file_size ?? null) : null,
+        filePath: file.success ? (file.data.file_path ?? null) : null,
+      }
+    },
+    async downloadFile(filePath, maxBytes, signal) {
+      const token = await tokenOf()
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
+      // The URL holds the token: nothing below may carry it, or the error fetch threw (whose
+      // cause could name it), into an error, a log or the conversation.
+      let res: Response
+      try {
+        res = await fetch(`${API}/file/bot${token}/${encodeURI(filePath)}`, { signal: limit })
+      } catch (err) {
+        if (signal.aborted) throw signal.reason
+        const code = codeOf(err instanceof Error ? err.cause : undefined)
+        throw new TelegramUnreachable(
+          'downloadFile',
+          true,
+          code === undefined ? undefined : { code },
+        )
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined)
+        throw new TelegramError('downloadFile', res.status, `HTTP ${String(res.status)}`)
+      }
+      const length = Number(res.headers.get('content-length') ?? '')
+      if (Number.isFinite(length) && length > maxBytes) {
+        await res.body?.cancel().catch(() => undefined)
+        throw new FileTooBig(maxBytes)
+      }
+      try {
+        return await readCapped(res.body, maxBytes)
+      } catch (err) {
+        if (err instanceof FileTooBig) throw err
+        if (signal.aborted) throw signal.reason
+        throw new TelegramUnreachable('downloadFile', true, undefined)
+      }
     },
   }
 }

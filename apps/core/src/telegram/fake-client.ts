@@ -8,9 +8,18 @@ import type {
   SendMessage,
   SendPhoto,
   TelegramClient,
+  TgFile,
   TgUpdate,
 } from './client.ts'
 import { TelegramError } from './client.ts'
+import { readCapped } from './download.ts'
+
+/** A file the fake holds for getFile and downloadFile (#211). */
+export interface FakeFile {
+  data: Uint8Array
+  /** What getFile says its size is: its real length when not given, or nothing with null. */
+  reportedSize?: number | null
+}
 
 export type FakeCall =
   | { method: 'getUpdates'; offset: number }
@@ -25,10 +34,14 @@ export type FakeCall =
   | { method: 'setMyShortDescription'; shortDescription: string }
   | { method: 'setMyCommands'; commands: BotCommand[] }
   | { method: 'getMe' }
+  | { method: 'getFile'; fileId: string }
+  | { method: 'downloadFile'; filePath: string; maxBytes: number }
 
 export class FakeTelegramClient implements TelegramClient {
   /** Every call made, in order. */
   readonly calls: FakeCall[] = []
+  /** Files by id, as the owner sent them (#211). */
+  readonly files = new Map<string, FakeFile>()
   /** Errors the next calls of a method throw, one each, before working again. */
   readonly failures = new Map<FakeCall['method'], TelegramError[]>()
   /**
@@ -181,5 +194,35 @@ export class FakeTelegramClient implements TelegramClient {
     this.#failure('getMe')
     signal.throwIfAborted()
     return Promise.resolve({ username: 'fake_test_bot' })
+  }
+
+  getFile(fileId: string, signal: AbortSignal): Promise<TgFile> {
+    this.calls.push({ method: 'getFile', fileId })
+    this.#failure('getFile')
+    signal.throwIfAborted()
+    const file = this.files.get(fileId)
+    if (file === undefined) {
+      return Promise.reject(new TelegramError('getFile', 400, 'Bad Request: invalid file_id'))
+    }
+    const size = file.reportedSize === undefined ? file.data.length : file.reportedSize
+    return Promise.resolve({ fileSize: size, filePath: `photos/${fileId}.jpg` })
+  }
+
+  /** Streams the file in small chunks, so the cap is enforced while reading, as for real. */
+  async downloadFile(filePath: string, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
+    this.calls.push({ method: 'downloadFile', filePath, maxBytes })
+    this.#failure('downloadFile')
+    signal.throwIfAborted()
+    const id = /^photos\/(.+)\.jpg$/.exec(filePath)?.[1] ?? ''
+    const file = this.files.get(id)
+    if (file === undefined) throw new TelegramError('downloadFile', 404, 'HTTP 404')
+    const { data } = file
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < data.length; at += 1024) controller.enqueue(data.slice(at, at + 1024))
+        controller.close()
+      },
+    })
+    return await readCapped(body, maxBytes)
   }
 }

@@ -4,7 +4,14 @@
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AiModel, May, OwnerProfile, PluginDef, PortalStatus } from '@silas/sdk'
+import type {
+  AiImageType,
+  AiModel,
+  May,
+  OwnerProfile,
+  PluginDef,
+  PortalStatus,
+} from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -361,6 +368,11 @@ export class Assistant {
       late?: { sentAt: Date }
       /** Hears the answer as it is written (#210); the door decides how to show it. */
       onProgress?: ProgressListener
+      /**
+       * A photo the owner sent (#211): Claude sees it beside `text` in this turn's calls, each
+       * reserved against the caps with the image counted. Chat memory keeps `text` only.
+       */
+      image?: { mediaType: AiImageType; data: Uint8Array }
     } = {},
   ): Promise<AskResult> {
     const settings = this.store.get()
@@ -449,6 +461,13 @@ export class Assistant {
         noted,
         DOORS[channel],
       ),
+      image:
+        opts.image === undefined
+          ? null
+          : {
+              mediaType: opts.image.mediaType,
+              data: Buffer.from(opts.image.data).toString('base64'),
+            },
       started: opts.started === true,
       signal,
       onProgress: opts.onProgress ?? null,
