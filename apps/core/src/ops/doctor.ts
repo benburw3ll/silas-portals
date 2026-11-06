@@ -26,7 +26,7 @@ import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
 import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
 import { TelegramStore } from '../telegram/store.ts'
-import { API_VERSION } from '../version.ts'
+import { API_VERSION, BUILD, DEV_BUILD, sameBuild, type BuildInfo } from '../version.ts'
 
 export type CheckLevel = 'ok' | 'warn' | 'fail'
 
@@ -41,6 +41,18 @@ export interface DoctorOptions {
   nodeVersion?: string
   /** Defaults to the core's built-in plugins. */
   plugins?: ConstructorParameters<typeof PluginRegistry>[0]
+  /** Defaults to the build this command line runs from. */
+  build?: BuildInfo
+}
+
+/** One build in words: its id, when its commit was made, and what the id can't say. */
+function describeBuild(build: BuildInfo): string {
+  if (build.id === DEV_BUILD.id) return 'dev (run from source)'
+  const built = build.builtAt === null ? '' : `, built ${build.builtAt}`
+  if (build.commit === null) return `unknown: git couldn't be read when it was built${built}`
+  const committed = build.commitTime === null ? '' : `, committed ${build.commitTime}`
+  const dirty = build.dirty === true ? `, with uncommitted changes${built}` : ''
+  return `${build.id}${committed}${dirty}`
 }
 
 /** The engines range in apps/core/package.json: >=26.13 <27. */
@@ -68,6 +80,10 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   const node = opts.nodeVersion ?? process.versions.node
   if (nodeOk(node)) add('Node', 'ok', node)
   else add('Node', 'fail', `${node}, but core needs >=26.13 <27`)
+
+  // A fact, not a fault: which code this command line is (#191). The Core line names core's.
+  const build = opts.build ?? BUILD
+  add('Build', 'ok', describeBuild(build))
 
   let registry: PluginRegistry | null = null
   try {
@@ -151,7 +167,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     db?.close()
   }
 
-  await checkRunningCore(paths.coreFile, add)
+  await checkRunningCore(paths.coreFile, build, add)
   return checks
 }
 
@@ -292,7 +308,7 @@ async function countSecrets(db: Db): Promise<number> {
   }
 }
 
-async function checkRunningCore(coreFile: string, add: Add): Promise<void> {
+async function checkRunningCore(coreFile: string, build: BuildInfo, add: Add): Promise<void> {
   const info = await readCoreFile(coreFile).catch(() => null)
   if (info === null) {
     add('Core', 'warn', 'not running')
@@ -302,7 +318,15 @@ async function checkRunningCore(coreFile: string, add: Add): Promise<void> {
     const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/health`, {
       signal: AbortSignal.timeout(2_000),
     })
-    const health = (await res.json()) as { ok?: boolean; apiVersion?: number }
+    const health = (await res.json()) as {
+      ok?: boolean
+      apiVersion?: number
+      build?: { id?: unknown; dirty?: unknown; builtAt?: unknown }
+    }
+    // A core from before builds were stamped reports none.
+    const theirs = health.build
+    const running = typeof theirs?.id === 'string' ? theirs.id : null
+    const where = `running on port ${String(info.port)} (pid ${String(info.pid)}), version ${info.version}`
     if (health.ok !== true)
       add('Core', 'fail', `port ${String(info.port)} answers, but not healthy`)
     else if (health.apiVersion !== API_VERSION) {
@@ -311,12 +335,30 @@ async function checkRunningCore(coreFile: string, add: Add): Promise<void> {
         'warn',
         `running API ${String(health.apiVersion)}, but this CLI is API ${String(API_VERSION)}`,
       )
-    } else
+    } else if (running === null) add('Core', 'ok', where)
+    else if (
+      // Only two stamped builds can be told apart this way. With a run from source on either
+      // side, the command line and core are simply different code, and no restart changes that.
+      running !== DEV_BUILD.id &&
+      build.id !== DEV_BUILD.id &&
+      !sameBuild(
+        {
+          id: running,
+          dirty: typeof theirs?.dirty === 'boolean' ? theirs.dirty : null,
+          builtAt: typeof theirs?.builtAt === 'string' ? theirs.builtAt : null,
+        },
+        build,
+      )
+    ) {
+      // The code in memory isn't the code in this folder: an install that hasn't restarted core
+      // yet, or a command line from another folder than the running core's.
       add(
         'Core',
-        'ok',
-        `running on port ${String(info.port)} (pid ${String(info.pid)}), version ${info.version}`,
+        'warn',
+        `${where}, build ${running}, but this command line is build ${build.id}; ` +
+          'if a new build was just installed, restart Silas Portals to run it',
       )
+    } else add('Core', 'ok', `${where}, build ${running}`)
   } catch {
     add(
       'Core',

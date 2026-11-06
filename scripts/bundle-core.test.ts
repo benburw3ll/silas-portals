@@ -48,7 +48,13 @@ describe('the core bundle', () => {
       }
       const base = `http://127.0.0.1:${String(port)}/v1`
       const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
-      expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true })
+      // The bundle knows its build from the stamp beside it (#191): a commit, or "unknown" where
+      // git can't be read, but never "dev".
+      const stamp = JSON.parse(await readFile(join(tmp, 'app', 'build.json'), 'utf8')) as {
+        id: string
+      }
+      expect(stamp.id).toMatch(/^([0-9a-f]{10}(-dirty)?|unknown)$/)
+      expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, build: stamp })
       const echo = await fetch(`${base}/actions/example.echo`, {
         method: 'POST',
         headers,
@@ -69,6 +75,7 @@ describe('the core bundle', () => {
         cwd: tmp,
       })
       expect(stdout).toMatch(/All good\./)
+      expect(stdout).toContain(`, build ${stamp.id}`)
     } finally {
       core.stdin.end()
       expect(await exited).toBe(0)

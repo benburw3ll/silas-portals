@@ -17,6 +17,7 @@ import { createTelegram, createTelegramClient } from './telegram/setup.ts'
 import { TelegramStore } from './telegram/store.ts'
 import { ADMIN } from './auth/scopes.ts'
 import { TokenRegistry } from './auth/tokens.ts'
+import { recordBuildStart, type BuildStart } from './build-start.ts'
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
@@ -44,7 +45,7 @@ import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
 import { dayKey } from './time.ts'
-import { API_VERSION, APP_VERSION } from './version.ts'
+import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
@@ -64,6 +65,8 @@ export interface RunningCore {
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
+  /** The build this core runs, and whether this is the first start on it (#191). */
+  build: BuildStart
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -81,6 +84,8 @@ export interface StartOptions {
   openUrl?: UrlOpener
   /** Credential Manager, unless a test stands in (ops/legacy-home.ts). */
   keyring?: Keyring
+  /** The build this core runs; the one beside its own code unless a test says. */
+  build?: BuildInfo
 }
 
 export async function startCore(config: Config, opts: StartOptions = {}): Promise<RunningCore> {
@@ -249,6 +254,7 @@ async function startLocked(
     allowedOrigins: config.allowedOrigins,
     port: () => port,
     startedAt,
+    build: opts.build ?? BUILD,
   })
   const wss = new WebSocketServer({
     noServer: true,
@@ -261,6 +267,9 @@ async function startLocked(
     throw err
   })
   port = (server.address() as AddressInfo).port
+  // The server is up, so this start counts: note the build it runs.
+  const build = await recordBuildStart(db, opts.build ?? BUILD, log)
+  log.info({ build }, 'build')
   scheduler.start()
   await telegram.start()
 
@@ -308,6 +317,7 @@ async function startLocked(
     assistant,
     telegram,
     alerts,
+    build,
     stop,
   }
 }
