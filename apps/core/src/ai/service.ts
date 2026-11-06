@@ -25,7 +25,7 @@ import type { CallSite, CallVia } from '../plugins/host.ts'
 import { strictSchema, toJsonSchema } from '../plugins/tools.ts'
 import { Semaphore } from '../semaphore.ts'
 import type { Budget } from './budget.ts'
-import { AiResponseError, type AiClient } from './client.ts'
+import { AiResponseError, type AiClient, type AiStreamListener } from './client.ts'
 import { coreSource } from './ledger.ts'
 import { costUsd, isPricedModel, worstCaseUsage } from './pricing.ts'
 
@@ -220,11 +220,14 @@ export class AiService {
   /**
    * One round of a tool-use conversation, charged to `caller` ("assistant" is charged as
    * "core:assistant"). The caller runs the tools and sends their results in the next round.
+   * `onStream` hears the reply as it is written (#210): the same call, at the same cost. A
+   * listener that throws hears no more of the reply, and the call goes on.
    */
   async converse(
     caller: string,
     request: ConverseRequest,
     signal: AbortSignal,
+    onStream?: AiStreamListener,
   ): Promise<ConverseReply> {
     const checked = Converse.safeParse(request)
     if (!checked.success) {
@@ -244,7 +247,14 @@ export class AiService {
       // The conversation's tail is cached too, so each round reads the rounds before it.
       ...(cache ? { cache_control: { type: 'ephemeral' } } : {}),
     }
-    const { message, usd, usage } = await this.#call(caller, params, cache, signal)
+    const { message, usd, usage } = await this.#call(
+      caller,
+      params,
+      cache,
+      signal,
+      undefined,
+      onStream === undefined ? undefined : this.#guarded(onStream),
+    )
     return {
       content: message.content,
       stopReason: message.stop_reason ?? 'unknown',
@@ -316,6 +326,22 @@ export class AiService {
     return [system, owner].filter((s) => s != null).join('\n\n') || undefined
   }
 
+  /** A listener that can't break the call it hears: after its first throw it hears no more. */
+  #guarded(listen: AiStreamListener): AiStreamListener {
+    let broken = false
+    return (event) => {
+      if (broken) return
+      try {
+        listen(event)
+      } catch (err) {
+        broken = true
+        // The error's name only: a listener's error can quote the reply.
+        const error = err instanceof Error ? err.name : typeof err
+        this.#log.warn({ error }, 'a reply listener failed; the call goes on without it')
+      }
+    }
+  }
+
   /** Counts the prompt, reserves the worst case, makes the call and records what it cost. */
   async #call(
     caller: string,
@@ -323,6 +349,7 @@ export class AiService {
     cache: boolean,
     signal: AbortSignal,
     feature?: string,
+    onStream?: AiStreamListener,
   ): Promise<Called> {
     const model = params.model as AiModel
     const source = coreSource(caller)
@@ -341,7 +368,10 @@ export class AiService {
     const reservation = await this.#budget.reserve(source, worstUsd)
 
     try {
-      const message = await this.#slots.run(() => this.#client.create(params, signal), signal)
+      const message = await this.#slots.run(
+        () => this.#client.create(params, signal, onStream),
+        signal,
+      )
       const usage = usageOf(message.usage)
       const usd = costUsd(isPricedModel(message.model) ? message.model : model, usage)
       const stopReason = message.stop_reason ?? 'unknown'

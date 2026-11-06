@@ -9,7 +9,8 @@
 // Any other command or button (such as one under an old v0.1 message) gets a short "unknown"
 // reply. A tool's chat photo goes to the chat before the assistant's answer. A portal command's
 // reply, once sent, joins the owner's conversation as a note (#208), so "why?" has something to
-// refer to. Logs record the command's name, how it came and lengths, never the text.
+// refer to. Silas's answer shows as drafts while it is written (drafts.ts, #210), then goes as
+// the reply. Logs record the command's name, how it came and lengths, never the text.
 //
 // Nothing old acts unasked (#86). A message sent more than 5 minutes before it is handled, or a
 // press made while core was away, is "late": a question to Silas runs with every call that would
@@ -29,6 +30,7 @@ import type { Logger } from '../log.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
+import { AnswerDrafts, type DraftOptions, type DraftSwitch } from './drafts.ts'
 import {
   ALERT_CALLBACK,
   CORE_CALLBACK,
@@ -153,6 +155,8 @@ export interface DispatchDeps {
   confirms?: ConfirmService | null
   /** The daily summary (#108), which /day prints; without it, /day is unknown. */
   daily?: DailySummary | null
+  /** The pace of an answer's drafts (#210); tests make it quicker. */
+  drafts?: DraftOptions
 }
 
 export class TelegramDispatch {
@@ -163,6 +167,9 @@ export class TelegramDispatch {
   readonly #alerts: AlertButtons | null
   readonly #confirms: ConfirmService | null
   readonly #daily: DailySummary | null
+  readonly #drafts: DraftOptions
+  /** Off once Telegram refuses a draft, until core starts again (#210). */
+  readonly #draftSwitch: DraftSwitch = { off: false }
 
   constructor(deps: DispatchDeps) {
     this.#client = deps.client
@@ -172,6 +179,7 @@ export class TelegramDispatch {
     this.#alerts = deps.alerts ?? null
     this.#confirms = deps.confirms ?? null
     this.#daily = deps.daily ?? null
+    this.#drafts = deps.drafts ?? {}
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
@@ -516,18 +524,29 @@ export class TelegramDispatch {
     const sendPhoto: PhotoSender = (photo, caption) =>
       sendReply(this.#client, chat, { text: caption === undefined ? '' : esc(caption), photo })
     const sentAt = late?.sentAt ?? null
+    // The answer as it is written (#210). The reply below is the answer itself, unchanged.
+    const drafts = new AnswerDrafts(
+      this.#client,
+      chat,
+      this.#log,
+      signal,
+      this.#draftSwitch,
+      this.#drafts,
+    )
     try {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
         ...(quoted === undefined ? {} : { quoted }),
         think,
         ...(sentAt === null ? {} : { late: { sentAt } }),
+        onProgress: drafts.update,
       })
       const held = result.held ?? []
       if (held.length > 0) after.push(await this.#heldQuestion(held, late))
       return { text: md2html(result.text) }
     } finally {
       clearInterval(timer)
+      await drafts.stop()
     }
   }
 
