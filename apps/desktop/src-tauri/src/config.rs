@@ -72,6 +72,12 @@ impl Config {
         self.home.join("webview2")
     }
 
+    /// While this file is fresh, core isn't started (core_proc.rs): a core-only install is
+    /// swapping core\ (apps/core/src/ops/install.ts, #198).
+    pub fn hold_file(&self) -> PathBuf {
+        self.home.join("core.hold")
+    }
+
     /// The app identifier for this data home. The real home keeps the app's own; a dev or test
     /// home gets its own, so its shell is a separate single instance (and hotkey owner attempt)
     /// from the real one.
@@ -107,6 +113,19 @@ fn same_path(a: &Path, b: &Path) -> bool {
 /// `cli install` sends it before it swaps the app's folder (apps/core/src/ops/install-run.ts).
 pub fn asks_to_quit<A: AsRef<OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
     args.into_iter().any(|arg| arg.as_ref() == "--quit")
+}
+
+/// Whether these arguments (without the exe's own path) ask the running shell to restart core:
+/// `--restart-core`, what the tray's "Restart core" does. `cli install` sends it for a build that
+/// differs only in core (#198).
+pub fn asks_to_restart_core<A: AsRef<OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|arg| arg.as_ref() == "--restart-core")
+}
+
+/// Whether these arguments only hand a request to the shell running on the home: with none
+/// running, such a launch starts nothing.
+pub fn hands_over<A: AsRef<OsStr>>(args: &[A]) -> bool {
+    asks_to_quit(args) || asks_to_restart_core(args)
 }
 
 fn selftest_arg(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
@@ -178,6 +197,20 @@ mod tests {
         ];
         assert!(asks_to_quit(handed.iter().skip(1)));
         assert!(!asks_to_quit(handed.iter().take(1)));
+    }
+
+    #[test]
+    fn restart_core_is_asked_with_a_flag_and_starts_nothing_itself() {
+        assert!(asks_to_restart_core(["--restart-core"]));
+        assert!(!asks_to_restart_core([
+            "--quit",
+            "--restart",
+            "restart-core"
+        ]));
+        assert!(hands_over(&["--restart-core"]));
+        assert!(hands_over(&["--quit"]));
+        assert!(!hands_over(&["--selftest", "r.json"]));
+        assert!(!hands_over::<&str>(&[]));
     }
 
     #[test]

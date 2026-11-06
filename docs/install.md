@@ -24,6 +24,18 @@ It prints one line per step:
 
 `<install>` is `%LOCALAPPDATA%\Programs\SilasPortals` and `<home>` is `%LOCALAPPDATA%\SilasPortals`.
 
+## A change only in core
+
+Most changes touch only core (`core\`). Such a build installs in seconds, and Silas Portals keeps running: its widgets stay on screen and reconnect when the new core answers, as after a crash. The same line does it; the command decides.
+
+- **Only core, proven.** Both folders' `shell.json` (written by `pnpm desktop build`) name the same shell, and every other file outside `core\`, `node.exe` included, is the same byte for byte. `SilasPortals.exe` is judged by `shell.json` alone: its bytes differ with every build, even of the same code. Anything else, an installed app from before `shell.json`, or an app that isn't running, gets the full install above.
+- **The hand-off.** The command writes `<home>\core.hold`, asks the running app to restart core (`SilasPortals.exe --restart-core`), and waits until core has exited. While the hold is there, the app starts no core, so core never runs from a half-swapped folder and never two at once. It backs the database up, swaps `core\` with two renames, and deletes the hold: the app starts the new core at once. A hold that isn't written again within 2 minutes is ignored, so a run that is cut off can't keep core down.
+- **The previous build** is kept in `<install>.prev` as it was installed, with its record, so `--rollback` and the "database moved on" rule work as for a full install. A rollback is always a full one.
+- **When the new core isn't healthy,** `core\` is swapped back the same way (unless the new core has migrated the database), and the `<install>.prev` from before comes back.
+- **When the app doesn't stop core within 15 seconds** (a build from before this, which opens its hub instead), nothing has changed, and the command does the full install.
+
+The tray's **Restart core** (or `& "<install>\SilasPortals.exe" --restart-core`) restarts core the same way without an install.
+
 ## When the new build isn't healthy
 
 The command asks it to quit, puts `<install>.prev` back, starts it, and says why the new build failed. The stage is untouched, so a fixed build installs with the same line.
@@ -63,6 +75,6 @@ The exit code is 0 when the app is healthy (or there was nothing to do) and 1 ot
 ## What it leaves beside the install folder
 
 - `<install>.prev`: the previous install, with `install-record.json` (the build that replaced it, the backup, and the migrations the database had). One is kept.
-- `<install>.new`, `<install>.prev.old`, `<install>.rolled-back`, `<install>.lock`: working folders and the one-run-at-a-time lock. A run that ends well removes them. One that fails or is cut off may leave some; the next run clears or reuses them. If it says another install is running and none is, delete `<install>.lock`.
+- `<install>.new`, `<install>.core.new`, `<install>.prev.old`, `<install>.rolled-back`, `<install>.lock`, and `<home>\core.hold`: working folders, the one-run-at-a-time lock and the hold. A run that ends well removes them. One that fails or is cut off may leave some; the next run clears or reuses them, and puts back a `core\` a cut-off core-only run had taken out. If it says another install is running and none is, delete `<install>.lock`.
 
 A run that is cut off between the two renames of step 5 leaves no `<install>` for a moment. Run the line again: it installs the stage, or `--rollback` puts `<install>.prev` back.
