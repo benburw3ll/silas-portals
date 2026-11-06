@@ -3,6 +3,7 @@
 // in core, which it starts and keeps running.
 //
 //   silas-portals [--selftest <report.json>]
+//   silas-portals --quit    asks the shell running on this home to quit; starts nothing
 //
 // Environment (everything is also passed on to core; see apps/core/src/config.ts):
 //   SILAS_HOME             data home (default %LOCALAPPDATA%\SilasPortals)
@@ -34,15 +35,104 @@ fn main() {
     let started = Instant::now();
     // The app the user is in, so the self-test can check widgets don't take its focus.
     let user_app = win::focus::foreground();
+    // --quit asks the shell that runs on this home to quit, and starts nothing itself. A script
+    // waits for it (`cli install`), so it shows no dialog, moves no home and opens no log.
+    let quit = config::asks_to_quit(std::env::args_os().skip(1));
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
-            win::error_box("Silas Portals can't start", &e);
+            if !quit {
+                win::error_box("Silas Portals can't start", &e);
+            }
             std::process::exit(1);
         }
     };
-    // Before the log opens a file in the home: a home from before the rename moves first.
-    let moved = match legacy_home::adopt_home(&config) {
+    if !quit {
+        open_home(&config);
+    }
+
+    let mut context = tauri::generate_context!();
+    let identifier = config.identifier(&context.config().identifier);
+    context.config_mut().identifier = identifier;
+    let selftest = config.selftest.clone();
+
+    let app = tauri::Builder::default()
+        // First, so a second launch hands over before anything else starts. It ends in this
+        // plugin once the running shell has its arguments, --quit included.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // The arguments start with the second launch's own path.
+            if config::asks_to_quit(args.iter().skip(1)) {
+                info!("a second launch asked to quit");
+                tray::quit(app);
+            } else {
+                info!("a second launch: opening the hub");
+                windows::open_hub(app);
+            }
+        }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("Silas Portals")
+                .build(),
+        )
+        .plugin(shortcuts::plugin())
+        .manage(config)
+        .manage(core_proc::CoreProc::default())
+        .manage(windows::Windows::default())
+        .invoke_handler(tauri::generate_handler![
+            windows::widget_fit,
+            windows::widget_layout,
+            windows::widget_lock,
+            windows::widget_drag
+        ])
+        .setup(move |app| {
+            if quit {
+                // No shell runs on this home: one would have taken the request in the
+                // single-instance plugin, which ends this process. Leave before anything starts.
+                app.handle().exit(0);
+                return Ok(());
+            }
+            legacy_home::adopt_autostart(app);
+            tray::create(app)?;
+            shortcuts::register(app.handle());
+            windows::watch(app.handle());
+            core_proc::start(app.handle());
+            if let Some(report) = selftest {
+                selftest::run(app.handle().clone(), report, user_app, started);
+            }
+            Ok(())
+        })
+        .build(context);
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            error!("the shell could not start: {e}");
+            if !quit {
+                win::error_box("Silas Portals can't start", &e.to_string());
+            }
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app, event| match event {
+        // The tray keeps the app alive with no window open: only Quit (or the self-test) exits.
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } => api.prevent_exit(),
+        RunEvent::Exit => {
+            info!("shell exiting");
+            // Usually done by Quit already; otherwise core gets its clean shutdown here.
+            if app.state::<core_proc::CoreProc>().pid() != 0 {
+                core_proc::stop(app);
+            }
+        }
+        _ => {}
+    });
+}
+
+/// What a starting shell does to its data home before anything else: a home from before the
+/// rename moves first, then the log opens a file in it.
+fn open_home(config: &Config) {
+    let moved = match legacy_home::adopt_home(config) {
         Ok(moved) => moved,
         Err(e) => {
             win::error_box("Silas Portals can't start", &e);
@@ -63,66 +153,4 @@ fn main() {
         },
         config.core.display()
     );
-
-    let mut context = tauri::generate_context!();
-    let identifier = config.identifier(&context.config().identifier);
-    context.config_mut().identifier = identifier;
-    let selftest = config.selftest.clone();
-
-    let app = tauri::Builder::default()
-        // First, so a second launch hands over before anything else starts.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            info!("a second launch: opening the hub");
-            windows::open_hub(app);
-        }))
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .app_name("Silas Portals")
-                .build(),
-        )
-        .plugin(shortcuts::plugin())
-        .manage(config)
-        .manage(core_proc::CoreProc::default())
-        .manage(windows::Windows::default())
-        .invoke_handler(tauri::generate_handler![
-            windows::widget_fit,
-            windows::widget_layout,
-            windows::widget_lock,
-            windows::widget_drag
-        ])
-        .setup(move |app| {
-            legacy_home::adopt_autostart(app);
-            tray::create(app)?;
-            shortcuts::register(app.handle());
-            windows::watch(app.handle());
-            core_proc::start(app.handle());
-            if let Some(report) = selftest {
-                selftest::run(app.handle().clone(), report, user_app, started);
-            }
-            Ok(())
-        })
-        .build(context);
-    let app = match app {
-        Ok(app) => app,
-        Err(e) => {
-            error!("the shell could not start: {e}");
-            win::error_box("Silas Portals can't start", &e.to_string());
-            std::process::exit(1);
-        }
-    };
-
-    app.run(|app, event| match event {
-        // The tray keeps the app alive with no window open: only Quit (or the self-test) exits.
-        RunEvent::ExitRequested {
-            api, code: None, ..
-        } => api.prevent_exit(),
-        RunEvent::Exit => {
-            info!("shell exiting");
-            // Usually done by Quit already; otherwise core gets its clean shutdown here.
-            if app.state::<core_proc::CoreProc>().pid() != 0 {
-                core_proc::stop(app);
-            }
-        }
-        _ => {}
-    });
 }

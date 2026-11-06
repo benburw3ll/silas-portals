@@ -177,7 +177,10 @@ const buildIn = (dir: string): BuildInfo | null =>
   existsSync(dir) ? readBuild(join(dir, 'core')) : null
 
 const seconds = (ms: number): string => String(Math.round(ms / 1000))
-const minutes = (ms: number): string => String(Math.max(1, Math.round(ms / 60_000)))
+const minutes = (ms: number): string => {
+  const n = Math.max(1, Math.round(ms / 60_000))
+  return n === 1 ? '1 minute' : `${String(n)} minutes`
+}
 
 /** Whether `inner` is `outer` or a folder in it. */
 function within(inner: string, outer: string): boolean {
@@ -290,7 +293,7 @@ async function moveWhenFree(
         sys.say(
           `It is still running after ${seconds(waited)} s. Quit Silas Portals from its tray icon ` +
             '(an older build opens its hub window instead of quitting). Waiting up to ' +
-            `${minutes(opts.giveUpMs - waited)} more minutes; --force ends it without asking.`,
+            `${minutes(opts.giveUpMs - waited)} more; --force ends it without asking.`,
         )
       }
     }
@@ -371,7 +374,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
         if (!(await moveWhenFree(dir, f.prev, opts, opts.force, sys))) {
           await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
           throw new CliError(
-            `Silas Portals didn't quit within ${minutes(opts.giveUpMs)} minutes, so nothing was ` +
+            `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
               `changed: build ${describe(installed)} is still installed and running. ` +
               'Quit it from its tray icon and run this again, or run this again with --force.',
           )
@@ -514,7 +517,7 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
       await tidy(f.undone)
       if (!(await moveWhenFree(dir, f.undone, opts, opts.force, sys))) {
         throw new CliError(
-          `Silas Portals didn't quit within ${minutes(opts.giveUpMs)} minutes, so nothing was ` +
+          `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
             `changed: build ${describe(current)} is still installed and running. ` +
             'Quit it from its tray icon and run this again, or run this again with --force.',
         )
