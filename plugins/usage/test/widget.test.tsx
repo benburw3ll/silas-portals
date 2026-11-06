@@ -30,8 +30,9 @@ const STATUS: UsageStatus = {
     month: 1.84,
     total: 2.5,
     todayCalls: 3,
-    caps: { dailyUsd: 1, monthlyUsd: 5, totalUsd: 5 },
+    caps: { dailyUsd: 1, monthlyUsd: 15, totalUsd: null, warnPct: 80 },
     blockedBy: null,
+    near: null,
   },
 }
 
@@ -73,8 +74,9 @@ describe('the Usage widget', () => {
 
     const api = screen.getByRole('region', { name: 'Claude API' })
     expect(api.textContent).toContain('88% left')
+    expect(api.textContent).toContain('AI budget (daily / monthly caps)')
     expect(api.textContent).toContain(
-      '$0.120 today of $1.00 · $1.84 month of $5.00 · 3 calls today',
+      '$0.120 today of $1.00 · $1.84 month of $15.00 · 3 calls today',
     )
   })
 
@@ -88,6 +90,17 @@ describe('the Usage widget', () => {
       expect(codex.textContent).toContain('Resets 11:30 PM')
     })
 
+    const api = screen.getByRole('region', { name: 'Claude API' })
+    act(() => {
+      mock.emit(updated, {
+        ...STATUS,
+        at: new Date(NOW.getTime() + 30_000).toISOString(),
+        api: { ...STATUS.api, leftPct: 15, today: 0.85, near: 'daily' },
+      })
+    })
+    await vi.waitFor(() => {
+      expect(api.textContent).toContain('⚠ Past 80% of the daily cap · $0.850 today of $1.00')
+    })
     act(() => {
       mock.emit(updated, {
         ...STATUS,
@@ -95,7 +108,6 @@ describe('the Usage widget', () => {
         api: { ...STATUS.api, leftPct: 0, today: 1, blockedBy: 'daily' },
       })
     })
-    const api = screen.getByRole('region', { name: 'Claude API' })
     await vi.waitFor(() => {
       expect(api.textContent).toContain('🔒 Daily AI cap reached · resets at midnight')
     })

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { AlertService } from '../alerts/service.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Budget } from '../ai/budget.ts'
+import type { CapsStore } from '../ai/caps.ts'
 import type { TokenRegistry } from '../auth/tokens.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
@@ -34,6 +35,8 @@ export interface AppDeps {
   bus: EventBus
   scheduler: Scheduler
   budget: Budget
+  /** The home's AI caps, which only admins change. */
+  caps: CapsStore
   profile: ProfileStore
   layout: LayoutStore
   assistant: Assistant
@@ -81,7 +84,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/actions', actionRoutes(deps.host))
   v1.route('/events', eventRoutes(deps.bus, deps.log))
   v1.route('/jobs', jobRoutes(deps.scheduler))
-  v1.route('/ai', aiRoutes(deps.budget))
+  v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))
   v1.route('/layout', layoutRoutes(deps.layout))
   v1.route('/assistant', assistantRoutes(deps.assistant))

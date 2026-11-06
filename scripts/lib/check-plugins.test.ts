@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   checkDefinition,
   checkFiles,
+  coreTablesNamed,
   createdNames,
   experimentalProblems,
   importsOf,
@@ -118,6 +119,15 @@ describe('plugin tables', () => {
       'ALTER TABLE notes_items RENAME TO [notes_old];',
     ].join('\n')
     expect(createdNames(sql)).toEqual(['notes_items', 'notes_items_day', 'notes_fts', 'notes_old'])
+  })
+
+  it("keeps plugins off core's settings and AI ledger, where the caps live", () => {
+    expect(coreTablesNamed("db.run(sql`insert into settings values ('ai', 'caps')`)")).toEqual([
+      'settings',
+    ])
+    expect(coreTablesNamed('DELETE FROM "ai_usage";')).toEqual(['ai_usage'])
+    expect(coreTablesNamed("sqliteTable('settings', {})")).toEqual(['settings'])
+    expect(coreTablesNamed('SELECT * FROM notes_settings; // the hub settings page')).toEqual([])
   })
 
   it("refuses a table or index without the plugin's prefix", async () => {

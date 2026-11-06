@@ -7,6 +7,7 @@ import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
 import { Budget, type Caps } from '../src/ai/budget.ts'
+import { CapsStore } from '../src/ai/caps.ts'
 import { FakeAiClient, type FakeResponder } from '../src/ai/fake-client.ts'
 import { SqliteLedger, type Ledger, type Spend, type UsageEntry } from '../src/ai/ledger.ts'
 import { AiService } from '../src/ai/service.ts'
@@ -212,7 +213,8 @@ export async function testApp(
   await profile.update({ timeZone: 'UTC' })
   const timeZone = () => profile.timeZone()
   const fakeAi = new FakeAiClient(opts.respond)
-  const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone })
+  const caps = new CapsStore(db)
+  const budget = new Budget({ ledger: new SqliteLedger(db), log, timeZone, caps: () => caps.get() })
   const ai = new AiService({ client: fakeAi, budget, log, owner: () => profile.get() })
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const fakeTelegram = new FakeTelegramClient()
@@ -267,6 +269,7 @@ export async function testApp(
     bus,
     scheduler,
     budget,
+    caps,
     profile,
     layout,
     assistant,

@@ -75,11 +75,7 @@ export default function UsageWidget() {
       </Card>
       <Card title="Claude API" accent={ACCENT.api}>
         {data === undefined ? (
-          <ProgressBar
-            label="AI budget (daily / monthly / total caps)"
-            value={null}
-            valueText="n/a"
-          />
+          <ProgressBar label="AI budget (daily / monthly caps)" value={null} valueText="n/a" />
         ) : (
           <ApiBudget api={data.api} />
         )}
@@ -121,13 +117,20 @@ const BLOCKED = {
 } as const
 
 function ApiBudget({ api }: { api: UsageStatus['api'] }) {
+  const spend = `${usd(api.today, 3)} today of ${usd(api.caps.dailyUsd)} · ${usd(api.month)} month of ${usd(api.caps.monthlyUsd)} · ${String(api.todayCalls)} calls today`
   const meta =
-    api.blockedBy === null
-      ? `${usd(api.today, 3)} today of ${usd(api.caps.dailyUsd)} · ${usd(api.month)} month of ${usd(api.caps.monthlyUsd)} · ${String(api.todayCalls)} calls today`
-      : BLOCKED[api.blockedBy]
+    api.blockedBy !== null
+      ? BLOCKED[api.blockedBy]
+      : api.near !== null
+        ? `⚠ Past ${String(api.caps.warnPct)}% of the ${api.near} cap · ${spend}`
+        : spend
   return (
     <ProgressBar
-      label="AI budget (daily / monthly / total caps)"
+      label={
+        api.caps.totalUsd === null
+          ? 'AI budget (daily / monthly caps)'
+          : 'AI budget (daily / monthly / total caps)'
+      }
       value={api.leftPct}
       valueText={`${String(api.leftPct)}% left`}
       meta={meta}

@@ -3,6 +3,7 @@ import { serve, type ServerType, type WebSocketServerLike } from '@hono/node-ser
 import type { PluginDef } from '@silas/sdk'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer } from 'ws'
+import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
 import { AlertService } from './alerts/service.ts'
@@ -222,6 +223,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
     bus,
     scheduler,
     budget: ai.budget,
+    caps: new CapsStore(db),
     profile,
     layout: new LayoutStore(db),
     assistant,

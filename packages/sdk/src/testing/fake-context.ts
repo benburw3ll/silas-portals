@@ -270,7 +270,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         total: 0,
         todayCalls: 0,
         todayBySource: {},
-        caps: { dailyUsd: 1, monthlyUsd: 5, totalUsd: 5, callerDailyUsd: 0.5 },
+        caps: { dailyUsd: 1, monthlyUsd: 15, totalUsd: null, callerDailyUsd: 0.5, warnPct: 80 },
         ...opts.usage,
       }),
   }

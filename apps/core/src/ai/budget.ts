@@ -1,29 +1,15 @@
 // The AI caps (ADR-0008). Before a call, its worst-case cost is reserved against every cap, so
 // calls running at the same time can't overshoot together; afterwards the real cost is recorded
-// and the reservation freed. Raising a cap is the owner's decision, never a code change's.
+// and the reservation freed. The caps are the home's setting (caps.ts), read on every
+// reservation; raising one is the owner's decision, never a code change's.
 import { ActionError } from '@silas/sdk'
 import type { Logger } from '../log.ts'
 import { Semaphore } from '../semaphore.ts'
 import { dayKey } from '../time.ts'
+import { DEFAULT_CAPS, raisesCaps, type Caps } from './caps.ts'
 import type { Ledger, Spend, UsageEntry } from './ledger.ts'
 
-export interface Caps {
-  dailyUsd: number
-  monthlyUsd: number
-  totalUsd: number
-  /** What any one plugin may spend in a day. */
-  callerDailyUsd: number
-  /** A warning is logged, once a day, when the day's spend passes this share of the daily cap. */
-  warnPct: number
-}
-
-export const DEFAULT_CAPS: Readonly<Caps> = {
-  dailyUsd: 1,
-  monthlyUsd: 5,
-  totalUsd: 5,
-  callerDailyUsd: 0.5,
-  warnPct: 80,
-}
+export { DEFAULT_CAPS, type Caps }
 
 /** Rounding slack, so a call that exactly reaches a cap is allowed. */
 const EPSILON = 1e-9
@@ -46,7 +32,8 @@ export interface BudgetOptions {
   ledger: Ledger
   log: Logger
   timeZone: () => string
-  caps?: Readonly<Caps>
+  /** Fixed caps (tests), or how to read the home's caps on every use. Default: DEFAULT_CAPS. */
+  caps?: Readonly<Caps> | (() => Promise<Caps>)
   now?: () => Date
 }
 
@@ -56,7 +43,7 @@ export class Budget {
   readonly #ledger: Ledger
   readonly #log: Logger
   readonly #timeZone: () => string
-  readonly #caps: Readonly<Caps>
+  readonly #caps: () => Promise<Caps>
   readonly #now: () => Date
   /** Reserving and settling take turns, so a reservation always sees every settled cost. */
   readonly #lock = new Semaphore(1)
@@ -65,12 +52,16 @@ export class Budget {
   /** Spend that happened but could not be recorded; counted until core restarts. */
   #unrecorded = 0
   #warnedDay: string | null = null
+  #warnedMonth: string | null = null
+  /** The caps last read, to log a change once. */
+  #seen: Caps | null = null
 
   constructor(opts: BudgetOptions) {
     this.#ledger = opts.ledger
     this.#log = opts.log
     this.#timeZone = opts.timeZone
-    this.#caps = opts.caps ?? DEFAULT_CAPS
+    const caps = opts.caps ?? DEFAULT_CAPS
+    this.#caps = typeof caps === 'function' ? caps : () => Promise.resolve({ ...caps })
     this.#now = opts.now ?? (() => new Date())
   }
 
@@ -100,7 +91,8 @@ export class Budget {
       }
       check(spend.today + held, caps.dailyUsd, 'daily AI cap', 'today', ' It resets at midnight.')
       check(spend.month + held, caps.monthlyUsd, 'monthly AI cap', 'this month')
-      check(spend.total + held, caps.totalUsd, 'total AI cap', 'so far')
+      // No total cap is the owner's choice (and the default); the total is still counted.
+      if (caps.totalUsd !== null) check(spend.total + held, caps.totalUsd, 'total AI cap', 'so far')
       check(
         (spend.todayBySource[source] ?? 0) + heldBySource,
         caps.callerDailyUsd,
@@ -144,28 +136,67 @@ export class Budget {
     return { ledger: this.#ledger.kind, spend, caps, reservedUsd }
   }
 
-  /** Spend so far, and the caps. */
+  /** The caps as the home has them now; a change since the last read is logged. */
+  async caps(): Promise<Caps> {
+    const caps = await this.#caps()
+    this.#noteCaps(caps)
+    return caps
+  }
+
+  /** Spend so far, and the caps as the home has them now. */
   async #state(): Promise<{ spend: Spend; caps: Caps }> {
+    const caps = await this.caps()
     const spend = await this.#ledger.spend(this.#now(), this.#timeZone())
-    const caps = { ...this.#caps }
     spend.today += this.#unrecorded
     spend.month += this.#unrecorded
     spend.total += this.#unrecorded
     return { spend, caps }
   }
 
+  /** Logs a change of caps once, with the old and new values; a raise as a warning. */
+  #noteCaps(caps: Caps): void {
+    const before = this.#seen
+    this.#seen = { ...caps }
+    if (before === null || sameCaps(before, caps)) return
+    const raised = raisesCaps(before, caps)
+    this.#log[raised ? 'warn' : 'info'](
+      { from: before, to: caps },
+      raised ? 'the AI caps were raised' : 'the AI caps were changed',
+    )
+  }
+
   async #warnIfNear(): Promise<void> {
     try {
       const { spend, caps } = await this.#state()
       const day = dayKey(this.#now(), this.#timeZone())
-      if (spend.today < (caps.dailyUsd * caps.warnPct) / 100 || this.#warnedDay === day) return
-      this.#warnedDay = day
-      this.#log.warn(
-        { todayUsd: spend.today, dailyUsd: caps.dailyUsd },
-        `AI spend today has passed ${String(caps.warnPct)}% of the daily cap`,
-      )
+      const month = day.slice(0, 7)
+      if (nearCap(spend.today, caps.dailyUsd, caps.warnPct) && this.#warnedDay !== day) {
+        this.#warnedDay = day
+        this.#log.warn(
+          { todayUsd: spend.today, dailyUsd: caps.dailyUsd },
+          `AI spend today has passed ${String(caps.warnPct)}% of the daily cap`,
+        )
+      }
+      if (nearCap(spend.month, caps.monthlyUsd, caps.warnPct) && this.#warnedMonth !== month) {
+        this.#warnedMonth = month
+        this.#log.warn(
+          { monthUsd: spend.month, monthlyUsd: caps.monthlyUsd },
+          `AI spend this month has passed ${String(caps.warnPct)}% of the monthly cap`,
+        )
+      }
     } catch (err) {
       this.#log.error({ err }, 'could not check AI spend against the caps')
     }
   }
 }
+
+/** Whether `spent` has reached the warning share of `cap` (a $0 cap needs no warning). */
+export const nearCap = (spent: number, cap: number, warnPct: number): boolean =>
+  cap > 0 && spent >= (cap * warnPct) / 100
+
+const sameCaps = (a: Caps, b: Caps): boolean =>
+  a.dailyUsd === b.dailyUsd &&
+  a.monthlyUsd === b.monthlyUsd &&
+  a.totalUsd === b.totalUsd &&
+  a.callerDailyUsd === b.callerDailyUsd &&
+  a.warnPct === b.warnPct

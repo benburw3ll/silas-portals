@@ -169,7 +169,7 @@ export class AiService {
       askJson: (schema, request) => this.askJson(pluginId, schema, request, signal),
       usage: async () => {
         const { spend, caps } = await this.#budget.status()
-        const { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd } = caps
+        const { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd, warnPct } = caps
         const { today, month, total, todayCalls, todayBySource } = spend
         return {
           today,
@@ -177,7 +177,7 @@ export class AiService {
           total,
           todayCalls,
           todayBySource,
-          caps: { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd },
+          caps: { dailyUsd, monthlyUsd, totalUsd, callerDailyUsd, warnPct },
         }
       },
     }

@@ -6,8 +6,19 @@ import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { z } from 'zod'
 
+/** The home's AI caps (GET and PATCH /v1/ai/caps, admins only). */
+export const AiCaps = z.object({
+  dailyUsd: z.number(),
+  monthlyUsd: z.number(),
+  /** null: no total cap. */
+  totalUsd: z.number().nullable(),
+  callerDailyUsd: z.number(),
+  warnPct: z.number(),
+})
+export type AiCaps = z.output<typeof AiCaps>
+
 export const AiUsage = z.object({
-  ledger: z.enum(['core', 'legacy']),
+  ledger: z.string(),
   spend: z.object({
     today: z.number(),
     month: z.number(),
@@ -15,13 +26,7 @@ export const AiUsage = z.object({
     calls: z.number(),
     todayBySource: z.record(z.string(), z.number()),
   }),
-  caps: z.object({
-    dailyUsd: z.number(),
-    monthlyUsd: z.number(),
-    totalUsd: z.number(),
-    callerDailyUsd: z.number(),
-    warnPct: z.number(),
-  }),
+  caps: AiCaps,
   reservedUsd: z.number(),
 })
 

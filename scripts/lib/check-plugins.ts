@@ -37,6 +37,25 @@ export function createdNames(sql: string): string[] {
   return [...sql.matchAll(create), ...sql.matchAll(rename)].map((m) => m[1] ?? '')
 }
 
+/**
+ * Core's tables a plugin must never touch through the database it shares: the settings (the AI
+ * caps, alerts, the assistant...) and the AI ledger the caps count. Only core, its admin routes
+ * and the command line change them.
+ */
+const CORE_ONLY_TABLES = /(settings|ai_usage)\b/.source
+
+/** Core-only tables a source file names in SQL or as a Drizzle table. */
+export function coreTablesNamed(source: string): string[] {
+  const quote = /[`"'[]?/.source
+  const sql = new RegExp(
+    String.raw`\b(?:FROM|INTO|UPDATE|JOIN|TABLE)\s+` + quote + CORE_ONLY_TABLES,
+    'gi',
+  )
+  const drizzle = new RegExp(String.raw`\bsqliteTable\(\s*` + quote + CORE_ONLY_TABLES, 'g')
+  const found = [...source.matchAll(sql), ...source.matchAll(drizzle)]
+  return [...new Set(found.map((m) => (m[1] ?? '').toLowerCase()))]
+}
+
 /** The module specifiers a source file imports. */
 export function importsOf(source: string): string[] {
   const found = source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g)
@@ -129,6 +148,13 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
           `${file} creates "${name}"; this plugin's tables and indexes start with "${prefix}"`,
         )
       }
+    }
+  }
+
+  // Plugins share core's database, but core's settings and AI ledger are core's alone.
+  for (const file of files.filter((f) => /^(?:server|migrations)\/.*\.(?:ts|sql)$/.test(f))) {
+    for (const table of coreTablesNamed(await readFile(join(dir, file), 'utf8'))) {
+      problems.push(`${file} touches core's "${table}" table; only core may change it`)
     }
   }
 

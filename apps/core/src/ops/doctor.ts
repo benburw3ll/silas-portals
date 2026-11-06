@@ -4,7 +4,8 @@
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
 import { pino } from 'pino'
-import { Budget, formatUsd } from '../ai/budget.ts'
+import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
+import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { Config } from '../config.ts'
@@ -228,11 +229,25 @@ async function checkKeyAndData(
 
   try {
     const ledger = new SqliteLedger(db)
-    const budget = new Budget({ ledger, log, timeZone: () => profile.timeZone() })
+    const capsStore = new CapsStore(db)
+    const budget = new Budget({
+      ledger,
+      log,
+      timeZone: () => profile.timeZone(),
+      caps: () => capsStore.get(),
+    })
     const { spend, caps } = await budget.status()
-    const detail = `${formatUsd(spend.today)} of ${formatUsd(caps.dailyUsd)} today, ${formatUsd(spend.total)} of ${formatUsd(caps.totalUsd)} in total`
+    const total =
+      caps.totalUsd === null
+        ? `${formatUsd(spend.total)} in total (no total cap)`
+        : `${formatUsd(spend.total)} of ${formatUsd(caps.totalUsd)} in total`
+    const detail =
+      `${formatUsd(spend.today)} of ${formatUsd(caps.dailyUsd)} today, ` +
+      `${formatUsd(spend.month)} of ${formatUsd(caps.monthlyUsd)} this month, ${total}`
     const near =
-      spend.today >= (caps.dailyUsd * caps.warnPct) / 100 || spend.total >= caps.totalUsd * 0.9
+      nearCap(spend.today, caps.dailyUsd, caps.warnPct) ||
+      nearCap(spend.month, caps.monthlyUsd, caps.warnPct) ||
+      (caps.totalUsd !== null && nearCap(spend.total, caps.totalUsd, caps.warnPct))
     add('AI spend', near ? 'warn' : 'ok', detail)
   } catch (err) {
     add('AI spend', 'fail', message(err))

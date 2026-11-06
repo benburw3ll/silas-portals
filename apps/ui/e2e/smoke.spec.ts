@@ -5,6 +5,17 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
   const caps = page.getByRole('region', { name: 'AI caps' })
   await expect(caps).toContainText('$0.00 of $1.00')
   await expect(caps.getByRole('meter', { name: 'Today' })).toHaveAttribute('aria-valuenow', '100')
+  await expect(caps).toContainText('$0.00 of $15.00')
+  await expect(caps).toContainText('no total cap')
+
+  // A raise asks first; the page then shows the new cap.
+  await page.getByLabel('Monthly cap ($)').fill('20')
+  await page.getByRole('button', { name: 'Save' }).click()
+  const confirm = page.getByRole('alertdialog', { name: 'Raise the AI caps?' })
+  await expect(confirm).toContainText('Monthly cap: $15.00 → $20.00')
+  await confirm.getByRole('button', { name: 'Raise the caps' }).click()
+  await expect(page.getByText('Saved.')).toBeVisible()
+  await expect(caps).toContainText('$0.00 of $20.00')
 })
 
 test('the hub lists what core loaded', async ({ page }) => {

@@ -80,7 +80,15 @@ export interface AiUsageStatus {
   todayCalls: number
   /** "core:<plugin>" for core's callers; v0.1's keep their own names. */
   todayBySource: Record<string, number>
-  caps: { dailyUsd: number; monthlyUsd: number; totalUsd: number; callerDailyUsd: number }
+  caps: {
+    dailyUsd: number
+    monthlyUsd: number
+    /** `null`: no total cap (the default); the total is still counted. */
+    totalUsd: number | null
+    callerDailyUsd: number
+    /** Spend past this share of the daily or monthly cap is worth a warning. */
+    warnPct: number
+  }
 }
 
 /**
@@ -95,6 +103,6 @@ export interface PluginAi {
    * declines or runs out of tokens before finishing.
    */
   askJson<S extends z.ZodType>(schema: S, request: AiRequest): Promise<AiJsonReply<z.output<S>>>
-  /** What has been spent against the caps, across core and v0.1 while both run. */
+  /** What has been spent, and the home's caps. Read only: only the owner changes the caps. */
   usage(): Promise<AiUsageStatus>
 }
