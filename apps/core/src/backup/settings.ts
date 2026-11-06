@@ -9,6 +9,10 @@ import { settings } from '../db/schema/core.ts'
 
 const FOLDER = { owner: 'core', key: 'backup.folder' } as const
 const STATUS = { owner: 'core', key: 'backup.status' } as const
+/** The key id of the master key this home's data is under; written at every start. */
+const KEY_ID = { owner: 'core', key: 'key.id' } as const
+/** When the recovery key was last shown, and which key it was: never the key itself. */
+const EXPORTED = { owner: 'core', key: 'recovery-key.exported' } as const
 
 /** Where a snapshot went: the owner's backup folder, or the data home's backups folder. */
 export const PLACES = ['folder', 'home'] as const
@@ -87,4 +91,26 @@ export async function readStatus(db: Db): Promise<BackupStatus> {
 
 export async function writeStatus(db: Db, status: BackupStatus): Promise<void> {
   await write(db, STATUS, status)
+}
+
+/** Notes the key id core runs with, when it changed. */
+export async function recordKeyId(db: Db, keyId: string): Promise<void> {
+  if ((await read(db, KEY_ID)) !== keyId) await write(db, KEY_ID, keyId)
+}
+
+export async function readKeyId(db: Db): Promise<string | null> {
+  const value = await read(db, KEY_ID)
+  return typeof value === 'string' ? value : null
+}
+
+const Exported = z.object({ at: z.string(), keyId: z.string() })
+export type Exported = z.output<typeof Exported>
+
+export async function readExported(db: Db): Promise<Exported | null> {
+  const parsed = Exported.safeParse(await read(db, EXPORTED))
+  return parsed.success ? parsed.data : null
+}
+
+export async function writeExported(db: Db, exported: Exported): Promise<void> {
+  await write(db, EXPORTED, exported)
 }

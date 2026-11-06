@@ -24,7 +24,10 @@ import { aliveJob, BACK_ALERT, readAlive, sayBack, writeAlive } from './telegram
 import type { Config } from './config.ts'
 import { removeCoreFile, writeCoreFile } from './core-file.ts'
 import { DailySummary } from './daily/summary.ts'
+import { exists, keyIdOf } from './backup/format.ts'
+import { RESTORE_INTERRUPTED } from './backup/restore.ts'
 import { premigrateSnapshot } from './backup/run.ts'
+import { recordKeyId } from './backup/settings.ts'
 import { backupDatabase, pruneBackups } from './db/backup.ts'
 import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
@@ -134,6 +137,8 @@ async function startLocked(
   legacyHome: ReturnType<typeof adoptLegacyHome>,
   homeLock: HomeLock,
 ): Promise<RunningCore> {
+  // A restore that stopped half way leaves the home half swapped: finish it first (#71).
+  if (await exists(paths.restoreMarker)) throw new Error(RESTORE_INTERRUPTED)
   await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({
@@ -218,6 +223,9 @@ async function startLocked(
     const legacyKey = await adoptLegacyKey({ ...config, db, keyring: opts.keyring })
     for (const line of legacyLines(null, legacyKey)) log.info(line.fields, line.msg)
     masterKey = await keys.loadOrCreateKey()
+    // Which key this home's data is under, so "cli recovery-key import" can prove a key in a
+    // home with no secrets (ADR-0021).
+    await recordKeyId(db, keyIdOf(masterKey))
     secrets = await SecretStore.open(db, masterKey, scrubber)
     log.info({ keyProvider: keys.kind, secrets: scrubber.size }, 'secrets unlocked')
 

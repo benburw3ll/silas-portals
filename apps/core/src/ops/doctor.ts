@@ -23,7 +23,9 @@ import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
 import { resolvePaths } from '../paths.ts'
 import { blobStats } from '../plugins/blobs.ts'
-import { readFolder, readStatus } from '../backup/settings.ts'
+import { RESTORE_INTERRUPTED } from '../backup/restore.ts'
+import { readExported, readFolder, readStatus } from '../backup/settings.ts'
+import { keyIdOf } from '../backup/format.ts'
 import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
@@ -152,6 +154,8 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   } catch (err) {
     add('Plugins', 'fail', message(err))
   }
+
+  if (await exists(paths.restoreMarker)) add('Restore', 'fail', RESTORE_INTERRUPTED)
 
   if (!(await exists(paths.home))) {
     add('Data home', 'warn', `${paths.home} doesn't exist yet; core creates it on its first start`)
@@ -425,6 +429,22 @@ async function checkKeyAndData(
     } catch (err) {
       add('Secrets', 'fail', `can't be read with this master key: ${message(err)}`)
     }
+    // ADR-0021: until the recovery key is exported, the backups open only on this account.
+    const exported = await readExported(db)
+    if (exported === null) {
+      add(
+        'Recovery key',
+        'warn',
+        'never exported: until it is, the backups open only on this Windows account; run ' +
+          '"cli recovery-key export" in a terminal and keep it in a password manager',
+      )
+    } else if (exported.keyId !== keyIdOf(key)) {
+      add(
+        'Recovery key',
+        'warn',
+        `the one exported at ${exported.at} was another key's: export this home's again`,
+      )
+    } else add('Recovery key', 'ok', `exported at ${exported.at}`)
   }
 
   const keyName = AI_KEY_SECRETS[config.aiKey]

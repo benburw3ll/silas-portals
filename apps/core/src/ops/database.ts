@@ -1,5 +1,7 @@
 // The data home's database, for a CLI command. Safe while core runs: SQLite takes turns.
 import { stat } from 'node:fs/promises'
+import { exists } from '../backup/format.ts'
+import { RESTORE_INTERRUPTED } from '../backup/restore.ts'
 import type { Config } from '../config.ts'
 import { openDatabase, type Db } from '../db/client.ts'
 import { planMigrations } from '../db/migrate.ts'
@@ -13,6 +15,7 @@ export class CliError extends Error {
 
 export async function withDatabase<T>(config: Config, use: (db: Db) => Promise<T>): Promise<T> {
   const paths = resolvePaths(config.home)
+  if (await exists(paths.restoreMarker)) throw new CliError(RESTORE_INTERRUPTED)
   const missing = await stat(paths.db).then(
     () => false,
     () => true,

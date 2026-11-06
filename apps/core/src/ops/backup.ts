@@ -6,6 +6,9 @@ import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pino } from 'pino'
 import { BackupFormatError, exists, WrongKeyError } from '../backup/format.ts'
+import { KeyStoreError, keyStoreFor } from '../backup/keys.ts'
+import { decodeRecoveryKey, RecoveryKeyError } from '../backup/recovery-key.ts'
+import { restore, RestoreError, type RestoreReport } from '../backup/restore.ts'
 import { runBackup, workDirOf, type RunResult } from '../backup/run.ts'
 import { readFolder, writeFolder } from '../backup/settings.ts'
 import {
@@ -16,6 +19,7 @@ import {
 } from '../backup/snapshot.ts'
 import { SnapshotRefusedError, stageSnapshot, type StageResult } from '../backup/stage.ts'
 import type { Config } from '../config.ts'
+import { HomeInUseError } from '../home-lock.ts'
 import { parseBackupName } from '../db/backup.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
 import { resolvePaths } from '../paths.ts'
@@ -289,4 +293,120 @@ export function backupFolder(config: Config, arg: string | undefined): Promise<s
     await writeFolder(db, folder)
     return folder
   })
+}
+
+export interface RestoreArgs {
+  /** A snapshot's path or file name; null with `finish`. */
+  snapshot: string | null
+  replace: boolean
+  partial: boolean
+  finish: boolean
+}
+
+/** `backup restore [<snapshot>] [--replace] [--partial] [--finish]`, as the CLI passes it. */
+export function parseRestoreArgs(args: readonly string[]): RestoreArgs {
+  const flags = new Set(args.filter((a) => a.startsWith('--')))
+  const rest = args.filter((a) => !a.startsWith('--'))
+  for (const f of flags) {
+    if (!['--replace', '--partial', '--finish'].includes(f))
+      throw new CliError(`Unknown option ${f}.`)
+  }
+  const finish = flags.has('--finish')
+  if (rest.length > 1 || (rest.length === 0 && !finish)) {
+    throw new CliError('Usage: backup restore <snapshot> [--replace] [--partial], or --finish.')
+  }
+  return {
+    snapshot: rest[0] ?? null,
+    replace: flags.has('--replace'),
+    partial: flags.has('--partial'),
+    finish,
+  }
+}
+
+/**
+ * `cli backup restore`: puts a snapshot back, with core stopped (restore.ts). The key comes from
+ * the keyring, or `typedKey` asks for the recovery key when the snapshot is another key's.
+ */
+export async function restoreBackup(
+  config: Config,
+  args: RestoreArgs,
+  typedKey: () => Promise<string | null>,
+): Promise<RestoreReport & { file: string | null }> {
+  const paths = resolvePaths(config.home)
+  let file: string | null = null
+  if (args.snapshot !== null && !(await exists(paths.restoreMarker))) {
+    const folder = (await exists(paths.db))
+      ? await withDatabase(config, readFolder).catch(() => null)
+      : null
+    file = await findSnapshot(config, args.snapshot, folder)
+  }
+  await mkdir(paths.home, { recursive: true })
+  try {
+    const report = await restore({
+      paths,
+      file,
+      keys: keyStoreFor(config),
+      typedKey: async () => {
+        const text = await typedKey()
+        if (text === null || text.trim() === '') return null
+        try {
+          return decodeRecoveryKey(text)
+        } catch (err) {
+          if (err instanceof RecoveryKeyError) throw new CliError(err.message)
+          throw err
+        }
+      },
+      replace: args.replace,
+      partial: args.partial,
+      migrations: [CORE_MIGRATIONS, ...new PluginRegistry(PLUGINS).migrationSources()],
+    })
+    return { ...report, file }
+  } catch (err) {
+    if (err instanceof HomeInUseError) {
+      throw new CliError(
+        'Silas Portals is running on this home: quit it (the tray, then Quit) first.',
+      )
+    }
+    if (
+      err instanceof RestoreError ||
+      err instanceof WrongKeyError ||
+      err instanceof SnapshotRefusedError ||
+      err instanceof KeyStoreError
+    ) {
+      throw new CliError(`Nothing was restored: ${err.message}`)
+    }
+    if (err instanceof BackupFormatError) {
+      throw new CliError(`Nothing was restored: that snapshot can't be used: ${err.message}.`)
+    }
+    throw err
+  }
+}
+
+/** What a restore did, and what the owner does next. */
+export function formatRestore(r: RestoreReport & { file: string | null }): string[] {
+  if (r.manifest === null) {
+    return ['Finished the interrupted restore. Start Silas Portals, then run "cli doctor".']
+  }
+  const m = r.manifest
+  const lines = [
+    `Restored ${r.file ?? ''}: made ${m.at} (${m.kind}) by version ${m.app}.`,
+    `  ${String(r.secrets)} stored secrets open with this home's key, which is now the backup's; ` +
+      `${String(r.blobs)} of ${String(m.blobs.length)} portal files are back.`,
+  ]
+  if (r.leftOut.length > 0) {
+    lines.push(`  ${String(r.leftOut.length)} portal files were left out (--partial).`)
+  }
+  if (r.safety !== null) {
+    lines.push(`  What was here is in the snapshot ${r.safety}, in the data home's backups folder.`)
+  }
+  if (r.previousKeyId !== null) {
+    lines.push(`  The home's previous key is kept under key id ${r.previousKeyId}.`)
+  }
+  lines.push(
+    '  The backup folder and the export folders were cleared: they named places on the old',
+    '  machine. Set them again ("cli backup folder <folder>").',
+    'Next: start Silas Portals and run "cli doctor". Ring and WHOOP may ask you to sign in again.',
+    'Never run the old hub at the same time: they would fight over Telegram.',
+  )
+  return lines
 }
