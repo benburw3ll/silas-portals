@@ -53,9 +53,9 @@ const HISTORY_DAYS = 14
 const MAX_HISTORY_DAYS = 366
 
 /** Uses per day over a range, and each day's limit under the habit's plan. */
-function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
+async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
   const start = row.planStart < from ? row.planStart : from
-  const list = entriesOf(ctx, row.id, start, to)
+  const list = await entriesOf(ctx, row.id, start, to)
   const had = new Map<string, number>()
   const waited = new Map<string, number>()
   for (const e of list) {
@@ -77,25 +77,30 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   return definePlugin({
     manifest,
     actions: [
-      implement(habits, (_input, ctx) => ({
+      implement(habits, async (_input, ctx) => ({
         today: ctx.dayOf(),
         // The output schema leaves the benefits out, which keeps the assistant's answer short.
-        habits: active(ctx).map((row) => ({ ...statusOf(ctx, row), aliases: row.aliases })),
+        habits: await Promise.all(
+          (await active(ctx)).map(async (row) => ({
+            ...(await statusOf(ctx, row)),
+            aliases: row.aliases,
+          })),
+        ),
       })),
 
-      implement(checkIn, ({ habit }, ctx) => {
-        const row = resolve(ctx, habit)
-        return { ...statusOf(ctx, row), checkInId: newCheckInId(), freshAi: row.freshAi }
+      implement(checkIn, async ({ habit }, ctx) => {
+        const row = await resolve(ctx, habit)
+        return { ...(await statusOf(ctx, row)), checkInId: newCheckInId(), freshAi: row.freshAi }
       }),
 
-      implement(log, ({ habit, kind, at, checkInId }, ctx) => {
-        const row = resolve(ctx, habit)
-        const saved = logEntry(ctx, row, {
+      implement(log, async ({ habit, kind, at, checkInId }, ctx) => {
+        const row = await resolve(ctx, habit)
+        const saved = await logEntry(ctx, row, {
           kind,
           ...(at === undefined ? {} : { at }),
           ...(checkInId === undefined ? {} : { checkInId }),
         })
-        const s = statusOf(ctx, row)
+        const s = await statusOf(ctx, row)
         return {
           entryId: saved.entryId,
           habitId: row.id,
@@ -109,7 +114,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         }
       }),
 
-      implement(history, ({ habit, from, to }, ctx) => {
+      implement(history, async ({ habit, from, to }, ctx) => {
         const today = ctx.dayOf()
         const last = to ?? today
         const first = from ?? addDays(last, -(HISTORY_DAYS - 1))
@@ -117,26 +122,28 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         if (daysBetween(first, last) >= MAX_HISTORY_DAYS) {
           throw new ActionError('bad_range', `At most ${String(MAX_HISTORY_DAYS)} days at a time.`)
         }
-        const rows = habit === undefined ? active(ctx) : [resolve(ctx, habit)]
+        const rows = habit === undefined ? await active(ctx) : [await resolve(ctx, habit)]
         return {
           from: first,
           to: last,
-          habits: rows.map((row) => {
-            const days = daysOf(ctx, row, first, last)
-            return {
-              habitId: row.id,
-              name: row.name,
-              had: days.reduce((n, d) => n + d.had, 0),
-              waited: days.reduce((n, d) => n + d.waited, 0),
-              days,
-            }
-          }),
+          habits: await Promise.all(
+            rows.map(async (row) => {
+              const days = await daysOf(ctx, row, first, last)
+              return {
+                habitId: row.id,
+                name: row.name,
+                had: days.reduce((n, d) => n + d.had, 0),
+                waited: days.reduce((n, d) => n + d.waited, 0),
+                days,
+              }
+            }),
+          ),
         }
       }),
 
-      implement(addHabit, ({ name, aliases, plan }, ctx) =>
+      implement(addHabit, async ({ name, aliases, plan }, ctx) =>
         toHabit(
-          create(ctx, {
+          await create(ctx, {
             name,
             ...(aliases === undefined ? {} : { aliases }),
             ...(plan === undefined ? {} : { plan }),
@@ -144,9 +151,9 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         ),
       ),
 
-      implement(updateHabit, ({ habit, name, aliases, plan, freshAi }, ctx) =>
+      implement(updateHabit, async ({ habit, name, aliases, plan, freshAi }, ctx) =>
         toHabit(
-          update(ctx, resolve(ctx, habit), {
+          await update(ctx, await resolve(ctx, habit), {
             ...(name === undefined ? {} : { name }),
             ...(aliases === undefined ? {} : { aliases }),
             ...(plan === undefined ? {} : { plan }),
@@ -155,18 +162,20 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         ),
       ),
 
-      implement(archiveHabit, ({ habit }, ctx) => {
-        const row = resolve(ctx, habit)
-        archive(ctx, row)
+      implement(archiveHabit, async ({ habit }, ctx) => {
+        const row = await resolve(ctx, habit)
+        await archive(ctx, row)
         return { habitId: row.id }
       }),
 
-      implement(setBenefits, ({ habit, benefits }, ctx) =>
-        toHabit(update(ctx, resolve(ctx, habit), { benefits: cleanBenefits(benefits) })),
+      implement(setBenefits, async ({ habit, benefits }, ctx) =>
+        toHabit(
+          await update(ctx, await resolve(ctx, habit), { benefits: cleanBenefits(benefits) }),
+        ),
       ),
 
       implement(draftBenefits, async ({ habit }, ctx) => {
-        const row = resolve(ctx, habit)
+        const row = await resolve(ctx, habit)
         let reply: AiJsonReply<z.output<typeof DraftReply>>
         try {
           reply = await ctx.ai.askJson(DraftReply, draftRequest(row.name))
@@ -193,25 +202,27 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           'benefits drafted',
         )
         // The habit may have changed while Claude worked: save onto the latest version.
-        return toHabit(update(ctx, resolve(ctx, row.id), { benefits }))
+        return toHabit(await update(ctx, await resolve(ctx, row.id), { benefits }))
       }),
 
       implement(freshTake, async ({ habit }, ctx) =>
-        freshTakeFor(ctx, statusOf(ctx, resolve(ctx, habit)), freshTimeoutMs),
+        freshTakeFor(ctx, await statusOf(ctx, await resolve(ctx, habit)), freshTimeoutMs),
       ),
 
-      implement(undo, ({ entryId }, ctx) => undoEntry(ctx, entryId)),
+      implement(undo, async ({ entryId }, ctx) => await undoEntry(ctx, entryId)),
 
-      implement(dashboard, (_input, ctx) => {
+      implement(dashboard, async (_input, ctx) => {
         const today = ctx.dayOf()
         const from = addDays(today, -13)
         return {
           today,
-          habits: active(ctx).map((row) => ({
-            habit: toHabit(row),
-            status: statusOf(ctx, row),
-            last14: daysOf(ctx, row, from, today).map((d) => d.had),
-          })),
+          habits: await Promise.all(
+            (await active(ctx)).map(async (row) => ({
+              habit: toHabit(row),
+              status: await statusOf(ctx, row),
+              last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
+            })),
+          ),
           updatedAt: ctx.now().toISOString(),
         }
       }),

@@ -169,7 +169,7 @@ export async function startCore(config: Config, opts: StartOptions = {}): Promis
       ai,
       profile: () => profile.get(),
       home: config.home,
-      db: db.orm,
+      db: db.plugins,
       exports: new ExportService({ folders: () => profile.exportFolders(), log }),
       secrets,
       blobs: new BlobService({ dir: paths.blobs, log }),

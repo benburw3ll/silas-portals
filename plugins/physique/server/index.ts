@@ -67,42 +67,45 @@ const decode = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'))
 const IMAGES_ONLY = { types: IMAGE_BLOB_TYPES }
 
 export function physiquePlugin() {
-  const list = (ctx: PluginContext, table: typeof checkins | typeof inspiration): Entry[] =>
-    ctx.db
-      .select()
-      .from(table)
-      .orderBy(asc(table.ord))
-      .all()
-      .map((r) => JSON.parse(r.data) as Entry)
+  const list = async (
+    ctx: PluginContext,
+    table: typeof checkins | typeof inspiration,
+  ): Promise<Entry[]> =>
+    (await ctx.db.select().from(table).orderBy(asc(table.ord))).map(
+      (r) => JSON.parse(r.data) as Entry,
+    )
 
-  const settingsRow = (ctx: PluginContext) =>
-    ctx.db.select().from(settings).where(eq(settings.id, SETTINGS_ROW)).get()
+  const settingsRow = async (ctx: PluginContext) =>
+    (await ctx.db.select().from(settings).where(eq(settings.id, SETTINGS_ROW)))[0]
 
-  function saveSettings(ctx: PluginContext, set: Partial<typeof settings.$inferInsert>): void {
-    ctx.db
+  async function saveSettings(
+    ctx: PluginContext,
+    set: Partial<typeof settings.$inferInsert>,
+  ): Promise<void> {
+    await ctx.db
       .insert(settings)
       .values({ id: SETTINGS_ROW, ...set })
       .onConflictDoUpdate({ target: settings.id, set })
-      .run()
   }
 
-  const fileRow = (ctx: PluginContext, path: string) =>
-    ctx.db.select().from(files).where(eq(files.path, path)).get()
+  const fileRow = async (ctx: PluginContext, path: string) =>
+    (await ctx.db.select().from(files).where(eq(files.path, path)))[0]
 
-  function replaceList(
+  /** Every stored image by its v0.1-style path. */
+  type FileRow = typeof files.$inferSelect
+  const fileRows = async (ctx: PluginContext): Promise<Map<string, FileRow>> =>
+    new Map((await ctx.db.select().from(files)).map((r) => [r.path, r]))
+
+  /** The statements that replace a list: one batch, so it's never seen half written. */
+  const replaceList = async (
     ctx: PluginContext,
     table: typeof checkins | typeof inspiration,
     entries: readonly Entry[],
-  ): void {
-    ctx.db.transaction((tx) => {
-      tx.delete(table).run()
-      entries.forEach((e, ord) => {
-        tx.insert(table)
-          .values({ ord, data: JSON.stringify(e) })
-          .run()
-      })
-    })
-  }
+  ) =>
+    await ctx.db.batch([
+      ctx.db.delete(table),
+      ...entries.map((e, ord) => ctx.db.insert(table).values({ ord, data: JSON.stringify(e) })),
+    ])
 
   const changed = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -110,11 +113,13 @@ export function physiquePlugin() {
 
   /** Physique in v0.1's layout in every export folder, if the owner set any. */
   async function exportAll(ctx: PluginContext): Promise<void> {
-    const first = await ctx.exports.write(CHECKINS_FILE, renderList(list(ctx, checkins)))
+    const first = await ctx.exports.write(CHECKINS_FILE, renderList(await list(ctx, checkins)))
     if (first.length === 0) return // No export folders: the database is the only copy.
     const results = [...first]
-    results.push(...(await ctx.exports.write(INSPIRATION_FILE, renderList(list(ctx, inspiration)))))
-    const s = settingsRow(ctx)
+    results.push(
+      ...(await ctx.exports.write(INSPIRATION_FILE, renderList(await list(ctx, inspiration)))),
+    )
+    const s = await settingsRow(ctx)
     if (s?.compare !== null && s?.compare !== undefined) {
       const body = `${JSON.stringify({ compare_inspiration: s.compare }, null, 2)}\n`
       results.push(...(await ctx.exports.write(SETTINGS_FILE, body)))
@@ -122,7 +127,7 @@ export function physiquePlugin() {
     if (s?.prompt !== null && s?.prompt !== undefined) {
       results.push(...(await ctx.exports.write(PROMPT_FILE, s.prompt)))
     }
-    for (const row of ctx.db.select().from(files).all()) {
+    for (const row of await ctx.db.select().from(files)) {
       const blob = await ctx.blobs.get(row.original)
       if (blob !== null) results.push(...(await ctx.exports.write(row.path, blob.data)))
     }
@@ -144,18 +149,17 @@ export function physiquePlugin() {
     const view = upload.view === undefined ? null : (await put(upload.view)).id
     const thumb = upload.thumb === undefined ? null : (await put(upload.thumb)).id
     let name = `${base}.${blobExtension(original.type)}`
-    for (let n = 2; fileRow(ctx, `${folder}/${name}`) !== undefined; n++) {
+    for (let n = 2; (await fileRow(ctx, `${folder}/${name}`)) !== undefined; n++) {
       name = `${base}-${String(n)}.${blobExtension(original.type)}`
     }
-    ctx.db
+    await ctx.db
       .insert(files)
       .values({ path: `${folder}/${name}`, original: original.id, view, thumb })
-      .run()
     return name
   }
 
-  const photoOf = (ctx: PluginContext, path: string) => {
-    const row = fileRow(ctx, path)
+  const photoOf = (byPath: ReadonlyMap<string, FileRow>, path: string) => {
+    const row = byPath.get(path)
     return row === undefined
       ? null
       : {
@@ -173,7 +177,12 @@ export function physiquePlugin() {
         ? [v]
         : []
 
-  function toCheckin(ctx: PluginContext, e: Entry, index: number): z.input<typeof Checkin> {
+  function toCheckin(
+    ctx: PluginContext,
+    byPath: ReadonlyMap<string, FileRow>,
+    e: Entry,
+    index: number,
+  ): z.input<typeof Checkin> {
     const unit = ctx.owner().units.weight
     const lbs = typeof e.weight === 'number' ? e.weight : null
     const raw = e.scores !== null && typeof e.scores === 'object' ? (e.scores as Entry) : null
@@ -193,7 +202,7 @@ export function physiquePlugin() {
       scores: scores === null || Object.keys(scores).length === 0 ? null : scores,
       focus: e.focus === undefined || e.focus === null ? null : strings(e.focus),
       photos: photosOf(e).flatMap((n) => {
-        const p = photoOf(ctx, `${PHOTOS}/${n}`)
+        const p = photoOf(byPath, `${PHOTOS}/${n}`)
         return p === null ? [] : [p]
       }),
       advice:
@@ -213,15 +222,17 @@ export function physiquePlugin() {
     }
   }
 
-  const defaultPromptOf = (ctx: PluginContext) => settingsRow(ctx)?.defaultPrompt ?? DEFAULT_PROMPT
+  const defaultPromptOf = async (ctx: PluginContext) =>
+    (await settingsRow(ctx))?.defaultPrompt ?? DEFAULT_PROMPT
 
-  const consented = (ctx: PluginContext) => settingsRow(ctx)?.consentVersion === CONSENT_VERSION
+  const consented = async (ctx: PluginContext) =>
+    (await settingsRow(ctx))?.consentVersion === CONSENT_VERSION
 
   return definePlugin({
     manifest,
     actions: [
-      implement(checkinsAction, ({ limit }, ctx) => {
-        const all = list(ctx, checkins)
+      implement(checkinsAction, async ({ limit }, ctx) => {
+        const all = await list(ctx, checkins)
         const n = Math.max(1, Math.min(20, Number(limit) || 5))
         const sorted = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date)))
         return {
@@ -233,8 +244,11 @@ export function physiquePlugin() {
         }
       }),
 
-      implement(dashboard, (_input, ctx) => {
-        const s = settingsRow(ctx)
+      implement(dashboard, async (_input, ctx) => {
+        const s = await settingsRow(ctx)
+        const byPath = await fileRows(ctx)
+        const checkinList = await list(ctx, checkins)
+        const inspirationList = await list(ctx, inspiration)
         const defaultPrompt = s?.defaultPrompt ?? DEFAULT_PROMPT
         const focus =
           s?.defaultFocus === null || s?.defaultFocus === undefined
@@ -242,10 +256,10 @@ export function physiquePlugin() {
             : (JSON.parse(s.defaultFocus) as string[] | null)
         return {
           unit: ctx.owner().units.weight,
-          checkins: list(ctx, checkins).map((e, i) => toCheckin(ctx, e, i)),
+          checkins: checkinList.map((e, i) => toCheckin(ctx, byPath, e, i)),
           defaultFocus: focus ?? DEFAULT_FOCUS,
-          inspiration: list(ctx, inspiration).flatMap((e) => {
-            const p = photoOf(ctx, `${INSPIRATION}/${String(e.file)}`)
+          inspiration: inspirationList.flatMap((e) => {
+            const p = photoOf(byPath, `${INSPIRATION}/${String(e.file)}`)
             return p === null
               ? []
               : [
@@ -300,7 +314,7 @@ export function physiquePlugin() {
         for (const [i, p] of photos.entries()) {
           names.push(await storeUpload(ctx, PHOTOS, `${tag}-${String(i + 1)}`, p))
         }
-        const all = list(ctx, checkins)
+        const all = await list(ctx, checkins)
         const entry: Entry = {
           date: ctx.dayOf(now),
           saved_at: localIso(now, tz),
@@ -310,10 +324,7 @@ export function physiquePlugin() {
           status: 'pending review',
           scores: null,
         }
-        ctx.db
-          .insert(checkins)
-          .values({ ord: all.length, data: JSON.stringify(entry) })
-          .run()
+        await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
         ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
         await exportAll(ctx)
         changed(ctx)
@@ -324,7 +335,7 @@ export function physiquePlugin() {
         const now = ctx.now()
         const tz = ctx.owner().timeZone
         const tag = stamp(now, tz)
-        const all = list(ctx, inspiration)
+        const all = await list(ctx, inspiration)
         const added: Entry[] = []
         for (const [i, img] of images.entries()) {
           const id = `${tag}-${String(i + 1)}`
@@ -338,7 +349,7 @@ export function physiquePlugin() {
             added_at: localIso(now, tz),
           })
         }
-        replaceList(ctx, inspiration, [...all, ...added])
+        await replaceList(ctx, inspiration, [...all, ...added])
         ctx.log.info({ added: added.length }, 'inspiration added')
         await exportAll(ctx)
         changed(ctx)
@@ -346,28 +357,31 @@ export function physiquePlugin() {
       }),
 
       implement(archiveInspiration, async ({ id }, ctx) => {
-        const all = list(ctx, inspiration)
+        const all = await list(ctx, inspiration)
         const entry = all.find((e) => String(e.id ?? e.file) === id)
         if (entry === undefined) return { archived: false }
         const from = `${INSPIRATION}/${String(entry.file)}`
-        const row = fileRow(ctx, from)
-        if (row !== undefined) {
-          ctx.db.transaction((tx) => {
-            tx.delete(files).where(eq(files.path, from)).run()
-            tx.insert(files)
-              .values({ ...row, path: `${ARCHIVE}/${String(entry.file)}` })
-              .onConflictDoUpdate({
-                target: files.path,
-                set: { original: row.original, view: row.view, thumb: row.thumb },
-              })
-              .run()
-          })
-        }
-        replaceList(
-          ctx,
-          inspiration,
-          all.filter((e) => e !== entry),
-        )
+        const row = await fileRow(ctx, from)
+        const rest = all.filter((e) => e !== entry)
+        // The move to the archive and the shorter list land together.
+        await ctx.db.batch([
+          ...(row === undefined
+            ? []
+            : [
+                ctx.db.delete(files).where(eq(files.path, from)),
+                ctx.db
+                  .insert(files)
+                  .values({ ...row, path: `${ARCHIVE}/${String(entry.file)}` })
+                  .onConflictDoUpdate({
+                    target: files.path,
+                    set: { original: row.original, view: row.view, thumb: row.thumb },
+                  }),
+              ]),
+          ctx.db.delete(inspiration),
+          ...rest.map((e, ord) =>
+            ctx.db.insert(inspiration).values({ ord, data: JSON.stringify(e) }),
+          ),
+        ])
         ctx.log.info({}, 'inspiration archived')
         await exportAll(ctx)
         changed(ctx)
@@ -375,21 +389,21 @@ export function physiquePlugin() {
       }),
 
       implement(setCompare, async ({ on }, ctx) => {
-        saveSettings(ctx, { compare: on })
+        await saveSettings(ctx, { compare: on })
         await exportAll(ctx)
         changed(ctx)
         return { compare: on }
       }),
 
       implement(setPrompt, async ({ prompt }, ctx) => {
-        saveSettings(ctx, { prompt })
+        await saveSettings(ctx, { prompt })
         await exportAll(ctx)
         changed(ctx)
         return { saved: true }
       }),
 
-      implement(consent, (input, ctx) => {
-        saveSettings(
+      implement(consent, async (input, ctx) => {
+        await saveSettings(
           ctx,
           input.given
             ? { consentVersion: CONSENT_VERSION, consentAt: ctx.now().toISOString() }
@@ -401,19 +415,19 @@ export function physiquePlugin() {
       }),
 
       implement(judge, async ({ index }, ctx) => {
-        if (!consented(ctx)) {
+        if (!(await consented(ctx))) {
           throw new ActionError(
             'consent_required',
             'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
             409,
           )
         }
-        const all = list(ctx, checkins)
+        const all = await list(ctx, checkins)
         const entry = all[index]
         if (entry === undefined)
           throw new ActionError('not_found', 'That check-in isn’t there.', 404)
         const load = async (path: string): Promise<JudgeImage | null> => {
-          const row = fileRow(ctx, path)
+          const row = await fileRow(ctx, path)
           if (row === undefined) return null
           const blob = await ctx.blobs.get(row.view ?? row.original)
           return blob === null || !isImageBlobType(blob.type)
@@ -433,11 +447,11 @@ export function physiquePlugin() {
             409,
           )
         }
-        const s = settingsRow(ctx)
+        const s = await settingsRow(ctx)
         const refs: JudgeReference[] = []
         if (s?.compare ?? true) {
           const addedAt = (e: Entry) => (typeof e.added_at === 'string' ? e.added_at : '')
-          const newest = [...list(ctx, inspiration)].sort((a, b) =>
+          const newest = [...(await list(ctx, inspiration))].sort((a, b) =>
             addedAt(b).localeCompare(addedAt(a)),
           )
           for (const e of newest) {
@@ -453,7 +467,7 @@ export function physiquePlugin() {
           }
         }
         const result = await judgePhotos(ctx, {
-          prompt: s?.prompt ?? defaultPromptOf(ctx),
+          prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
           photos,
           refs,
         })
@@ -466,11 +480,10 @@ export function physiquePlugin() {
           judged_at: localIso(ctx.now(), ctx.owner().timeZone),
           model: result.model,
         }
-        ctx.db
+        await ctx.db
           .update(checkins)
           .set({ data: JSON.stringify(judged) })
           .where(eq(checkins.ord, index))
-          .run()
         ctx.log.info(
           { photos: photos.length, refs: result.advice.refs_used, usd: result.usd },
           'check-in judged',

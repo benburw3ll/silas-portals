@@ -114,7 +114,7 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
   const tz = (ctx: PluginContext) => ctx.owner().timeZone
 
   async function checkIn(ctx: PluginContext, row: HabitRow) {
-    const s = statusOf(ctx, row)
+    const s = await statusOf(ctx, row)
     const id = newCheckInId()
     const fresh = row.freshAi ? await freshTakeFor(ctx, s, timeoutMs) : null
     return {
@@ -126,19 +126,21 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
   return defineCommand({
     command: 'quit',
     description: 'Quit That: check in before having one. Sending a habit’s name alone works too.',
-    claim: (text, ctx) => {
+    claim: async (text, ctx) => {
       const key = normalize(text)
-      const row = active(ctx).find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === key))
+      const row = (await active(ctx)).find((h) =>
+        [h.name, ...h.aliases].some((n) => normalize(n) === key),
+      )
       return row === undefined ? null : `c ${row.id}`
     },
     run: async (arg, ctx) => {
       const decide = DECIDE.exec(arg)
       if (decide !== null) {
         const [, verb = '', habitId = '', checkInId = ''] = decide
-        const row = find(ctx, habitId)
+        const row = await find(ctx, habitId)
         if (row === undefined) return GONE
         if (verb === 'fresh') {
-          const s = statusOf(ctx, row)
+          const s = await statusOf(ctx, row)
           const fresh = await freshTakeFor(ctx, s, timeoutMs)
           return {
             text: checkInText(s, tz(ctx), fresh),
@@ -146,13 +148,13 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
           }
         }
         const kind = verb === 'had' ? 'had' : 'waited'
-        const saved = logEntry(ctx, row, { kind, checkInId })
+        const saved = await logEntry(ctx, row, { kind, checkInId })
         if (saved.alreadyLogged) {
           return {
             text: `Already logged from this check-in (${saved.kind === 'had' ? 'had one' : 'waited'}).`,
           }
         }
-        const s = statusOf(ctx, row)
+        const s = await statusOf(ctx, row)
         return {
           text: loggedText(s, kind, saved.at, tz(ctx), ctx.now()),
           buttons: [[{ text: '↩ Undo', command: `/quit undo ${String(saved.entryId)}` }]],
@@ -160,27 +162,26 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
       }
       const undo = UNDO.exec(arg)
       if (undo !== null) {
-        const result = undoEntry(ctx, Number(undo[1]))
+        const result = await undoEntry(ctx, Number(undo[1]))
         return { text: result.undone ? '↩ Undone.' : result.message }
       }
       const byId = CHECK_IN.exec(arg)
       if (byId !== null) {
-        const row = find(ctx, byId[1] ?? '')
+        const row = await find(ctx, byId[1] ?? '')
         return row === undefined ? GONE : await checkIn(ctx, row)
       }
       if (arg.trim() !== '') {
-        const row = find(ctx, arg)
+        const row = await find(ctx, arg)
         if (row !== undefined) return await checkIn(ctx, row)
       }
-      const list = active(ctx)
+      const list = await active(ctx)
       if (list.length === 0) {
         return { text: 'No habits yet. Add one in the Quit That widget.' }
       }
       const unknown = arg.trim() === '' ? '' : `No habit called "${arg.trim()}". `
-      const lines = list.map((row) => {
-        const s = statusOf(ctx, row)
-        return `- ${row.name}: ${limitLine(s)}`
-      })
+      const lines = await Promise.all(
+        list.map(async (row) => `- ${row.name}: ${limitLine(await statusOf(ctx, row))}`),
+      )
       return {
         text: [`${unknown}**Quit That**: tap one to check in.`, ...lines].join('\n'),
         buttons: list.map((row) => [{ text: row.name, command: `/quit c ${row.id}` }]),

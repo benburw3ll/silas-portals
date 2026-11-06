@@ -55,7 +55,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 7. **Keys, AI caps, the bot and the relay are per home.** _Review. The caps are a per-home setting (ADR-0023)._
 8. **Owner data lives in the home's settings and database:** themes, devices, Silas's rules, goals, automations, nudges, memory and brain data. _Review._
 9. **Contracts stay versioned:** `apiVersion`, and aliases for renamed actions and events. _`pnpm check` refuses a plugin whose `apiVersion` isn't the SDK's, and any name without its `<id>.` prefix. Aliases aren't built yet._
-10. **One async door to the database:** awaited `ctx.db` calls and `ctx.blobs` only (ADR-0020). _Review, until #72 adds the check._
+10. **One async door to the database:** awaited `ctx.db` calls, `ctx.db.batch` for writes that land together, and `ctx.blobs` (ADR-0020). _`pnpm check` refuses synchronous `.all()`, `.get()`, `.run()` and `.values()` on queries, `ctx.db.transaction(...)` and SQLite drivers under `plugins/` (`scripts/lib/check-plugins.ts`, #72)._
 11. **Portals talk through core only:** declared events and actions, never imports or another portal's tables. _`pnpm check` refuses tables without the plugin's prefix, and at run time a plugin can emit only its own events. #155 decides the rest._
 12. **Every portal has a portal master.** The automations, nudges and goals it ships are defaults that start off; the owner turns them on. _Review, until #143._
 

@@ -18,7 +18,7 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 
 /** Made-up check-ins, inspiration and images, in the tables and blobs as the plugin keeps them. */
-function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
+async function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
   const photos = { a: jpeg(), b: jpeg(), c: jpeg() }
   const inspo = { x: png(), y: jpeg(), old: png() }
   const images: [string, Uint8Array][] = [
@@ -31,9 +31,7 @@ function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
   ]
   for (const [path, bytes] of images) {
     blobs.set(sha(bytes), bytes)
-    db.insert(files)
-      .values({ path, original: sha(bytes), view: null, thumb: null })
-      .run()
+    await db.insert(files).values({ path, original: sha(bytes), view: null, thumb: null })
   }
   const checkinList = [
     {
@@ -72,11 +70,7 @@ function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
       scores: null,
     },
   ]
-  checkinList.forEach((e, ord) => {
-    db.insert(checkins)
-      .values({ ord, data: JSON.stringify(e) })
-      .run()
-  })
+  await db.insert(checkins).values(checkinList.map((e, ord) => ({ ord, data: JSON.stringify(e) })))
   const inspirationList = [
     {
       id: '20260302-090000-1',
@@ -95,18 +89,14 @@ function seed(db: PluginDb, blobs: Map<string, Uint8Array>) {
       added_at: '2026-03-03T09:00:00.0000000-06:00',
     },
   ]
-  inspirationList.forEach((e, ord) => {
-    db.insert(inspiration)
-      .values({ ord, data: JSON.stringify(e) })
-      .run()
+  await db
+    .insert(inspiration)
+    .values(inspirationList.map((e, ord) => ({ ord, data: JSON.stringify(e) })))
+  await db.insert(settings).values({
+    id: 1,
+    prompt: 'A synthetic judge prompt.',
+    defaultFocus: JSON.stringify(['Focus A', 'Focus B']),
   })
-  db.insert(settings)
-    .values({
-      id: 1,
-      prompt: 'A synthetic judge prompt.',
-      defaultFocus: JSON.stringify(['Focus A', 'Focus B']),
-    })
-    .run()
   return { checkins: checkinList, photos, inspo }
 }
 
@@ -170,7 +160,7 @@ function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = 
 describe('the dashboard', () => {
   it('shows check-ins, inspiration and settings from the tables and blobs', async () => {
     const s = setup()
-    const v01 = s.seed()
+    const v01 = await s.seed()
     const d = await s.dash()
     expect(d.checkins.map((c) => [c.date, c.weight, c.photos.length, c.status])).toEqual([
       ['2026-02-20', null, 0, 'reviewed'],
@@ -196,7 +186,7 @@ describe('the dashboard', () => {
 describe('physique.checkins (v0.1’s physique_checkins)', () => {
   it('returns the newest by date with photo counts, never the photos', async () => {
     const s = setup()
-    s.seed()
+    await s.seed()
     const { out } = await s.call('physique.checkins', { limit: 2 })
     expect(out.total).toBe(3)
     expect(out.checkins).toEqual([
@@ -301,7 +291,7 @@ describe('check-ins and inspiration', () => {
 
   it('exports everything in v0.1’s layout', async () => {
     const s = setup()
-    const v01 = s.seed()
+    const v01 = await s.seed()
     await s.job('physique.export')
     const read = (p: string) => JSON.parse(new TextDecoder().decode(s.files.get(p))) as unknown
     expect(read('checkins.json')).toEqual(v01.checkins)
@@ -336,7 +326,7 @@ describe('Judge me', () => {
 
   async function ready(json: (r: AiRequest) => unknown, opts: { consent?: boolean } = {}) {
     const s = setup({ json })
-    s.seed()
+    await s.seed()
     if (opts.consent !== false) await s.call('physique.consent', { given: true })
     return s
   }

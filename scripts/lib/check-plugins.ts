@@ -56,6 +56,69 @@ export function coreTablesNamed(source: string): string[] {
   return [...new Set(found.map((m) => (m[1] ?? '').toLowerCase()))]
 }
 
+/**
+ * The source without its comments, so a comment that names a call doesn't count as one. A comment
+ * starts a line or follows a space, so "photos/*.jpg" or a URL in a string stays code.
+ */
+const withoutComments = (source: string) =>
+  source.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|\s)\/\/.*$/gm, '$1')
+
+/** The receiver of the call whose "." is at `dot`: the chain of names, calls and indexes. */
+function chainBefore(source: string, dot: number): string {
+  let i = dot - 1
+  for (;;) {
+    while (i >= 0 && /\s/.test(source[i] ?? '')) i--
+    const c = source[i] ?? ''
+    if (c === ')' || c === ']') {
+      const open = c === ')' ? '(' : '['
+      let depth = 0
+      for (; i >= 0; i--) {
+        if (source[i] === c) depth++
+        else if (source[i] === open && --depth === 0) break
+      }
+      i--
+      continue // then the callee, or what is indexed
+    } else if (/[\w$#]/.test(c)) {
+      while (i >= 0 && /[\w$#]/.test(source[i] ?? '')) i--
+    } else break
+    while (i >= 0 && /\s/.test(source[i] ?? '')) i--
+    if (source[i] === '.')
+      i-- // also the "." of "?."
+    else break
+    if (source[i] === '?') i--
+  }
+  return source.slice(i + 1, dot)
+}
+
+/** A chain that builds a query: it starts at a database, or calls a query builder's method. */
+const QUERY_CHAIN =
+  /\b(?:db|tx)\b|\.\s*(?:select|selectDistinct|insert|update|delete|where|returning|onConflictDoNothing|onConflictDoUpdate|orderBy|limit)\s*\(/
+
+/** Modules that reach SQLite around core's database. */
+const RAW_SQLITE =
+  /^(?:node:sqlite|better-sqlite3|sqlite3?|libsql|@libsql\/.*|drizzle-orm\/(?:node-sqlite|better-sqlite3|libsql|d1|bun-sqlite|sqlite-proxy)(?:\/.*)?)$/
+
+/**
+ * Database access a plugin must not use (ADR-0020 rule 10): synchronous query calls, callback
+ * transactions, raw SQL on the connection, and SQLite drivers of its own.
+ */
+export function syncDbCalls(source: string): string[] {
+  const code = withoutComments(source)
+  const found: string[] = []
+  for (const m of code.matchAll(/\.\s*(all|get|run|values)\s*\(\s*\)/g)) {
+    if (QUERY_CHAIN.test(chainBefore(code, m.index))) found.push(`.${m[1] ?? ''}()`)
+  }
+  for (const m of code.matchAll(
+    /\b(?:db|tx)\s*\.\s*(transaction|run|all|get|values|\$client)\b/g,
+  )) {
+    found.push(m[1] === 'transaction' ? 'db.transaction(...)' : `db.${m[1] ?? ''}`)
+  }
+  for (const specifier of importsOf(code)) {
+    if (RAW_SQLITE.test(specifier)) found.push(`"${specifier}"`)
+  }
+  return [...new Set(found)]
+}
+
 /** The module specifiers a source file imports. */
 export function importsOf(source: string): string[] {
   const found = source.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"]([^'"]+)['"]/g)
@@ -155,6 +218,16 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
   for (const file of files.filter((f) => /^(?:server|migrations)\/.*\.(?:ts|sql)$/.test(f))) {
     for (const table of coreTablesNamed(await readFile(join(dir, file), 'utf8'))) {
       problems.push(`${file} touches core's "${table}" table; only core may change it`)
+    }
+  }
+
+  // One async door to the database: awaited ctx.db calls and ctx.db.batch (ADR-0020 rule 10).
+  for (const file of files.filter((f) => /\.(?:ts|tsx|mts)$/.test(f))) {
+    const found = syncDbCalls(await readFile(join(dir, file), 'utf8'))
+    if (found.length > 0) {
+      problems.push(
+        `${file} uses ${found.join(', ')}; await ctx.db queries, and send writes that must land together with ctx.db.batch`,
+      )
     }
   }
 

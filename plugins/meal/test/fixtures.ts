@@ -82,17 +82,15 @@ export function ticksOf(plan: Plan, tracker: TrackerFile = TRACKER): TickRow[] {
 }
 
 /** The tables as PLAN, TRACKER and HISTORY make them; returns the plan with its ids. */
-export function seed(db: PluginDb): Plan {
+export async function seed(db: PluginDb): Promise<Plan> {
   const plan = fromLegacy(PLAN, null)
-  db.insert(planVersions).values({ savedAt: '2026-03-01T00:00:00.000Z', source: 'pdf', plan }).run()
   const { week, cur, split, trained, left, top } = TRACKER
-  db.insert(state).values({ id: 1, week, cur, split, trained, left, top }).run()
-  db.insert(checks).values(ticksOf(plan)).run()
-  db.insert(perfect)
-    .values(Object.keys(TRACKER.perfect).map((date) => ({ date })))
-    .run()
-  db.insert(history)
-    .values(HISTORY.map((record) => ({ date: record.date, record })))
-    .run()
+  await db.batch([
+    db.insert(planVersions).values({ savedAt: '2026-03-01T00:00:00.000Z', source: 'pdf', plan }),
+    db.insert(state).values({ id: 1, week, cur, split, trained, left, top }),
+    db.insert(checks).values(ticksOf(plan)),
+    db.insert(perfect).values(Object.keys(TRACKER.perfect).map((date) => ({ date }))),
+    db.insert(history).values(HISTORY.map((record) => ({ date: record.date, record }))),
+  ])
   return plan
 }

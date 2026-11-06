@@ -1,5 +1,8 @@
 // One SQLite file per data home, through Node's built-in node:sqlite (no native addon; ADR-0003).
+// Only this module opens the database; plugins reach it as ctx.db, awaited (ADR-0020 rule 10).
 import { DatabaseSync } from 'node:sqlite'
+import type { PluginDb } from '@silas/sdk'
+import { pluginDb } from '@silas/sdk/db'
 import { drizzle, type NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 
 export interface Db {
@@ -7,6 +10,8 @@ export interface Db {
   sqlite: DatabaseSync
   /** Typed queries through Drizzle. */
   orm: NodeSQLiteDatabase
+  /** What plugins get as ctx.db: awaited queries and batches, no callback transactions. */
+  plugins: PluginDb
   close: () => void
 }
 
@@ -23,8 +28,17 @@ export function openDatabase(file: string): Db {
   return {
     sqlite,
     orm,
+    plugins: pluginDb(sqlite),
     close: () => {
       if (sqlite.isOpen) sqlite.close()
     },
   }
+}
+
+/** Whether the database has this table yet: false before the migration that makes it. */
+export function hasTable(db: Db, name: string): boolean {
+  return (
+    db.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+    undefined
+  )
 }

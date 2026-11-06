@@ -57,18 +57,17 @@ export function changed(ctx: PluginContext, habitId: string | null): void {
 }
 
 /** Every habit still tracked, in the owner's order. */
-export function active(ctx: PluginContext): HabitRow[] {
-  return ctx.db
+export async function active(ctx: PluginContext): Promise<HabitRow[]> {
+  return await ctx.db
     .select()
     .from(habits)
     .where(isNull(habits.archivedAt))
     .orderBy(asc(habits.sort), asc(habits.createdAt))
-    .all()
 }
 
 /** The tracked habit with this id, name or alias, if any. */
-export function find(ctx: PluginContext, ref: string): HabitRow | undefined {
-  const list = active(ctx)
+export async function find(ctx: PluginContext, ref: string): Promise<HabitRow | undefined> {
+  const list = await active(ctx)
   const byId = list.find((h) => h.id === ref.trim())
   if (byId !== undefined) return byId
   const key = normalize(ref)
@@ -76,10 +75,10 @@ export function find(ctx: PluginContext, ref: string): HabitRow | undefined {
   return list.find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === key))
 }
 
-export function resolve(ctx: PluginContext, ref: string): HabitRow {
-  const found = find(ctx, ref)
+export async function resolve(ctx: PluginContext, ref: string): Promise<HabitRow> {
+  const found = await find(ctx, ref)
   if (found !== undefined) return found
-  const names = active(ctx).map((h) => h.name)
+  const names = (await active(ctx)).map((h) => h.name)
   throw new ActionError(
     'unknown_habit',
     names.length === 0
@@ -107,12 +106,12 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
 }
 
 /** A name and aliases, cleaned and checked against every other tracked habit's. */
-function cleanNames(
+async function cleanNames(
   ctx: PluginContext,
   name: string,
   aliases: readonly string[],
   self: string | null,
-): { name: string; aliases: string[] } {
+): Promise<{ name: string; aliases: string[] }> {
   const clean = name.trim().replace(/\s+/g, ' ')
   if (normalize(clean) === '') throw new ActionError('bad_name', 'The name is empty.')
   const keys = new Set([normalize(clean)])
@@ -127,7 +126,7 @@ function cleanNames(
   if (kept.length > MAX_ALIASES) {
     throw new ActionError('too_many_aliases', `At most ${String(MAX_ALIASES)} aliases.`)
   }
-  for (const other of active(ctx)) {
+  for (const other of await active(ctx)) {
     if (other.id === self) continue
     const clash = [other.name, ...other.aliases].find((n) => keys.has(normalize(n)))
     if (clash !== undefined) {
@@ -144,15 +143,15 @@ function checkPlan(plan: Plan): Plan {
   return plan
 }
 
-export function create(
+export async function create(
   ctx: PluginContext,
   input: { name: string; aliases?: readonly string[]; plan?: PlanPatch },
-): HabitRow {
-  const list = active(ctx)
+): Promise<HabitRow> {
+  const list = await active(ctx)
   if (list.length >= MAX_HABITS) {
     throw new ActionError('too_many', `At most ${String(MAX_HABITS)} habits at a time.`, 409)
   }
-  const names = cleanNames(ctx, input.name, input.aliases ?? [], null)
+  const names = await cleanNames(ctx, input.name, input.aliases ?? [], null)
   const plan = checkPlan(withPlan(DEFAULT_PLAN, input.plan))
   const row: HabitRow = {
     id: newId(),
@@ -165,13 +164,13 @@ export function create(
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
-  ctx.db.insert(habits).values(row).run()
+  await ctx.db.insert(habits).values(row)
   ctx.log.info({ habit: row.id, measuring: plan.startLimit === null }, 'habit added')
   changed(ctx, row.id)
   return row
 }
 
-export function update(
+export async function update(
   ctx: PluginContext,
   row: HabitRow,
   input: {
@@ -181,12 +180,12 @@ export function update(
     freshAi?: boolean
     benefits?: BenefitRow[]
   },
-): HabitRow {
+): Promise<HabitRow> {
   const next: HabitRow = { ...row }
   if (input.name !== undefined || input.aliases !== undefined) {
     Object.assign(
       next,
-      cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
+      await cleanNames(ctx, input.name ?? row.name, input.aliases ?? row.aliases, row.id),
     )
   }
   if (input.plan !== undefined) {
@@ -196,7 +195,7 @@ export function update(
   if (input.freshAi !== undefined) next.freshAi = input.freshAi
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...set } = next
-  ctx.db.update(habits).set(set).where(eq(habits.id, id)).run()
+  await ctx.db.update(habits).set(set).where(eq(habits.id, id))
   ctx.log.info(
     {
       habit: id,
@@ -211,24 +210,23 @@ export function update(
   return next
 }
 
-export function archive(ctx: PluginContext, row: HabitRow): void {
-  ctx.db
+export async function archive(ctx: PluginContext, row: HabitRow): Promise<void> {
+  await ctx.db
     .update(habits)
     .set({ archivedAt: ctx.now().toISOString() })
     .where(eq(habits.id, row.id))
-    .run()
   ctx.log.info({ habit: row.id }, 'habit archived')
   changed(ctx, row.id)
 }
 
 /** The habit's entries from `fromDay` to `toDay` (inclusive), oldest first. */
-export function entriesOf(
+export async function entriesOf(
   ctx: PluginContext,
   habitId: string,
   fromDay: string,
   toDay?: string,
-): EntryRow[] {
-  return ctx.db
+): Promise<EntryRow[]> {
+  return await ctx.db
     .select({ kind: entries.kind, at: entries.at, day: entries.day })
     .from(entries)
     .where(
@@ -239,10 +237,12 @@ export function entriesOf(
       ),
     )
     .orderBy(asc(entries.at), asc(entries.id))
-    .all()
 }
 
-export function statusOf(ctx: PluginContext, row: HabitRow): z.output<typeof Status> {
+export async function statusOf(
+  ctx: PluginContext,
+  row: HabitRow,
+): Promise<z.output<typeof Status>> {
   const today = ctx.dayOf()
   const window = addDays(today, -STATUS_DAYS)
   const from = row.planStart < window ? row.planStart : window
@@ -255,7 +255,7 @@ export function statusOf(ctx: PluginContext, row: HabitRow): z.output<typeof Sta
       benefits: row.benefits,
       createdDay: ctx.dayOf(new Date(row.createdAt)),
     },
-    entries: entriesOf(ctx, row.id, from),
+    entries: await entriesOf(ctx, row.id, from),
     now: ctx.now(),
     today,
   })
@@ -265,17 +265,16 @@ export function statusOf(ctx: PluginContext, row: HabitRow): z.output<typeof Sta
  * Logs a decision. With a check-in id, a second log for the same check-in changes nothing and
  * returns the first one.
  */
-export function logEntry(
+export async function logEntry(
   ctx: PluginContext,
   row: HabitRow,
   input: { kind: 'had' | 'waited'; at?: string; checkInId?: string },
-): { entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' } {
+): Promise<{ entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' }> {
   if (input.checkInId !== undefined) {
-    const [before] = ctx.db
+    const [before] = await ctx.db
       .select({ id: entries.id, at: entries.at, kind: entries.kind })
       .from(entries)
       .where(and(eq(entries.habitId, row.id), eq(entries.checkInId, input.checkInId)))
-      .all()
     if (before !== undefined) {
       return { entryId: before.id, at: before.at, alreadyLogged: true, kind: before.kind }
     }
@@ -291,7 +290,7 @@ export function logEntry(
       `Entries can be logged up to ${String(MAX_BACKDATE_DAYS)} days back.`,
     )
   }
-  const [saved] = ctx.db
+  const [saved] = await ctx.db
     .insert(entries)
     .values({
       habitId: row.id,
@@ -302,7 +301,6 @@ export function logEntry(
       createdAt: now.toISOString(),
     })
     .returning({ id: entries.id })
-    .all()
   if (saved === undefined) throw new Error('the insert returned no row')
   ctx.log.info(
     { habit: row.id, kind: input.kind, backdated: input.at !== undefined },
@@ -313,15 +311,14 @@ export function logEntry(
 }
 
 /** Removes an entry logged in the last UNDO_MINUTES minutes. */
-export function undoEntry(
+export async function undoEntry(
   ctx: PluginContext,
   entryId: number,
-): { undone: boolean; message: string } {
-  const [entry] = ctx.db
+): Promise<{ undone: boolean; message: string }> {
+  const [entry] = await ctx.db
     .select({ id: entries.id, habitId: entries.habitId, createdAt: entries.createdAt })
     .from(entries)
     .where(eq(entries.id, entryId))
-    .all()
   if (entry === undefined) return { undone: false, message: 'Already undone.' }
   const age = ctx.now().getTime() - Date.parse(entry.createdAt)
   if (age > UNDO_MINUTES * 60_000) {
@@ -330,7 +327,7 @@ export function undoEntry(
       message: `Too late to undo: that's only possible for ${String(UNDO_MINUTES)} minutes.`,
     }
   }
-  ctx.db.delete(entries).where(eq(entries.id, entryId)).run()
+  await ctx.db.delete(entries).where(eq(entries.id, entryId))
   ctx.log.info({ habit: entry.habitId }, 'entry undone')
   changed(ctx, entry.habitId)
   return { undone: true, message: 'Undone.' }

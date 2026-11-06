@@ -173,13 +173,34 @@ describe('the Ring plugin', () => {
     const second = s.make({ now: new Date(T0.getTime() + 60_000) })
     await s.job('ring.poll').run(second.job)
     expect(second.raised).toEqual([])
-    expect(
-      s.db
-        .select()
-        .from(t.events)
-        .all()
-        .map((e) => e.source),
-    ).toEqual(['core', 'core'])
+    expect((await s.db.select().from(t.events)).map((e) => e.source)).toEqual(['core', 'core'])
+  })
+
+  it('hauls back only what is new: a known event gets its recording, not a second alert', async () => {
+    const s = setup()
+    // Stored earlier, before its recording was ready.
+    await s.db.insert(t.events).values({
+      id: '7000000000000000021',
+      cameraId: CAMERA_ID,
+      kind: 'ding',
+      detection: null,
+      at: ago(2),
+      recording: null,
+      source: 'v0.1',
+    })
+    s.ring.events = [
+      { id: '7000000000000000021', kind: 'ding', detection: null, at: ago(2) },
+      { id: '7000000000000000022', kind: 'motion', detection: 'human', at: ago(1) },
+    ]
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    // One batch held an update and an insert: only the insert is new.
+    expect(ctx.raised.map((r) => r.key)).toEqual(['7000000000000000022'])
+    const rows = await s.db.select().from(t.events)
+    expect(rows.map((r) => [r.id, r.recording, r.source]).sort()).toEqual([
+      ['7000000000000000021', 'ready', 'v0.1'],
+      ['7000000000000000022', 'ready', 'core'],
+    ])
   })
 
   it('stores each new refresh token Ring hands out, and keeps its client', async () => {
@@ -239,14 +260,14 @@ describe('the Ring plugin', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       await poll
       expect(s.ring.apis[0]?.disconnected).toBe(true)
-      expect(s.db.select().from(t.state).get()).toMatchObject({
+      expect((await s.db.select().from(t.state))[0]).toMatchObject({
         connection: 'down',
         message: "Ring didn't answer within 30 s.",
       })
       s.ring.mode = 'ok'
       await s.job('ring.poll').run(ctx.job)
       expect(s.ring.made).toEqual([TOKEN_1, TOKEN_1])
-      expect(s.db.select().from(t.state).get()?.connection).toBe('ok')
+      expect((await s.db.select().from(t.state))[0]?.connection).toBe('ok')
     } finally {
       vi.useRealTimers()
     }

@@ -43,26 +43,22 @@ const decode = (b: Uint8Array) => new TextDecoder('utf-8', { ignoreBOM: true }).
 export function gratitudePlugin(opts: { random?: () => number } = {}) {
   const random = opts.random ?? Math.random
 
-  function readRows(ctx: PluginContext): Row[] {
-    return ctx.db
-      .select()
-      .from(entries)
-      .orderBy(asc(entries.id))
-      .all()
-      .map((r) => ({
-        day: r.day,
-        slot: r.slot,
-        text: r.text,
-        correction: r.correction,
-        savedAt: r.savedAtText,
-      }))
+  async function readRows(ctx: PluginContext): Promise<Row[]> {
+    const rows = await ctx.db.select().from(entries).orderBy(asc(entries.id))
+    return rows.map((r) => ({
+      day: r.day,
+      slot: r.slot,
+      text: r.text,
+      correction: r.correction,
+      savedAt: r.savedAtText,
+    }))
   }
 
-  const promptsFor = (ctx: PluginContext, day: string): string[] | null =>
-    ctx.db.select().from(prompts).where(eq(prompts.day, day)).get()?.prompts ?? null
+  const promptsFor = async (ctx: PluginContext, day: string): Promise<string[] | null> =>
+    (await ctx.db.select().from(prompts).where(eq(prompts.day, day)))[0]?.prompts ?? null
 
-  const latestReflection = (ctx: PluginContext) => {
-    const r = ctx.db.select().from(reflections).orderBy(desc(reflections.savedAt)).limit(1).get()
+  const latestReflection = async (ctx: PluginContext) => {
+    const [r] = await ctx.db.select().from(reflections).orderBy(desc(reflections.savedAt)).limit(1)
     return r === undefined
       ? null
       : {
@@ -87,7 +83,7 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
 
   /** The CSV and the given years' markdown files, in v0.1's formats. */
   async function exportJournal(ctx: PluginContext, years?: readonly string[]): Promise<void> {
-    const rows = readRows(ctx)
+    const rows = await readRows(ctx)
     logResults(ctx, 'csv', await ctx.exports.write(CSV_FILE, renderCsv(rows)))
     for (const y of years ?? yearsOf(rows)) {
       logResults(ctx, `md ${y}`, await ctx.exports.write(mdFile(y), renderMd(rows, y)))
@@ -97,23 +93,22 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
   /** Today's prompts, when they haven't been written yet. */
   async function writePrompts(ctx: PluginContext): Promise<void> {
     const day = ctx.dayOf()
-    if (promptsFor(ctx, day) !== null) return
-    const recent = ctx.db
-      .select()
-      .from(prompts)
-      .where(gte(prompts.day, addDays(day, -30)))
-      .orderBy(desc(prompts.day))
-      .limit(30)
-      .all()
-      .flatMap((r) => r.prompts)
+    if ((await promptsFor(ctx, day)) !== null) return
+    const recent = (
+      await ctx.db
+        .select()
+        .from(prompts)
+        .where(gte(prompts.day, addDays(day, -30)))
+        .orderBy(desc(prompts.day))
+        .limit(30)
+    ).flatMap((r) => r.prompts)
     const reply = await ctx.ai.askJson(PromptsReply, promptsRequest(day, recent))
     const list = tidyPrompts(reply.output.prompts)
     if (list === null) throw new Error('Claude gave the wrong number of prompts')
-    ctx.db
+    await ctx.db
       .insert(prompts)
       .values({ day, prompts: list })
       .onConflictDoUpdate({ target: prompts.day, set: { prompts: list } })
-      .run()
     ctx.log.info({ usd: reply.usd }, 'prompts written')
     ctx.emit(updated, { at: ctx.now().toISOString() })
   }
@@ -121,13 +116,13 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
   return definePlugin({
     manifest,
     actions: [
-      implement(entriesAction, ({ from, to }, ctx) => {
+      implement(entriesAction, async ({ from, to }, ctx) => {
         const t = to ?? ctx.dayOf()
         const f = from ?? addDays(t, -14)
         return {
           range: { from: f, to: t },
-          entries: latest(readRows(ctx)).filter((e) => e.date >= f && e.date <= t),
-          latestReflection: latestReflection(ctx),
+          entries: latest(await readRows(ctx)).filter((e) => e.date >= f && e.date <= t),
+          latestReflection: await latestReflection(ctx),
         }
       }),
 
@@ -135,7 +130,7 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         const clean = text.replace(/[\r\n]+/g, ' ').trim()
         if (clean === '') throw new ActionError('empty_entry', 'Empty entry')
         const day = ctx.dayOf()
-        const rows = readRows(ctx)
+        const rows = await readRows(ctx)
         const have = slotsOf(rows, day)
         const n = number ?? [1, 2, 3].find((i) => have[i - 1] === null)
         if (n === undefined) {
@@ -146,17 +141,14 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         }
         const before = have[n - 1] ?? null
         const now = ctx.now()
-        ctx.db
-          .insert(entries)
-          .values({
-            day,
-            slot: n,
-            text: clean,
-            correction: before !== null,
-            savedAt: now.toISOString(),
-            savedAtText: localIso(now, ctx.owner().timeZone),
-          })
-          .run()
+        await ctx.db.insert(entries).values({
+          day,
+          slot: n,
+          text: clean,
+          correction: before !== null,
+          savedAt: now.toISOString(),
+          savedAtText: localIso(now, ctx.owner().timeZone),
+        })
         ctx.log.info({ slot: n, correction: before !== null }, 'entry saved')
         await exportJournal(ctx, [day.slice(0, 4)])
         ctx.emit(updated, { at: now.toISOString() })
@@ -166,10 +158,10 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         }
       }),
 
-      implement(today, (_input, ctx) => {
+      implement(today, async (_input, ctx) => {
         const day = ctx.dayOf()
-        const rows = readRows(ctx)
-        const written = promptsFor(ctx, day)
+        const rows = await readRows(ctx)
+        const written = await promptsFor(ctx, day)
         const list = written?.length === 3 ? written : null
         const shown: [string, string, string] =
           list === null ? DEFAULT_PROMPTS : [list[0] ?? '', list[1] ?? '', list[2] ?? '']
@@ -180,15 +172,15 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
           prompts: shown,
           promptsForToday: list !== null,
           tracker: tracker(rows, day),
-          reflection: latestReflection(ctx),
+          reflection: await latestReflection(ctx),
           updatedAt: ctx.now().toISOString(),
         }
       }),
 
-      implement(pastDay, (_input, ctx) => {
+      implement(pastDay, async (_input, ctx) => {
         const day = ctx.dayOf()
         const byDay = new Map<string, { date: string; number: number; text: string }[]>()
-        for (const e of latest(readRows(ctx))) {
+        for (const e of latest(await readRows(ctx))) {
           if (e.date !== day) byDay.set(e.date, [...(byDay.get(e.date) ?? []), e])
         }
         const days = [...byDay.keys()]
@@ -198,26 +190,23 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
 
       implement(reflect, async (_input, ctx) => {
         const day = ctx.dayOf()
-        const input = reflectionInput(readRows(ctx), day)
+        const input = reflectionInput(await readRows(ctx), day)
         if (input.total === 0) {
           throw new ActionError('no_entries', 'Write a first entry, then reflect on it.')
         }
-        const previous = latestReflection(ctx)
+        const previous = await latestReflection(ctx)
         const reply = await ctx.ai.askJson(ReflectionReply, reflectionRequest(input, previous))
         const { note, ...lists } = reply.output
         const reflection = { ...lists, ...(note.trim() === '' ? {} : { note }) }
         const now = ctx.now()
-        ctx.db
-          .insert(reflections)
-          .values({
-            day,
-            savedAt: now.toISOString(),
-            count: input.total,
-            model: reply.model,
-            reflection,
-            source: 'core',
-          })
-          .run()
+        await ctx.db.insert(reflections).values({
+          day,
+          savedAt: now.toISOString(),
+          count: input.total,
+          model: reply.model,
+          reflection,
+          source: 'core',
+        })
         const file = reflectionFile(day)
         const md = renderReflection({
           day,

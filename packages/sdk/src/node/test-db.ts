@@ -4,8 +4,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { drizzle } from 'drizzle-orm/node-sqlite'
+
 import type { PluginDb } from '../context.ts'
+import { pluginDb } from './plugin-db.ts'
 
 // Node only, so it has its own entry and tsconfig: widget tests and the UI never load it.
 
@@ -21,5 +22,5 @@ export function testDb(migrations: URL | null = null): PluginDb {
       .sort()
     for (const id of ids) sqlite.exec(readFileSync(join(dir, id, 'migration.sql'), 'utf8'))
   }
-  return drizzle({ client: sqlite })
+  return pluginDb(sqlite)
 }

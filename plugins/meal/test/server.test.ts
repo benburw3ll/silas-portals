@@ -24,10 +24,10 @@ const exported = (files: Map<string, Uint8Array>, name: string): unknown =>
 const exportedTracker = (files: Map<string, Uint8Array>) =>
   exported(files, 'meal-tracker.json') as TrackerFile
 
-function setup(opts: FakeContextOptions = {}) {
+async function setup(opts: FakeContextOptions = {}) {
   const plugin = mealPlugin()
   const db = testDb(plugin.migrations)
-  seed(db)
+  await seed(db)
   const make = (o: FakeContextOptions = {}) => fakeContext({ now: NOW, db, ...opts, ...o })
   const action = (name: string): ActionImpl => {
     const a = plugin.actions.find((x) => x.contract.name === name)
@@ -56,7 +56,7 @@ const cell = (d: Dashboard, text: string, day: string) =>
 
 describe('the dashboard', () => {
   it('shows the week, the split, the streak and each group’s rows', async () => {
-    const s = setup()
+    const s = await setup()
     const d = await s.dash()
     expect(d).toMatchObject({
       week: '2026-03-02',
@@ -79,7 +79,7 @@ describe('the dashboard', () => {
 
 describe('reading (v0.1’s meal_today and meal_plan)', () => {
   it('lists the meal day in progress by group, pins due included', async () => {
-    const s = setup()
+    const s = await setup()
     const out = todayContract.output.parse(await s.run('meal.today', {}))
     expect(out).toMatchObject({ ok: true, day: 'Wed', date: '2026-03-04' })
     expect(
@@ -92,14 +92,14 @@ describe('reading (v0.1’s meal_today and meal_plan)', () => {
   })
 
   it('gives the plan in v0.1’s shape', async () => {
-    const s = setup()
+    const s = await setup()
     expect(await s.run('meal.plan', {})).toEqual({ ok: true, plan: PLAN })
   })
 })
 
 describe('writing', () => {
   it('ticks the first item due today that contains the words, as v0.1’s check', async () => {
-    const s = setup()
+    const s = await setup()
     expect(await s.run('meal.check', { item: 'chick' })).toEqual({
       ok: true,
       result: 'Checked Chicken (6 oz) for Wed.',
@@ -111,7 +111,7 @@ describe('writing', () => {
   })
 
   it('toggles any cell of the week from the widget, keeping unticked cells as v0.1', async () => {
-    const s = setup()
+    const s = await setup()
     const eggs = row(await s.dash(), 'Eggs (3)').id
     expect(
       cell(
@@ -129,7 +129,7 @@ describe('writing', () => {
   })
 
   it('ends the day: perfect only with everything due but the optional, logged, streak kept', async () => {
-    const s = setup()
+    const s = await setup()
     for (const item of ['oats', 'eggs', 'chicken']) await s.run('meal.check', { item })
     expect(await s.run('meal.end_day', {})).toEqual({
       ok: true,
@@ -144,7 +144,7 @@ describe('writing', () => {
   })
 
   it('rolls the week over after Sunday, and clears its ticks', async () => {
-    const s = setup()
+    const s = await setup()
     for (let i = 0; i < 5; i++) await s.run('meal.end_day', {})
     const d = await s.dash()
     expect(d).toMatchObject({ week: '2026-03-09', cur: 'Mon' })
@@ -152,7 +152,7 @@ describe('writing', () => {
   })
 
   it('switches split chips, keeps what was trained, and starts over when all are on', async () => {
-    const s = setup()
+    const s = await setup()
     const chips = async (name: string) =>
       ((await s.run('meal.split', { name })) as Dashboard).split
         .filter((c) => c.on)
@@ -168,7 +168,7 @@ describe('writing', () => {
   })
 
   it('moves a food to another meal, ticks and all', async () => {
-    const s = setup()
+    const s = await setup()
     const rice = row(await s.dash(), 'Rice (1 cup)').id
     const d = (await s.run('meal.move', { id: rice, to: 'Meal 1' })) as Dashboard
     expect(d.groups[0]?.rows.map((r) => r.text)).toEqual([
@@ -190,7 +190,7 @@ describe('writing', () => {
 
 describe('the AI', () => {
   it('edits the plan, keeping ticks by id, refusing invented ids, dropping removed items’ ticks', async () => {
-    const s = setup()
+    const s = await setup()
     const d = await s.dash()
     const id = (t: string) => row(d, t).id
     const f = s.make({
@@ -250,7 +250,7 @@ describe('the AI', () => {
   })
 
   it('runs one edit at a time', async () => {
-    const s = setup()
+    const s = await setup()
     let release = (): void => undefined
     const f = s.make({
       json: () => ({
@@ -280,7 +280,7 @@ describe('the AI', () => {
   })
 
   it('reads a plan from the coach’s PDF, and starts the split and ticks afresh', async () => {
-    const s = setup()
+    const s = await setup()
     const f = s.make({
       json: () => ({
         split: ['Upper', 'Lower'],
@@ -305,7 +305,7 @@ describe('the AI', () => {
   })
 
   it('refuses a PDF reply without a split or meals', async () => {
-    const s = setup()
+    const s = await setup()
     const f = s.make({ json: () => ({ split: [], groups: [], pins: [] }) })
     await expect(s.action('meal.import_pdf').run({ pdf: 'JVBERg==' }, f.ctx)).rejects.toMatchObject(
       {
@@ -315,7 +315,7 @@ describe('the AI', () => {
   })
 
   it('answers adherence questions over the plan, the history and the week, as v0.1 sends them', async () => {
-    const s = setup()
+    const s = await setup()
     const f = s.make({ reply: () => ({ text: 'You skip eggs on Mondays.' }) })
     expect(await s.action('meal.ask').run({ question: 'What do I miss?' }, f.ctx)).toEqual({
       ok: true,
@@ -331,7 +331,7 @@ describe('the AI', () => {
 
 describe('Telegram commands, as v0.1’s', () => {
   it('/meal lists the day; /check ticks; /endday ends it; /plan needs a change', async () => {
-    const s = setup()
+    const s = await setup()
     const ctx = s.make().ctx
     expect((await s.command('meal').run('', ctx)).text.split('\n').slice(0, 3)).toEqual([
       '**Meals — Wed** (2026-03-04) · 2/6 checked',
@@ -362,7 +362,7 @@ describe('Telegram commands, as v0.1’s', () => {
 
 describe('the export', () => {
   it('writes v0.1’s three files from the tables', async () => {
-    const s = setup()
+    const s = await setup()
     const f = s.make({ files: new Map() })
     await s.plugin.jobs.find((j) => j.name === 'meal.export')?.run(f.job)
     expect(exported(f.files, 'meal-plan.json')).toEqual(PLAN)
@@ -381,7 +381,7 @@ describe('logs', () => {
       warn: (o: object) => lines.push(JSON.stringify(o)),
       error: (o: object) => lines.push(JSON.stringify(o)),
     }
-    const s = setup({ log })
+    const s = await setup({ log })
     await s.run('meal.check', { item: 'oats' })
     await s.run('meal.end_day', {})
     expect(lines.length).toBeGreaterThan(1)

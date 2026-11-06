@@ -18,7 +18,7 @@ import {
   type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
-import { and, desc, eq, inArray, lt, ne, notInArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lt, ne, notInArray, or } from 'drizzle-orm'
 import {
   clip,
   dashboard,
@@ -124,29 +124,28 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   // ---- tables ----
 
-  const cameraRows = (ctx: PluginContext): CameraRow[] => {
-    const rows = ctx.db.select().from(t.cameras).orderBy(t.cameras.position).all()
+  const cameraRows = async (ctx: PluginContext): Promise<CameraRow[]> => {
+    const rows = await ctx.db.select().from(t.cameras).orderBy(t.cameras.position)
     for (const r of rows) core.names.add(r.name)
     return rows
   }
 
-  const snapRow = (ctx: PluginContext, cameraId: string): SnapRow | null =>
-    ctx.db.select().from(t.snapshots).where(eq(t.snapshots.cameraId, cameraId)).get() ?? null
+  const snapRow = async (ctx: PluginContext, cameraId: string): Promise<SnapRow | null> =>
+    (await ctx.db.select().from(t.snapshots).where(eq(t.snapshots.cameraId, cameraId)))[0] ?? null
 
-  const latestEvents = (ctx: PluginContext, limit: number, cameraId?: string) =>
-    ctx.db
+  const latestEvents = async (ctx: PluginContext, limit: number, cameraId?: string) =>
+    await ctx.db
       .select()
       .from(t.events)
       .where(cameraId === undefined ? undefined : eq(t.events.cameraId, cameraId))
       .orderBy(desc(t.events.at), desc(t.events.id))
       .limit(limit)
-      .all()
 
-  function readState(ctx: PluginContext): {
+  async function readState(ctx: PluginContext): Promise<{
     connection: Connection
     readAt: string | null
-  } {
-    const row = ctx.db.select().from(t.state).where(eq(t.state.id, 1)).get()
+  }> {
+    const [row] = await ctx.db.select().from(t.state).where(eq(t.state.id, 1))
     return row === undefined
       ? { connection: { status: 'ok', since: null, message: null }, readAt: null }
       : {
@@ -155,11 +154,11 @@ export function ringPlugin(opts: RingOptions = {}) {
         }
   }
 
-  function writeState(
+  async function writeState(
     ctx: PluginContext,
     patch: Partial<Omit<typeof t.state.$inferInsert, 'id'>>,
-  ): void {
-    const cur = readState(ctx)
+  ): Promise<void> {
+    const cur = await readState(ctx)
     const row = {
       connection: cur.connection.status,
       since: cur.connection.since,
@@ -167,11 +166,10 @@ export function ringPlugin(opts: RingOptions = {}) {
       readAt: cur.readAt,
       ...patch,
     }
-    ctx.db
+    await ctx.db
       .insert(t.state)
       .values({ id: 1, ...row })
       .onConflictDoUpdate({ target: t.state.id, set: row })
-      .run()
   }
 
   const emit = (ctx: PluginContext, what: 'events' | 'snapshot' | 'connection' | 'cameras') => {
@@ -181,7 +179,7 @@ export function ringPlugin(opts: RingOptions = {}) {
   /** Keeps Ring's camera list, in its order. Answers whether anything changed. */
   async function storeCameras(ctx: PluginContext, cams: SourceCamera[]): Promise<boolean> {
     const now = ctx.now().toISOString()
-    const before = cameraRows(ctx)
+    const before = await cameraRows(ctx)
     const key = (c: Omit<CameraRow, 'updatedAt'>) =>
       JSON.stringify([c.id, c.position, c.name, c.model, c.battery, c.onBattery])
     const next = cams.map((c, position) => ({ ...c, position }))
@@ -194,66 +192,84 @@ export function ringPlugin(opts: RingOptions = {}) {
     const gone =
       next.length === 0
         ? []
-        : ctx.db.select().from(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)).all()
-    ctx.db.transaction((tx) => {
-      for (const c of next) {
+        : await ctx.db.select().from(t.snapshots).where(notInArray(t.snapshots.cameraId, ids))
+    await ctx.db.batch([
+      ...next.map((c) => {
         const row = { ...c, updatedAt: now }
-        tx.insert(t.cameras)
+        return ctx.db
+          .insert(t.cameras)
           .values(row)
           .onConflictDoUpdate({ target: t.cameras.id, set: row })
-          .run()
-      }
-      if (next.length > 0) {
-        tx.delete(t.cameras).where(notInArray(t.cameras.id, ids)).run()
-        tx.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)).run()
-      }
-    })
+      }),
+      ...(next.length > 0
+        ? [
+            ctx.db.delete(t.cameras).where(notInArray(t.cameras.id, ids)),
+            ctx.db.delete(t.snapshots).where(notInArray(t.snapshots.cameraId, ids)),
+          ]
+        : []),
+    ])
     for (const s of gone) {
-      if (s.blobId !== null && !blobInUse(ctx, s.blobId, s.cameraId))
+      if (s.blobId !== null && !(await blobInUse(ctx, s.blobId, s.cameraId)))
         await ctx.blobs.delete(s.blobId)
     }
     return true
   }
 
-  /** Keeps new events and recording changes. Answers the new ones. */
-  function storeEvents(
+  /**
+   * Keeps new events and recording changes. Answers the new ones. The read only decides what to
+   * send: each write guards itself, so an event another read stored meanwhile isn't new twice.
+   */
+  async function storeEvents(
     ctx: PluginContext,
     list: SourceEvent[],
-  ): { added: SourceEvent[]; changed: boolean } {
+  ): Promise<{ added: SourceEvent[]; changed: boolean }> {
     if (list.length === 0) return { added: [], changed: false }
-    const known = new Map(
-      ctx.db
-        .select({ id: t.events.id, recording: t.events.recording })
-        .from(t.events)
-        .where(
-          inArray(
-            t.events.id,
-            list.map((e) => e.id),
-          ),
-        )
-        .all()
-        .map((r) => [r.id, r.recording]),
-    )
-    const added: SourceEvent[] = []
-    let changed = false
-    ctx.db.transaction((tx) => {
-      for (const e of list) {
-        if (!known.has(e.id)) {
-          tx.insert(t.events)
-            .values({ ...e, source: 'core' })
-            .onConflictDoNothing()
-            .run()
-          known.set(e.id, e.recording)
-          added.push(e)
-          changed = true
-        } else if (known.get(e.id) !== e.recording && e.recording !== null) {
-          tx.update(t.events).set({ recording: e.recording }).where(eq(t.events.id, e.id)).run()
-          known.set(e.id, e.recording)
-          changed = true
-        }
+    const rows = await ctx.db
+      .select({ id: t.events.id, recording: t.events.recording })
+      .from(t.events)
+      .where(
+        inArray(
+          t.events.id,
+          list.map((e) => e.id),
+        ),
+      )
+    const known = new Map(rows.map((r) => [r.id, r.recording]))
+    const inserts: SourceEvent[] = []
+    const updates: { id: string; recording: string }[] = []
+    for (const e of list) {
+      if (!known.has(e.id)) {
+        inserts.push(e)
+        known.set(e.id, e.recording)
+      } else if (known.get(e.id) !== e.recording && e.recording !== null) {
+        updates.push({ id: e.id, recording: e.recording })
+        known.set(e.id, e.recording)
       }
-    })
-    return { added, changed }
+    }
+    if (inserts.length + updates.length === 0) return { added: [], changed: false }
+    const results = await ctx.db.batch([
+      ...inserts.map((e) =>
+        ctx.db
+          .insert(t.events)
+          .values({ ...e, source: 'core' })
+          .onConflictDoNothing()
+          .returning({ id: t.events.id }),
+      ),
+      ...updates.map((u) =>
+        ctx.db
+          .update(t.events)
+          .set({ recording: u.recording })
+          .where(
+            and(
+              eq(t.events.id, u.id),
+              or(isNull(t.events.recording), ne(t.events.recording, u.recording)),
+            ),
+          )
+          .returning({ id: t.events.id }),
+      ),
+    ])
+    const wrote = (i: number) => (results[i] ?? []).length > 0
+    const added = inserts.filter((_, i) => wrote(i))
+    return { added, changed: results.some((_, i) => wrote(i)) }
   }
 
   // ---- connection ----
@@ -270,9 +286,9 @@ export function ringPlugin(opts: RingOptions = {}) {
     status: Connection['status'],
     message: string | null,
   ): Promise<void> {
-    const cur = readState(ctx).connection
+    const cur = (await readState(ctx)).connection
     if (cur.status !== status || cur.message !== message || cur.since === null) {
-      writeState(ctx, {
+      await writeState(ctx, {
         connection: status,
         since: cur.status !== status || cur.since === null ? ctx.now().toISOString() : cur.since,
         message,
@@ -301,7 +317,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       { status: err.status, reason: err.message, inARow: failedReads },
       'Ring read failed',
     )
-    const cur = readState(ctx).connection
+    const cur = (await readState(ctx)).connection
     if (err.status === 'down' && cur.status === 'ok' && cur.since !== null && failedReads < 2)
       return
     await setConnection(ctx, err.status, err.message)
@@ -316,22 +332,32 @@ export function ringPlugin(opts: RingOptions = {}) {
   }
 
   /** True if another row still points at the blob. */
-  const blobInUse = (ctx: PluginContext, blobId: string, cameraId: string): boolean =>
-    ctx.db
-      .select({ id: t.snapshots.cameraId })
-      .from(t.snapshots)
-      .where(and(eq(t.snapshots.blobId, blobId), ne(t.snapshots.cameraId, cameraId)))
-      .get() !== undefined ||
-    ctx.db.select({ id: t.clips.eventId }).from(t.clips).where(eq(t.clips.blobId, blobId)).get() !==
-      undefined
+  const blobInUse = async (
+    ctx: PluginContext,
+    blobId: string,
+    cameraId: string,
+  ): Promise<boolean> =>
+    (
+      await ctx.db
+        .select({ id: t.snapshots.cameraId })
+        .from(t.snapshots)
+        .where(and(eq(t.snapshots.blobId, blobId), ne(t.snapshots.cameraId, cameraId)))
+        .limit(1)
+    ).length > 0 ||
+    (
+      await ctx.db
+        .select({ id: t.clips.eventId })
+        .from(t.clips)
+        .where(eq(t.clips.blobId, blobId))
+        .limit(1)
+    ).length > 0
 
-  function upsertSnap(ctx: PluginContext, row: SnapRow): void {
+  async function upsertSnap(ctx: PluginContext, row: SnapRow): Promise<void> {
     const set = { blobId: row.blobId, takenAt: row.takenAt, triedAt: row.triedAt }
-    ctx.db
+    await ctx.db
       .insert(t.snapshots)
       .values(row)
       .onConflictDoUpdate({ target: t.snapshots.cameraId, set })
-      .run()
   }
 
   async function keepPhoto(
@@ -339,7 +365,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     cam: SourceCamera,
     photo: { data: Uint8Array; takenAt: Date },
   ): Promise<SnapRow | null> {
-    const row = snapRow(ctx, cam.id)
+    const row = await snapRow(ctx, cam.id)
     const takenAt = photo.takenAt.toISOString()
     let blobId: string
     try {
@@ -354,9 +380,10 @@ export function ringPlugin(opts: RingOptions = {}) {
       takenAt,
       triedAt: row?.triedAt ?? ctx.now().toISOString(),
     }
-    upsertSnap(ctx, next)
+    await upsertSnap(ctx, next)
     const old = row?.blobId
-    if (old != null && old !== blobId && !blobInUse(ctx, old, cam.id)) await ctx.blobs.delete(old)
+    if (old != null && old !== blobId && !(await blobInUse(ctx, old, cam.id)))
+      await ctx.blobs.delete(old)
     emit(ctx, 'snapshot')
     ctx.log.info({ camera: cam.id, bytes: photo.data.length }, 'Ring snapshot stored')
     return next
@@ -374,7 +401,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     cam: SourceCamera,
     how: 'force' | 'due' | 'latest',
   ): Promise<SnapRow | null> {
-    const row = snapRow(ctx, cam.id)
+    const row = await snapRow(ctx, cam.id)
     if (how === 'latest' && row?.blobId != null) return row
     if (how !== 'force' && !isDue(cam, row, ctx.now().getTime())) return row
     const force = how === 'force'
@@ -382,7 +409,7 @@ export function ringPlugin(opts: RingOptions = {}) {
     const running = snapping.get(key)
     if (running !== undefined) return await running
     const task = (async () => {
-      upsertSnap(ctx, {
+      await upsertSnap(ctx, {
         ...(row ?? { cameraId: cam.id, blobId: null, takenAt: null }),
         triedAt: ctx.now().toISOString(),
       })
@@ -393,7 +420,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       } catch (err) {
         if (force || !(err instanceof SourceError || err instanceof CameraError)) throw err
         ctx.log.warn({ camera: cam.id, kind: err.name }, 'Ring snapshot failed')
-        return snapRow(ctx, cam.id)
+        return await snapRow(ctx, cam.id)
       }
     })().finally(() => snapping.delete(key))
     snapping.set(key, task)
@@ -468,18 +495,17 @@ export function ringPlugin(opts: RingOptions = {}) {
     if (now - prunedAt < DAY_MS) return
     prunedAt = now
     const cutoff = new Date(now - KEEP_MS).toISOString()
-    const old = ctx.db
+    const old = await ctx.db
       .select({ id: t.events.id })
       .from(t.events)
       .where(lt(t.events.at, cutoff))
-      .all()
     if (old.length === 0) return
     const ids = old.map((e) => e.id)
-    const gone = ctx.db.select().from(t.clips).where(inArray(t.clips.eventId, ids)).all()
-    ctx.db.transaction((tx) => {
-      tx.delete(t.clips).where(inArray(t.clips.eventId, ids)).run()
-      tx.delete(t.events).where(inArray(t.events.id, ids)).run()
-    })
+    const gone = await ctx.db.select().from(t.clips).where(inArray(t.clips.eventId, ids))
+    await ctx.db.batch([
+      ctx.db.delete(t.clips).where(inArray(t.clips.eventId, ids)),
+      ctx.db.delete(t.events).where(inArray(t.events.id, ids)),
+    ])
     for (const c of gone) await ctx.blobs.delete(c.blobId)
     ctx.log.info({ events: ids.length, clips: gone.length }, 'dropped old Ring events')
   }
@@ -493,7 +519,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       cams = await source.cameras(ctx)
       if (await storeCameras(ctx, cams)) emit(ctx, 'cameras')
       for (const cam of cams) {
-        const r = storeEvents(ctx, await source.history(ctx, cam, HISTORY))
+        const r = await storeEvents(ctx, await source.history(ctx, cam, HISTORY))
         added.push(...r.added)
         eventsChanged ||= r.changed
       }
@@ -503,7 +529,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       return
     }
     failedReads = 0
-    writeState(ctx, { readAt: ctx.now().toISOString() })
+    await writeState(ctx, { readAt: ctx.now().toISOString() })
     await setConnection(ctx, 'ok', null)
     if (eventsChanged) emit(ctx, 'events')
     if (added.length > 0) ctx.log.info({ added: added.length }, 'new Ring events')
@@ -522,17 +548,17 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   /** Reads Ring first when the last read is old (for the tool and /ring). */
   async function freshen(ctx: PluginContext): Promise<void> {
-    const readAt = readState(ctx).readAt
+    const readAt = (await readState(ctx)).readAt
     if (readAt !== null && ctx.now().getTime() - Date.parse(readAt) < STALE_MS) return
     await pollNow(ctx)
   }
 
   /** The camera asked for, or the first (v0.1's widget, tool and /ring use the first). */
   async function cameraFor(ctx: PluginContext, id?: string): Promise<CameraRow> {
-    let rows = cameraRows(ctx)
+    let rows = await cameraRows(ctx)
     if (rows.length === 0) {
       await pollNow(ctx)
-      rows = cameraRows(ctx)
+      rows = await cameraRows(ctx)
     }
     const cam = id === undefined ? rows[0] : rows.find((c) => c.id === id)
     if (cam === undefined) {
@@ -545,12 +571,14 @@ export function ringPlugin(opts: RingOptions = {}) {
     return cam
   }
 
-  function view(ctx: PluginContext): Dashboard {
-    const state = readState(ctx)
+  async function view(ctx: PluginContext): Promise<Dashboard> {
+    const state = await readState(ctx)
+    const cameras = await cameraRows(ctx)
+    const snaps = await Promise.all(cameras.map((c) => snapRow(ctx, c.id)))
     return {
       connection: state.connection,
-      cameras: cameraRows(ctx).map((c) => {
-        const s = snapRow(ctx, c.id)
+      cameras: cameras.map((c, i) => {
+        const s = snaps[i] ?? null
         return {
           ...asCamera(c),
           snapshot:
@@ -559,7 +587,7 @@ export function ringPlugin(opts: RingOptions = {}) {
               : null,
         }
       }),
-      events: latestEvents(ctx, DASHBOARD_EVENTS).map((e) => ({
+      events: (await latestEvents(ctx, DASHBOARD_EVENTS)).map((e) => ({
         id: e.id,
         cameraId: e.cameraId,
         kind: e.kind,
@@ -600,7 +628,7 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   async function snapReply(ctx: PluginContext, fresh: boolean): Promise<CommandReply> {
     await freshen(ctx)
-    const cam = cameraRows(ctx)[0]
+    const [cam] = await cameraRows(ctx)
     if (cam === undefined) return { text: 'No Ring cameras' }
     let photo: Awaited<ReturnType<typeof photoOf>>
     try {
@@ -625,13 +653,16 @@ export function ringPlugin(opts: RingOptions = {}) {
   async function eventsReply(ctx: PluginContext): Promise<CommandReply> {
     await freshen(ctx)
     const tz = ctx.owner().timeZone
-    const lines = cameraRows(ctx).flatMap((c) => [
-      `**${c.name}**`,
-      ...latestEvents(ctx, 8, c.id).map(
-        (e) =>
-          `- ${localShort(e.at, tz)} — ${e.kind}${e.detection === null ? '' : ` (${e.detection})`}`,
-      ),
-    ])
+    const lines: string[] = []
+    for (const c of await cameraRows(ctx)) {
+      lines.push(
+        `**${c.name}**`,
+        ...(await latestEvents(ctx, 8, c.id)).map(
+          (e) =>
+            `- ${localShort(e.at, tz)} — ${e.kind}${e.detection === null ? '' : ` (${e.detection})`}`,
+        ),
+      )
+    }
     return {
       text: lines.length === 0 ? 'No events' : lines.join('\n'),
       buttons: [[{ text: '📷 Snapshot', command: '/ring snap' }]],
@@ -646,15 +677,17 @@ export function ringPlugin(opts: RingOptions = {}) {
         const tz = ctx.owner().timeZone
         return {
           ok: true as const,
-          cameras: cameraRows(ctx).map((c) => ({
-            name: c.name,
-            battery: c.battery,
-            events: latestEvents(ctx, limit, c.id).map((e) => ({
-              what: label(e.kind, e.detection),
-              at: e.at,
-              local: localShort(e.at, tz),
+          cameras: await Promise.all(
+            (await cameraRows(ctx)).map(async (c) => ({
+              name: c.name,
+              battery: c.battery,
+              events: (await latestEvents(ctx, limit, c.id)).map((e) => ({
+                what: label(e.kind, e.detection),
+                at: e.at,
+                local: localShort(e.at, tz),
+              })),
             })),
-          })),
+          ),
         }
       }),
 
@@ -671,17 +704,17 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
 
       implement(dashboard, async (_input, ctx) => {
-        if (readState(ctx).readAt === null) await pollNow(ctx)
+        if ((await readState(ctx)).readAt === null) await pollNow(ctx)
         // A fresh snapshot only when the battery rule allows one, never forced.
         const due = Promise.all(
-          cameraRows(ctx).map((c) =>
+          (await cameraRows(ctx)).map((c) =>
             snapshot(ctx, asCamera(c), 'due').catch((err: unknown) => {
               ctx.log.warn({ camera: c.id, kind: (err as Error).name }, 'Ring snapshot failed')
             }),
           ),
         )
         await waitAtMost(due, DASHBOARD_WAIT_MS)
-        return view(ctx)
+        return await view(ctx)
       }),
 
       implement(image, async ({ id }, ctx) => {
@@ -703,12 +736,12 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
 
       implement(clip, async ({ eventId }, ctx) => {
-        const cached = ctx.db.select().from(t.clips).where(eq(t.clips.eventId, eventId)).get()
+        const [cached] = await ctx.db.select().from(t.clips).where(eq(t.clips.eventId, eventId))
         if (cached !== undefined) {
           const blob = await ctx.blobs.get(cached.blobId)
           if (blob !== null) return { type: 'video/mp4' as const, data: toBase64(blob.data) }
         }
-        const event = ctx.db.select().from(t.events).where(eq(t.events.id, eventId)).get()
+        const [event] = await ctx.db.select().from(t.events).where(eq(t.events.id, eventId))
         if (event === undefined) throw new ActionError('not_found', 'No such event.', 404)
         let bytes: Uint8Array | null
         try {
@@ -720,11 +753,10 @@ export function ringPlugin(opts: RingOptions = {}) {
         try {
           const { id } = await ctx.blobs.put(bytes)
           const row = { eventId, blobId: id, savedAt: ctx.now().toISOString() }
-          ctx.db
+          await ctx.db
             .insert(t.clips)
             .values(row)
             .onConflictDoUpdate({ target: t.clips.eventId, set: row })
-            .run()
           ctx.log.info({ event: eventId, bytes: bytes.length }, 'Ring clip kept')
         } catch (err) {
           // Too big or not an MP4: played this once, fetched again next time.

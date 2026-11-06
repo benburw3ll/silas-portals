@@ -1,3 +1,4 @@
+import type { BatchItem, BatchResponse } from 'drizzle-orm/batch'
 import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import type { z } from 'zod'
 import type { PluginAi } from './ai.ts'
@@ -12,8 +13,20 @@ import type { PluginSecrets } from './secrets.ts'
 /**
  * Core's SQLite database, through Drizzle. A plugin uses only its own tables, named "<id>_..."
  * (ADR-0012), defined in its server/schema.ts and created by its migrations.
+ *
+ * Every call is awaited: `await ctx.db.select()...`, never `.all()`, `.get()`, `.run()` or
+ * `.values()`, and no `ctx.db.transaction(...)` (ADR-0020 rule 10; `pnpm check` refuses them).
+ * Writes that must land together go through `batch`.
  */
-export type PluginDb = NodeSQLiteDatabase
+export type PluginDb = Omit<NodeSQLiteDatabase, 'transaction'> & {
+  /**
+   * Runs built statements in order in one transaction: all of them land, or none. Answers each
+   * statement's result in order (rows for selects and `.returning()`). The shape libSQL and D1
+   * offer as `db.batch`. A batch is built before it runs, so a write that depends on a read
+   * carries its own guard (a `WHERE` or an `ON CONFLICT`).
+   */
+  batch<T extends readonly BatchItem<'sqlite'>[]>(statements: T): Promise<BatchResponse<T>>
+}
 
 /**
  * Structured logging. Log ids, counts and durations, never user content: no journal text,

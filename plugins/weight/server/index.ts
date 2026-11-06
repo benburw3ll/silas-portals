@@ -40,29 +40,20 @@ export function localIso(at: Date, timeZone: string): string {
 export function weightPlugin() {
   const unitOf = (ctx: PluginContext) => ctx.owner().units.weight
 
-  function readRows(ctx: PluginContext): WeightRow[] {
-    return ctx.db
-      .select()
-      .from(entries)
-      .orderBy(asc(entries.day))
-      .all()
-      .map((r) => ({ day: r.day, lbs: r.lbs, loggedAt: r.loggedAtText }))
+  async function readRows(ctx: PluginContext): Promise<WeightRow[]> {
+    const rows = await ctx.db.select().from(entries).orderBy(asc(entries.day))
+    return rows.map((r) => ({ day: r.day, lbs: r.lbs, loggedAt: r.loggedAtText }))
   }
 
-  const loggedAtUtc = (ctx: PluginContext) => {
-    const utc = new Map(
-      ctx.db
-        .select({ day: entries.day, at: entries.loggedAt })
-        .from(entries)
-        .all()
-        .map((r) => [r.day, r.at]),
-    )
+  const loggedAtUtc = async (ctx: PluginContext) => {
+    const rows = await ctx.db.select({ day: entries.day, at: entries.loggedAt }).from(entries)
+    const utc = new Map(rows.map((r) => [r.day, r.at]))
     return (row: WeightRow) => utc.get(row.day) ?? null
   }
 
   /** The file in every export folder, in v0.1's format. */
   async function exportLog(ctx: PluginContext): Promise<void> {
-    const results = await ctx.exports.write(LOG_FILE, renderLog(readRows(ctx)))
+    const results = await ctx.exports.write(LOG_FILE, renderLog(await readRows(ctx)))
     const failed = results.filter((r) => r.status === 'failed')
     const log = failed.length > 0 ? ctx.log.warn.bind(ctx.log) : ctx.log.info.bind(ctx.log)
     log({ results: results.map((r) => `${String(r.folder)}:${r.status}`) }, 'exported weight log')
@@ -71,8 +62,8 @@ export function weightPlugin() {
   return definePlugin({
     manifest,
     actions: [
-      implement(history, ({ from, to }, ctx) =>
-        stats.history(readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),
+      implement(history, async ({ from, to }, ctx) =>
+        stats.history(await readRows(ctx), { from, to, today: ctx.dayOf(), unit: unitOf(ctx) }),
       ),
 
       implement(log, async ({ weight, date }, ctx) => {
@@ -90,18 +81,17 @@ export function weightPlugin() {
         if (day > today) {
           throw new ActionError('future_date', 'Date must be YYYY-MM-DD and not in the future')
         }
-        const rows = readRows(ctx)
+        const rows = await readRows(ctx)
         const prev = rows.find((r) => r.day === day)
         const now = ctx.now()
         const loggedAt = localIso(now, ctx.owner().timeZone)
-        ctx.db
+        await ctx.db
           .insert(entries)
           .values({ day, lbs, loggedAt: now.toISOString(), loggedAtText: loggedAt })
           .onConflictDoUpdate({
             target: entries.day,
             set: { lbs, loggedAt: now.toISOString(), loggedAtText: loggedAt },
           })
-          .run()
         ctx.log.info({ replaced: prev !== undefined }, 'weigh-in saved')
         await exportLog(ctx)
         ctx.emit(updated, {
@@ -115,11 +105,11 @@ export function weightPlugin() {
         }
       }),
 
-      implement(dashboard, (_input, ctx) => ({
-        ...stats.dashboard(readRows(ctx), {
+      implement(dashboard, async (_input, ctx) => ({
+        ...stats.dashboard(await readRows(ctx), {
           today: ctx.dayOf(),
           unit: unitOf(ctx),
-          loggedAtUtc: loggedAtUtc(ctx),
+          loggedAtUtc: await loggedAtUtc(ctx),
         }),
         updatedAt: ctx.now().toISOString(),
       })),

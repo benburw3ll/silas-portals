@@ -16,7 +16,7 @@ import { AsyncEntry } from '@napi-rs/keyring'
 import { count } from 'drizzle-orm'
 import { DEFAULT_HOME_DIR, type Config } from '../config.ts'
 import { BACKUP_PREFIX } from '../db/backup.ts'
-import { openDatabase, type Db } from '../db/client.ts'
+import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { secrets } from '../db/schema/core.ts'
 import { resolvePaths } from '../paths.ts'
 import { open } from '../secrets/crypto.ts'
@@ -170,11 +170,7 @@ export async function adoptLegacyKey(opts: {
   const account = keyringAccount(opts.home)
   if ((await keyring.get(KEYRING_SERVICE, account)) !== null) return { result: 'present', account }
 
-  const hasTable =
-    opts.db.sqlite
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'secrets'")
-      .get() !== undefined
-  const stored = hasTable
+  const stored = hasTable(opts.db, 'secrets')
     ? ((await opts.db.orm.select({ n: count() }).from(secrets))[0]?.n ?? 0)
     : 0
   const [probe] = stored > 0 ? await opts.db.orm.select().from(secrets).limit(1) : []

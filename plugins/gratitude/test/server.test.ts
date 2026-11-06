@@ -14,41 +14,39 @@ const bytes = (s: string) => new TextEncoder().encode(s)
 const text = (b: Uint8Array | undefined) => new TextDecoder().decode(b)
 
 /** The fixture journal, earlier prompts and a reflection, as the tables hold them. */
-function seed(db: PluginDb, opts: { todaysPrompts?: boolean } = {}) {
-  db.insert(entries)
+async function seed(db: PluginDb, opts: { todaysPrompts?: boolean } = {}) {
+  await db
+    .insert(entries)
     .values(ROWS.map((r) => ({ ...r, savedAt: null, savedAtText: r.savedAt })))
-    .run()
-  db.insert(prompts)
+  await db
+    .insert(prompts)
     .values([
       { day: '2026-01-01', prompts: ['Old…', 'Older…', 'Oldest…'] },
       ...(opts.todaysPrompts === true
         ? [{ day: '2026-01-02', prompts: ['One…', 'Two…', 'Three…'] }]
         : []),
     ])
-    .run()
-  db.insert(reflections)
-    .values({
-      day: '2026-01-01',
-      savedAt: '2026-01-02T02:00:00.000Z',
-      count: 3,
-      model: null,
-      reflection: {
-        headline: 'A good start.',
-        going_for_you: ['x'],
-        patterns_to_be_proud_of: ['y'],
-        suggestions: ['z'],
-      },
-      source: 'core',
-    })
-    .run()
+  await db.insert(reflections).values({
+    day: '2026-01-01',
+    savedAt: '2026-01-02T02:00:00.000Z',
+    count: 3,
+    model: null,
+    reflection: {
+      headline: 'A good start.',
+      going_for_you: ['x'],
+      patterns_to_be_proud_of: ['y'],
+      suggestions: ['z'],
+    },
+    source: 'core',
+  })
 }
 
-function setup(opts: { seed?: boolean; todaysPrompts?: boolean } = {}) {
+async function setup(opts: { seed?: boolean; todaysPrompts?: boolean } = {}) {
   const instance = gratitudePlugin({ random: () => 0 })
   // An export folder the owner chose: only the plugin's own exports land in it.
   const files = new Map<string, Uint8Array>()
   const db = testDb(instance.migrations)
-  if (opts.seed !== false) seed(db, opts)
+  if (opts.seed !== false) await seed(db, opts)
   const logged: string[] = []
   const log: PluginLogger = {
     debug: (o, m) => logged.push(JSON.stringify([o, m])),
@@ -80,7 +78,7 @@ function setup(opts: { seed?: boolean; todaysPrompts?: boolean } = {}) {
 
 describe('the gratitude plugin', () => {
   it("shows today's slots, prompts, tracker and the latest reflection", async () => {
-    const t = setup({ todaysPrompts: true })
+    const t = await setup({ todaysPrompts: true })
     const d = today.output.parse(await t.action('gratitude.today').run({}, t.make().ctx))
     expect(d).toMatchObject({
       today: '2026-01-02',
@@ -95,7 +93,7 @@ describe('the gratitude plugin', () => {
   })
 
   it('fills the next free slot, saves corrections, and exports both files in v0.1’s format', async () => {
-    const t = setup()
+    const t = await setup()
     const f = t.make()
     const run = (input: object) => t.action('gratitude.add').run(input, f.ctx)
     expect(await run({ text: '  A long\nnap ' })).toEqual({
@@ -123,7 +121,7 @@ describe('the gratitude plugin', () => {
   })
 
   it('reflects on a bounded summary, keeps it, and appends it to the day’s file', async () => {
-    const t = setup()
+    const t = await setup()
     const f = t.make(() => ({
       headline: 'Steady.',
       going_for_you: ['Friends'],
@@ -169,7 +167,7 @@ describe('the gratitude plugin', () => {
   })
 
   it("writes today's prompts once, avoiding recent ones, and tidies them", async () => {
-    const t = setup()
+    const t = await setup()
     const f = t.make(() => ({
       prompts: ['A win today?', 'Someone kind...', 'A quality you like.'],
     }))
@@ -181,7 +179,7 @@ describe('the gratitude plugin', () => {
   })
 
   it('logs counts and states, never journal text', async () => {
-    const t = setup()
+    const t = await setup()
     const f = t.make(() => ({
       headline: 'Steady.',
       going_for_you: ['Friends'],

@@ -119,26 +119,29 @@ export function huePlugin(opts: HueOptions = {}) {
     return out
   }
 
-  const roomRows = (ctx: PluginContext) => ctx.db.select().from(onSince).all()
+  const roomRows = (ctx: PluginContext) => ctx.db.select().from(onSince)
 
   /**
    * A room seen on gets an on-since time, kept until it's seen off; then its alert
    * ends, so the next time it's on the timer (and any "keep on") starts afresh, as in v0.1.
    */
   async function track(ctx: PluginContext, groups: Groups): Promise<void> {
-    const known = new Map(roomRows(ctx).map((r) => [r.room, r]))
+    const known = new Map((await roomRows(ctx)).map((r) => [r.room, r]))
     const now = ctx.now().toISOString()
     for (const [id, g] of Object.entries(groups)) {
       if (g.type !== 'Room' && g.type !== 'Zone') continue
       const row = known.get(id)
       if (g.state?.any_on !== true) {
         if (row === undefined) continue
-        ctx.db.delete(onSince).where(eq(onSince.room, id)).run()
+        await ctx.db.delete(onSince).where(eq(onSince.room, id))
         await ctx.alerts.resolve(onTooLong, id)
       } else if (row === undefined) {
-        ctx.db.insert(onSince).values({ room: id, name: g.name, since: now }).run()
+        await ctx.db
+          .insert(onSince)
+          .values({ room: id, name: g.name, since: now })
+          .onConflictDoNothing()
       } else if (row.name !== g.name) {
-        ctx.db.update(onSince).set({ name: g.name }).where(eq(onSince.room, id)).run()
+        await ctx.db.update(onSince).set({ name: g.name }).where(eq(onSince.room, id))
       }
     }
   }
@@ -149,7 +152,7 @@ export function huePlugin(opts: HueOptions = {}) {
     if (hours <= 0) return
     const limit = hours * 3_600_000
     const now = ctx.now().getTime()
-    for (const row of roomRows(ctx)) {
+    for (const row of await roomRows(ctx)) {
       if (groups[row.room]?.type !== 'Room') continue
       const age = now - Date.parse(row.since)
       if (age <= limit) continue
@@ -180,7 +183,7 @@ export function huePlugin(opts: HueOptions = {}) {
         groups: g,
         lights,
         scenes: sceneList,
-        onSince: new Map(roomRows(ctx).map((r) => [r.room, r.since])),
+        onSince: new Map((await roomRows(ctx)).map((r) => [r.room, r.since])),
         updatedAt: ctx.now().toISOString(),
         error: null,
       })
@@ -224,8 +227,8 @@ export function huePlugin(opts: HueOptions = {}) {
     return await refresh(ctx)
   }
 
-  const roomName = (ctx: PluginContext, id: string) =>
-    ctx.db.select().from(onSince).where(eq(onSince.room, id)).get()?.name ?? `Room ${id}`
+  const roomName = async (ctx: PluginContext, id: string) =>
+    (await ctx.db.select().from(onSince).where(eq(onSince.room, id)))[0]?.name ?? `Room ${id}`
 
   const onTooLong: AlertDef<typeof OnTooLongOptions> = defineAlert({
     name: 'hue.onTooLong',
@@ -234,13 +237,13 @@ export function huePlugin(opts: HueOptions = {}) {
       'Asks over Telegram whether to turn off a room that has been on for longer than the set hours.',
     options: OnTooLongOptions,
     onButton: async ({ key, button }, ctx) => {
-      const name = roomName(ctx, key)
+      const name = await roomName(ctx, key)
       if (button === 'off') {
         const bridge = await bridgeFor(ctx)
         const error = await bridge.put(`/groups/${key}/action`, { on: false })
         if (error !== null)
           throw new ActionError('bridge_refused', `Couldn't turn off ${name}: ${error}`)
-        ctx.db.delete(onSince).where(eq(onSince.room, key)).run()
+        await ctx.db.delete(onSince).where(eq(onSince.room, key))
         return { text: `✅ ${name} turned off.`, resolve: true }
       }
       if (button === 'keep') {

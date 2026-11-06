@@ -1,5 +1,6 @@
 // __NAME__ on the server: its actions, events and jobs. Everything a plugin uses comes from ctx:
-// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.db and ctx.log.
+// ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.db and ctx.log. Database calls are
+// awaited (`await ctx.db.select()...`); writes that must land together go in ctx.db.batch([...]).
 import { defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
 import { status, updated } from '../contract.ts'
 import { manifest } from '../manifest.ts'
