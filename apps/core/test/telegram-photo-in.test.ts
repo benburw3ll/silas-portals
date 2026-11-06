@@ -54,6 +54,7 @@ const snaps = definePlugin({
       command: 'snap',
       description: 'A test photo box.',
       run: () => ({ text: 'Send a photo captioned snap.' }),
+      claim: (text) => (text === 'tally' ? '' : null),
       photo: {
         claim: (p) => {
           if (claimThrows) throw new Error('the claim broke')
@@ -139,6 +140,23 @@ describe('a photo from the owner (#211)', () => {
     const history = JSON.stringify(t.fakeAi.requests.at(-1)?.messages.slice(0, -1))
     expect(history).toContain('[photo] what is this?')
     expect(history).not.toContain(b64(data))
+    expect(took).toEqual([])
+  })
+
+  it('answers a caption that is a keyword or a command as typed, and /think takes the photo', async () => {
+    const { t, client, send } = await setup()
+    await send('tally', [size(client, 'p', jpeg(), 800)])
+    await send('/snap', [size(client, 'p', jpeg(), 800)])
+    expect(client.delivered.map((m) => m.text)).toEqual([
+      'Send a photo captioned snap.',
+      'Send a photo captioned snap.',
+    ])
+    expect(t.fakeAi.requests).toHaveLength(0)
+
+    await send('/think what is it', [size(client, 'p', jpeg(), 800)])
+    const request = t.fakeAi.requests.at(-1)
+    expect(request?.model).toBe('claude-sonnet-5-5')
+    expect(JSON.stringify(request?.messages.at(-1))).toMatch(/"image".*\[photo\] what is it"/)
     expect(took).toEqual([])
   })
 

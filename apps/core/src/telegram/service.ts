@@ -488,8 +488,10 @@ export class TelegramService {
             if (oldest !== undefined) this.#albums.delete(oldest)
           }
           if (told === false) {
-            this.#line(chat, kind, { text: ALBUM_LINE }, id)
-            return true
+            // Done at once in the journal: after a crash it is neither answered again nor
+            // fetched as a first photo, since the albums seen before are gone with the memory.
+            this.#line(chat, kind, { text: ALBUM_LINE })
+            return false
           }
         }
         // It may run a turn, so it waits its turn, and late is decided when it gets there.

@@ -457,17 +457,31 @@ export class TelegramDispatch {
       name.via = 'claim'
       return await commands.runPhoto(claimed.command, claimed.arg, photo, signal)
     }
+    // The caption may still be a portal's keyword or a command, as it was before photos were
+    // read (#196): those answer as typed, for free, and the photo isn't kept. /ask and /think
+    // take the photo to Silas.
+    const words = sent.caption
+    let said = words
+    let think = false
+    if (words.startsWith('/')) {
+      const cmd = commandName(words)
+      if (cmd !== '/ask' && cmd !== '/think') {
+        name.command = cmd
+        name.via = 'slash'
+        return await this.#command(chat, words, signal, name, sent.quoted, null, after)
+      }
+      think = cmd === '/think'
+      said = words.replace(/^\S+\s*/, '')
+    } else if (commands !== null && words !== '') {
+      const byText = await commands.claim(words, signal)
+      if (byText !== null) {
+        name.command = `/${byText.command.def.command}`
+        name.via = 'claim'
+        return await commands.run(byText.command, byText.arg, signal)
+      }
+    }
     const image = { mediaType: photo.mediaType, data: photo.data }
-    return await this.#ask(
-      chat,
-      photoNote(sent.caption),
-      signal,
-      sent.quoted,
-      false,
-      null,
-      after,
-      image,
-    )
+    return await this.#ask(chat, photoNote(said), signal, sent.quoted, think, null, after, image)
   }
 
   /**

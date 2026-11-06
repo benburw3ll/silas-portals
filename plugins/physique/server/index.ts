@@ -80,7 +80,8 @@ export const PHOTO_KEYWORD = 'physique'
  */
 export function checkinNote(caption: string): string | null {
   const [first = '', ...rest] = caption.trim().split(/\s+/)
-  return first.toLowerCase() === PHOTO_KEYWORD ? rest.join(' ') : null
+  // "/physique" too, as the command's own name.
+  return first.toLowerCase().replace(/^\//, '') === PHOTO_KEYWORD ? rest.join(' ') : null
 }
 
 export function physiquePlugin() {
@@ -534,6 +535,8 @@ export function physiquePlugin() {
       defineCommand({
         command: 'physique',
         description: 'Your last check-in. Send a photo captioned "physique" to save one',
+        // As physique.addCheckin's: with export folders set, a save rewrites every photo there.
+        timeoutMs: 60_000,
         run: async (_arg, ctx) => {
           const all = await list(ctx, checkins)
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
@@ -544,7 +547,8 @@ export function physiquePlugin() {
           }
         },
         // A photo captioned "physique" (#211) is a check-in, at no AI cost: the words after the
-        // keyword are its note. Kept in Physique's blobs, like the widget's uploads.
+        // keyword are its note. Kept in Physique's blobs, like the widget's uploads, but as the
+        // original only: core has no image resizing (ADR-0016), so there is no view or thumb.
         photo: {
           claim: (photo) => checkinNote(photo.caption),
           run: async (note, photo, ctx) => {

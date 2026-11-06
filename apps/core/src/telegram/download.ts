@@ -72,12 +72,17 @@ export async function fetchCapped(
   try {
     const file = await client.getFile(fileId, signal)
     if (file.fileSize !== null && file.fileSize > maxBytes) return { ok: false, why: 'too-big' }
-    // Telegram gives no path for a file it won't hand to bots (over 20 MB).
-    if (file.filePath === null) return { ok: false, why: 'too-big' }
+    if (file.filePath === null) {
+      return { ok: false, why: 'failed', error: new Error('getFile gave no path') }
+    }
     return { ok: true, data: await client.downloadFile(file.filePath, maxBytes, signal) }
   } catch (err) {
     if (signal.aborted) throw signal.reason
-    if (err instanceof FileTooBig) return { ok: false, why: 'too-big' }
+    // Telegram refuses to hand bots a file over 20 MB ("Bad Request: file is too big"). By name:
+    // client.ts imports this module, so it isn't imported back.
+    const refusedAsBig =
+      err instanceof Error && err.name === 'TelegramError' && /too big/i.test(err.message)
+    if (err instanceof FileTooBig || refusedAsBig) return { ok: false, why: 'too-big' }
     return { ok: false, why: 'failed', error: err }
   }
 }

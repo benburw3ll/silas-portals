@@ -41,8 +41,9 @@ const PROMPT_MARGIN = 1.05
 /**
  * The most prompt tokens one image may cost (#211). Claude scales a large image down before it
  * reads it, to about 1,600 tokens, or about 4,800 on a model that reads in high resolution. A
- * request with images reserves at least this much for each, whatever the count says, so a photo
- * is never reserved as if it were a few words.
+ * request with images reserves this much more for each than its token count, so a photo is
+ * never reserved as if it were a few words. Only the reservation: the ledger records the real
+ * cost.
  */
 export const IMAGE_RESERVE_TOKENS = 5_000
 
@@ -370,7 +371,8 @@ export class AiService {
     } catch (err) {
       throw toActionError(err, signal)
     }
-    prompt = Math.max(prompt, imagesIn(params.messages) * IMAGE_RESERVE_TOKENS)
+    // On top of the count: an image's share of it is an estimate, and never trusted alone.
+    prompt += imagesIn(params.messages) * IMAGE_RESERVE_TOKENS
     const worst = worstCaseUsage(prompt, params.max_tokens, cache)
     const worstUsd = costUsd(model, worst)
     const reservation = await this.#budget.reserve(source, worstUsd)
