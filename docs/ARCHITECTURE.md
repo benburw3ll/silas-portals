@@ -1,6 +1,6 @@
 # Silas Portals architecture (v2)
 
-Silas Portals is one personal hub, running on an always-on Windows PC, with many portals. A portal is one area of the owner's life, such as the lights, the doorbell or meals: a plugin with its widgets, data and actions. The ways in are doors: the always-on desktop widgets, the hub window and Telegram today, and later a phone, a web chat and MCP. [ADR-0018](adr/0018-the-product-is-silas-portals.md) named the product. Its "a portal is any way in" was narrowed on 2026-11-05 to the meaning above, and #123 records that. The words are defined under "Terms" in `AGENTS.md`. Silas, the assistant, can read and act on everything the portals know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
+Silas Portals is one personal hub, running on an always-on Windows PC, with many portals. A portal is one area of the owner's life, such as the lights, the doorbell or meals: a plugin with its widgets, data and actions. The ways in are doors: the always-on desktop widgets, the hub window and Telegram today, and later a phone, a web chat and MCP. [ADR-0018](adr/0018-the-product-is-silas-portals.md) named the product. Its "a portal is any way in" was narrowed on 2026-11-05 to the meaning above, and [ADR-0022](adr/0022-silas-one-assistant-many-doors.md) records that. The words are defined under "Terms" in `AGENTS.md`. Silas, the assistant, can read and act on everything the portals know: lights, doorbell, health data, meals, journal, weight. This document describes the platform, which replaced v0.1 (PowerShell widgets and a Node hub) widget by widget and has been the only system since M8 (2026-11-05). Why each choice was made is in [adr/](adr/README.md). How each piece moved over is in [migration/status.md](migration/status.md), and the v0.1 design is kept in [legacy/ARCHITECTURE-v0.1.md](legacy/ARCHITECTURE-v0.1.md); both are history.
 
 ## Big picture
 
@@ -126,7 +126,40 @@ flowchart LR
 - Every call goes through the `Ledger`. Caps are reserved before the call and settled after it.
 - The ledger is SQLite only (the `ai_usage` table). v0.1's `ai-usage.jsonl` comes in once, through a one-time import command.
 
-**Assistant and Telegram** (ADR-0011)
+**Silas, the doors and the portals** (ADR-0011, ADR-0022)
+
+Silas is one part of core with many doors, and the portals stand around it. There is one assistant, one memory and one prompt, whichever door a message comes through.
+
+```mermaid
+flowchart LR
+  subgraph Doors["Doors: how the owner reaches Silas"]
+    TG["Telegram"]
+    Try["Hub window"]
+    Chat["Web chat (#101)"]
+    MCP["MCP (#102)"]
+  end
+  subgraph Core["Core"]
+    Silas["Silas: one brain, one memory"]
+    Bus["Actions and events"]
+  end
+  subgraph Portals["Portals: areas of the owner's life"]
+    P1["Lights"]
+    P2["Doorbell"]
+    P3["Meals"]
+    P4["...and each new one"]
+  end
+  TG & Try & Chat --> Silas
+  Silas -- "tools" --> Bus
+  MCP -- "tools" --> Bus
+  Bus <--> P1 & P2 & P3 & P4
+```
+
+- **Chat doors are adapters.** A door carries a conversation: text, photos and button presses in; text, buttons and photos out. Telegram and the hub window's "Try it" box exist today. Web chat comes with O7, and the shared door interface is built with it (#101).
+- **MCP is a door of another kind** (#102, O3): the owner's Claude app does the thinking and calls the portals' tools directly, under the same tool switches and data classes.
+- **Telegram stays the everyday door,** the hub's own web chat becomes the private door, and MCP the door for long chats. ADR-0022 holds the comparison and says which door may carry which class of data by default.
+- **Portals reach each other through core,** not through Silas (#155). Silas speaks for a portal through its portal master (#142).
+
+**Assistant and Telegram today** (ADR-0011)
 
 - **The assistant** is part of core, not a plugin: a tool loop over every action that is a tool, with the owner's rules, tool switches and limits, chat memory in SQLite, and the exact prompt shown in the hub's Assistant tab.
 - **Telegram:** core owns the one `getUpdates` poller. Plugins answer their own commands, and may claim exact plain messages before the assistant, without AI (ADR-0014). An unknown command gets a pointer to `/help`. Plugins declare alerts, which core sends with buttons that come back to the plugin, holding repeats back by key (ADR-0015).
