@@ -152,7 +152,7 @@ describe('Telegram polling', () => {
     const lines = client.sent.map((m) => m.text.split('\n')[0])
     expect(lines.filter((l) => l !== answer)).toEqual([
       'Silas here, online ✅ This chat is now the only one I answer.',
-      '<b>Silas</b>, your assistant in Silas Portals',
+      '<b>Silas</b>, your coach for focus, routines and habits',
       '<b>Your rules</b>',
     ])
     expect(lines).toContain(answer)
@@ -385,9 +385,11 @@ describe('Telegram commands', () => {
     expect(await say('/rules')).toMatch(
       /^<b>Your rules<\/b>\n✅ 1\. Be &lt;brief&gt;\.\n⏸ 2\. Off\.\n/,
     )
-    expect(await say('/help')).toMatch(/^<b>Silas<\/b>, your assistant in Silas Portals\n/)
+    expect(await say('/help')).toMatch(
+      /^<b>Silas<\/b>, your coach for focus, routines and habits\n/,
+    )
     await t.assistant.store.update({ name: 'Ada <3' })
-    expect(await say('/help')).toMatch(/^<b>Ada &lt;3<\/b>, your assistant/)
+    expect(await say('/help')).toMatch(/^<b>Ada &lt;3<\/b>, your coach/)
   })
 
   it('says so for an unknown command, or a button no one answers (an old v0.1 one)', async () => {
@@ -716,7 +718,7 @@ describe('Telegram in a running core', () => {
     expect(client.calls[0]).toEqual({ method: 'setMyName', name: 'Ada' })
     expect(client.calls[2]).toEqual({
       method: 'setMyShortDescription',
-      shortDescription: 'Ada, the assistant in Silas Portals.',
+      shortDescription: 'Ada, a coach for focus, routines and habits.',
     })
     const menu = client.calls[3]?.method === 'setMyCommands' ? client.calls[3].commands : []
     expect(menu.map((c) => c.command)).toEqual([
@@ -924,7 +926,7 @@ describe('One slow turn holds up nothing (#194)', () => {
     })
     // Answered while the turn still runs; the button stopped spinning when it arrived.
     expect(client.delivered.map((m) => m.text.split('\n')[0])).toEqual([
-      '<b>Silas</b>, your assistant in Silas Portals',
+      '<b>Silas</b>, your coach for focus, routines and habits',
       '<b>Your rules</b>',
     ])
     expect(client.calls.filter((c) => c.method === 'answerCallbackQuery')).toHaveLength(1)

@@ -449,7 +449,7 @@ export async function todayPart(
   const fitted = fit(kept, { one: ONE_TODAY_CHARS, total: TODAY_CHARS }, deps.log, 'today part')
   const withPast = [...(lines?.past.values() ?? [])].some((d) => d.length > 0)
   const head = withPast
-    ? '[Today in these areas, then their last days:]'
-    : '[Today in these areas:]'
+    ? '[Today in these portals, then their last days:]'
+    : '[Today in these portals:]'
   return `${head}\n${fitted.join('\n')}`
 }

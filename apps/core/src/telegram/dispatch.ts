@@ -76,15 +76,17 @@ const UNKNOWN_COMMAND = 'Unknown command. /help lists what I can do.'
 const UNKNOWN_BUTTON = 'That button no longer works. /help lists what I can do.'
 
 /** /help and /start, headed with the assistant's name from its settings. */
-const help = (name: string) => `<b>${esc(name)}</b>, your assistant in Silas Portals
-Just type what you want; I'll work out which area it's for. For example:
+const help = (name: string) => `<b>${esc(name)}</b>, your coach for focus, routines and habits
+Just type what you want; I'll work out which portal it's for. For example:
 • turn off the lights · make the living room cozy
 • how much has my weight changed this month
 • what's left to eat today · did anyone come to the door
+• I'm stuck: help me pick one small next step
 Commands:
 /ask &lt;question&gt; — same as just typing
+/think &lt;question&gt; — ask with the larger model
 /rules — the rules I follow. Say "from now on …" to teach me a new one
-/day [YYYY-MM-DD] — how a day went, a line from each area
+/day [YYYY-MM-DD] — how a day went, a line from each portal
 /reset — clear our conversation memory
 /help — this list`
 
