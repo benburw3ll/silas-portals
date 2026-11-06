@@ -3,9 +3,11 @@
 // the real data home. The terminal chat always uses the fake Telegram client, whatever the
 // environment says. The dev bot runs only with its own token (`telegram.dev-bot-token`), never
 // the real bot's, on one shared dev home: its token and `/start` are set up once, and that home's
-// lock keeps a second dev core off the dev bot, so two pollers never meet.
+// lock keeps a second dev core off the dev bot, so two pollers never meet. The scripts that run
+// them are scripts/dev-chat.ts and scripts/dev-bot.ts, which plain `node` runs too (no pnpm).
 import type { PluginDef } from '@silas/sdk'
 import { existsSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { DEFAULT_HOME_DIR, loadConfig, type Config } from '../config.ts'
 import { startCore } from '../core.ts'
@@ -14,20 +16,33 @@ import { resolvePaths } from '../paths.ts'
 import { fileProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
-import { TELEGRAM_KEY_SECRETS } from '../telegram/client.ts'
+import {
+  TELEGRAM_KEY_SECRETS,
+  TelegramError,
+  TelegramNotConfigured,
+  telegramClient,
+} from '../telegram/client.ts'
 import { FakeTelegramClient } from '../telegram/fake-client.ts'
+import { GET_ME_TIMEOUT_MS } from '../telegram/live.ts'
 import { TelegramStore } from '../telegram/store.ts'
 import { CliError } from './database.ts'
 import { legacyDefaultHome } from './legacy-home.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
-/** The real data home and, from before ADR-0018, its old folder: never a dev core's. */
-export function realHomes(localAppData: string | null): string[] {
-  if (localAppData === null) return []
-  const home = join(localAppData, DEFAULT_HOME_DIR)
-  const old = legacyDefaultHome(home, localAppData)
-  return old === null ? [home] : [home, old]
+/**
+ * The real data home and, from before ADR-0018, its old folder: never a dev core's. Under
+ * %LOCALAPPDATA%, and under the user's own AppData\Local too, so an unset or altered variable
+ * can't hide them.
+ */
+export function realHomes(localAppData: string | null, userHome: string = homedir()): string[] {
+  const local = join(userHome, 'AppData', 'Local')
+  const bases = localAppData === null ? [local] : [local, localAppData]
+  return bases.flatMap((base) => {
+    const home = join(base, DEFAULT_HOME_DIR)
+    const old = legacyDefaultHome(home, base)
+    return old === null ? [home] : [home, old]
+  })
 }
 
 /** A path as the file system has it, links and junctions followed, for the part that exists. */
@@ -53,8 +68,12 @@ function within(path: string, root: string): boolean {
 }
 
 /** Refuses a home that is, or is inside, the real data home: a dev core never runs there. */
-export function assertDevHome(home: string, localAppData: string | null): void {
-  for (const real of realHomes(localAppData)) {
+export function assertDevHome(
+  home: string,
+  localAppData: string | null,
+  userHome: string = homedir(),
+): void {
+  for (const real of realHomes(localAppData, userHome)) {
     if (within(home, real)) {
       throw new CliError(
         `${home} is the real data home (or inside it), and a dev core never runs there. ` +
@@ -84,22 +103,32 @@ export interface DevDoorOptions {
   realAi?: boolean
 }
 
+/** The variables that are set, to start core or the cli with. */
+const defined = (vars: Record<string, string | undefined>): Record<string, string> =>
+  Object.fromEntries(Object.entries(vars).filter((e): e is [string, string] => e[1] !== undefined))
+
 /**
- * The terminal chat's config: `SILAS_HOME` or the worktree's dev home, and the fake Telegram
- * client with the dev key whatever the environment says, so nothing reaches Telegram.
+ * The terminal chat's core: `SILAS_HOME` or the worktree's dev home, and the fake Telegram
+ * client with the dev key whatever the environment says, so nothing reaches Telegram. Returns
+ * the environment (for a `cli` command on the same home) and the config it makes.
  */
-export function devChatConfig(env: Env, defaultHome: string, opts: DevDoorOptions = {}): Config {
+export function devChatEnv(
+  env: Env,
+  defaultHome: string,
+  opts: DevDoorOptions = {},
+): { env: Record<string, string>; config: Config } {
   const home = env.SILAS_HOME ?? defaultHome
   // Before loadConfig, which reads the home's config.json: the real home isn't even read.
   assertDevHome(home, env.LOCALAPPDATA ?? null)
-  const config = loadConfig({
+  const vars: Record<string, string | undefined> = {
     ...devEnv(env, home, opts.realAi === true),
     SILAS_TELEGRAM_CLIENT: 'fake',
     SILAS_TELEGRAM_KEY: 'dev',
     SILAS_LIFELINE: 'none',
-  })
+  }
+  const config = loadConfig(vars)
   assertDevHome(config.home, config.localAppData)
-  return config
+  return { env: defined(vars), config }
 }
 
 /**
@@ -127,8 +156,7 @@ export function devBotEnv(
   }
   const config = loadConfig(vars)
   assertDevBot(config)
-  const defined = Object.entries(vars).filter((e): e is [string, string] => e[1] !== undefined)
-  return { env: Object.fromEntries(defined), config }
+  return { env: defined(vars), config }
 }
 
 /** The dev bot's rules, checked again wherever a config arrives. */
@@ -144,7 +172,43 @@ function assertDevBot(config: Config): void {
   assertDevHome(config.home, config.localAppData)
 }
 
-const SETUP_FIRST = 'run "pnpm dev:bot setup" first (docs/testing/telegram-door.md)'
+/** The setup command, as the owner's terminal (no pnpm) and a developer's run it. */
+const SETUP =
+  '"node scripts/dev-bot.ts setup" (or "pnpm dev:bot setup"; docs/testing/telegram-door.md)'
+const SETUP_FIRST = `run ${SETUP} first`
+
+/**
+ * The dev bot's name, from one getMe with its own token, so a real bot's token pasted by mistake
+ * shows at once. A token Telegram refuses is an error; no answer is null (core says why later).
+ */
+export async function devBotName(
+  config: Config,
+  timeoutMs: number = GET_ME_TIMEOUT_MS,
+): Promise<string | null> {
+  assertDevBot(config)
+  const paths = resolvePaths(config.home)
+  const db = openDatabase(paths.db)
+  try {
+    const key = await fileProvider(paths.devMasterKey).loadOrCreateKey()
+    const secrets = await SecretStore.open(db, key, new Scrubber())
+    const client = telegramClient(secrets, TELEGRAM_KEY_SECRETS.dev, new Scrubber())
+    try {
+      const me = await client.getMe(AbortSignal.timeout(timeoutMs))
+      return me.username === null ? 'a bot with no username' : `@${me.username}`
+    } catch (err) {
+      if (err instanceof TelegramError && (err.code === 401 || err.code === 404)) {
+        throw new CliError(
+          `Telegram refused the dev bot's token (${String(err.code)}). Run ${SETUP} again with the dev bot's token.`,
+        )
+      }
+      if (err instanceof TelegramNotConfigured)
+        throw new CliError(`No dev bot token: ${SETUP_FIRST}.`)
+      return null
+    }
+  } finally {
+    db.close()
+  }
+}
 
 /**
  * Refuses to start the dev bot until its home is set up: a database, the dev bot's own token

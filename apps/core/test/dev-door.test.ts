@@ -4,7 +4,15 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { startCore } from '../src/core.ts'
-import { devBotEnv, devBotPreflight, devChatConfig, setupDevBot } from '../src/ops/dev-door.ts'
+import {
+  assertDevHome,
+  devBotEnv,
+  devBotName,
+  devBotPreflight,
+  devChatEnv,
+  setupDevBot,
+} from '../src/ops/dev-door.ts'
+import { legacyDefaultHome } from '../src/ops/legacy-home.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { TelegramNotConfigured } from '../src/telegram/client.ts'
 import { createTelegramClient } from '../src/telegram/setup.ts'
@@ -16,6 +24,8 @@ let cleanup: () => Promise<void>
 let fetchSpy: MockInstance<typeof fetch>
 /** A stand-in %LOCALAPPDATA%, so the real data home is a folder this test owns. */
 let localAppData: string
+
+const chatConfig = (env: Record<string, string>, home: string) => devChatEnv(env, home).config
 
 beforeEach(async () => {
   ;({ home: root, cleanup } = await tempHome())
@@ -39,7 +49,7 @@ describe('terminal chat', () => {
       SILAS_AI_CLIENT: 'anthropic',
       SILAS_AI_KEY: 'live',
     }
-    const config = devChatConfig(env, join(root, 'dev-home'))
+    const config = chatConfig(env, join(root, 'dev-home'))
     expect(config).toMatchObject({ telegramClient: 'fake', telegramKey: 'dev', aiClient: 'fake' })
 
     const lines: string[] = []
@@ -90,13 +100,33 @@ describe('terminal chat', () => {
 
   it('refuses the real data home, and anything inside it', () => {
     const real = join(localAppData, 'SilasPortals')
-    for (const home of [real, join(localAppData, 'silasportals'), join(real, 'dev')]) {
+    const homes = [
+      real,
+      join(localAppData, 'silasportals'),
+      `${real}/`,
+      `${join(real, 'x')}/..`,
+      join(real, 'dev'),
+      legacyDefaultHome(real, localAppData) ?? 'no old home',
+    ]
+    for (const home of homes) {
       expect(() =>
-        devChatConfig({ LOCALAPPDATA: localAppData, SILAS_HOME: home }, join(root, 'dev-home')),
+        chatConfig({ LOCALAPPDATA: localAppData, SILAS_HOME: home }, join(root, 'dev-home')),
       ).toThrow(/is the real data home/)
     }
+    // With LOCALAPPDATA unset, the user's own AppData\Local still counts.
+    const user = join(root, 'user')
+    const fallback = join(user, 'AppData', 'Local', 'SilasPortals')
+    expect(() => {
+      assertDevHome(fallback, null, user)
+    }).toThrow(/is the real data home/)
     const beside = join(localAppData, 'SilasPortals-dev')
-    expect(devChatConfig({ LOCALAPPDATA: localAppData, SILAS_HOME: beside }, '').home).toBe(beside)
+    expect(chatConfig({ LOCALAPPDATA: localAppData, SILAS_HOME: beside }, '').home).toBe(beside)
+    // A cli command through the chat gets the dev home and its file key, never the defaults.
+    expect(devChatEnv({}, beside).env).toMatchObject({
+      SILAS_HOME: beside,
+      SILAS_KEY_PROVIDER: 'file',
+      SILAS_TELEGRAM_CLIENT: 'fake',
+    })
   })
 })
 
@@ -144,5 +174,12 @@ describe('dev-bot mode', () => {
     await setupDevBot(config, 'dev-token-for-the-test\n', { plugins: [examplePlugin] })
     await expect(devBotPreflight(config)).resolves.toEqual({ chatSet: false })
     expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Its name comes from the dev bot's own token, so a real bot's token shows at once.
+    fetchSpy.mockResolvedValue(Response.json({ ok: true, result: { username: 'dev_test_bot' } }))
+    await expect(devBotName(config)).resolves.toBe('@dev_test_bot')
+    expect(fetchSpy.mock.calls[0]?.[0]).toMatch(/\/botdev-token-for-the-test\/getMe$/)
+    fetchSpy.mockResolvedValue(Response.json({ ok: false, error_code: 401 }, { status: 401 }))
+    await expect(devBotName(config)).rejects.toThrow(/Telegram refused the dev bot's token/)
   })
 })

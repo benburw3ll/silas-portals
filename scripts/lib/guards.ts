@@ -12,6 +12,7 @@ const FORBIDDEN_PATHS: readonly PathRule[] = [
     why: 'runtime data, secrets and archives never leave this machine',
   },
   { pattern: /(^|\/)\.dev-home\//, why: 'dev data homes stay local' },
+  { pattern: /(^|\/)\.dev-bot-home\//, why: "the dev bot's home holds its token and key" },
   {
     pattern: /(^|\/)profile\.local\.json$/,
     why: 'the owner profile import holds personal content',

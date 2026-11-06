@@ -1,4 +1,4 @@
-// `pnpm dev:bot`: a dev core on the dev bot, beside the installed app (#199). It polls the dev bot
+// `pnpm dev:bot` (or `node scripts/dev-bot.ts`): a dev core on the dev bot, beside the installed app (#199). It polls the dev bot
 // (telegram.dev-bot-token, never the real bot's) from one dev home that every worktree shares, so
 // the token and the /start pairing are set up once, and that home's lock lets only one dev core
 // poll the dev bot at a time. See docs/testing/telegram-door.md.
@@ -15,7 +15,12 @@ import { fileURLToPath } from 'node:url'
 import { ConfigError } from '../apps/core/src/config.ts'
 import { HOME_IN_USE_EXIT_CODE, HomeInUseError } from '../apps/core/src/home-lock.ts'
 import { CliError } from '../apps/core/src/ops/database.ts'
-import { devBotEnv, devBotPreflight, setupDevBot } from '../apps/core/src/ops/dev-door.ts'
+import {
+  devBotEnv,
+  devBotName,
+  devBotPreflight,
+  setupDevBot,
+} from '../apps/core/src/ops/dev-door.ts'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2).filter((a) => a !== '--')
@@ -37,6 +42,16 @@ async function readStdin(): Promise<string> {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer)
   return Buffer.concat(chunks).toString('utf8')
+}
+
+/** Says which bot the token is for, so a real bot's token pasted by mistake shows at once. */
+async function sayBot(config: Parameters<typeof devBotName>[0]): Promise<void> {
+  const name = await devBotName(config)
+  console.log(
+    name === null
+      ? "Telegram didn't answer, so the bot's name isn't known yet."
+      : `The token is ${name}'s: check that this is the dev bot, not the real one.`,
+  )
 }
 
 function run(entry: string, entryArgs: string[], env: Record<string, string>, lifeline: boolean) {
@@ -62,13 +77,15 @@ try {
     console.log(`Paste the dev bot's token, then press Enter, Ctrl+Z and Enter (Ctrl+D elsewhere).`)
     await setupDevBot(config, await readStdin())
     console.log(`The dev bot is set up in ${config.home}.`)
-    console.log('Next: pnpm dev:bot, then send /start to the dev bot from your phone, once.')
+    await sayBot(config)
+    console.log('Next: node scripts/dev-bot.ts, then send /start to the dev bot from your phone.')
   } else if (command[0] === 'install') {
     throw new CliError('install is the owner’s command for the real app, not one for the dev bot.')
   } else if (command.length > 0) {
     run('cli.ts', command, env, false)
   } else {
     const { chatSet } = await devBotPreflight(config)
+    await sayBot(config)
     console.log(
       `Dev core on the dev bot, home ${config.home}, ${realAi ? 'real AI (dev key)' : 'fake AI'}.`,
     )
