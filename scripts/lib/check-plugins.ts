@@ -3,7 +3,7 @@
 // plugin and running core's registry on it). scripts/check-plugins.ts runs both on every plugin.
 import { builtinModules } from 'node:module'
 import { access, readdir, readFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 
@@ -126,6 +126,20 @@ export function importsOf(source: string): string[] {
   return [...found].map((m) => m[1] ?? '')
 }
 
+/**
+ * The other plugin `specifier` reaches, imported by `file` (relative to plugins/<id>/), or null.
+ * Portals talk through core only, by names, never by importing each other's files, their
+ * contracts included (ADR-0026).
+ */
+export function otherPluginImport(id: string, file: string, specifier: string): string | null {
+  const pkg = /^@silas\/plugin-([^/]+)/.exec(specifier)
+  if (pkg !== null) return pkg[1] === id ? null : (pkg[1] ?? null)
+  if (!specifier.startsWith('.')) return null
+  const target = posix.join('plugins', id, posix.dirname(file), specifier)
+  const reached = /^plugins\/([^/]+)\//.exec(target)?.[1]
+  return reached === undefined || reached === id ? null : reached
+}
+
 /** Why `specifier` can't be imported by code that also runs in a widget window, or null. */
 function browserUnsafe(specifier: string): string | null {
   if (specifier.startsWith('node:') || NODE_MODULES.has(specifier)) return 'a Node module'
@@ -223,8 +237,18 @@ export async function checkFiles(dir: string, id: string): Promise<string[]> {
   }
 
   // One async door to the database: awaited ctx.db calls and ctx.db.batch (ADR-0020 rule 10).
+  // Portals reach each other through core, never by importing each other (ADR-0026).
   for (const file of files.filter((f) => /\.(?:ts|tsx|mts)$/.test(f))) {
-    const found = syncDbCalls(await readFile(join(dir, file), 'utf8'))
+    const source = await readFile(join(dir, file), 'utf8')
+    for (const specifier of importsOf(withoutComments(source))) {
+      const other = otherPluginImport(id, file, specifier)
+      if (other !== null) {
+        problems.push(
+          `${file} imports "${specifier}", which is the "${other}" plugin's; portals reach each other only through core: list its event in "listens" and parse the payload with your own schema`,
+        )
+      }
+    }
+    const found = syncDbCalls(source)
     if (found.length > 0) {
       problems.push(
         `${file} uses ${found.join(', ')}; await ctx.db queries, and send writes that must land together with ctx.db.batch`,
@@ -492,4 +516,39 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   )
   problems.push(...toolProblems(String(def.manifest?.name), tools))
   return problems
+}
+
+/**
+ * Problems across every plugin together (ADR-0026): each `listens` topic is some plugin's event
+ * (or core's). An unknown topic fails; one named by an old alias is only a warning.
+ */
+export async function listensAcross(
+  dirs: readonly string[],
+): Promise<{ plugin: string; problem: string; fatal: boolean }[]> {
+  const defs: unknown[] = []
+  for (const dir of dirs) {
+    try {
+      const mod = (await import(pathToFileURL(join(dir, 'server', 'index.ts')).href)) as {
+        default?: unknown
+      }
+      // One that doesn't load is checkDefinition()'s problem; the rest are still checked.
+      if (mod.default !== undefined) defs.push(mod.default)
+    } catch {
+      continue
+    }
+  }
+  const { listensTargets } = await import('../../apps/core/src/plugins/registry.ts')
+  return listensTargets(defs as never).map(({ plugin, topic, problem }) =>
+    problem === 'alias'
+      ? {
+          plugin,
+          problem: `"listens" names "${topic}", an old alias: name the event's topic now`,
+          fatal: false,
+        }
+      : {
+          plugin,
+          problem: `"listens" names "${topic}", which no plugin declares (or core's events)`,
+          fatal: true,
+        },
+  )
 }

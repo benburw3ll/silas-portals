@@ -1,10 +1,13 @@
-// Checks the compiled-in plugins once, at startup, and indexes their actions, events and jobs.
+// Checks the compiled-in plugins once, at startup, and indexes their actions, events (with their
+// aliases), listeners and jobs.
 // Anything inconsistent (a duplicate name, a name outside the plugin's prefix, an input that
 // isn't an object) stops core from starting, so it shows up in dev and CI, not at call time.
 import { fileURLToPath } from 'node:url'
 import {
   COMMAND_NAME,
   isNamedEvent,
+  listenerTimeoutProblem,
+  listensProblems,
   masterProblems,
   namedEventProblems,
   ownerOf,
@@ -15,6 +18,7 @@ import {
   type CommandDef,
   type EventContract,
   type JobDef,
+  type ListenerDef,
   type PluginDef,
 } from '@silas/sdk'
 import { z } from 'zod'
@@ -48,6 +52,52 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'day',
 ])
 
+/**
+ * Events core itself publishes that a manifest may list in `listens` (ADR-0026). None yet: #109
+ * adds "core.alertAnswered".
+ */
+export const CORE_EVENTS: ReadonlySet<string> = new Set()
+
+/** A plugin's listener (#156), with its plugin and the topic it gets: aliases resolved. */
+export interface PluginListener {
+  readonly pluginId: string
+  readonly def: ListenerDef
+  readonly topic: string
+}
+
+/** A `listens` topic that `known` plugins don't declare, or name only by an old alias. */
+export interface ListensTarget {
+  readonly plugin: string
+  readonly topic: string
+  readonly problem: 'unknown' | 'alias'
+}
+
+/**
+ * Every `listens` topic of `plugins` checked against the topics and aliases `known` declare and
+ * core's events (ADR-0026). `pnpm check` runs it over every plugin and fails on an unknown one;
+ * core runs it at startup over the plugins it runs and only logs.
+ */
+export function listensTargets(
+  plugins: readonly PluginDef[],
+  known: readonly PluginDef[] = plugins,
+): ListensTarget[] {
+  const topics = new Set(CORE_EVENTS)
+  const aliases = new Set<string>()
+  for (const def of known) {
+    for (const event of def.events) {
+      topics.add(event.topic)
+      for (const alias of event.aliases ?? []) aliases.add(alias)
+    }
+  }
+  return plugins.flatMap(({ manifest }) =>
+    (manifest.listens ?? []).flatMap((topic): ListensTarget[] =>
+      topics.has(topic)
+        ? []
+        : [{ plugin: manifest.id, topic, problem: aliases.has(topic) ? 'alias' : 'unknown' }],
+    ),
+  )
+}
+
 /** A plugin's Telegram command, with the plugin it belongs to. */
 export interface PluginCommand {
   readonly pluginId: string
@@ -69,6 +119,11 @@ export class PluginRegistry {
   readonly #jobs = new Map<string, JobDef>()
   readonly #commands = new Map<string, PluginCommand>()
   readonly #alerts = new Map<string, AlertDef>()
+  /** Old topic → the event's topic now. */
+  readonly #aliases = new Map<string, string>()
+  readonly #listeners: PluginListener[] = []
+  /** Each plugin's `listens`, aliases resolved. */
+  readonly #listens = new Map<string, ReadonlySet<string>>()
   readonly #off = new Map<string, PluginDef>()
   readonly #offCommands = new Map<string, PluginDef>()
 
@@ -85,7 +140,8 @@ export class PluginRegistry {
     }
     const ids = new Set<string>()
     const ports = new Map<number, string>()
-    for (const { manifest, actions, events, jobs, commands, alerts } of plugins) {
+    const listening: { pluginId: string; def: ListenerDef }[] = []
+    for (const { manifest, actions, events, jobs, commands, alerts, listeners } of plugins) {
       const { id } = manifest
       const fail = (problem: string): never => {
         throw new PluginError(`Plugin "${id}": ${problem}`)
@@ -135,6 +191,31 @@ export class PluginRegistry {
           if (problems.length > 0) fail(problems.join('; '))
         }
         this.#events.set(event.topic, event)
+        for (const alias of event.aliases ?? []) {
+          // Its own prefix only, so no plugin can take over another's topic by an alias.
+          if (ownerOf(alias) !== id) fail(`event alias "${alias}" must start with "${id}."`)
+          if (this.#aliases.has(alias)) fail(`event alias "${alias}" is listed twice`)
+          this.#aliases.set(alias, event.topic)
+        }
+      }
+      for (const alias of this.#aliases.keys()) {
+        if (this.#events.has(alias)) fail(`event alias "${alias}" is also an event's topic`)
+      }
+      const listens = manifest.listens ?? []
+      const listensWrong = listensProblems(id, listens)
+      if (listensWrong.length > 0) fail(listensWrong.join('; '))
+      // A listener names one of its own events, or a topic its manifest listens to (ADR-0026).
+      for (const def of listeners) {
+        const mine = ownerOf(def.topic) === id
+        if (mine && !this.#events.has(this.resolveTopic(def.topic))) {
+          fail(`listener on "${def.topic}": it is not one of its events`)
+        }
+        if (!mine && !listens.includes(def.topic)) {
+          fail(`listener on "${def.topic}": add the topic to the manifest's "listens" first`)
+        }
+        const slow = listenerTimeoutProblem(def.timeoutMs)
+        if (slow !== null) fail(`listener on "${def.topic}": ${slow}`)
+        listening.push({ pluginId: id, def })
       }
       for (const job of jobs) {
         own('job', job.name, this.#jobs)
@@ -166,6 +247,29 @@ export class PluginRegistry {
         if (problems.length > 0) fail(problems.join('; '))
       }
     }
+    // Resolved once every plugin's aliases are known: a target may come after its listener.
+    for (const { manifest } of plugins) {
+      const topics = (manifest.listens ?? []).map((t) => this.resolveTopic(t))
+      this.#listens.set(manifest.id, new Set(topics))
+    }
+    for (const { pluginId, def } of listening) {
+      this.#listeners.push({ pluginId, def, topic: this.resolveTopic(def.topic) })
+    }
+  }
+
+  /** The event's topic now, for a topic or an old alias of one. */
+  resolveTopic(topic: string): string {
+    return this.#aliases.get(topic) ?? topic
+  }
+
+  /** The topics a running plugin's manifest `listens` to, aliases resolved; none for others. */
+  listensOf(id: string): ReadonlySet<string> {
+    return this.#listens.get(id) ?? new Set()
+  }
+
+  /** Every running plugin's listeners, in plugin order. */
+  get listeners(): readonly PluginListener[] {
+    return this.#listeners
   }
 
   /** The compiled-in plugin with this id, when it's switched off in this home. */

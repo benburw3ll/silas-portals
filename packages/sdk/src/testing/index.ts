@@ -1,6 +1,7 @@
 // `@silas/sdk/testing`: a mock core for UI tests, and a fake context for server tests.
 export {
   fakeContext,
+  fakeEvent,
   type FakeContext,
   type FakeContextOptions,
   type FakeRaise,

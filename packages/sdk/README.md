@@ -22,6 +22,10 @@ Details are in `apps/core/README.md` ("Plugins", "The assistant", "Telegram").
 - **State** (#206): `definePlugin({ status })` answers `READY`, `needsSetup(step)` or `failing(cause)` (`PortalStatus`), from what the portal stored, within `STATUS_TIMEOUT_MS`. An action that can't run until the owner sets the portal up throws `NotSetUpError(step)` (code `not_set_up`); a status hook may throw it too. `cleanStatus()` is what core makes of an answer: one line each, at most `MAX_STATUS_TEXT_CHARS`.
 - **Portal master** (ADR-0025): `defineMaster()` builds the manifest's `master` (knows, wants, watches, nudges, may, learns; data only, so widgets read it too), and `definePlugin({ knows: { dailyLine, met } })` adds its two hooks. `masterProblems()` is the check core and `pnpm check` run; `MAX_DAILY_LINE_CHARS` and `MASTER_HOOK_TIMEOUT_MS` are its limits. `plugins/example` shows every part.
 - **Experimental:** a manifest's `experimental` is one sentence on why the plugin can break without notice (an unofficial API); it's shown wherever plugins are listed.
+- **Listening to other portals** (ADR-0026, #156): list the exact topics in the manifest's `listens` (`['ring.ding']`: another plugin's, no wildcards), then `definePlugin({ listeners: [defineListener({ topic, description, timeoutMs?, run(event, ctx) })] })`. A listener may name only its own events or its `listens`. The event is a `ListenerEvent` (`{ topic, payload: unknown, at, seq }`): parse `payload` with your own zod schema, never by importing the other plugin's contract. Core runs it after `emit` returns, one event at a time in publish order, within `timeoutMs` (`DEFAULT_LISTENER_TIMEOUT_MS`, 30 s), at most once: tolerate a lost or repeated event. Its `ctx.ai` refuses with `ActionError('no_ai')`. A widget's token may subscribe to its portal's `listens` too.
+- **Renamed events:** `defineEvent({ aliases: ['<id>.oldName'] })` keeps the old topic working for `listens`, listeners and widget subscriptions.
+
+In a listener's test, `fakeEvent(topic, payload)` from `@silas/sdk/testing` builds the event: `await listener.run(fakeEvent('ring.ding', { id: 'cam1' }), fake.ctx)`.
 
 ## In a widget
 

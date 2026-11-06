@@ -1,6 +1,7 @@
 // In-process publish/subscribe for plugin events; /v1/events streams them to widgets. A retained
 // topic keeps its latest event, so a widget that subscribes later gets the current state at once.
 import type { Logger } from '../log.ts'
+import type { Cause } from './cause.ts'
 
 export interface BusEvent {
   topic: string
@@ -9,6 +10,11 @@ export interface BusEvent {
   at: string
   /** Goes up by one per event, so a client can tell which of two events is newer. */
   seq: number
+  /**
+   * Why it was published (ADR-0026), for delivery's depth limit. Core's only: the /v1/events
+   * stream sends topic, payload, at and seq, never this.
+   */
+  cause?: Cause
 }
 
 export type Listener = (event: BusEvent) => void
@@ -39,8 +45,9 @@ export class EventBus {
     this.#now = now
   }
 
-  publish(topic: string, payload: unknown, opts: { retain: boolean }): BusEvent {
+  publish(topic: string, payload: unknown, opts: { retain: boolean; cause?: Cause }): BusEvent {
     const event: BusEvent = { topic, payload, at: this.#now().toISOString(), seq: ++this.#seq }
+    if (opts.cause !== undefined) event.cause = opts.cause
     if (opts.retain) this.#retained.set(topic, event)
     for (const sub of this.#subs) {
       if (!sub.patterns.some((p) => matches(p, topic))) continue

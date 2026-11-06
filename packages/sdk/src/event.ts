@@ -12,6 +12,11 @@ export interface EventContract<P extends z.ZodType = z.ZodType> {
    * ("usage.updated"), false for one-off news ("meal.logged").
    */
   readonly retain: boolean
+  /**
+   * Old topics of this event, after a rename (ADR-0026, rule 9 in AGENTS.md): core resolves
+   * them for listeners, `listens` and widget subscriptions. Each starts with the plugin's id.
+   */
+  readonly aliases?: readonly string[]
 }
 
 export function defineEvent<P extends z.ZodType>(def: {
@@ -19,8 +24,10 @@ export function defineEvent<P extends z.ZodType>(def: {
   description: string
   payload: P
   retain?: boolean
+  aliases?: readonly string[]
 }): EventContract<P> {
   assertQualifiedName('Event', def.topic)
+  for (const alias of def.aliases ?? []) assertQualifiedName('Event alias', alias)
   return { ...def, retain: def.retain ?? true }
 }
 
