@@ -15,13 +15,13 @@ const ReminderOptions = z.object({
 
 export const reminder: AlertDef<typeof ReminderOptions> = defineAlert({
   name: '__ID__.reminder',
-  title: '__NAME__ reminder',
+  title: '__SQNAME__ reminder',
   description: 'Sent by __ID__.remind each evening, until Done is pressed that day.',
   options: ReminderOptions,
   defaultOn: false,
   onButton: async ({ button }, ctx) => {
     // Done mutes the day's key, so the later evening runs stay quiet; tomorrow is a new key.
-    if (button === 'done') return { text: '✅ __NAME__: done for today.', mute: true }
+    if (button === 'done') return { text: '✅ __SQNAME__: done for today.', mute: true }
     const { snoozeMinutes } = await ctx.alerts.options(reminder)
     return { text: `⏰ Snoozed for ${String(snoozeMinutes)} min.`, snoozeMinutes }
   },

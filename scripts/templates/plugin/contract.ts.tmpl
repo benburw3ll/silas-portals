@@ -15,7 +15,7 @@ export const status = defineAction({
   name: '__ID__.status',
   label: 'Show the status',
   description:
-    "__NAME__'s status as one short line, and when it was worked out. Call it whenever the owner asks how __NAME__ stands.",
+    "__DQNAME__'s status as one short line, and when it was worked out. Call it whenever the owner asks how __DQNAME__ stands.",
   input: z.object({}),
   output: Summary,
 })
@@ -25,7 +25,7 @@ export const add = defineAction({
   name: '__ID__.add',
   label: 'Add one for today',
   description:
-    "Adds one to today's count in __NAME__ and returns the new status line. Call it when the owner says it happened again today.",
+    "Adds one to today's count in __DQNAME__ and returns the new status line. Call it when the owner says it happened again today.",
   input: z.object({}),
   output: Summary,
   mutates: true,
@@ -34,6 +34,6 @@ export const add = defineAction({
 
 export const updated = defineEvent({
   topic: '__ID__.updated',
-  description: 'Sent when __NAME__ changes, with the new state.',
+  description: 'Sent when __SQNAME__ changes, with the new state.',
   payload: Summary,
 })

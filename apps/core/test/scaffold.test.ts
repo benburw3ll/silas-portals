@@ -65,4 +65,17 @@ describe('a scaffolded portal', () => {
       await chat.stop()
     }
   })
+
+  it('keeps quotes, backslashes and ${ in its name and description as written', async () => {
+    const name = `Pat's "odd" \\ \`log\` \${x}`
+    const all = { command: true, alert: true, table: true, devOnly: true }
+    await scaffoldPlugin(dir, { id: 'odd', name, description: `${name} here.`, ...all })
+    const plugin = join(dir, 'odd')
+    expect(await checkDefinition(plugin, 'odd')).toEqual([])
+    const mod = (await import(pathToFileURL(join(plugin, 'server', 'index.ts')).href)) as {
+      default: PluginDef
+    }
+    expect(mod.default.manifest).toMatchObject({ name, description: `${name} here.` })
+    expect(mod.default.commands[0]?.description).toBe(`${name}'s status.`)
+  })
 })

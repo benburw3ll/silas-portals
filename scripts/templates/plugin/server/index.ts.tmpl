@@ -40,13 +40,13 @@ const summary = async (ctx: PluginContext) => {
 //#end
 //#if !table
 const summary = (ctx: PluginContext) =>
-  Promise.resolve({ message: 'Hello from __NAME__.', at: ctx.now().toISOString() })
+  Promise.resolve({ message: 'Hello from __SQNAME__.', at: ctx.now().toISOString() })
 //#end
 //#if command
 
 /** /__COMMAND__'s answer: the status, with a button that asks again. */
 const reply = (message: string): CommandReply => ({
-  text: `**__NAME__:** ${message}`,
+  text: `**__BTNAME__:** ${message}`,
   buttons: [[{ text: 'Refresh', command: '/__COMMAND__' }]],
 })
 //#end
@@ -95,7 +95,7 @@ export default definePlugin({
         // One alert a day (the key is the day): later runs answer "open" while it waits, send it
         // again once a Snooze has run out, and stay quiet after Done.
         await ctx.alerts.raise(reminder, ctx.dayOf(), {
-          text: '🔔 **__NAME__**: a reminder for today.',
+          text: '🔔 **__SQNAME__**: a reminder for today.',
           buttons: [
             [
               { text: 'Snooze', id: 'snooze' },
@@ -111,7 +111,7 @@ export default definePlugin({
   commands: [
     defineCommand({
       command: '__COMMAND__',
-      description: "__NAME__'s status.",
+      description: "__DQNAME__'s status.",
       run: async (_arg, ctx) => reply((await summary(ctx)).message),
     }),
   ],

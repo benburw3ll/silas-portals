@@ -50,6 +50,11 @@ const titleCase = (id: string) =>
 /** drizzle-kit's migration folder stamp, in UTC: 20260102030405. */
 const stamp = (at: Date) => at.toISOString().replace(/\D/g, '').slice(0, 14)
 
+/** Text for inside '…', "…" (and JSON) or `…`; prettier then picks the quotes. */
+const inSingleQuotes = (text: string) => text.replace(/[\\']/g, '\\$&')
+const inDoubleQuotes = (text: string) => JSON.stringify(text).slice(1, -1)
+const inBackticks = (text: string) => text.replace(/[\\`]|\$\{/g, '\\$&')
+
 export const fill = (template: string, vars: Readonly<Record<string, string>>): string =>
   template.replace(/__([A-Z]+)__/g, (match, key: string) => vars[key] ?? match)
 
@@ -102,11 +107,21 @@ export async function scaffoldPlugin(pluginsDir: string, opts: ScaffoldOptions):
     throw new ScaffoldError(`plugins/${id} already exists.`)
   }
   const name = opts.name ?? titleCase(id)
+  const description = opts.description ?? `${name}.`
+  if (/[\r\n]/.test(name + description)) {
+    throw new ScaffoldError('The name and the description are one line each.')
+  }
   const vars = {
     ID: id,
+    // As written, for comments and Markdown; escaped for each kind of string literal.
     NAME: name,
+    SQNAME: inSingleQuotes(name),
+    DQNAME: inDoubleQuotes(name),
+    BTNAME: inBackticks(name),
     FAMILY: opts.family ?? 'glass',
-    DESCRIPTION: opts.description ?? `${name}.`,
+    DESCRIPTION: description,
+    SQDESCRIPTION: inSingleQuotes(description),
+    DQDESCRIPTION: inDoubleQuotes(description),
     COMMAND: command,
     TABLE: command,
     STAMP: stamp(opts.now ?? new Date()),

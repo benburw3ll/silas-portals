@@ -36,7 +36,10 @@ describe('scaffoldPlugin', () => {
     expect(contract).toContain("name: 'sleep-log.status'")
     const ui = await readFile(join(dir, 'sleep-log', 'ui', 'index.tsx'), 'utf8')
     expect(ui).toContain('family="panel"')
-    expect(ui).toContain('title="Sleep Log"')
+    expect(ui).toContain('title={manifest.name}')
+    expect(await readFile(join(dir, 'sleep-log', 'manifest.ts'), 'utf8')).toContain(
+      "name: 'Sleep Log'",
+    )
   })
 
   it('adds a command, an alert, a table with its migration, and dev-only, when asked', async () => {
