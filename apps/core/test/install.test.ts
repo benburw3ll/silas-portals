@@ -43,6 +43,8 @@ async function makeBuild(dir: string, id: string): Promise<void> {
   await mkdir(join(dir, 'core'), { recursive: true })
   for (const file of STAGE_FILES) await writeFile(join(dir, file), `${id} ${file}`)
   await writeFile(join(dir, 'core', BUILD_FILE), JSON.stringify(stamp(id)))
+  // Each build its own shell, unless a test shares one (shareShell).
+  await writeFile(join(dir, SHELL_FILE), JSON.stringify({ id: `shell-${id}`, restartCore: true }))
 }
 
 const buildId = (dir: string): string => readBuild(join(dir, 'core')).id
@@ -387,6 +389,8 @@ function runningShell(healthy: (build: string) => boolean = () => true) {
 
 describe('a core-only install (#198)', () => {
   it('proves that only core\\ differs before it swaps core\\ alone', async () => {
+    expect(await notCoreOnly(opts.stage, opts.install)).toBe('the shell (SilasPortals.exe) changed')
+    await rm(join(opts.install, SHELL_FILE))
     expect(await notCoreOnly(opts.stage, opts.install)).toMatch(/installed shell has no shell/)
     await shareShell()
     expect(await notCoreOnly(opts.stage, opts.install)).toBeNull()
@@ -402,6 +406,13 @@ describe('a core-only install (#198)', () => {
       JSON.stringify({ id: 'shell-2', restartCore: true }),
     )
     expect(await notCoreOnly(opts.stage, opts.install)).toBe('the shell (SilasPortals.exe) changed')
+
+    // The same core build, but no shell stamp installed: not "nothing to do", a full install.
+    await makeBuild(opts.install, NEW)
+    await rm(join(opts.install, SHELL_FILE))
+    const { sys, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(calls).toEqual(['quit', 'start'])
   })
 
   it('swaps core\\ while the shell runs, and --rollback puts the previous build back', async () => {
@@ -458,6 +469,20 @@ describe('a core-only install (#198)', () => {
     expect(buildId(opts.install)).toBe(NEW)
     expect(said.at(-1)).toContain('already migrated the database (core/0001_next)')
     await expect(rollback(opts, fakeSystem().sys)).rejects.toThrow(/Can't roll back/)
+  })
+
+  it('changes nothing when core starts again while it is held', async () => {
+    await shareShell()
+    // A shell that lets the hold lapse: core is back by the check made just before the swap.
+    let looks = 0
+    const { sys } = runningShell()
+    sys.coreRunning = () => Promise.resolve(++looks > 1)
+    await expect(install(opts, sys)).rejects.toThrow(
+      /couldn't be swapped \(core started again while it was held\), so nothing was changed/,
+    )
+    expect(buildId(opts.install)).toBe(OLD)
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
+    expect(await leftovers()).toEqual([])
   })
 
   it("does the full install when the running shell doesn't stop core", async () => {

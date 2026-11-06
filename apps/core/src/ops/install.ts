@@ -743,13 +743,15 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     installed = buildIn(dir)
     const stagedShell = await readShell(stage)
     const installedShell = await readShell(dir)
-    // An install with no stamp is from before builds had one, so it differs. One with no shell
-    // stamp is judged by its core, as before stamps.
+    // An install with no stamp is from before builds had one, so it differs. So does one whose
+    // shell isn't proven the same: no shell.json on either side counts as another shell.
     if (
       installed !== null &&
       installed.id !== DEV_BUILD.id &&
       sameBuild(staged, installed) &&
-      (stagedShell === null || installedShell === null || stagedShell.id === installedShell.id)
+      stagedShell !== null &&
+      installedShell !== null &&
+      stagedShell.id === installedShell.id
     ) {
       // Nothing to swap. A run that was cut off after its swap leaves the app stopped, though.
       await tidy(f.fresh)

@@ -88,12 +88,30 @@ fn supervise(app: &AppHandle) {
     // reads once and clears; nothing writes it down.
     let token = win::random::token();
     let mut failures = 0;
+    let mut said_missing = false;
     while !proc.stopping.load(Ordering::SeqCst) {
         wait_while_held(app, &config.hold_file(), &proc);
         if proc.stopping.load(Ordering::SeqCst) {
             break;
         }
-        tray::set_status(app, "Core: starting");
+        // This start answers any restart asked for before it (also one asked while core was
+        // held): only a restart asked while this core runs skips the next backoff.
+        proc.restarting.store(false, Ordering::SeqCst);
+        if config.core.is_file() {
+            said_missing = false;
+            tray::set_status(app, "Core: starting");
+        } else {
+            // Only an install cut off between its two renames of core\ leaves this (#198).
+            tray::set_status(app, "Core: missing, run the install again");
+            if !said_missing {
+                error!(
+                    "core isn't at {}: an install was probably cut off while it swapped core\\. \
+                     Run the install line again (docs/install.md): it puts core\\ back first",
+                    config.core.display()
+                );
+                said_missing = true;
+            }
+        }
         let started = Instant::now();
         match spawn(&config, &token) {
             Ok(mut child) => {
@@ -282,7 +300,8 @@ pub fn restart(app: &AppHandle) {
         proc.restarting.store(true, Ordering::SeqCst);
         drop(proc.stdin.lock().unwrap_or_else(|e| e.into_inner()).take());
         if pid == 0 {
-            // Between two starts: the supervisor's next start comes at once.
+            // Between two starts: the supervisor's next start comes at once (it cuts a backoff
+            // short), and clears the request when it starts core.
             return;
         }
         let deadline = Instant::now() + STOP_TIMEOUT;
