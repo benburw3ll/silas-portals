@@ -471,10 +471,10 @@ describe('Plugin commands (ADR-0014)', () => {
     expect(t.fakeAi.requests).toHaveLength(1)
   })
 
-  it('lists plugin commands in /help', async () => {
+  it('lists each portal in /help with its one line and its commands', async () => {
     const { say } = await setup()
     expect((await say('/help'))?.text).toContain(
-      '\n\n<b>Widgets</b>\n/echo — Repeats what you send it.',
+      '\n\n<b>Portals</b>\n<b>Example</b> — A fixture plugin that exercises the SDK. Loaded only in dev and tests.\n/echo — Repeats what you send it.',
     )
   })
 

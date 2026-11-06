@@ -13,6 +13,7 @@ import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import type { TelegramService } from './telegram/service.ts'
+import { syncMenu, type MenuSync } from './telegram/menu.ts'
 import { createTelegram, createTelegramClient } from './telegram/setup.ts'
 import { TelegramStore } from './telegram/store.ts'
 import { ADMIN } from './auth/scopes.ts'
@@ -47,7 +48,7 @@ import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
 import { SecretStore } from './secrets/store.ts'
 import { dayKey } from './time.ts'
-import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from './version.ts'
+import { API_VERSION, APP_VERSION, BUILD, DEV_BUILD, type BuildInfo } from './version.ts'
 
 /** Incoming event-socket messages are small subscribe/unsubscribe requests. */
 const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024
@@ -73,6 +74,8 @@ export interface RunningCore {
   build: BuildStart
   /** Whether this start said Silas is back (#195), once it has decided; it never rejects. */
   back: Promise<Awaited<ReturnType<typeof sayBack>>>
+  /** What this start did about the bot's profile and menu (#203), once done; it never rejects. */
+  menu: Promise<MenuSync>
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -153,6 +156,7 @@ async function startLocked(
   let plugins: PluginHost
   let assistant: Assistant
   let telegram: TelegramService
+  let telegramClient: TelegramClient
   let alerts: AlertService
   let telegramStore: TelegramStore
   let assistantName: () => string
@@ -209,7 +213,7 @@ async function startLocked(
       { client: config.aiClient, key: config.aiKey, ledger: ai.budget.ledgerKind },
       'AI ready',
     )
-    const telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
+    telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     telegramStore = new TelegramStore(db)
     alerts = new AlertService({
       defs: [...registry.alerts, BACK_ALERT],
@@ -335,6 +339,20 @@ async function startLocked(
     signal: backStop.signal,
     ...(opts.backSettleMs === undefined ? {} : { settleMs: opts.backSettleMs, tickMs: 10 }),
   })
+  // The bot's profile and menu follow the portals (#203): set once the poller is up, and only
+  // what changed since core last set it. Not awaited either.
+  const menu = syncMenu({
+    client: telegramClient,
+    store: telegramStore,
+    bot: { key: config.telegramKey, client: config.telegramClient },
+    name: assistant.store.updatedAt === null ? null : assistant.store.get().name,
+    plugins: registry.plugins,
+    dev: config.devPlugins || (opts.build ?? BUILD).id === DEV_BUILD.id,
+    telegram,
+    log,
+    signal: backStop.signal,
+    ...(opts.backSettleMs === undefined ? {} : { settleMs: opts.backSettleMs, tickMs: 10 }),
+  })
 
   await writeCoreFile(paths.coreFile, {
     port,
@@ -372,7 +390,7 @@ async function startLocked(
       // A send stuck inside Telegram must not hold the quit up: two seconds at most.
       let backTimer: NodeJS.Timeout | undefined
       await Promise.race([
-        back,
+        Promise.all([back, menu]),
         new Promise((resolve) => {
           backTimer = setTimeout(resolve, 2_000)
         }),
@@ -415,6 +433,7 @@ async function startLocked(
     switches,
     build,
     back,
+    menu,
     stop,
   }
 }
