@@ -57,10 +57,12 @@ const IMMUTABLE = 'public, max-age=31536000, immutable'
  */
 export function cspFor(port: number, html = ''): string {
   const core = `127.0.0.1:${String(port)}`
+  // A browser hashes a block's text as parsed, and the HTML parser turns CRLF and lone CR into LF,
+  // so a dist built with Windows line endings must be hashed the same way.
   const styles = [...html.matchAll(/<style(?:\s[^>]*)?>([\s\S]*?)<\/style>/gi)].map(
     (m) =>
       `'sha256-${createHash('sha256')
-        .update(m[1] ?? '')
+        .update((m[1] ?? '').replace(/\r\n?/g, '\n'))
         .digest('base64')}'`,
   )
   return [
@@ -161,10 +163,9 @@ export function serveUi(app: Hono, opts: UiOptions): void {
       'cache-control': cacheControl,
       'x-content-type-options': 'nosniff',
     }
-    if (csp !== '') {
-      headers['content-security-policy'] = csp
-      headers['referrer-policy'] = 'no-referrer'
-    }
+    // Only headers the proof covers (or that the shell sets itself, as nosniff): anything else
+    // would be dropped by the shell, or passed on unchecked.
+    if (csp !== '') headers['content-security-policy'] = csp
     // A HEAD answer has the GET answer's headers and no body; the proof covers what is sent.
     const sent = c.req.method === 'HEAD' ? new Uint8Array() : new Uint8Array(body)
     const nonce = c.req.header(NONCE_HEADER)

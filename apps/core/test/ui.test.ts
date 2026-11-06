@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hostOriginGuard } from '../src/http/middleware/host-origin.ts'
-import { cspFor, NONCE_HEADER, PROOF_HEADER, serveUi, uiFile } from '../src/http/ui.ts'
+import { cspFor, NONCE_HEADER, PROOF_HEADER, serveUi, uiFile, uiProof } from '../src/http/ui.ts'
 
 const PORT = 45679
 const KEY = 'k'.repeat(43)
@@ -53,6 +53,12 @@ describe('core serves the UI', () => {
     expect(csp).toContain(`style-src 'self' 'sha256-${hash}'`)
     expect(csp).not.toContain('unsafe-inline')
     expect(cspFor(PORT)).toContain("style-src 'self';")
+    // A dist with Windows line endings: the browser hashes the parsed text, with LF.
+    const lf = 'body {\n  margin: 0;\n}\n'
+    const lfHash = createHash('sha256').update(lf).digest('base64')
+    expect(cspFor(PORT, `<style>${lf.replaceAll('\n', '\r\n')}</style>`)).toContain(
+      `'sha256-${lfHash}'`,
+    )
   })
 
   it('caches hashed assets for good', async () => {
@@ -117,5 +123,18 @@ describe('core serves the UI', () => {
     expect((await get('/hub.html', { [NONCE_HEADER]: 'short' })).headers.has(PROOF_HEADER)).toBe(
       false,
     )
+  })
+
+  it('signs as the shell checks: the vector apps/desktop/src-tauri/src/core_api.rs pins too', () => {
+    const proof = uiProof('wb_secret', {
+      nonce: 'n'.repeat(32),
+      path: '/hub.html',
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      cacheControl: 'no-cache',
+      csp: "default-src 'self'",
+      body: new TextEncoder().encode('<p>hi</p>'),
+    })
+    expect(proof).toBe('0915c2d0fa654a5f7ce3feedba2f3bdd9cc0458f3563be855f109a3d868dacf7')
   })
 })

@@ -425,7 +425,8 @@ mod tests {
 
     #[test]
     fn signs_ui_files_as_core_does() {
-        // The same inputs give this proof in apps/core/src/http/ui.ts (uiProof).
+        // The same inputs give this proof in apps/core/src/http/ui.ts (uiProof), and
+        // apps/core/test/ui.test.ts pins the same literal.
         let file = UiFile {
             status: 200,
             content_type: "text/html; charset=utf-8".into(),

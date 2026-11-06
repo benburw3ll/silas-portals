@@ -9,7 +9,7 @@
 
 - The shell embedded `apps/ui/dist` (`frontendDist` in `apps/desktop/src-tauri/tauri.conf.json`). A widget's React code is compiled into that UI, so every change to how a widget looks needed a Rust build and a full install that stops the shell.
 - Since #198 a build that differs only in `core\` installs in seconds while the shell runs (`shell.json`, `core.hold`, `--restart-core`).
-- Core listens on `127.0.0.1` only, refuses any Host but its own loopback address and any Origin but the app's (`http://tauri.localhost`) and dev servers. Each window gets its own token in an init script (`window.__WB__`); the hub's is admin.
+- Core listens on `127.0.0.1` only, refuses any Host but `127.0.0.1:<port>` and `localhost:<port>`, and any Origin but the app's (`http://tauri.localhost`) and dev servers. Each window gets its own token in an init script (`window.__WB__`); the hub's is admin.
 - A page in a shell window has that window's Tauri IPC: the widget commands for a widget window (`capabilities/widget.json`), none for the hub. Whatever loads in a window gets them.
 - Core binds a free port at each start. While core is down or restarting, any local program could bind that port and answer in its place.
 
@@ -19,7 +19,7 @@
 
 **The windows keep the app's origin.** The shell answers the app's own protocol (`tauri`, `http://tauri.localhost` on Windows) itself, in place of Tauri's built-in handler (`apps/desktop/src-tauri/src/ui.rs`), and fetches each file from core. So the window URLs, their capabilities (local, no remote URL), core's allowed origins and the tokens in init scripts don't change.
 
-**Only the shell's own core.** The shell asks core for a file only while that core runs (the one it started and found healthy), and with a fresh nonce each time. Core answers with an HMAC-SHA256 over the nonce, the path, the status, the content type, the caching, the content security policy and the body, keyed with the bootstrap token the shell gave it at spawn, which never leaves the two processes. The shell checks it with Windows' CNG and relays only those headers. Anything unsigned, wrongly signed, cut off or chunked is refused.
+**Only the shell's own core.** The shell asks core for a file only while that core runs (the one it started and found healthy), and with a fresh nonce each time. Core answers with an HMAC-SHA256 over the nonce, the path, the status, the content type, the caching, the content security policy and the body, keyed with the bootstrap token the shell gave it at spawn. The token is never sent over the socket; it sits in core's environment from spawn until core reads and deletes it at start (`main.ts`), and in `pnpm dev`, which has no shell, Vite's `/__wb/boot` hands it to the dev pages. It was already core's admin token, so a program running as the same user that could read it could already do more with it: signing widens nothing. The shell checks the proof with Windows' CNG and relays only the signed headers. Anything unsigned, wrongly signed, cut off or chunked is refused.
 
 **One policy, from core.** Every page carries core's content security policy: scripts, styles, fonts and images from the page's own origin, the page's own `<style>` blocks by their hashes (where Tauri gave them nonces), connections to its origin and to `127.0.0.1:<this core's port>` only, no objects, no base or form targets. It is the embedded UI's effective policy with the port pinned. A page without one is refused. Core owns it, so a UI that needs a change to it still installs without a Rust build, and the smoke test fails on any violation.
 
@@ -29,16 +29,16 @@
 
 ## What a page can reach, served vs embedded
 
-|                           | Embedded (before)                                          | Served by core (now)                                           |
-| ------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------- |
-| Origin                    | `http://tauri.localhost`                                   | The same                                                       |
-| Where the bytes come from | The exe                                                    | The shell's own running core, each answer signed for the shell |
-| Tauri IPC                 | The window's capability                                    | The same: widgets their four commands, the hub none            |
-| Token                     | `window.__WB__`, per window                                | The same                                                       |
-| Connections               | Any `127.0.0.1` port, http and ws                          | Its origin and this core's port only                           |
-| Scripts and styles        | The exe's files; inline `<style>` blocks by Tauri's nonces | Core's files; inline `<style>` blocks by their hashes          |
-| Images and fonts          | Its origin, and `data:` images                             | The same                                                       |
-| While core is down        | The page loads; its calls fail                             | The fallback page from the exe; no calls                       |
+|                           | Embedded (before)                                          | Served by core (now)                                                                                       |
+| ------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Origin                    | `http://tauri.localhost`                                   | The same                                                                                                   |
+| Where the bytes come from | The exe                                                    | The shell's own running core, each answer signed for the shell                                             |
+| Tauri IPC                 | The window's capability                                    | The same: widgets their four commands, the hub none                                                        |
+| Token                     | `window.__WB__`, per window                                | The same                                                                                                   |
+| Connections               | Any `127.0.0.1` port, http and ws                          | Its origin and this core's port only                                                                       |
+| Scripts and styles        | The exe's files; inline `<style>` blocks by Tauri's nonces | Core's files; inline `<style>` blocks by their hashes                                                      |
+| Images and fonts          | Its origin, and `data:` images                             | The same                                                                                                   |
+| While core is down        | The page loads; its calls fail                             | The fallback page from the exe; it asks only the shell (a `HEAD` for its own page each second), never core |
 
 ## Consequences
 
