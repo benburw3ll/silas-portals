@@ -6,6 +6,14 @@ import { assertQualifiedName } from './names.ts'
 
 /** Like an action's default limit (`DEFAULT_ACTION_TIMEOUT_MS`). */
 export const DEFAULT_LISTENER_TIMEOUT_MS = 30_000
+/** A listener's time limit is a whole number of ms from 1 up to this (10 minutes, like a job's). */
+export const MAX_LISTENER_TIMEOUT_MS = 10 * 60_000
+
+/** Problems with a listener's time limit, for defineListener and core's registry. */
+export const listenerTimeoutProblem = (ms: number): string | null =>
+  Number.isInteger(ms) && ms >= 1 && ms <= MAX_LISTENER_TIMEOUT_MS
+    ? null
+    : `timeoutMs must be a whole number of ms from 1 to ${String(MAX_LISTENER_TIMEOUT_MS)}`
 
 /**
  * An event as a listener gets it. `payload` is `unknown`: core checked it against the emitter's
@@ -50,10 +58,13 @@ export function defineListener(def: {
   run: (event: ListenerEvent, ctx: ListenerContext) => void | Promise<void>
 }): ListenerDef {
   assertQualifiedName('Listener topic', def.topic)
+  const timeoutMs = def.timeoutMs ?? DEFAULT_LISTENER_TIMEOUT_MS
+  const wrong = listenerTimeoutProblem(timeoutMs)
+  if (wrong !== null) throw new Error(`Listener on "${def.topic}": ${wrong}.`)
   const { run, ...rest } = def
   return {
     ...rest,
-    timeoutMs: def.timeoutMs ?? DEFAULT_LISTENER_TIMEOUT_MS,
+    timeoutMs,
     run: async (event, ctx) => {
       await run(event, ctx)
     },

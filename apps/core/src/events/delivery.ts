@@ -17,6 +17,8 @@ export const MAX_FAILURES = 10
 export const PAUSE_MS = 10 * 60_000
 /** At most one warning a minute per subscriber about dropped or too-deep events. */
 export const WARN_EVERY_MS = 60_000
+/** The longest a timed-out run is waited for before the next event starts. */
+const MAX_GRACE_MS = 5_000
 
 export interface Subscriber {
   /** Whose code runs: a plugin's id, or "core" for core's own (#109's automations). */
@@ -164,6 +166,9 @@ export class Delivery {
         if (event === undefined) break
         await this.#runOne(queue, event)
       }
+    } catch (err) {
+      // #runOne never throws; this keeps a bug here from becoming an unhandled rejection.
+      this.#log.error({ listener: queue.sub.name, error: (err as Error).name }, 'delivery failed')
     } finally {
       queue.running = false
     }
@@ -172,13 +177,20 @@ export class Delivery {
   /** Runs one event; never throws. */
   async #runOne(queue: Queue, event: BusEvent): Promise<void> {
     const { sub } = queue
-    const signal = AbortSignal.any([AbortSignal.timeout(sub.timeoutMs), this.#stop.signal])
+    let signal = this.#stop.signal
+    let running: Promise<void> | undefined
     try {
-      await abortable(sub.run(event, signal), signal)
+      signal = AbortSignal.any([AbortSignal.timeout(sub.timeoutMs), this.#stop.signal])
+      running = sub.run(event, signal)
+      await abortable(running, signal)
       queue.failures = 0
     } catch (err) {
       if (this.#stop.signal.aborted) return
       queue.failures += 1
+      // Past its time limit, a run that ignores its signal gets as long again (5 s at most) to
+      // end before the next event starts, so events stay one at a time when they can.
+      const late = timedOut(signal) && running !== undefined
+      const ended = late ? await this.#settles(running, sub.timeoutMs) : true
       // The error's name only: its message could quote the payload.
       const error = err instanceof Error ? err.name : typeof err
       this.#log.warn(
@@ -187,7 +199,8 @@ export class Delivery {
           listener: sub.name,
           topic: event.topic,
           error,
-          timeout: timedOut(signal),
+          timeout: late,
+          ...(ended ? {} : { stillRunning: true }),
         },
         'listener failed; the event is dropped for it',
       )
@@ -205,6 +218,23 @@ export class Delivery {
           'listener paused after failing in a row',
         )
       }
+    }
+  }
+
+  /** Whether `run` settles within `ms` (5 s at most), or before core stops. */
+  async #settles(run: Promise<void> | undefined, ms: number): Promise<boolean> {
+    const grace = AbortSignal.any([
+      AbortSignal.timeout(Math.min(ms, MAX_GRACE_MS)),
+      this.#stop.signal,
+    ])
+    try {
+      await abortable(
+        (run ?? Promise.resolve()).catch(() => undefined),
+        grace,
+      )
+      return true
+    } catch {
+      return false
     }
   }
 }

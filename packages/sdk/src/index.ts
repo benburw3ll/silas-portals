@@ -101,6 +101,8 @@ export {
 export {
   DEFAULT_LISTENER_TIMEOUT_MS,
   defineListener,
+  listenerTimeoutProblem,
+  MAX_LISTENER_TIMEOUT_MS,
   type ListenerContext,
   type ListenerDef,
   type ListenerEvent,

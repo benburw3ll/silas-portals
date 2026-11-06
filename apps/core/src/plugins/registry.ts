@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import {
   COMMAND_NAME,
   isNamedEvent,
+  listenerTimeoutProblem,
   listensProblems,
   masterProblems,
   namedEventProblems,
@@ -212,6 +213,8 @@ export class PluginRegistry {
         if (!mine && !listens.includes(def.topic)) {
           fail(`listener on "${def.topic}": add the topic to the manifest's "listens" first`)
         }
+        const slow = listenerTimeoutProblem(def.timeoutMs)
+        if (slow !== null) fail(`listener on "${def.topic}": ${slow}`)
         listening.push({ pluginId: id, def })
       }
       for (const job of jobs) {

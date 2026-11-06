@@ -1,3 +1,4 @@
+import { isNamedEvent } from './event.ts'
 import type { PortalMaster } from './master.ts'
 import { MAX_NAME_LENGTH, ownerOf, PLUGIN_ID, QUALIFIED_NAME } from './names.ts'
 
@@ -65,6 +66,9 @@ export function listensProblems(id: string, listens: readonly string[]): string[
       problems.push(`"${topic}" in listens must be an exact topic like "ring.ding", no wildcards`)
     } else if (ownerOf(topic) === id) {
       problems.push(`"${topic}" in listens is its own event; listen to it without listing it`)
+    } else if (!isNamedEvent(topic)) {
+      // "<id>.updated" serves its own portal's widget and may carry what that shows (ADR-0026).
+      problems.push(`"${topic}" in listens is a widget event; listen to a named event instead`)
     } else if (seen.has(topic)) {
       problems.push(`"${topic}" is in listens twice`)
     }

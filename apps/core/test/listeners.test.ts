@@ -290,6 +290,15 @@ describe('listens checks', () => {
     ).toThrow(/add the topic to the manifest's "listens"/)
     expect(() => manifest('beta', ['alpha.*'])).toThrow(/no wildcards/)
     expect(() => manifest('beta', ['beta.own'])).toThrow(/its own event/)
+    expect(() => manifest('beta', ['alpha.updated'])).toThrow(/widget event/)
+    expect(() =>
+      defineListener({
+        topic: 'alpha.sent',
+        description: 'x',
+        timeoutMs: -1,
+        run: () => undefined,
+      }),
+    ).toThrow(/timeoutMs/)
   })
 
   it('finds unknown topics across plugins, and resolves aliases', () => {
