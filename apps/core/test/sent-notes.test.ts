@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { NOTE_TTL_MS } from '../src/assistant/notes.ts'
+import { RECENT_MS } from '../src/assistant/select.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -78,7 +79,7 @@ describe('what Silas sent joins the conversation (#208)', () => {
     ])
   })
 
-  it('notes no send that surely failed, drops a note after its time, and never pushes out the last turn', async () => {
+  it('notes no send that surely failed, and drops a note after its time', async () => {
     const t = await owned()
     const memory = new ChatMemory(t.db)
     const notes = async (now?: Date) =>
@@ -96,13 +97,94 @@ describe('what Silas sent joins the conversation (#208)', () => {
 
     // A note is gone after NOTE_TTL_MS (two hours).
     expect(await notes(new Date(Date.now() + NOTE_TTL_MS + 60_000))).toEqual([])
+  })
 
-    // Notes count toward the limit, but the owner's last question and answer always stay.
-    const at = new Date()
-    await memory.remember('telegram', 'other', 'question', 'answer', 2, at)
-    for (const n of [1, 2, 3, 4, 5])
-      await memory.note('telegram', 'other', `note ${String(n)}`, 2, at)
-    const kept = await memory.recent('telegram', 'other', 2, at)
-    expect(kept.map((r) => r.text)).toEqual(['question', 'answer', 'note 4', 'note 5'])
+  it('notes an alert held for quiet hours only once it goes, and the summary of the rest', async () => {
+    let clock = new Date('2026-03-01T23:00:00.000Z')
+    const t = await testApp({ respond: () => ({ text: 'Done.' }), now: () => clock })
+    await t.telegramStore.update({ mode: 'on', chatId: CHAT })
+    await t.alerts.updateDelivery({ quietHours: { start: '22:00', end: '07:00' } })
+    const notes = async () =>
+      (await new ChatMemory(t.db).recent('telegram', String(CHAT), 6)).map((r) => r.text)
+    // The newest key waits; the older one is folded into the summary.
+    expect(await nudge(t, 'early')).toBe('snoozed')
+    expect(await nudge(t, 'late')).toBe('snoozed')
+    expect(await notes()).toEqual([])
+    clock = new Date('2026-03-02T07:00:05.000Z')
+    await t.alerts.tick()
+    expect(await notes()).toEqual([
+      expect.stringMatching(/^alert “Example reminder” from Example: .*"late"/),
+      expect.stringMatching(/^summary of alerts held back: 🔕 1 more alert came in/),
+    ])
+  })
+
+  it('a burst of alerts hides turns only while its notes last, and never the last turn', async () => {
+    const t = await owned()
+    const memory = new ChatMemory(t.db)
+    const t0 = Date.now()
+    const at = (minutes: number) => new Date(t0 + minutes * 60_000)
+    const kept = async (turns: number, minutes: number, chat = 'burst') =>
+      (await memory.recent('telegram', chat, turns, at(minutes))).map((r) => r.text)
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      await memory.remember('telegram', 'burst', `q${String(n)}`, `a${String(n)}`, 6, at(n))
+    }
+    for (let n = 1; n <= 10; n++) {
+      await memory.note('telegram', 'burst', `motion ${String(n)}`, 6, at(10 + n))
+    }
+    // The newest `memoryTurns` notes share the budget of 12 rows; the last turn always stays.
+    expect(await kept(6, 21)).toEqual([
+      'q4',
+      'a4',
+      'q5',
+      'a5',
+      'q6',
+      'a6',
+      ...[5, 6, 7, 8, 9, 10].map((n) => `motion ${String(n)}`),
+    ])
+    // Three hours on the notes have expired, and every turn is back.
+    expect(await kept(6, 200)).toEqual([
+      'q1',
+      'a1',
+      'q2',
+      'a2',
+      'q3',
+      'a3',
+      'q4',
+      'a4',
+      'q5',
+      'a5',
+      'q6',
+      'a6',
+    ])
+
+    // With one turn remembered, the note since it still comes along.
+    await memory.remember('telegram', 'one', 'question', 'answer', 1, at(0))
+    await memory.note('telegram', 'one', 'doorbell', 1, at(1))
+    expect(await kept(1, 2, 'one')).toEqual(['question', 'answer', 'doorbell'])
+  })
+
+  it("a follow-up keeps the last turn's portals, with those of the portals that sent something since", async () => {
+    const t = await owned()
+    const memory = new ChatMemory(t.db)
+    const t0 = Date.now()
+    const at = (minutes: number) => new Date(t0 + minutes * 60_000)
+    const followUp = (minutes: number) => memory.followUp('telegram', 'c', at(minutes), RECENT_MS)
+    await memory.remember('telegram', 'c', 'what is for dinner?', 'Pasta.', 6, at(0), ['meal'])
+    await memory.note(
+      'telegram',
+      'c',
+      'alert “Doorbell” from Ring: someone is at the door',
+      6,
+      at(1),
+      'ring',
+    )
+    expect(await followUp(2)).toEqual(['meal', 'ring'])
+    // A turn that left none still means every portal.
+    await memory.remember('telegram', 'c', 'hello', 'Hi.', 6, at(3))
+    await memory.note('telegram', 'c', 'alert “Doorbell” from Ring: again', 6, at(4), 'ring')
+    expect(await followUp(5)).toEqual([])
+    // Past RECENT_MS for the turn, the note alone; past it for both, nothing.
+    expect(await followUp(13.5)).toEqual(['ring'])
+    expect(await followUp(30)).toBeNull()
   })
 })

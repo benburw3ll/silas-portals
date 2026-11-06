@@ -12,8 +12,9 @@
 // that surely did not land (ADR-0024) is tried once more after ALERT_RETRY_MS, unless the alert
 // has expired by then; one that may have landed counts as sent and is never resent. With no
 // quiet hours and no ceiling set, alerts go as they always did. The `core.alerts` job ticks
-// every 10 seconds to send what waits. An alert, a resolve's line or the summary that counts as
-// sent joins the owner's conversation as a note (#208); one held or dropped makes none.
+// every 10 seconds to send what waits. A portal's alert, its resolve line or the summary that
+// counts as sent joins the owner's conversation as a note (#208); one held or dropped makes
+// none, and neither do core's own alerts (core.back).
 import {
   ActionError,
   ALERT_BUTTON_ID,
@@ -310,7 +311,7 @@ export class AlertService implements AlertButtons {
           'an alert may have been sent; kept as sent',
         )
         await this.#sent(delivery, now, def.name, key, id)
-        await this.#noted(chat, alertNote(def, 'alert', message))
+        await this.#notedAlert(chat, def, 'alert', message)
         return this.#logged(def, 'sent')
       }
       await this.#store.restore(id, previous)
@@ -350,15 +351,39 @@ export class AlertService implements AlertButtons {
       return this.#logged(def, 'failed')
     }
     await this.#sent(delivery, now, def.name, key, id)
-    await this.#noted(chat, alertNote(def, 'alert', message))
+    await this.#notedAlert(chat, def, 'alert', message)
     return this.#logged(def, 'sent')
   }
 
   /** What went joins the owner's conversation (#208). Never throws, nor logs the words. */
   async #noted(chat: number, note: SentNote): Promise<void> {
-    await this.#noteSent?.(chat, note).catch((err: unknown) => {
+    try {
+      await this.#noteSent?.(chat, note)
+    } catch (err) {
       const error = err instanceof Error ? err.name : typeof err
       this.#log.warn({ kind: note.kind, portal: note.portal, error }, 'could not note an alert')
+    }
+  }
+
+  /**
+   * A portal's alert, or its end, as a note. Core's own (core.back) and those nothing answers
+   * make none: news about the hub, not something a follow-up refers to.
+   */
+  async #notedAlert(
+    chat: number,
+    def: AlertDef,
+    kind: 'alert' | 'alert-end',
+    message: Pick<AlertMessage, 'text' | 'buttons' | 'photo'>,
+  ): Promise<void> {
+    const portal = ownerOf(def.name)
+    if (portal === 'core' || this.#closeOnSend.has(def.name)) return
+    await this.#noted(chat, {
+      kind,
+      portal,
+      about: def.title,
+      text: message.text,
+      buttons: (message.buttons ?? []).flat().map((b) => b.text),
+      photo: message.photo !== undefined,
     })
   }
 
@@ -434,7 +459,7 @@ export class AlertService implements AlertButtons {
       this.#outbox.noteSent(now.getTime())
       await this.#outbox.save(now)
     }
-    if (sent) await this.#noted(chat, alertNote(def, 'alert-end', { text }))
+    if (sent) await this.#notedAlert(chat, def, 'alert-end', { text })
   }
 
   /**
@@ -873,22 +898,6 @@ export function alertsJob(alerts: AlertService): ScheduledJob {
     timeoutMs: 5 * 60_000,
     quiet: true,
     run: () => alerts.tick(),
-  }
-}
-
-/** An alert, or its end, as the owner's conversation keeps it (#208). */
-function alertNote(
-  def: AlertDef,
-  kind: 'alert' | 'alert-end',
-  message: Pick<AlertMessage, 'text' | 'buttons' | 'photo'>,
-): SentNote {
-  return {
-    kind,
-    portal: ownerOf(def.name),
-    about: def.title,
-    text: message.text,
-    buttons: (message.buttons ?? []).flat().map((b) => b.text),
-    photo: message.photo !== undefined,
   }
 }
 

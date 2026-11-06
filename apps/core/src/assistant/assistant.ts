@@ -279,7 +279,8 @@ export class Assistant {
 
   /**
    * The portals a message touches (select.ts): named in it or in the message it replies to, left
-   * by the chat's last turn under RECENT_MS ago, or picked by the router. Once per message.
+   * by the chat's last turn under RECENT_MS ago (with those of the portals that sent something
+   * since, #208), or picked by the router. Once per message.
    */
   async #select(
     channel: Channel,
@@ -291,15 +292,13 @@ export class Assistant {
     signal: AbortSignal,
   ): Promise<Selection> {
     const portals = portalsOf(this.#groups(settings), this.#host.registry.plugins)
-    const last = await this.#memory.lastPortals(channel, chat)
-    const ago = last === null ? -1 : at.getTime() - last.at.getTime()
     const said = opts.quoted === undefined ? text : `${opts.quoted}\n${text}`
     return await touchedPortals({
       text,
       ...(opts.quoted === undefined ? {} : { quoted: opts.quoted }),
       portals,
       terms: await this.#terms.get(),
-      recent: last !== null && ago >= 0 && ago < RECENT_MS ? last.ids : null,
+      recent: await this.#memory.followUp(channel, chat, at, RECENT_MS),
       think: opts.think === true,
       // #141 (low-budget mode) isn't built yet: off.
       lowBudget: false,
