@@ -106,7 +106,28 @@ describe('cleanSettings (v0.1’s clean())', () => {
     expect(limits('', null)).toEqual({ asksPerDay: 1, memoryTurns: 0 })
     expect(
       cleanSettings({ model: { maxTokens: 100, model: 'gpt', effort: 'max' } }, TODAY).model,
-    ).toEqual({ model: 'claude-sonnet-5-5', effort: 'max', maxTokens: 1024 })
+    ).toEqual({
+      chat: 'claude-haiku-5-5',
+      escalation: 'claude-sonnet-5-5',
+      effort: 'max',
+      maxTokens: 1024,
+    })
+  })
+
+  it('reads a row from before routing: its one model becomes the escalation model', () => {
+    const s = cleanSettings({ model: { model: 'claude-opus-5-5', effort: 'high' } }, TODAY)
+    expect(s.model).toEqual({
+      chat: 'claude-haiku-5-5',
+      escalation: 'claude-opus-5-5',
+      effort: 'high',
+      maxTokens: 4096,
+    })
+    expect(s.escalation).toMatchObject({ on: true, longChars: 600, sticky: true })
+    const e = cleanSettings(
+      { escalation: { on: false, words: [' Plan ', 'plan', '', 7], longChars: 1, sticky: 'x' } },
+      TODAY,
+    ).escalation
+    expect(e).toEqual({ on: false, words: ['Plan', '7'], longChars: 50, sticky: true })
   })
 
   it('cleans rules: ids, one line, length, count, source and date', () => {
@@ -158,7 +179,12 @@ describe('cleanSettings (v0.1’s clean())', () => {
       ['default-2', 'default'],
     ])
     expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6 })
-    expect(s.model).toEqual({ model: 'claude-sonnet-5-5', effort: 'low', maxTokens: 4096 })
+    expect(s.model).toEqual({
+      chat: 'claude-haiku-5-5',
+      escalation: 'claude-sonnet-5-5',
+      effort: 'low',
+      maxTokens: 4096,
+    })
     expect(s.aboutMe).toBe(false)
     expect([s.name, s.voice]).toEqual(['Silas', ''])
   })

@@ -3,7 +3,7 @@
 // shows exactly the prompt the tool loop sends. Telegram and the hub's "Try it" box are channels;
 // each chat in a channel has its own memory, and the daily limit counts them all.
 import type Anthropic from '@anthropic-ai/sdk'
-import type { OwnerProfile } from '@silas/sdk'
+import type { AiModel, OwnerProfile } from '@silas/sdk'
 import type { AiService } from '../ai/service.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -19,6 +19,7 @@ import {
   userTurn,
   type ToolGroup,
 } from './prompt.ts'
+import { routeTurn, shouldRetry, type Route, type RouteReason } from './route.ts'
 import type { AssistantSettings } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
@@ -37,6 +38,12 @@ export interface AssistantView extends AssistantPrompt {
   coreRules: string[]
   /** How a message reaches Claude, shown with the time now and a placeholder. */
   userTurn: string
+}
+
+/** A turn's result, with the model that gave the answer and why; null when no AI ran. */
+export interface AskResult extends TurnResult {
+  model: AiModel | null
+  reason: RouteReason | null
 }
 
 /** Where a message came from: a Telegram chat, or the hub's "Try it" box. */
@@ -120,8 +127,12 @@ export class Assistant {
        * turn only: chat memory keeps just what the owner typed.
        */
       quoted?: string
+      /** /think: the owner asks for the escalation model (#139). */
+      think?: boolean
+      /** The hub's "Try it" picked this model for the message (#139). */
+      model?: AiModel
     } = {},
-  ): Promise<TurnResult> {
+  ): Promise<AskResult> {
     const settings = this.store.get()
     const profile = this.#profile()
     const at = this.#now()
@@ -135,32 +146,72 @@ export class Assistant {
         usd: 0,
         stop: 'answered',
         ran: [],
+        model: null,
+        reason: null,
       }
     }
     const t0 = performance.now()
     const turns = settings.limits.memoryTurns
-    const result = await runTurn(
-      { ai: this.#ai, host: this.#host, log: this.#log },
-      {
-        prompt: this.prompt(settings),
-        settings,
-        history: await this.#memory.recent(channel, chat, turns),
-        message: userTurn(text, at, profile.timeZone, opts.quoted),
-        signal,
-        sendPhoto: opts.sendPhoto ?? null,
-      },
-    )
+    // Once per message, before the first round: the model never changes inside a message.
+    // #140 (portals picked) and #141 (low-budget mode) aren't built yet: not known, and off.
+    const route = routeTurn({
+      text,
+      settings,
+      explicit: opts.model ?? (opts.think === true ? settings.model.escalation : null),
+      portals: null,
+      lowBudget: false,
+      last: settings.escalation.sticky ? await this.#memory.lastRoute(channel, chat) : null,
+      now: at,
+    })
+    const deps = { ai: this.#ai, host: this.#host, log: this.#log }
+    const input = {
+      prompt: this.prompt(settings),
+      settings,
+      history: await this.#memory.recent(channel, chat, turns),
+      message: userTurn(text, at, profile.timeZone, opts.quoted),
+      signal,
+      sendPhoto: opts.sendPhoto ?? null,
+    }
+    let result = await runTurn(deps, { ...input, model: route.model })
+    let answered: Route = route
+    if (!signal.aborted && shouldRetry(route, result, settings)) {
+      // Once more on the escalation model, from the same history without the chat model's
+      // blocks. It is a second call reserved against the caps like any other; if it can't run
+      // or stops before doing anything, the first answer stands.
+      const retry = await runTurn(deps, { ...input, model: settings.model.escalation }).catch(
+        (err: unknown) => {
+          this.#log.warn({ err }, 'assistant retry failed, keeping the first answer')
+          return null
+        },
+      )
+      if (retry !== null && !(endedEarly(retry.stop) && retry.ran.length === 0)) {
+        result = {
+          ...retry,
+          tools: [...result.tools, ...retry.tools],
+          rounds: result.rounds + retry.rounds,
+          usd: result.usd + retry.usd,
+          ran: [...result.ran, ...retry.ran],
+        }
+        answered = { model: settings.model.escalation, reason: 'retry' }
+      } else if (retry !== null) {
+        result = { ...result, usd: result.usd + retry.usd }
+      }
+    }
     // A turn that stopped before any tool ran isn't counted or remembered. One that stopped
-    // later is, with what ran, so asking again doesn't repeat a write that went through.
+    // later is, with what ran, so asking again doesn't repeat a write that went through. A
+    // retry is part of the same turn: counted and remembered once.
     if (!endedEarly(result.stop) || result.ran.length > 0) {
       await this.#memory.countAsk(day, at)
       await this.#memory.remember(channel, chat, text, result.text, turns, at)
+      await this.#memory.setLastRoute(channel, chat, answered.model, this.#now())
     }
     // Counts and names only: the message and answer are the owner's.
     this.#log.info(
       {
         channel,
         stop: result.stop,
+        model: answered.model,
+        reason: answered.reason,
         rounds: result.rounds,
         tools: result.tools,
         usd: result.usd,
@@ -168,7 +219,7 @@ export class Assistant {
       },
       'assistant answered',
     )
-    return result
+    return { ...result, model: answered.model, reason: answered.reason }
   }
 
   /** Forgets a chat's memory (/reset). */

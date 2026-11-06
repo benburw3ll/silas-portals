@@ -3,12 +3,13 @@
 // admin tokens hold. assistant.rules is v0.1's bot_rules tool: the owner teaches the assistant
 // standing rules in a chat ("from now on ..."). assistant.ask and assistant.reset are the hub's
 // "Try it" box; they are not tools, so the assistant can't call itself.
-import { ActionError, defineAction, implement, type ActionImpl } from '@silas/sdk'
+import { ActionError, AI_MODELS, defineAction, implement, type ActionImpl } from '@silas/sdk'
 import { z } from 'zod'
 import type { ActionSource } from '../plugins/host.ts'
 import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
 import { RULES_ACTION } from './prompt.ts'
+import { ROUTE_REASONS } from './route.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
@@ -48,13 +49,20 @@ export const askAction = defineAction({
   description:
     'Asks the assistant a question, as a Telegram message would, from the hub. It may call any ' +
     'of its tools, and it remembers the hub chat like a Telegram chat.',
-  input: z.object({ text: z.string().trim().min(1).max(4000) }),
+  input: z.object({
+    text: z.string().trim().min(1).max(4000),
+    /** A model picked for this message; without one, routing picks (#139). */
+    model: z.enum(AI_MODELS).optional(),
+  }),
   output: z.object({
     text: z.string(),
     tools: z.array(z.string()),
     rounds: z.int(),
     usd: z.number(),
     stop: z.enum(TURN_STOPS),
+    /** The model that answered and why; null when no AI ran (the daily limit). */
+    model: z.enum(AI_MODELS).nullable(),
+    reason: z.enum(ROUTE_REASONS).nullable(),
   }),
   mutates: true,
   tool: false,
@@ -92,8 +100,8 @@ export class AssistantActions implements ActionSource {
       }
       return { rule: await store.setRule(id.trim(), action === 'on') }
     })
-    const ask = implement(askAction, ({ text }, ctx) =>
-      assistant().ask('hub', HUB_CHAT, text, ctx.signal),
+    const ask = implement(askAction, ({ text, model }, ctx) =>
+      assistant().ask('hub', HUB_CHAT, text, ctx.signal, model === undefined ? {} : { model }),
     )
     const reset = implement(resetAction, async () => {
       await assistant().reset('hub', HUB_CHAT)

@@ -181,6 +181,10 @@ export class TelegramDispatch {
         return arg === ''
           ? { text: 'Usage: /ask &lt;question&gt; — or just type a question.' }
           : await this.#ask(chat, arg, signal, quoted)
+      case '/think':
+        return arg === ''
+          ? { text: 'Usage: /think &lt;question&gt; — asks with the larger model.' }
+          : await this.#ask(chat, arg, signal, quoted, true)
       case '/reset':
         await this.#assistant.reset('telegram', String(chat))
         return { text: '🧹 Conversation memory cleared.' }
@@ -200,6 +204,7 @@ export class TelegramDispatch {
     question: string,
     signal: AbortSignal,
     quoted: string | undefined,
+    think = false,
   ): Promise<Reply> {
     const typing = () => {
       this.#client.sendChatAction(chat, 'typing').catch(() => undefined)
@@ -214,6 +219,7 @@ export class TelegramDispatch {
       const result = await this.#assistant.ask('telegram', String(chat), question, signal, {
         sendPhoto,
         ...(quoted === undefined ? {} : { quoted }),
+        think,
       })
       return { text: md2html(result.text) }
     } finally {
