@@ -45,8 +45,8 @@ interface Stored {
   savedAt: string
 }
 
-function readStored(ctx: PluginContext): Stored | null {
-  const row = ctx.db.select().from(snapshots).where(eq(snapshots.id, ROW)).get()
+async function readStored(ctx: PluginContext): Promise<Stored | null> {
+  const [row] = await ctx.db.select().from(snapshots).where(eq(snapshots.id, ROW))
   if (row === undefined) return null
   const parsed = Snapshot.safeParse(JSON.parse(row.json))
   if (!parsed.success) return null
@@ -57,18 +57,17 @@ function readStored(ctx: PluginContext): Stored | null {
   }
 }
 
-function store(ctx: PluginContext, snap: Snapshot): void {
+async function store(ctx: PluginContext, snap: Snapshot): Promise<void> {
   const row = {
     json: JSON.stringify(snap),
     source: 'core',
     savedAt: ctx.now().toISOString(),
     legacyHash: null,
   }
-  ctx.db
+  await ctx.db
     .insert(snapshots)
     .values({ id: ROW, ...row })
     .onConflictDoUpdate({ target: snapshots.id, set: row })
-    .run()
   ctx.emit(updated, { at: row.savedAt, status: snap.status })
 }
 
@@ -87,17 +86,17 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
   /** WFetch. A failure keeps the last good data, as v0.1 does. */
   async function fetchOnce(ctx: PluginContext): Promise<void> {
     const now = ctx.now().toISOString()
-    const prev = readStored(ctx)?.snapshot ?? null
+    const prev = (await readStored(ctx))?.snapshot ?? null
     const tokens = await readTokens(ctx)
     if (tokens?.refresh_token === null || tokens?.refresh_token === undefined) {
-      store(ctx, { status: 'not_connected', updated_at: now })
+      await store(ctx, { status: 'not_connected', updated_at: now })
       return
     }
     try {
       const api = apiGetter(ctx, http, tokens)
       await api.ready()
       const snap = await snapshot((path) => api.get(path), ctx.now())
-      store(ctx, snap)
+      await store(ctx, snap)
       ctx.log.info({ days: snap.history.length }, 'WHOOP fetched')
     } catch (err) {
       if (ctx.signal.aborted) throw err
@@ -108,7 +107,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
           ? 'WHOOP sent data in an unexpected shape'
           : "Couldn't reach WHOOP")
       const good = lastGood(prev)
-      store(ctx, {
+      await store(ctx, {
         status: whoop?.reauth === true ? 'reauth_needed' : 'error',
         error: message,
         error_at: now,
@@ -130,13 +129,13 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
 
   /** Brings the snapshot up to date before a read, from WHOOP when it's stale. */
   async function fresh(ctx: PluginContext): Promise<void> {
-    if (isStale(readStored(ctx), ctx.now()) && (await ctx.secrets.has(TOKENS_SECRET))) {
+    if (isStale(await readStored(ctx), ctx.now()) && (await ctx.secrets.has(TOKENS_SECRET))) {
       await fetchNow(ctx)
     }
   }
 
   async function view(ctx: PluginContext): Promise<z.input<typeof Dashboard>> {
-    const s = readStored(ctx)
+    const s = await readStored(ctx)
     const status = s?.snapshot.status
     const signedIn = await ctx.secrets.has(TOKENS_SECRET)
     return {
@@ -151,7 +150,7 @@ export function whoopPlugin(opts: { fetch?: Fetch } = {}) {
     actions: [
       implement(data, async (_input, ctx) => {
         await fresh(ctx)
-        const snap = readStored(ctx)?.snapshot ?? {
+        const snap = (await readStored(ctx))?.snapshot ?? {
           status: 'not_connected' as const,
           updated_at: ctx.now().toISOString(),
         }
