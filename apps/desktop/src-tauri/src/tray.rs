@@ -41,6 +41,8 @@ pub fn create(app: &App) -> tauri::Result<()> {
         default_home && app.autolaunch().is_enabled().unwrap_or(false),
         None::<&str>,
     )?;
+    // Core stops cleanly and starts again at once; the windows stay and reconnect (core_proc.rs).
+    let restart = MenuItem::with_id(app, "restart-core", "Restart core", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "quit", "Quit Silas Portals", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -52,6 +54,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
             &arrange,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
+            &restart,
             &exit,
         ],
     )?;
@@ -65,6 +68,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
             // The click has already toggled the check mark.
             "arrange" => windows::set_editing(app, arrange.is_checked().unwrap_or(false)),
             "autostart" => set_autostart(app, &autostart),
+            "restart-core" => core_proc::restart(app),
             "quit" => quit(app),
             _ => {}
         })

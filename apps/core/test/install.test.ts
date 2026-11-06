@@ -16,8 +16,10 @@ import { CliError } from '../src/ops/database.ts'
 import { probeHome, runsCore } from '../src/ops/install-run.ts'
 import {
   install,
+  notCoreOnly,
   RECORD_FILE,
   rollback,
+  SHELL_FILE,
   STAGE_FILES,
   type InstallOptions,
   type InstallRecord,
@@ -41,6 +43,8 @@ async function makeBuild(dir: string, id: string): Promise<void> {
   await mkdir(join(dir, 'core'), { recursive: true })
   for (const file of STAGE_FILES) await writeFile(join(dir, file), `${id} ${file}`)
   await writeFile(join(dir, 'core', BUILD_FILE), JSON.stringify(stamp(id)))
+  // Each build its own shell, unless a test shares one (shareShell).
+  await writeFile(join(dir, SHELL_FILE), JSON.stringify({ id: `shell-${id}`, restartCore: true }))
 }
 
 const buildId = (dir: string): string => readBuild(join(dir, 'core')).id
@@ -73,6 +77,7 @@ beforeEach(async () => {
     settleMs: 1000,
     quitMs: 2000,
     giveUpMs: 10_000,
+    coreStopMs: 3000,
   }
   await mkdir(opts.home, { recursive: true })
   await makeBuild(opts.stage, NEW)
@@ -92,7 +97,10 @@ function fakeSystem(over: Partial<InstallSystem> = {}) {
   }
   const sys: InstallSystem = {
     askQuit: note('quit'),
+    restartCore: note('restart-core'),
     running: () => Promise.resolve(false),
+    shellRunning: () => Promise.resolve(false),
+    coreRunning: () => Promise.resolve(false),
     forceQuit: note('force'),
     start: note('start'),
     probe: (expect) => Promise.resolve({ ok: true, detail: `build ${expect.id} answers` }),
@@ -332,6 +340,177 @@ describe('install --rollback', () => {
     expect(calls).toEqual([])
     expect(buildId(opts.install)).toBe(NEW)
     expect(buildId(`${opts.install}.prev`)).toBe(OLD)
+  })
+})
+
+/**
+ * The stage and the install hold the same shell: the same stamp and node.exe. The exe's bytes
+ * still differ (makeBuild), as they do after every link.
+ */
+async function shareShell(id = 'shell-1'): Promise<void> {
+  for (const dir of [opts.stage, opts.install]) {
+    await writeFile(join(dir, 'node.exe'), 'node 26')
+    await writeFile(join(dir, SHELL_FILE), JSON.stringify({ id, restartCore: true }))
+  }
+}
+
+/**
+ * A running shell, as core_proc.rs runs core: --restart-core stops core, and core starts again,
+ * from whatever core\ holds then, as soon as no hold file is there.
+ */
+function runningShell(healthy: (build: string) => boolean = () => true) {
+  const hold = resolvePaths(opts.home).holdFile
+  const core = { up: true, build: buildId(opts.install) }
+  const tick = (): void => {
+    if (!core.up && !existsSync(hold)) {
+      core.up = true
+      core.build = buildId(opts.install)
+    }
+  }
+  const fake = fakeSystem({
+    shellRunning: () => Promise.resolve(true),
+    coreRunning: () => {
+      tick()
+      return Promise.resolve(core.up)
+    },
+    probe: (expect) => {
+      tick()
+      const ok = core.up && core.build === expect.id && healthy(core.build)
+      return Promise.resolve({ ok, detail: `build ${core.build} ${ok ? 'answers' : 'fails'}` })
+    },
+  })
+  fake.sys.restartCore = () => {
+    fake.calls.push('restart-core')
+    core.up = false
+    return Promise.resolve()
+  }
+  return fake
+}
+
+describe('a core-only install (#198)', () => {
+  it('proves that only core\\ differs before it swaps core\\ alone', async () => {
+    expect(await notCoreOnly(opts.stage, opts.install)).toBe('the shell (SilasPortals.exe) changed')
+    await rm(join(opts.install, SHELL_FILE))
+    expect(await notCoreOnly(opts.stage, opts.install)).toMatch(/installed shell has no shell/)
+    await shareShell()
+    expect(await notCoreOnly(opts.stage, opts.install)).toBeNull()
+    await writeFile(join(opts.stage, 'node.exe'), 'node 27')
+    expect(await notCoreOnly(opts.stage, opts.install)).toBe('node.exe changed')
+    await writeFile(join(opts.stage, 'node.exe'), 'node 26')
+    await writeFile(join(opts.stage, 'extra.dll'), 'x')
+    expect(await notCoreOnly(opts.stage, opts.install)).toBe('extra.dll is new')
+    await rm(join(opts.stage, 'extra.dll'))
+    await shareShell()
+    await writeFile(
+      join(opts.stage, SHELL_FILE),
+      JSON.stringify({ id: 'shell-2', restartCore: true }),
+    )
+    expect(await notCoreOnly(opts.stage, opts.install)).toBe('the shell (SilasPortals.exe) changed')
+
+    // The same core build, but no shell stamp installed: not "nothing to do", a full install.
+    await makeBuild(opts.install, NEW)
+    await rm(join(opts.install, SHELL_FILE))
+    const { sys, calls } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(calls).toEqual(['quit', 'start'])
+  })
+
+  it('swaps core\\ while the shell runs, and --rollback puts the previous build back', async () => {
+    await shareShell()
+    const exe = await readFile(join(opts.install, 'SilasPortals.exe'), 'utf8')
+    const { sys, said, calls } = runningShell()
+    expect(await install(opts, sys)).toBe(0)
+
+    // The shell was never asked to quit or started: it only restarted core.
+    expect(calls).toEqual(['restart-core'])
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(await readFile(join(opts.install, 'SilasPortals.exe'), 'utf8')).toBe(exe)
+    // .prev is the installed build exactly, with what the database held.
+    expect(buildId(`${opts.install}.prev`)).toBe(OLD)
+    expect(await readFile(join(`${opts.install}.prev`, 'SilasPortals.exe'), 'utf8')).toBe(exe)
+    const record = JSON.parse(
+      await readFile(join(`${opts.install}.prev`, RECORD_FILE), 'utf8'),
+    ) as InstallRecord
+    expect(record.migrations).toContainEqual({ owner: 'core', id: '0000_first' })
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
+    expect(await leftovers()).toEqual(['App.prev'])
+    expect(said.at(-1)).toBe(`Healthy: build ${NEW} answers.`)
+
+    expect(await rollback(opts, fakeSystem().sys)).toBe(0)
+    expect(buildId(opts.install)).toBe(OLD)
+  })
+
+  it("swaps core\\ back when the new core isn't healthy, and keeps the .prev it had", async () => {
+    await shareShell()
+    await makeBuild(`${opts.install}.prev`, 'cccccccccc')
+    const { sys, said, calls } = runningShell((build) => build !== NEW)
+    expect(await install(opts, sys)).toBe(1)
+
+    expect(calls).toEqual(['restart-core', 'restart-core'])
+    expect(buildId(opts.install)).toBe(OLD)
+    expect(buildId(`${opts.install}.prev`)).toBe('cccccccccc')
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
+    expect(await leftovers()).toEqual(['App.prev'])
+    expect(said).toContain(`Healthy: build ${OLD} answers.`)
+    expect(said.at(-1)).toContain(`The install was undone, because build ${NEW} wasn't healthy`)
+  })
+
+  it('leaves a new core that migrated the database, and --rollback refuses it', async () => {
+    await shareShell()
+    let migrated = false
+    const { sys, said } = runningShell((build) => {
+      if (build === NEW && !migrated) {
+        migrate('core', '0001_next')
+        migrated = true
+      }
+      return build !== NEW
+    })
+    expect(await install(opts, sys)).toBe(1)
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(said.at(-1)).toContain('already migrated the database (core/0001_next)')
+    await expect(rollback(opts, fakeSystem().sys)).rejects.toThrow(/Can't roll back/)
+  })
+
+  it('changes nothing when core starts again while it is held', async () => {
+    await shareShell()
+    // A shell that lets the hold lapse: core is back by the check made just before the swap.
+    let looks = 0
+    const { sys } = runningShell()
+    sys.coreRunning = () => Promise.resolve(++looks > 1)
+    await expect(install(opts, sys)).rejects.toThrow(
+      /couldn't be swapped \(core started again while it was held\), so nothing was changed/,
+    )
+    expect(buildId(opts.install)).toBe(OLD)
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
+    expect(await leftovers()).toEqual([])
+  })
+
+  it("does the full install when the running shell doesn't stop core", async () => {
+    await shareShell()
+    // A shell that doesn't know --restart-core: core keeps running.
+    const { sys, said, calls } = fakeSystem({
+      shellRunning: () => Promise.resolve(true),
+      coreRunning: () => Promise.resolve(true),
+    })
+    expect(await install(opts, sys)).toBe(0)
+    expect(calls).toEqual(['restart-core', 'quit', 'start'])
+    expect(said.join('\n')).toContain('so this is a full install instead')
+    expect(buildId(opts.install)).toBe(NEW)
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
+    expect(await leftovers()).toEqual(['App.prev'])
+  })
+
+  it('puts the installed core\\ back after a run cut off mid-swap', async () => {
+    await mkdir(`${opts.install}.new`)
+    await rename(join(opts.install, 'core'), join(`${opts.install}.new`, 'core'))
+    await writeFile(resolvePaths(opts.home).holdFile, '{}')
+    const { sys, said } = fakeSystem()
+    expect(await install(opts, sys)).toBe(0)
+    expect(said).toContain(
+      `An earlier run was cut off: the installed core\\ is back in ${join(opts.install, 'core')}.`,
+    )
+    expect(buildId(`${opts.install}.prev`)).toBe(OLD)
+    expect(existsSync(resolvePaths(opts.home).holdFile)).toBe(false)
   })
 })
 
