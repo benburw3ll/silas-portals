@@ -8,6 +8,7 @@ import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { portalOffMessage, type PluginCommand } from '../plugins/registry.ts'
 import { CORE_CALLBACK, esc, md2html, type Reply } from './format.ts'
+import { portalMenus } from './menu.ts'
 
 /** How long a plugin may take to decide on a plain message, before it goes to the assistant. */
 export const CLAIM_TIMEOUT_MS = 2_000
@@ -118,9 +119,17 @@ export class PluginCommands {
     return toTelegram(reply)
   }
 
-  /** The commands for /help, as Telegram HTML; null when no plugin has one. */
+  /**
+   * The portals for /help, as Telegram HTML: each running one with its one line and its commands,
+   * from the source the bot's menu uses (#203). Null when no portal runs.
+   */
   help(): string | null {
-    const lines = this.#active().map((c) => `/${c.def.command} — ${esc(c.def.description)}`)
-    return lines.length === 0 ? null : `<b>Widgets</b>\n${lines.join('\n')}`
+    const portals = portalMenus(this.#host.registry.plugins).map((p) =>
+      [
+        `<b>${esc(p.name)}</b> — ${esc(p.description)}`,
+        ...p.commands.map((c) => `/${c.command} — ${esc(c.description)}`),
+      ].join('\n'),
+    )
+    return portals.length === 0 ? null : `<b>Portals</b>\n${portals.join('\n\n')}`
   }
 }
