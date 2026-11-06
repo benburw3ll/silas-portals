@@ -34,7 +34,7 @@ export const History = z.object({
 export const history = defineAction({
   name: 'weight.history',
   description:
-    'Weight widget (daily scale weigh-ins): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Use for any question about body weight, trend or progress.',
+    'Weight log (daily scale weigh-ins): entries and stats (start, end, change, min, max, average) for a date range; defaults to the last 30 days. Use for any question about body weight, trend or progress.',
   input: z.object({
     from: Day.optional().describe('First day, inclusive (YYYY-MM-DD).'),
     to: Day.optional().describe('Last day, inclusive (YYYY-MM-DD); default today.'),
@@ -45,7 +45,7 @@ export const history = defineAction({
 export const log = defineAction({
   name: 'weight.log',
   description:
-    'Weight widget: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned.',
+    'Weight log: record a weigh-in in the owner\'s unit ("weighed 182.4 this morning", "log 181"). Defaults to today; an existing entry for that date is replaced and its old value returned.',
   input: z.object({
     weight: z.number().describe("The weight, in the owner's unit."),
     date: Day.optional().describe('Day of the weigh-in (YYYY-MM-DD), default today.'),

@@ -31,7 +31,7 @@ import { testApp } from './helpers.ts'
 type Request = Anthropic.MessageCreateParamsNonStreaming
 
 const MASTERS_HEAD = "What each portal's master holds (the owner's settings; follow them):\n"
-const TODAY_HEAD = '[Today in these areas'
+const TODAY_HEAD = '[Today in these portals'
 
 let ids = 0
 const use = (name: string): Anthropic.ToolUseBlock => ({

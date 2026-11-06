@@ -1,10 +1,11 @@
 // Silas remembers what it just sent (#208): an alert or a portal command's reply joins the owner's
 // conversation as a note, so a follow-up ("turn that off", "why?") has something to refer to.
 // Everything runs against the fake AI client and the fake Telegram.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ChatMemory } from '../src/assistant/memory.ts'
 import { NOTE_TTL_MS } from '../src/assistant/notes.ts'
 import { RECENT_MS } from '../src/assistant/select.ts'
+import type { TgMessage } from '../src/telegram/client.ts'
 import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
@@ -161,6 +162,36 @@ describe('what Silas sent joins the conversation (#208)', () => {
     await memory.remember('telegram', 'one', 'question', 'answer', 1, at(0))
     await memory.note('telegram', 'one', 'doorbell', 1, at(1))
     expect(await kept(1, 2, 'one')).toEqual(['question', 'answer', 'doorbell'])
+  })
+
+  it("notes an alert button's answer, and a note that fails leaves the press done (#257)", async () => {
+    const t = await owned()
+    expect(await nudge(t, 'water the ferns')).toBe('sent')
+    expect(await nudge(t, 'oil the robot')).toBe('sent')
+    const done = (i: number) =>
+      t.fakeTelegram.sent[i]?.reply_markup?.inline_keyboard.flat().find((b) => b.text === 'Done')
+        ?.callback_data ?? ''
+    const pressed = (id: number): TgMessage => ({
+      message_id: id,
+      chat: { id: CHAT, type: 'private' },
+    })
+    const notes = async () =>
+      (await new ChatMemory(t.db).recent('telegram', String(CHAT), 6)).map((r) => r.text)
+
+    await t.alerts.press(CHAT, pressed(1), done(0), signal())
+    expect(await notes()).toContain(
+      'answer to “done” on alert “Example reminder” from Example: ✅ Reminder "water the ferns" done.',
+    )
+
+    // The note fails: the answer still replaces the alert, and the press still resolved it.
+    vi.spyOn(t.assistant, 'noteSent').mockRejectedValue(new Error('disk full'))
+    await t.alerts.press(CHAT, pressed(2), done(1), signal())
+    const edits = t.fakeTelegram.calls.flatMap((c) => (c.method === 'editMessage' ? [c] : []))
+    expect(edits.at(-1)?.body).toMatchObject({
+      message_id: 2,
+      text: '✅ Reminder "oil the robot" done.',
+    })
+    expect(await nudge(t, 'oil the robot')).toBe('sent')
   })
 
   it("a follow-up keeps the last turn's portals, with those of the portals that sent something since", async () => {

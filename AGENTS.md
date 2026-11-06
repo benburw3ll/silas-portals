@@ -16,7 +16,7 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 
 Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin), its tone and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
 
-**What's next** is the next-up lane N1–N4, then the outcomes O2–O11. All are GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The lane comes first: a Telegram door that holds (N1), a new portal in a day (N2), a contract every portal ships with (N3) and a door that fits a phone (N4). The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
+**What's next** is the end of the next-up lane, N4, then the outcomes O2–O11. All are GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The lane comes first: a Telegram door that holds (N1), a new portal in a day (N2) and a contract every portal ships with (N3) were done on 2026-11-06; a door that fits a phone (N4) is in progress. The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
 
 ## Terms
 

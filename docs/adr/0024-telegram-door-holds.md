@@ -94,3 +94,12 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
 - **Retrying every failed send, 5xx included:** fewer lost replies, but a 502 or 504 can mean Telegram delivered the message after all, and a photo or a reply twice is worse.
 - **One queue with a deadline, and no free lane:** simpler, but a command or a button would still wait up to the whole deadline behind a slow answer.
 - **Dropping updates core can't read:** it was the old behaviour, and from the phone it looked exactly like a dead bot.
+
+## Later notes
+
+**2026-11-06: the lanes after #86 and #202.** The two lanes stand. What changed around them:
+
+- **Old messages are held (#86).** Whether a message is late (sent more than 5 minutes before) is decided when its lane gets to it, not when it arrived, so one that waited behind slow turns counts as old too. An old message's turn runs with its changes held for a Run button; an old command or button press is asked about first, apart from the read-only commands (/help, /start, /rules, /day), which just answer (`apps/core/src/confirm/`).
+- **The confirm buttons take the turn lane:** a Run may reset chat memory, ask Silas or run held calls, so it never runs beside a turn. A Cancel or an expired press waits its turn too.
+- **The update journal (#202).** Each update from the owner's chat is noted before the offset moves past it, and marked when its lane starts it and when it ends (`apps/core/src/telegram/journal.ts`). After a start, updates that never began go through the lanes again, in order, ahead of new ones. One that a stop or crash cut off midway and that could act (words or a press) is reported in the turn lane with what ran, and is never run again by itself; the report offers Run again where it can. One that only got one of core's fixed lines (a sticker, an edit) is answered again.
+- **A stop** ends polling first, lets the running task finish for 2 seconds, then cuts it short and gives it 1 second to say so. Nothing waiting starts once core is stopping.
