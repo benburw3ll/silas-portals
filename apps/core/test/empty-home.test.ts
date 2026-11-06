@@ -50,6 +50,8 @@ interface LogLine {
   msg?: string
   job?: string
   action?: string
+  alert?: string
+  status?: string
 }
 
 let sandbox = ''
@@ -111,7 +113,8 @@ beforeAll(async () => {
     SILAS_KEY_PROVIDER: 'file',
     SILAS_AI_CLIENT: 'anthropic',
     SILAS_TELEGRAM_CLIENT: 'telegram',
-    SILAS_LOG_LEVEL: 'info',
+    // With no bot, a raised alert isn't sent and is logged at debug only ("alert raised").
+    SILAS_LOG_LEVEL: 'debug',
   }
 
   const startCore = async () => {
@@ -129,13 +132,61 @@ beforeAll(async () => {
       await new Promise((r) => setTimeout(r, 50))
     }
   }
-  await startCore()
+  base = await startCore()
+  // Every regular portal is on in this first start: the ones switched off below run their jobs
+  // now, so the alert check covers every portal's first start.
+  expect(failedJobs(await runJobs(OFF))).toEqual([])
   // Switched beside the running core, which restarts to apply it (main.ts exits for the shell).
   await cli('plugins', 'disable', ...OFF)
   await cli('plugins', 'enable', ...DEV_ON)
   expect(await exited).toBe(RESTART_EXIT_CODE)
   base = await startCore()
-}, 60_000)
+}, 120_000)
+
+/** Runs every job of the portals running (or of `ids` only) once; waits until each finished. */
+async function runJobs(ids?: readonly string[]): Promise<JobState[]> {
+  const list = async () =>
+    ((await (await api('GET', '/v1/jobs')).json()) as { jobs: JobState[] }).jobs.filter(
+      (j) => ids === undefined || ids.some((id) => j.name.startsWith(`${id}.`)),
+    )
+  const before = new Date().toISOString()
+  const names = (await list()).map((j) => j.name)
+  // 409: its schedule is running it already (Hue's every 10 seconds), which finishes after `before`.
+  for (const name of names) {
+    expect([202, 409]).toContain((await api('POST', `/v1/jobs/${name}/run`)).status)
+  }
+
+  // A failed job's log line can arrive after its state is saved, so wait for both.
+  const logged = () => new Set(logLines().flatMap((l) => (l.job === undefined ? [] : [l.job])))
+  const settled = (j: JobState) =>
+    !j.running &&
+    j.lastFinishedAt !== null &&
+    j.lastFinishedAt >= before &&
+    (j.lastStatus === 'ok' || logged().has(j.name))
+  const deadline = Date.now() + 60_000
+  let jobs = await list()
+  while (!jobs.every(settled)) {
+    if (Date.now() > deadline) {
+      const left = jobs.filter((j) => !settled(j)).map((j) => j.name)
+      throw new Error(`jobs not settled after 60 s: ${left.join(', ')}`)
+    }
+    await new Promise((r) => setTimeout(r, 200))
+    jobs = await list()
+  }
+  return jobs
+}
+
+/** Jobs that neither worked nor asked for their connection (an ActionError, logged at warn). */
+function failedJobs(jobs: JobState[]): string[] {
+  const refused = new Set(
+    logLines()
+      .filter((l) => l.level === WARN && l.msg === 'job refused')
+      .map((l) => l.job),
+  )
+  return jobs
+    .filter((j) => j.lastStatus !== 'ok' && !(j.lastStatus === 'error' && refused.has(j.name)))
+    .map((j) => `${j.name}: ${String(j.lastStatus)} ${String(j.lastError)}`)
+}
 
 /** Runs the command line on the same home; it must succeed. */
 async function cli(...args: string[]): Promise<string> {
@@ -216,42 +267,19 @@ describe('an empty data home', () => {
   }, 60_000)
 
   it('runs every job once, each working or asking for its connection', async () => {
-    const list = async () =>
-      ((await (await api('GET', '/v1/jobs')).json()) as { jobs: JobState[] }).jobs
-    const before = new Date().toISOString()
-    const names = (await list()).map((j) => j.name)
-    expect(names.length).toBeGreaterThan(0)
-    for (const id of OFF) expect(names.filter((n) => n.startsWith(`${id}.`))).toEqual([])
-    for (const name of names) expect((await api('POST', `/v1/jobs/${name}/run`)).status).toBe(202)
-
-    // A failed job's log line can arrive after its state is saved, so wait for both.
-    const logged = () => new Set(logLines().flatMap((l) => (l.job === undefined ? [] : [l.job])))
-    const settled = (j: JobState) =>
-      !j.running &&
-      j.lastFinishedAt !== null &&
-      j.lastFinishedAt >= before &&
-      (j.lastStatus === 'ok' || logged().has(j.name))
-    const deadline = Date.now() + 60_000
-    let jobs = await list()
-    while (!jobs.every(settled)) {
-      if (Date.now() > deadline) {
-        const left = jobs.filter((j) => !settled(j)).map((j) => j.name)
-        throw new Error(`jobs not settled after 60 s: ${left.join(', ')}`)
-      }
-      await new Promise((r) => setTimeout(r, 200))
-      jobs = await list()
-    }
-    // An ActionError ("asks for its connection") is logged at warn; anything else is a bug.
-    const refused = new Set(
-      logLines()
-        .filter((l) => l.level === WARN && l.msg === 'job refused')
-        .map((l) => l.job),
-    )
-    const bad = jobs
-      .filter((j) => j.lastStatus !== 'ok' && !(j.lastStatus === 'error' && refused.has(j.name)))
-      .map((j) => `${j.name}: ${String(j.lastStatus)} ${String(j.lastError)}`)
-    expect(bad).toEqual([])
+    const jobs = await runJobs()
+    expect(jobs.length).toBeGreaterThan(0)
+    for (const id of OFF) expect(jobs.filter((j) => j.name.startsWith(`${id}.`))).toEqual([])
+    expect(failedJobs(jobs)).toEqual([])
   }, 90_000)
+
+  it('raises no alert: a portal with no connection asks for it instead (#236)', () => {
+    // Both starts count: the first ran every regular portal, this one runs the mix.
+    const raised = logLines()
+      .filter((l) => l.msg === 'alert raised')
+      .map((l) => `${String(l.alert)}: ${String(l.status)}`)
+    expect(raised).toEqual([])
+  })
 
   it('logs no errors, stops cleanly and writes nothing outside its home', async () => {
     child?.stdin?.end()

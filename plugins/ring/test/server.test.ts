@@ -250,6 +250,32 @@ describe('the Ring plugin', () => {
     ])
   })
 
+  it('asks a home that never had Ring to connect, with no alert; a sign-in lost later alerts', async () => {
+    const s = setup()
+    s.secrets.delete('token')
+    const fresh = s.make()
+    await s.job('ring.poll').run(fresh.job)
+    const view = dashboardContract.output.parse(await s.action('ring.dashboard').run({}, fresh.ctx))
+    expect(view.connection).toMatchObject({ status: 'signed_out' })
+    expect(fresh.raised).toEqual([])
+    expect(s.ring.made).toEqual([])
+
+    // Connected once; then the stored sign-in is gone, and core restarts (same database).
+    s.secrets.set('token', tokenJson(TOKEN_1, T0))
+    await s.job('ring.poll').run(fresh.job)
+    s.secrets.delete('token')
+    const [poll] = ringPlugin({ ringApiFactory: s.ring.factory }).jobs
+    const lost = s.make()
+    await poll?.run(lost.job)
+    expect(lost.raised).toMatchObject([
+      {
+        alert: 'ring.connectionDown',
+        key: 'server',
+        message: { text: 'Ring needs a new sign-in with 2FA: open the Ring widget.' },
+      },
+    ])
+  })
+
   it("drops a client Ring doesn't answer, and makes a new one next time", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {

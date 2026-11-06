@@ -274,8 +274,17 @@ export function ringPlugin(opts: RingOptions = {}) {
 
   // ---- connection ----
 
-  const alertText = (status: Connection['status'], message: string | null): string | null =>
-    status === 'ok'
+  /**
+   * The connection alert's text, or null for none. No token on a home that never read Ring is a
+   * portal asking for its connection, which the widget does calmly; no alert (#236). Once a read
+   * worked (`readAt`, kept in the database), a missing or refused token is a lost sign-in.
+   */
+  const alertText = (
+    status: Connection['status'],
+    message: string | null,
+    connected: boolean,
+  ): string | null =>
+    status === 'ok' || (status === 'signed_out' && !connected)
       ? null
       : status === 'down'
         ? `Ring connection down: ${message ?? 'no answer'}`
@@ -286,7 +295,9 @@ export function ringPlugin(opts: RingOptions = {}) {
     status: Connection['status'],
     message: string | null,
   ): Promise<void> {
-    const cur = (await readState(ctx)).connection
+    const state = await readState(ctx)
+    const cur = state.connection
+    const connected = state.readAt !== null
     if (cur.status !== status || cur.message !== message || cur.since === null) {
       await writeState(ctx, {
         connection: status,
@@ -302,13 +313,13 @@ export function ringPlugin(opts: RingOptions = {}) {
       }
       return
     }
-    const text = alertText(status, message) ?? ''
-    const before = alertText(cur.status, cur.message)
+    const text = alertText(status, message, connected)
+    const before = alertText(cur.status, cur.message, connected)
     // One alert at a time for the key: a new kind of trouble replaces the last one's.
     if (before !== null && cur.status !== status && before !== text) {
       await ctx.alerts.resolve(connectionDown, 'server')
     }
-    await ctx.alerts.raise(connectionDown, 'server', { text })
+    if (text !== null) await ctx.alerts.raise(connectionDown, 'server', { text })
   }
 
   async function readFailed(ctx: PluginContext, err: SourceError): Promise<void> {

@@ -155,7 +155,8 @@ function statusLine(data: Dashboard | undefined, timeZone?: string): { text: str
     case 'reauth_needed':
       return { text: 'Sign-in needed', tone: 'warn' }
     case 'signed_out':
-      return { text: 'Not signed in to Ring', tone: 'warn' }
+      // No sign-in stored: the sign-in card below asks for the connection (#236).
+      return { text: 'Not connected', tone: 'neutral' }
   }
 }
 
