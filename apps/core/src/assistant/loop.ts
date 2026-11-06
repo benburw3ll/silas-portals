@@ -54,7 +54,7 @@ export interface ToolRun {
   label: string
   /** The action changes something (its contract's `mutates`). */
   writes: boolean
-  /** `unsure`: it was cut off, or still running when the turn stopped, so it may have gone through. */
+  /** `unsure`: cut off, or still running when the turn stopped, so a write may have gone through. */
   outcome: 'done' | 'failed' | 'unsure'
 }
 
@@ -99,20 +99,22 @@ function named(runs: readonly ToolRun[]): string {
  */
 export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
   if (ran.length === 0) return `${why} Nothing ran before that, so nothing was changed.`
-  const wrote = (outcome: ToolRun['outcome']) =>
-    ran.filter((r) => r.writes && r.outcome === outcome)
   const read = ran.filter((r) => !r.writes)
+  const wrote = ran.filter((r) => r.writes)
   const lists: [string, ToolRun[]][] = [
-    ['Done', wrote('done')],
-    ['May be done (cut off before it answered)', wrote('unsure')],
-    ['Tried, but failed', [...wrote('failed'), ...read.filter((r) => r.outcome !== 'done')]],
+    ['Done', wrote.filter((r) => r.outcome === 'done')],
+    ['May be done (cut off before it answered)', wrote.filter((r) => r.outcome === 'unsure')],
+    ['Tried, but failed', ran.filter((r) => r.outcome === 'failed')],
     ['Looked up', read.filter((r) => r.outcome === 'done')],
+    ['Did not finish', read.filter((r) => r.outcome === 'unsure')],
   ]
   return [
     why,
     '',
     'What ran before that:',
-    ...lists.filter(([, runs]) => runs.length > 0).map(([what, runs]) => `- ${what}: ${named(runs)}`),
+    ...lists
+      .filter(([, runs]) => runs.length > 0)
+      .map(([what, runs]) => `- ${what}: ${named(runs)}`),
     ...(read.length === ran.length ? ['Nothing was changed.'] : []),
   ].join('\n')
 }
