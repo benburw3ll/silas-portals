@@ -18,7 +18,10 @@ export const SEND_BACKOFF_MS = [1_000, 3_000] as const
 export const SEND_BUDGET_MS = 60_000
 
 export interface TryOptions {
-  /** Try again when a try surely did not land (the default). Alerts send once: #209 is theirs. */
+  /**
+   * Try again when a try surely did not land (the default). Alerts try once here, and their
+   * service retries once later (#209).
+   */
   retry?: boolean
   /** Tests skip the waits. */
   sleep?: (ms: number) => Promise<void>
@@ -58,13 +61,21 @@ export async function trySend<T>(
 function retryWait(err: unknown, signal: AbortSignal, attempt: number): number | null {
   const backoff = SEND_BACKOFF_MS[attempt]
   if (backoff === undefined || timedOut(signal)) return null
-  if (err instanceof TelegramUnreachable) return err.mayHaveLanded ? null : backoff
+  const asked = surelyNotLanded(err)
+  // Telegram's own wait wins over a shorter one of core's.
+  return asked === null ? null : Math.max(backoff, asked)
+}
+
+/**
+ * When a failed try surely did not land (a 429, a 503, a connection never made): the wait
+ * Telegram asked for in ms (0 when it named none). Null when the failure is final. Alerts' one
+ * retry (#209) asks this too.
+ */
+export function surelyNotLanded(err: unknown): number | null {
+  if (err instanceof TelegramUnreachable) return err.mayHaveLanded ? null : 0
   if (!(err instanceof TelegramError)) return null
-  if (err.code === 429) {
-    // Telegram's own wait wins over a shorter one of core's.
-    return Math.max(backoff, Math.min((err.retryAfter ?? 0) * 1000, MAX_RETRY_AFTER_MS))
-  }
-  return err.code === 503 ? backoff : null
+  if (err.code === 429) return Math.min((err.retryAfter ?? 0) * 1000, MAX_RETRY_AFTER_MS)
+  return err.code === 503 ? 0 : null
 }
 
 /**

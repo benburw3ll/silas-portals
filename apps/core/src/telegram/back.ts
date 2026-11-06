@@ -187,10 +187,13 @@ export async function sayBack(deps: BackDeps): Promise<AlertStatus | 'silent' | 
         log.info('core is back, but the poller never came up, so nothing was sent')
       return 'gave-up'
     }
+    // A line an earlier start held for quiet hours, or retried, stays open once it went (#209).
+    await deps.alerts.resolve(BACK_ALERT, 'start')
     // Silent: news, not a call to act, and it often lands at night after an install (#194).
     const status = await deps.alerts.raise(BACK_ALERT, 'start', { text, silent: true })
-    // Nothing to answer: resolved at once, so the next start can raise it again.
-    await deps.alerts.resolve(BACK_ALERT, 'start')
+    // Nothing to answer: resolved at once, so the next start can raise it again. One held for
+    // quiet hours, or waiting for its retry, is left to go first.
+    if (status === 'sent') await deps.alerts.resolve(BACK_ALERT, 'start')
     log.info({ status, build: deps.build.id }, 'said core is back')
     return status
   } catch (err) {

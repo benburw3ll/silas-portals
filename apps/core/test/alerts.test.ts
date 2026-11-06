@@ -18,7 +18,13 @@ import { pino } from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { AlertService } from '../src/alerts/service.ts'
-import { listAlerts, parseOption, setAlert } from '../src/ops/alerts.ts'
+import {
+  listAlerts,
+  parseAlertSettings,
+  parseOption,
+  setAlert,
+  setDelivery,
+} from '../src/ops/alerts.ts'
 import { startCore } from '../src/core.ts'
 import type { TgMessage, TgUpdate } from '../src/telegram/client.ts'
 import { examplePlugin, tempHome, testApp, testConfig, type TestApp } from './helpers.ts'
@@ -521,6 +527,17 @@ describe('the example plugin and the command line', () => {
     )
     expect(parseOption('loud=false')).toEqual(['loud', false])
     expect(() => parseOption('nonsense')).toThrow()
+    expect(parseAlertSettings(['quiet=drop', 'snoozeMinutes=5'])).toEqual({
+      options: { snoozeMinutes: 5 },
+      quiet: 'drop',
+    })
+    expect(await setDelivery(config, ['quiet=22:00-07:00', 'perHour=6'])).toEqual({
+      quietHours: { start: '22:00', end: '07:00' },
+      perHour: 6,
+      expiryMinutes: 30,
+    })
+    await expect(setDelivery(config, ['perHour=0'])).rejects.toThrow(/perHour/)
+    expect((await listAlerts(config, [examplePlugin])).delivery.perHour).toBe(6)
   })
 
   it('the example reminder snoozes and ends', async () => {
@@ -536,5 +553,130 @@ describe('the example plugin and the command line', () => {
       ok: true,
       output: { status: 'resolved' },
     })
+  })
+})
+
+describe('delivery: quiet hours, the ceiling and one retry (#209)', () => {
+  const at = (iso: string) => {
+    clock = new Date(iso)
+  }
+  const tries = (t: TestApp, key: string) =>
+    t.fakeTelegram.sent.filter((m) => m.text.includes(`<b>${key}</b>`)).length
+
+  it('holds or drops an alert raised in quiet hours, as its kind says, and sends a held one when they end, after a restart too', async () => {
+    const t = await app()
+    const res = await t.call('PATCH', '/v1/alerts', {
+      token: t.admin,
+      body: { quietHours: { start: '22:00', end: '07:00' } },
+    })
+    expect(res.status).toBe(200)
+    at('2026-03-01T23:00:00.000Z')
+    // Held by default; the latest message for the key waits, once.
+    expect(await call(t, { key: 'kitchen' })).toBe('snoozed')
+    expect(await call(t, { key: 'kitchen', text: 'Kitchen, **later**.' })).toBe('snoozed')
+    // A resolve ends one that waits: it never goes.
+    expect(await call(t, { key: 'porch' })).toBe('snoozed')
+    expect(await call(t, { key: 'porch', resolve: true })).toBe('resolved')
+    const drop = await t.call('PATCH', '/v1/alerts/test.lamp', {
+      token: t.admin,
+      body: { quiet: 'drop' },
+    })
+    expect(drop.status).toBe(200)
+    expect(await call(t, { key: 'hall' })).toBe('off')
+    at('2026-03-02T06:59:00.000Z')
+    await t.alerts.tick()
+    expect(t.fakeTelegram.calls).toEqual([])
+
+    // Core restarts in the night: the held alert was saved, with its buttons.
+    const again = new AlertService({
+      defs: [lamp],
+      db: t.db,
+      telegram: t.telegramStore,
+      client: t.fakeTelegram,
+      host: () => t.host,
+      log: pino({ level: 'silent' }),
+      now,
+      timeZone: () => 'UTC',
+    })
+    at('2026-03-02T07:00:05.000Z')
+    await again.tick()
+    await again.tick()
+    expect(t.fakeTelegram.delivered).toEqual([
+      expect.objectContaining({
+        text: 'Kitchen, <b>later</b>.',
+        reply_markup: expect.objectContaining({
+          inline_keyboard: expect.arrayContaining([
+            [
+              { text: 'Turn off', callback_data: 'wa:1:off' },
+              { text: 'Snooze', callback_data: 'wa:1:snooze' },
+            ],
+          ]) as unknown,
+        }) as unknown,
+      }),
+    ])
+    expect(await again.forOwner('test').raise(lamp, 'kitchen', { text: 'x' })).toBe('open')
+  })
+
+  it('reaches the chat as a few messages and one silent summary when ten come in a minute', async () => {
+    const t = await app()
+    await t.alerts.updateDelivery({ perHour: 3 })
+    const statuses: string[] = []
+    for (let i = 0; i < 10; i++) {
+      clock = new Date(T0.getTime() + i * 5_000)
+      statuses.push(await call(t, { key: `room-${String(i)}`, text: `Private words ${String(i)}` }))
+    }
+    expect(statuses).toEqual([
+      ...Array<string>(3).fill('sent'),
+      ...Array<string>(7).fill('cooldown'),
+    ])
+    await t.alerts.tick()
+    expect(t.fakeTelegram.delivered).toHaveLength(3)
+    // Once the first of the hour is an hour old, the summary goes, once.
+    clock = new Date(T0.getTime() + 60 * 60_000 + 1_000)
+    await t.alerts.tick()
+    await t.alerts.tick()
+    expect(t.fakeTelegram.delivered).toHaveLength(4)
+    expect(t.fakeTelegram.delivered[3]).toMatchObject({
+      disable_notification: true,
+      text: '🔕 <b>7 more alerts</b> came in past the hourly limit of 3:\n• test: Lamp left on ×7',
+    })
+  })
+
+  it('retries a send that surely did not land once, not after it expired, and never one that may have landed', async () => {
+    const t = await app()
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
+    expect(await call(t, { key: 'kitchen' })).toBe('failed')
+    await t.alerts.tick()
+    expect(tries(t, 'kitchen')).toBe(1)
+    at('2026-03-01T12:00:31.000Z')
+    await t.alerts.tick()
+    expect(tries(t, 'kitchen')).toBe(2)
+    expect(t.fakeTelegram.delivered).toHaveLength(1)
+
+    // Once only: a retry that fails too is final.
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable', 2)
+    expect(await call(t, { key: 'hall' })).toBe('failed')
+    at('2026-03-01T12:01:02.000Z')
+    await t.alerts.tick()
+    at('2026-03-01T12:05:00.000Z')
+    await t.alerts.tick()
+    expect(tries(t, 'hall')).toBe(2)
+
+    // Past its expiry (30 minutes by default) it's dropped, whatever kept it waiting.
+    t.fakeTelegram.fail('sendMessage', 503, 'Service Unavailable')
+    expect(await call(t, { key: 'attic' })).toBe('failed')
+    t.fakeTelegram.fail('sendMessage', 429, 'Too Many Requests', 1, 3600)
+    expect(await call(t, { key: 'porch' })).toBe('failed')
+    at('2026-03-01T12:36:00.000Z')
+    await t.alerts.tick()
+    expect([tries(t, 'attic'), tries(t, 'porch')]).toEqual([1, 1])
+
+    // A gateway that gave up may have delivered it: kept as sent, never sent again.
+    t.fakeTelegram.fail('sendMessage', 502, 'Bad Gateway')
+    expect(await call(t, { key: 'cellar' })).toBe('sent')
+    at('2026-03-01T12:40:00.000Z')
+    await t.alerts.tick()
+    expect(tries(t, 'cellar')).toBe(1)
+    expect(await call(t, { key: 'cellar' })).toBe('open')
   })
 })

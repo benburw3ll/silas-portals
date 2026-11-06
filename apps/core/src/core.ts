@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws'
 import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
-import { AlertService } from './alerts/service.ts'
+import { AlertService, alertsJob } from './alerts/service.ts'
 import { MasterStore } from './masters/masters.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
@@ -226,6 +226,8 @@ async function startLocked(
       host: () => plugins,
       log,
       off: (id) => registry.offPlugin(id),
+      timeZone,
+      portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
     })
     plugins = new PluginHost(registry, {
       bus,
@@ -267,6 +269,7 @@ async function startLocked(
     const own = [
       ...coreJobs({ db, backups: paths.backups, log }),
       aliveJob({ db, plugins: pluginIds }),
+      alertsJob(alerts),
     ]
     for (const job of [...own, ...plugins.jobs()]) await scheduler.add(job)
   } catch (err) {

@@ -5,6 +5,8 @@
 - Deciders: Benny, drafted by Claude
 
 > **Since M8 (2026-11-05):** v0.1 is retired, so core sends every alert, and the shadow-mode rule below no longer applies. The rest stands.
+>
+> **Since #209 (2026-11-06):** alerts keep the owner's quiet hours (each alert sends, holds or drops in them), a ceiling per hour across all alerts folds the rest into one silent summary, and a send that surely did not land is retried once, until the alert expires. A held alert or a waiting retry that is resolved never goes. "A send that fails records nothing" below still holds: core retries once, and the next raise tries again too. `apps/core/README.md` ("Alerts", "Delivery") has the settings.
 
 ## Context
 
