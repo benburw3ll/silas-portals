@@ -3,7 +3,15 @@
 import { formatUsd } from './ai/budget.ts'
 import { raisesCaps } from './ai/caps.ts'
 import { ConfigError, loadConfig } from './config.ts'
-import { formatCaps, importLedger, setCaps, showCaps } from './ops/ai.ts'
+import {
+  formatCaps,
+  formatVoice,
+  importLedger,
+  setCaps,
+  setVoice,
+  showCaps,
+  showVoice,
+} from './ops/ai.ts'
 import {
   formatAlert,
   formatDelivery,
@@ -64,6 +72,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
                                        caller=, warn= (a percent). A running core uses them
                                        for its next call. The daily cap can't pass the monthly.
+  ai voice                             Voice notes: the transcriber (off by default), the
+                                       language, the longest note, its key, and the steps.
+  ai voice set <field>=<value>...      Change them: transcriber=off|groq, language=auto|<xx>,
+                                       max-seconds=5..300. Turning groq on needs its key stored.
   ai import-ledger <file>...           Add v0.1's AI cost logs (data\\ai-usage.jsonl and
                                        data\\xai-usage.jsonl) to core's ledger, so the caps keep
                                        counting them. Running it again adds nothing.
@@ -245,6 +257,16 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(line === was[i] ? line : `${line}   (was ${old})`)
     }
     if (raisesCaps(before, after)) console.log('\nA cap was raised. A running core uses it next.')
+    return 0
+  }
+
+  if (command === 'ai' && sub === 'voice' && rest.length === 0) {
+    console.log(formatVoice(await showVoice(config)).join('\n'))
+    return 0
+  }
+  if (command === 'ai' && sub === 'voice' && rest[0] === 'set' && rest.length > 1) {
+    const { after } = await setVoice(config, rest.slice(1))
+    console.log(formatVoice({ ...(await showVoice(config)), settings: after }).join('\n'))
     return 0
   }
 

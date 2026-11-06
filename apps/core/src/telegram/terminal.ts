@@ -20,6 +20,7 @@ export const TERMINAL_HELP = `Type as you would in Telegram: words, or a command
   :p <n>                  press button [n]; or :p <data>, such as :p wb:/help
   :action <name> [json]   call a portal's action as a widget does (it may raise an alert)
   :job <name>             run a portal's job now
+  :voice <seconds> <text> send a voice note that says <text> (once voice notes are on)
   :help                   this list
   :q                      quit (or Ctrl+C)
 Start a message with :: to send one that begins with a colon.`
@@ -206,6 +207,9 @@ export class TerminalChat {
       case 'job':
         await this.job(arg)
         break
+      case 'voice':
+        await this.voice(arg)
+        break
       default:
         this.#print(TERMINAL_HELP)
     }
@@ -216,6 +220,25 @@ export class TerminalChat {
   async say(text: string): Promise<void> {
     const update_id = this.#nextUpdate++
     this.client.push({ update_id, message: { ...this.#message(this.#nextMessage++), text } })
+    await this.#answered(update_id)
+  }
+
+  /**
+   * Sends a voice note `seconds` long that "says" `text` (#212): the fake transcriber reads its
+   * bytes back as the text. Voice notes must be on: `pnpm dev:chat ai voice set transcriber=groq`.
+   */
+  async voice(arg: string): Promise<void> {
+    const [secs = '', ...words] = arg.split(/\s+/)
+    const seconds = Number(secs)
+    if (!Number.isFinite(seconds) || seconds <= 0 || words.length === 0) {
+      this.#print('Usage: :voice <seconds> <text>, such as :voice 4 turn off the lights')
+      return
+    }
+    const update_id = this.#nextUpdate++
+    const fileId = `terminal-voice-${String(update_id)}`
+    this.client.files.set(fileId, { data: new TextEncoder().encode(words.join(' ')) })
+    const voice = { file_id: fileId, duration: seconds, mime_type: 'audio/ogg' }
+    this.client.push({ update_id, message: { ...this.#message(this.#nextMessage++), voice } })
     await this.#answered(update_id)
   }
 

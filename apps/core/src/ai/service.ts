@@ -240,7 +240,12 @@ export class AiService {
     }
     const started = performance.now()
     const limited = AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)])
-    const fields = { source, model: transcriber.model, seconds: audio.seconds, bytes: audio.data.length }
+    const fields = {
+      source,
+      model: transcriber.model,
+      seconds: audio.seconds,
+      bytes: audio.data.length,
+    }
     const record = async (stop: string, estimated: boolean) => {
       if (reservation === null) return
       await this.#budget.settle(reservation, {
@@ -262,7 +267,10 @@ export class AiService {
       }, signal)
       await record('transcribed', false)
       const ms = Math.round(performance.now() - started)
-      this.#log.info({ ...fields, usd: reservation === null ? 0 : usd, ms }, 'voice note transcribed')
+      this.#log.info(
+        { ...fields, usd: reservation === null ? 0 : usd, ms },
+        'voice note transcribed',
+      )
       return { text, usd: reservation === null ? 0 : usd, model: transcriber.model }
     } catch (err) {
       // The audio may have arrived: a break after sending, a time limit or an abort mid-call.

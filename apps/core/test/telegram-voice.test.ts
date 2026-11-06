@@ -13,7 +13,9 @@ import { PluginCommands } from '../src/telegram/commands.ts'
 import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { VOICE_SETUP_LINE, voiceTooLongLine } from '../src/telegram/voice.ts'
-import { silentLogger, testApp } from './helpers.ts'
+import { startCore } from '../src/core.ts'
+import { setVoice, showVoice } from '../src/ops/ai.ts'
+import { silentLogger, tempHome, testApp, testConfig } from './helpers.ts'
 
 const CHAT = 4242
 const signal = () => new AbortController().signal
@@ -141,6 +143,26 @@ describe('a voice note (#212)', () => {
     ])
     expect(t.fakeVoice.heard).toEqual([])
     expect(t.fakeAi.requests).toHaveLength(0)
+  })
+
+  it('is the owner’s to turn on: groq needs its key stored, unless the fake answers', async () => {
+    const home = await tempHome()
+    try {
+      const core = await startCore(testConfig(home.home), { stdout: false, plugins: [] })
+      await core.stop('test')
+      const real = testConfig(home.home, { aiClient: 'anthropic' })
+      await expect(setVoice(real, ['transcriber=groq'])).rejects.toThrow(
+        /No "groq.(dev-)?api-key" key is stored/,
+      )
+      await expect(setVoice(real, ['max-seconds=301'])).rejects.toThrow(/maxSeconds/)
+      await expect(setVoice(real, ['volume=11'])).rejects.toThrow(/isn't a voice change/)
+      const fake = testConfig(home.home, { aiClient: 'fake' })
+      const { after } = await setVoice(fake, ['transcriber=groq', 'language=en', 'max-seconds=60'])
+      expect(after).toEqual({ transcriber: 'groq', language: 'en', maxSeconds: 60 })
+      expect((await showVoice(fake)).settings).toEqual(after)
+    } finally {
+      await home.cleanup()
+    }
   })
 
   it('cut off by a crash is reported without a Run again button', async () => {

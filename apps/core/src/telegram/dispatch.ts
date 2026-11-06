@@ -520,7 +520,10 @@ export class TelegramDispatch {
     const t0 = performance.now()
     const name: LogName = { command: 'voice', via: 'voice' }
     const say = async (text: string, why: string) => {
-      this.#log.info({ ...name, ok: false, why, ms: Math.round(performance.now() - t0) }, 'telegram voice')
+      this.#log.info(
+        { ...name, ok: false, why, ms: Math.round(performance.now() - t0) },
+        'telegram voice',
+      )
       await deliver(this.#client, chat, { text }, this.#log)
     }
     const ai = this.#assistant.ai
@@ -548,7 +551,13 @@ export class TelegramDispatch {
       if (v.duration > settings.maxSeconds || (v.file_size ?? 0) > MAX_VOICE_BYTES) {
         return await say(voiceTooLongLine(settings.maxSeconds), 'too-long')
       }
-      const fetched = await fetchCapped(this.#client, v.file_id, v.file_size, MAX_VOICE_BYTES, signal)
+      const fetched = await fetchCapped(
+        this.#client,
+        v.file_id,
+        v.file_size,
+        MAX_VOICE_BYTES,
+        signal,
+      )
       if (!fetched.ok) {
         return fetched.why === 'too-big'
           ? await say(voiceTooLongLine(settings.maxSeconds), 'too-big')

@@ -30,7 +30,11 @@ export function groqTranscriber(secrets: SecretStore, keyName: string): Transcri
       }
       const form = new FormData()
       // A copy on its own ArrayBuffer, as Blob wants.
-      form.append('file', new Blob([new Uint8Array(audio.data)], { type: audio.mediaType }), 'voice.ogg')
+      form.append(
+        'file',
+        new Blob([new Uint8Array(audio.data)], { type: audio.mediaType }),
+        'voice.ogg',
+      )
       form.append('model', MODEL)
       form.append('response_format', 'json')
       form.append('temperature', '0')
