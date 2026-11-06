@@ -1,28 +1,122 @@
 // __NAME__ on the server: its actions, events and jobs. Everything a plugin uses comes from ctx:
 // ctx.now(), ctx.owner(), ctx.dayOf(), ctx.emit(), ctx.ai, ctx.db and ctx.log. Database calls are
 // awaited (`await ctx.db.select()...`); writes that must land together go in ctx.db.batch([...]).
+//#if command
+import {
+  defineCommand,
+  defineJob,
+  definePlugin,
+  implement,
+  type CommandReply,
+  type PluginContext,
+} from '@silas/sdk'
+//#end
+//#if !command
 import { defineJob, definePlugin, implement, type PluginContext } from '@silas/sdk'
+//#end
+//#if table
+import { eq, sql } from 'drizzle-orm'
+import { add, status, updated } from '../contract.ts'
+//#end
+//#if !table
 import { status, updated } from '../contract.ts'
+//#end
 import { manifest } from '../manifest.ts'
+//#if alert
+import { reminder } from './alerts.ts'
+//#end
+//#if table
+import { days } from './schema.ts'
+//#end
 
-const summary = (ctx: PluginContext) => ({
-  message: 'Hello from __NAME__.',
-  at: ctx.now().toISOString(),
+//#if table
+const summary = async (ctx: PluginContext) => {
+  const [today] = await ctx.db
+    .select({ count: days.count })
+    .from(days)
+    .where(eq(days.day, ctx.dayOf()))
+  return { message: `Today: ${String(today?.count ?? 0)}`, at: ctx.now().toISOString() }
+}
+//#end
+//#if !table
+const summary = (ctx: PluginContext) =>
+  Promise.resolve({ message: 'Hello from __NAME__.', at: ctx.now().toISOString() })
+//#end
+//#if command
+
+/** /__COMMAND__'s answer: the status, with a button that asks again. */
+const reply = (message: string): CommandReply => ({
+  text: `**__NAME__:** ${message}`,
+  buttons: [[{ text: 'Refresh', command: '/__COMMAND__' }]],
 })
+//#end
 
 export default definePlugin({
   manifest,
-  actions: [implement(status, (_input, ctx) => summary(ctx))],
+  actions: [
+    implement(status, (_input, ctx) => summary(ctx)),
+//#if table
+    implement(add, async (_input, ctx) => {
+      const at = ctx.now().toISOString()
+      await ctx.db
+        .insert(days)
+        .values({ day: ctx.dayOf(), count: 1, createdAt: at, updatedAt: at })
+        .onConflictDoUpdate({
+          target: days.day,
+          set: { count: sql`${days.count} + 1`, updatedAt: at },
+        })
+      const now = await summary(ctx)
+      ctx.emit(updated, now)
+      return now
+    }),
+//#end
+  ],
   events: [updated],
+//#if alert
+  alerts: [reminder],
+//#end
   jobs: [
     defineJob({
       name: '__ID__.refresh',
       description: 'Sends __ID__.updated every 15 minutes.',
       schedule: '*/15 * * * *',
       catchUp: false,
-      run: (ctx) => {
-        ctx.emit(updated, summary(ctx))
+      run: async (ctx) => {
+        ctx.emit(updated, await summary(ctx))
       },
     }),
+//#if alert
+    defineJob({
+      name: '__ID__.remind',
+      description: 'Sends the __ID__.reminder alert each evening hour from 6 to 10 pm.',
+      schedule: '0 18-22 * * *',
+      catchUp: false,
+      run: async (ctx) => {
+        // One alert a day (the key is the day): later runs answer "open" while it waits, send it
+        // again once a Snooze has run out, and stay quiet after Done.
+        await ctx.alerts.raise(reminder, ctx.dayOf(), {
+          text: '🔔 **__NAME__**: a reminder for today.',
+          buttons: [
+            [
+              { text: 'Snooze', id: 'snooze' },
+              { text: 'Done', id: 'done' },
+            ],
+          ],
+        })
+      },
+    }),
+//#end
   ],
+//#if command
+  commands: [
+    defineCommand({
+      command: '__COMMAND__',
+      description: "__NAME__'s status.",
+      run: async (_arg, ctx) => reply((await summary(ctx)).message),
+    }),
+  ],
+//#end
+//#if table
+  migrations: new URL('../migrations/', import.meta.url),
+//#end
 })

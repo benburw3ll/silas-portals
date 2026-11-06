@@ -102,7 +102,8 @@ export const paint = defineAction({
         }),
       )
       .min(1)
-      .max(50),
+      .max(50)
+      .describe('The lights to set, one entry each'),
   }),
   output: z.object({
     ok: z.boolean(),

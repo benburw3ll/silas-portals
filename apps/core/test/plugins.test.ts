@@ -386,8 +386,8 @@ describe('toClaudeTool', () => {
       type: 'object',
       properties: {
         value: { type: 'number', description: 'The weight to convert.' },
-        from: { type: 'string', enum: ['kg', 'lb'] },
-        to: { type: 'string', enum: ['kg', 'lb'] },
+        from: { type: 'string', description: 'The unit the weight is in.', enum: ['kg', 'lb'] },
+        to: { type: 'string', description: 'The unit to convert it to.', enum: ['kg', 'lb'] },
       },
       additionalProperties: false,
       required: ['value', 'from', 'to'],

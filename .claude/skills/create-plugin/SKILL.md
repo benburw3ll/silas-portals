@@ -32,13 +32,18 @@ Ask, in one short round, about anything you can't work out:
 
 ## 2. Scaffold
 ```bash
-pnpm new:plugin <id> --name "Name" --family glass --description "One line."
+pnpm new:plugin <id> --name "Name" --family glass --description "One line." [--command] [--alert] [--table] [--dev-only]
 ```
-This writes `plugins/<id>/`, runs `pnpm install` to link it, and updates `apps/core/src/plugins/plugins.gen.ts` and `apps/ui/src/widgets.gen.ts`. The result passes `pnpm check` as it is. It holds a placeholder `<id>.status` action, a `<id>.updated` event and a `<id>.refresh` job: replace them with the real ones, and keep the shape.
+This writes `plugins/<id>/`, runs `pnpm install` to link it, and updates `apps/core/src/plugins/plugins.gen.ts` and `apps/ui/src/widgets.gen.ts`. The result passes `pnpm check` as it is. It holds a placeholder `<id>.status` action, a `<id>.updated` event and a `<id>.refresh` job: replace them with the real ones, and keep the shape. The options add:
+- `--command`: a Telegram command, `/<id>` (with `_` for `-`), that shows the status (ADR-0014);
+- `--alert`: `<id>.reminder`, sent by an evening job `<id>.remind`, off until the owner turns it on (ADR-0015);
+- `--table`: `<id>_days` in `server/schema.ts`, its first migration, `drizzle.config.ts`, and an `<id>.add` action that writes it;
+- `--dev-only`: `devOnly: true` in the manifest, for examples and fixtures.
 
 ## 3. Contract (`contract.ts`)
 The contract is what the widget, the assistant (as Claude tools) and HTTP callers see. It's plain zod, so the widget imports it too: never import `node:*` or `server/` here (`pnpm check` refuses it).
 - **Names:** `<id>.<camelCaseName>`, at most 64 characters. They are public: once merged, renaming one needs an alias.
+- **Describe the tools for Silas.** Every action is a tool unless it says `tool: false`, and Silas picks a tool by its description alone. Say what it returns or changes and when to use it, in the words the owner would use, and name the tool to call first when there is one (`hue_status` before `hue_paint`). `pnpm check` refuses a description under 8 words or the scaffold's old placeholder, and a top-level input field without `.describe()`.
 - **Inputs:** always a `z.object`. Give every field `.describe('…')`, because that text is what Claude reads. Limits such as `.min()`, `.max()` and `.default()` still apply on the server, and are written into the tool description.
 - **A photo for the chat:** a top-level `chatPhoto: ChatPhoto` in an action's output is sent to the Telegram chat when the assistant calls it, and Claude sees a note instead of the bytes.
 - **Action options:**
@@ -92,10 +97,15 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 ## 7. Check, try, ship
 1. `pnpm check`. It runs the plugin checks (`scripts/check-plugins.ts`), the plugin lists, personal values, format, lint, types and tests.
 2. `pnpm dev`, then open `http://127.0.0.1:5173/widget.html#/<id>`. Try the widget against a real dev core, and call actions with the bootstrap token if needed.
-   - **Telegram side** (commands, buttons, alerts, photos): `pnpm dev:chat` (with `pnpm dev` stopped: they share the dev home) drives core's real dispatcher from the terminal with no network. Run the command, press its buttons with `:p <n>`, and raise the alerts with `:action <name> [json]` or `:job <name>`. Then, on the phone, `pnpm dev:bot` runs the same code on the dev bot. Both are in `docs/testing/telegram-door.md`.
-3. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
-4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
-5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
+3. **Try it with Silas** in the terminal chat: `pnpm dev:chat` (with `pnpm dev` stopped: they share the dev home) drives core's real dispatcher with no network (`docs/testing/telegram-door.md`).
+   - `/help` lists the command; run it, and press its buttons with `:p <n>`.
+   - Alerts: switch one on with `pnpm dev:chat alerts on <id>.<alert>`, then raise it with `:job <name>` or `:action <name> [json]`.
+   - Words go to Silas. The fake AI doesn't choose tools, so for one real check of your descriptions run `pnpm dev:chat --real-ai` (the dev key, capped) and ask the way the owner would.
+   - Then, on the phone, `pnpm dev:bot` runs the same code on the dev bot.
+4. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
+5. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
+6. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
+7. **Hand the owner the install line** once it has merged: build with `pnpm desktop build`, then give them `& "<stage>\install.cmd"`, with `<stage>` the folder it staged (`docs/install.md`). Their terminal has no pnpm, so never hand them a `pnpm` command.
 
 ## Built for one, ready for two (`AGENTS.md`)
 The app is for one owner now, and a second person later should mean packaging, not a rewrite. These are the twelve rules in `AGENTS.md`, as they apply to a plugin. Each says what `pnpm check` does about it today; "review" means nothing automatic does.

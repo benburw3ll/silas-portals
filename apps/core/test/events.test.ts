@@ -187,21 +187,24 @@ describe('the running core', () => {
       headers: { authorization: `Bearer ${admin}` },
     })
     const { jobs } = (await res.json()) as { jobs: { name: string; nextRunAt: string }[] }
-    expect(jobs.map((j) => j.name)).toEqual([
-      'core.backup',
-      'core.alive',
-      'example.heartbeat',
-      'gratitude.export',
-      'gratitude.prompts',
-      // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
-      'hue.poll',
-      'meal.export',
-      'physique.export',
-      'ring.poll',
-      'usage.refresh',
-      'weight.export',
-      'whoop.fetch',
-    ])
+    // Core's own, then every loaded plugin's, so a new portal needs no edit here.
+    const pluginJobs = core.plugins.registry.jobs.map((j) => j.name)
+    expect(jobs.map((j) => j.name)).toEqual(['core.backup', 'core.alive', ...pluginJobs])
+    expect(pluginJobs).toEqual(
+      expect.arrayContaining([
+        'example.heartbeat',
+        'gratitude.export',
+        'gratitude.prompts',
+        // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
+        'hue.poll',
+        'meal.export',
+        'physique.export',
+        'ring.poll',
+        'usage.refresh',
+        'weight.export',
+        'whoop.fetch',
+      ]),
+    )
     expect(jobs[0]?.nextRunAt).toMatch(/^\d{4}-/)
   })
 

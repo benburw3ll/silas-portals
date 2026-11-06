@@ -5,11 +5,17 @@
   "description": "__DESCRIPTION__",
   "type": "module",
   "scripts": {
+//#if table
+    "db:generate": "drizzle-kit generate",
+//#end
     "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "@silas/sdk": "workspace:*",
     "@silas/ui": "workspace:*",
+//#if table
+    "drizzle-orm": "catalog:",
+//#end
     "react": "catalog:",
     "zod": "catalog:"
   },
@@ -20,6 +26,9 @@
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@silas/tsconfig": "workspace:*",
+//#if table
+    "drizzle-kit": "catalog:",
+//#end
     "jsdom": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",

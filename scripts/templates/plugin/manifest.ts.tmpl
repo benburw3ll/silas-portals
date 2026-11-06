@@ -6,4 +6,8 @@ export const manifest = defineManifest({
   version: '0.1.0',
   description: '__DESCRIPTION__',
   apiVersion: SDK_API_VERSION,
+//#if devOnly
+  // For development only (examples, fixtures): see devOnly in packages/sdk/src/manifest.ts.
+  devOnly: true,
+//#end
 })

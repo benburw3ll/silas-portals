@@ -15,11 +15,12 @@ export const echo = defineAction({
 
 export const convert = defineAction({
   name: 'example.convert',
-  description: 'Converts a weight between kilograms and pounds.',
+  description:
+    'Converts a weight between kilograms and pounds, either way, and returns the value with its unit.',
   input: z.object({
     value: z.number().describe('The weight to convert.'),
-    from: z.enum(['kg', 'lb']),
-    to: z.enum(['kg', 'lb']),
+    from: z.enum(['kg', 'lb']).describe('The unit the weight is in.'),
+    to: z.enum(['kg', 'lb']).describe('The unit to convert it to.'),
   }),
   output: z.object({ value: z.number(), unit: z.enum(['kg', 'lb']) }),
 })
@@ -50,7 +51,7 @@ export const Note = z.object({
 
 export const listNotes = defineAction({
   name: 'example.notes',
-  description: 'The saved notes, newest first.',
+  description: 'The notes saved with example_addNote, newest first, as many as the limit asks.',
   input: z.object({ limit: z.number().int().min(1).max(50).default(10).describe('How many.') }),
   output: z.object({ notes: z.array(Note) }),
 })
