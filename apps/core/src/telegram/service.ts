@@ -1,7 +1,14 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
-// Updates are handled one at a time in arrival order, off the polling loop, so a slow answer never
-// stalls the next poll. Only one chat is answered, and everything it sends gets an answer (#196):
-// a kind Silas can't read yet or an edit gets one line, and a failed update a plain reply.
+// Updates are handled off the polling loop, so a slow answer never stalls the next poll. Only one
+// chat is answered, and everything it sends gets an answer (#196): a kind Silas can't read yet or
+// an edit gets one line, and a failed update a plain reply.
+//
+// Two lanes, each in arrival order (#194). Messages that may run an assistant turn, or change its
+// chat memory, take the turn lane, one at a time. Everything else uses no AI and takes the free
+// lane, so /help or a plugin's command is answered while a slow turn runs. A button press is
+// answered when it arrives, so it stops spinning, and what it asks for then runs once in its lane.
+// Every task has a deadline (the assistant's `turnSeconds`): past it, the turn is cancelled and
+// the owner told what already ran, and should a task still hang, its lane moves on anyway.
 //
 // The poller never gives up (#193). A failed poll is tried again after a wait that grows to a
 // minute, and the state names the cause until a poll works again: `conflict` (a 409: another
@@ -9,6 +16,7 @@
 // `rate-limited` (a 429, waiting as long as Telegram asks) or `error` (anything else).
 import type { Logger } from '../log.ts'
 import {
+  MAX_RETRY_AFTER_MS,
   TELEGRAM_KEY_SECRETS,
   TelegramError,
   TelegramNotConfigured,
@@ -16,9 +24,12 @@ import {
   type TgUpdate,
 } from './client.ts'
 import type { TelegramDispatch } from './dispatch.ts'
-import { esc, sendReply } from './format.ts'
+import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
+import { SEND_BUDGET_MS } from './send.ts'
 import type { TelegramMode, TelegramStore } from './store.ts'
+
+export { MAX_RETRY_AFTER_MS }
 
 /** Long-poll length in seconds. */
 export const POLL_TIMEOUT_SEC = 50
@@ -28,8 +39,14 @@ export const RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
 export const RETRY_CEILING_MS = 60_000
 /** A refused or missing token doesn't mend itself: core looks again once a minute. */
 export const TOKEN_RETRY_MS = 60_000
-/** The longest wait core accepts from Telegram's `retry_after`, so a wild value can't park it. */
-export const MAX_RETRY_AFTER_MS = 60 * 60_000
+/**
+ * How long past its deadline a task may take before its lane moves on without it: time for the
+ * deadline's reply to go out, with its retries.
+ */
+export const TURN_GRACE_MS = SEND_BUDGET_MS
+
+/** The lanes updates are answered in: turns one at a time, the rest beside them. */
+type Lane = 'turn' | 'free'
 
 export const TELEGRAM_STATES = [
   'off',
@@ -86,6 +103,8 @@ export interface TelegramServiceDeps {
   now?: () => Date
   /** Tests shorten the waits. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  /** Each task's deadline; the assistant's `turnSeconds` when not given (tests shorten it). */
+  turnMs?: () => number
 }
 
 const realSleep = (ms: number, signal: AbortSignal) =>
@@ -109,6 +128,7 @@ export class TelegramService {
   readonly #log: Logger
   readonly #now: () => Date
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
+  readonly #turnMs: () => number
   readonly #stopping = new AbortController()
   #status: TelegramStatus = {
     state: 'off',
@@ -120,7 +140,10 @@ export class TelegramService {
     failures: 0,
     retryAt: null,
   }
-  #queue: Promise<void> = Promise.resolve()
+  readonly #lanes: Record<Lane, Promise<void>> = {
+    turn: Promise.resolve(),
+    free: Promise.resolve(),
+  }
   #loop: Promise<void> = Promise.resolve()
   /** The owner's chat as last read from the store, so a failed update is answered only there. */
   #owner: number | null = null
@@ -133,6 +156,7 @@ export class TelegramService {
     this.#log = deps.log.child({ component: 'telegram' })
     this.#now = deps.now ?? (() => new Date())
     this.#sleep = deps.sleep ?? realSleep
+    this.#turnMs = deps.turnMs ?? (() => this.#dispatch.turnMs())
   }
 
   status(): TelegramStatus {
@@ -159,7 +183,7 @@ export class TelegramService {
   async stop(): Promise<void> {
     this.#stopping.abort(new Error('core is stopping'))
     await this.#loop
-    await this.#queue
+    await this.idle()
     this.#status.retryAt = null
     if (this.#status.state === 'polling' || this.#status.state === 'starting') {
       this.#set('stopped', null)
@@ -167,8 +191,8 @@ export class TelegramService {
   }
 
   /** Resolves once every update received so far has been handled (for tests). */
-  idle(): Promise<void> {
-    return this.#queue
+  async idle(): Promise<void> {
+    await Promise.all([this.#lanes.turn, this.#lanes.free])
   }
 
   #isStopping(): boolean {
@@ -279,7 +303,7 @@ export class TelegramService {
       // Only to the chat last seen as the owner's: never a stranger.
       const chat = chatOf(u)
       if (chat !== undefined && chat === this.#owner)
-        this.#enqueue(chat, kind, () => this.#sorry(chat))
+        this.#enqueue('free', chat, kind, () => this.#sorry(chat))
     }
   }
 
@@ -299,29 +323,27 @@ export class TelegramService {
       await this.#store.update({ chatId })
       this.#owner = chatId
       this.#log.info('Telegram chat captured')
-      this.#enqueue(chat, kind, () =>
-        sendReply(this.#client, chat, {
-          text: `${esc(this.#dispatch.assistantName())} here, online ✅ This chat is now the only one I answer.`,
-        }),
-      )
+      this.#line(chat, kind, {
+        text: `${esc(this.#dispatch.assistantName())} here, online ✅ This chat is now the only one I answer.`,
+      })
     }
     if (chat !== chatId) {
       // Not the id: it identifies a person. Nor the kind or content: nothing of a stranger's.
       this.#log.info('ignored a Telegram update from another chat')
       return
     }
-    const signal = this.#stopping.signal
     if (m !== undefined) {
       const words = wordsOf(m)
       if (words !== undefined) {
         // A caption is the message's text; the file itself waits for #211.
         const quoted = quotedOf(m)
-        this.#enqueue(chat, kind, () => this.#dispatch.message(chat, words, signal, 'text', quoted))
+        const lane = this.#dispatch.needsTurn(words) ? 'turn' : 'free'
+        this.#enqueue(lane, chat, kind, (signal) =>
+          this.#dispatch.message(chat, words, signal, 'text', quoted),
+        )
       } else {
         this.#log.info({ kind }, 'a Telegram message Silas cannot read yet')
-        this.#enqueue(chat, kind, () =>
-          sendReply(this.#client, chat, { text: unreadLine(kindOf(m)) }),
-        )
+        this.#line(chat, kind, { text: unreadLine(kindOf(m)) })
       }
     } else if (u.edited_message !== undefined) {
       // Edits aren't run again: the owner sends the message anew. Only an edit of words gets the
@@ -329,29 +351,73 @@ export class TelegramService {
       const edited = u.edited_message
       const of = kindOf(edited)
       this.#log.info({ kind, of }, 'an edited Telegram message, not run')
-      if (wordsOf(edited) !== undefined) {
-        this.#enqueue(chat, kind, () => sendReply(this.#client, chat, { text: EDITED_LINE }))
-      }
+      if (wordsOf(edited) !== undefined) this.#line(chat, kind, { text: EDITED_LINE })
     } else if (q !== undefined) {
       const { id, data = '' } = q
-      this.#enqueue(chat, kind, () => this.#dispatch.callback(chat, u, id, data, signal))
+      // Answered now, not when its lane gets to it, so the button stops spinning at once. Only
+      // the spinner: what the button asks for runs once, below.
+      this.#client.answerCallbackQuery(id).catch((err: unknown) => {
+        this.#log.warn({ err }, 'could not answer a Telegram button press')
+      })
+      const lane = this.#dispatch.buttonNeedsTurn(data) ? 'turn' : 'free'
+      this.#enqueue(lane, chat, kind, (signal) => this.#dispatch.callback(chat, u, data, signal))
     }
   }
 
-  /** Queues an update's answer; one that throws still gets one plain reply. */
-  #enqueue(chat: number, kind: string, task: () => Promise<void>): void {
-    this.#queue = this.#queue.then(task).catch(async (err: unknown) => {
-      this.#log.error({ kind, err }, 'a Telegram update failed')
-      // A send that Telegram refused isn't followed by another send here (retries are #194's).
-      if (!(err instanceof TelegramError)) await this.#sorry(chat)
+  /** Queues one line of core's own in the free lane. */
+  #line(chat: number, kind: string, reply: Reply): void {
+    this.#enqueue('free', chat, kind, async () => {
+      await deliver(this.#client, chat, reply, this.#log)
+    })
+  }
+
+  /**
+   * Queues an update's answer in its lane. The task gets a signal that ends at its deadline or
+   * when core stops; one that throws still gets one plain reply. Nothing a task does can stop
+   * its lane: past the deadline and TURN_GRACE_MS, the lane goes on without it.
+   */
+  #enqueue(
+    lane: Lane,
+    chat: number,
+    kind: string,
+    task: (signal: AbortSignal) => Promise<void>,
+  ): void {
+    const run = async (): Promise<void> => {
+      const ms = this.#turnMs()
+      const signal = AbortSignal.any([this.#stopping.signal, AbortSignal.timeout(ms)])
+      const done = (async () => {
+        try {
+          await task(signal)
+        } catch (err) {
+          this.#log.error({ kind, err }, 'a Telegram update failed')
+          // A send that failed after its tries isn't followed by another send here.
+          if (!(err instanceof TelegramError)) await this.#sorry(chat)
+        }
+      })()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<'late'>((resolve) => {
+        timer = setTimeout(() => {
+          resolve('late')
+        }, ms + TURN_GRACE_MS)
+      })
+      const ended = await Promise.race([done.then(() => 'done' as const), late])
+      clearTimeout(timer)
+      if (ended === 'late') {
+        this.#log.warn(
+          { kind, lane, ms },
+          'a Telegram update outlived its deadline; its lane goes on',
+        )
+      }
+    }
+    // A lane is a promise chain: one rejection would skip every task after it, so none gets out.
+    this.#lanes[lane] = this.#lanes[lane].then(run).catch((err: unknown) => {
+      this.#log.error({ kind, lane, err }, 'a Telegram lane task failed')
     })
   }
 
   /** The plain reply for an update whose handling failed. Never throws. */
   async #sorry(chat: number): Promise<void> {
-    await sendReply(this.#client, chat, { text: FAILED_LINE }).catch((err: unknown) => {
-      this.#log.warn({ err }, 'could not send a Telegram error reply')
-    })
+    await deliver(this.#client, chat, { text: FAILED_LINE }, this.#log)
   }
 }
 

@@ -128,7 +128,7 @@ export function earlyEndText(why: string, ran: readonly ToolRun[]): string {
 const CORE_STOPPING = 'core is stopping'
 
 /** Why the signal ended the turn, for the owner. */
-function cancelText(signal: AbortSignal): string {
+export function cancelText(signal: AbortSignal): string {
   if (timedOut(signal)) return '⚠️ This took too long, so I stopped.'
   // Only core's own reason is quoted. Any other is technical ("This operation was aborted").
   const reason: unknown = signal.reason

@@ -3,6 +3,7 @@
 // bot token is part of every URL, so URLs are never logged
 // and the token is added to the scrubber.
 import { z } from 'zod'
+import { timedOut } from '../abort.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
 
@@ -94,6 +95,8 @@ export interface SendMessage {
   parse_mode?: 'HTML'
   reply_markup?: { inline_keyboard: Button[][] }
   disable_web_page_preview?: boolean
+  /** Delivered without a sound (#194): news the owner needn't hear at once. */
+  disable_notification?: boolean
 }
 
 export interface SendPhoto {
@@ -103,6 +106,7 @@ export interface SendPhoto {
   caption: string
   parse_mode?: 'HTML'
   reply_markup?: { inline_keyboard: Button[][] }
+  disable_notification?: boolean
 }
 
 /** New text for a message the bot sent; without reply_markup, its buttons go. */
@@ -127,6 +131,53 @@ export class TelegramError extends Error {
   }
 }
 
+/**
+ * A call that got no answer from Telegram (#194). `mayHaveLanded` is false only when core never
+ * reached Telegram (no connection, no name lookup), so the call surely did nothing; after a time
+ * limit or a connection lost mid-way, it may have gone through.
+ */
+export class TelegramUnreachable extends Error {
+  override name = 'TelegramUnreachable'
+  readonly mayHaveLanded: boolean
+
+  constructor(method: string, mayHaveLanded: boolean, cause: unknown) {
+    super(`${method}: ${mayHaveLanded ? 'no answer from Telegram' : 'Telegram not reached'}`, {
+      cause,
+    })
+    this.mayHaveLanded = mayHaveLanded
+  }
+}
+
+/** Connection errors that show no connection was made, so nothing reached Telegram. */
+const NOT_CONNECTED: ReadonlySet<string> = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
+const codeOf = (e: unknown): string | undefined =>
+  typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string'
+    ? e.code
+    : undefined
+
+/** True when fetch failed before a connection was made: its cause says so, or every address's. */
+export function neverConnected(err: unknown): boolean {
+  const cause = err instanceof Error ? err.cause : undefined
+  const own = codeOf(cause)
+  if (own !== undefined) return NOT_CONNECTED.has(own)
+  const each = cause instanceof AggregateError ? cause.errors.map(codeOf) : []
+  return each.length > 0 && each.every((c) => c !== undefined && NOT_CONNECTED.has(c))
+}
+
+/** The longest wait core accepts from Telegram's `retry_after`, so a wild value can't park it. */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000
+
+/** A call's time limit when its caller gives none. */
+export const CALL_TIMEOUT_MS = 30_000
+
 /** No bot token is stored for the key core is set to use. */
 export class TelegramNotConfigured extends Error {
   override name = 'TelegramNotConfigured'
@@ -135,10 +186,11 @@ export class TelegramNotConfigured extends Error {
 export interface TelegramClient {
   /** Long-polls for updates after `offset`; resolves with an empty list when the poll times out. */
   getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]>
-  sendMessage(body: SendMessage): Promise<{ message_id: number }>
+  /** `signal` ends the call: send.ts gives each try its time limit. */
+  sendMessage(body: SendMessage, signal?: AbortSignal): Promise<{ message_id: number }>
   sendChatAction(chatId: number, action: 'typing'): Promise<void>
   answerCallbackQuery(id: string): Promise<void>
-  sendPhoto(body: SendPhoto): Promise<{ message_id: number }>
+  sendPhoto(body: SendPhoto, signal?: AbortSignal): Promise<{ message_id: number }>
   /** Replaces a text message's text, or a photo's caption with `caption`. */
   editMessage(body: EditMessage, caption: boolean): Promise<void>
   /** The bot's profile (`cli telegram profile`): its name, descriptions and command menu. */
@@ -168,14 +220,22 @@ export function telegramClient(
     const token = await secrets.get(keyName)
     if (token === null) throw new TelegramNotConfigured(`No "${keyName}" bot token is stored.`)
     scrubber.add(token)
-    const res = await fetch(`${API}/bot${token}/${method}`, {
-      method: 'POST',
-      // A form (a photo) sets its own multipart content type.
-      ...(body instanceof FormData
-        ? { body }
-        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-      ...(signal === undefined ? {} : { signal }),
-    })
+    const limit = signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS)
+    let res: Response
+    try {
+      res = await fetch(`${API}/bot${token}/${method}`, {
+        method: 'POST',
+        // A form (a photo) sets its own multipart content type.
+        ...(body instanceof FormData
+          ? { body }
+          : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        signal: limit,
+      })
+    } catch (err) {
+      // An abort that isn't a time limit (core stopping) goes on as it is.
+      if (limit.aborted && !timedOut(limit)) throw err
+      throw new TelegramUnreachable(method, !neverConnected(err), err)
+    }
     const parsed = Reply.safeParse(await res.json().catch(() => null))
     if (!parsed.success) {
       // Not Telegram's JSON (a gateway's error page, say): only the header can ask for a wait.
@@ -208,8 +268,10 @@ export function telegramClient(
       )
       return parseUpdates(result)
     },
-    async sendMessage(body) {
-      const sent = z.object({ message_id: z.number() }).safeParse(await call('sendMessage', body))
+    async sendMessage(body, signal) {
+      const sent = z
+        .object({ message_id: z.number() })
+        .safeParse(await call('sendMessage', body, signal))
       return { message_id: sent.success ? sent.data.message_id : 0 }
     },
     async sendChatAction(chatId, action) {
@@ -218,11 +280,12 @@ export function telegramClient(
     async answerCallbackQuery(id) {
       await call('answerCallbackQuery', { callback_query_id: id })
     },
-    async sendPhoto(body) {
+    async sendPhoto(body, signal) {
       const form = new FormData()
       form.append('chat_id', String(body.chat_id))
       form.append('caption', body.caption)
       if (body.parse_mode !== undefined) form.append('parse_mode', body.parse_mode)
+      if (body.disable_notification === true) form.append('disable_notification', 'true')
       if (body.reply_markup !== undefined) {
         form.append('reply_markup', JSON.stringify(body.reply_markup))
       }
@@ -230,7 +293,9 @@ export function telegramClient(
       // A copy on its own ArrayBuffer, as Blob wants.
       const bytes = new Uint8Array(body.photo.data)
       form.append('photo', new Blob([bytes], { type: body.photo.mediaType }), name)
-      const sent = z.object({ message_id: z.number() }).safeParse(await call('sendPhoto', form))
+      const sent = z
+        .object({ message_id: z.number() })
+        .safeParse(await call('sendPhoto', form, signal))
       return { message_id: sent.success ? sent.data.message_id : 0 }
     },
     async editMessage(body, caption) {

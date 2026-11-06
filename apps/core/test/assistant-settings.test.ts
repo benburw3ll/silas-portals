@@ -96,8 +96,14 @@ const openStore = () => AssistantStore.open(db, silentLogger(), () => TODAY)
 
 describe('cleanSettings (v0.1’s clean())', () => {
   it('clamps limits instead of refusing them, and falls back on the defaults', () => {
-    const limits = (asksPerDay: unknown, memoryTurns: unknown) =>
-      cleanSettings({ limits: { asksPerDay, memoryTurns } }, TODAY).limits
+    const limits = (asksPerDay: unknown, memoryTurns: unknown) => {
+      const clean = cleanSettings({ limits: { asksPerDay, memoryTurns } }, TODAY).limits
+      return { asksPerDay: clean.asksPerDay, memoryTurns: clean.memoryTurns }
+    }
+    // A Telegram turn's deadline (#194): 15 seconds to 10 minutes, 2 minutes by default.
+    const turn = (turnSeconds: unknown) =>
+      cleanSettings({ limits: { turnSeconds } }, TODAY).limits.turnSeconds
+    expect([turn(1), turn(9999), turn('x'), turn(45.4)]).toEqual([15, 600, 120, 45])
     expect(limits(0, -3)).toEqual({ asksPerDay: 1, memoryTurns: 0 })
     expect(limits(9999, 25)).toEqual({ asksPerDay: 500, memoryTurns: 20 })
     expect(limits('x', undefined)).toEqual({ asksPerDay: 50, memoryTurns: 6 })
@@ -178,7 +184,7 @@ describe('cleanSettings (v0.1’s clean())', () => {
       ['default-1', 'default'],
       ['default-2', 'default'],
     ])
-    expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6 })
+    expect(s.limits).toEqual({ asksPerDay: 50, memoryTurns: 6, turnSeconds: 120 })
     expect(s.model).toEqual({
       chat: 'claude-haiku-5-5',
       escalation: 'claude-sonnet-5-5',
@@ -476,7 +482,7 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.settings.rules).toEqual([
       expect.objectContaining({ text: 'Answer in one line.', on: true, from: 'hub' }),
     ])
-    expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2 })
+    expect(view.settings.limits).toEqual({ asksPerDay: 50, memoryTurns: 2, turnSeconds: 120 })
     expect(view.system).toMatch(/^You are Ada, /)
     expect(view.system).toContain('never what you report): Dry, warm and brief.')
     expect(view.system).toContain('- Answer in one line.')

@@ -1,10 +1,12 @@
 // Telegram messages, as v0.1's bot sends them: the assistant's light Markdown turned into
 // Telegram's HTML, long texts split under Telegram's 4,096-character limit with the buttons on
 // the last part, a photo with the text as its caption, and a resend as plain text when Telegram
-// can't parse the HTML.
+// can't parse the HTML. Each message is tried as send.ts says (#194).
 import { ALERT_PHOTO_TYPES, MAX_ALERT_PHOTO_BYTES, type CommandPhoto } from '@silas/sdk'
-import type { Button, TelegramClient } from './client.ts'
+import type { Logger } from '../log.ts'
+import type { Button, SendMessage, SendPhoto, TelegramClient } from './client.ts'
 import { TelegramError } from './client.ts'
+import { sendFailure, trySend, type TryOptions } from './send.ts'
 
 /** Below Telegram's 4,096, as in v0.1, so escaping can't push a part over. */
 export const PART_CHARS = 3900
@@ -58,16 +60,32 @@ export function split(text: string): string[] {
   return parts.map((p) => (p === '' ? '…' : p))
 }
 
+export interface SendOptions extends TryOptions {
+  /** Delivered without a sound (Telegram's `disable_notification`). */
+  silent?: boolean
+}
+
+/** Telegram refused the HTML, so the same words go again as plain text. */
+const refusedHtml = (err: unknown): boolean =>
+  err instanceof TelegramError && /parse entities/i.test(err.message)
+
 /**
  * Sends a reply to a chat, in parts, with its buttons on the last one. A photo goes first: with
  * the text as its caption and the buttons under it when the text fits Telegram's caption, else
- * on its own, followed by the text.
+ * on its own, followed by the text. Each message is tried as send.ts says, and the first that
+ * still fails ends the reply with its error: the parts before it stay sent.
  */
-export async function sendReply(client: TelegramClient, chat: number, reply: Reply): Promise<void> {
+export async function sendReply(
+  client: TelegramClient,
+  chat: number,
+  reply: Reply,
+  opts: SendOptions = {},
+): Promise<void> {
   const keyboard =
     reply.buttons === undefined || reply.buttons.length === 0
       ? undefined
       : { inline_keyboard: reply.buttons }
+  const quiet = opts.silent === true ? { disable_notification: true } : {}
   if (reply.photo !== undefined) {
     if (!(ALERT_PHOTO_TYPES as readonly string[]).includes(reply.photo.mediaType)) {
       throw new Error('a reply photo must be a JPEG or PNG')
@@ -75,32 +93,67 @@ export async function sendReply(client: TelegramClient, chat: number, reply: Rep
     if (reply.photo.data.length > MAX_ALERT_PHOTO_BYTES) {
       throw new Error('a reply photo must be at most 10 MB')
     }
-    const base = { chat_id: chat, photo: reply.photo }
+    const base = { chat_id: chat, photo: reply.photo, ...quiet }
+    const photo = (body: SendPhoto) =>
+      trySend('photo', (signal) => client.sendPhoto(body, signal), opts)
     if (plain(reply.text).length > CAPTION_CHARS) {
-      await client.sendPhoto({ ...base, caption: '' })
+      await photo({ ...base, caption: '' })
     } else {
       const captioned = { ...base, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) }
       try {
-        await client.sendPhoto({ ...captioned, caption: reply.text, parse_mode: 'HTML' })
+        await photo({ ...captioned, caption: reply.text, parse_mode: 'HTML' })
       } catch (err) {
-        if (!(err instanceof TelegramError && /parse entities/i.test(err.message))) throw err
-        await client.sendPhoto({ ...captioned, caption: plain(reply.text) })
+        if (!refusedHtml(err)) throw err
+        await photo({ ...captioned, caption: plain(reply.text) })
       }
       return
     }
   }
+  const message = (body: SendMessage) =>
+    trySend('message', (signal) => client.sendMessage(body, signal), opts)
   const parts = split(reply.text)
   for (const [i, text] of parts.entries()) {
     const base = {
       chat_id: chat,
       disable_web_page_preview: true,
+      ...quiet,
       ...(i === parts.length - 1 && keyboard !== undefined ? { reply_markup: keyboard } : {}),
     }
     try {
-      await client.sendMessage({ ...base, text, parse_mode: 'HTML' })
+      await message({ ...base, text, parse_mode: 'HTML' })
     } catch (err) {
-      if (!(err instanceof TelegramError && /parse entities/i.test(err.message))) throw err
-      await client.sendMessage({ ...base, text: plain(text) })
+      if (!refusedHtml(err)) throw err
+      await message({ ...base, text: plain(text) })
     }
+  }
+}
+
+/**
+ * Sends a reply and never throws. One that still can't be sent is logged by its kind and size,
+ * never its words. Returns whether it went out whole.
+ */
+export async function deliver(
+  client: TelegramClient,
+  chat: number,
+  reply: Reply,
+  log: Logger,
+  opts: SendOptions = {},
+): Promise<boolean> {
+  try {
+    await sendReply(client, chat, reply, opts)
+    return true
+  } catch (err) {
+    log.warn(
+      {
+        kind: reply.photo === undefined ? 'text' : 'photo',
+        chars: reply.text.length,
+        parts: split(reply.text).length,
+        buttons: reply.buttons?.flat().length ?? 0,
+        ...(reply.photo === undefined ? {} : { photoBytes: reply.photo.data.length }),
+        ...sendFailure(err),
+      },
+      'a Telegram reply could not be sent',
+    )
+    return false
   }
 }

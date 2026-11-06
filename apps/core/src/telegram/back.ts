@@ -187,7 +187,8 @@ export async function sayBack(deps: BackDeps): Promise<AlertStatus | 'silent' | 
         log.info('core is back, but the poller never came up, so nothing was sent')
       return 'gave-up'
     }
-    const status = await deps.alerts.raise(BACK_ALERT, 'start', { text })
+    // Silent: news, not a call to act, and it often lands at night after an install (#194).
+    const status = await deps.alerts.raise(BACK_ALERT, 'start', { text, silent: true })
     // Nothing to answer: resolved at once, so the next start can raise it again.
     await deps.alerts.resolve(BACK_ALERT, 'start')
     log.info({ status, build: deps.build.id }, 'said core is back')

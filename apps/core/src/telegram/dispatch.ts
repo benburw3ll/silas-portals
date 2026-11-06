@@ -8,14 +8,27 @@
 // reply. A tool's chat photo goes to the chat before the assistant's answer. Logs record the
 // command's name, how it came and lengths, never the text.
 import { ActionError } from '@silas/sdk'
+import { timedOut } from '../abort.ts'
 import type { Assistant } from '../assistant/assistant.ts'
 import type { PhotoSender } from '../assistant/chat-photo.ts'
+import { cancelText } from '../assistant/loop.ts'
 import type { Logger } from '../log.ts'
 import type { TelegramClient, TgMessage, TgUpdate } from './client.ts'
 import type { PluginCommands } from './commands.ts'
-import { ALERT_CALLBACK, CORE_CALLBACK, esc, md2html, sendReply, type Reply } from './format.ts'
+import {
+  ALERT_CALLBACK,
+  CORE_CALLBACK,
+  deliver,
+  esc,
+  md2html,
+  sendReply,
+  type Reply,
+} from './format.ts'
 
 export { CORE_CALLBACK }
+
+/** Core's commands that run a turn or change its chat memory, so they wait their turn (#194). */
+const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/reset'])
 
 /** Where alerts' button presses go (alerts/service.ts). */
 export interface AlertButtons {
@@ -91,6 +104,26 @@ export class TelegramDispatch {
     return this.#assistant.store.get().name
   }
 
+  /** How long one turn may run (the assistant's `turnSeconds`), read afresh for each turn. */
+  turnMs(): number {
+    return this.#assistant.store.get().limits.turnSeconds * 1000
+  }
+
+  /**
+   * Whether a message may run an assistant turn or touch its chat memory. Those wait their turn,
+   * one at a time; everything else uses no AI and is answered at once (#194). A plain message may
+   * be a plugin's claim, but that is only known by asking the plugins, so it waits too.
+   */
+  needsTurn(text: string): boolean {
+    const t = text.trim()
+    return !t.startsWith('/') || TURN_COMMANDS.has(commandName(t))
+  }
+
+  /** The same for a button: one of core's that carries such a command. Alerts' buttons don't. */
+  buttonNeedsTurn(data: string): boolean {
+    return data.startsWith(CORE_CALLBACK) && this.needsTurn(data.slice(CORE_CALLBACK.length))
+  }
+
   /** A text message from the allowed chat, or the command a button carries. */
   async message(
     chat: number,
@@ -105,28 +138,27 @@ export class TelegramDispatch {
       command: commandName(text),
       via: from === 'button' ? 'button' : text.trim().startsWith('/') ? 'slash' : 'text',
     }
+    let reply: Reply
     try {
-      await sendReply(this.#client, chat, await this.#command(chat, text, signal, name, quoted))
-      this.#log.info(
-        { ...name, ok: true, ms: Math.round(performance.now() - t0), inChars: text.length },
-        'telegram message',
-      )
+      reply = await this.#command(chat, text, signal, name, quoted)
     } catch (err) {
-      await this.#failed(chat, name, err, t0)
+      await this.#failed(chat, name, err, t0, signal)
+      return
     }
+    // Whatever the send comes to, the command ran: a reply that can't go out is never a reason to
+    // run it again, and deliver logs it.
+    const sent = await deliver(this.#client, chat, reply, this.#log)
+    this.#log.info(
+      { ...name, ok: true, sent, ms: Math.round(performance.now() - t0), inChars: text.length },
+      'telegram message',
+    )
   }
 
-  /** A button press in the allowed chat. Core answers the press, so the button stops spinning. */
-  async callback(
-    chat: number,
-    update: TgUpdate,
-    id: string,
-    data: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    await this.#client.answerCallbackQuery(id).catch((err: unknown) => {
-      this.#log.warn({ err }, 'could not answer a Telegram button press')
-    })
+  /**
+   * A button press in the allowed chat. The service answered the press when it arrived, so the
+   * button stopped spinning; this runs what it asks for.
+   */
+  async callback(chat: number, update: TgUpdate, data: string, signal: AbortSignal): Promise<void> {
     if (data.startsWith(CORE_CALLBACK)) {
       // Core's own buttons, and plugins', carry a command: "wb:/rules".
       await this.message(chat, data.slice(CORE_CALLBACK.length), signal, 'button')
@@ -137,15 +169,13 @@ export class TelegramDispatch {
       try {
         await this.#alerts.press(chat, update.callback_query?.message, data, signal)
       } catch (err) {
-        await this.#failed(chat, { command: 'alert', via: 'button' }, err, t0)
+        await this.#failed(chat, { command: 'alert', via: 'button' }, err, t0, signal)
       }
       return
     }
     // No one's button now, such as one under an old v0.1 message.
     this.#log.info({ button: data.split(':')[0] }, 'unknown telegram button')
-    await sendReply(this.#client, chat, { text: UNKNOWN_BUTTON }).catch((err: unknown) => {
-      this.#log.warn({ err }, 'could not send a Telegram reply')
-    })
+    await deliver(this.#client, chat, { text: UNKNOWN_BUTTON }, this.#log)
   }
 
   async #command(
@@ -238,18 +268,28 @@ export class TelegramDispatch {
     }
   }
 
-  async #failed(chat: number, name: LogName, err: unknown, t0: number): Promise<void> {
+  async #failed(
+    chat: number,
+    name: LogName,
+    err: unknown,
+    t0: number,
+    signal: AbortSignal,
+  ): Promise<void> {
     const ms = Math.round(performance.now() - t0)
     let text: string
     if (err instanceof ActionError) {
       this.#log.info({ ...name, ok: false, code: err.code, ms }, 'telegram message')
       text = `⚠️ ${esc(err.message)}`
+    } else if (signal.aborted) {
+      // The turn's deadline, or core stopping, ended it outside the assistant's own loop (which
+      // answers for itself), such as while a plugin looked at the message.
+      const stop = timedOut(signal) ? 'deadline' : 'cancelled'
+      this.#log.info({ ...name, ok: false, stop, ms }, 'telegram message')
+      text = esc(cancelText(signal))
     } else {
       this.#log.error({ err, ...name, ms }, 'telegram message failed')
       text = "⚠️ Something went wrong. The details are in core's log."
     }
-    await sendReply(this.#client, chat, { text }).catch((e: unknown) => {
-      this.#log.warn({ err: e }, 'could not send a Telegram error reply')
-    })
+    await deliver(this.#client, chat, { text }, this.#log)
   }
 }

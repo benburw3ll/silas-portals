@@ -64,10 +64,13 @@ export class FakeTelegramClient implements TelegramClient {
     this.failures.set(method, list)
   }
 
-  /** The messages sent, in order. */
+  /** The messages sent, in order: every try, including those that failed. */
   get sent(): SendMessage[] {
     return this.calls.flatMap((c) => (c.method === 'sendMessage' ? [c.body] : []))
   }
+
+  /** The messages that went through, in order: what the chat shows. */
+  readonly delivered: SendMessage[] = []
 
   #failure(method: FakeCall['method']): void {
     const err = this.outage?.(method) ?? this.failures.get(method)?.shift()
@@ -104,6 +107,7 @@ export class FakeTelegramClient implements TelegramClient {
         new TelegramError('sendMessage', 400, "Bad Request: can't parse entities: unclosed tag"),
       )
     }
+    this.delivered.push(body)
     return Promise.resolve({ message_id: this.#nextMessageId++ })
   }
 

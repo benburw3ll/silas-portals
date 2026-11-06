@@ -31,6 +31,8 @@ export interface AlertMessage {
   buttons?: AlertButton[][]
   /** A photo sent with the text as its caption (a doorbell snapshot). */
   photo?: { mediaType: AlertPhotoType; data: Uint8Array }
+  /** Delivered without a sound: news the owner needn't hear at once. */
+  silent?: boolean
 }
 
 /**
