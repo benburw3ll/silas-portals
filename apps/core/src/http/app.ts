@@ -10,6 +10,7 @@ import type { TelegramService } from '../telegram/service.ts'
 import type { LayoutStore } from '../layout/store.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
+import type { PortalSwitches } from '../plugins/switches.ts'
 import type { ProfileStore } from '../profile/store.ts'
 import { API_VERSION, APP_VERSION, BUILD, type BuildInfo } from '../version.ts'
 import { requireToken, type AuthVariables } from './middleware/auth.ts'
@@ -42,6 +43,8 @@ export interface AppDeps {
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
+  /** Which portals are on in this home (#201). */
+  switches: PortalSwitches
   allowedOrigins: readonly string[]
   /** The bound port (0 until listening). */
   port: () => number
@@ -90,7 +93,7 @@ export function createApp(deps: AppDeps): Hono {
   const v1 = new Hono<{ Variables: AuthVariables }>()
   v1.use(requireToken(deps.tokens))
   v1.route('/auth', authRoutes(deps.tokens))
-  v1.route('/plugins', pluginRoutes(deps.host.registry.plugins, deps.widgets))
+  v1.route('/plugins', pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches))
   v1.route('/actions', actionRoutes(deps.host))
   v1.route('/events', eventRoutes(deps.bus, deps.log))
   v1.route('/jobs', jobRoutes(deps.scheduler))

@@ -13,7 +13,10 @@ export interface PluginManifest {
   /** One sentence on what it does. */
   description: string
   apiVersion: number
-  /** Examples and fixtures: only loaded when core runs with SILAS_DEV_PLUGINS=1. */
+  /**
+   * Examples and half-finished portals: off in a home until switched on there (the hub, or
+   * `cli plugins enable <id>`), and on by default when core runs with SILAS_DEV_PLUGINS=1.
+   */
   devOnly?: boolean
   /**
    * Fixed loopback ports for OAuth callbacks (`ctx.loopback`, ADR-0016), such as 8767 for

@@ -67,6 +67,27 @@ export const Plugins = z.object({
   ),
 })
 
+/**
+ * GET /v1/plugins/switches (#201): every compiled-in portal, whether it's on in this home and
+ * whether this core runs it. While those differ, core is about to restart to apply them.
+ */
+export const PortalSwitches = z.object({
+  plugins: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      devOnly: z.boolean(),
+      experimental: z.string().optional(),
+      widget: z.boolean(),
+      on: z.boolean(),
+      running: z.boolean(),
+    }),
+  ),
+  restarting: z.boolean(),
+})
+export type PortalSwitches = z.output<typeof PortalSwitches>
+
 export const Actions = z.object({
   actions: z.array(
     z.object({

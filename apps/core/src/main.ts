@@ -1,17 +1,25 @@
 // The core process: read config, start, and stop cleanly on signals or when the shell goes away.
+// When the portals switched on change (#201), core stops and exits with RESTART_EXIT_CODE; the
+// shell starts it again, as it does after any exit, and reopens the widget windows.
 import { ConfigError, loadConfig, SENSITIVE_ENV } from './config.ts'
-import { startCore } from './core.ts'
+import { RESTART_EXIT_CODE, startCore } from './core.ts'
 import { HOME_IN_USE_EXIT_CODE, HomeInUseError } from './home-lock.ts'
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env)
   // Read once, then gone: nothing core spawns later inherits the bootstrap token.
   for (const name of SENSITIVE_ENV) Reflect.deleteProperty(process.env, name)
-  const core = await startCore(config)
+  let exitCode = 0
+  const core = await startCore(config, {
+    onRestart: (reason) => {
+      exitCode = RESTART_EXIT_CODE
+      shutdown(reason)
+    },
+  })
 
   const shutdown = (reason: string) => {
     core.stop(reason).then(
-      () => process.exit(0),
+      () => process.exit(exitCode),
       (err: unknown) => {
         core.log.error({ err }, 'shutdown failed')
         process.exit(1)

@@ -51,7 +51,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 3. **Every outside account is a connection,** set up through one path: settings and secrets, with a `cli` command. _Review. Today the path is `cli secrets set <id>.<name>` or the plugin's own sign-in._
 4. **Setup steps are commands with a short doc,** not notes. _Review._
 5. **An empty data home boots healthy:** every plugin works or asks for its connection. _Enforced: `apps/core/test/empty-home.test.ts` runs in `pnpm check`, and in CI on Linux and Windows (#161)._
-6. **Plugins don't assume the owner's accounts,** and are switched on per owner. _Review. There is no per-owner switch yet: every compiled-in plugin loads (dev-only ones only with `SILAS_DEV_PLUGINS`)._
+6. **Plugins don't assume the owner's accounts,** and are switched on per owner. _Each portal has a per-home switch (#201): the hub's Widgets page or `cli plugins enable|disable <id>`. Dev-only ones start off. `empty-home.test.ts` runs with a mix. Not assuming accounts is review._
 7. **Keys, AI caps, the bot and the relay are per home.** _Review. The caps are a per-home setting (ADR-0023)._
 8. **Owner data lives in the home's settings and database:** themes, devices, Silas's rules, goals, automations, nudges, memory and brain data. _Review._
 9. **Contracts stay versioned:** `apiVersion`, and aliases for renamed actions and events. _`pnpm check` refuses a plugin whose `apiVersion` isn't the SDK's, and any name without its `<id>.` prefix. Aliases aren't built yet._
@@ -87,7 +87,8 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
   - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
-  - `plugins list`, `alerts ...` and `layout list` show and change the rest;
+  - `plugins list|enable|disable` shows and switches the portals for the home (a running core restarts itself to apply it);
+  - `alerts ...` and `layout list` show and change the rest;
   - `pnpm bundle:core` builds the runnable `apps/core/dist/`.
 - **Hooks** (`lefthook.yml`, installed by `pnpm install`, shared by every worktree; run `pnpm install` once in each checkout so they find lefthook):
   - pre-commit: `scripts/guard-staged.ts` refuses anything under `data/`, `secrets/` or `archive/`, `*.key`, `.env*` and `profile.local.json`, plus secret-shaped strings in added lines. It also runs gitleaks when installed (`winget install Gitleaks.Gitleaks`).
