@@ -9,7 +9,8 @@
     "./client": "./src/client/index.ts",
     "./react": "./src/react/index.ts",
     "./testing": "./src/testing/index.ts",
-    "./testing/db": "./src/node/test-db.ts"
+    "./testing/db": "./src/node/test-db.ts",
+    "./db": "./src/node/plugin-db.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p src/node/tsconfig.json"

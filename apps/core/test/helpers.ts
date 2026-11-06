@@ -233,7 +233,7 @@ export async function testApp(
     log,
     ai,
     profile: () => profile.get(),
-    db: db.orm,
+    db: db.plugins,
     alerts,
     extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
   })

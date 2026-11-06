@@ -3,6 +3,7 @@
 // Safe to run while core is running.
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
+import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
 import { CapsStore } from '../ai/caps.ts'
@@ -10,7 +11,8 @@ import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { Config } from '../config.ts'
 import { readCoreFile } from '../core-file.ts'
-import { openDatabase, type Db } from '../db/client.ts'
+import { hasTable, openDatabase, type Db } from '../db/client.ts'
+import { secrets as secretsTable } from '../db/schema/core.ts'
 import { planMigrations } from '../db/migrate.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
 import type { Logger } from '../log.ts'
@@ -190,7 +192,7 @@ async function checkKeyAndData(
     return
   }
 
-  const stored = db === null ? 0 : countSecrets(db)
+  const stored = db === null ? 0 : await countSecrets(db)
   if (key === null) {
     if (stored > 0) {
       add('Master key', 'fail', `missing from ${where}, but ${String(stored)} secrets need it`)
@@ -279,15 +281,10 @@ async function checkTelegram(
   } else add('Telegram', 'ok', `on, ${bot}, answering one chat`)
 }
 
-function countSecrets(db: Db): number {
-  try {
-    const row = db.sqlite.prepare('SELECT count(*) AS n FROM secrets').get() as
-      { n: number } | undefined
-    return row?.n ?? 0
-  } catch {
-    // No secrets table: the database hasn't been migrated yet, which the database check reports.
-    return 0
-  }
+async function countSecrets(db: Db): Promise<number> {
+  // No secrets table: the database hasn't been migrated yet, which the database check reports.
+  if (!hasTable(db, 'secrets')) return 0
+  return (await db.orm.select({ n: count() }).from(secretsTable))[0]?.n ?? 0
 }
 
 async function checkRunningCore(coreFile: string, add: Add): Promise<void> {
