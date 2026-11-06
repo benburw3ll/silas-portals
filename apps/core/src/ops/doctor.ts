@@ -282,9 +282,14 @@ async function checkTelegram(
 }
 
 async function countSecrets(db: Db): Promise<number> {
-  // No secrets table: the database hasn't been migrated yet, which the database check reports.
-  if (!hasTable(db, 'secrets')) return 0
-  return (await db.orm.select({ n: count() }).from(secretsTable))[0]?.n ?? 0
+  try {
+    // No secrets table: the database hasn't been migrated yet, which the database check reports.
+    if (!hasTable(db, 'secrets')) return 0
+    return (await db.orm.select({ n: count() }).from(secretsTable))[0]?.n ?? 0
+  } catch {
+    // An unreadable database: the database check reports that too.
+    return 0
+  }
 }
 
 async function checkRunningCore(coreFile: string, add: Add): Promise<void> {

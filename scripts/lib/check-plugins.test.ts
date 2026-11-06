@@ -132,6 +132,7 @@ describe('plugin tables', () => {
       'ctx.db.run(sql`DELETE FROM notes_items`)',
       "import { DatabaseSync } from 'node:sqlite'",
       "import { drizzle } from 'drizzle-orm/node-sqlite'",
+      "const glob = 'photos/*.jpg'\nctx.db.select().from(notes).all() // */",
     ]
     for (const source of sync) expect(syncDbCalls(source), source).not.toEqual([])
     const fine = [

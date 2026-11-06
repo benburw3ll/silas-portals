@@ -56,9 +56,12 @@ export function coreTablesNamed(source: string): string[] {
   return [...new Set(found.map((m) => (m[1] ?? '').toLowerCase()))]
 }
 
-/** The source without its comments, so a comment that names a call doesn't count as one. */
+/**
+ * The source without its comments, so a comment that names a call doesn't count as one. A comment
+ * starts a line or follows a space, so "photos/*.jpg" or a URL in a string stays code.
+ */
 const withoutComments = (source: string) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1')
+  source.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|\s)\/\/.*$/gm, '$1')
 
 /** The receiver of the call whose "." is at `dot`: the chain of names, calls and indexes. */
 function chainBefore(source: string, dot: number): string {
