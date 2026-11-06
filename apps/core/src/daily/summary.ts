@@ -1,7 +1,7 @@
 // The daily summary (#108): one row per owner day with each portal's daily line (ADR-0025),
 // built once the day is over, so Silas, the morning brief (#147) and the weekly review (#110)
 // read rows instead of calling each portal's tools. Lines are deterministic: each portal's own
-// tables, no AI. Today is never stored: `today()` asks the portals and keeps the answer for 5
+// tables, no AI. Today is never stored: `today()` asks the portals and keeps each answer for 5
 // minutes. Logs carry days, counts and timings, never a line.
 import { MASTER_HOOK_TIMEOUT_MS, type PluginDef } from '@silas/sdk'
 import { and, asc, gte, lte } from 'drizzle-orm'
@@ -61,13 +61,25 @@ export interface DailySummaryDeps {
   log: Logger
   /** The owner's time zone (the profile's), asked each time. */
   timeZone: () => string
-  /** Today's cached lines are dropped when a portal says its data changed ("<id>.updated"). */
+  /** A portal's cached line for today is dropped when it says its data changed ("<id>.updated"). */
   bus?: EventBus
   sources?: readonly DailySource[]
   now?: () => Date
   /** Each line's limit when a day is built; DAILY_LINE_TIMEOUT_MS unless a test says. */
   timeoutMs?: number
 }
+
+/** Who gives a line, and the line for a day within a limit: '' for none, late or failing. */
+interface LineMaker {
+  id: string
+  line: (day: string, timeoutMs: number, signal?: AbortSignal) => Promise<string>
+}
+
+/** The lines that say something, each with its class (#112; no portal declares one yet). */
+const withClass = (lines: readonly (readonly [string, string])[]): Record<string, DailyLine> =>
+  Object.fromEntries(
+    lines.filter(([, l]) => l !== '').map(([id, l]) => [id, { line: l, class: null }]),
+  )
 
 export class DailySummary {
   readonly #db: Db
@@ -77,7 +89,8 @@ export class DailySummary {
   readonly #sources: readonly DailySource[]
   readonly #now: () => Date
   readonly #timeoutMs: number
-  #live: { day: string; at: number; lines: Promise<Record<string, DailyLine>> } | null = null
+  /** Today's lines, per portal: the day and time each was asked, and its answer. */
+  readonly #live = new Map<string, { day: string; at: number; line: Promise<string> }>()
 
   constructor(deps: DailySummaryDeps) {
     this.#db = deps.db
@@ -87,18 +100,52 @@ export class DailySummary {
     this.#sources = deps.sources ?? []
     this.#now = deps.now ?? (() => new Date())
     this.#timeoutMs = deps.timeoutMs ?? DAILY_LINE_TIMEOUT_MS
-    for (const p of this.#mastered()) {
-      deps.bus?.subscribe([`${p.manifest.id}.updated`], () => {
-        this.#live = null
+    // Only that portal's line is asked again, so a chatty one (usage sends one a minute) never
+    // makes a turn wait for the others.
+    for (const { id } of this.#makers()) {
+      deps.bus?.subscribe([`${id}.updated`], () => {
+        this.#live.delete(id)
       })
     }
   }
 
-  /** The running portals with a master and a daily line. */
-  #mastered(): PluginDef[] {
-    return this.#host.registry.plugins.filter(
-      (p) => p.knows !== null && p.manifest.master !== undefined,
-    )
+  /** Each running portal with a master and a daily line, then the other sources. */
+  #makers(): LineMaker[] {
+    const portals = this.#host.registry.plugins.flatMap((p): LineMaker[] => {
+      const knows = p.knows
+      if (knows === null || p.manifest.master === undefined) return []
+      const id = p.manifest.id
+      const line = async (day: string, timeoutMs: number, signal?: AbortSignal) => {
+        const opts = { timeoutMs, ...(signal === undefined ? {} : { signal }) }
+        const raw = await hook(
+          this.#host,
+          this.#log,
+          id,
+          'dailyLine',
+          (ctx) => knows.dailyLine(day, ctx),
+          opts,
+        )
+        return cleanLine(raw, id, this.#log)
+      }
+      return [{ id, line }]
+    })
+    const others = this.#sources.map((s): LineMaker => ({
+      id: s.id,
+      line: async (day, timeoutMs, signal) => {
+        const limit = AbortSignal.timeout(timeoutMs)
+        const stop = signal === undefined ? limit : AbortSignal.any([limit, signal])
+        try {
+          return cleanLine(await abortable(s.line(day, stop), stop), s.id, this.#log)
+        } catch (err) {
+          this.#log.warn(
+            { source: s.id, err: err instanceof Error ? err.name : 'unknown' },
+            'daily line left out',
+          )
+          return ''
+        }
+      },
+    }))
+    return [...portals, ...others]
   }
 
   /** Each line's owner and the name the owner knows it by. */
@@ -114,47 +161,6 @@ export class DailySummary {
     return dayKey(this.#now(), this.#timeZone())
   }
 
-  /** Every line for `day`, each within `timeoutMs`; one that is late or fails is left out. */
-  async #lines(
-    day: string,
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<Record<string, DailyLine>> {
-    const opts = { timeoutMs, ...(signal === undefined ? {} : { signal }) }
-    const portals = this.#mastered().map(async (p) => {
-      const id = p.manifest.id
-      const raw = await hook(
-        this.#host,
-        this.#log,
-        id,
-        'dailyLine',
-        (ctx) => (p.knows === null ? null : p.knows.dailyLine(day, ctx)),
-        opts,
-      )
-      // #112 takes the class from the catalog (#106); no portal declares one yet.
-      return { id, line: cleanLine(raw, id, this.#log), class: null }
-    })
-    const others = this.#sources.map(async (s) => {
-      const limit = AbortSignal.timeout(timeoutMs)
-      const stop = signal === undefined ? limit : AbortSignal.any([limit, signal])
-      try {
-        const raw = await abortable(s.line(day, stop), stop)
-        return { id: s.id, line: cleanLine(raw, s.id, this.#log), class: null }
-      } catch (err) {
-        this.#log.warn(
-          { source: s.id, err: err instanceof Error ? err.name : 'unknown' },
-          'daily line left out',
-        )
-        return { id: s.id, line: '', class: null }
-      }
-    })
-    const lines: Record<string, DailyLine> = {}
-    for (const l of await Promise.all([...portals, ...others])) {
-      if (l.line !== '') lines[l.id] = { line: l.line, class: l.class }
-    }
-    return lines
-  }
-
   /**
    * Builds a past day's row from every portal's line and stores it, replacing the day's row if
    * there was one. Today and later are refused: today is never stored.
@@ -162,7 +168,12 @@ export class DailySummary {
   async build(day: string, signal?: AbortSignal): Promise<DailyRow> {
     if (day >= this.todayKey()) throw new Error(`${day} isn't over yet, so it isn't stored`)
     const t0 = performance.now()
-    const lines = await this.#lines(day, this.#timeoutMs, signal)
+    const makers = this.#makers()
+    const lines = withClass(
+      await Promise.all(
+        makers.map(async (m) => [m.id, await m.line(day, this.#timeoutMs, signal)] as const),
+      ),
+    )
     // Stopped midway (core stopping): no row with lines missing for that reason.
     signal?.throwIfAborted()
     const builtAt = this.#now().toISOString()
@@ -174,7 +185,7 @@ export class DailySummary {
       {
         day,
         lines: Object.keys(lines).length,
-        of: this.#mastered().length + this.#sources.length,
+        of: makers.length,
         ms: Math.round(performance.now() - t0),
       },
       'daily summary built',
@@ -211,17 +222,24 @@ export class DailySummary {
   /** Today's lines, computed live and kept for TODAY_CACHE_MS. Never stored. */
   async today(): Promise<DailyRow> {
     const day = this.todayKey()
-    return { day, lines: await this.#today(day), builtAt: null }
+    return { day, lines: await this.#today(day, null), builtAt: null }
   }
 
-  #today(day: string): Promise<Record<string, DailyLine>> {
+  /** `day`'s live lines, of only the portals in `only` (all when null), each cached on its own. */
+  async #today(day: string, only: ReadonlySet<string> | null): Promise<Record<string, DailyLine>> {
     const at = this.#now().getTime()
-    const live = this.#live
-    if (live !== null && live.day === day && at - live.at < TODAY_CACHE_MS) return live.lines
-    // A turn waits for these, so each has a hook's usual second, not a build's two.
-    const lines = this.#lines(day, MASTER_HOOK_TIMEOUT_MS)
-    this.#live = { day, at, lines }
-    return lines
+    const asked = this.#makers()
+      .filter((m) => only === null || only.has(m.id))
+      .map(async (m) => {
+        let live = this.#live.get(m.id)
+        if (live?.day !== day || at - live.at >= TODAY_CACHE_MS) {
+          // A turn waits for these, so each has a hook's usual second, not a build's two.
+          live = { day, at, line: m.line(day, MASTER_HOOK_TIMEOUT_MS) }
+          this.#live.set(m.id, live)
+        }
+        return [m.id, await live.line] as const
+      })
+    return withClass(await Promise.all(asked))
   }
 
   /** The stored rows from `from` to `to`, oldest first, read leniently (a hand edit). */
@@ -260,11 +278,13 @@ export class DailySummary {
   /**
    * What a Silas turn gets for the portals it touches (#140): today's line and the last
    * TURN_DAYS days' stored ones, only those that may go to AI (#112). `day` is the turn's day.
+   * Only the touched portals are asked for today's line; none touched asks nothing.
    */
   async forTurn(ids: readonly string[], day: string): Promise<DayLines> {
+    if (ids.length === 0) return { today: new Map(), past: new Map() }
     const touched = new Set(ids)
     const fits = ([id, l]: [string, DailyLine]) => touched.has(id) && mayGoToAi(l)
-    const today = Object.entries(await this.#today(day)).filter(fits)
+    const today = Object.entries(await this.#today(day, touched)).filter(fits)
     const past = new Map<string, { day: string; line: string }[]>()
     const rows = await this.rows(addDays(day, -TURN_DAYS), addDays(day, -1))
     for (const row of rows.reverse()) {

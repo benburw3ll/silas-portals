@@ -45,6 +45,7 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'think',
   'reset',
   'rules',
+  'day',
 ])
 
 /** A plugin's Telegram command, with the plugin it belongs to. */

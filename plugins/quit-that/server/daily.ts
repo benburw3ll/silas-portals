@@ -6,7 +6,8 @@ import { entries } from './schema.ts'
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const rows = await ctx.db.select({ kind: entries.kind }).from(entries).where(eq(entries.day, day))
-  if (rows.length === 0) return 'Nothing logged yet.'
+  // "Yet" only while the day is still going: a past day is over (#108).
+  if (rows.length === 0) return day === ctx.dayOf() ? 'Nothing logged yet.' : 'Nothing logged.'
   const had = rows.filter((r) => r.kind === 'had').length
   return `Logged: ${String(had)} had, ${String(rows.length - had)} waited out.`
 }

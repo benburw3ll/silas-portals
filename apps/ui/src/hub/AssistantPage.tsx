@@ -628,11 +628,17 @@ function DaysCard() {
             </ul>
           ) : (
             <p className={styles.muted}>
-              {d.live || d.builtAt !== null ? 'No portal had a line.' : 'Not built yet.'}
+              {d.live || d.builtAt !== null ? 'No portal had a line.' : 'Not built.'}
             </p>
           )}
         </div>
       ))}
+      {daily.data?.days.some((d) => !d.live && d.builtAt === null) === true && (
+        <p className={styles.muted}>
+          Days before the summary started aren’t built. <code>cli daily backfill</code> builds them
+          from the portals’ own data.
+        </p>
+      )}
     </Card>
   )
 }

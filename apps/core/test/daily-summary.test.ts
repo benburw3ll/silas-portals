@@ -135,10 +135,14 @@ describe('reading the summary', () => {
   it("gives Silas a touched portal's lines, never an untouched one's; /day prints a day with no AI", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2030-03-04T10:00:00Z'))
+    const mealsAsked: string[] = []
     const app = await testApp({
       plugins: [
         portal('lights', (day: string) => `Lights line for ${day}.`),
-        portal('meals', (day: string) => `Meals line for ${day}.`),
+        portal('meals', (day: string) => {
+          mealsAsked.push(day)
+          return `Meals line for ${day}.`
+        }),
       ],
     })
     await app.daily.backfill(2)
@@ -149,6 +153,8 @@ describe('reading the summary', () => {
     expect(turn).toContain('Sun 2030-03-03: Lights line for 2030-03-03.')
     expect(turn).toContain('Sat 2030-03-02: Lights line for 2030-03-02.')
     expect(turn).not.toMatch(/Meals line/)
+    // Only a touched portal is asked for today's line.
+    expect(mealsAsked).toEqual(['2030-03-02', '2030-03-03'])
     // The lines change by day, so they stay out of the cached prefix.
     expect(JSON.stringify(sent?.system)).not.toMatch(/line for/)
 
@@ -164,5 +170,19 @@ describe('reading the summary', () => {
       '<b>Sun 2030-03-03</b>\n• <b>Lights</b>: Lights line for 2030-03-03.\n• <b>Meals</b>: Meals line for 2030-03-03.',
     )
     expect(app.fakeAi.requests).toHaveLength(asks)
+  })
+
+  it('lets only admins read /v1/daily, and refuses a range that is no range', async () => {
+    const app = await testApp({ plugins: [portal('lights', () => 'On.')] })
+    const widget = (await app.tokens.create('widget:lights', ['plugin:lights'])).token
+    expect((await app.call('GET', '/v1/daily', { token: widget })).status).toBe(403)
+    for (const range of ['from=2030-02-30', 'from=2030-03-05&to=2030-03-04', 'from=2020-01-01']) {
+      const res = await app.call('GET', `/v1/daily?${range}`, { token: app.admin })
+      expect(res.status, range).toBe(400)
+    }
+    const res = await app.call('GET', '/v1/daily', { token: app.admin })
+    const body = (await res.json()) as { today: string; days: { day: string; live: boolean }[] }
+    expect(body.days).toHaveLength(7)
+    expect(body.days[0]).toMatchObject({ day: body.today, live: true })
   })
 })

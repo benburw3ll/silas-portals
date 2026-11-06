@@ -216,7 +216,8 @@ describe('the Assistant tab', () => {
     expect(within(today).getByText('Two rooms on.')).toBeTruthy()
     expect(within(today).getByText('so far')).toBeTruthy()
     const before = screen.getByRole('group', { name: '2026-11-02' })
-    expect(within(before).getByText('Not built yet.')).toBeTruthy()
+    expect(within(before).getByText('Not built.')).toBeTruthy()
+    expect(screen.getByText('cli daily backfill')).toBeTruthy()
   })
 
   it('switches an alert and changes its options, saving each change at once', async () => {
