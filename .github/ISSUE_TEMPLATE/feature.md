@@ -1,6 +1,6 @@
 ---
 name: Feature
-about: A piece of an outcome. Put it in that outcome's milestone.
+about: A piece of an outcome or of the next-up lane. Put it in that milestone.
 labels: []
 ---
 

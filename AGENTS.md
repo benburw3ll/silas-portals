@@ -16,7 +16,7 @@ Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (P
 
 Brand: `docs/brand.md` has the product's story (Silas, the portal demon), its tone and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
 
-**What's next** is the outcomes O1–O11, kept as GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
+**What's next** is the next-up lane N1–N4, then the outcomes O2–O11. All are GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The lane comes first: a Telegram door that holds (N1), a new portal in a day (N2), a contract every portal ships with (N3) and a door that fits a phone (N4). The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
 
 ## Terms
 
@@ -63,7 +63,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 
 ## Workflow
 
-- **Picking work:** take the next issue from the current outcome's milestone, in the order in `docs/ARCHITECTURE.md` ("Roadmap"). Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the outcome's milestone, with the labels `area: *`, `adr`, `security`, `later` or `parked`. Issues are public: no personal details, only "the owner".
+- **Picking work:** take the next issue from the current milestone (the N lane first, then the outcomes), in the order in `docs/ARCHITECTURE.md` ("Roadmap"). Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the milestone it belongs to, with the labels `area: *`, `adr`, `security`, `later` or `parked`. Issues are public: no personal details, only "the owner".
 - **One issue, one branch, one PR.** The PR body says `Closes #<n>`.
 - **One branch per task.** When other sessions may be active, work in your own git worktree (in Claude Code: `EnterWorktree`, under `.claude/worktrees/`). Never switch branches in the main checkout `C:\Users\Ben\widgethub` while another session may be using it.
 - **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
