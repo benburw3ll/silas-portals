@@ -92,6 +92,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 ## 7. Check, try, ship
 1. `pnpm check`. It runs the plugin checks (`scripts/check-plugins.ts`), the plugin lists, personal values, format, lint, types and tests.
 2. `pnpm dev`, then open `http://127.0.0.1:5173/widget.html#/<id>`. Try the widget against a real dev core, and call actions with the bootstrap token if needed.
+   - **Telegram side** (commands, buttons, alerts, photos): `pnpm dev:chat` (with `pnpm dev` stopped: they share the dev home) drives core's real dispatcher from the terminal with no network. Run the command, press its buttons with `:p <n>`, and raise the alerts with `:action <name> [json]` or `:job <name>`. Then, on the phone, `pnpm dev:bot` runs the same code on the dev bot. Both are in `docs/testing/telegram-door.md`.
 3. If the hub or app pages changed, also run `pnpm --filter @silas/app e2e`.
 4. Write the plugin's `README.md`: what it shows, its actions, events and jobs, and where its data comes from.
 5. Open one PR for the plugin (branch, Conventional Commit title). Never commit to `main`.
