@@ -259,7 +259,7 @@ describe('old messages (#86)', () => {
     const d = await door(() => ({ text: 'The den is on.' }))
     await d.send(message('is the den on?', d.clock.ms - 3 * 60 * MINUTE))
     const turn = d.t.fakeAi.requests[0]?.messages.at(-1)?.content as string
-    expect(turn).toContain('[Tuesday, January 1, 2030 at 6:40 PM]')
+    expect(turn).toContain('[Tuesday, January 1, 2030 at 6:40 PM, via Telegram]')
     expect(turn).toContain('[Sent Tuesday, January 1, 2030 at 3:40 PM, 3 h ago:')
     expect(d.client.delivered.map((m) => m.text)).toEqual([
       '(Your message from 15:40, answered at 18:40.)\n\nThe den is on.',

@@ -32,6 +32,7 @@ import {
   holdReason,
   isAttached,
   lateNote,
+  offeredTools,
   toolGroups,
   userTurn,
   withStatuses,
@@ -63,7 +64,7 @@ export interface AssistantPrompt {
 export interface AssistantView extends AssistantPrompt {
   settings: AssistantSettings
   updatedAt: string | null
-  /** The built-in rules as the prompt states them (one drops out while its tool is off). */
+  /** The built-in rules as the prompt states them (a line drops out while its tool is off). */
   coreRules: string[]
   /** How a message reaches Claude, shown with the time now and a placeholder. */
   userTurn: string
@@ -81,6 +82,9 @@ export interface AskResult extends TurnResult {
 
 /** Where a message came from: a Telegram chat, or the hub's "Try it" box. */
 export type Channel = 'telegram' | 'hub'
+
+/** Each channel's door as its user turn names it (#144); the system prompt never does. */
+export const DOORS: Readonly<Record<Channel, string>> = { telegram: 'Telegram', hub: 'the hub' }
 
 export interface AssistantDeps {
   store: AssistantStore
@@ -268,12 +272,22 @@ export class Assistant {
     const settings = this.store.get()
     const profile = this.#profile()
     const statuses = await this.portals.all()
+    const prompt = this.prompt(settings, null, statuses)
     return {
       settings,
       updatedAt: this.store.updatedAt,
-      coreRules: coreRules(profile),
-      ...this.prompt(settings, null, statuses),
-      userTurn: userTurn('<the message>', this.#now(), profile.timeZone),
+      coreRules: coreRules(profile, new Set(offeredTools(prompt.groups).map((t) => t.action))),
+      ...prompt,
+      userTurn: userTurn(
+        '<the message>',
+        this.#now(),
+        profile.timeZone,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        '<the door>',
+      ),
     }
   }
 
@@ -430,6 +444,7 @@ export class Assistant {
           lines,
         ),
         noted,
+        DOORS[channel],
       ),
       started: opts.started === true,
       signal,
