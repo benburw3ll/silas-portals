@@ -6,6 +6,7 @@ import { ActionError, defineJob, definePlugin, implement, type PluginContext } f
 import { asc, desc, eq, gte } from 'drizzle-orm'
 import {
   add,
+  added,
   entries as entriesAction,
   pastDay,
   reflect,
@@ -154,6 +155,13 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         ctx.log.info({ slot: n, correction: before !== null }, 'entry saved')
         await exportJournal(ctx, [day.slice(0, 4)])
         ctx.emit(updated, { at: now.toISOString() })
+        ctx.emit(added, {
+          day,
+          slot: n,
+          replaced: before !== null,
+          filled: have.filter((t, i) => t !== null || i === n - 1).length,
+          at: now.toISOString(),
+        })
         return {
           saved: { date: day, number: n, text: clean },
           ...(before === null ? {} : { replaced: before }),
@@ -234,7 +242,7 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
         return { date: day, savedAt: now.toISOString(), count: input.total, reflection }
       }),
     ],
-    events: [updated],
+    events: [updated, added],
     jobs: [
       defineJob({
         name: 'gratitude.export',

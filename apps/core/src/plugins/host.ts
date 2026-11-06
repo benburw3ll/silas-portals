@@ -4,6 +4,7 @@
 // assistant and Telegram all call actions through here.
 import {
   ActionError,
+  checkPayload,
   ownerOf,
   type ActionImpl,
   type EventContract,
@@ -172,8 +173,9 @@ export class PluginHost {
    */
   context(pluginId: string, signal: AbortSignal, call?: CallSite): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
+    const log = this.#log.child({ plugin: pluginId })
     return {
-      log: this.#log.child({ plugin: pluginId }),
+      log,
       signal,
       now: this.#now,
       owner: () => {
@@ -185,7 +187,17 @@ export class PluginHost {
         if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
           throw new Error(`"${pluginId}" can't emit "${event.topic}": it isn't one of its events.`)
         }
-        this.#bus.publish(event.topic, event.payload.parse(payload), { retain: event.retain })
+        // A payload outside its schema (an unknown, missing or ill-typed field) is a bug: it is
+        // logged at error level with the fields' names, never their values, and dropped, so
+        // nothing reaches widgets or listeners (#205). It doesn't throw: the data the event
+        // reports is already saved, and a failed call would be retried and saved twice.
+        // fakeContext() throws instead, so the plugin's tests catch it.
+        const checked = checkPayload(event, payload)
+        if (!checked.ok) {
+          log.error({ topic: event.topic, problems: checked.problems }, 'event refused')
+          return
+        }
+        this.#bus.publish(event.topic, checked.payload, { retain: event.retain })
       },
       ai: this.#ai.forPlugin(pluginId, signal, call),
       db: this.#db,

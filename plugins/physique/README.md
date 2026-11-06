@@ -34,21 +34,22 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 - **A refusal:** if Claude declines with the references, it is asked again without them, and the result says so (v0.1's `ref_note`).
 - **The result:** scores are mapped onto v0.1's six categories, clamped to 0–10 and rounded to one decimal with halves to even. The check-in becomes `reviewed`, its focus is the first 3 priorities, and the advice is stored as v0.1's `ai`.
 
-## Actions, event and jobs
+## Actions, events and jobs
 
-| Name                                              | What                                                                                                                                                              |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                    |
-| `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                          |
-| `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                  |
-| `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`. |
-| `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                      |
-| `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                        |
-| `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                          |
-| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                        |
-| `physique.judge { index }`                        | Judge me, as above.                                                                                                                                               |
-| `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                    |
-| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                 |
+| Name                                              | What                                                                                                                                                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `physique.checkins { limit? }`                    | v0.1's `physique_checkins`: the newest check-ins by date (default 5, 1–20) with photo counts, never the photos. A Claude tool.                                                                                       |
+| `physique.dashboard {}`                           | Everything the widget shows. Not a tool.                                                                                                                                                                             |
+| `physique.photo { id }`                           | One image as base64, for the widget. Not a tool.                                                                                                                                                                     |
+| `physique.addCheckin { weight?, note, photos }`   | A check-in in v0.1's shape: today, its local `saved_at`, the weight in lbs (50–700, entered in the owner's unit), photos as `photos\<yyyyMMdd-HHmmss>-<n>.<ext>`.                                                    |
+| `physique.addInspiration { label, note, images }` | Inspiration entries in v0.1's shape (`id`, `file`, `label`, `note`, `original`, `added_at`).                                                                                                                         |
+| `physique.archiveInspiration { id }`              | Moves an image to `inspiration\archive\`, never deleting it, as v0.1 does.                                                                                                                                           |
+| `physique.setCompare`, `physique.setPrompt`       | v0.1's `settings.json` and `prompt.txt`.                                                                                                                                                                             |
+| `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                                                                           |
+| `physique.judge { index }`                        | Judge me, as above.                                                                                                                                                                                                  |
+| `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                                                                       |
+| `physique.checkedIn`                              | Named event (ADR-0026), not retained: a check-in was saved. `{ index, day, photos, withWeight, at }`: its index, the day, how many photos, whether it has a weight, and when. Never the weight, the note or a photo. |
+| `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                                                                    |
 
 Every action that changes something is `mutates` and `tool: false`.
 

@@ -11,6 +11,7 @@ How much is left of the Claude and Codex plan limits, and of the Claude API budg
 | Claude API | `ctx.ai.usage()`: spend against the home's caps from core's ledger, and a warning past 80% of the daily or monthly cap. With no total cap (the default) the total is a plain number.    |
 
 - **`usage.status`** (action, also a Claude tool) returns all three. A job, **`usage.refresh`**, sends **`usage.updated`** every minute; it is retained, so a new window gets the latest at once.
+- **`usage.windowReset`** (a named event, ADR-0026; not retained): a Claude or Codex plan window has reset, so the whole window is free again. `{ tool, window, at }`: `claude` or `codex`, `fiveHour` or `weekly`, and the reset time. The minute job sends it once, within a minute of the reset, for a reset time it saw while it was still ahead; a reset while core was stopped isn't announced.
 - **`/usage`** in Telegram shows the Claude API spend against the caps, and today's callers, without asking the assistant. It replaces v0.1's `/usage` (M8).
 - **Like v0.1:**
   - a window whose reset time has passed counts as unused;

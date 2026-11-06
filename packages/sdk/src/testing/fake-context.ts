@@ -11,6 +11,7 @@ import {
   type PluginBlobs,
 } from '../blobs.ts'
 import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
+import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { PluginLoopback } from '../loopback.ts'
 import type { OwnerInfo } from '../profile.ts'
@@ -280,8 +281,12 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     now: () => now,
     owner: () => owner,
     dayOf: (at = now) => new Intl.DateTimeFormat('en-CA', { timeZone: owner.timeZone }).format(at),
+    // Checked as core checks it. Core logs and drops a payload outside its schema; this throws, so
+    // the plugin's tests catch it.
     emit: (event, payload) => {
-      emitted.push({ topic: event.topic, payload: event.payload.parse(payload) })
+      const checked = checkPayload(event, payload)
+      if (!checked.ok) throw new PayloadError(event.topic, checked.problems)
+      emitted.push({ topic: event.topic, payload: checked.payload })
     },
     ai,
     db: opts.db ?? noDb,

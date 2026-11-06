@@ -18,16 +18,17 @@ There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapsho
 - **Reads:** a read finds the snapshot stale after 15 minutes and fetches first.
 - **Signing in:** `whoop.connect` signs in through core's callback on `http://localhost:8767/callback` (`ctx.loopback`). **That URI must be registered in the WHOOP developer dashboard.**
 
-## Actions, event and jobs
+## Actions, events and jobs
 
-| Name                         | What                                                                                                                                                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `whoop.data {}`              | v0.1's `whoop_data`: `{ ok: true, ...snapshot }`, the snapshot in `latest.json`'s shape and field names (`recovery`, `strain`, `history`, `stress`, `sleep`, or an error with `last_good`). A Claude tool. |
-| `whoop.dashboard {}`         | The snapshot, its source (`core`, or `v0.1` before the first fetch after the cutover), and whether WHOOP is connected. Not a tool.                                                                         |
-| `whoop.refresh {}`           | Fetches now. Not a tool.                                                                                                                                                                                   |
-| `whoop.connect {}`           | Opens WHOOP's sign-in page with v0.1's scopes, waits up to 10 minutes for the callback on port 8767, stores the tokens and fetches. Not a tool.                                                            |
-| `whoop.updated`              | Sent when the snapshot is stored. It carries a time and a status, never a value.                                                                                                                           |
-| `whoop.fetch` (every 15 min) | The token, then WHOOP.                                                                                                                                                                                     |
+| Name                         | What                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `whoop.data {}`              | v0.1's `whoop_data`: `{ ok: true, ...snapshot }`, the snapshot in `latest.json`'s shape and field names (`recovery`, `strain`, `history`, `stress`, `sleep`, or an error with `last_good`). A Claude tool.          |
+| `whoop.dashboard {}`         | The snapshot, its source (`core`, or `v0.1` before the first fetch after the cutover), and whether WHOOP is connected. Not a tool.                                                                                  |
+| `whoop.refresh {}`           | Fetches now. Not a tool.                                                                                                                                                                                            |
+| `whoop.connect {}`           | Opens WHOOP's sign-in page with v0.1's scopes, waits up to 10 minutes for the callback on port 8767, stores the tokens and fetches. Not a tool.                                                                     |
+| `whoop.updated`              | Sent when the snapshot is stored. It carries a time and a status, never a value.                                                                                                                                    |
+| `whoop.recoveryScored`       | Named event (ADR-0026), not retained: a fetch found a newly scored recovery, usually soon after waking. `{ cycleId, at }`: WHOOP's cycle id and when WHOOP made the recovery. Never the score: `whoop.data` has it. |
+| `whoop.fetch` (every 15 min) | The token, then WHOOP.                                                                                                                                                                                              |
 
 ## Data and secrets
 

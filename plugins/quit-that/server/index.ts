@@ -23,6 +23,7 @@ import {
   habits,
   history,
   log,
+  logged,
   setBenefits,
   undo,
   updated,
@@ -229,7 +230,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         }
       }),
     ],
-    events: [updated],
+    events: [updated, logged],
     // A message with a habit's name or alias gets this portal's tools (#140).
     terms: async (ctx) => (await active(ctx)).flatMap((h) => [h.name, ...h.aliases]),
     commands: [quitCommand({ freshTimeoutMs })],

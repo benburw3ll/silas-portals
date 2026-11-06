@@ -264,10 +264,18 @@ describe('the poll, on-for times and the alert', () => {
 
   it('ends the alert when the room is seen off, and starts its timer afresh', async () => {
     const s = setup()
-    await s.poll()
+    const switched = (f: { emitted: { topic: string; payload: unknown }[] }) =>
+      f.emitted.filter((e) => e.topic === 'hue.roomSwitched').map((e) => e.payload)
+    const at = T0.toISOString()
+    expect(switched(await s.poll())).toEqual([
+      { roomId: '1', type: 'Room', on: true, at },
+      { roomId: '2', type: 'Room', on: true, at },
+      { roomId: '3', type: 'Zone', on: true, at },
+    ])
     s.bridge.light('1').state.on = false
     const later = new Date(T0.getTime() + 60_000)
     const f = await s.poll(s.make({ now: later }))
+    expect(switched(f)).toEqual([{ roomId: '1', type: 'Room', on: false, at: later.toISOString() }])
     s.bridge.light('1').state.on = true
     await s.poll(s.make({ now: new Date(T0.getTime() + 120_000) }))
     const dash = dashboardContract.output.parse(
@@ -361,12 +369,13 @@ describe('hue.dashboard', () => {
   it('sends hue.updated only when something changed', async () => {
     const s = setup()
     const f = s.make()
+    const updates = () => f.emitted.filter((e) => e.topic === 'hue.updated')
     await s.poll(f)
     await s.poll(f)
-    expect(f.emitted).toHaveLength(1)
+    expect(updates()).toHaveLength(1)
     s.bridge.light('3').state.on = false
     await s.poll(f)
-    expect(f.emitted).toHaveLength(2)
+    expect(updates()).toHaveLength(2)
   })
 })
 

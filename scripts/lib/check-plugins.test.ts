@@ -11,6 +11,7 @@ import {
   experimentalProblems,
   importsOf,
   MIN_TOOL_DESCRIPTION_WORDS,
+  namedEventPresenceProblems,
   placeholderDescription,
   snapshotChainProblems,
   syncDbCalls,
@@ -240,6 +241,27 @@ describe('toolProblems', () => {
     expect(toolProblems('Notes', [tool(good, { limit: {}, text: { description: ' ' } })])).toEqual([
       'tool notes.list: input field "limit" has no .describe(); Silas reads it to fill the field in',
       'tool notes.list: input field "text" has no .describe(); Silas reads it to fill the field in',
+    ])
+  })
+})
+
+describe('namedEventPresenceProblems', () => {
+  const def = (topics: string[], noNamedEvents?: string) => ({
+    manifest: { id: 'notes', ...(noNamedEvents === undefined ? {} : { noNamedEvents }) },
+    events: topics.map((topic) => ({ topic })),
+  })
+
+  it('asks for a named event besides <id>.updated, or one sentence on why there is none', () => {
+    expect(namedEventPresenceProblems(def(['notes.updated', 'notes.added']))).toEqual([])
+    expect(namedEventPresenceProblems(def(['notes.updated']))).toEqual([
+      expect.stringMatching(/^it declares no named event \(ADR-0026\)/),
+    ])
+    expect(
+      namedEventPresenceProblems(def(['notes.updated'], 'Nothing happens here to wait for.')),
+    ).toEqual([])
+    expect(namedEventPresenceProblems(def(['notes.updated'], 'no'))).toHaveLength(1)
+    expect(namedEventPresenceProblems(def(['notes.added'], 'None.'))).toEqual([
+      `the manifest's "noNamedEvents" says it has none, but it declares named events`,
     ])
   })
 })

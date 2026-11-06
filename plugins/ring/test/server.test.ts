@@ -168,11 +168,24 @@ describe('the Ring plugin', () => {
     })
     expect(first.raised[0]?.message.photo?.mediaType).toBe('image/jpeg')
     expect(s.ring.snapshots).toBe(1)
+    const named = (f: { emitted: { topic: string; payload: unknown }[] }) =>
+      f.emitted.filter((e) => e.topic !== 'ring.updated')
+    expect(named(first)).toEqual([
+      {
+        topic: 'ring.ding',
+        payload: {
+          cameraId: CAMERA_ID,
+          eventId: '7000000000000000012',
+          at: new Date(ago(1)).toISOString(),
+        },
+      },
+    ])
 
     // The next poll sees the same events: no alert again.
     const second = s.make({ now: new Date(T0.getTime() + 60_000) })
     await s.job('ring.poll').run(second.job)
     expect(second.raised).toEqual([])
+    expect(named(second)).toEqual([])
     expect((await s.db.select().from(t.events)).map((e) => e.source)).toEqual(['core', 'core'])
   })
 
@@ -196,6 +209,14 @@ describe('the Ring plugin', () => {
     await s.job('ring.poll').run(ctx.job)
     // One batch held an update and an insert: only the insert is new.
     expect(ctx.raised.map((r) => r.key)).toEqual(['7000000000000000022'])
+    expect(ctx.emitted.filter((e) => e.topic === 'ring.motion').map((e) => e.payload)).toEqual([
+      {
+        cameraId: CAMERA_ID,
+        eventId: '7000000000000000022',
+        person: true,
+        at: new Date(ago(1)).toISOString(),
+      },
+    ])
     const rows = await s.db.select().from(t.events)
     expect(rows.map((r) => [r.id, r.recording, r.source]).sort()).toEqual([
       ['7000000000000000021', 'ready', 'v0.1'],

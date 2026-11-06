@@ -1,6 +1,7 @@
 // Quit That's data: habits and their entries in core's database (the only copy, ADR-0013), how a
 // habit is found from a name, an alias or an id, and the changes the actions and the Telegram
-// command share. Every change emits quit-that.updated, so the widget follows live. Logs carry
+// command share. Every change emits quit-that.updated, so the widget follows live, and each
+// decision logged emits quit-that.logged for other portals (ADR-0026). Logs carry
 // habit ids and counts only, never names.
 import { ActionError, type PluginContext } from '@silas/sdk'
 import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm'
@@ -11,6 +12,7 @@ import {
   MAX_BACKDATE_DAYS,
   MAX_HABITS,
   UNDO_MINUTES,
+  logged,
   updated,
   type Habit,
   type PlanSettings,
@@ -307,6 +309,13 @@ export async function logEntry(
     'entry logged',
   )
   changed(ctx, row.id)
+  ctx.emit(logged, {
+    habitId: row.id,
+    entryId: saved.id,
+    kind: input.kind,
+    day: ctx.dayOf(at),
+    at: at.toISOString(),
+  })
   return { entryId: saved.id, at: at.toISOString(), alreadyLogged: false, kind: input.kind }
 }
 

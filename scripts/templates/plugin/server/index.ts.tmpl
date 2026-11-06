@@ -16,10 +16,10 @@ import { defineJob, definePlugin, implement, type PluginContext } from '@silas/s
 //#end
 //#if table
 import { eq, sql } from 'drizzle-orm'
-import { add, status, updated } from '../contract.ts'
+import { add, added, status, updated } from '../contract.ts'
 //#end
 //#if !table
-import { status, updated } from '../contract.ts'
+import { refreshed, status, updated } from '../contract.ts'
 //#end
 import { manifest } from '../manifest.ts'
 //#if alert
@@ -53,7 +53,7 @@ const dailyLine = async (day: string, ctx: PluginContext) => {
 //#if !table
 
 /** The portal master's daily line (ADR-0025): null while there is nothing to say. */
-const dailyLine = (_day: string, _ctx: PluginContext): string | null => null
+const dailyLine = (): string | null => null
 //#end
 //#if command
 
@@ -72,20 +72,28 @@ export default definePlugin({
 //#if table
     implement(add, async (_input, ctx) => {
       const at = ctx.now().toISOString()
-      await ctx.db
+      const day = ctx.dayOf()
+      const [row] = await ctx.db
         .insert(days)
-        .values({ day: ctx.dayOf(), count: 1, createdAt: at, updatedAt: at })
+        .values({ day, count: 1, createdAt: at, updatedAt: at })
         .onConflictDoUpdate({
           target: days.day,
           set: { count: sql`${days.count} + 1`, updatedAt: at },
         })
+        .returning({ count: days.count })
       const now = await summary(ctx)
       ctx.emit(updated, now)
+      ctx.emit(added, { day, count: row?.count ?? 1, at })
       return now
     }),
 //#end
   ],
-  events: [updated],
+//#if table
+  events: [updated, added],
+//#end
+//#if !table
+  events: [updated, refreshed],
+//#end
 //#if alert
   alerts: [reminder],
 //#end
@@ -97,6 +105,10 @@ export default definePlugin({
       catchUp: false,
       run: async (ctx) => {
         ctx.emit(updated, await summary(ctx))
+//#if !table
+        // The placeholder named event: emit the real one where the thing happens.
+        ctx.emit(refreshed, { at: ctx.now().toISOString() })
+//#end
       },
     }),
 //#if alert

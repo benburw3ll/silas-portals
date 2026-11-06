@@ -3,7 +3,7 @@
 // meal.ask) and result shapes. Silas's tools return data and never call AI (#138), so meal.ask
 // and meal.edit_plan are no longer tools: they stay for the widget and /plan, and Silas uses
 // meal.history and meal.change_plan.
-import { defineAction, defineEvent } from '@silas/sdk'
+import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
@@ -275,4 +275,36 @@ export const updated = defineEvent({
   topic: 'meal.updated',
   description: 'Sent when the plan or the week changes.',
   payload: z.object({ at: z.iso.datetime() }),
+})
+
+export const checked = defineEvent({
+  topic: 'meal.checked',
+  description:
+    'Sent when an item of the plan is ticked or unticked for a day of the week in progress. Carries its id, never its text.',
+  payload: z.object({
+    /** The plan item's id, as meal.today and meal.dashboard give it. */
+    itemId: EventId,
+    day: Day,
+    done: z.boolean(),
+    /** A pinned item (a supplement or a medication), not a food. */
+    pinned: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const dayEnded = defineEvent({
+  topic: 'meal.dayEnded',
+  description:
+    'Sent when the meal day in progress is ended and logged, with whether it was perfect and the streak it makes.',
+  payload: z.object({
+    /** The date of the day that ended. */
+    date: z.iso.date(),
+    day: Day,
+    perfect: z.boolean(),
+    /** Perfect days in a row, as the widget shows it after the day ended. */
+    streak: z.number().int().min(0),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
 })

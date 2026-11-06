@@ -60,10 +60,13 @@ describe('the weight plugin', () => {
         '',
       ].join('\n'),
     )
-    expect(f.emitted.at(-1)).toEqual({
-      topic: 'weight.updated',
-      payload: { at: NOW.toISOString(), count: 2 },
-    })
+    expect(f.emitted.slice(-2)).toEqual([
+      { topic: 'weight.updated', payload: { at: NOW.toISOString(), count: 2 } },
+      {
+        topic: 'weight.logged',
+        payload: { day: '2026-03-05', replaced: false, at: NOW.toISOString() },
+      },
+    ])
 
     expect(await t.action('weight.log').run({ weight: 178.5, date: '2026-03-02' }, f.ctx)).toEqual({
       unit: 'lb',

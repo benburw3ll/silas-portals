@@ -214,7 +214,14 @@ describe('check-ins and inspiration', () => {
       ],
     })
     expect(out).toEqual({ index: 0, photos: 1 })
-    expect(c.emitted).toHaveLength(1)
+    expect(c.emitted.map((e) => e.topic)).toEqual(['physique.updated', 'physique.checkedIn'])
+    expect(c.emitted[1]?.payload).toEqual({
+      index: 0,
+      day: '2026-03-05',
+      photos: 1,
+      withWeight: true,
+      at: NOW.toISOString(),
+    })
     const d = await s.dash()
     expect(d.checkins[0]).toMatchObject({
       date: '2026-03-05',

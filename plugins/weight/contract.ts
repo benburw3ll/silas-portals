@@ -93,3 +93,17 @@ export const updated = defineEvent({
   description: 'Sent when the weigh-ins change. Carries no weights.',
   payload: z.object({ at: z.iso.datetime(), count: z.number().int() }),
 })
+
+export const logged = defineEvent({
+  topic: 'weight.logged',
+  description:
+    'Sent when a weigh-in is saved, for its day. Carries no weight: read it with weight.history.',
+  payload: z.object({
+    /** The day the weigh-in is for (YYYY-MM-DD, the owner's time zone). */
+    day: z.iso.date(),
+    /** It replaced that day's earlier weigh-in. */
+    replaced: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})

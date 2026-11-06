@@ -4,7 +4,9 @@
 import { fileURLToPath } from 'node:url'
 import {
   COMMAND_NAME,
+  isNamedEvent,
   masterProblems,
+  namedEventProblems,
   ownerOf,
   PLUGIN_ID,
   SDK_API_VERSION,
@@ -126,6 +128,11 @@ export class PluginRegistry {
       }
       for (const event of events) {
         own('event', event.topic, this.#events)
+        // Named events carry ids, numbers, switches, enums and times only (ADR-0026, #205).
+        if (isNamedEvent(event.topic)) {
+          const problems = namedEventProblems(event)
+          if (problems.length > 0) fail(problems.join('; '))
+        }
         this.#events.set(event.topic, event)
       }
       for (const job of jobs) {
