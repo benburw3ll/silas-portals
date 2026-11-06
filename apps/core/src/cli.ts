@@ -26,12 +26,16 @@ import {
   backupFolder,
   backupNow,
   formatBackupList,
+  formatRestore,
+  parseRestoreArgs,
+  restoreBackup,
   formatBackupRun,
   formatVerify,
   listBackups,
   verifyBackup,
 } from './ops/backup.ts'
 import { CliError } from './ops/database.ts'
+import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/recovery-key.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
@@ -63,6 +67,15 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        chunk, the database, each file and the secrets.
   backup folder [<folder> | none]      Show or set the backup folder, a full path outside the
                                        data home (the owner's setting); none clears it.
+  backup restore <snapshot> [--replace] [--partial]
+                                       Put a snapshot back, with Silas Portals quit. A home with
+                                       data needs --replace (a snapshot of it is made first);
+                                       --partial allows missing files; --finish finishes one
+                                       that was interrupted. Asks for the recovery key if needed.
+  recovery-key export                  Show this home's recovery key, on a terminal only. Keep
+                                       it in a password manager, never beside the backups.
+  recovery-key check | import          Read a recovery key (typed unseen, or piped) and say if
+                                       it is this home's, or put it back in the keyring.
   plugins list                         Each portal: on or off in this home, dev only, and
                                        whether it's experimental.
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
@@ -121,7 +134,14 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'install') return installCommand(args.slice(1), process.env)
   const config = loadConfig(process.env)
   // A home from before the rename (ADR-0018) is adopted before any command opens it.
-  for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
+  // A home whose keyring entry was lost refuses that step, and the recovery commands are how
+  // the owner repairs it (#71): they go ahead, and prove the key themselves.
+  const recovering = command === 'recovery-key' || (command === 'backup' && sub === 'restore')
+  try {
+    for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
+  } catch (err) {
+    if (!(recovering && err instanceof LegacyHomeError)) throw err
+  }
 
   if (command === 'doctor' && sub === undefined) {
     const checks = await doctor(config)
@@ -170,6 +190,49 @@ async function run(args: readonly string[]): Promise<number> {
       folder === null
         ? "No backup folder: backups stay in the data home's backups folder, on this disk."
         : `Backup folder: ${folder}`,
+    )
+    return 0
+  }
+
+  if (command === 'backup' && sub === 'restore') {
+    const report = await restoreBackup(config, parseRestoreArgs(rest), () =>
+      readSecretLine('This snapshot needs its recovery key. Paste it (it is not shown): '),
+    )
+    console.log(formatRestore(report).join('\n'))
+    return 0
+  }
+  if (command === 'recovery-key' && sub === 'export' && rest.length === 0) {
+    const text = await exportRecoveryKey(config, process.stdout.isTTY)
+    console.log(
+      [
+        'This is the recovery key for this data home. With it and a backup, anyone can read',
+        'everything in the backup, stored tokens included; without it, nobody can, you neither.',
+        'Keep it in a password manager, or printed and put away from this PC. Never in the backup',
+        'folder, and never as a plain file in the same cloud account. Then clear this window.',
+        '',
+        `  ${text}`,
+        '',
+      ].join('\n'),
+    )
+    return 0
+  }
+  if (command === 'recovery-key' && (sub === 'check' || sub === 'import') && rest.length === 0) {
+    const text = await readSecretLine('Recovery key (it is not shown): ')
+    if (sub === 'check') {
+      const r = await checkRecoveryKey(config, text)
+      const yes = r.home === r.keyId
+      console.log(
+        yes
+          ? `It is this home's recovery key (key id ${r.keyId}).`
+          : `It is not this home's recovery key: it is key id ${r.keyId}, this home's is ${r.home ?? 'unknown'}.`,
+      )
+      return yes ? 0 : 1
+    }
+    const r = await importRecoveryKey(config, text)
+    console.log(
+      `Key id ${r.keyId} is this home's master key in the keyring.` +
+        (r.previous === null ? '' : ` The key it replaced is kept under key id ${r.previous}.`) +
+        ' Restart Silas Portals.',
     )
     return 0
   }
@@ -324,6 +387,46 @@ async function run(args: readonly string[]): Promise<number> {
 
   console.error(USAGE)
   return 2
+}
+
+/**
+ * A secret line: typed at a prompt that shows nothing (Enter ends it, Ctrl+C cancels), or all of
+ * stdin when it is a pipe. Never an argument, which other processes can read.
+ */
+async function readSecretLine(prompt: string): Promise<string> {
+  const stdin = process.stdin
+  if (!stdin.isTTY) return readStdin()
+  process.stderr.write(prompt)
+  stdin.setRawMode(true)
+  stdin.setEncoding('utf8')
+  stdin.resume()
+  return new Promise((resolve, reject) => {
+    let text = ''
+    const done = (err?: Error) => {
+      stdin.off('data', onData)
+      stdin.setRawMode(false)
+      stdin.pause()
+      process.stderr.write('\n')
+      if (err === undefined) resolve(text)
+      else reject(err)
+    }
+    const onData = (chunk: string) => {
+      for (const c of chunk) {
+        if (c === '\r' || c === '\n') {
+          done()
+          return
+        }
+        if (c === '\u0003') {
+          done(new CliError('Cancelled.'))
+          return
+        }
+        if (c === '\u007f' || c === '\b') text = text.slice(0, -1)
+        else text += c
+      }
+      return undefined
+    }
+    stdin.on('data', onData)
+  })
 }
 
 /** All of stdin: a pipe, or what is typed up to Ctrl+Z (Windows) or Ctrl+D. */

@@ -307,7 +307,7 @@ export class FileExistsError extends Error {
 const RENAME_RETRIES = 5
 
 /** A synced folder's client may hold a new file for a moment; a rename is tried a few times. */
-async function renameRetrying(from: string, to: string): Promise<void> {
+export async function renameRetrying(from: string, to: string): Promise<void> {
   for (let i = 0; ; i++) {
     try {
       await rename(from, to)

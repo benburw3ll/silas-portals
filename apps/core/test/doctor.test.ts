@@ -3,7 +3,8 @@ import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runBackup } from '../src/backup/run.ts'
-import { writeFolder } from '../src/backup/settings.ts'
+import { keyIdOf } from '../src/backup/format.ts'
+import { writeExported, writeFolder } from '../src/backup/settings.ts'
 import { fileProvider } from '../src/secrets/key-provider.ts'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
@@ -72,6 +73,8 @@ describe('doctor', () => {
     const key = await fileProvider(core.paths.devMasterKey).loadKey()
     if (key === null) throw new Error('no key')
     await runBackup({ db: core.db, paths: core.paths, key, log: silentLogger() }, 'manual')
+    // As "cli recovery-key export" records it (it shows the key only on a terminal).
+    await writeExported(core.db, { at: new Date().toISOString(), keyId: keyIdOf(key) })
     const checks = await run(config)
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(detail(checks, 'Backups')).toMatch(/^last good: manual, 0 minutes old, /)

@@ -23,6 +23,8 @@ export interface Paths {
   holdFile: string
   /** Master key for SILAS_KEY_PROVIDER=file (dev and tests only). */
   devMasterKey: string
+  /** Present while a restore swaps the home's files: core and the CLI refuse the home (#71). */
+  restoreMarker: string
 }
 
 export function resolvePaths(home: string): Paths {
@@ -38,6 +40,7 @@ export function resolvePaths(home: string): Paths {
     lockFile: join(home, 'core.lock'),
     holdFile: join(home, 'core.hold'),
     devMasterKey: join(home, 'dev-master.key'),
+    restoreMarker: join(home, 'restore.json'),
   }
 }
 
