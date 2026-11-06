@@ -1,10 +1,12 @@
 # 0008. One AI cost ledger shared with v0.1 during the migration
 
-- Status: Accepted
+- Status: Accepted; cap amounts superseded by [0023](0023-ai-budget-and-routing.md)
 - Date: 2026-11-01
 - Deciders: Benny
 
-> **Since M8 (2026-11-05):** the shared ledger is over. Core's ledger is SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once, as planned below: it skips `core:` lines, which `ai_usage` already has, and is safe to run again. The caps and the reservation rule stand.
+> **Since M8 (2026-11-05):** the shared ledger is over. Core's ledger is SQLite only, and `cli ai import-ledger <file>...` brings v0.1's jsonl files in once, as planned below: it skips `core:` lines, which `ai_usage` already has, and is safe to run again. The reservation rule stands.
+>
+> **Since ADR-0023 (2026-11-05):** the caps are per-home settings with new defaults: $1 a day, $15 a month, no lifetime cap and $0.50 a day per caller. The reservation rule stands.
 
 ## Context
 

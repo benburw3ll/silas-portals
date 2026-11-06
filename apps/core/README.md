@@ -174,7 +174,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 ## AI
 
 - **Models:** Claude Opus 5.5 (the default), Sonnet 5.5 and Haiku 5.5, priced per token in `src/ai/pricing.ts`. Messages take text, images and PDFs (`{ type: 'document', mediaType: 'application/pdf', data }`, base64, at most 10 MB), which Claude reads whole, text and pages.
-- **Caps** (ADR-0008) are the home's setting: one `settings` row (owner `ai`, key `caps`, `src/ai/caps.ts`), read on every reservation, so a change applies to the next call with no restart.
+- **Caps** (ADR-0008, ADR-0023) are the home's setting: one `settings` row (owner `ai`, key `caps`, `src/ai/caps.ts`), read on every reservation, so a change applies to the next call with no restart.
   - A fresh home's caps: $1 a day, $15 a month, no total cap, $0.50 a day per caller, and a warning at 80%. Total spend is still counted and shown.
   - Only the owner changes them: `GET`/`PATCH /v1/ai/caps` (admin token only; the hub's Usage page, which asks to confirm a raise) or `cli ai caps` and `cli ai caps set daily=1 monthly=15 total=none caller=0.5 warn=80` (any of them). Plugins see them read-only in `ctx.ai.usage()`; no plugin, assistant tool or other token can change them.
   - Every change is checked: finite, not negative, at most $50 a day or per caller, $500 a month and $5,000 in total, the daily cap not above the monthly one, and a warning percent from 1 to 100. A stored field that doesn't fit counts as its default, never as "no cap"; only the total can be "none".

@@ -37,7 +37,7 @@ Use these words everywhere: issues, PRs, docs, prompts and UI. In code, "plugin"
 
 1. **Never commit** `data/`, `secrets/` or `archive/`, or any personal content: journal entries, weights, meals, medications, photos, tokens, keys, chat IDs. Never print secret values in logs or output. Tests and fixtures use **synthetic data only**.
 2. **No user-specific values in code.** No names, pronouns, life details, health details, `C:\Users\Ben` or `America/Chicago`. These come from the owner profile, settings or the data home (ADR-0007): plugins use `ctx.owner()` and `ctx.dayOf()`. `pnpm check` refuses user folders, hard-coded time zones outside tests, and the owner's name in code.
-3. **AI caps:** $1/day, $5/month, $5 total, plus caps per caller. Benny approved $15 a month with no lifetime cap on 2026-11-05; #136 makes that change, and anything beyond it needs Benny again. Never raise them or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
+3. **AI caps** are per-home settings (ADR-0023). The defaults are $1 a day, $15 a month, no lifetime cap and $0.50 a day per caller, with a warning at 80%. Only the owner changes a home's caps, in the hub or with `cli ai caps set`. Never raise a default, add a path that raises caps, change a home's caps yourself, or route around them without Benny's explicit OK. Every AI call goes through core's AI service, which reserves against the caps before the call and records it in core's SQLite ledger after (ADR-0008). Tests use a fake AI client. Real verification calls in dev use the dev key (`anthropic.dev-api-key`, with `SILAS_AI_KEY=dev`).
 4. **Never commit straight to `main`.** No force pushes, and never skip hooks (`--no-verify`).
 
 ## Built for one, ready for two
@@ -50,7 +50,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 4. **Setup steps are commands with a short doc,** not notes. _Review._
 5. **An empty data home boots healthy:** every plugin works or asks for its connection. _Enforced: `apps/core/test/empty-home.test.ts` runs in `pnpm check`, and in CI on Linux and Windows (#161)._
 6. **Plugins don't assume the owner's accounts,** and are switched on per owner. _Review. There is no per-owner switch yet: every compiled-in plugin loads (dev-only ones only with `SILAS_DEV_PLUGINS`)._
-7. **Keys, AI caps, the bot and the relay are per home.** _Review. The caps become a per-home setting with #136._
+7. **Keys, AI caps, the bot and the relay are per home.** _Review. The caps are a per-home setting (ADR-0023)._
 8. **Owner data lives in the home's settings and database:** themes, devices, Silas's rules, goals, automations, nudges, memory and brain data. _Review._
 9. **Contracts stay versioned:** `apiVersion`, and aliases for renamed actions and events. _`pnpm check` refuses a plugin whose `apiVersion` isn't the SDK's, and any name without its `<id>.` prefix. Aliases aren't built yet._
 10. **One async door to the database:** awaited `ctx.db` calls and `ctx.blobs` only (ADR-0020). _Review, until #72 adds the check._
@@ -83,6 +83,7 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `doctor` checks a data home end to end (read-only, safe while core runs);
   - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
+  - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
   - `plugins list`, `alerts ...` and `layout list` show and change the rest;
   - `pnpm bundle:core` builds the runnable `apps/core/dist/`.

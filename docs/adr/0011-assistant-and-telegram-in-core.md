@@ -1,6 +1,6 @@
 # 0011. The assistant and Telegram in core
 
-- Status: Accepted; chat memory per channel replaced by [0022](0022-silas-one-assistant-many-doors.md)
+- Status: Accepted; chat memory per channel replaced by [0022](0022-silas-one-assistant-many-doors.md); default model changed by [0023](0023-ai-budget-and-routing.md)
 - Date: 2026-11-03
 - Deciders: Benny, drafted by Claude
 
