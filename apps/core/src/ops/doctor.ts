@@ -11,6 +11,7 @@ import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
 import { CapsStore } from '../ai/caps.ts'
 import { AI_KEY_SECRETS } from '../ai/client.ts'
+import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
 import type { Config } from '../config.ts'
@@ -296,7 +297,7 @@ function ageOf(ms: number): string {
  */
 async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): Promise<void> {
   const folder = await readFolder(db)
-  const { last, failed, pruneStopped } = await readStatus(db)
+  const { last, failed, pruneStopped, lastFolder, blobProblems } = await readStatus(db)
   if (folder === null) {
     add(
       'Backup folder',
@@ -340,7 +341,27 @@ async function checkBackups(db: Db, homeBackups: string, add: Add, now: Date): P
       add('Backups', 'warn', `${text}; over a day old: is core running? "cli backup now" makes one`)
     } else if (failed?.place === 'home') {
       add('Backups', 'warn', `${text}; the last run failed at ${failed.at}: ${failed.message}`)
+    } else if (folder !== null && last.place === 'home') {
+      // A fallback in the data home is fresh, but the copy off this disk is what counts.
+      const off =
+        lastFolder === null
+          ? 'none has reached the backup folder yet'
+          : `the last one in the backup folder is ${ageOf(now.getTime() - Date.parse(lastFolder.at))} old`
+      add('Backups', 'warn', `${text}; ${off}`)
     } else add('Backups', 'ok', text)
+  }
+  if (blobProblems.length > 0) {
+    const list = blobProblems
+      .map(
+        (p) =>
+          `${p.plugin} ${p.id} (${p.problem}, ${p.saved ? 'its older copy kept' : 'left out'})`,
+      )
+      .join(', ')
+    add(
+      'Portal files',
+      'warn',
+      `${String(blobProblems.length)} in the data home are damaged or can't be read: ${list}`,
+    )
   }
   if (pruneStopped !== null) {
     add(
@@ -457,6 +478,26 @@ async function checkKeyAndData(
       'warn',
       `no "${keyName}" key stored, so AI calls will fail; store it with "cli secrets set ${keyName}"`,
     )
+  }
+
+  // Voice notes (ADR-0028): off, on with the key stored, on without it, or the fake answering.
+  try {
+    const voice = await new VoiceStore(db).get()
+    const groqKey = GROQ_KEY_SECRETS[config.aiKey]
+    if (voice.transcriber === 'off') add('Voice notes', 'ok', 'off (cli ai voice shows the steps)')
+    else if (config.aiClient === 'fake')
+      add('Voice notes', 'ok', 'on; the fake transcriber answers')
+    else if (secrets !== null && (await secrets.has(groqKey)))
+      add('Voice notes', 'ok', `on with ${voice.transcriber}; key "${groqKey}" stored`)
+    else {
+      add(
+        'Voice notes',
+        'warn',
+        `on with ${voice.transcriber}, but no "${groqKey}" key is stored, so notes fail; store it with "cli secrets set ${groqKey}"`,
+      )
+    }
+  } catch (err) {
+    add('Voice notes', 'fail', message(err))
   }
 
   await checkTelegram(config, db, secrets, add, probe, telegramClient)

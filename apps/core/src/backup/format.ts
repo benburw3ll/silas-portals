@@ -332,7 +332,8 @@ export const exists = (path: string): Promise<boolean> =>
  * Seals `source` into `file` atomically: a temporary name in the same folder, flushed to disk,
  * then renamed. `beforeCommit` runs after the last byte is flushed and before the rename, and may
  * refuse. A failure at any step removes the temporary file and leaves `file` as it was; a
- * crash leaves only a `.tmp` file, which every reader ignores. Never replaces an existing file.
+ * crash leaves only a `.tmp` file, which every reader ignores. An existing file is replaced only
+ * with `replace`, and then only once the new one is complete and `beforeCommit` passed.
  */
 export async function writeSealed(opts: {
   file: string
@@ -341,6 +342,7 @@ export async function writeSealed(opts: {
   source: AsyncIterable<Buffer>
   signal?: AbortSignal | undefined
   beforeCommit?: () => void | Promise<void>
+  replace?: boolean
 }): Promise<{ bytes: number }> {
   const { file, signal } = opts
   const tmp = join(dirname(file), `.${basename(file)}.${randomUUID().slice(0, 8)}${TEMP_SUFFIX}`)
@@ -364,7 +366,8 @@ export async function writeSealed(opts: {
     closed = true
     await opts.beforeCommit?.()
     signal?.throwIfAborted()
-    if (await exists(file)) throw new FileExistsError(`${basename(file)} already exists`)
+    if (opts.replace !== true && (await exists(file)))
+      throw new FileExistsError(`${basename(file)} already exists`)
     await renameRetrying(tmp, file)
     return { bytes }
   } catch (err) {

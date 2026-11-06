@@ -1,10 +1,14 @@
 // `cli ai caps [set ...]` shows and changes the home's AI caps (ai/caps.ts).
+// `cli ai voice [set ...]` shows and changes the home's voice-note setting (ADR-0028).
 // `cli ai import-ledger <file>...`: adds v0.1's AI cost logs to core's ledger, once, so the caps
 // keep counting v0.1's spend (ai/legacy-import.ts). Safe while core runs, and to run again.
 import { readFile } from 'node:fs/promises'
 import { pino } from 'pino'
 import { formatUsd } from '../ai/budget.ts'
 import { CapsError, CapsStore, type Caps } from '../ai/caps.ts'
+import { GROQ_MIN_SECONDS, groqWhisperUsd } from '../ai/pricing.ts'
+import { GROQ_KEY_SECRETS, VoiceError, VoiceStore, type VoiceSettings } from '../ai/transcribe.ts'
+import { listSecrets } from './secrets.ts'
 import { importLegacyLedger, type LedgerImport } from '../ai/legacy-import.ts'
 import type { Config } from '../config.ts'
 import { ProfileStore } from '../profile/store.ts'
@@ -79,6 +83,108 @@ export async function setCaps(
       throw err
     }
   })
+}
+
+/** What `cli ai voice` shows (ADR-0028): the setting, and whether the transcriber's key is in. */
+export interface VoiceView {
+  settings: VoiceSettings
+  /** The key the setting's transcriber reads, live or dev. */
+  keyName: string
+  keyStored: boolean
+  /** The fake answers (`SILAS_AI_CLIENT=fake`): nothing leaves the hub. */
+  fake: boolean
+}
+
+/** `cli ai voice set` names for the setting's fields. */
+const VOICE_NAMES: Record<string, keyof VoiceSettings> = {
+  transcriber: 'transcriber',
+  language: 'language',
+  'max-seconds': 'maxSeconds',
+}
+
+async function keyStored(config: Config, name: string): Promise<boolean> {
+  return (await listSecrets(config)).some((s) => s.name === name)
+}
+
+/** `cli ai voice`: the home's voice setting and its key. */
+export async function showVoice(config: Config): Promise<VoiceView> {
+  const settings = await withDatabase(config, (db) => new VoiceStore(db).get())
+  const keyName = GROQ_KEY_SECRETS[config.aiKey]
+  return {
+    settings,
+    keyName,
+    keyStored: await keyStored(config, keyName),
+    fake: config.aiClient === 'fake',
+  }
+}
+
+/**
+ * `cli ai voice set transcriber=groq language=auto max-seconds=120` (any of them). Turning a
+ * transcriber on is refused while its key isn't stored, unless the fake answers. The owner's
+ * command only: it decides whether audio leaves the hub.
+ */
+export async function setVoice(
+  config: Config,
+  args: readonly string[],
+): Promise<{ before: VoiceSettings; after: VoiceSettings }> {
+  const patch: Record<string, string | number> = {}
+  for (const arg of args) {
+    const [name = '', value = '', ...extra] = arg.split('=')
+    const field = Object.hasOwn(VOICE_NAMES, name) ? VOICE_NAMES[name] : undefined
+    if (field === undefined || extra.length > 0 || value === '') {
+      throw new CliError(
+        `"${arg}" isn't a voice change: use ${Object.keys(VOICE_NAMES).join('|')}=<value>.`,
+      )
+    }
+    patch[field] = field === 'maxSeconds' ? Number(value) : value
+  }
+  const keyName = GROQ_KEY_SECRETS[config.aiKey]
+  if (patch.transcriber === 'groq' && config.aiClient !== 'fake') {
+    if (!(await keyStored(config, keyName))) {
+      throw new CliError(
+        `No "${keyName}" key is stored. Store it first: cli secrets set ${keyName}`,
+      )
+    }
+  }
+  return withDatabase(config, async (db) => {
+    try {
+      return await new VoiceStore(db).update(patch)
+    } catch (err) {
+      if (err instanceof VoiceError) throw new CliError(err.message)
+      throw err
+    }
+  })
+}
+
+/** Who gets the audio, and its price, for the owner. */
+export const voiceDestination = (settings: VoiceSettings): string =>
+  settings.transcriber === 'groq'
+    ? `Voice notes go to Groq (whisper-large-v3-turbo) to become text, at ` +
+      `${formatUsd(groqWhisperUsd(60))} a minute (at least ${String(GROQ_MIN_SECONDS)} s a note), ` +
+      'counted against the AI caps. Switch on zero data retention in your Groq account.'
+    : 'Voice notes are off: nothing is downloaded and no audio leaves the hub.'
+
+/** The setting as lines for the command line, with the steps while it is off. */
+export function formatVoice(view: VoiceView): string[] {
+  const { settings, keyName, fake } = view
+  const on = settings.transcriber !== 'off'
+  const lines = [
+    `transcriber  ${settings.transcriber}${fake && on ? ' (the fake answers)' : ''}`,
+    `language     ${settings.language}`,
+    `max-seconds  ${String(settings.maxSeconds)}`,
+    `key          ${keyName} ${view.keyStored ? 'stored' : 'not stored'}`,
+    '',
+    voiceDestination(settings),
+  ]
+  if (!on) {
+    lines.push(
+      '',
+      'To turn them on (docs/voice-notes.md):',
+      `  1. cli secrets set ${keyName}`,
+      '  2. cli ai voice set transcriber=groq',
+    )
+  }
+  return lines
 }
 
 /** The caps as lines for the command line. */

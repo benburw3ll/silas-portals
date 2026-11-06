@@ -33,6 +33,7 @@ import { openDatabase, type Db } from './db/client.ts'
 import { migrate } from './db/migrate.ts'
 import { CORE_MIGRATIONS } from './db/sources.ts'
 import { EventBus } from './events/bus.ts'
+import { Delivery } from './events/delivery.ts'
 import { lockHome, type HomeLock } from './home-lock.ts'
 import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
@@ -48,7 +49,7 @@ import { PluginHost } from './plugins/host.ts'
 import { LoopbackService, openInBrowser, type UrlOpener } from './plugins/loopback.ts'
 import { ProfileStore } from './profile/store.ts'
 import { PLUGINS, WIDGET_IDS } from './plugins/plugins.gen.ts'
-import { PluginRegistry } from './plugins/registry.ts'
+import { listensTargets, PluginRegistry } from './plugins/registry.ts'
 import { PortalSwitches, watchSwitches } from './plugins/switches.ts'
 import { fileProvider, keyringProvider } from './secrets/key-provider.ts'
 import { Scrubber } from './secrets/scrubber.ts'
@@ -313,6 +314,23 @@ async function startLocked(
     },
     'plugins loaded',
   )
+  // Listeners get other portals' events after emit returns (ADR-0026, #156). A `listens` target
+  // that doesn't run here is logged once; core still starts.
+  const delivery = new Delivery({
+    bus,
+    log,
+    retained: (topic) => registry.event(topic)?.retain ?? false,
+  })
+  for (const listener of plugins.listeners()) delivery.subscribe(listener)
+  const known = listensTargets(compiled)
+  for (const { plugin, topic, problem } of listensTargets(registry.plugins)) {
+    if (problem === 'alias') continue // resolved; `pnpm check` warns about it
+    const unknown = known.some((t) => t.topic === topic && t.problem === 'unknown')
+    log.warn(
+      { plugin, topic },
+      unknown ? 'listens to an unknown event' : 'listens to an off portal',
+    )
+  }
 
   let port = 0
   const startedAt = Date.now()
@@ -420,6 +438,7 @@ async function startLocked(
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
       unwatch()
+      delivery.stop()
       backStop.abort()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,
       // while the back line gets its time: together well inside the shell's 5 seconds.

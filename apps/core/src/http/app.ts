@@ -109,7 +109,7 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/auth', authRoutes(deps.tokens))
   v1.route('/plugins', pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches))
   v1.route('/actions', actionRoutes(deps.host))
-  v1.route('/events', eventRoutes(deps.bus, deps.log))
+  v1.route('/events', eventRoutes(deps.bus, deps.log, deps.host.registry))
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))

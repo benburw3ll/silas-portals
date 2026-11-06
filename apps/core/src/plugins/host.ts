@@ -9,6 +9,7 @@ import {
   type ActionImpl,
   type EventContract,
   type OwnerProfile,
+  type PluginAi,
   type PluginContext,
   type PluginDb,
 } from '@silas/sdk'
@@ -17,6 +18,8 @@ import { abortable, timedOut } from '../abort.ts'
 import type { AiService } from '../ai/service.ts'
 import { NO_ALERTS, type AlertService } from '../alerts/service.ts'
 import type { EventBus } from '../events/bus.ts'
+import { deeper, freshCause, type Cause } from '../events/cause.ts'
+import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -95,6 +98,22 @@ export const unavailable = (what: string): never =>
 
 const NO_DB: PluginDb = unavailable('database')
 
+/**
+ * ctx.ai for a listener and anything down its chain (ADR-0026): no AI, answered as an
+ * ActionError so a listener can catch it. Reading the usage stays allowed.
+ */
+const noAi = (ai: PluginAi): PluginAi => {
+  const refuse = () =>
+    Promise.reject(
+      new ActionError(
+        'no_ai',
+        'A listener runs without AI (ADR-0026): leave the thinking to Silas or a job.',
+        409,
+      ),
+    )
+  return { ask: refuse, askJson: refuse, usage: () => ai.usage() }
+}
+
 export class PluginHost {
   readonly registry: PluginRegistry
   readonly #bus: EventBus
@@ -170,11 +189,16 @@ export class PluginHost {
   /**
    * The context one plugin's code runs with. `call` is the action call it serves, when it serves
    * one; its `via` travels with this context alone, so it decides what ctx.ai allows for this
-   * call and nothing else.
+   * call and nothing else. `cause` is the chain it runs in (ADR-0026), which ctx.emit stamps on
+   * its events. Without one it starts a chain of the call's kind, or, serving no call, of a
+   * Telegram command or alert button (the owner's own). A context down a listener's chain gets a
+   * ctx.ai that refuses with `no_ai`.
    */
-  context(pluginId: string, signal: AbortSignal, call?: CallSite): PluginContext {
+  context(pluginId: string, signal: AbortSignal, call?: CallSite, cause?: Cause): PluginContext {
     const manifest = this.registry.plugins.find((p) => p.manifest.id === pluginId)?.manifest
     const log = this.#log.child({ plugin: pluginId })
+    const chain = cause ?? freshCause(call?.via ?? 'command')
+    const ai = this.#ai.forPlugin(pluginId, signal, call)
     return {
       log,
       signal,
@@ -198,9 +222,9 @@ export class PluginHost {
           log.error({ topic: event.topic, problems: checked.problems }, 'event refused')
           return
         }
-        this.#bus.publish(event.topic, checked.payload, { retain: event.retain })
+        this.#bus.publish(event.topic, checked.payload, { retain: event.retain, cause: chain })
       },
-      ai: this.#ai.forPlugin(pluginId, signal, call),
+      ai: chain.chain.length === 0 ? ai : noAi(ai),
       db: this.#db,
       exports: this.#exports.forPlugin(pluginId, manifest?.name ?? pluginId),
       secrets:
@@ -355,8 +379,34 @@ export class PluginHost {
       quiet: job.quiet,
       timeoutMs: job.timeoutMs,
       run: (signal, scheduledFor) =>
-        job.run({ ...this.context(ownerOf(job.name), signal), scheduledFor }),
+        job.run({
+          ...this.context(ownerOf(job.name), signal, undefined, freshCause('job')),
+          scheduledFor,
+        }),
     }))
+  }
+
+  /**
+   * The plugins' listeners, ready for delivery (#156): each runs with its plugin's context one
+   * level deeper in the event's chain, and gets the event without its cause.
+   */
+  listeners(): Subscriber[] {
+    return this.registry.listeners.map(({ pluginId, def, topic }) => {
+      const name = `${pluginId}:${def.topic}`
+      return {
+        owner: pluginId,
+        name,
+        topics: [topic],
+        timeoutMs: def.timeoutMs,
+        run: (event, signal) => {
+          const limited = AbortSignal.any([signal, this.#stopping.signal])
+          const cause = deeper(event.cause ?? freshCause('job'), name)
+          const ctx = this.context(pluginId, limited, undefined, cause)
+          const { payload, at, seq } = event
+          return def.run({ topic: event.topic, payload, at, seq }, ctx)
+        },
+      }
+    })
   }
 
   /** Aborts every running action; core is shutting down. */

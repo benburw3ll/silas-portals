@@ -171,10 +171,10 @@ export function formatBackupRun(run: RunResult): string[] {
     `  database ${mb(manifest.database.bytes)}, ${String(manifest.blobs.length)} portal files ` +
       `(${String(outcome.newBlobs)} new), ${outcome.whole ? 'whole' : 'not whole'}; read back and verified`,
   )
-  if (outcome.damaged.length > 0) {
+  for (const p of outcome.problems) {
     lines.push(
-      `  left out ${String(outcome.damaged.length)} portal files whose bytes don't match their id: ` +
-        outcome.damaged.join(', '),
+      `  portal file ${p.plugin} ${p.id} is ${p.problem === 'damaged' ? "damaged (its bytes don't match its id)" : 'unreadable'} in the data home; ` +
+        (p.saved ? 'its good copy from before is kept and listed' : 'it is left out'),
     )
   }
   if (run.pruned !== null) {

@@ -3,7 +3,12 @@
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkDefinition, checkFiles, snapshotChainProblems } from './lib/check-plugins.ts'
+import {
+  checkDefinition,
+  checkFiles,
+  listensAcross,
+  snapshotChainProblems,
+} from './lib/check-plugins.ts'
 
 const pluginsDir = fileURLToPath(new URL('../plugins/', import.meta.url))
 const ids = (await readdir(pluginsDir, { withFileTypes: true }))
@@ -22,6 +27,15 @@ for (const id of ids) {
   if (problems.length === 0) continue
   failed = true
   console.error([`plugins/${id}:`, ...problems.map((p) => `  - ${p}`)].join('\n'))
+}
+// Every plugin together: each `listens` topic is some plugin's event (ADR-0026).
+for (const { plugin, problem, fatal } of await listensAcross(
+  ids.map((id) => join(pluginsDir, id)),
+)) {
+  if (fatal) failed = true
+  const line = `plugins/${plugin}: ${fatal ? '' : 'warning: '}${problem}`
+  if (fatal) console.error(line)
+  else console.warn(line)
 }
 const coreMigrations = fileURLToPath(new URL('../apps/core/migrations/core/', import.meta.url))
 const coreProblems = await snapshotChainProblems(coreMigrations)

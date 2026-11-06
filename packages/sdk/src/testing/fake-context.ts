@@ -13,6 +13,7 @@ import {
 import type { JobContext, PluginContext, PluginDb, PluginLogger } from '../context.ts'
 import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
+import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
 import type { OwnerInfo } from '../profile.ts'
 import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
@@ -218,6 +219,26 @@ function fakeAlerts(
       return Promise.resolve(true)
     },
     options: (alert) => Promise.resolve(alert.options.parse(opts.alertOptions?.[alert.name] ?? {})),
+  }
+}
+
+let fakeSeq = 0
+
+/**
+ * An event as core hands it to a listener (#156), for a listener test:
+ * `await listener.run(fakeEvent('other.done', { id: 'x1' }), fake.ctx)`. The payload goes as
+ * given: core has checked it against the emitter's contract, and the listener parses it itself.
+ */
+export function fakeEvent(
+  topic: string,
+  payload: unknown,
+  opts: { at?: Date; seq?: number } = {},
+): ListenerEvent {
+  return {
+    topic,
+    payload,
+    at: (opts.at ?? new Date('2026-01-02T03:04:05.000Z')).toISOString(),
+    seq: opts.seq ?? ++fakeSeq,
   }
 }
 

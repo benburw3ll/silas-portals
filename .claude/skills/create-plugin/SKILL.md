@@ -54,6 +54,9 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `<id>.updated` is for the portal's own widget, and may carry what the widget shows, within its tables' class.
   - **Named events** (ADR-0026) are every other event: what happened, for other portals, automations and nudges, such as `weight.logged`, `meal.checked` or `ring.ding`. Their payload is one flat, plain `z.object()` (not loose, no `.catchall()`) of ids (`EventId`), numbers, switches, enums, dates (`z.iso.date()`) and times (`z.iso.datetime()`, `z.iso.time()`): no other strings, lists or objects, and never a personal value (a weight, a name, a note). Core refuses another shape at startup.
   - `pnpm check` asks every plugin for at least one named event, or for the manifest's `noNamedEvents`: one sentence on why nothing happens in it that another portal would wait for. List each event and its payload in the README.
+  - **What a payload carries** (#155): ids, kinds, counts, times and state, never personal values (a name, a weight, a note, a room name in a named event). Another portal that needs more calls your actions.
+  - **Renaming one:** give the new event `aliases: ['<id>.oldName']`, so portals that listen to the old topic keep working (rule 9 in `AGENTS.md`).
+- **Listening to another portal** (ADR-0026, #156): list its exact topics in the manifest's `listens` (`listens: ['ring.ding']`; no wildcards), and add `definePlugin({ listeners: [defineListener({ topic, description, run: async (event, ctx) => … })] })`. Parse `event.payload` with a zod schema of your own; never import the other plugin's contract or files (`pnpm check` refuses it, and an unknown topic). Core runs a listener after the emit returns, one event at a time, within 30 s, at most once: tolerate a lost or repeated event. It gets no AI (`ctx.ai` refuses with `no_ai`); write to your own tables and emit your own events. A chain of listeners stops at depth 5. Test it with `fakeEvent(topic, payload)` from `@silas/sdk/testing`.
 - **Times:** ISO strings (`z.iso.datetime()`), in UTC. For daily records, store `ctx.dayOf()` alongside.
 
 ## 4. Server (`server/index.ts`)
@@ -63,7 +66,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.now()`, never `new Date()`;
   - `ctx.owner()` for name, time zone and units;
   - `ctx.dayOf()`;
-  - `ctx.emit(event, payload)`, only for this plugin's own events;
+  - `ctx.emit(event, payload)`, only for this plugin's own events; other portals' events reach you through `listens` and a listener (see "Events" above);
   - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
   - `ctx.exports.write(path, data)` for readable copies in the owner's export folders, if they set any; by default there are none and the database is the only copy (atomic, `.bak`; ADR-0013);
   - `ctx.secrets` for the plugin's own secrets (`tokens` is stored as `<id>.tokens`). Use `rotate()` for tokens that change on every refresh (ADR-0016). The owner stores one the plugin can't get itself, like an API key, with `cli secrets set <id>.<name>` (the value on stdin), so say which in its README and its "not set up" error;
@@ -125,7 +128,7 @@ The app is for one owner now, and a second person later should mean packaging, n
 8. **Owner data lives in the database:** what the owner sets and what Silas learns go in your tables, never in files beside the code. Review.
 9. **Versioned contracts:** keep the manifest's `apiVersion` at the SDK's (`SDK_API_VERSION`). A merged action, event or job name is public, and renaming one needs an alias. `pnpm check` refuses a wrong `apiVersion` and a name without its `<id>.` prefix.
 10. **One async door:** data rule 10. `pnpm check` refuses synchronous calls, callback transactions and SQLite drivers (`scripts/lib/check-plugins.ts`).
-11. **Talk through core:** never import another plugin's files or read its tables. Reaching another portal's events and actions comes after #155. `pnpm check` refuses tables without your prefix, and at run time `ctx.emit` takes only your own events.
+11. **Talk through core:** never import another plugin's files or read its tables. Listen to another portal's events through `listens` and a listener (#156); calling its actions comes with #157. `pnpm check` refuses tables without your prefix, imports of another plugin and unknown `listens` topics, and at run time `ctx.emit` takes only your own events.
 12. **A portal master, defaults off:** automations, nudges and goals a plugin ships (#143) start off, and the owner turns them on. Review, until #143.
 
 ## Data rules (ADR-0020)

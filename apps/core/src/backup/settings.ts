@@ -49,6 +49,19 @@ const Status = z.object({
   failed: Failure.nullable().catch(null),
   /** The last run pruned nothing, because a snapshot under this key can't be opened: which. */
   pruneStopped: z.string().nullable().catch(null),
+  /** The last good snapshot in the backup folder: a fallback to the data home doesn't replace it. */
+  lastFolder: LastGood.nullable().catch(null),
+  /** Home blobs the last run found damaged or unreadable (left out, or kept as their older copy). */
+  blobProblems: z
+    .array(
+      z.object({
+        plugin: z.string(),
+        id: z.string(),
+        problem: z.enum(['damaged', 'unreadable']),
+        saved: z.boolean(),
+      }),
+    )
+    .catch([]),
 })
 export type BackupStatus = z.output<typeof Status>
 
@@ -86,7 +99,9 @@ export async function writeFolder(db: Db, folder: string | null): Promise<void> 
 
 export async function readStatus(db: Db): Promise<BackupStatus> {
   const parsed = Status.safeParse((await read(db, STATUS)) ?? {})
-  return parsed.success ? parsed.data : { last: null, failed: null, pruneStopped: null }
+  return parsed.success
+    ? parsed.data
+    : { last: null, failed: null, pruneStopped: null, lastFolder: null, blobProblems: [] }
 }
 
 export async function writeStatus(db: Db, status: BackupStatus): Promise<void> {
