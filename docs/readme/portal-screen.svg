@@ -16,7 +16,7 @@
     <text x="911" y="45" fill="#9ca5b3" font-size="11" text-anchor="end" letter-spacing="1">THE HUB  /  MORE FORMING</text>
     <rect x="26" y="76" width="210" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
     <text x="42" y="113" fill="#ffd27a" font-size="12" font-weight="700" letter-spacing="1.5">PORTAL INDEX</text>
-    <text x="42" y="135" fill="#9ca5b3" font-size="10" >the first eight circles</text>
+    <text x="42" y="135" fill="#9ca5b3" font-size="10" >pick a passage</text>
     <g><rect x="38" y="146" width="186" height="38" rx="7" fill="#2d2530" stroke="#f39acb" stroke-opacity=".7"/>
       <path d="M50 174v-13a8 8 0 0 1 16 0v13" fill="none" stroke="#f39acb" stroke-width="1.5"/>
       <text x="77" y="171" fill="#f1ecdf" font-size="13" font-weight="700">LOCATION</text>

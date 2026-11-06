@@ -215,7 +215,7 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     ${txt(911, 45, 'THE HUB  /  MORE FORMING', 11, muted, 'text-anchor="end" letter-spacing="1"')}
     <rect x="26" y="76" width="210" height="493" rx="12" fill="#0e1523" stroke="#29384d"/>
     ${txt(42, 113, 'PORTAL INDEX', 12, gold, 'font-weight="700" letter-spacing="1.5"')}
-    ${txt(42, 135, 'the first eight circles', 10, muted)}
+    ${txt(42, 135, 'pick a passage', 10, muted)}
     ${nav}
     <rect x="251" y="76" width="449" height="493" rx="12" fill="#0e1522" stroke="#344258"/>
     ${txt(271, 109, 'THE CROSSING / TONIGHT', 13, gold, 'font-weight="700" letter-spacing="1"')}
