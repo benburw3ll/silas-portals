@@ -14,10 +14,10 @@ Run it in your own PowerShell. It needs no pnpm and no repo tools: the staged bu
 
 It prints one line per step:
 
-1. **Check.** The stage has `SilasPortals.exe`, `node.exe` and `core\` with its stamp, and it isn't the build already installed (`core\build.json`). The same build again is "nothing to do".
+1. **Check.** The stage has `SilasPortals.exe`, `node.exe` and `core\` with its stamp, and it isn't the build already installed (`core\build.json`). The same build again is "nothing to do" while it is healthy; if it isn't running, the command starts it and checks it.
 2. **Copy.** The stage is copied to `<install>.new`. The stage itself is never moved.
 3. **Back up.** The database is copied to `<home>\backups\silas-portals-<time>-install.db` as it is, without migrating it. The newest five are kept.
-4. **Quit.** It asks the running app to quit (`SilasPortals.exe --quit`) and waits until the install folder can be renamed. Windows refuses that while a program in the folder runs, so this is also the proof that the app has quit.
+4. **Quit.** It asks the running app to quit (`SilasPortals.exe --quit`) and waits until nothing runs from the install folder: neither the shell nor the Node that runs core. Windows would let the folder be renamed under a running app, so the command looks at the programs themselves.
 5. **Swap.** `<install>` becomes `<install>.prev`, replacing an older one, and `<install>.new` becomes `<install>`.
 6. **Start.** Through Explorer, so the app doesn't end with your terminal.
 7. **Health.** Within 30 seconds the new build must answer on `/v1/health` (found through `<home>\core.json`) with the stage's build id, and its Telegram poller must be polling when Telegram is on. It has to hold that for 3 seconds.
@@ -36,7 +36,7 @@ One case is left alone: the new build has already migrated the database, for cor
 & "<stage>\install.cmd" --rollback
 ```
 
-This puts `<install>.prev` back and checks it the same way. Run it from a staged build's folder, never from the install folder: a program running inside the install folder blocks the swap. Any stage that has `install.cmd` will do.
+This puts `<install>.prev` back and checks it the same way. Run it from a staged build's folder, never from the install folder: the command's own Node would count as the app still running. Any stage that has `install.cmd` will do. Keep the terminal's current folder outside the install folder too.
 
 It refuses, and changes nothing, when the database has moved on since the previous build ran (the same rule as above). It then names the backup from before that install. Putting a backup back by command is #71.
 
@@ -44,9 +44,7 @@ It refuses, and changes nothing, when the database has moved on since the previo
 
 The build installed before this command existed doesn't know `--quit`. It opens its hub window instead. After 20 seconds the command says so and keeps waiting, for up to 5 minutes: quit Silas Portals from its tray icon and the install carries on by itself. From then on every build knows `--quit`.
 
-`--force` ends the app instead of waiting for you. It ends only processes that run from the install folder. Nothing is forced unless you pass it, with one exception: a new build that failed its health check and won't quit when asked is ended, so the previous one can go back.
-
-No session has run `--quit` against a real shell: the tests use stand-ins for quitting and starting the app, and the shell's side is covered by its unit tests. The first real run is yours.
+`--force` ends the app instead of waiting for you. It ends the processes that run from the install folder and the ones they started (core, the app's windows), and nothing else. Nothing is forced unless you pass it, with one exception: a new build that failed its health check and won't quit when asked is ended, so the previous one can go back.
 
 ## Flags
 
@@ -60,6 +58,6 @@ The exit code is 0 when the app is healthy (or there was nothing to do) and 1 ot
 ## What it leaves beside the install folder
 
 - `<install>.prev`: the previous install, with `install-record.json` (the build that replaced it, the backup, and the migrations the database had). One is kept.
-- `<install>.new`, `<install>.prev.old`, `<install>.rolled-back`, `<install>.lock`: working folders and the one-run-at-a-time lock. A finished run removes them. A run that was cut off may leave some; the next run clears or reuses them. If it says another install is running and none is, delete `<install>.lock`.
+- `<install>.new`, `<install>.prev.old`, `<install>.rolled-back`, `<install>.lock`: working folders and the one-run-at-a-time lock. A run that ends well removes them. One that fails or is cut off may leave some; the next run clears or reuses them. If it says another install is running and none is, delete `<install>.lock`.
 
 A run that is cut off between the two renames of step 5 leaves no `<install>` for a moment. Run the line again: it installs the stage, or `--rollback` puts `<install>.prev` back.
