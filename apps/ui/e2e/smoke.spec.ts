@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 
 test('the hub shows AI spend against the caps from core', async ({ page }) => {
   await page.goto('/hub.html#/usage')
@@ -102,4 +102,13 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
   await page.getByLabel('Message to the assistant').fill('Hello?')
   await page.getByRole('button', { name: 'Ask' }).click()
   await expect(page.getByRole('region', { name: 'Answer' })).toContainText('This is a fake reply.')
+})
+
+test('core serves the pages, never cached and under a strict policy', async ({ page }) => {
+  const res = await page.goto('/widget.html#/example')
+  expect(res?.status()).toBe(200)
+  expect(res?.headers()['cache-control']).toBe('no-cache')
+  // The widget runs under it: scripts and connections to this core only.
+  expect(res?.headers()['content-security-policy']).toContain("script-src 'self'")
+  await expect(page.getByRole('region', { name: 'Example' })).toBeVisible()
 })

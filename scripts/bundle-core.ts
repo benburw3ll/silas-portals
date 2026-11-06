@@ -3,9 +3,11 @@
 //   claude-statusline.mjs
 //                      Claude Code's statusline, which saves Claude's plan limits for the usage
 //                      plugin (src/tools/claude-statusline.ts); Node built-ins only, so it's quick
-//   assets/           files the code finds through new URL(..., import.meta.url): migrations
+//   assets/           files the code finds through new URL(..., import.meta.url): migrations,
+//                      and the built UI (apps/ui/dist), which core serves to the shell's windows
+//                      (src/http/ui.ts, #204), so a UI change installs as a core-only change
 //   node_modules/      only the keyring, whose native module can't be bundled
-//   licences.json      every third-party package in the bundle and its licence
+//   licences.json      every third-party package in the bundle and its licence, the UI's included
 //   build.json         which commit this is (lib/build-stamp.ts); core reads it at start
 // It fails, leaving no bundle, if any of those packages isn't permissively licensed (see
 // lib/licences.ts) and isn't a reviewed exception in scripts/licences-allowed.json.
@@ -15,6 +17,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin } from 'rolldown'
+import { build as buildVite } from 'vite'
 import { BUILD_FILE, buildStamp, gitIn } from './lib/build-stamp.ts'
 import { rewriteAssetUrls, type Asset } from './lib/bundle.ts'
 import { checkLicences, packagesOf, readExceptions, unusedExceptions } from './lib/licences.ts'
@@ -24,6 +27,21 @@ const coreDir = join(repo, 'apps', 'core')
 const out = process.argv[2] ?? join(coreDir, 'dist')
 // Read first, so the tree is judged as it was before this build wrote anything.
 const stamp = buildStamp(gitIn(repo))
+
+/** Every module whose code went into the bundle or the UI, for the licence check. */
+const bundled = new Set<string>()
+
+// The UI first: the bundle's assets/ takes a copy of apps/ui/dist (src/http/ui.ts finds it).
+const ui = await buildVite({
+  configFile: join(repo, 'apps', 'ui', 'vite.config.ts'),
+  logLevel: 'warn',
+})
+for (const output of Array.isArray(ui) ? ui : [ui]) {
+  if (!('output' in output)) throw new Error('the UI build did not finish')
+  for (const file of output.output) {
+    if (file.type === 'chunk') for (const id of file.moduleIds) bundled.add(id)
+  }
+}
 
 /** Loaded at runtime, not bundled: the keyring's native module, and ws's optional speed-ups. */
 const KEYRING = '@napi-rs/keyring'
@@ -48,8 +66,6 @@ const ENTRIES = [
   ['tools/claude-statusline.ts', 'claude-statusline.mjs'],
 ] as const
 
-/** Every module whose code went into one of those files, for the licence check. */
-const bundled = new Set<string>()
 const moduleList: Plugin = {
   name: 'silas-module-list',
   generateBundle(_options, bundle) {

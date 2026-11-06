@@ -10,20 +10,32 @@
 //                          pnpm dev:bot runs the dev bot from one shared home instead, and
 //                          pnpm dev:chat tries the Telegram door in a terminal (#199)
 //   SILAS_DEV_FRESH        "1" empties the data home first (the e2e tests use it)
+//   SILAS_DEV_UI           "served": no UI dev server; the UI is built and core serves it, as
+//                          the app's windows get it (#204). Needs SILAS_PORT, and the page needs
+//                          window.__WB__ from whoever opens it (the e2e tests inject it)
+//   SILAS_BOOTSTRAP_TOKEN  core's admin token for this run (default: a fresh one)
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { build, createServer } from 'vite'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const home = process.env.SILAS_HOME ?? join(repo, '.dev-home')
+const served = process.env.SILAS_DEV_UI === 'served'
+const corePort = process.env.SILAS_PORT
+if (served && (corePort === undefined || corePort === '')) {
+  throw new Error('SILAS_DEV_UI=served needs SILAS_PORT: the page and core share that origin.')
+}
 const uiPort = process.env.SILAS_UI_PORT ?? '5173'
-const token = randomBytes(32).toString('base64url')
-const uiOrigin = `http://127.0.0.1:${uiPort}`
+const token = process.env.SILAS_BOOTSTRAP_TOKEN ?? randomBytes(32).toString('base64url')
+// Served, the pages come from core itself, so its own origin calls it.
+const uiOrigin = `http://127.0.0.1:${served ? (corePort ?? '') : uiPort}`
+const uiConfig = join(repo, 'apps', 'ui', 'vite.config.ts')
 
 if (process.env.SILAS_DEV_FRESH === '1') await rm(home, { recursive: true, force: true })
+if (served) await build({ configFile: uiConfig, logLevel: 'warn' })
 
 const core = spawn(process.execPath, [join(repo, 'apps', 'core', 'src', 'main.ts')], {
   env: {
@@ -62,15 +74,15 @@ for (let i = 0; ; i++) {
 process.env.SILAS_HOME = home
 process.env.SILAS_BOOTSTRAP_TOKEN = token
 process.env.SILAS_UI_PORT = uiPort
-const ui = await createServer({ configFile: join(repo, 'apps', 'ui', 'vite.config.ts') })
-await ui.listen()
+const ui = served ? null : await createServer({ configFile: uiConfig })
+await ui?.listen()
 console.log(`hub:     ${uiOrigin}/hub.html`)
 console.log(`widget:  ${uiOrigin}/widget.html#/example`)
 console.log(`gallery: ${uiOrigin}/hub.html#/gallery`)
 
 const stop = () => {
   core.stdin.end()
-  void ui.close().then(() => process.exit(0))
+  void (ui?.close() ?? Promise.resolve()).then(() => process.exit(0))
 }
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)

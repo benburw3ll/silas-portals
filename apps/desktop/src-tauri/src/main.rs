@@ -1,6 +1,6 @@
 // The Silas Portals desktop shell (ADR-0001, ADR-0010). It owns the tray, the hotkey, autostart,
 // single-instance, the windows and core's lifetime, and nothing else: all behaviour and data live
-// in core, which it starts and keeps running.
+// in core, which it starts and keeps running. Even the windows' pages come from core (ui.rs).
 //
 //   silas-portals [--selftest <report.json>]
 //   silas-portals --quit          asks the shell running on this home to quit; starts nothing
@@ -23,6 +23,7 @@ mod log;
 mod selftest;
 mod shortcuts;
 mod tray;
+mod ui;
 mod win;
 mod windows;
 
@@ -82,6 +83,8 @@ fn main() {
                 .build(),
         )
         .plugin(shortcuts::plugin())
+        // The app's own pages: from core, or the fallback page while core is down (ui.rs).
+        .register_asynchronous_uri_scheme_protocol(ui::SCHEME, ui::protocol)
         .manage(config)
         .manage(core_proc::CoreProc::default())
         .manage(windows::Windows::default())
