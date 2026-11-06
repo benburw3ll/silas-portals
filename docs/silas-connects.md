@@ -21,7 +21,7 @@ Silas earns its place when an answer needs more than one portal. This page lists
 | "Was there more at the door on the days I had more Zorbles?"                              | Ring, Quit That         | Daily lines: camera events per day, and uses per day.                                                                                       |
 | "How was my recovery on the days after I went over my Zorbles limit?"                     | WHOOP, Quit That        | `whoop_data` has the last 7 days of recovery and sleep; `quit-that_history` the uses. Needs WHOOP connected.                                |
 
-Only the first row is tested: `apps/core/test/brain-proof.test.ts` asks it on a fixture home with two weeks of synthetic data. It checks that Silas gets the three masters and no other, every day's line within the limits, only those portals' tools, and tool results with each day's numbers. It fails when a portal's daily line goes missing. The other rows take the same path with other portals.
+Only the first row is tested: `apps/core/test/brain-proof.test.ts` asks it on a fixture home with two weeks of synthetic data. It checks that Silas gets the three masters and no other, every day's line within the limits, only those portals' tools, and tool results with each day's numbers. It fails when a portal's daily line goes missing. The other rows take the same path with other portals. To ask it by hand, `pnpm dev:fixture` loads the same fixture into a dev home (`docs/testing/telegram-door.md`).
 
 ## Where it falls short
 
