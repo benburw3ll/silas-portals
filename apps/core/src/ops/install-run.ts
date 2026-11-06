@@ -1,7 +1,7 @@
 // `cli install` on the real machine: its flags, and the InstallSystem that asks the real shell to
 // quit, starts it through Explorer and reads the running core's health (install.ts has the steps).
 import { spawn } from 'node:child_process'
-import { rename } from 'node:fs/promises'
+import { open, rename } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -152,11 +152,29 @@ function launch(file: string, args: readonly string[], env: NodeJS.ProcessEnv): 
   })
 }
 
-/** The process ids of everything running from a folder, read with PowerShell. */
+/**
+ * The process ids of everything running from a folder, read with PowerShell: the shell first, so
+ * it can't start core again while its processes are ended one by one.
+ */
 const PIDS_IN_DIR =
   'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
   "$_.ExecutablePath.StartsWith($env:SILAS_INSTALL_DIR + '\\', " +
-  '[System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.ProcessId }'
+  '[System.StringComparison]::OrdinalIgnoreCase) } | ' +
+  `Sort-Object { $_.Name -ne '${SHELL_EXE}' } | ForEach-Object { $_.ProcessId }`
+
+/**
+ * Whether a program runs from this file. Windows refuses to open a running program's file for
+ * writing (EBUSY) and allows it again the moment the process is gone. Renaming its folder would
+ * say nothing: Windows allows that while the program runs.
+ */
+async function inUse(file: string): Promise<boolean> {
+  try {
+    await (await open(file, 'r+')).close()
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EBUSY'
+  }
+}
 
 export function realSystem(o: {
   stage: string
@@ -173,6 +191,9 @@ export function realSystem(o: {
     // staged shell exits without starting anything (apps/desktop/src-tauri/src/main.rs).
     async askQuit() {
       await run(join(o.stage, SHELL_EXE), ['--quit'], env, 20_000)
+    },
+    async running(dir) {
+      return (await inUse(join(dir, SHELL_EXE))) || (await inUse(join(dir, 'node.exe')))
     },
     async forceQuit(dir) {
       const found = await run(
@@ -228,6 +249,7 @@ export async function installCommand(
     stage,
     install: to,
     home: config.home,
+    cwd: process.cwd(),
     force: flags.force,
     healthMs: flags.waitMs ?? DEFAULT_TIMES.healthMs,
   }

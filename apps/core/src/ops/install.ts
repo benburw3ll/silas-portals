@@ -10,9 +10,10 @@
 //   .prev.old     an older .prev, set aside until the swap has worked
 //   .rolled-back  a build that was taken out again; deleted when it can be
 //   .lock         one run at a time
-// Windows refuses to rename a folder while a program in it runs, so a rename that works is also
-// the proof that the app has quit. The stage is copied, never moved: this Node runs from it.
-// Everything that touches the running app is an InstallSystem, so tests swap it
+// Windows lets a folder be renamed while a program runs from it, so a rename proves nothing:
+// before any swap the command waits until neither the shell nor core's Node runs from the
+// install folder (InstallSystem.running). The stage is copied, never moved: this Node runs from
+// it. Everything that touches the running app is an InstallSystem, so tests swap it
 // (install-run.ts has the real one).
 import { existsSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -46,6 +47,8 @@ export interface InstallOptions {
   install: string
   /** The data home the app runs on. */
   home: string
+  /** The folder the command was run in: one inside the install folder would block the swap. */
+  cwd: string
   /** End the shell's processes when it doesn't quit by itself. */
   force: boolean
   /** How long the started app has to become healthy. */
@@ -75,6 +78,8 @@ export interface Health {
 export interface InstallSystem {
   /** Asks the shell running on the home to quit, and returns once it has been asked. */
   askQuit(): Promise<void>
+  /** Whether the app still runs from this folder: its shell or the Node that runs core. */
+  running(dir: string): Promise<boolean>
   /** Ends every process that runs from this folder. */
   forceQuit(dir: string): Promise<void>
   /** Starts the app from the install folder. */
@@ -116,6 +121,9 @@ export function appliedMigrations(sqlite: DatabaseSync): Applied[] {
 /**
  * The migrations an older build would refuse the database for (db/migrate.ts): new ones for core
  * or for a plugin that had migrations before. A brand-new plugin's are ignored by the older build.
+ * "Had migrations" is read from the database, not from the older build's folder, so one case is
+ * missed: a plugin the older build shipped a migrations folder for, with none applied yet. A
+ * build that has started once has applied all of its own.
  */
 export function movedOn(before: readonly Applied[], now: readonly Applied[]): Applied[] {
   const key = (m: Applied): string => `${m.owner}/${m.id}`
@@ -199,13 +207,21 @@ function checkStage(stage: string, what = 'a complete staged build'): BuildInfo 
   return readBuild(join(stage, 'core'))
 }
 
-function refuseOwnFolder(stage: string, install: string): void {
-  if (!within(stage, install) && !within(install, stage)) return
-  throw new CliError(
-    `This command runs from ${stage}, which is the install folder ${install} or overlaps it, ` +
-      'and a program running in the install folder blocks the swap. Nothing was changed. ' +
-      "Run install.cmd from a staged build's own folder.",
-  )
+function refuseOwnFolder(stage: string, install: string, cwd: string): void {
+  if (within(stage, install) || within(install, stage)) {
+    throw new CliError(
+      `This command runs from ${stage}, which is the install folder ${install} or overlaps it, ` +
+        'so its own Node would count as the app still running. Nothing was changed. ' +
+        "Run install.cmd from a staged build's own folder.",
+    )
+  }
+  if (within(cwd, install)) {
+    throw new CliError(
+      `This terminal's current folder is inside the install folder ${install}, which Windows ` +
+        "then won't let be renamed. Nothing was changed. Change to another folder (cd ~) " +
+        'and run this again.',
+    )
+  }
 }
 
 function isRunning(pid: number): boolean {
@@ -260,36 +276,31 @@ async function heal(install: string, sys: InstallSystem): Promise<void> {
   }
 }
 
-const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'])
-
 /**
- * Renames the install folder away once nothing in it runs. After `quitMs` it reminds the owner,
- * or with `force` ends the folder's processes; after `giveUpMs` it returns false.
+ * Waits until nothing runs from the install folder. After `quitMs` it reminds the owner, or with
+ * `force` ends the folder's processes (again every few seconds while any is left); after
+ * `giveUpMs` it returns false.
  */
-async function moveWhenFree(
-  from: string,
-  to: string,
+async function waitForQuit(
+  dir: string,
   opts: InstallOptions,
   force: boolean,
   sys: InstallSystem,
 ): Promise<boolean> {
   const started = sys.now()
-  let nudged = false
-  for (;;) {
-    try {
-      await sys.rename(from, to)
-      return true
-    } catch (err) {
-      if (!BUSY.has((err as NodeJS.ErrnoException).code ?? '')) throw err
-    }
+  let nudgedAt: number | null = null
+  while (await sys.running(dir)) {
     const waited = sys.now() - started
     if (waited >= opts.giveUpMs) return false
-    if (waited >= opts.quitMs && !nudged) {
-      nudged = true
-      if (force) {
-        sys.say(`It is still running after ${seconds(waited)} s: ending its processes.`)
-        await sys.forceQuit(from)
-      } else {
+    if (waited >= opts.quitMs) {
+      if (force && (nudgedAt === null || sys.now() - nudgedAt >= 5000)) {
+        if (nudgedAt === null) {
+          sys.say(`It is still running after ${seconds(waited)} s: ending its processes.`)
+        }
+        nudgedAt = sys.now()
+        await sys.forceQuit(dir)
+      } else if (nudgedAt === null) {
+        nudgedAt = sys.now()
         sys.say(
           `It is still running after ${seconds(waited)} s. Quit Silas Portals from its tray icon ` +
             '(an older build opens its hub window instead of quitting). Waiting up to ' +
@@ -299,6 +310,43 @@ async function moveWhenFree(
     }
     await sys.sleep(500)
   }
+  return true
+}
+
+const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+/** A rename that waits out a passing lock, such as a virus scanner's, for a few seconds. */
+async function renameSoon(from: string, to: string, sys: InstallSystem): Promise<void> {
+  // Windows reports a folder in the way as "not permitted", which would look like a lock.
+  if (existsSync(to)) throw new Error(`${to} is in the way`)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await sys.rename(from, to)
+      return
+    } catch (err) {
+      if (attempt >= 10 || !BUSY.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+    }
+    await sys.sleep(500)
+  }
+}
+
+/**
+ * Takes the build in the install folder out and puts .prev in its place. If .prev can't be moved
+ * in, the build that was taken out goes back, so the folder is never left empty by a failure.
+ */
+async function putPreviousBack(dir: string, sys: InstallSystem): Promise<void> {
+  const f = beside(dir)
+  await tidy(f.undone)
+  const tookOut = existsSync(dir)
+  if (tookOut) await renameSoon(dir, f.undone, sys)
+  try {
+    await renameSoon(f.prev, dir, sys)
+  } catch (err) {
+    if (tookOut) await renameSoon(f.undone, dir, sys)
+    throw err
+  }
+  await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
+  await tidy(f.undone)
 }
 
 /** Waits until the app has been healthy for `settleMs`, or isn't healthy when `healthMs` is up. */
@@ -327,20 +375,32 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
   const f = beside(dir)
   const logs = resolvePaths(home).logs
   const staged = checkStage(stage)
-  refuseOwnFolder(stage, dir)
+  refuseOwnFolder(stage, dir, opts.cwd)
   const installed = buildIn(dir)
   sys.say(`Staged build ${describe(staged)}; installed build ${describe(installed)}.`)
-  // An install with no stamp is from before builds had one, so it differs.
-  if (installed !== null && installed.id !== DEV_BUILD.id && sameBuild(staged, installed)) {
-    sys.say(
-      `Build ${staged.id} is already installed: nothing to do. ` +
-        "If it isn't running, start Silas Portals from the Start menu.",
-    )
-    return 0
-  }
 
   return withLock(f.lock, async () => {
     await heal(dir, sys)
+    // An install with no stamp is from before builds had one, so it differs.
+    if (installed !== null && installed.id !== DEV_BUILD.id && sameBuild(staged, installed)) {
+      // Nothing to swap. A run that was cut off after its swap leaves the app stopped, though.
+      await tidy(f.fresh)
+      const now = await sys.probe(staged)
+      if (now.ok) {
+        sys.say(`Build ${staged.id} is already installed and healthy: nothing to do.`)
+        return 0
+      }
+      sys.say(`Build ${staged.id} is already installed, but ${now.detail}: starting it.`)
+      await sys.start()
+      const health = await waitHealthy(staged, opts, sys)
+      sys.say(
+        health.ok
+          ? `Healthy: ${health.detail}.`
+          : `Not healthy after ${seconds(opts.healthMs)} s: ${health.detail}. ` +
+              `Next: read ${join(logs, 'core.log')} for the cause.`,
+      )
+      return health.ok ? 0 : 1
+    }
     let before: { file: string; applied: Applied[] } | null = null
     // Whether this run moved the installed build to .prev.
     let setAside = false
@@ -368,10 +428,9 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
         }
         // Written before the rename, so it is in .prev the moment .prev exists.
         await writeFile(join(dir, RECORD_FILE), JSON.stringify(record, null, 2) + '\n')
-        if (existsSync(f.prev)) await sys.rename(f.prev, f.older)
         await sys.askQuit()
         sys.say('Asked Silas Portals to quit.')
-        if (!(await moveWhenFree(dir, f.prev, opts, opts.force, sys))) {
+        if (!(await waitForQuit(dir, opts, opts.force, sys))) {
           await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
           throw new CliError(
             `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
@@ -379,17 +438,31 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
               'Quit it from its tray icon and run this again, or run this again with --force.',
           )
         }
+        try {
+          if (existsSync(f.prev)) await renameSoon(f.prev, f.older, sys)
+          await renameSoon(dir, f.prev, sys)
+        } catch (err) {
+          // The app has quit, but its folder couldn't be set aside: start it again as it was.
+          await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
+          await sys.start()
+          throw new CliError(
+            `${dir} couldn't be set aside (${(err as Error).message}), so nothing was changed. ` +
+              `Build ${describe(installed)} was started again. Next: run this again.`,
+          )
+        }
         setAside = true
       }
     } catch (err) {
-      // Nothing has been swapped yet: leave things as they were.
+      // Nothing has been swapped yet: leave things as they were, and report the first failure.
       await tidy(f.fresh)
-      if (!existsSync(f.prev) && existsSync(f.older)) await sys.rename(f.older, f.prev)
+      if (!existsSync(f.prev) && existsSync(f.older)) {
+        await sys.rename(f.older, f.prev).catch(() => undefined)
+      }
       throw err
     }
 
     try {
-      await sys.rename(f.fresh, dir)
+      await renameSoon(f.fresh, dir, sys)
     } catch (err) {
       if (setAside) {
         await sys.rename(f.prev, dir)
@@ -424,14 +497,14 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
 
     const backupNote =
       before === null ? '' : ` The database backup from before the install is ${before.file}.`
-    const moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+    const stays = (migrated: readonly Applied[]): string =>
+      `The new build has already migrated the database (${names(migrated)}), and the previous ` +
+      `build refuses a database like that. So build ${describe(staged)} stays in ${dir}, ` +
+      `not healthy.${backupNote} Next: read ${join(logs, 'core.log')} for the cause; ` +
+      'a fixed build installs over this one with the same command.'
+    let moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
     if (moved.length > 0) {
-      sys.say(
-        `The new build has already migrated the database (${names(moved)}), and the previous ` +
-          `build refuses a database like that. So build ${describe(staged)} stays in ${dir}, ` +
-          `not healthy.${backupNote} Next: read ${join(logs, 'core.log')} for the cause; ` +
-          'a fixed build installs over this one with the same command.',
-      )
+      sys.say(stays(moved))
       return 1
     }
     if (!hadPrevious) {
@@ -445,19 +518,33 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
     const previous = buildIn(f.prev) ?? DEV_BUILD
     await sys.askQuit()
     sys.say('Asked the new build to quit.')
-    await tidy(f.undone)
-    // The owner didn't choose this build's fate: one that won't quit when asked is ended.
-    if (!(await moveWhenFree(dir, f.undone, opts, true, sys))) {
+    // A build that failed its check and won't quit when asked is ended, flag or no flag.
+    if (!(await waitForQuit(dir, opts, true, sys))) {
       sys.say(
-        `The new build is still running and its folder couldn't be moved, so build ` +
-          `${describe(staged)} stays in ${dir}, not healthy. The previous build is in ${f.prev}. ` +
-          'Next: quit Silas Portals from its tray icon, then run this command with --rollback.',
+        `The new build is still running, so build ${describe(staged)} stays in ${dir}, ` +
+          `not healthy. The previous build is in ${f.prev}. Next: quit Silas Portals from its ` +
+          'tray icon, then run this command with --rollback.',
       )
       return 1
     }
-    await sys.rename(f.prev, dir)
-    await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
-    await tidy(f.undone)
+    // A slow start may have been migrating until it was stopped: look again now nothing runs.
+    moved = movedOn(before?.applied ?? [], readApplied(home) ?? [])
+    if (moved.length > 0) {
+      await sys.start()
+      sys.say(`${stays(moved)} It was started again.`)
+      return 1
+    }
+    try {
+      await putPreviousBack(dir, sys)
+    } catch (err) {
+      if (existsSync(dir)) await sys.start()
+      sys.say(
+        `The previous build couldn't be put back (${(err as Error).message}), so build ` +
+          `${describe(staged)} stays in ${dir}, not healthy, and was started again. ` +
+          `The previous build is in ${f.prev}. Next: run this command with --rollback.`,
+      )
+      return 1
+    }
     sys.say(`Swapped back: build ${describe(previous)} is in ${dir} again.`)
     await sys.start()
     sys.say('Started Silas Portals.')
@@ -479,7 +566,7 @@ export async function install(opts: InstallOptions, sys: InstallSystem): Promise
 export async function rollback(opts: InstallOptions, sys: InstallSystem): Promise<number> {
   const { stage, install: dir, home } = opts
   const f = beside(dir)
-  refuseOwnFolder(stage, dir)
+  refuseOwnFolder(stage, dir, opts.cwd)
 
   return withLock(f.lock, async () => {
     await heal(dir, sys)
@@ -514,8 +601,7 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
     if (existsSync(dir)) {
       await sys.askQuit()
       sys.say('Asked Silas Portals to quit.')
-      await tidy(f.undone)
-      if (!(await moveWhenFree(dir, f.undone, opts, opts.force, sys))) {
+      if (!(await waitForQuit(dir, opts, opts.force, sys))) {
         throw new CliError(
           `Silas Portals didn't quit within ${minutes(opts.giveUpMs)}, so nothing was ` +
             `changed: build ${describe(current)} is still installed and running. ` +
@@ -524,19 +610,17 @@ export async function rollback(opts: InstallOptions, sys: InstallSystem): Promis
       }
     }
     try {
-      await sys.rename(f.prev, dir)
+      await putPreviousBack(dir, sys)
     } catch (err) {
-      if (existsSync(f.undone)) {
-        await sys.rename(f.undone, dir)
-        await sys.start()
-      }
+      const back = existsSync(dir)
+      if (back) await sys.start()
       throw new CliError(
         `The previous build couldn't be moved into ${dir} (${(err as Error).message}). ` +
-          `Build ${describe(current)} is back in place and was started again.`,
+          (back
+            ? `Build ${describe(current)} is still in place and was started again.`
+            : `${dir} is missing now. Next: run this again.`),
       )
     }
-    await rm(join(dir, RECORD_FILE), { force: true }).catch(() => undefined)
-    await tidy(f.undone)
     sys.say(`Swapped back: build ${describe(previous)} is in ${dir}.`)
 
     await sys.start()

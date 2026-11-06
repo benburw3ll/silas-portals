@@ -65,6 +65,7 @@ beforeEach(async () => {
     // A space, as a real folder may have one.
     install: join(root, 'Program Files', 'App'),
     home: join(root, 'home'),
+    cwd: root,
     force: false,
     healthMs: 5000,
     settleMs: 1000,
@@ -89,6 +90,7 @@ function fakeSystem(over: Partial<InstallSystem> = {}) {
   }
   const sys: InstallSystem = {
     askQuit: note('quit'),
+    running: () => Promise.resolve(false),
     forceQuit: note('force'),
     start: note('start'),
     probe: (expect) => Promise.resolve({ ok: true, detail: `build ${expect.id} answers` }),
@@ -135,9 +137,21 @@ describe('install', () => {
       ],
     })
 
-    // The same build again: nothing to do.
+    // The same build again: nothing to do while it is healthy.
     expect(await install(opts, sys)).toBe(0)
     expect(calls).toEqual(['quit', 'start'])
+    // A run that was cut off after its swap left it stopped: the same line starts it.
+    let up = false
+    const cutOff = fakeSystem({
+      probe: () => Promise.resolve({ ok: up, detail: up ? 'it answers' : 'nothing answers' }),
+      start: () => {
+        up = true
+        return Promise.resolve()
+      },
+    })
+    expect(await install(opts, cutOff.sys)).toBe(0)
+    expect(cutOff.said.at(-1)).toBe('Healthy: it answers.')
+    expect(await leftovers()).toEqual(['App.prev'])
   })
 
   it('swaps a build that fails its health check back, and says why', async () => {
@@ -181,13 +195,11 @@ describe('install', () => {
   it('changes nothing while the app keeps running, and --force ends it', async () => {
     // An older previous install, which a failed run must not lose.
     await makeBuild(`${opts.install}.prev`, 'cccccccccc')
-    let running = true
-    const busy = (from: string, to: string): Promise<void> =>
-      running && from === opts.install
-        ? Promise.reject(Object.assign(new Error('in use'), { code: 'EPERM' }))
-        : rename(from, to)
+    // A build from before --quit: asking does nothing, so it keeps running.
+    let appRuns = true
+    const running = (): Promise<boolean> => Promise.resolve(appRuns)
 
-    const stuck = fakeSystem({ rename: busy })
+    const stuck = fakeSystem({ running })
     await expect(install(opts, stuck.sys)).rejects.toThrow(/didn't quit within 1 minute,/)
     expect(buildId(opts.install)).toBe(OLD)
     expect(buildId(`${opts.install}.prev`)).toBe('cccccccccc')
@@ -198,9 +210,9 @@ describe('install', () => {
     expect(stuck.calls).toEqual(['quit'])
 
     const forced = fakeSystem({
-      rename: busy,
+      running,
       forceQuit: () => {
-        running = false
+        appRuns = false
         return Promise.resolve()
       },
     })
