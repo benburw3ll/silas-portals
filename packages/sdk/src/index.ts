@@ -111,6 +111,7 @@ export {
   defineManifest,
   listensProblems,
   SDK_API_VERSION,
+  usesProblems,
   type PluginManifest,
 } from './manifest.ts'
 export {

@@ -1,5 +1,6 @@
 // A PluginContext for plugin server tests: a fixed clock, a UTC owner, no logging, and records
-// of what the code emitted and asked Claude.
+// of what the code emitted, called and asked Claude.
+import type { z } from 'zod'
 import { ActionError } from '../action.ts'
 import type { AiReply, AiRequest, AiUsageStatus, PluginAi } from '../ai.ts'
 import type { AlertMessage, AlertStatus, PluginAlerts } from '../alert.ts'
@@ -56,6 +57,12 @@ export interface FakeContextOptions {
   alertsOff?: readonly string[]
   /** Alert options the owner changed, by alert name; the alert's defaults fill in the rest. */
   alertOptions?: Record<string, Record<string, unknown>>
+  /**
+   * Other portals' actions for ctx.call, by name: each gets the input and answers the output, or
+   * throws an ActionError as the target would. A name with no handler throws, as core does for a
+   * name the manifest doesn't list in `uses`.
+   */
+  calls?: Record<string, (input: unknown) => unknown>
 }
 
 export interface FakeRaise {
@@ -70,6 +77,8 @@ export interface FakeContext {
   /** For jobs: ctx plus the scheduled time (now). */
   job: JobContext
   emitted: { topic: string; payload: unknown }[]
+  /** Every ctx.call that reached a handler, in order. */
+  called: { name: string; input: unknown }[]
   asked: AiRequest[]
   /** The fake export folder: what ctx.exports.read finds and ctx.exports.write left. */
   files: Map<string, Uint8Array>
@@ -255,6 +264,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     ...opts.owner,
   }
   const emitted: FakeContext['emitted'] = []
+  const called: FakeContext['called'] = []
   const asked: AiRequest[] = []
   const raised: FakeRaise[] = []
   const resolved: FakeContext['resolved'] = []
@@ -309,6 +319,15 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       if (!checked.ok) throw new PayloadError(event.topic, checked.problems)
       emitted.push({ topic: event.topic, payload: checked.payload })
     },
+    call: (async (name: string, input: object, callOpts?: { output?: z.ZodType }) => {
+      const handler = opts.calls?.[name]
+      if (handler === undefined) {
+        throw new Error(`fakeContext: "${name}" isn't in calls (core refuses a name not in uses)`)
+      }
+      called.push({ name, input })
+      const output: unknown = await handler(input)
+      return callOpts?.output === undefined ? output : callOpts.output.parse(output)
+    }) as PluginContext['call'],
     ai,
     db: opts.db ?? noDb,
     exports: fakeExports(files),
@@ -322,6 +341,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     ctx,
     job: { ...ctx, scheduledFor: now },
     emitted,
+    called,
     asked,
     files,
     secrets,

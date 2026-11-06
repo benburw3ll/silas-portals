@@ -53,6 +53,18 @@ export interface PluginContext {
   dayOf(at?: Date): string
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
+  /**
+   * Calls another portal's action, one the manifest lists in `uses` (ADR-0026, #157), and
+   * answers its output, already checked against the target's contract. Pass `opts.output`, the
+   * caller's own zod schema, to parse and type it: never import the other plugin's contract.
+   *
+   * Throws for a name not in `uses` (a bug, as with `emit`), and `ActionError` with the target's
+   * code and status when it refuses or fails: `portal_off` (409) when it is switched off, `loop`
+   * past the depth limit, `needs_ok` for a write the owner hasn't asked for, `timeout` when time
+   * runs out. The call ends with this context's `signal`.
+   */
+  call(name: string, input: object): Promise<unknown>
+  call<O extends z.ZodType>(name: string, input: object, opts: { output: O }): Promise<z.output<O>>
   /** Claude, priced and capped. Calls are aborted along with `signal`. */
   readonly ai: PluginAi
   /** The database, for this plugin's own tables. */

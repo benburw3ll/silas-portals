@@ -55,6 +55,35 @@ export interface PluginManifest {
    * `plugin:<id>` may subscribe to them too. `pnpm check` refuses a topic no plugin declares.
    */
   listens?: readonly string[]
+  /**
+   * Other portals' actions this one calls with `ctx.call` (ADR-0026, #157): exact names such as
+   * "hue.lightFor". None of its own (call its own code), none of `assistant.*` or `core.*`, no
+   * wildcards. A widget token `plugin:<id>` may call them too. `pnpm check` refuses a name no
+   * plugin declares.
+   */
+  uses?: readonly string[]
+}
+
+/** Prefixes no `uses` may name: core's own actions and Silas's (ADR-0026). */
+const NOT_USABLE = new Set(['assistant', 'core'])
+
+/** Problems with a manifest's `uses`: each entry another plugin's exact action name, once. */
+export function usesProblems(id: string, uses: readonly string[]): string[] {
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const name of uses) {
+    if (!QUALIFIED_NAME.test(name) || name.length > MAX_NAME_LENGTH) {
+      problems.push(`"${name}" in uses must be an exact action name like "hue.lightFor"`)
+    } else if (ownerOf(name) === id) {
+      problems.push(`"${name}" in uses is its own action; call its own code instead`)
+    } else if (NOT_USABLE.has(ownerOf(name))) {
+      problems.push(`"${name}" in uses is core's or Silas's; a portal can't call it`)
+    } else if (seen.has(name)) {
+      problems.push(`"${name}" is in uses twice`)
+    }
+    seen.add(name)
+  }
+  return problems
 }
 
 /** Problems with a manifest's `listens`: each entry another plugin's exact topic, once. */
@@ -83,7 +112,10 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
       `Plugin id "${manifest.id}" must be lowercase words joined by "-", like "weight" or "hue-lights".`,
     )
   }
-  const problems = listensProblems(manifest.id, manifest.listens ?? [])
+  const problems = [
+    ...listensProblems(manifest.id, manifest.listens ?? []),
+    ...usesProblems(manifest.id, manifest.uses ?? []),
+  ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest
 }
