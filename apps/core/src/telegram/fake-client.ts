@@ -28,6 +28,11 @@ export class FakeTelegramClient implements TelegramClient {
   readonly calls: FakeCall[] = []
   /** Errors the next calls of a method throw, one each, before working again. */
   readonly failures = new Map<FakeCall['method'], TelegramError[]>()
+  /**
+   * An outage that lasts: asked on every call, before `failures`, and the call throws what it
+   * returns. A test sets it to fail a method until its own clock says the outage is over.
+   */
+  outage: ((method: FakeCall['method']) => Error | undefined) | null = null
   /** Refuse HTML messages, as Telegram does when the markup doesn't parse. */
   rejectHtml = false
   #queue: TgUpdate[] = []
@@ -40,10 +45,21 @@ export class FakeTelegramClient implements TelegramClient {
     this.#wake?.()
   }
 
-  /** Makes the next `times` calls of `method` fail with Telegram's `code`. */
-  fail(method: FakeCall['method'], code: number, description: string, times = 1): void {
+  /**
+   * Makes the next `times` calls of `method` fail with Telegram's `code`, and with its
+   * `retry_after` in seconds when one is given (a 429).
+   */
+  fail(
+    method: FakeCall['method'],
+    code: number,
+    description: string,
+    times = 1,
+    retryAfter: number | null = null,
+  ): void {
     const list = this.failures.get(method) ?? []
-    for (let i = 0; i < times; i++) list.push(new TelegramError(method, code, description))
+    for (let i = 0; i < times; i++) {
+      list.push(new TelegramError(method, code, description, retryAfter))
+    }
     this.failures.set(method, list)
   }
 
@@ -53,7 +69,7 @@ export class FakeTelegramClient implements TelegramClient {
   }
 
   #failure(method: FakeCall['method']): void {
-    const err = this.failures.get(method)?.shift()
+    const err = this.outage?.(method) ?? this.failures.get(method)?.shift()
     if (err !== undefined) throw err
   }
 

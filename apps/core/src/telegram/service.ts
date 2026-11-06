@@ -1,9 +1,14 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled one at a time in arrival order, off the polling loop, so a slow answer never
-// stalls the next poll. Only one chat is answered. A 409 means another poller holds the token
-// (another copy of core, say): core backs off, then stops in a "conflict" state rather than fight it.
+// stalls the next poll. Only one chat is answered.
+//
+// The poller never gives up (#193). A failed poll is tried again after a wait that grows to a
+// minute, and the state names the cause until a poll works again: `conflict` (a 409: another
+// poller holds the token), `unauthorized` (Telegram refused the token), `no-token`,
+// `rate-limited` (a 429, waiting as long as Telegram asks) or `error` (anything else).
 import type { Logger } from '../log.ts'
 import {
+  TELEGRAM_KEY_SECRETS,
   TelegramError,
   TelegramNotConfigured,
   type TelegramClient,
@@ -15,28 +20,46 @@ import type { TelegramMode, TelegramStore } from './store.ts'
 
 /** Long-poll length in seconds. */
 export const POLL_TIMEOUT_SEC = 50
-/** Waits after 409 conflicts before core gives up the poll: 5, 10, 20 and 40 seconds. */
-export const CONFLICT_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
-/** Wait after any other failed poll. */
-export const ERROR_BACKOFF_MS = 5_000
+/** Waits after failed polls in a row: 5, 10, 20 and 40 seconds, then RETRY_CEILING_MS each time. */
+export const RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const
+/** The longest wait core picks by itself: about once a minute, for as long as it takes. */
+export const RETRY_CEILING_MS = 60_000
+/** A refused or missing token doesn't mend itself: core looks again once a minute. */
+export const TOKEN_RETRY_MS = 60_000
+/** The longest wait core accepts from Telegram's `retry_after`, so a wild value can't park it. */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000
 
 export const TELEGRAM_STATES = [
   'off',
   'starting',
   'polling',
   'no-token',
+  'unauthorized',
   'conflict',
+  'rate-limited',
   'error',
   'stopped',
 ] as const
 export type TelegramRunState = (typeof TELEGRAM_STATES)[number]
 
 export interface TelegramStatus {
+  /**
+   * `polling` while polls work. After a failed poll the state is the cause (`no-token`,
+   * `unauthorized`, `conflict`, `rate-limited` or `error`) until a poll works again.
+   */
   state: TelegramRunState
   /** Why core isn't polling, when it isn't. */
   reason: string | null
   lastUpdateAt: string | null
   lastErrorCode: number | null
+  /** When `state` last changed. */
+  stateSince: string | null
+  /** When a poll last came back from Telegram without an error, with or without updates. */
+  lastPollAt: string | null
+  /** Polls that failed in a row; 0 once one works. */
+  failures: number
+  /** When core polls next, while it waits after a failed poll. */
+  retryAt: string | null
 }
 
 /** What GET /v1/telegram shows. Never the token or the chat's id. */
@@ -85,7 +108,16 @@ export class TelegramService {
   readonly #now: () => Date
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>
   readonly #stopping = new AbortController()
-  #status: TelegramStatus = { state: 'off', reason: null, lastUpdateAt: null, lastErrorCode: null }
+  #status: TelegramStatus = {
+    state: 'off',
+    reason: null,
+    lastUpdateAt: null,
+    lastErrorCode: null,
+    stateSince: null,
+    lastPollAt: null,
+    failures: 0,
+    retryAt: null,
+  }
   #queue: Promise<void> = Promise.resolve()
   #loop: Promise<void> = Promise.resolve()
 
@@ -124,6 +156,7 @@ export class TelegramService {
     this.#stopping.abort(new Error('core is stopping'))
     await this.#loop
     await this.#queue
+    this.#status.retryAt = null
     if (this.#status.state === 'polling' || this.#status.state === 'starting') {
       this.#set('stopped', null)
     }
@@ -139,57 +172,93 @@ export class TelegramService {
   }
 
   #set(state: TelegramRunState, reason: string | null): void {
-    this.#status = { ...this.#status, state, reason }
+    const stateSince =
+      state === this.#status.state ? this.#status.stateSince : this.#now().toISOString()
+    this.#status = { ...this.#status, state, reason, stateSince }
   }
 
   async #poll(): Promise<void> {
     const signal = this.#stopping.signal
-    let { offset } = await this.#store.get()
-    let conflicts = 0
+    let offset: number | null = null
     this.#set('polling', null)
     this.#log.info('polling Telegram')
     while (!signal.aborted) {
-      let updates: TgUpdate[]
+      // Nothing in here ends the loop but a stop: whatever goes wrong, with Telegram or while
+      // taking an update in, core waits and polls again.
       try {
-        updates = await this.#client.getUpdates(offset, POLL_TIMEOUT_SEC, signal)
+        offset ??= (await this.#store.get()).offset
+        const updates = await this.#client.getUpdates(offset, POLL_TIMEOUT_SEC, signal)
+        this.#worked()
+        for (const u of updates) {
+          // Moved on first: an update that can't be taken in is skipped, not tried forever.
+          offset = Math.max(offset, u.update_id + 1)
+          await this.#receive(u)
+        }
+        if (updates.length > 0) {
+          this.#status.lastUpdateAt = this.#now().toISOString()
+          await this.#store.update({ offset })
+        }
       } catch (err) {
         // The poll may have ended because core is stopping.
         if (this.#isStopping()) break
-        if (err instanceof TelegramNotConfigured) {
-          this.#set('no-token', err.message)
-          this.#log.warn('no Telegram bot token is stored, so core stopped polling')
-          return
-        }
-        const code = err instanceof TelegramError ? err.code : null
-        this.#status.lastErrorCode = code
-        if (code === 409) {
-          const wait = CONFLICT_BACKOFF_MS[conflicts]
-          conflicts++
-          if (wait === undefined) {
-            this.#set('conflict', 'another poller is using this bot token')
-            this.#log.error('another poller holds the Telegram token, so core stopped polling')
-            return
-          }
-          this.#log.warn({ conflicts, waitMs: wait }, 'Telegram poll conflict; backing off')
-          await this.#sleep(wait, signal)
-          continue
-        }
-        this.#set('error', `polling failed${code === null ? '' : ` (${String(code)})`}`)
-        this.#log.warn({ err, code }, 'Telegram poll failed; retrying')
-        await this.#sleep(ERROR_BACKOFF_MS, signal)
-        continue
-      }
-      conflicts = 0
-      this.#set('polling', null)
-      for (const u of updates) {
-        offset = Math.max(offset, u.update_id + 1)
-        await this.#receive(u)
-      }
-      if (updates.length > 0) {
-        this.#status.lastUpdateAt = this.#now().toISOString()
-        await this.#store.update({ offset })
+        await this.#sleep(this.#failed(err), signal)
+        this.#status.retryAt = null
       }
     }
+  }
+
+  /**
+   * Notes a failed poll, so the state names its cause, and returns how long to wait before the
+   * next one. The token is read again on every poll, so a new one stored with `cli secrets set`
+   * is picked up by the next try. One log line when the cause changes, not one per try.
+   */
+  #failed(err: unknown): number {
+    const failures = this.#status.failures + 1
+    const backoff = RETRY_BACKOFF_MS[failures - 1] ?? RETRY_CEILING_MS
+    const code = err instanceof TelegramError ? err.code : null
+    let state: TelegramRunState
+    let reason: string
+    let wait: number = backoff
+    if (err instanceof TelegramNotConfigured) {
+      state = 'no-token'
+      reason = err.message
+      wait = TOKEN_RETRY_MS
+    } else if (code === 409) {
+      state = 'conflict'
+      reason = 'another poller is using this bot token'
+    } else if (code === 401 || code === 404) {
+      // 404 is Telegram's answer to a token that isn't one at all.
+      state = 'unauthorized'
+      reason = `Telegram refused the "${TELEGRAM_KEY_SECRETS[this.#bot.key]}" bot token (${String(code)})`
+      wait = TOKEN_RETRY_MS
+    } else if (code === 429) {
+      state = 'rate-limited'
+      reason = 'Telegram asked core to slow down (429)'
+    } else {
+      state = 'error'
+      reason = `polling failed${code === null ? '' : ` (${String(code)})`}`
+    }
+    // Telegram's own wait wins over a shorter one of core's.
+    if (err instanceof TelegramError && err.retryAfter !== null) {
+      wait = Math.max(wait, Math.min(err.retryAfter * 1000, MAX_RETRY_AFTER_MS))
+    }
+    const fields = { state, code, failures, waitMs: wait }
+    if (state === this.#status.state) this.#log.debug(fields, 'Telegram poll failed again')
+    else this.#log.warn({ ...fields, reason, err }, 'Telegram poll failed; core keeps trying')
+    this.#set(state, reason)
+    this.#status.lastErrorCode = code
+    this.#status.failures = failures
+    this.#status.retryAt = new Date(this.#now().getTime() + wait).toISOString()
+    return wait
+  }
+
+  /** Notes a poll that worked: back to `polling`, whatever went before. */
+  #worked(): void {
+    const { state, failures } = this.#status
+    if (failures > 0) this.#log.info({ after: state, failures }, 'polling Telegram again')
+    this.#set('polling', null)
+    this.#status.failures = 0
+    this.#status.lastPollAt = this.#now().toISOString()
   }
 
   /** Checks the chat, captures it on a first private /start, and queues the update. */

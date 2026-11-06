@@ -1,6 +1,7 @@
 // The core process: read config, start, and stop cleanly on signals or when the shell goes away.
 import { ConfigError, loadConfig, SENSITIVE_ENV } from './config.ts'
 import { startCore } from './core.ts'
+import { HOME_IN_USE_EXIT_CODE, HomeInUseError } from './home-lock.ts'
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env)
@@ -32,7 +33,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  const message = err instanceof ConfigError ? err.message : String(err)
+  const inUse = err instanceof HomeInUseError
+  const message = err instanceof ConfigError || inUse ? err.message : String(err)
   console.error(`core failed to start: ${message}`)
-  process.exit(1)
+  // Its own code, so whoever started this core can tell "another one is running" from a crash.
+  process.exit(inUse ? HOME_IN_USE_EXIT_CODE : 1)
 })
