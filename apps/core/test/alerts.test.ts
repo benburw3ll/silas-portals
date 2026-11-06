@@ -124,7 +124,7 @@ const call = async (t: TestApp, input: Record<string, unknown>) => {
 const msg = (id: number, photo = false): TgMessage => ({
   message_id: id,
   chat: { id: CHAT, type: 'private' },
-  ...(photo ? { photo: [{}] } : {}),
+  ...(photo ? { photo: [] } : {}),
 })
 
 const press = (t: TestApp, data: string, message: TgMessage | null = msg(7)) =>

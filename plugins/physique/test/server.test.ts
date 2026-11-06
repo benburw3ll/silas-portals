@@ -146,6 +146,7 @@ function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = 
   }
   return {
     plugin,
+    make,
     files: exported,
     blobs,
     lines,
@@ -412,5 +413,36 @@ describe('Judge me', () => {
     await s.call('physique.addCheckin', { weight: 180, note: 'private synthetic note' })
     const text = s.lines.join('\n')
     expect(text).not.toMatch(/private synthetic note|synthetic judge prompt|Note one|Look A/)
+  })
+})
+
+describe('a photo from a door (#211)', () => {
+  it('claims a photo captioned "physique" as a check-in, and leaves every other photo alone', async () => {
+    const s = setup()
+    const handler = s.plugin.commands.find((c) => c.command === 'physique')?.photo
+    if (handler === undefined) throw new Error('physique takes no photos')
+    const data = jpeg()
+    const sent = (caption: string) => ({
+      mediaType: 'image/jpeg' as const,
+      data,
+      width: 800,
+      height: 600,
+      caption,
+    })
+    const { ctx } = s.make()
+    expect(await handler.claim(sent(''), ctx)).toBeNull()
+    expect(await handler.claim(sent('what is this?'), ctx)).toBeNull()
+    expect(await handler.claim(sent('my physique today'), ctx)).toBeNull()
+    const note = await handler.claim(sent('Physique  synthetic note'), ctx)
+    expect(note).toBe('synthetic note')
+    const reply = await handler.run(note ?? '', sent('Physique  synthetic note'), ctx)
+    expect(reply.text).toContain('Saved a check-in')
+    const d = await s.dash()
+    expect(d.checkins[0]).toMatchObject({
+      note: 'synthetic note',
+      weight: null,
+      photos: [{ original: sha(data) }],
+    })
+    expect(s.blobs.get(sha(data))).toEqual(data)
   })
 })
