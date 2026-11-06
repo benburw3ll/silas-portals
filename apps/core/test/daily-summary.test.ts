@@ -63,9 +63,13 @@ describe('the nightly job', () => {
       now: () => clock,
       timeZone: () => zone,
     })
-    const job = coreJobs({ db, backups: 'unused', log, daily }).find(
-      (j) => j.name === 'core.dailySummary',
-    )
+    const job = coreJobs({
+      db,
+      paths: { blobs: 'unused', backups: 'unused' },
+      key: Buffer.alloc(32),
+      log,
+      daily,
+    }).find((j) => j.name === 'core.dailySummary')
     expect(job).toMatchObject({ schedule: '15 0 * * *', catchUp: true })
     if (job === undefined) return
     await scheduler.add(job)

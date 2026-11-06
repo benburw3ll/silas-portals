@@ -22,6 +22,15 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
+import {
+  backupFolder,
+  backupNow,
+  formatBackupList,
+  formatBackupRun,
+  formatVerify,
+  listBackups,
+  verifyBackup,
+} from './ops/backup.ts'
 import { CliError } from './ops/database.ts'
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
@@ -45,6 +54,15 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   secrets set <name>                   Store a secret, such as anthropic.api-key or
                                        telegram.bot-token, read from stdin (never an argument),
                                        then restart the shell.
+  backup now                           Back up now, encrypted: the database and the portals'
+                                       files, in the backup folder (the data home's backups
+                                       folder while none is set). Kept until deleted.
+  backup list                          The snapshots in the backup folder and the data home:
+                                       when, which kind, and whether each is whole.
+  backup verify <snapshot>             Check one as a restore would, changing nothing: every
+                                       chunk, the database, each file and the secrets.
+  backup folder [<folder> | none]      Show or set the backup folder, a full path outside the
+                                       data home (the owner's setting); none clears it.
   plugins list                         Each portal: on or off in this home, dev only, and
                                        whether it's experimental.
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
@@ -129,6 +147,30 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'secrets' && sub === 'set' && rest.length === 1 && rest[0] !== undefined) {
     const s = await setSecret(config, rest[0], await readStdin())
     console.log(`${s.name}  stored (updated ${s.updatedAt}); restart the shell to use it.`)
+    return 0
+  }
+
+  if (command === 'backup' && sub === 'now' && rest.length === 0) {
+    const run = await backupNow(config)
+    console.log(formatBackupRun(run).join('\n'))
+    return run.fellBack === null ? 0 : 1
+  }
+  if (command === 'backup' && sub === 'list' && rest.length === 0) {
+    console.log(formatBackupList(await listBackups(config)).join('\n'))
+    return 0
+  }
+  if (command === 'backup' && sub === 'verify' && rest.length === 1 && rest[0] !== undefined) {
+    const report = await verifyBackup(config, rest[0])
+    console.log(formatVerify(report).join('\n'))
+    return report.missing.length + report.bad.length === 0 ? 0 : 1
+  }
+  if (command === 'backup' && sub === 'folder' && rest.length <= 1) {
+    const folder = await backupFolder(config, rest[0])
+    console.log(
+      folder === null
+        ? "No backup folder: backups stay in the data home's backups folder, on this disk."
+        : `Backup folder: ${folder}`,
+    )
     return 0
   }
 

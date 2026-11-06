@@ -14,7 +14,7 @@ Silas Portals is one personal hub on an always-on Windows PC with many portals. 
 
 Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
 
-Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin), its tone and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
+Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin: a mad scientist who wires the portals together), its tone, a sample voice and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
 
 **What's next** is the end of the next-up lane, N4, then the outcomes O2–O11. All are GitHub milestones whose issues are the work list (order in `docs/ARCHITECTURE.md`, "Roadmap"). The lane comes first: a Telegram door that holds (N1), a new portal in a day (N2) and a contract every portal ships with (N3) were done on 2026-11-06; a door that fits a phone (N4) is in progress. The aim: Silas becomes a coach for focus, routines and habits. It talks first, uses the lights as cues, and learns the owner's patterns. Every change it suggests waits for the owner's OK. The portals talk to each other through core. The infrastructure comes first, built to grow, because new portals keep coming.
 
@@ -85,6 +85,7 @@ The app is for one owner now. A second person later should mean packaging, not a
   - `doctor` checks a data home end to end (read-only, safe while core runs), with the running core's live Telegram poller, or a `getMe` token check when none runs;
   - `secrets set <name>` stores a key or token, reading the value from stdin and printing only the name: core's own (`anthropic.api-key`, `anthropic.dev-api-key`, `telegram.bot-token`) or a plugin's (`hue.bridge`, `whoop.client`); `secrets list` prints names only;
   - `telegram status|enable|disable` shows and switches core's Telegram bot (ADR-0011);
+  - `backup now|list|verify|folder` makes, lists and checks the encrypted backups, and shows or sets the backup folder, which is the owner's command (`docs/backups.md`, ADR-0021);
   - `ai caps` shows the home's AI caps; `ai caps set` changes them, and is the owner's command (hard rule 3);
   - `ai import-ledger <file>...` adds v0.1's AI cost logs to the ledger once; it skips `core:` lines and is safe to run again;
   - `plugins list|enable|disable` shows and switches the portals for the home (a running core restarts itself to apply it);
@@ -100,7 +101,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 - **Dependencies:** add shared ones to the `catalog:` in `pnpm-workspace.yaml` with an exact version, and reference them as `"catalog:"`. Only add a dependency when it clearly earns its place.
 - **TypeScript:** stays on 6.0 until typescript-eslint supports 7. Code runs directly as `.ts` under Node (type stripping), so use only erasable syntax: no `enum`, no `namespace`, no parameter properties. Import local files with their `.ts` extension.
 - **Ports:** core binds a free port and writes it to `<home>\core.json`. Don't hard-code core's port. 8767 is WHOOP's OAuth callback (`plugins/whoop`). A plugin's OAuth callback port is declared in its manifest's `callbackPorts`, and core listens on it only while a sign-in waits (`ctx.loopback`, ADR-0016).
-- **Plugin secrets and files:** `ctx.secrets` stores a plugin's secrets as `<id>.<name>`; `ctx.blobs` keeps its images and MP4 clips in `<home>\blobs\<id>\`, which the nightly database backup doesn't cover (ADR-0016).
+- **Plugin secrets and files:** `ctx.secrets` stores a plugin's secrets as `<id>.<name>`; `ctx.blobs` keeps its images and MP4 clips in `<home>\blobs\<id>\`, which every backup seals too (ADR-0016, ADR-0021).
 
 ## Data, secrets and the real machine
 

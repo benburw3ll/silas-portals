@@ -1,26 +1,37 @@
 // Core's own scheduled jobs.
+import { runBackup } from '../backup/run.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { Db } from '../db/client.ts'
-import { runScheduledBackup } from '../db/backup.ts'
 import type { Logger } from '../log.ts'
+import type { Paths } from '../paths.ts'
 import type { ScheduledJob } from './scheduler.ts'
 
 export function coreJobs(deps: {
   db: Db
-  backups: string
+  paths: Pick<Paths, 'blobs' | 'backups'>
+  /** The home's master key: every backup file is sealed under a key derived from it. */
+  key: Buffer
   log: Logger
   daily: DailySummary
 }): ScheduledJob[] {
   return [
     {
+      // Encrypted snapshots to the owner's backup folder, or the data home's backups\ until one
+      // is set (ADR-0021): hourly when something changed, plus a daily and a weekly. A run missed
+      // while the PC slept or was off runs once at the next start.
       name: 'core.backup',
-      description: 'Backs up the database every night, keeping 7 daily and 4 weekly copies.',
-      schedule: '30 3 * * *',
+      description:
+        'Backs up the database and the portal files, encrypted: hourly when something changed, ' +
+        'keeping 24 hourly, 7 daily and 4 weekly snapshots.',
+      schedule: '7 * * * *',
       catchUp: true,
-      timeoutMs: 10 * 60_000,
-      run: async () => {
-        const made = await runScheduledBackup(deps.db.sqlite, deps.backups)
-        deps.log.info({ files: made.length }, 'scheduled backup done')
+      timeoutMs: 50 * 60_000,
+      quiet: true,
+      run: async (signal) => {
+        await runBackup(
+          { db: deps.db, paths: deps.paths, key: deps.key, log: deps.log, signal },
+          'scheduled',
+        )
       },
     },
     {
