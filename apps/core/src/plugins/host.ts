@@ -37,7 +37,7 @@ import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
-import { portalOffMessage, type PluginRegistry } from './registry.ts'
+import { portalOffMessage, RESERVED_IDS, type PluginRegistry } from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
 /**
@@ -273,6 +273,7 @@ export class PluginHost {
           `"${pluginId}" can't call "${name}": add it to the manifest's "uses" first.`,
         )
       }
+      signal.throwIfAborted()
       const outcome = await this.call(target, input, {
         signal,
         caller: { kind: 'plugin', id: pluginId },
@@ -340,9 +341,12 @@ export class PluginHost {
    */
   async call(name: string, input: unknown, opts: CallOptions = {}): Promise<ActionOutcome> {
     const t0 = performance.now()
-    const outcome = await this.#call(name, input, opts)
-    const { caller, cause } = opts
-    if (caller !== undefined && PORTAL_CALLERS.has(caller.kind)) {
+    const { caller } = opts
+    const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
+    // The chain the call runs in, as the guard, the target and the audit row all see it.
+    const cause = portal ? chainOf(caller, opts.cause) : opts.cause
+    const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
+    if (portal) {
       const writes = this.action(name)?.contract.mutates ?? false
       if (writes || !outcome.ok) {
         await this.#record({
@@ -370,12 +374,10 @@ export class PluginHost {
         : { ok: false, status: 409, error: 'portal_off', message: portalOffMessage(off) }
     }
     const { contract } = action
-    const { caller } = opts
-    if (caller !== undefined && PORTAL_CALLERS.has(caller.kind)) {
-      const cause = chainOf(caller, opts.cause)
+    const { caller, cause } = opts
+    if (caller !== undefined && cause !== undefined && PORTAL_CALLERS.has(caller.kind)) {
       const refused = await this.#guard(action, caller, cause)
       if (refused !== null) return refused
-      opts = { ...opts, cause }
     }
     const parsed = contract.input.safeParse(input)
     if (!parsed.success) {
@@ -408,24 +410,25 @@ export class PluginHost {
         message: `The chain of calls and events is deeper than ${String(MAX_DEPTH)}: "${name}" didn't run.`,
       }
     }
+    const notAllowed = (why: string): ActionOutcome => ({
+      ok: false,
+      status: 409,
+      error: 'not_allowed',
+      message: why,
+    })
+    // Core's and Silas's own actions are never a portal's or an automation's to call (ADR-0026).
+    if (RESERVED_IDS.has(ownerOf(name))) return notAllowed(`"${name}" is core's own.`)
     const needsOk: ActionOutcome = {
       ok: false,
       status: 409,
       error: 'needs_ok',
       message: `"${name}" changes something, and the owner didn't ask for it here: make it an automation the owner switches on.`,
     }
-    if (caller.kind === 'plugin' && (cause.kind === 'job' || cause.chain.length > 0)) {
-      return mutates ? needsOk : null
-    }
+    const unattended = caller.kind === 'plugin' && (cause.kind === 'job' || cause.chain.length > 0)
+    if (unattended && mutates) return needsOk
     const may = await this.#may(action)
-    if (may === 'never') {
-      return {
-        ok: false,
-        status: 409,
-        error: 'not_allowed',
-        message: `The owner set "${name}" to Never in its portal master.`,
-      }
-    }
+    if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
+    if (unattended) return null
     return may === 'ask' && !OWNER_CHAINS.has(cause.kind) ? needsOk : null
   }
 
@@ -521,6 +524,8 @@ export class PluginHost {
       // automation's call is refused AI by its `via` too.
       const via = opts.caller?.kind === 'automation' ? 'automation' : (opts.via ?? 'http')
       const ctx = this.context(owner, signal, { action: name, via }, opts.cause)
+      // A caller that is already gone starts nothing (#157): its target never runs late.
+      signal.throwIfAborted()
       const result = await abortable(action.run(input, ctx), signal)
       const output = contract.output.safeParse(result)
       if (!output.success) {
