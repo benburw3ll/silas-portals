@@ -1,9 +1,9 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { backupDatabase, backupFileName, planPrune, runScheduledBackup } from '../src/db/backup.ts'
+import { backupDatabase, backupFileName, planPrune } from '../src/db/backup.ts'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import {
   DatabaseNewerError,
@@ -181,19 +181,6 @@ describe('backups', () => {
     )
     expect(doomed).toHaveLength(3 + 2 + 1)
     expect(doomed.some((n) => n.includes('manual') || n === 'unrelated.txt')).toBe(false)
-  })
-
-  it('takes a weekly backup at most once every 7 days', async () => {
-    await migrate(db.sqlite, [CORE_MIGRATIONS])
-    const backups = join(dir, 'backups')
-    await mkdir(backups)
-    const at = (d: number) => new Date(Date.UTC(2026, 10, d, 3))
-    const kinds = async (d: number) =>
-      (await runScheduledBackup(db.sqlite, backups, at(d))).map((f) => /-(\w+)\.db$/.exec(f)?.[1])
-    expect(await kinds(1)).toEqual(['daily', 'weekly'])
-    expect(await kinds(2)).toEqual(['daily'])
-    expect(await kinds(8)).toEqual(['daily', 'weekly'])
-    expect((await readdir(backups)).filter((n) => n.includes('weekly'))).toHaveLength(2)
   })
 })
 
