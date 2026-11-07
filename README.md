@@ -32,7 +32,7 @@ Each portal owns its own data and actions. The core is where events, rules and S
 
 ## Road to v1
 
-<p align="center"><a href="https://github.com/benburw3ll/silas-portals/milestones"><img src="https://raw.githubusercontent.com/benburw3ll/benburw3ll/main/outcomes/operations.svg" width="960" alt="Live Silas Portals watchtower: code merged, issues closed overall, seven-day activity, and milestone progress" /></a></p>
+<p align="center"><a href="https://github.com/benburw3ll/silas-portals/milestones"><img src="https://raw.githubusercontent.com/benburw3ll/benburw3ll/main/outcomes/operations.svg" width="960" alt="Live Silas Portals watchtower: code merges, issues closed overall, seven-day activity, and milestone progress" /></a></p>
 <p align="center"><sub>Live from the GitHub milestones, refreshed every three hours.</sub></p>
 
 v1 is the candidate the owner tests hands-on: the lane N1–N5 and the outcomes O1–O4. v1.1 is Silas the coach (O5, O6). The rest comes later. The [roadmap](docs/ARCHITECTURE.md#roadmap) says what each one delivers, and the [release gates](docs/testing/release-gate.md) say what has to be true before the testing week and before the release. An outcome counts as done once the owner has used it.
