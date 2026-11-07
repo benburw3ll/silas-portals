@@ -1,4 +1,4 @@
-# Monthly, grouped updates for the workspace's npm packages and the CI actions.
+# Monthly, grouped updates for the npm packages, the CI actions and the desktop shell's crates.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -25,4 +25,17 @@ updates:
         patterns: ['*']
     commit-message:
       prefix: ci
+      include: scope
+
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ['*']
+    commit-message:
+      prefix: build
       include: scope
