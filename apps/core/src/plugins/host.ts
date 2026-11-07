@@ -435,6 +435,16 @@ export class PluginHost {
     return may === 'ask' && !owners ? needsOk : null
   }
 
+  /**
+   * An action's `may` now, as an automation's call meets it: the owner's, else the shipped one
+   * (#148: an approved automation is created switched on only when every call is `auto`).
+   * `never` for an action that isn't here.
+   */
+  async mayFor(name: string): Promise<May> {
+    const action = this.action(this.registry.resolveAction(name))
+    return action === undefined ? 'never' : await this.#may(action)
+  }
+
   /** The target's `may` now: the owner's, else the shipped one; `never` when it can't be read. */
   async #may(action: ActionImpl): Promise<May> {
     const { name, mutates } = action.contract

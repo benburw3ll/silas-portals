@@ -8,8 +8,11 @@ import { z } from 'zod'
 export const MAX_RULES = 50
 export const MAX_RULE_LEN = 300
 
-/** Where a rule came from: built in, typed in the hub, or taught to the assistant in a chat. */
-export const RULE_SOURCES = ['default', 'hub', 'chat'] as const
+/**
+ * Where a rule came from: built in, typed in the hub, taught to the assistant in a chat, or
+ * Silas's own proposal the owner approved (#148).
+ */
+export const RULE_SOURCES = ['default', 'hub', 'chat', 'silas'] as const
 export type RuleSource = (typeof RULE_SOURCES)[number]
 
 export interface Rule {

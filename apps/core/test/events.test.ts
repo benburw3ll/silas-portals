@@ -210,6 +210,7 @@ describe('the running core', () => {
       'core.auditTrim',
       'core.automations',
       'core.logRotate',
+      'core.proposals',
       'core.alive',
       'core.alerts',
       ...expected,
