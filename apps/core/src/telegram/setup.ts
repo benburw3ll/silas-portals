@@ -17,6 +17,8 @@ import { FakeTelegramClient } from './fake-client.ts'
 import { TelegramJournal } from './journal.ts'
 import { TelegramService } from './service.ts'
 import { TelegramStore } from './store.ts'
+import { ProposalTelegram } from './proposals.ts'
+import type { ProposalService } from '../proposals/service.ts'
 
 /** The Telegram client the config picks: the real Bot API, or the fake that reaches nothing. */
 export function createTelegramClient(
@@ -46,11 +48,16 @@ export function createTelegram(deps: {
   alerts?: AlertButtons
   /** The daily summary, which /day prints (#108). */
   daily?: DailySummary
+  /** The proposals inbox (#148): its messages, buttons and /proposals. */
+  proposals?: ProposalService
+  /** The questions' and proposals' clock; the real one unless a test says. */
+  now?: () => Date
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
   // Core asks before it acts on an old message (#86); held tool calls run through the host.
-  const confirms = new ConfirmService({ db: deps.db, client, log: deps.log })
+  const now = deps.now === undefined ? {} : { now: deps.now }
+  const confirms = new ConfirmService({ db: deps.db, client, log: deps.log, ...now })
   confirms.on(
     HELD_KIND,
     heldHandler({
@@ -59,10 +66,25 @@ export function createTelegram(deps: {
       log: deps.log,
     }),
   )
+  const store = deps.store ?? new TelegramStore(deps.db)
+  const proposals =
+    deps.proposals === undefined
+      ? null
+      : new ProposalTelegram({
+          proposals: deps.proposals,
+          client,
+          // Only while the bot is on, as alerts go (a paused bot sends nothing).
+          owner: async () => {
+            const { mode, chatId } = await store.get()
+            return mode === 'on' ? chatId : null
+          },
+          log: deps.log,
+          ...now,
+        })
   return new TelegramService({
     bot: { key: config.telegramKey, client: config.telegramClient },
     client,
-    store: deps.store ?? new TelegramStore(deps.db),
+    store,
     // Every update and how far it got, with the action calls it made (#202).
     journal: new TelegramJournal(deps.db),
     host: deps.host,
@@ -74,6 +96,7 @@ export function createTelegram(deps: {
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
       ...(deps.daily === undefined ? {} : { daily: deps.daily }),
       confirms,
+      proposals,
     }),
     log: deps.log,
   })

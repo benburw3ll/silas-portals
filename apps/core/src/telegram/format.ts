@@ -76,14 +76,15 @@ export const refusedHtml = (err: unknown): boolean =>
  * Sends a reply to a chat, in parts, with its buttons on the last one. A photo goes first: with
  * the text as its caption and the buttons under it when the text fits Telegram's caption, else
  * on its own, followed by the text. Each message is tried as send.ts says, and the first that
- * still fails ends the reply with its error: the parts before it stay sent.
+ * still fails ends the reply with its error: the parts before it stay sent. Answers the id of
+ * the last message sent, the one the buttons are on (#148 edits it later).
  */
 export async function sendReply(
   client: TelegramClient,
   chat: number,
   reply: Reply,
   opts: SendOptions = {},
-): Promise<void> {
+): Promise<number> {
   const keyboard =
     reply.buttons === undefined || reply.buttons.length === 0
       ? undefined
@@ -104,17 +105,17 @@ export async function sendReply(
     } else {
       const captioned = { ...base, ...(keyboard === undefined ? {} : { reply_markup: keyboard }) }
       try {
-        await photo({ ...captioned, caption: reply.text, parse_mode: 'HTML' })
+        return (await photo({ ...captioned, caption: reply.text, parse_mode: 'HTML' })).message_id
       } catch (err) {
         if (!refusedHtml(err)) throw err
-        await photo({ ...captioned, caption: plain(reply.text) })
+        return (await photo({ ...captioned, caption: plain(reply.text) })).message_id
       }
-      return
     }
   }
   const message = (body: SendMessage) =>
     trySend('message', (signal) => client.sendMessage(body, signal), opts)
   const parts = split(reply.text)
+  let last = 0
   for (const [i, text] of parts.entries()) {
     const base = {
       chat_id: chat,
@@ -123,12 +124,13 @@ export async function sendReply(
       ...(i === parts.length - 1 && keyboard !== undefined ? { reply_markup: keyboard } : {}),
     }
     try {
-      await message({ ...base, text, parse_mode: 'HTML' })
+      last = (await message({ ...base, text, parse_mode: 'HTML' })).message_id
     } catch (err) {
       if (!refusedHtml(err)) throw err
-      await message({ ...base, text: plain(text) })
+      last = (await message({ ...base, text: plain(text) })).message_id
     }
   }
+  return last
 }
 
 /** How a send ended: whole, surely not at all, or maybe (in part, or with no clear answer). */
