@@ -9,7 +9,7 @@ import { Scrubber } from '../src/secrets/scrubber.ts'
 import { tempHome, testApp } from './helpers.ts'
 
 // Assembled at runtime, so no secret-shaped string sits in the source.
-const SECRET = ['zorbulon', 'secret', 'Qx7Vb2Lm9Tz4'].join('-')
+const PLANTED = ['zorbulon', 'planted', 'Qx7Vb2', 'Lm9Tz4'].join('')
 const CHAT = 'Zorbulon asked the moon for purple pancakes'
 const HEALTH = '97.4321'
 
@@ -18,10 +18,10 @@ function outsideError(): Error {
   return Object.assign(new Error(`upstream refused: ${CHAT}`), {
     code: 'E_ZORBULON',
     status: 502,
-    response: { data: { said: CHAT, pulse: HEALTH, key: SECRET } },
+    response: { data: { said: CHAT, pulse: HEALTH, key: PLANTED } },
     body: `{"pulse":${HEALTH}}`,
-    errors: [new Error(SECRET)],
-    cause: new Error(`with ${SECRET} for ${HEALTH}`),
+    errors: [new Error(PLANTED)],
+    cause: new Error(`with ${PLANTED} for ${HEALTH}`),
   })
 }
 
@@ -83,7 +83,7 @@ describe('outside errors in the log', () => {
     await flushLogger(log)
 
     const text = await readFile(file, 'utf8')
-    for (const seeded of [SECRET, CHAT, HEALTH, 'upstream refused']) {
+    for (const seeded of [PLANTED, CHAT, HEALTH, 'upstream refused']) {
       expect(text).not.toContain(seeded)
     }
     const failed = lines(text).filter(
@@ -101,6 +101,6 @@ describe('outside errors in the log', () => {
     log.error({ err: outsideError() }, 'the old way')
     await flushLogger(log)
     const text = await readFile(file, 'utf8')
-    for (const seeded of [SECRET, CHAT, HEALTH]) expect(text).toContain(seeded)
+    for (const seeded of [PLANTED, CHAT, HEALTH]) expect(text).toContain(seeded)
   })
 })
