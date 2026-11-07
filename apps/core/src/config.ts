@@ -3,7 +3,7 @@
 // spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
 // has no SILAS_* variables, so a data home can keep those few settings itself.
 import { readFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const
@@ -41,6 +41,8 @@ export interface Config {
   aiKey: 'live' | 'dev'
   /** 'fake' answers Telegram calls locally, for dev runs and tests that must never reach it. */
   telegramClient: 'telegram' | 'fake'
+  /** Dev-only variables explicitly allowed on the real home, to warn about at startup. */
+  devOverrides: readonly string[]
   /** Which stored bot token to use: the real bot, or a separate dev bot (ADR-0011). */
   telegramKey: 'live' | 'dev'
   /** How long a portal switch settles before core restarts to apply it (#201). */
@@ -83,6 +85,7 @@ const Env = z.object({
     )
     .pipe(z.array(DevOrigin)),
   SILAS_KEY_PROVIDER: z.enum(['keyring', 'file']).default('keyring'),
+  SILAS_DEV: z.enum(['0', '1']).default('0'),
   SILAS_BOOTSTRAP_TOKEN: z.string().min(32, 'must be at least 32 characters').optional(),
   SILAS_DEV_PLUGINS: z
     .enum(['0', '1', 'false', 'true'])
@@ -158,6 +161,14 @@ function parseEnv(env: Readonly<Record<string, string | undefined>>, source: str
   return parsed.data
 }
 
+/** The default home under LOCALAPPDATA, ignoring case and trailing separators. */
+export function isRealHome(home: string, localAppData: string | null): boolean {
+  return (
+    localAppData !== null &&
+    resolve(home).toLowerCase() === resolve(localAppData, DEFAULT_HOME_DIR).toLowerCase()
+  )
+}
+
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
   const fromEnv = parseEnv(env, 'environment')
   const home =
@@ -172,6 +183,18 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
       ? fromEnv
       : parseEnv({ ...settings, ...env }, `settings in ${join(home, CONFIG_FILE)}`)
   if (!isAbsolute(home)) throw new ConfigError('SILAS_HOME must be an absolute path.')
+  const devOnly = [
+    ...(e.SILAS_KEY_PROVIDER === 'file' ? ['SILAS_KEY_PROVIDER'] : []),
+    ...(e.SILAS_DEV_ORIGINS.length > 0 ? ['SILAS_DEV_ORIGINS'] : []),
+    ...(e.SILAS_AI_CLIENT === 'fake' ? ['SILAS_AI_CLIENT'] : []),
+    ...(e.SILAS_TELEGRAM_CLIENT === 'fake' ? ['SILAS_TELEGRAM_CLIENT'] : []),
+  ]
+  const realHome = isRealHome(home, fromEnv.LOCALAPPDATA ?? null)
+  if (realHome && devOnly.length > 0 && e.SILAS_DEV !== '1') {
+    throw new ConfigError(
+      `${devOnly.join(', ')}: dev-only, refused on the real data home; unset it, or point SILAS_HOME at a dev home`,
+    )
+  }
   return {
     home,
     localAppData: fromEnv.LOCALAPPDATA ?? null,
@@ -186,6 +209,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     aiClient: e.SILAS_AI_CLIENT,
     aiKey: e.SILAS_AI_KEY,
     telegramClient: e.SILAS_TELEGRAM_CLIENT,
+    devOverrides: realHome ? devOnly : [],
     telegramKey: e.SILAS_TELEGRAM_KEY,
     switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
   }

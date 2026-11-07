@@ -157,6 +157,12 @@ async function startLocked(
     stdout: opts.stdout ?? true,
     scrubber,
   })
+  if (config.devOverrides.length > 0) {
+    log.warn(
+      { variables: config.devOverrides },
+      'dev-only settings allowed on the real data home by SILAS_DEV=1',
+    )
+  }
   for (const line of legacyLines(legacyHome, null)) log.info(line.fields, line.msg)
 
   // Checked before anything opens: a broken plugin stops startup with a clear error. Every

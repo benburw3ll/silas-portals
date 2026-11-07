@@ -15,7 +15,7 @@ import { AI_KEY_SECRETS } from '../ai/client.ts'
 import { GROQ_KEY_SECRETS, VoiceStore } from '../ai/transcribe.ts'
 import { SqliteLedger } from '../ai/ledger.ts'
 import type { AiService } from '../ai/service.ts'
-import type { Config } from '../config.ts'
+import { isRealHome, type Config } from '../config.ts'
 import { probeCore, type CoreProbe } from '../core-file.ts'
 import { hasTable, openDatabase, type Db } from '../db/client.ts'
 import { EventBus } from '../events/bus.ts'
@@ -252,6 +252,7 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   }
   const log: Logger = pino({ level: 'silent' })
   const paths = resolvePaths(config.home)
+  const homeKind = isRealHome(config.home, config.localAppData) ? 'real home' : 'other home'
   // Asked first: a running core's own word on its poller beats the stored settings (#195).
   const probe = await probeCore(paths.coreFile)
 
@@ -286,11 +287,15 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
   if (await exists(paths.restoreMarker)) add('Restore', 'fail', RESTORE_INTERRUPTED)
 
   if (!(await exists(paths.home))) {
-    add('Data home', 'warn', `${paths.home} doesn't exist yet; core creates it on its first start`)
+    add(
+      'Data home',
+      'warn',
+      `${paths.home} (${homeKind}) doesn't exist yet; core creates it on its first start`,
+    )
   } else {
     try {
       await access(paths.home, constants.W_OK)
-      add('Data home', 'ok', paths.home)
+      add('Data home', 'ok', `${paths.home} (${homeKind})`)
     } catch {
       add('Data home', 'fail', `${paths.home} is not writable`)
     }
