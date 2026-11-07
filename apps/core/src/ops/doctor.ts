@@ -106,7 +106,14 @@ export const execRunCommand: RunCommand = (file, args, { timeoutMs }) =>
         if (err === null) done({ code: 0, stdout, stderr })
         else if (typeof err.code === 'number' && err.killed !== true) {
           done({ code: err.code, stdout, stderr })
-        } else fail(err)
+        } else
+          fail(
+            Object.assign(new Error('probe failed'), {
+              code: err.code,
+              killed: err.killed,
+              signal: err.signal,
+            }),
+          )
       },
     )
   })

@@ -91,12 +91,12 @@ describe('the core bundle', () => {
       const { stdout } = await cli('doctor')
       // Green: no ✗, and the only warnings are portals with nothing stored asking for their
       // setup (#206), as they do on any new home, and the recovery key until it is exported,
-      // which only happens on a terminal (#71).
+      // which only happens on a terminal (#71), and the disk when it isn't encrypted or can't be
+      // told (#296).
       expect(stdout).toMatch(/\n(All good\.|0 failed, \d+ warnings\.)/)
       const warned = stdout.split('\n').filter((l) => l.startsWith('!'))
-      expect(warned.filter((l) => !/^! (Portal \S+ +needs setup: |Recovery key )/.test(l))).toEqual(
-        [],
-      )
+      const known = /^! (Portal \S+ +needs setup: |Recovery key |Disk encryption )/
+      expect(warned.filter((l) => !known.test(l))).toEqual([])
       expect(stdout).toContain(`, build ${stamp.id}`)
     } finally {
       core.stdin.end()

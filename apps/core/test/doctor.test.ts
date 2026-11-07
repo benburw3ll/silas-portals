@@ -46,7 +46,10 @@ async function preparedHome(overrides: Partial<Config> = {}): Promise<Config> {
 }
 
 describe('doctor: disk encryption', () => {
-  type Call = { file: string; args: readonly string[] }
+  interface Call {
+    file: string
+    args: readonly string[]
+  }
   /** A runner that records each call and answers from a script, one entry per call. */
   function fakeRunner(...answers: (string | Error | { code: number; stdout: string })[]) {
     const calls: Call[] = []
