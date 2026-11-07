@@ -3,9 +3,16 @@
 // Declarations only: contracts and their JSON Schemas, the owner's `may` per action and the
 // default automations' param values. No portal data, no secrets, no other settings. #106 adds
 // each portal's data description ("knows") to the same entries later.
-import { AUTOMATION_KINDS, type AutomationKinds, type May, type PortalStatus } from '@silas/sdk'
+import {
+  AUTOMATION_KINDS,
+  type AutomationKinds,
+  type EventContract,
+  type May,
+  type PortalStatus,
+} from '@silas/sdk'
 import type { AutomationEngine, AutomationView } from '../automations/engine.ts'
 import { effectiveParams } from '../automations/checks.ts'
+import { CORE_EVENT_CONTRACTS } from '../events/core-events.ts'
 import { hasMay } from '../masters/masters.ts'
 import type { PluginRegistry, PortalDeclarations } from '../plugins/registry.ts'
 import { toJsonSchema, type JsonSchema } from '../plugins/tools.ts'
@@ -60,13 +67,23 @@ export interface PortalEntry {
   actions: CatalogAction[]
   uses: string[]
   listens: string[]
+  /** Alert names an `answer` trigger may name (only a running portal's fire). */
+  alerts: string[]
   automations: CatalogAutomation[]
 }
 
 export interface Catalog {
   portals: PortalEntry[]
+  /** Core's own events a trigger may name, such as core.alertAnswered. */
+  coreEvents: CatalogEvent[]
   automation: AutomationKinds
 }
+
+const eventOf = (e: EventContract): CatalogEvent => ({
+  topic: e.topic,
+  description: e.description,
+  payload: toJsonSchema(e.payload, 'output'),
+})
 
 const byName =
   <T>(key: (t: T) => string) =>
@@ -96,7 +113,7 @@ export class CatalogService {
     const defaults = new Map(views.filter((v) => v.source === 'default').map((v) => [v.id, v]))
     const decls = this.#registry.declarations().sort(byName((d) => d.id))
     const portals = await Promise.all(decls.map((d) => this.#entry(d, statuses, defaults)))
-    return { portals, automation: AUTOMATION_KINDS }
+    return { portals, coreEvents: CORE_EVENT_CONTRACTS.map(eventOf), automation: AUTOMATION_KINDS }
   }
 
   async #entry(
@@ -126,16 +143,11 @@ export class CatalogService {
       name: d.name,
       on: d.on,
       state: d.on ? (statuses.get(d.id)?.state ?? 'unknown') : 'off',
-      events: d.events
-        .map((e) => ({
-          topic: e.topic,
-          description: e.description,
-          payload: toJsonSchema(e.payload, 'output'),
-        }))
-        .sort(byName((e) => e.topic)),
+      events: d.events.map(eventOf).sort(byName((e) => e.topic)),
       actions: actions.sort(byName((a) => a.name)),
       uses: [...d.uses].sort(),
       listens: [...d.listens].sort(),
+      alerts: [...d.alerts].sort(),
       automations: d.automations
         .map((def): CatalogAutomation => {
           // A running portal's view holds the owner's values; an off one's are its defaults.

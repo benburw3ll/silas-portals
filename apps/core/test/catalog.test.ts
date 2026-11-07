@@ -168,13 +168,11 @@ describe('the catalog (#291)', () => {
 
     const z1 = portal(c, 'zorbulon')
     expect(z1).toMatchObject({ on: true, state: 'ready', uses: [], listens: [], automations: [] })
-    expect(z1.events).toEqual([
-      {
-        topic: 'zorbulon.level',
-        description: 'The synthetic level now.',
-        payload: expect.objectContaining({ properties: { level: { type: 'number' } } }),
-      },
+    expect(z1.events.map((e) => [e.topic, e.description])).toEqual([
+      ['zorbulon.level', 'The synthetic level now.'],
     ])
+    expect(z1.events[0]?.payload).toMatchObject({ properties: { level: { type: 'number' } } })
+    expect(c.coreEvents.map((e) => e.topic)).toEqual(['core.alertAnswered'])
     expect(z1.actions.map((a) => [a.name, a.automatable, a.may])).toEqual([
       ['zorbulon.glow', true, 'ask'],
       ['zorbulon.lamps', true, null],
@@ -236,6 +234,16 @@ describe('the catalog (#291)', () => {
       await expect(made).rejects.toThrow(AutomationError)
       await expect(made).rejects.toMatchObject({ problems: [`actions.0.call: ${a.reason ?? ''}`] })
     }
+    // And the other way: one it lists as automatable saves.
+    const ok = await app.automations?.create({
+      slug: 'glowIt',
+      title: 'Glow it',
+      spec: {
+        trigger: { event: 'zorbulon.level' },
+        actions: [{ call: 'zorbulon.glow', input: { lamp: 'lamp-1', bright: 5 } }],
+      },
+    })
+    expect(ok?.problems).toEqual([])
   })
 
   it('GET /v1/catalog: 403 without admin or catalog, 200 with either', async () => {
@@ -245,7 +253,7 @@ describe('the catalog (#291)', () => {
     const reader = await app.tokens.create('r', ['catalog'])
     await read(app, reader.token)
     await read(app, app.admin)
-    // The catalog scope reaches nothing else.
+    // No other admin or plugin route takes the catalog scope.
     for (const path of ['/v1/actions/zorbulon.glow', '/v1/automations', '/v1/masters']) {
       const method = path.startsWith('/v1/actions/') ? 'POST' : 'GET'
       const r = await app.call(method, path, {

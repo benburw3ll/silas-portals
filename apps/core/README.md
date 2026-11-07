@@ -78,7 +78,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 
 ## Catalog
 
-`GET /v1/catalog` (#291, `src/catalog/`) answers "what can the portals do?" for Silas, the hub's automation editor and MCP (#102) in one read-only list. It needs `admin` or the `catalog` scope, which reaches no other route.
+`GET /v1/catalog` (#291, `src/catalog/`) answers "what can the portals do?" for Silas, the hub's automation editor and MCP (#102) in one read-only list. It needs `admin` or the `catalog` scope, which no other route asks for (routes open to any token, such as `GET /v1/profile`, answer it as they answer any token).
 
 - **`portals`**: every compiled-in portal, by id, with `on` and its `state` (`ready`, `needs-setup`, `failing`, `unknown` before its first report, or `off`). Each lists its events (topic, description, payload JSON Schema), its actions (name, label, description, input JSON Schema, `mutates`, `tool`, `automatable` with the engine's `reason` when not, and the owner's effective `may`, null for an off portal or an action without one), its `uses` and `listens` (aliases resolved) and its default automations with their params' values. An off portal is listed from its declarations, so a draft can say it needs that portal on.
 - **`automation`**: the trigger, condition, action and param kinds of `AutomationSpec` with their fields (`AUTOMATION_KINDS` in the SDK; a test keeps it in step with the schemas).

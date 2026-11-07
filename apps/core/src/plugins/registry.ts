@@ -155,6 +155,8 @@ export interface PortalDeclarations {
   readonly actions: readonly ActionContract[]
   readonly uses: readonly string[]
   readonly listens: readonly string[]
+  /** Its alerts' names, which an `answer` trigger names. */
+  readonly alerts: readonly string[]
   readonly automations: readonly AutomationDef[]
 }
 
@@ -423,6 +425,7 @@ export class PluginRegistry {
       actions: def.actions.map((a) => a.contract),
       uses: (manifest.uses ?? []).map((a) => actions.get(a) ?? a),
       listens: (manifest.listens ?? []).map((t) => topics.get(t) ?? t),
+      alerts: def.alerts.map((a) => a.name),
       automations: def.automations,
     }
   }
