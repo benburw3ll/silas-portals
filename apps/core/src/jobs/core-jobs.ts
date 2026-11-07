@@ -16,6 +16,8 @@ export function coreJobs(deps: {
   daily: DailySummary
   /** The call audit (#157), trimmed daily; no trim job without it. */
   audit?: CallAudit
+  /** The automations engine (#109), ticked every minute; no job without it. */
+  automations?: { tick(): Promise<void> }
 }): ScheduledJob[] {
   return [
     {
@@ -50,6 +52,7 @@ export function coreJobs(deps: {
       },
     },
     ...auditJobs(deps.audit, deps.log),
+    ...automationJobs(deps.automations),
   ]
 }
 
@@ -67,6 +70,29 @@ function auditJobs(audit: CallAudit | undefined, log: Logger): ScheduledJob[] {
       run: async () => {
         const gone = await audit.trim(new Date())
         if (gone > 0) log.info({ gone }, 'call audit trimmed')
+      },
+    },
+  ]
+}
+
+/**
+ * Fires the automations whose schedule, set time or sunrise or sunset came (#109). Every minute,
+ * no catch-up: a time missed by more than two minutes is skipped. Runs aren't awaited, so a
+ * tick never waits for an automation's calls.
+ */
+function automationJobs(engine: { tick(): Promise<void> } | undefined): ScheduledJob[] {
+  if (engine === undefined) return []
+  return [
+    {
+      name: 'core.automations',
+      description:
+        'Runs the automations whose time came: schedules, set times, sunrise and sunset.',
+      schedule: '* * * * *',
+      catchUp: false,
+      timeoutMs: 50_000,
+      quiet: true,
+      run: async () => {
+        await engine.tick()
       },
     },
   ]

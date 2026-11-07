@@ -7,6 +7,7 @@ import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
+import { AUTOMATION_ALERT, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
@@ -172,6 +173,7 @@ async function startLocked(
   let masters: MasterStore
   let daily: DailySummary
   let audit: CallAudit
+  let automations: AutomationEngine
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -245,7 +247,7 @@ async function startLocked(
     telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     telegramStore = new TelegramStore(db)
     alerts = new AlertService({
-      defs: [...registry.alerts, BACK_ALERT],
+      defs: [...registry.alerts, BACK_ALERT, AUTOMATION_ALERT],
       db,
       telegram: telegramStore,
       client: telegramClient,
@@ -253,7 +255,8 @@ async function startLocked(
       log,
       off: (id) => registry.offPlugin(id),
       timeZone,
-      closeOnSend: [BACK_ALERT.name],
+      // Nothing answers them, so the next raise sends afresh.
+      closeOnSend: [BACK_ALERT.name, AUTOMATION_ALERT.name],
       portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
       // What went joins the owner's conversation (#208); alerts go only to the owner's chat.
       noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
@@ -280,6 +283,16 @@ async function startLocked(
       },
     })
     daily = new DailySummary({ db, host: plugins, log, timeZone, bus })
+    // Automations (#109): defaults upserted and events followed once delivery starts, below.
+    automations = new AutomationEngine({
+      db,
+      registry,
+      host: plugins,
+      alerts,
+      bus,
+      profile: () => profile.get(),
+      log,
+    })
     assistant = new Assistant({
       store: assistantStore,
       masters,
@@ -306,7 +319,7 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, paths, key: masterKey, log, daily, audit }),
+      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]
@@ -332,6 +345,10 @@ async function startLocked(
     retained: (topic) => registry.event(topic)?.retain ?? false,
   })
   for (const listener of plugins.listeners()) delivery.subscribe(listener)
+  // A failure here leaves automations stopped (none run, the safe side); core still starts.
+  await automations.start(delivery).catch((err: unknown) => {
+    log.error({ error: err instanceof Error ? err.name : typeof err }, "automations didn't start")
+  })
   const known = listensTargets(compiled)
   for (const { plugin, topic, problem } of listensTargets(registry.plugins)) {
     if (problem === 'alias') continue // resolved; `pnpm check` warns about it
@@ -368,6 +385,7 @@ async function startLocked(
     masters,
     daily,
     audit,
+    automations,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,
@@ -456,6 +474,7 @@ async function startLocked(
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
       unwatch()
+      automations.stop()
       delivery.stop()
       backStop.abort()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,

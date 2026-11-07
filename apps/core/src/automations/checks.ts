@@ -1,0 +1,217 @@
+// What makes an automation runnable (#109): its params' values, its spec's targets and its
+// inputs. Core checks a spec when the API saves it, when a default loads, and again before each
+// run, so a row edited by hand can't reach what a save would refuse. Problems name the field.
+import {
+  isParamRef,
+  ownerOf,
+  paramValue,
+  type ActionImpl,
+  type AlertDef,
+  type AutomationSpec,
+  type EventContract,
+} from '@silas/sdk'
+import { Cron } from 'croner'
+import { z } from 'zod'
+import { ALERT_ANSWERED } from '../events/core-events.ts'
+import { RESERVED_IDS } from '../plugins/registry.ts'
+
+/** What a spec may name: the running portals' events, actions and alerts, and core's. */
+export interface Targets {
+  event(topic: string): EventContract | undefined
+  action(name: string): ActionImpl | undefined
+  alert(name: string): AlertDef | undefined
+}
+
+/** An automation core refuses to save or switch on; the message names the fields. */
+export class AutomationError extends Error {
+  override name = 'AutomationError'
+  readonly problems: readonly string[]
+  constructor(problems: readonly string[]) {
+    super(problems.join('; '))
+    this.problems = problems
+  }
+}
+
+/** The params as they apply now: the owner's that fit, else the defaults. */
+export interface Params {
+  values: Record<string, unknown>
+  /** Saved values that no longer fit (they fall back to the default). */
+  dropped: string[]
+  /** Required params with no value: the automation stays off. */
+  missing: string[]
+}
+
+export function effectiveParams(spec: AutomationSpec, saved: Record<string, unknown>): Params {
+  const values: Record<string, unknown> = {}
+  const dropped: string[] = []
+  const missing: string[] = []
+  for (const [name, def] of Object.entries(spec.params)) {
+    const mine = saved[name]
+    if (mine !== undefined && paramValue(def).safeParse(mine).success) {
+      values[name] = mine
+      continue
+    }
+    if (mine !== undefined) dropped.push(name)
+    if (def.default !== undefined) values[name] = def.default
+    else if (def.required) missing.push(name)
+  }
+  return { values, dropped, missing }
+}
+
+/** The saved values that still fit, for writing back: the rest fall back to their defaults. */
+export function keptParams(
+  spec: AutomationSpec,
+  saved: Record<string, unknown>,
+): Record<string, unknown> {
+  const kept: Record<string, unknown> = {}
+  for (const [name, def] of Object.entries(spec.params)) {
+    const mine = saved[name]
+    if (mine !== undefined && paramValue(def).safeParse(mine).success) kept[name] = mine
+  }
+  return kept
+}
+
+/** A marker for a `{ param }` with no value. */
+export const UNSET: unique symbol = Symbol('unset')
+
+/** `v` with every `{ param }` replaced by its value, or UNSET where one has none. */
+export function resolve(v: unknown, values: Record<string, unknown>): unknown {
+  if (isParamRef(v)) return Object.hasOwn(values, v.param) ? values[v.param] : UNSET
+  if (Array.isArray(v)) return v.map((x) => resolve(x, values))
+  if (typeof v === 'object' && v !== null) {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolve(x, values)]))
+  }
+  return v
+}
+
+/**
+ * A call's input with its params filled in. An optional param with no value leaves its field
+ * out; null when a value is still missing deeper in, so the call can't be built yet.
+ */
+export function fillInput(
+  input: Record<string, unknown>,
+  values: Record<string, unknown>,
+): Record<string, unknown> | null {
+  let complete = true
+  const strip = (v: unknown): unknown => {
+    if (v === UNSET) {
+      complete = false
+      return undefined
+    }
+    if (Array.isArray(v)) return v.map(strip)
+    if (typeof v === 'object' && v !== null) {
+      return Object.fromEntries(
+        Object.entries(v).flatMap(([k, x]) => (x === UNSET ? [] : [[k, strip(x)]])),
+      )
+    }
+    return v
+  }
+  const filled = strip(resolve(input, values)) as Record<string, unknown>
+  return complete ? filled : null
+}
+
+type JsonSchema = Record<string, unknown>
+
+/** Whether a dot path names a field of a payload's JSON Schema. */
+function hasPath(schema: JsonSchema, path: string): boolean {
+  let node: JsonSchema | undefined = schema
+  for (const part of path.split('.')) {
+    const branches: JsonSchema[] = Array.isArray(node?.anyOf)
+      ? (node.anyOf as JsonSchema[])
+      : node === undefined
+        ? []
+        : [node]
+    node = branches
+      .map((b) => (b.properties as Record<string, JsonSchema> | undefined)?.[part])
+      .find((n) => n !== undefined)
+    if (node === undefined) return false
+  }
+  return true
+}
+
+const payloadSchema = (event: EventContract): JsonSchema =>
+  z.toJSONSchema(event.payload, { io: 'output', reused: 'inline' }) as JsonSchema
+
+/** Why an automation may not call this action, or null. */
+export function refusedAction(action: ActionImpl | undefined, name: string): string | null {
+  if (RESERVED_IDS.has(ownerOf(name))) return `"${name}" is core's or Silas's own`
+  if (action === undefined) return `no action "${name}" runs here`
+  if (action.contract.automatable === false) return `"${name}" is marked automatable: false`
+  return null
+}
+
+/**
+ * Every problem with a spec against what runs now, each naming its field. `values` are the
+ * params as they apply; a call whose input still misses a param is checked once it has them.
+ */
+export function specProblems(
+  spec: AutomationSpec,
+  values: Record<string, unknown>,
+  targets: Targets,
+): string[] {
+  const problems: string[] = []
+  const t = spec.trigger
+  let payload: EventContract | undefined
+  if ('event' in t) {
+    payload = targets.event(t.event)
+    if (payload === undefined) problems.push(`trigger.event: no event "${t.event}" runs here`)
+  } else if ('answer' in t) {
+    payload = ALERT_ANSWERED
+    if (targets.alert(t.answer.alert) === undefined) {
+      problems.push(`trigger.answer.alert: no alert "${t.answer.alert}" runs here`)
+    }
+  } else if ('schedule' in t) {
+    try {
+      new Cron(t.schedule, { paused: true })
+    } catch {
+      problems.push('trigger.schedule: not a cron pattern')
+    }
+  }
+  spec.conditions.forEach((c, i) => {
+    const at = `conditions.${String(i)}`
+    if ('payload' in c) {
+      if (payload === undefined) {
+        if (!('event' in t)) problems.push(`${at}.payload: only an event trigger has a payload`)
+      } else if (!hasPath(payloadSchema(payload), c.payload)) {
+        problems.push(`${at}.payload: "${c.payload}" isn't in "${payload.topic}"'s payload`)
+      }
+    } else if ('latest' in c) {
+      const event = targets.event(c.latest)
+      if (event === undefined) problems.push(`${at}.latest: no event "${c.latest}" runs here`)
+      else if (!hasPath(payloadSchema(event), c.path)) {
+        problems.push(`${at}.path: "${c.path}" isn't in "${c.latest}"'s payload`)
+      }
+    }
+  })
+  spec.actions.forEach((a, i) => {
+    if (!('call' in a)) return
+    const at = `actions.${String(i)}`
+    const action = targets.action(a.call)
+    const refused = refusedAction(action, a.call)
+    if (refused !== null || action === undefined) {
+      problems.push(`${at}.call: ${refused ?? 'unknown'}`)
+      return
+    }
+    const input = fillInput(a.input, values)
+    if (input === null) return
+    const parsed = action.contract.input.safeParse(input)
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const field = [`${at}.input`, ...issue.path.map(String)].join('.')
+        problems.push(`${field}: ${issue.message}`)
+      }
+    }
+  })
+  for (const [name, p] of Object.entries(spec.params)) {
+    if (p.type !== 'choice') continue
+    const at = `params.${name}.from`
+    const action = targets.action(p.from)
+    const refused = refusedAction(action, p.from)
+    if (refused !== null || action === undefined) problems.push(`${at}: ${refused ?? 'unknown'}`)
+    else if (action.contract.mutates) problems.push(`${at}: "${p.from}" changes something`)
+    else if (!action.contract.input.safeParse({}).success) {
+      problems.push(`${at}: "${p.from}" needs an input`)
+    }
+  }
+  return problems
+}
