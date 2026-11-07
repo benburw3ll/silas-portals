@@ -1,0 +1,10 @@
+# cargo deny's settings for the desktop shell's crates, read from this folder by the CI job
+# `rust-advisories` (.github/workflows/ci.yml). Only advisories for now: licences and bans stay out.
+[advisories]
+# The RustSec advisory database (cargo deny's default, written out so it is plain).
+db-urls = ["https://github.com/RustSec/advisory-db"]
+# A crate version yanked from crates.io fails the check.
+yanked = "deny"
+# Advisories let through on purpose. Each entry needs an id, a reason and an end date, as in
+# { id = "RUSTSEC-0000-0000", reason = "the affected path is never called; until 2000-01-01" }.
+ignore = []

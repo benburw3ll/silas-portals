@@ -220,3 +220,27 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: pnpm desktop check
+
+  # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
+  # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
+  # unchanged lock shows on the next merge. It is advisory for now: once its first run is clean, add it to
+  # `check`'s `needs` above.
+  rust-advisories:
+    name: cargo deny advisories
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Runs `cargo-deny --log-level warn --manifest-path apps/desktop/src-tauri/Cargo.toml
+      # --all-features check advisories`.
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+          command: check
+          command-arguments: advisories
