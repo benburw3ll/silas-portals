@@ -125,6 +125,7 @@ export const testProfile = (overrides: Partial<OwnerProfile> = {}): OwnerProfile
   units: { weight: 'kg', length: 'cm', temperature: 'c' },
   aboutMe: 'Likes short answers.',
   exportFolders: null,
+  location: null,
   ...overrides,
 })
 
@@ -253,6 +254,7 @@ export async function testApp(
     log,
     ...(opts.now === undefined ? {} : { now: opts.now }),
     noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
+    bus,
   })
   const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const host = new PluginHost(registry, {

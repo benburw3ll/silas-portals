@@ -29,6 +29,12 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    * that name one reach this action. A change under one name is additive only.
    */
   readonly aliases?: readonly string[]
+  /**
+   * Whether an automation may call it (#109); true unless set false. Set it false on an action
+   * whose input could hold a credential (a sign-in) or that only a widget can use (live view):
+   * an automation's inputs are stored as plain JSON.
+   */
+  readonly automatable?: boolean
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -41,6 +47,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   tool?: boolean
   timeoutMs?: number
   aliases?: readonly string[]
+  automatable?: boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
   for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)
@@ -49,6 +56,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
     mutates: def.mutates ?? false,
     tool: def.tool ?? true,
     timeoutMs: def.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
+    automatable: def.automatable ?? true,
   }
 }
 

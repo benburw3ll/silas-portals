@@ -44,6 +44,15 @@ const parseFolders = (text: string): string[] | null => {
   return lines.length === 0 ? null : lines
 }
 
+/**
+ * Both empty means no location. Anything else goes as numbers, and core names the field it
+ * refuses (a blank or a word becomes NaN, which JSON sends as null).
+ */
+const parseLocation = (lat: string, lon: string): OwnerProfile['location'] =>
+  lat.trim() === '' && lon.trim() === ''
+    ? null
+    : { lat: Number(lat.trim() === '' ? NaN : lat), lon: Number(lon.trim() === '' ? NaN : lon) }
+
 function ProfileForm({
   initial,
   foldersInUse,
@@ -55,6 +64,8 @@ function ProfileForm({
   const queryClient = useQueryClient()
   const [form, setForm] = useState(initial)
   const [folders, setFolders] = useState((initial.exportFolders ?? []).join('\n'))
+  const [lat, setLat] = useState(initial.location === null ? '' : String(initial.location.lat))
+  const [lon, setLon] = useState(initial.location === null ? '' : String(initial.location.lon))
   const save = useMutation<z.output<typeof Profile>, CoreError, OwnerProfile>({
     mutationFn: (body) => client.request('PATCH', '/v1/profile', Profile, { body }),
     onSuccess: (saved) => {
@@ -66,7 +77,11 @@ function ProfileForm({
   }
   const onSubmit = (e: SyntheticEvent) => {
     e.preventDefault()
-    save.mutate({ ...form, exportFolders: parseFolders(folders) })
+    save.mutate({
+      ...form,
+      exportFolders: parseFolders(folders),
+      location: parseLocation(lat, lon),
+    })
   }
   return (
     <Card title="Owner profile" accent="gold">
@@ -149,6 +164,34 @@ function ProfileForm({
             }}
           />
         </label>
+        <div className={styles.row}>
+          <label className={styles.field}>
+            Latitude (optional)
+            <input
+              inputMode="decimal"
+              value={lat}
+              placeholder="None"
+              onChange={(e) => {
+                setLat(e.currentTarget.value)
+              }}
+            />
+          </label>
+          <label className={styles.field}>
+            Longitude (optional)
+            <input
+              inputMode="decimal"
+              value={lon}
+              placeholder="None"
+              onChange={(e) => {
+                setLon(e.currentTarget.value)
+              }}
+            />
+          </label>
+        </div>
+        <p className={styles.muted}>
+          The location is only for sunrise and sunset in automations, kept to one decimal place
+          (about 11 km). Portals never see it. Leave both empty for none.
+        </p>
         <div className={styles.actions}>
           <Button type="submit" variant="primary" disabled={save.isPending}>
             Save

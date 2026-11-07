@@ -35,6 +35,9 @@ import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { SentNote } from '../assistant/notes.ts'
 import type { Db } from '../db/client.ts'
+import type { EventBus } from '../events/bus.ts'
+import { freshCause } from '../events/cause.ts'
+import { ALERT_ANSWERED } from '../events/core-events.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
@@ -147,6 +150,7 @@ export class AlertService implements AlertButtons {
   readonly #closeOnSend: ReadonlySet<string>
   readonly #off: (id: string) => PluginDef | undefined
   readonly #noteSent: ((chat: number, note: SentNote) => Promise<void>) | null
+  readonly #bus: Pick<EventBus, 'publish'> | null
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
   /** After a summary surely didn't land: not again before this time (epoch ms). */
@@ -174,7 +178,10 @@ export class AlertService implements AlertButtons {
     off?: (id: string) => PluginDef | undefined
     /** Keeps a note of what was sent in the owner's conversation (#208); none by default. */
     noteSent?: (chat: number, note: SentNote) => Promise<void>
+    /** Where `core.alertAnswered` is published after a press is answered (#109); none if unset. */
+    bus?: Pick<EventBus, 'publish'>
   }) {
+    this.#bus = deps.bus ?? null
     this.#off = deps.off ?? (() => undefined)
     this.#noteSent = deps.noteSent ?? null
     this.#timeZone = deps.timeZone ?? systemTimeZone
@@ -789,6 +796,13 @@ export class AlertService implements AlertButtons {
     this.#log.info(
       { alert: def.name, button, ms: Math.round(performance.now() - t0) },
       'alert button answered',
+    )
+    // The answer is stored, so automations may run on it (#109): the alert's name and the
+    // button only, never its key or a text. The bus only queues it and never throws.
+    this.#bus?.publish(
+      ALERT_ANSWERED.topic,
+      { alert: def.name, button, at: now.toISOString() },
+      { retain: ALERT_ANSWERED.retain, cause: freshCause('command') },
     )
     const landed = await this.#reply(chat, message, md2html(answer.text))
     // The answer joins the conversation too (#257), unless it surely never reached the chat. The

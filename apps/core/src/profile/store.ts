@@ -18,6 +18,7 @@ export function defaultProfile(): OwnerProfile {
     units: { weight: 'kg', length: 'cm', temperature: 'c' },
     aboutMe: '',
     exportFolders: null,
+    location: null,
   }
 }
 

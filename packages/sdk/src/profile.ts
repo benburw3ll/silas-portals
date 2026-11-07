@@ -42,6 +42,17 @@ const Folder = z
 /** Where plugins also export readable copies of their data (ADR-0013); null means nowhere. */
 export const ExportFolders = z.array(Folder).min(1).max(4).nullable()
 
+const tenth = (n: number): number => Math.round(n * 10) / 10
+
+/**
+ * Where the owner is, for sunrise and sunset (#109): rounded to 1 decimal place (about 11 km)
+ * when saved, so it never pins down a home. Null until set.
+ */
+export const OwnerLocation = z
+  .strictObject({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) })
+  .transform(({ lat, lon }) => ({ lat: tenth(lat), lon: tenth(lon) }))
+export type OwnerLocation = z.output<typeof OwnerLocation>
+
 export const OwnerProfile = z.object({
   /** What the app and the assistant call the owner. Empty until set. */
   name: z.string().trim().max(100),
@@ -56,6 +67,11 @@ export const OwnerProfile = z.object({
    * name the owner's folders, so only admins see them.
    */
   exportFolders: ExportFolders.default(null),
+  /**
+   * For automations' sun triggers and conditions (#109); null means none fire. Only admins see
+   * it, and portals never do (it isn't in OwnerInfo).
+   */
+  location: OwnerLocation.nullable().default(null),
 })
 export type OwnerProfile = z.output<typeof OwnerProfile>
 
@@ -67,6 +83,7 @@ export const OwnerProfilePatch = z
     units: z.strictObject(Units.partial().shape),
     aboutMe: OwnerProfile.shape.aboutMe,
     exportFolders: ExportFolders,
+    location: OwnerLocation.nullable(),
   })
   .partial()
 export type OwnerProfilePatch = z.output<typeof OwnerProfilePatch>
