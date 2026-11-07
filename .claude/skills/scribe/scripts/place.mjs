@@ -1,9 +1,10 @@
 // place.mjs <issue>... [--area X] [--version X] [--agent X] [--status X] [--order N]: sets the
 // Project fields of existing issues, adding each to the Project first when it isn't there. With
 // no field flags, it only adds and sets the Build order from the milestone. Prints each item's
-// fields afterwards.
+// fields afterwards. A --version that disagrees with the milestone title and the labels is put
+// back by the next `audit.mjs --fix` (lib.mjs versionOf): move an issue by its milestone or label.
 import {
-  addItem, fetchFields, fetchProject, gh, log, milestoneCode, parseArgs, repoRoot, roadmap, setField, REPO,
+  addItem, docsRoot, fetchFields, fetchProject, gh, log, milestoneCode, parseArgs, roadmap, setField, REPO,
 } from './lib.mjs'
 
 const { flags, rest } = parseArgs(process.argv.slice(2), ['area', 'version', 'agent', 'status', 'order'])
@@ -12,8 +13,7 @@ if (!numbers.length) {
   log('usage: place.mjs <issue>... [--area X] [--version X] [--agent X] [--status X] [--order N]')
   process.exit(2)
 }
-const root = repoRoot()
-const road = roadmap(root)
+const road = roadmap(docsRoot())
 const fields = fetchFields()
 const project = fetchProject()
 const items = new Map(project.items.filter((i) => i.kind === 'issue').map((i) => [i.number, i]))

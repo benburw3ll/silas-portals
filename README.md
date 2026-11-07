@@ -12,7 +12,7 @@ Silas is **Ben's AI psychosis goblin**. He appeared in Ben's AI psychosis, and B
 
 A portal opens onto one part of life. It gives Silas things to notice and things he can do. Silas carries what he learns through the hub, where one portal's signal can shape what happens in another. He is the same looney logic goblin at every crossing, looking for the move that helps Ben.
 
-Silas sees Ben leave home, notices the lights he forgot, and turns them off for him. If WHOOP says Ben needs sleep, Silas turns the bedroom blue. He can connect the small facts that separate apps miss and act on Ben's behalf across the day.
+Today, with the owner's say-so, Silas turns a room's light on for a few minutes when the doorbell rings after dark, turns every light off late, and answers a question that needs three portals at once. The next steps are planned, not built: seeing Ben leave home and turning off the lights he forgot, or turning the bedroom blue when WHOOP says he needs sleep. He connects the small facts that separate apps miss, and acts only where Ben has allowed it.
 
 There is no last portal. New ones can appear whenever Silas finds another way to help. Maybe one day he will find a circle big enough to spawn himself.
 
@@ -35,13 +35,14 @@ Each portal owns its own data and actions. The core is where events, rules and S
 <p align="center"><a href="https://github.com/benburw3ll/silas-portals/milestones"><img src="https://raw.githubusercontent.com/benburw3ll/benburw3ll/main/outcomes/operations.svg" width="960" alt="Live board of the Silas Portals milestones: issues closed per milestone and pull requests merged" /></a></p>
 <p align="center"><sub>Live from the GitHub milestones, refreshed every three hours.</sub></p>
 
-The next-up lane (N1–N4) comes before the remaining outcomes (O1–O11). The [roadmap](docs/ARCHITECTURE.md#roadmap) says what each one delivers.
+v1 is the candidate the owner tests hands-on: the lane N1–N5 and the outcomes O1–O4. v1.1 is Silas the coach (O5, O6). The rest comes later. The [roadmap](docs/ARCHITECTURE.md#roadmap) says what each one delivers, and the [release gates](docs/testing/release-gate.md) say what has to be true before the testing week and before the release. An outcome counts as done once the owner has used it.
 
 ## The machine beneath the myth
 
 - **Local first.** Core runs on the owner's PC and listens on `127.0.0.1`. Personal data leaves it only for Claude when an AI feature needs it and Telegram when the assistant is used there.
 - **One core, room for more portals.** Tauri 2 owns the Windows shell. A headless TypeScript core owns jobs, events, SQLite data and Silas. React renders the hub and widget windows.
-- **Limits and secrets.** AI calls go through a shared cost ledger with hard caps. Tokens are encrypted with a key in Windows Credential Manager. Logs keep counts and timings, not messages or health data.
+- **Limits and secrets.** AI calls go through a shared cost ledger with hard caps. Tokens are encrypted with a key in Windows Credential Manager; the rest of the database relies on disk encryption, and backups are encrypted before they leave the PC. Logs keep counts and timings, not messages or health data.
+- **The owner in control.** Automations and nudges ship switched off. Silas can change a rule or an automation when asked, with a preview and a confirmation, and anything it suggests on its own waits in an inbox for a one-button OK.
 
 The first version used PowerShell widgets and a Node hub. It was retired when the portals and Silas moved to this platform on 2026-11-05; the [`v0.1-final` tag](https://github.com/benburw3ll/silas-portals/tree/v0.1-final) keeps the old code, and the [migration history](docs/migration/status.md) records the move.
 
