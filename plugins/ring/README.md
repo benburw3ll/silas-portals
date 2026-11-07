@@ -24,9 +24,13 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest sn
 
 - **Events**, none retained:
   - `ring.updated` (`what`: `events`, `snapshot`, `connection` or `cameras`): the widget reads the dashboard again.
-  - `ring.ding` (a named event, ADR-0026): the poll found a new doorbell ring at most 15 minutes old, once per ring. `{ cameraId, eventId, at }`: the doorbell's id, Ring's id for the ring, and when it rang.
+  - `ring.ding` (a named event, ADR-0026): the poll found a new doorbell ring at most 2 minutes old (`EVENT_FRESH_MS`), once per ring. `{ cameraId, eventId, at }`: the doorbell's id, Ring's id for the ring, and when it rang.
   - `ring.motion` (a named event): the same for new motion. `{ cameraId, eventId, person, at }`, where `person` says Ring saw a person (`human` or `person`).
   - Both carry ids only, never a camera's name or a photo, and are sent whether or not the matching alert is on. Like every event, one sent while core is down is lost (ADR-0026).
+  - The 2 minutes are their own window, apart from the alerts' 15: what an automation does with a ring (a light on) is for now, so a ring found after a restart or a long outage sends no event, though its alert still goes.
+  - A ring reaches core up to about a minute late: the poll runs every minute, and the push receiver is off (#169).
+- **Automations** (#109), shipped off:
+  - `ring.porchLightAfterDark`: on `ring.ding` while the sun is down (the owner's location in the profile), `hue.lightFor` turns the chosen room on for `minutes` (1–60, 5 by default). The room is a required choice from `hue.rooms` with no default, so it stays off until the owner picks one. Hue leaves a room alone when any of its lights is already on. The manifest's `uses` names `hue.lightFor` and `hue.rooms`.
 - **Jobs:**
   - `ring.poll` (every minute): cameras and the last 30 events of each from Ring, then the alerts. It is the only trigger, as v0.1's `watchRing` was: `ring-client-api`'s push receiver is switched off (it fails on Node 26, and v0.1 never used it).
 - **Alerts** (ADR-0015; all on by default, like v0.1's `ring_ding`, `ring_person`, `ring_motion` and `ring_server_down`):

@@ -189,6 +189,15 @@ describe('the Ring plugin', () => {
     expect((await s.db.select().from(t.events)).map((e) => e.source)).toEqual(['core', 'core'])
   })
 
+  it('sends ring.ding only for a ring at most 2 minutes old, while its alert keeps 15 (#160)', async () => {
+    const s = setup()
+    s.ring.events = [{ id: '7000000000000000015', kind: 'ding', detection: null, at: ago(5) }]
+    const ctx = s.make()
+    await s.job('ring.poll').run(ctx.job)
+    expect(ctx.raised.map((r) => r.key)).toEqual(['7000000000000000015'])
+    expect(ctx.emitted.filter((e) => e.topic === 'ring.ding')).toEqual([])
+  })
+
   it('hauls back only what is new: a known event gets its recording, not a second alert', async () => {
     const s = setup()
     // Stored earlier, before its recording was ready.

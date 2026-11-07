@@ -17,14 +17,16 @@ import {
   type AlertDef,
   type PluginContext,
 } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import {
   apply,
   dashboard,
+  lightFor,
   mood,
   paint,
+  rooms,
   roomSwitched,
   set,
   status,
@@ -32,6 +34,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
@@ -49,10 +52,11 @@ import {
   roomNames,
   statusOf,
   type Groups,
+  type Lights,
   type Scenes,
 } from './model.ts'
 import { miredsFor, xyFor } from './paint.ts'
-import { onSince } from './schema.ts'
+import { holds, onSince } from './schema.ts'
 
 /** How long the scene list and swatches are kept before the bridge is asked again. */
 const SCENES_MS = 10 * 60_000
@@ -62,6 +66,31 @@ const FRESH_MS = 10_000
 const VERIFY_MS = 1_500
 /** v0.1's widget lists at most this many scenes as /hue buttons. */
 const SCENE_BUTTONS = 12
+/**
+ * hue.updated goes out at least this often while the bridge answers, so an automation's "latest
+ * hue.updated at most 5 minutes old" means the bridge was read lately, not that a light changed.
+ */
+const HEARTBEAT_MS = 60_000
+
+/** The lights of a room that are on now, with their brightness: what a hold compares. */
+function onLights(
+  group: { lights: readonly string[] },
+  lights: Lights,
+): Record<string, number | null> {
+  const out: Record<string, number | null> = {}
+  for (const id of group.lights) {
+    const st = lights[id]?.state
+    if (st?.on === true) out[id] = st.bri ?? null
+  }
+  return out
+}
+
+/** Whether a room still shows what a hold set: the same lights on, at the same brightness. */
+function sameLights(now: Record<string, number | null>, held: Record<string, number | null>) {
+  const a = Object.keys(now)
+  const b = Object.keys(held)
+  return a.length === b.length && a.every((id) => id in held && held[id] === now[id])
+}
 
 const OnTooLongOptions = z.object({
   hours: z
@@ -110,6 +139,8 @@ export function huePlugin(opts: HueOptions = {}) {
   let scenes: { list: Scenes; at: number } | null = null
   let last: Dashboard | null = null
   let lastJson = ''
+  /** When hue.updated last went out (ctx.now() ms). */
+  let lastEmitAt = -Infinity
   /** The code of the last read's failure, or null when it worked (for the portal's state). */
   let lastFailure: string | null = null
 
@@ -199,13 +230,52 @@ export function huePlugin(opts: HueOptions = {}) {
     }
   }
 
+  /**
+   * Ends hue.lightFor's holds (#160). A room someone changed since (a light switched, the
+   * brightness moved) loses its hold at once and stays as they left it; a due one that still
+   * shows what the hold set is turned off. A refused or failed turn-off keeps the hold, so the
+   * next poll tries again. Answers whether it turned a room off.
+   */
+  async function endHolds(
+    ctx: PluginContext,
+    bridge: HueBridge,
+    groups: Groups,
+    lights: Lights,
+  ): Promise<boolean> {
+    const rows = await ctx.db.select().from(holds)
+    const now = ctx.now().getTime()
+    let off = false
+    for (const h of rows) {
+      const g = groups[h.room]
+      const mine = and(eq(holds.room, h.room), eq(holds.until, h.until))
+      if (g === undefined || !sameLights(onLights(g, lights), h.lights)) {
+        await ctx.db.delete(holds).where(mine)
+        ctx.log.info({ room: h.room }, 'hold dropped: the room was changed')
+        continue
+      }
+      if (Date.parse(h.until) > now) continue
+      const error = await bridge.put(`/groups/${h.room}/action`, { on: false })
+      if (error !== null) {
+        ctx.log.warn({ room: h.room }, 'hold not ended: the bridge refused; trying again')
+        continue
+      }
+      await ctx.db.delete(holds).where(mine)
+      ctx.log.info({ room: h.room }, 'hold ended: room off')
+      off = true
+    }
+    return off
+  }
+
   /** Reads the bridge, keeps the on-for times, and sends hue.updated if anything changed. */
   async function refresh(ctx: PluginContext, opts: { scenes?: boolean } = {}): Promise<Dashboard> {
     let next: Dashboard
     let groups: Groups | null = null
     try {
       const bridge = await bridgeFor(ctx)
-      const [g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+      let [g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+      if (await endHolds(ctx, bridge, g, lights)) {
+        ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+      }
       groups = g
       const sceneList = await readScenes(ctx, bridge, opts.scenes === true)
       await track(ctx, g)
@@ -239,13 +309,19 @@ export function huePlugin(opts: HueOptions = {}) {
     }
     last = next
     const json = JSON.stringify({ ...next, updatedAt: null })
-    if (json !== lastJson) {
+    const at = ctx.now().getTime()
+    const changed = json !== lastJson
+    // A failing bridge's state isn't sent again: its last hue.updated grows old.
+    if (changed || (next.error === null && at - lastEmitAt >= HEARTBEAT_MS)) {
       lastJson = json
+      lastEmitAt = at
       ctx.emit(updated, next)
-      ctx.log.info(
-        { rooms: next.rooms.length, on: next.lightsOn, error: next.error !== null },
-        'lights changed',
-      )
+      if (changed) {
+        ctx.log.info(
+          { rooms: next.rooms.length, on: next.lightsOn, error: next.error !== null },
+          'lights changed',
+        )
+      }
     }
     if (groups !== null) await checkAlerts(ctx, groups)
     return next
@@ -557,8 +633,77 @@ export function huePlugin(opts: HueOptions = {}) {
         if (error !== null) throw new ActionError('bridge_refused', error, 422)
         return await refresh(ctx)
       }),
+
+      // For automations (#160): on for a while, never over a light someone turned on.
+      implement(lightFor, async ({ roomId, minutes: mins, brightness }, ctx) => {
+        const bridge = await bridgeFor(ctx)
+        const until = new Date(ctx.now().getTime() + mins * 60_000).toISOString()
+        const [groups, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+        const g = groups[roomId]
+        if (g === undefined || (g.type !== 'Room' && g.type !== 'Zone')) {
+          throw new ActionError('not_found', 'No such room or zone.', 404)
+        }
+        const [held] = await ctx.db.select().from(holds).where(eq(holds.room, roomId))
+        const lit = onLights(g, lights)
+        // Still as this plugin left it: a second call extends the hold, never shortens it.
+        if (held !== undefined && Object.keys(lit).length > 0 && sameLights(lit, held.lights)) {
+          const later = held.until > until ? held.until : until
+          await ctx.db
+            .update(holds)
+            .set({ until: later })
+            .where(and(eq(holds.room, roomId), eq(holds.until, held.until)))
+          ctx.log.info({ room: roomId, minutes: mins }, 'hold extended')
+          return { changed: false, extended: true, until: later }
+        }
+        // Any light on: someone else's, so nothing changes and nothing is held.
+        if (Object.keys(lit).length > 0) return { changed: false, extended: false, until: null }
+        const body: Record<string, unknown> = { on: true }
+        if (brightness !== undefined) {
+          body.bri = Math.max(1, Math.min(254, Math.round(brightness * 2.54)))
+        }
+        const error = await bridge.put(`/groups/${roomId}/action`, body)
+        if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        await sleep(VERIFY_MS)
+        const set = onLights(g, await bridge.lights())
+        if (Object.keys(set).length === 0) {
+          // Nothing came on (every light unreachable): nothing to hold.
+          await refresh(ctx)
+          return { changed: false, extended: false, until: null }
+        }
+        const row = { room: roomId, until, lights: set, createdAt: ctx.now().toISOString() }
+        try {
+          await ctx.db
+            .insert(holds)
+            .values(row)
+            .onConflictDoUpdate({ target: holds.room, set: row })
+        } catch (err) {
+          // Without its hold nothing would turn the room off: put it back off, then fail.
+          await bridge.put(`/groups/${roomId}/action`, { on: false }).catch(() => null)
+          throw err
+        }
+        ctx.log.info(
+          { room: roomId, minutes: mins, lights: Object.keys(set).length },
+          'room held on',
+        )
+        await refresh(ctx)
+        return { changed: true, extended: false, until }
+      }),
+
+      implement(rooms, async (_input, ctx) => {
+        const groups = await (await bridgeFor(ctx)).groups()
+        return {
+          choices: Object.entries(groups)
+            .filter(([id, g]) => /^\d{1,4}$/.test(id) && (g.type === 'Room' || g.type === 'Zone'))
+            .slice(0, 200)
+            .map(([id, g]) => ({
+              id,
+              label: g.type === 'Zone' ? `${g.name.trim()} (zone)` : g.name.trim(),
+            })),
+        }
+      }),
     ],
     events: [updated, roomSwitched],
+    automations,
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.
     terms: () =>

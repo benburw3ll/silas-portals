@@ -10,3 +10,19 @@ export const onSince = sqliteTable('hue_onsince', {
   /** UTC. */
   since: text('since').notNull(),
 })
+
+/**
+ * A room hue.lightFor turned on for a while (#160): one row per room, until the poll ends it.
+ * `lights` is what the bridge showed right after: each light it turned on, with its brightness,
+ * as JSON `{ "<light id>": <bri> }`. A room that differs from it was changed by someone else, so
+ * the hold only goes and the room stays as they left it. Ids and numbers only, never names.
+ */
+export const holds = sqliteTable('hue_holds', {
+  /** The bridge's id for the room or zone. */
+  room: text('room').primaryKey(),
+  /** UTC: when the poll turns the room off. */
+  until: text('until').notNull(),
+  lights: text('lights', { mode: 'json' }).$type<Record<string, number | null>>().notNull(),
+  /** UTC. */
+  createdAt: text('created_at').notNull(),
+})

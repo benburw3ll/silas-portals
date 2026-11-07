@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { OwnerProfile, PluginDef } from '@silas/sdk'
+import { ownerOf, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
 import examplePlugin from '../../../plugins/example/server/index.ts'
@@ -266,6 +266,7 @@ export async function testApp(
     bus,
   })
   const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
+  const masters = await MasterStore.open(db)
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -275,8 +276,14 @@ export async function testApp(
     secrets,
     alerts,
     extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
+    // The owner's `may`, read afresh as core does (#160: an automation's write needs `auto`).
+    ownerMay: async (action) => {
+      await masters.refresh()
+      return masters.values(ownerOf(action)).may[action]
+    },
+    // An automations test's plugins read its clock too (ctx.now()).
+    ...(opts.automations === true && opts.now !== undefined ? { now: opts.now } : {}),
   })
-  const masters = await MasterStore.open(db)
   const daily = new DailySummary({ db, host, log, timeZone, bus })
   const assistant: Assistant = new Assistant({
     store: assistantStore,
