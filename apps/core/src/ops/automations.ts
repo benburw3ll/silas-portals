@@ -117,3 +117,29 @@ export function formatAutomation(a: AutomationView): string[] {
     ...a.problems.map((p) => `  ! ${p}`),
   ]
 }
+
+/** `cli automations list|on|off|set ...`; answers the exit code, or throws a CliError. */
+export async function automationsCommand(
+  config: Config,
+  sub: string | undefined,
+  rest: readonly string[],
+): Promise<number> {
+  const [id, ...args] = rest
+  if (sub === 'list' && rest.length === 0) {
+    const all = await listAutomations(config)
+    if (all.length === 0) console.log('No automations yet.')
+    for (const a of all) console.log(formatAutomation(a).join('\n'))
+    return 0
+  }
+  if ((sub === 'on' || sub === 'off') && id !== undefined && args.length === 0) {
+    const view = await changeAutomation(config, id, { on: sub === 'on' })
+    console.log(formatAutomation(view).join('\n'))
+    return 0
+  }
+  if (sub === 'set' && id !== undefined && args.length > 0) {
+    const view = await changeAutomation(config, id, { params: parseParams(args) })
+    console.log(formatAutomation(view).join('\n'))
+    return 0
+  }
+  throw new CliError('Use: automations list | on <id> | off <id> | set <id> <param>=<value>...')
+}
