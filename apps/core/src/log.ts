@@ -1,9 +1,10 @@
 // Structured JSON logs. Log ids, counts and durations, never message, journal or health text,
 // and never secret values (AGENTS.md hard rule 1).
+import { ActionError } from '@silas/sdk'
 import { once } from 'node:events'
 import { rename, rm, stat } from 'node:fs/promises'
 import { pino, type Logger } from 'pino'
-import type { LogLevel } from './config.ts'
+import { ConfigError, type LogLevel } from './config.ts'
 import type { Scrubber } from './secrets/scrubber.ts'
 
 export type { Logger }
@@ -54,6 +55,18 @@ type FileSink = ReturnType<typeof pino.destination>
 /** Each logger's file destinations, so flushLogger can wait for them. */
 const fileSinks = new WeakMap<Logger, FileSink[]>()
 
+/** errFields' results, which the `err` serializer passes on as they are. */
+const errFieldResults = new WeakSet<object>()
+
+/**
+ * pino's error serializer, except for errFields' results: it would turn their message into an
+ * error-like object with a type and an empty stack, which they never had.
+ */
+function serializeErr(value: unknown): unknown {
+  if (typeof value === 'object' && value !== null && errFieldResults.has(value)) return value
+  return pino.stdSerializers.err(value as Error)
+}
+
 export function createLogger(opts: LoggerOptions): Logger {
   const files: FileSink[] = []
   if (opts.file !== undefined) {
@@ -67,6 +80,7 @@ export function createLogger(opts: LoggerOptions): Logger {
       level: opts.level,
       base: { pid: process.pid },
       redact: { paths: REDACT_PATHS, censor: '[redacted]' },
+      serializers: { err: serializeErr },
       timestamp: pino.stdTimeFunctions.isoTime,
     },
     pino.multistream(streams),
@@ -86,6 +100,60 @@ export async function flushLogger(log: Logger): Promise<void> {
     file.write('')
     await drained
   }
+}
+
+/** What a log line keeps of an error (#298). */
+export interface ErrFields {
+  name: string
+  code?: string
+  /** An HTTP status, when the error carries one. */
+  status?: number
+  /** Core's own errors only: a message core wrote. */
+  message?: string
+}
+
+const MAX_FIELD_LENGTH = 64
+const MAX_MESSAGE_LENGTH = 200
+/** A name or code is an identifier, like TypeError or ECONNRESET, never a sentence or a value. */
+const IDENTIFIER = /^[A-Za-z0-9_.:-]+$/
+
+/** Errors core writes the message of. A portal's or a library's error is never one. */
+const isCoreError = (err: unknown): err is Error =>
+  err instanceof ActionError || err instanceof ConfigError
+
+const identifier = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value)
+  if (typeof value !== 'string') return undefined
+  return value.length <= MAX_FIELD_LENGTH && IDENTIFIER.test(value) ? value : undefined
+}
+
+/**
+ * The parts of an error a log line may keep (#298). An error from outside core (a portal, an
+ * outside service, a library) keeps its name, code and HTTP status only: its message, body,
+ * cause and stack can carry the owner's values. Core's own errors (ActionError, ConfigError)
+ * also keep their short message. Only short strings and a number come back, never an object.
+ */
+export function errFields(err: unknown): ErrFields {
+  const out: ErrFields = { name: 'Error' }
+  try {
+    const fields = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : {}
+    out.name =
+      identifier(fields.name) ??
+      (err instanceof Error || typeof err === 'object' ? 'Error' : typeof err)
+    const code = identifier(fields.code)
+    if (code !== undefined) out.code = code
+    const { status } = fields
+    if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
+      out.status = status
+    }
+    if (isCoreError(err) && typeof err.message === 'string') {
+      out.message = err.message.slice(0, MAX_MESSAGE_LENGTH)
+    }
+  } catch {
+    // A getter that throws: the name alone.
+  }
+  errFieldResults.add(out)
+  return out
 }
 
 export interface RotateOptions {
