@@ -53,6 +53,7 @@ import { listSecrets, setSecret } from './ops/secrets.ts'
 import {
   setTelegramMode,
   setTelegramProfile,
+  telegramPair,
   telegramStatus,
   type TelegramReport,
 } from './ops/telegram.ts'
@@ -129,6 +130,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        Enabling needs the bot's token stored.
   telegram profile                     Set the bot's name, descriptions and command menu from
                                        the assistant's settings (its name is Silas by default).
+  telegram pair                        Where to make the one-time code a private /start needs
+                                       while no chat is set: the hub's Pair a chat button.
   install [--rollback] [--force]       Install the staged build this CLI runs from (its
                                        install.cmd runs this): back up the database, ask the app
                                        to quit, swap the folders, start it and check it. A build
@@ -362,7 +365,7 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`mode     ${r.mode}`)
       console.log(`bot      ${r.key}${r.tokenStored ? '' : ' (no token stored)'}`)
       console.log(
-        `chat     ${r.chatSet ? 'set' : 'none yet: send /start to the bot in a private chat'}`,
+        `chat     ${r.chatSet ? 'set' : 'none yet: make a code with Pair a chat in the hub, then send /start <code> to the bot'}`,
       )
     }
     if (sub === 'status') {
@@ -385,6 +388,11 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`short        ${p.shortDescription}`)
       console.log(`description  ${p.description}`)
       console.log(`commands     ${p.commands.map((c) => '/' + c.command).join(' ')}`)
+      return 0
+    }
+    if (sub === 'pair') {
+      // Where to make the code (#297); a CliError when no core runs or a chat is set.
+      console.log(await telegramPair(config))
       return 0
     }
   }

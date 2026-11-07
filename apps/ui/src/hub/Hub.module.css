@@ -309,3 +309,11 @@
   color: var(--wb-tone-warn);
   font-size: 12px;
 }
+
+/* The Telegram pairing code (#297), in the number font. */
+.pairCode {
+  font-family: var(--wb-font-number);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}

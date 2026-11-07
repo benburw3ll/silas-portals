@@ -41,7 +41,7 @@ you › :p 4
 - **`:voice <seconds> <text>`** sends a voice note that says `<text>` (#212): the fake transcriber reads it back. Turn voice notes on for the dev home first with `pnpm dev:chat ai voice set transcriber=groq` (the fake needs no key).
 - **`:help`** lists these commands, and **`:q`** quits. Lines can be piped in. The chat exits with 1 if anything printed a `✗`.
 - **`pnpm dev:chat <command>`** runs a `cli` command on the same dev home, such as `secrets set` or `doctor`.
-- **The first run** pairs the chat with `/start`. Each run switches the home's bot on for itself, then back off afterwards.
+- **The first run** pairs the chat with `/start` and a pairing code it makes itself (#297). Each run switches the home's bot on for itself, then back off afterwards.
 - **A dev home runs one core at a time.** Stop `pnpm dev` on it first, or give the chat its own `SILAS_HOME`.
 
 ### A fixture home to ask across portals: `pnpm dev:fixture`
@@ -58,7 +58,7 @@ This runs a dev core on a second bot (the dev bot), beside the installed app and
 
 - **Only the dev bot's token.** It uses `telegram.dev-bot-token`, never the real bot's token. It refuses to start without that token, and refuses `SILAS_TELEGRAM_KEY=live`.
 - **The bot's name, first.** It prints the bot's @username before it polls. Check that this is the dev bot.
-- **One shared home.** Every worktree shares one home for it, `.dev-bot-home` in the main checkout (`SILAS_HOME` picks another). The token and the `/start` pairing are set up once.
+- **One shared home.** Every worktree shares one home for it, `.dev-bot-home` in the main checkout (`SILAS_HOME` picks another). The token and the `/start <code>` pairing are set up once.
 - **No polling conflict.** That home's lock lets only one dev core at a time poll the dev bot. The installed app polls another bot from another home, so no two pollers meet.
 
 Its commands:
@@ -75,7 +75,7 @@ If `node` isn't on the PATH, the installed app's own Node runs the same scripts:
 
 1. **Make the dev bot.** In Telegram, ask @BotFather for a new bot (`/newbot`), and copy its token. Keep it apart from the real bot.
 2. **Store its token.** Run `Get-Clipboard | node scripts\dev-bot.ts setup`. The command makes the dev bot's home and stores the token there, encrypted with the home's own key. It then switches the dev bot on and prints the bot's @username: check that this is the dev bot. A token that Telegram refuses is reported, so run the step again with the right one.
-3. **Pair your phone.** Run `node scripts\dev-bot.ts`, then send `/start` to the dev bot from your phone. That chat becomes the only one the dev bot answers. Ctrl+C stops it.
+3. **Pair your phone.** Run `node scripts\dev-bot.ts`. On a home with no chat yet it prints a one-time code (#297). Within 5 minutes, send `/start <code>` to the dev bot from your phone, in a private chat. That chat becomes the only one the dev bot answers. Any other `/start` gets "This bot is private.", and five wrong ones spend the code: stop the dev core and run it again for a new one. Ctrl+C stops it. On the installed app, the code comes from the hub: Assistant page, Pair a chat.
 4. **Optional: name it.** `node scripts\dev-bot.ts telegram profile` gives the dev bot its name and command menu.
 
 After that, `pnpm dev:bot` (or `node scripts\dev-bot.ts`) from any worktree runs that worktree's code on the dev bot.

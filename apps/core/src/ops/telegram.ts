@@ -129,3 +129,25 @@ export function setTelegramProfile(
     return profile
   })
 }
+
+/** Where the owner makes a pairing code while a running core can't take a request from here. */
+export const PAIR_IN_HUB = 'Make the code in the hub: Assistant page, Pair a chat.'
+
+/**
+ * `cli telegram pair` (#297). The code lives in the running core's memory, so only that core can
+ * make one, and only for an admin token it knows. It knows the tokens it read when it started
+ * and the shell's, held in memory (`auth/tokens.ts`), so a token this process stored now would
+ * be refused: the command finds the running core and says where to make the code instead.
+ */
+export function telegramPair(config: Config): Promise<string> {
+  return withStores(config, async (store) => {
+    if ((await store.get()).chatId !== null) {
+      throw new CliError('A chat is already set: there is nothing to pair.')
+    }
+    const probe = await probeCore(resolvePaths(config.home).coreFile)
+    if (probe?.health == null) {
+      throw new CliError('Core is not running: start Silas Portals, then run this again.')
+    }
+    return PAIR_IN_HUB
+  })
+}

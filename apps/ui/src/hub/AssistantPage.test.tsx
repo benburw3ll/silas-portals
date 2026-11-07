@@ -170,6 +170,10 @@ function fakeCore() {
         }),
       )
     }
+    if (url.pathname === '/v1/telegram/pair' && method === 'POST') {
+      const expires = new Date(Date.now() + 5 * 60_000).toISOString()
+      return Promise.resolve(json({ code: 'ZORBUL', expires }, 201))
+    }
     if (url.pathname === '/v1/telegram') {
       return Promise.resolve(
         json({
@@ -377,5 +381,12 @@ describe('the Assistant tab', () => {
         { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
       ])
     })
+  })
+
+  it('makes a pairing code from the Telegram card while no chat is set (#297)', async () => {
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair a chat' }))
+    expect(await screen.findByText('ZORBUL')).toBeTruthy()
+    expect(screen.getByText(/expires in 5 minutes/)).toBeTruthy()
   })
 })

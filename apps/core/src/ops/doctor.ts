@@ -548,7 +548,8 @@ async function checkTelegram(
   const state = await new TelegramStore(db).get().catch(() => null)
   if (state === null) return
   const bot = `the ${config.telegramKey} bot`
-  const noChat = `${bot}; no chat yet: send /start to the bot in a private chat`
+  // The code comes from the running core, so from the hub (#297): `cli telegram pair` points there.
+  const noChat = `${bot}; no chat yet: make a code with the hub's Pair a chat button (Assistant page) and send /start <code> to the bot in a private chat`
 
   // A running core says what its poller is doing; the stored mode only says what was asked for.
   const live = probe?.health == null ? null : liveOf(probe.health)
