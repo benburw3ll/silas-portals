@@ -2,7 +2,7 @@
 
 The dictionary between the myth in `docs/lore/` and the terms in `AGENTS.md` ("Terms"). Read it both ways: when the owner speaks in lore, find the system term before writing anything; when a Design task needs the story, find the lore word for a system part. The terms in AGENTS.md win over everything here. The chronicle (`docs/lore/chronicle.md`) is canon; this table only repeats it, and it is wrong wherever the chronicle has moved on.
 
-`audit.mjs` and `file.mjs` read this table: a row whose **Scan** cell is `yes` names words that may not appear in an issue's engineering sections (anything but its **Lore:** line), unless the issue is labelled `lore` or its Area is Design. Keep the first column to the story's own words, separated by commas.
+The scribe's `audit.mjs` and `file.mjs` read this table: a row whose **Scan** cell is `yes` names words that may not appear in an issue's engineering sections (anything but its **Lore:** line), unless the issue is labelled `lore` or its Area is Design. Keep the first column to the story's own words, separated by commas.
 
 | Lore word                                                                            | System term                                                                                                            | Where it is defined                                | Scan |
 | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---- |

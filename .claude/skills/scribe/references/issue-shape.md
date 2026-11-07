@@ -14,7 +14,7 @@ Part of the **O5 · Silas the coach** milestone.
 **Lore:** _One or two sentences from the story. (chronicle 2026-11-06)_
 ```
 
-`file.mjs` writes the first line from the front matter, and the Lore line when one is given. The Lore line is optional, flavour only, and the only place for story words (`lore-map.md`).
+`file.mjs` writes the first line from the front matter, and the Lore line when one is given. The Lore line is optional, flavour only, and the only place for story words (the lorekeeper's `references/lore-map.md`).
 
 ## Why
 

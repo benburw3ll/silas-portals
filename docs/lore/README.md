@@ -102,14 +102,14 @@ The crew develops the product on GitHub the way the project already does:
 - **The Scribe writes the summons.** Each summons follows the templates in `.github/ISSUE_TEMPLATE/`, in the milestone it belongs to, with the usual `area:` labels. Its title is plain (Terms); its body carries one **lore line** that says where the work came from.
 - **The helpers pick summons.** One issue, one branch, one PR, as in AGENTS.md ("Workflow"). Each PR says `Closes #<n>` and turns on auto-merge once the checks pass.
 - **The Patron reviews at the end of each milestone,** not on every PR, unless a PR touches a rule in AGENTS.md or a decision that needs an ADR.
-- **Skills and automation do the repeated work.** `fable-automatic-worker` already runs the Board for unattended work, and `scribe` (`.claude/skills/scribe/`) is the Scribe: it audits the Board, files summons and maps new lore into work. More skills and agents (a Hexwright skill, an Inkmourner skill, a Stonebinder skill) are planned, each reading this file and AGENTS.md first.
+- **Skills and automation do the repeated work.** `fable-automatic-worker` already runs the Board for unattended work, and three repo skills do the Scribe's desk work: `scribe` (`.claude/skills/scribe/`) keeps the Board and files summons, `lorekeeper` turns new lore into summons, and `assayer` tests what the Board claims against what really merged and what the Patron has used. More skills and agents (a Hexwright skill, an Inkmourner skill, a Stonebinder skill) are planned, each reading this file and AGENTS.md first.
 - **New lore becomes a summons only after it is in the chronicle.** The chronicle is the source; the issues are the output.
 
 Lore labels and format (settled 2026-11-07 with the `scribe` skill):
 
 - A summons body carries one **Lore:** line under its milestone line, saying which chronicle entry the work came from. The title stays plain, and the sections below use the real terms: the line is flavour, never a requirement, and a builder may ignore it.
 - The `lore` label marks a summons whose subject is the lore itself: art, themes, brand, the README, these pages. Only there, and in the Project's Design area, may the scope be written in the story, with the real term beside each lore word.
-- The dictionary and the rules are in `.claude/skills/scribe/references/lore-map.md`, and the Scribe's audit reports lore words that stray into a spec.
+- The dictionary and the rules are in `.claude/skills/lorekeeper/references/lore-map.md`, and the Scribe's audit reports lore words that stray into a spec.
 
 Example, to show the shape only:
 
