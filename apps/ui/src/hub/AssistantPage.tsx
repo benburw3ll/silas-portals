@@ -1193,7 +1193,7 @@ function TryCard() {
             <option key={m}>{m}</option>
           ))}
         </select>
-        <Button type="submit" variant="primary" disabled={ask.isPending}>
+        <Button type="submit" disabled={ask.isPending}>
           {ask.isPending ? 'Asking…' : 'Ask'}
         </Button>
         <Button

@@ -44,7 +44,7 @@ const REFUSED: Record<string, string> = {
   too_many_pending: 'too many proposals are waiting',
   daily_limit: 'the limit of edits for today is reached',
   invalid_proposal: 'the change does not fit what this kind of proposal allows',
-  invalid_input: 'nothing in it changed',
+  invalid_input: 'core could not read the form',
 }
 const refused = (e: CoreError) => REFUSED[e.code] ?? e.message
 
@@ -74,8 +74,12 @@ function paramRows(payload: unknown): ParamRow[] {
   }))
 }
 
-const valueText = (v: unknown) =>
-  v === undefined ? 'not set' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v)
+function valueText(v: unknown): string {
+  if (v === undefined) return 'not set'
+  if (typeof v === 'boolean') return v ? 'on' : 'off'
+  if (typeof v === 'string' || typeof v === 'number') return String(v)
+  return JSON.stringify(v)
+}
 
 type Decision = 'approve' | 'reject'
 type Answer = z.output<typeof ProposalAnswer>
@@ -104,16 +108,33 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
         setNote({ ok: true, text: 'Declined.' })
       }
     },
+    // The note sits outside the selected card: after a refusal the list is re-read and the
+    // refused proposal may be gone from Waiting, so the note must not land under another one.
+    onError: (e, { decision }) => {
+      setNote({
+        ok: false,
+        text: `Not ${decision === 'reject' ? 'declined' : 'approved'}: ${refused(e)}`,
+      })
+    },
     // A refusal means the proposal changed elsewhere (Telegram, expiry), so the list is re-read.
     onSettled: refresh,
   })
   const edit = useMutation<Answer, CoreError, { id: number; payload: unknown }>({
     mutationFn: ({ id, payload }) =>
       client.request('PATCH', `${INBOX}/${String(id)}`, ProposalAnswer, { body: { payload } }),
+    onMutate: () => {
+      setNote(null)
+    },
     onSuccess: ({ proposal: p }) => {
       // The edit is a new proposal that supersedes this one: select it once the list is back.
       setSelectedId(p.id)
       setEditing(false)
+      setNote({ ok: true, text: 'Saved as a new proposal; the old one is replaced.' })
+    },
+    onError: (e) => {
+      setNote({ ok: false, text: `Not saved: ${refused(e)}` })
+      // Gone or decided elsewhere: the form would otherwise open on whichever one is first now.
+      if (e.status === 404 || e.code === 'expired' || e.code === 'not_pending') setEditing(false)
     },
     onSettled: refresh,
   })
@@ -121,15 +142,15 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
   const data = inbox.data
   const pending = data?.pending ?? []
   const selected = pending.find((p) => p.id === selectedId) ?? pending[0]
-  const now = fixedNow ?? Date.now()
+  // The time the list was read: it moves with each refetch, and tests can fix it.
+  const now = fixedNow ?? inbox.dataUpdatedAt
   const busy = decide.isPending || edit.isPending
   const who = name.trim() === '' ? 'the assistant' : name
 
   const select = (id: number) => {
     setSelectedId(id)
     setEditing(false)
-    edit.reset()
-    decide.reset()
+    setNote(null)
   }
 
   return (
@@ -201,7 +222,7 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                     }}
                     onCancel={() => {
                       setEditing(false)
-                      edit.reset()
+                      setNote(null)
                     }}
                   />
                 ) : (
@@ -240,17 +261,6 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                       </Button>
                     </div>
                   </>
-                )}
-                {decide.error !== null && (
-                  <p className={styles.error} role="alert">
-                    Not {decide.variables?.decision === 'reject' ? 'declined' : 'approved'}:{' '}
-                    {refused(decide.error)}
-                  </p>
-                )}
-                {edit.error !== null && (
-                  <p className={styles.error} role="alert">
-                    Not saved: {refused(edit.error)}
-                  </p>
                 )}
               </div>
             )}
@@ -305,6 +315,15 @@ function ParamList({ payload }: { payload: unknown }) {
   )
 }
 
+/** JSON with every object's keys sorted, so two payloads compare by content. */
+function sortedJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    typeof x === 'object' && x !== null && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x,
+  )
+}
+
 /** A form value back as the param's type; empty means unset. A bad number goes as typed. */
 function paramValue(def: ParamDef, raw: string | boolean): unknown {
   if (typeof raw === 'boolean') return raw
@@ -347,23 +366,27 @@ function EditForm({
     ),
   )
   const base = proposal.payload as Record<string, unknown>
-  const save = (e: SyntheticEvent) => {
-    e.preventDefault()
-    if (rule !== null) {
-      onSave({ ...base, text })
-      return
-    }
+  /** The payload the form would send. */
+  const next = (): Record<string, unknown> => {
+    if (rule !== null) return { ...base, text }
     const params: Record<string, unknown> = {}
     for (const r of rows) {
       const v = paramValue(r.def, values[r.name] ?? '')
       if (v !== undefined) params[r.name] = v
     }
-    const hadParams = base.params !== undefined
-    onSave({
-      ...base,
+    // A new name gets a new slug: core makes one from the title when none is sent.
+    const { slug, ...rest } = base
+    return {
+      ...(title === base.title ? { ...rest, slug } : rest),
       title,
-      ...(hadParams || Object.keys(params).length > 0 ? { params } : {}),
-    })
+      ...(base.params !== undefined || Object.keys(params).length > 0 ? { params } : {}),
+    }
+  }
+  // Saving an unchanged form would only be refused as a duplicate of this one.
+  const unchanged = sortedJson(next()) === sortedJson(base)
+  const save = (e: SyntheticEvent) => {
+    e.preventDefault()
+    if (!unchanged) onSave(next())
   }
   if (rule === null && auto === null) {
     return <p className={styles.muted}>This kind of proposal can only be approved or declined.</p>
@@ -425,7 +448,7 @@ function EditForm({
       )}
       <p className={styles.muted}>Saving sends it back as a new proposal; this one is replaced.</p>
       <div className={styles.actions}>
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy || unchanged}>
           Save
         </Button>
         <Button disabled={busy} onClick={onCancel}>

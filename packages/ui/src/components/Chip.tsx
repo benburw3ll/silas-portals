@@ -14,7 +14,7 @@ export interface ChipProps {
 
 /**
  * A small rounded chip for a count ("3 waiting"), a time ("6 days left") or a state ("Draft").
- * Numbers in it take the number font.
+ * Counts and times in it use tabular figures.
  */
 export function Chip({ tone, glyph, className, children }: ChipProps) {
   return (

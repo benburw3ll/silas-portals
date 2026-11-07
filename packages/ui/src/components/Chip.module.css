@@ -26,9 +26,8 @@
   line-height: 1;
 }
 
-/* Counts and times read in the number font. */
+/* Words stay in the UI font; counts and times line up with tabular figures. */
 .text {
-  font-family: var(--wb-font-number);
   font-variant-numeric: tabular-nums;
 }
 
