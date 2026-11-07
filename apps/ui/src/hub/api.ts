@@ -145,7 +145,8 @@ export const AssistantSettings = z.object({
       id: z.string(),
       text: z.string(),
       on: z.boolean(),
-      from: z.enum(['default', 'hub', 'chat']),
+      // `silas`: an approved proposal (#148).
+      from: z.enum(['default', 'hub', 'chat', 'silas']),
       added: z.string(),
     }),
   ),

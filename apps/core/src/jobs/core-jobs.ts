@@ -23,6 +23,8 @@ export function coreJobs(deps: {
   automations?: { tick(): Promise<void>; trimRuns(): Promise<number> }
   /** The log's rotation and sweep (#298); no job without it. */
   logs?: { run(): Promise<unknown> }
+  /** The proposals inbox (#148): expiry and the audit trim; no job without it. */
+  proposals?: { expireDue(): Promise<unknown[]>; trim(): Promise<number> }
 }): ScheduledJob[] {
   return [
     {
@@ -59,6 +61,41 @@ export function coreJobs(deps: {
     ...auditJobs(deps.audit, deps.automations, deps.log),
     ...automationJobs(deps.automations),
     ...logJobs(deps.logs),
+    ...proposalJobs(deps.proposals, deps.log),
+  ]
+}
+
+/**
+ * Marks proposals whose 7 days are up as expired (#148; the doors edit their messages), and
+ * drops proposal events older than 400 days. One failing doesn't stop the other.
+ */
+function proposalJobs(
+  proposals: { expireDue(): Promise<unknown[]>; trim(): Promise<number> } | undefined,
+  log: Logger,
+): ScheduledJob[] {
+  if (proposals === undefined) return []
+  return [
+    {
+      name: 'core.proposals',
+      description:
+        'Marks proposals not decided within 7 days as expired, and drops proposal history ' +
+        'older than 400 days.',
+      schedule: '45 0 * * *',
+      catchUp: true,
+      timeoutMs: 60_000,
+      quiet: true,
+      run: async () => {
+        const [expired, trimmed] = await Promise.allSettled([
+          proposals.expireDue(),
+          proposals.trim(),
+        ])
+        if (trimmed.status === 'fulfilled' && trimmed.value > 0) {
+          log.info({ gone: trimmed.value }, 'proposal events trimmed')
+        }
+        const failed = [expired, trimmed].find((r) => r.status === 'rejected')
+        if (failed !== undefined) throw failed.reason
+      },
+    },
   ]
 }
 
