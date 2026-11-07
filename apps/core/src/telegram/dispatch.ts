@@ -45,6 +45,7 @@ import {
   sendReply,
   type Reply,
 } from './format.ts'
+import type { ProposalTelegram } from './proposals.ts'
 import {
   fetchPhoto,
   PHOTO_FAILED_LINE,
@@ -108,6 +109,7 @@ Commands:
 /ask &lt;question&gt; — same as just typing
 /think &lt;question&gt; — ask with the larger model
 /rules — the rules I follow. Say "from now on …" to teach me a new one
+/proposals — what I suggest, waiting for your yes
 /day [YYYY-MM-DD] — how a day went, a line from each portal
 /reset — clear our conversation memory
 /help — this list`
@@ -200,6 +202,8 @@ export interface DispatchDeps {
   daily?: DailySummary | null
   /** The pace of an answer's drafts (#210); tests make it quicker. */
   drafts?: DraftOptions
+  /** The proposals inbox's messages and buttons (#148); without it, /proposals is unknown. */
+  proposals?: ProposalTelegram | null
 }
 
 export class TelegramDispatch {
@@ -211,6 +215,7 @@ export class TelegramDispatch {
   readonly #confirms: ConfirmService | null
   readonly #daily: DailySummary | null
   readonly #drafts: DraftOptions
+  readonly #proposals: ProposalTelegram | null
   /** Off once Telegram refuses a draft, until core starts again (#210). */
   readonly #draftSwitch: DraftSwitch = { off: false }
 
@@ -223,6 +228,9 @@ export class TelegramDispatch {
     this.#confirms = deps.confirms ?? null
     this.#daily = deps.daily ?? null
     this.#drafts = deps.drafts ?? {}
+    this.#proposals = deps.proposals ?? null
+    // A proposal's Approve, Edit and Decline (#148) are questions of their own kind.
+    if (this.#confirms !== null) this.#proposals?.attach(this.#confirms)
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
@@ -382,7 +390,11 @@ export class TelegramDispatch {
     // Messages that go after the reply: an old question's held calls, with their buttons.
     const after: Reply[] = []
     try {
-      reply = await this.#command(chat, text, signal, name, quoted, late, after)
+      // The words after an Edit press (#148) go to Silas with the proposal attached; any next
+      // message ends the window, and a command keeps its own meaning.
+      const edit = from === 'text' ? await this.#proposals?.takeEdit(chat) : null
+      const words = edit !== null && edit !== undefined && !text.trim().startsWith('/')
+      reply = await this.#command(chat, text, signal, name, words ? edit : quoted, late, after)
     } catch (err) {
       await this.#failed(chat, name, err, t0, signal)
       return
@@ -745,6 +757,12 @@ export class TelegramDispatch {
         return await this.#run(chat, cmd, arg, signal)
       case '/rules':
         return this.#rules()
+      case '/proposals': {
+        if (this.#proposals === null) return await this.#run(chat, cmd, arg, signal)
+        const [first, ...rest] = await this.#proposals.list()
+        after.push(...rest)
+        return first ?? { text: '' }
+      }
       case '/day':
         if (this.#daily !== null) return await this.#day(this.#daily, arg)
         return await this.#run(chat, cmd, arg, signal)
@@ -825,8 +843,12 @@ export class TelegramDispatch {
     const timer = setInterval(typing, TYPING_EVERY_MS)
     // A tool's chat photo (a doorbell snapshot) comes here before the answer; its caption is
     // plain text.
-    const sendPhoto: PhotoSender = (photo, caption) =>
-      sendReply(this.#client, chat, { text: caption === undefined ? '' : esc(caption), photo })
+    const sendPhoto: PhotoSender = async (photo, caption) => {
+      await sendReply(this.#client, chat, {
+        text: caption === undefined ? '' : esc(caption),
+        photo,
+      })
+    }
     const sentAt = late?.sentAt ?? null
     // The answer as it is written (#210). The reply below is the answer itself, unchanged.
     const drafts = new AnswerDrafts(

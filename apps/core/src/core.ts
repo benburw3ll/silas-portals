@@ -343,6 +343,7 @@ async function startLocked(
       store: telegramStore,
       alerts,
       daily,
+      proposals,
     })
 
     const own = [

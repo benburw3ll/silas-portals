@@ -54,6 +54,7 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'reset',
   'rules',
   'day',
+  'proposals',
 ])
 
 /**
