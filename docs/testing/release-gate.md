@@ -20,18 +20,21 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 - [ ] `pnpm check` and the desktop self-test pass on that commit; the CI gate "pnpm check" is green.
 - [ ] The install's rollback is known: `install.cmd --rollback`, and whether the build carries a migration (then there is no rollback once started, and a `premigrate` snapshot is taken).
 
-**Backup, recovery and security checks:**
+**Security checks** (each box is green, or carries a waiver written under it: the finding, why it is safe until then, and an end date; a dependency advisory that isn't fixed on the spot gets an issue from `.github/ISSUE_TEMPLATE/security.md`, and its waiver goes there, or in a private draft advisory when it is reachable):
 
-- [ ] On a dev home, a backup round-trip passes `backup verify`, refuses a file with one byte changed, and a restore to a second home passes the drill.
-- [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log`.
-- [ ] `pnpm audit --prod` shows no high or critical finding without a written waiver; gitleaks is clean over the history and the bundle holds no `dev-master.key` and no source maps.
+- [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. `cargo deny` and its config for the shell's Rust crates come with #300; until that merges, the Rust half can only be waived.
+- [ ] gitleaks is clean over the full history: CI's job "gitleaks (full history)" (`secrets` in `.github/workflows/ci.yml`) is green on the gate's commit.
+- [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log`. The test comes with #298; until that merges, this box can't be ticked.
+- [ ] The route-walk test is green: every `/v1` route but `/v1/health` answers 401 without a token and 403 with the wrong scope. No test walks every route yet (`apps/core/test/http.test.ts` covers the Host guard, `auth.test.ts` the token routes); it comes with #312.
+- [ ] The staged build holds no `dev-master.key` and no source maps: `Get-ChildItem -Recurse -Force "<stage>" -Include *.map, dev-master*.key` lists nothing.
+- [ ] A backup round-trip on a dev home (`SILAS_HOME` set to it, never the real one): `pnpm silas backup now`, then `pnpm silas backup verify <snapshot>` passes. A file with one byte changed and a wrong key are refused (`apps/core/test/backup.test.ts`, "the sealed format"), and a restore onto a second home passes the drill (`apps/core/test/restore.test.ts`, "the restore drill"), both in `pnpm check`.
+- [ ] **The owner's box, on the owner's machine:** `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat. The disk-encryption line comes with #296; the recovery-key line turns ✓ only after a passed `recovery-key check` (`docs/backups.md`).
 - [ ] The security items of the 2026-11-07 review that are v1 are merged or carry a written exception (the `security` label in N5).
 
-**The owner's first steps** (nobody else can do these; the week starts when they are done):
+**The owner's first steps** (nobody else can do these; the week starts when they are done and the owner's box under "Security checks" is ticked):
 
 - [ ] Install the staged build (`release-1628b8b` first if nothing after the rebrand build was ever installed; migrations from `release-8318c6b` on mean no rollback).
 - [ ] Set a backup folder and take the first backup; export the recovery key on a terminal and pass `recovery-key check`.
-- [ ] `cli doctor` shows disk encryption on, the recovery-key check passed, and Telegram answering one chat.
 - [ ] Reboot once and see the hub come back (#77's check).
 - [ ] Set the location; `masters set <portal> may.<action>=auto` for the automations wanted; register the WHOOP callback; free Win+Shift+W.
 
