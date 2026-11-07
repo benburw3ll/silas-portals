@@ -4,6 +4,9 @@ import { z } from 'zod'
 
 export const ADMIN = 'admin'
 
+/** Read-only: GET /v1/catalog and nothing else (#291). */
+export const CATALOG = 'catalog'
+
 export const Scope = z
   .string()
   .regex(/^(admin|[a-z][a-z0-9-]*(:([a-z0-9][a-z0-9.-]*|\*))*)$/, 'invalid scope')

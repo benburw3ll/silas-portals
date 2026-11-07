@@ -15,6 +15,7 @@ import {
   SDK_API_VERSION,
   specNames,
   usesProblems,
+  type ActionContract,
   type ActionImpl,
   type AlertDef,
   type AutomationDef,
@@ -139,6 +140,22 @@ export function usesTargets(
         : [{ plugin: manifest.id, action, problem: aliases.has(action) ? 'alias' : 'unknown' }],
     ),
   )
+}
+
+/**
+ * What one compiled-in portal declares, on or off in this home (#291): read from its definition
+ * only, so a portal whose code never ran is listed too. `uses` and `listens` have aliases resolved.
+ */
+export interface PortalDeclarations {
+  readonly id: string
+  readonly name: string
+  /** Running in this home; false for one switched off. */
+  readonly on: boolean
+  readonly events: readonly EventContract[]
+  readonly actions: readonly ActionContract[]
+  readonly uses: readonly string[]
+  readonly listens: readonly string[]
+  readonly automations: readonly AutomationDef[]
 }
 
 /** A plugin's Telegram command, with the plugin it belongs to. */
@@ -389,6 +406,44 @@ export class PluginRegistry {
   /** The compiled-in plugin with this id, when it's switched off in this home. */
   offPlugin(id: string): PluginDef | undefined {
     return this.#off.get(id)
+  }
+
+  /** What a portal declares, running or switched off (#291); undefined for an unknown id. */
+  declarationsOf(id: string): PortalDeclarations | undefined {
+    const running = this.plugins.find((p) => p.manifest.id === id)
+    const def = running ?? this.#off.get(id)
+    if (def === undefined) return undefined
+    const { topics, actions } = this.#allAliases()
+    const { manifest } = def
+    return {
+      id,
+      name: manifest.name,
+      on: running !== undefined,
+      events: def.events,
+      actions: def.actions.map((a) => a.contract),
+      uses: (manifest.uses ?? []).map((a) => actions.get(a) ?? a),
+      listens: (manifest.listens ?? []).map((t) => topics.get(t) ?? t),
+      automations: def.automations,
+    }
+  }
+
+  /** Every compiled-in portal's declarations, running ones first, in plugin order. */
+  declarations(): PortalDeclarations[] {
+    const ids = [...this.plugins.map((p) => p.manifest.id), ...this.#off.keys()]
+    return ids.flatMap((id) => this.declarationsOf(id) ?? [])
+  }
+
+  /** Old name → name now, over running and switched-off portals alike. */
+  #allAliases(): { topics: Map<string, string>; actions: Map<string, string> } {
+    const topics = new Map<string, string>()
+    const actions = new Map<string, string>()
+    for (const def of [...this.plugins, ...this.#off.values()]) {
+      for (const e of def.events) for (const a of e.aliases ?? []) topics.set(a, e.topic)
+      for (const { contract: c } of def.actions) {
+        for (const a of c.aliases ?? []) actions.set(a, c.name)
+      }
+    }
+    return { topics, actions }
   }
 
   /** The switched-off plugin whose Telegram command this is, if one's is. */

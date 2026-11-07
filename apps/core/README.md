@@ -63,6 +63,7 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `PATCH /v1/plugins/switches/<id>`  | admin                        | Switches a portal (`{ on }`): core restarts a few seconds later. Core's own ids get a 409, unknown ones a 404.                                                      |
 | `GET /v1/daily?from&to`            | admin                        | The daily summary (#108), newest day first: today live, past days stored, a day never built with no lines. Default: the last 7 days.                                |
 | `GET /v1/audit?limit=`             | admin                        | The call audit (#157), newest first: portals' and automations' writes and refused calls, metadata only. Default 50.                                                 |
+| `GET /v1/catalog`                  | admin, `catalog`             | What every portal declares, on or off, and the automation kinds the engine accepts (see "Catalog").                                                                 |
 | `GET /v1/proposals[/<id>]`         | admin                        | The inbox (#148): pending ones and 30 days of history, or one with its events.                                                                                      |
 | `PATCH /v1/proposals/<id>`         | admin                        | Edits a pending proposal: a new one (`{ title, why, payload }`) supersedes it.                                                                                      |
 | `POST /v1/proposals/<id>/…`        | admin                        | `approve` applies it (an automation stays off unless each call is `auto`); `reject`.                                                                                |
@@ -74,6 +75,14 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 - Only files of known types under that folder; a folder, a dotfile, a backslash, a colon or a path that leaves the folder is a 404.
 - HTML is `no-cache`, with a content security policy (`cspFor`): scripts, styles, fonts and images from the page's origin, its own `<style>` blocks by their hashes, connections to its origin and to this core's port only. Hashed files under `/assets/` are cached as immutable.
 - A request with `x-silas-nonce` gets `x-silas-proof` when core has a bootstrap token: an HMAC-SHA256, keyed with that token, over the nonce, the path, the status, the type, the caching, the policy and the body (`uiProof`). The shell takes a file only with a proof it can check, so nothing else that listens on core's port can put a page in its windows.
+
+## Catalog
+
+`GET /v1/catalog` (#291, `src/catalog/`) answers "what can the portals do?" for Silas, the hub's automation editor and MCP (#102) in one read-only list. It needs `admin` or the `catalog` scope, which reaches no other route.
+
+- **`portals`**: every compiled-in portal, by id, with `on` and its `state` (`ready`, `needs-setup`, `failing`, `unknown` before its first report, or `off`). Each lists its events (topic, description, payload JSON Schema), its actions (name, label, description, input JSON Schema, `mutates`, `tool`, `automatable` with the engine's `reason` when not, and the owner's effective `may`, null for an off portal or an action without one), its `uses` and `listens` (aliases resolved) and its default automations with their params' values. An off portal is listed from its declarations, so a draft can say it needs that portal on.
+- **`automation`**: the trigger, condition, action and param kinds of `AutomationSpec` with their fields (`AUTOMATION_KINDS` in the SDK; a test keeps it in step with the schemas).
+- Declarations only: no portal data, secrets or settings beyond `may` and param values. `automatable` comes from the same function as the engine's target check (`src/catalog/targets.ts`), so the two can't disagree. #106 adds each portal's data description ("knows") later.
 
 ## Plugins
 

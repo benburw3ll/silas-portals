@@ -323,3 +323,196 @@ export function specNames(spec: AutomationSpec): {
   }
   return { topics, actions, alerts }
 }
+
+/** One field of a described kind: its shape in words, and whether it may be left out. */
+export interface KindField {
+  readonly type: string
+  readonly optional?: true
+  readonly description: string
+}
+
+/** One trigger, condition, action or param kind the engine accepts (#291). */
+export interface AutomationKind {
+  /** What tells the kinds apart: the first key, or a param's `type`. */
+  readonly kind: string
+  readonly description: string
+  readonly fields: Readonly<Record<string, KindField>>
+  /** A smallest value of this kind; the SDK's tests parse it with the matching schema. */
+  readonly example: Readonly<Record<string, unknown>>
+}
+
+const field = (type: string, description: string, optional = false): KindField =>
+  optional ? { type, description, optional: true } : { type, description }
+const OR_PARAM = ' or { param }'
+const LABEL = field('string', 'What the hub shows beside the value, at most 100 characters.')
+const REQUIRED = field(
+  'boolean',
+  'With no value, a required param keeps it off (default true).',
+  true,
+)
+const COMPARED = field(`scalar | scalar[]${OR_PARAM}`, 'What the value is compared with.')
+const OP = field('op', 'One of `ops`; "in" takes a list.')
+
+/**
+ * The trigger, condition, action and param kinds of `AutomationSpec`, described for the catalog
+ * (`GET /v1/catalog`), Silas and the hub's editor. Plain data beside the schemas above; a test
+ * keeps the two in step.
+ */
+export const AUTOMATION_KINDS = {
+  triggers: [
+    {
+      kind: 'event',
+      description: "A portal's event, or core's core.alertAnswered.",
+      fields: { event: field('name', 'The topic, "<portal>.<name>".') },
+      example: { event: 'example.happened' },
+    },
+    {
+      kind: 'schedule',
+      description: "A cron pattern, read in the owner's time zone.",
+      fields: { schedule: field('string', 'Five or six cron fields, such as "0 7 * * *".') },
+      example: { schedule: '0 7 * * *' },
+    },
+    {
+      kind: 'at',
+      description: 'A time of day, on some days or every day.',
+      fields: {
+        at: field(`time${OR_PARAM}`, 'A 24-hour "HH:MM".'),
+        days: field('day[]', 'mon to sun; every day when left out.', true),
+      },
+      example: { at: '07:30' },
+    },
+    {
+      kind: 'sun',
+      description: "Sunrise or sunset at the owner's location, moved by an offset.",
+      fields: {
+        sun: field('"sunrise" | "sunset"', 'Which one.'),
+        offsetMinutes: field(
+          `integer${OR_PARAM}`,
+          'Minutes after (negative: before), up to 180.',
+          true,
+        ),
+      },
+      example: { sun: 'sunset' },
+    },
+    {
+      kind: 'answer',
+      description: "A press of an alert's button, any button unless one is named.",
+      fields: {
+        answer: field('{ alert: name, button?: string }', 'The alert, and the button id.'),
+      },
+      example: { answer: { alert: 'example.asked' } },
+    },
+  ],
+  conditions: [
+    {
+      kind: 'payload',
+      description: "On the trigger event's payload.",
+      fields: {
+        payload: field('path', 'A dot path into the payload, such as "level".'),
+        op: OP,
+        value: COMPARED,
+      },
+      example: { payload: 'level', op: 'gt', value: 1 },
+    },
+    {
+      kind: 'latest',
+      description: "On a topic's latest payload; false with none, or one too old.",
+      fields: {
+        latest: field('name', 'The topic.'),
+        path: field('path', 'A dot path into its payload.'),
+        op: OP,
+        value: COMPARED,
+        maxAgeMinutes: field('integer', 'Older payloads count as none, 1 to 10080.', true),
+      },
+      example: { latest: 'example.happened', path: 'on', op: 'eq', value: true },
+    },
+    {
+      kind: 'between',
+      description: 'From the first time to the second, which may be past midnight.',
+      fields: { between: field(`[time, time]${OR_PARAM}`, 'Two 24-hour "HH:MM" times.') },
+      example: { between: ['22:00', '06:00'] },
+    },
+    {
+      kind: 'days',
+      description: 'On these days only.',
+      fields: { days: field('day[]', 'mon to sun.') },
+      example: { days: ['sat', 'sun'] },
+    },
+    {
+      kind: 'sun',
+      description: 'The sun is up or down; false with no location set.',
+      fields: { sun: field('"up" | "down"', 'Which one.') },
+      example: { sun: 'down' },
+    },
+  ],
+  ops: CONDITION_OPS,
+  actions: [
+    {
+      kind: 'call',
+      description: "A portal's action the catalog lists as automatable.",
+      fields: {
+        call: field('name', 'The action, "<portal>.<name>".'),
+        input: field('json object', 'The input, where { param } stands for a param.', true),
+      },
+      example: { call: 'example.do' },
+    },
+    {
+      kind: 'alert',
+      description: "A core alert with fixed text: it never holds a payload's values.",
+      fields: { alert: field('{ text: string }', 'The text, at most 500 characters.') },
+      example: { alert: { text: 'It happened.' } },
+    },
+  ],
+  params: [
+    {
+      kind: 'number',
+      description: 'A number, optionally within a range.',
+      fields: {
+        label: LABEL,
+        min: field('number', 'The least value.', true),
+        max: field('number', 'The most value.', true),
+        default: field('number', 'The value until the owner sets one.', true),
+        required: REQUIRED,
+      },
+      example: { type: 'number', label: 'Level' },
+    },
+    {
+      kind: 'boolean',
+      description: 'On or off.',
+      fields: {
+        label: LABEL,
+        default: field('boolean', 'The value until the owner sets one.', true),
+        required: REQUIRED,
+      },
+      example: { type: 'boolean', label: 'Flag' },
+    },
+    {
+      kind: 'time',
+      description: 'A time of day.',
+      fields: {
+        label: LABEL,
+        default: field('time', 'A 24-hour "HH:MM".', true),
+        required: REQUIRED,
+      },
+      example: { type: 'time', label: 'When' },
+    },
+    {
+      kind: 'choice',
+      description: 'One of the choices a read-only action answers, such as a list of rooms.',
+      fields: {
+        label: LABEL,
+        from: field('name', 'The action that answers { choices: [{ id, label }] }.'),
+        default: field('string', 'A choice id.', true),
+        required: REQUIRED,
+      },
+      example: { type: 'choice', label: 'Lamp', from: 'example.lamps' },
+    },
+  ],
+} as const satisfies {
+  triggers: readonly AutomationKind[]
+  conditions: readonly AutomationKind[]
+  ops: readonly ConditionOp[]
+  actions: readonly AutomationKind[]
+  params: readonly AutomationKind[]
+}
+export type AutomationKinds = typeof AUTOMATION_KINDS

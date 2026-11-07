@@ -41,7 +41,8 @@ import type { Db } from '../db/client.ts'
 import type { AutomationRunAction } from '../db/schema/core.ts'
 import type { BusEvent, EventBus } from '../events/bus.ts'
 import { deeper, freshCause, MAX_DEPTH, type Cause } from '../events/cause.ts'
-import { ALERT_ANSWERED, coreEvent } from '../events/core-events.ts'
+import { ALERT_ANSWERED } from '../events/core-events.ts'
+import { targetsFor } from '../catalog/targets.ts'
 import type { Delivery } from '../events/delivery.ts'
 import { LATE_AFTER_MS } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
@@ -280,14 +281,11 @@ export class AutomationEngine {
     this.#profile = deps.profile
     this.#log = deps.log.child({ component: 'automations' })
     this.#now = deps.now ?? (() => new Date())
+    this.targets = targetsFor(deps.registry, deps.alerts)
   }
 
-  /** What a spec may name here: the running portals' and core's. */
-  readonly targets: Targets = {
-    event: (topic) => this.#registry.event(this.#registry.resolveTopic(topic)) ?? coreEvent(topic),
-    action: (name) => this.#registry.action(name),
-    alert: (name) => this.#alerts.def(name),
-  }
+  /** What a spec may name here: the running portals' and core's (the catalog's too, #291). */
+  readonly targets: Targets
 
   /** Upserts the portals' defaults, then starts delivering events and checking times. */
   async start(delivery: Delivery): Promise<void> {
