@@ -19,3 +19,5 @@ labels: [bug]
 **Version or commit:**
 
 **Logs** (with personal values removed)
+
+Add this issue to the Silas Portals Project with Area, Version and Agent set (AGENTS.md, Picking work).

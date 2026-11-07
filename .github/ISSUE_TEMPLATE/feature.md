@@ -26,3 +26,5 @@ What this changes for the owner, and why now.
 - [ ] `pnpm check` passes.
 
 **Depends on** #
+
+Add this issue to the Silas Portals Project with Area, Version and Agent set (AGENTS.md, Picking work).

@@ -63,9 +63,25 @@ The app is for one owner now. A second person later should mean packaging, not a
 
 ## Workflow
 
-- **Picking work:** take the next issue from the current milestone (the N lane first, then the outcomes), in the order in `docs/ARCHITECTURE.md` ("Roadmap"). Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the milestone it belongs to, with the labels `area: *`, `adr`, `security`, `later` or `parked`. Issues are public: no personal details, only "the owner".
+- **Picking work:** planning lives in one GitHub Project, the Silas Portals Project: <https://github.com/users/benburw3ll/projects/1>. Take work only from issues in an approved milestone, in Build order (the N lane first, then the outcomes), as the Project's Roadmap view shows; within an outcome, in the order `docs/ARCHITECTURE.md` ("Roadmap") gives. Draft items are ideas not yet approved, and items whose Status is Needs Benny wait on the owner: neither is work. Each issue says why, what exists today, the scope, what's done and what it depends on. File new work with the templates in `.github/ISSUE_TEMPLATE/`, in the milestone it belongs to, with the labels `area: *`, `adr`, `security`, `later` or `parked`; bugs use the bug template and the `bug` label. Issues are public: no personal details, only "the owner".
+- **Every new issue goes into the Project** with Area, Version and Agent set (Build order and Status too when known). Add it, then set each field from the table below (`gh project field-list 1 --owner benburw3ll --format json` re-reads the ids):
+
+  ```sh
+  gh project item-add 1 --owner benburw3ll --url <issue url> --format json --jq .id   # prints the item id
+  gh project item-edit --project-id PVT_kwHOBKmb4s4BqjlA --id <item id> --field-id <field id> --single-select-option-id <option id>
+  gh project item-edit --project-id PVT_kwHOBKmb4s4BqjlA --id <item id> --field-id PVTF_lAHOBKmb4s4BqjlAzho6O1Q --number <n>   # Build order
+  ```
+
+  | Field                    | Field id                         | Options (option id)                                                                                                                                                                                                     |
+  | ------------------------ | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Area                     | `PVTSSF_lAHOBKmb4s4BqjlAzho6PbE` | Design `a7cbc41f`, Security `4e1dbab4`, Silas `4dba7e91`, Portals `68c4d0ba`, Doors `9acc93e0`, Screens `b4f88399`, Operations `a013a93d`, AI cost `eb814628`, CI and tooling `37128253`, Docs and decisions `46c8aeec` |
+  | Version                  | `PVTSSF_lAHOBKmb4s4BqjlAzho6O1M` | v1 `d1cdd4ad`, v1.1 `01745bd9`, Later `3a7e8972`                                                                                                                                                                        |
+  | Agent                    | `PVTSSF_lAHOBKmb4s4BqjlAzho6O1U` | Claude `2229b588`, Codex `819650bd`                                                                                                                                                                                     |
+  | Status                   | `PVTSSF_lAHOBKmb4s4BqjlAzho6OwE` | Todo `9dd9c4b0`, In Progress `1134ee5e`, Done `0a63b235`, Needs Benny `857b39d5`                                                                                                                                        |
+  | Build order (`--number`) | `PVTF_lAHOBKmb4s4BqjlAzho6O1Q`   | The outcome's place in the Roadmap: O1 = 1, N1–N4 = 2–5, O2–O11 = 6–15                                                                                                                                                  |
+
 - **One issue, one branch, one PR.** The PR body says `Closes #<n>`.
-- **One branch per task.** When other sessions may be active, work in your own git worktree (in Claude Code: `EnterWorktree`, under `.claude/worktrees/`). Never switch branches in the main checkout `C:\Users\Ben\widgethub` while another session may be using it.
+- **One branch per task.** When other sessions may be active, work in your own git worktree (in Claude Code: `EnterWorktree`, under `.claude/worktrees/`). Never switch branches in the main checkout `C:\Users\Ben\silas-portals` while another session may be using it.
 - **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
   - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `perf`.
   - Scope: the plugin, app or package.
@@ -74,6 +90,12 @@ The app is for one owner now. A second person later should mean packaging, not a
   1. Run `pnpm check`, plus the checks for what you touched (see "Verify a change").
   2. Run `git status`, and make sure `git diff --cached --name-only` lists nothing under `data/`, `secrets/` or `archive/`.
 - **Significant decisions get an ADR** in `docs/adr/` (copy `0000-template.md`). To change an accepted decision, write a new ADR that supersedes it.
+
+### Codex one-offs
+
+- The label `codex` marks an issue a one-off Codex can do alone; `codex: claimed` means Codex is working on it. Codex branches are `codex/<issue>-<slug>`.
+- Claude sessions never take an issue labelled `codex` and never touch a `codex/` branch. Only the owner moves an issue between Claude and Codex, by changing the label and the Agent field.
+- Each such issue carries a "For Codex" section with its scope, files and done criteria. Codex follows it and this file.
 
 ## Platform
 
