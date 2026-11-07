@@ -2,9 +2,10 @@
 // a server-side router.
 import { Gallery } from '@silas/ui/gallery'
 import { useEffect, useState } from 'react'
-import { Health, useCoreGet } from './api.ts'
+import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
 import styles from './Hub.module.css'
+import { INBOX } from './Inbox.tsx'
 import { SettingsPage } from './SettingsPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 import { WidgetsPage } from './WidgetsPage.tsx'
@@ -28,6 +29,18 @@ function Build() {
   return (
     <span className={styles.build} title={`Silas Portals ${version}${committed}`}>
       build {build.id}
+    </span>
+  )
+}
+
+/** How many proposals wait for the owner's yes (#148), after the Assistant tab; none, nothing. */
+function WaitingCount() {
+  const inbox = useCoreGet(INBOX, ProposalsView, { refetchMs: 60_000 })
+  const n = inbox.data?.pending.length ?? 0
+  if (n === 0) return null
+  return (
+    <span className={styles.navCount} title={`${String(n)} waiting in the inbox`}>
+      {n}
     </span>
   )
 }
@@ -82,6 +95,7 @@ export function Hub() {
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a key={id} href={`#/${id}`} aria-current={id === page ? 'page' : undefined}>
               {label}
+              {id === 'assistant' && <WaitingCount />}
             </a>
           ))}
         </nav>

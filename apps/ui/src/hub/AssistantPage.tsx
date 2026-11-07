@@ -30,6 +30,7 @@ import {
   type QuietMode,
 } from './api.ts'
 import styles from './Hub.module.css'
+import { InboxCard } from './Inbox.tsx'
 
 const VIEW = '/v1/assistant'
 
@@ -86,6 +87,7 @@ export function AssistantPage() {
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && draft !== undefined && (
         <>
+          <InboxCard name={view.data.settings.name} />
           <NameCard draft={draft} setDraft={setDraft} />
           <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
           <LimitsCard draft={draft} setDraft={setDraft} />

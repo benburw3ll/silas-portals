@@ -95,6 +95,10 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
 }) => {
   await page.goto('/hub.html#/assistant')
   await expect(page.getByLabel('System prompt')).toContainText('You are Silas, ')
+  // A fresh home has no proposals, so the inbox says so (#148).
+  await expect(page.getByRole('region', { name: 'Inbox' })).toContainText(
+    'No experiments waiting for your yes.',
+  )
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )

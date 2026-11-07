@@ -344,3 +344,44 @@ export const DailyView = z.object({
     }),
   ),
 })
+
+/** A proposal's states, as core's `PROPOSAL_STATES` (apps/core/src/db/schema/core.ts) has them. */
+export const PROPOSAL_STATES = [
+  'pending',
+  'approved',
+  'rejected',
+  'expired',
+  'superseded',
+  'failed',
+] as const
+
+/** One proposal as the hub sees it (core's apps/core/src/proposals/view.ts, #148). */
+export const ProposalView = z.object({
+  id: z.number(),
+  kind: z.string(),
+  portal: z.string().nullable(),
+  from: z.string(),
+  title: z.string(),
+  why: z.string(),
+  /** The one line every door shows for the change. */
+  change: z.string(),
+  payload: z.unknown(),
+  state: z.enum(PROPOSAL_STATES),
+  created: z.string(),
+  expires: z.string(),
+  decidedAt: z.string().nullable(),
+  decidedWhere: z.string().nullable(),
+  /** Why an apply failed, or a note on what applying did. */
+  reason: z.string().nullable(),
+  replaces: z.number().nullable(),
+})
+export type ProposalView = z.output<typeof ProposalView>
+
+/** GET /v1/proposals: the pending ones, soonest-expiring first, and the last 30 days. */
+export const ProposalsView = z.object({
+  pending: z.array(ProposalView),
+  history: z.array(ProposalView),
+})
+
+/** What PATCH /v1/proposals/<id> and the approve and reject routes answer. */
+export const ProposalAnswer = z.object({ proposal: ProposalView })
