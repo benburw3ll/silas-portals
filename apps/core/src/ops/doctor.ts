@@ -450,22 +450,24 @@ async function checkKeyAndData(
     } catch (err) {
       add('Secrets', 'fail', `can't be read with this master key: ${message(err)}`)
     }
-    // ADR-0021: until the recovery key is exported, the backups open only on this account.
-    const exported = await readExported(db)
-    if (exported === null) {
+    // ADR-0021: until a kept copy of the recovery key is proven, the backups may open only on
+    // this account. Only a passed "cli recovery-key check" records that (#272), not the export.
+    const checked = await readExported(db)
+    if (checked === null) {
       add(
         'Recovery key',
         'warn',
-        'never exported: until it is, the backups open only on this Windows account; run ' +
-          '"cli recovery-key export" in a terminal and keep it in a password manager',
+        'no kept copy checked yet: until one is, the backups open only on this Windows account; ' +
+          'run "cli recovery-key export" in a terminal, keep it in a password manager, then ' +
+          'test that copy with "cli recovery-key check"',
       )
-    } else if (exported.keyId !== keyIdOf(key)) {
+    } else if (checked.keyId !== keyIdOf(key)) {
       add(
         'Recovery key',
         'warn',
-        `the one exported at ${exported.at} was another key's: export this home's again`,
+        `the copy checked at ${checked.at} was another key's: export this home's, then check it`,
       )
-    } else add('Recovery key', 'ok', `exported at ${exported.at}`)
+    } else add('Recovery key', 'ok', `a kept copy passed the check at ${checked.at}`)
   }
 
   const keyName = AI_KEY_SECRETS[config.aiKey]
