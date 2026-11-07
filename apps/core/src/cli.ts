@@ -40,7 +40,8 @@ import { checkRecoveryKey, exportRecoveryKey, importRecoveryKey } from './ops/re
 import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
-import { listLayout } from './ops/layout.ts'
+import { NoMonitorsError } from './layout/tidy.ts'
+import { listLayout, tidyLayout } from './ops/layout.ts'
 import {
   adoptLegacyHome,
   adoptLegacyHomeForCli,
@@ -87,7 +88,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
                                        A running core restarts by itself a few seconds later to
                                        apply it; core's own (assistant, telegram) stay on.
-  layout list                          Each widget's lock and saved places.
+  layout list                          Each widget's lock, cluster and saved places.
+  layout tidy                          Stack the widgets down the dock edge, as the tray's Tidy
+                                       does, on the monitors the shell last reported. Locks stay.
+                                       A running shell shows it when it or core next starts.
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
@@ -259,11 +263,28 @@ async function run(args: readonly string[]): Promise<number> {
     const widgets = await listLayout(config)
     if (widgets.length === 0) console.log('No layout saved yet.')
     for (const w of widgets) {
-      console.log(`${w.widget}  ${w.locked ? 'locked' : 'unlocked'}`)
+      console.log(`${w.widget}  ${w.locked ? 'locked' : 'unlocked'}  ${w.cluster}`)
       for (const p of w.positions) {
         console.log(`  ${p.setup}  ${p.monitor}  ${String(p.x)}, ${String(p.y)}  (${p.updatedAt})`)
       }
     }
+    return 0
+  }
+
+  if (command === 'layout' && sub === 'tidy' && rest.length === 0) {
+    const result = await tidyLayout(config).catch((err: unknown) => {
+      if (err instanceof NoMonitorsError) return undefined
+      throw err
+    })
+    if (result === undefined) {
+      console.error('No monitors reported yet: start the shell once on this home.')
+      return 1
+    }
+    if (result.places.length === 0) console.log('Nothing to tidy: no widget has reported a size.')
+    for (const p of result.places) {
+      console.log(`${p.widget}  ${result.monitor}  ${String(p.x)}, ${String(p.y)}`)
+    }
+    if (result.skipped.length > 0) console.log(`Left where they are: ${result.skipped.join(', ')}`)
     return 0
   }
 

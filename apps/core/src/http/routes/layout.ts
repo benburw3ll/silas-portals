@@ -1,20 +1,62 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { ADMIN } from '../../auth/scopes.ts'
-import { Position, WidgetId, type LayoutStore } from '../../layout/store.ts'
+import {
+  Cluster,
+  Dock,
+  MAX_WIDGETS,
+  MonitorsReport,
+  Size,
+  WidgetId,
+} from '../../layout/settings.ts'
+import { LayoutError, Position, type LayoutStore } from '../../layout/store.ts'
+import { NoMonitorsError } from '../../layout/tidy.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const Lock = z.strictObject({ locked: z.boolean() })
+const ClusterBody = z.strictObject({ cluster: Cluster })
+const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).optional() })
 
 /**
- * /v1/layout (admin only: the shell): where each widget sits and whether it's locked. Widgets
- * never call these; they ask the shell, which checks and saves (apps/desktop windows.rs).
+ * /v1/layout (admin only: the shell and the hub): where each widget sits, whether it's locked,
+ * the dock and each widget's cluster, and what the shell reports about monitors and sizes.
+ * Widgets never call these; they ask the shell, which checks and saves (apps/desktop windows.rs).
+ * Nothing here moves a window: the shell moves them on the owner's command (its tray's Tidy).
  */
 export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(ADMIN))
 
-  r.get('/', async (c) => c.json({ widgets: await store.list() }))
+  r.get('/', async (c) =>
+    c.json({
+      widgets: await store.list(),
+      dock: await store.dock(),
+      monitors: await store.monitors(),
+    }),
+  )
+
+  r.put('/dock', async (c) => {
+    const body = Dock.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
+    return c.json({ dock: await store.setDock(body.data) })
+  })
+
+  r.put('/monitors', async (c) => {
+    const body = MonitorsReport.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
+    return c.json({ monitors: await store.setMonitors(body.data) })
+  })
+
+  r.post('/tidy', async (c) => {
+    const body = TidyBody.safeParse(await c.req.json().catch(() => ({})))
+    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
+    try {
+      return c.json(await store.tidy(body.data.widgets))
+    } catch (err) {
+      if (err instanceof NoMonitorsError) return c.json({ error: 'no_monitors' }, 409)
+      throw err
+    }
+  })
 
   r.put('/:widget/position', async (c) => {
     const widget = WidgetId.safeParse(c.req.param('widget'))
@@ -33,6 +75,38 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
     }
     await store.setLocked(widget.data, body.data.locked)
     return c.json({ locked: body.data.locked })
+  })
+
+  r.put('/:widget/size', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = Size.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+    }
+    try {
+      return c.json({ size: await store.setSize(widget.data, body.data) })
+    } catch (err) {
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
+
+  r.put('/:widget/cluster', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = ClusterBody.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+    }
+    try {
+      return c.json({ cluster: await store.setCluster(widget.data, body.data.cluster) })
+    } catch (err) {
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
   })
 
   return r
