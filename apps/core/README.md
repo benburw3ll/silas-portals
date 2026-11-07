@@ -57,6 +57,9 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `PATCH /v1/plugins/switches/<id>`  | admin                        | Switches a portal (`{ on }`): core restarts a few seconds later. Core's own ids get a 409, unknown ones a 404.                                                      |
 | `GET /v1/daily?from&to`            | admin                        | The daily summary (#108), newest day first: today live, past days stored, a day never built with no lines. Default: the last 7 days.                                |
 | `GET /v1/audit?limit=`             | admin                        | The call audit (#157), newest first: portals' and automations' writes and refused calls, metadata only. Default 50.                                                 |
+| `GET /v1/proposals[/<id>]`         | admin                        | The inbox (#148): pending ones and 30 days of history, or one with its events.                                                                                      |
+| `PATCH /v1/proposals/<id>`         | admin                        | Edits a pending proposal: a new one (`{ title, why, payload }`) supersedes it.                                                                                      |
+| `POST /v1/proposals/<id>/…`        | admin                        | `approve` applies it (an automation stays off unless each call is `auto`); `reject`.                                                                                |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 

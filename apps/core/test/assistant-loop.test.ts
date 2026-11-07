@@ -208,6 +208,7 @@ describe('the tool loop', () => {
       'lights_set',
       'lights_broken',
       'assistant_rules',
+      'assistant_propose',
     ])
     expect(first?.tool_choice).toEqual({ type: 'auto' })
     // Claude's turn goes back exactly as it came, then both results together.

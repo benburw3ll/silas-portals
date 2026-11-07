@@ -282,6 +282,12 @@ export async function testApp(
   })
   const secrets = await SecretStore.open(db, randomBytes(32), scrubber)
   const masters = await MasterStore.open(db)
+  const proposals = new ProposalService({
+    store: new ProposalStore(db),
+    log,
+    timeZone,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const host = new PluginHost(registry, {
     bus,
     log,
@@ -290,7 +296,10 @@ export async function testApp(
     db: db.plugins,
     secrets,
     alerts,
-    extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
+    proposals,
+    extraActions: [
+      new AssistantActions({ store: assistantStore, assistant: () => assistant, proposals }),
+    ],
     // The owner's `may`, read afresh as core does (#160: an automation's write needs `auto`).
     ownerMay: async (action) => {
       await masters.refresh()
@@ -334,12 +343,6 @@ export async function testApp(
     })
     await automations.start(delivery)
   }
-  const proposals = new ProposalService({
-    store: new ProposalStore(db),
-    log,
-    timeZone,
-    ...(opts.now === undefined ? {} : { now: opts.now }),
-  })
   proposals.register('rule', ruleKind(assistantStore))
   if (automations !== undefined) {
     proposals.register(
@@ -379,6 +382,7 @@ export async function testApp(
     masters,
     daily,
     ...(automations === undefined ? {} : { automations }),
+    proposals,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],

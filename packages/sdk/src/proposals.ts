@@ -1,0 +1,34 @@
+/** The kinds a portal may propose (#148). */
+export type ProposalKind = 'automation' | 'rule'
+
+export interface ProposalInput {
+  kind: ProposalKind
+  /** One line, at most 120 characters: what the owner sees first. */
+  title: string
+  /** One line, at most 300 characters: why the portal suggests it. */
+  why: string
+  /**
+   * Checked by core per kind: a rule is `{ text }`; an automation is
+   * `{ slug?, title, description?, spec, params? }`, as `POST /v1/automations` takes it.
+   */
+  payload: unknown
+  /** A pending proposal of this portal's that this one revises (it is superseded). */
+  replaces?: number
+}
+
+export interface ProposalReceipt {
+  id: number
+  state: string
+  expires: string
+}
+
+/**
+ * A suggestion for the owner's inbox (#148). It changes nothing until the owner presses Approve
+ * in Telegram or the hub; a portal can only propose, never approve. Core records it as this
+ * portal's (`from: portal:<id>`) whatever the input says. Rejects with an ActionError naming the
+ * code: `invalid_proposal`, `too_many_pending`, `duplicate`, `unknown_proposal` or
+ * `not_pending`.
+ */
+export interface PluginProposals {
+  propose(input: ProposalInput): Promise<ProposalReceipt>
+}

@@ -8,6 +8,7 @@ import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginLoopback } from './loopback.ts'
 import type { OwnerInfo } from './profile.ts'
+import type { PluginProposals } from './proposals.ts'
 import type { PluginSecrets } from './secrets.ts'
 
 /**
@@ -85,6 +86,8 @@ export interface PluginContext {
   readonly loopback: PluginLoopback
   /** The plugin's own alerts, sent to the owner over Telegram (ADR-0015). */
   readonly alerts: PluginAlerts
+  /** Suggestions for the owner's inbox (#148): nothing applies until the owner approves. */
+  readonly proposals: PluginProposals
   /**
    * Core's data home, for reading files that tools outside core leave there, like the Claude
    * statusline's claude-limits.json; null only in tests that don't give one. Keep the plugin's

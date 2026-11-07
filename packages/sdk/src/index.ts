@@ -174,6 +174,12 @@ export {
   type OwnerInfo,
 } from './profile.ts'
 export { SECRET_NAME, type PluginSecrets } from './secrets.ts'
+export type {
+  PluginProposals,
+  ProposalInput,
+  ProposalKind as PortalProposalKind,
+  ProposalReceipt,
+} from './proposals.ts'
 export {
   cleanStatus,
   describeStatus,
