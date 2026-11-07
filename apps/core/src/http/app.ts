@@ -25,6 +25,8 @@ import type { CallAudit } from '../plugins/audit.ts'
 import { assistantRoutes } from './routes/assistant.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { automationRoutes } from './routes/automations.ts'
+import { catalogRoutes } from './routes/catalog.ts'
+import { CatalogService } from '../catalog/service.ts'
 import { proposalRoutes } from './routes/proposals.ts'
 import type { ProposalService } from '../proposals/service.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
@@ -133,6 +135,17 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
   if (deps.audit !== undefined) v1.route('/audit', auditRoutes(deps.audit))
   if (deps.automations !== undefined) v1.route('/automations', automationRoutes(deps.automations))
+  const engine = deps.automations
+  if (engine !== undefined) {
+    // The catalog (#291) reads what the routes above already have: no deps of its own.
+    const catalog = new CatalogService({
+      registry: deps.host.registry,
+      statuses: () => deps.assistant.portals.all(),
+      mayFor: (action) => deps.host.mayFor(action),
+      engine,
+    })
+    v1.route('/catalog', catalogRoutes(catalog))
+  }
   if (deps.proposals !== undefined) v1.route('/proposals', proposalRoutes(deps.proposals))
   const masters = deps.masters
   if (masters !== undefined) {

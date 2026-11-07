@@ -108,7 +108,7 @@ export function mayOf(input: {
  * The actions the owner sets a `may` for: Silas's tools, and every write an automation may call
  * (`automatable`, #109), since the host asks `may` before an automation's write (#160).
  */
-const hasMay = (a: {
+export const hasMay = (a: {
   contract: { tool: boolean; mutates: boolean; automatable?: boolean }
 }): boolean => a.contract.tool || (a.contract.mutates && a.contract.automatable === true)
 

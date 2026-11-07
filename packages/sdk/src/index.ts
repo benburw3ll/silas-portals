@@ -45,6 +45,7 @@ export {
 } from './ai.ts'
 export {
   AUTOMATION_DAYS,
+  AUTOMATION_KINDS,
   AutomationAction,
   AutomationChoices,
   AutomationCondition,
@@ -67,6 +68,8 @@ export {
   paramValue,
   specNames,
   type AutomationDay,
+  type AutomationKind,
+  type AutomationKinds,
   type AutomationDef,
   type ConditionOp,
 } from './automation.ts'

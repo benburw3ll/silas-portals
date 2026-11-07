@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { AutomationSpec, defineAutomation, paramRefs } from './index.ts'
+import type { z } from 'zod'
+import {
+  AUTOMATION_KINDS,
+  AutomationAction,
+  AutomationCondition,
+  AutomationParam,
+  AutomationSpec,
+  AutomationTrigger,
+  CONDITION_OPS,
+  defineAutomation,
+  paramRefs,
+  type AutomationKind,
+} from './index.ts'
 
 describe('automation specs (#109)', () => {
   it("accepts the issue's examples: a doorbell after dark, and lights off at a set time", () => {
@@ -67,5 +79,27 @@ describe('automation specs (#109)', () => {
       'cooldownSeconds',
       'maxRunsPerHour',
     ])
+  })
+
+  it("describes every kind the schemas accept, and each description's example parses (#291)", () => {
+    const keysOf = (option: z.ZodType) => Object.keys((option as z.ZodObject).shape)
+    const groups: [readonly AutomationKind[], z.ZodUnion<readonly z.ZodType[]>, boolean][] = [
+      [AUTOMATION_KINDS.triggers, AutomationTrigger, false],
+      [AUTOMATION_KINDS.conditions, AutomationCondition, false],
+      [AUTOMATION_KINDS.actions, AutomationAction, false],
+      [AUTOMATION_KINDS.params, AutomationParam, true],
+    ]
+    for (const [kinds, union, typed] of groups) {
+      // A kind is told apart by its first key, or (params) by its `type`; fields are the rest.
+      const fromSchema = union.options.map((o) => {
+        const keys = keysOf(o)
+        const kind = typed ? String(((o as z.ZodObject).shape.type as z.ZodLiteral).value) : keys[0]
+        return { kind, fields: keys.filter((k) => k !== 'type').sort() }
+      })
+      const described = kinds.map((k) => ({ kind: k.kind, fields: Object.keys(k.fields).sort() }))
+      expect(described).toEqual(fromSchema)
+      for (const k of kinds) expect(union.safeParse(k.example).success, k.kind).toBe(true)
+    }
+    expect(AUTOMATION_KINDS.ops).toEqual(CONDITION_OPS)
   })
 })
