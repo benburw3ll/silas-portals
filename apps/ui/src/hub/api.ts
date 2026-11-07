@@ -113,6 +113,43 @@ export const Jobs = z.object({
   ),
 })
 
+/** A widget's cluster on the desktop (#294; core's apps/core/src/layout/settings.ts). */
+export const CLUSTERS = ['home', 'body', 'mind'] as const
+export const Cluster = z.enum(CLUSTERS)
+export type Cluster = z.infer<typeof Cluster>
+
+/** The dock (#294): which monitor and edge the widgets stack down, and the gap between them. */
+export const Dock = z.object({
+  monitor: z.string(),
+  edge: z.enum(['left', 'right']),
+  gap: z.number(),
+})
+export type Dock = z.infer<typeof Dock>
+
+/** GET /v1/layout, the parts the hub shows: clusters, the dock and the shell's monitors. */
+export const Layout = z.object({
+  widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
+  dock: Dock,
+  monitors: z
+    .object({
+      monitors: z.array(
+        z.object({
+          key: z.string(),
+          primary: z.boolean(),
+          work: z.object({ w: z.number(), h: z.number() }),
+        }),
+      ),
+    })
+    .nullable(),
+  defaultClusters: z.record(z.string(), Cluster),
+})
+export type Layout = z.infer<typeof Layout>
+
+export const DockSaved = z.object({ dock: Dock })
+export type DockSaved = z.infer<typeof DockSaved>
+export const ClusterSaved = z.object({ cluster: Cluster })
+export type ClusterSaved = z.infer<typeof ClusterSaved>
+
 export const coreKey = (path: string) => ['wb-core', path] as const
 
 /** GETs one of core's routes, cached like any query. */

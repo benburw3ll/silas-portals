@@ -102,6 +102,7 @@ describe('/v1/layout', () => {
       ],
       dock: { monitor: 'primary', edge: 'right', gap: 0 },
       monitors: null,
+      defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
     })
   })
 

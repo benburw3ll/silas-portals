@@ -197,6 +197,17 @@ describe('/v1/layout settings and tidy', () => {
     }
     expect(await t.layout.dock()).toEqual(DEFAULT_DOCK)
     expect(await t.layout.monitors()).toBeNull()
+    // The hub saves with PATCH (its client has no PUT): the same route.
+    const patched = await t.call('PATCH', '/v1/layout/dock', {
+      token: t.admin,
+      body: { monitor: 'mon-a', edge: 'left', gap: 4 },
+    })
+    expect(await patched.json()).toEqual({ dock: { monitor: 'mon-a', edge: 'left', gap: 4 } })
+    const moved = await t.call('PATCH', '/v1/layout/zorb/cluster', {
+      token: t.admin,
+      body: { cluster: 'home' },
+    })
+    expect(await moved.json()).toEqual({ cluster: 'home' })
   })
 
   it('answers 409 before a monitor report, then tidies, saves the places and keeps a lock', async () => {

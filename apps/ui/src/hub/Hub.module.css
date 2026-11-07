@@ -317,3 +317,23 @@
   font-weight: 700;
   letter-spacing: 0.12em;
 }
+
+/* A section heading (docs/design/v1-screens.md, section 1): small capitals, letter-spaced, a thin
+   rule to the right. */
+.section {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--wb-text-secondary);
+}
+
+.section::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid #2c2c35;
+}
