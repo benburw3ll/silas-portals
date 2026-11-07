@@ -31,6 +31,8 @@ import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
+import { Delivery } from '../src/events/delivery.ts'
+import { AUTOMATION_ALERT, AutomationEngine } from '../src/automations/engine.ts'
 import { createApp } from '../src/http/app.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
@@ -188,6 +190,9 @@ export interface TestApp {
   telegram: TelegramService
   telegramStore: TelegramStore
   alerts: AlertService
+  /** The automations engine and its delivery, when the test asked for them (#109). */
+  automations?: AutomationEngine
+  delivery?: Delivery
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -212,6 +217,8 @@ export async function testApp(
     respond?: FakeResponder
     /** The alerts' clock; the real one by default. */
     now?: () => Date
+    /** Starts the automations engine (#109), whose clock is `now` too. */
+    automations?: boolean
     /** Where core logs; silent by default. */
     log?: Logger
   } = {},
@@ -224,7 +231,8 @@ export async function testApp(
   const tokens = await TokenRegistry.open(db, scrubber)
   const admin = randomToken()
   tokens.addEphemeral(admin, 'shell', [ADMIN])
-  const bus = new EventBus(log)
+  // An automations test's events carry its clock, so a latest value's age follows it.
+  const bus = new EventBus(log, opts.automations === true ? opts.now : undefined)
   const profile = await ProfileStore.open(db, log)
   await profile.update({ timeZone: 'UTC' })
   const timeZone = () => profile.timeZone()
@@ -245,7 +253,8 @@ export async function testApp(
   const fakeTelegram = new FakeTelegramClient()
   const telegramStore = new TelegramStore(db)
   const alerts: AlertService = new AlertService({
-    defs: registry.alerts,
+    defs: opts.automations === true ? [...registry.alerts, AUTOMATION_ALERT] : registry.alerts,
+    ...(opts.automations === true ? { closeOnSend: [AUTOMATION_ALERT.name] } : {}),
     db,
     telegram: telegramStore,
     client: fakeTelegram,
@@ -282,6 +291,27 @@ export async function testApp(
   })
   const scheduler = new Scheduler({ db, log, scrubber, timeZone })
   for (const job of host.jobs()) await scheduler.add(job)
+  // Automations (#109), when a test asks: defaults upserted, events delivered, no job ticking.
+  let automations: AutomationEngine | undefined
+  let delivery: Delivery | undefined
+  if (opts.automations === true) {
+    delivery = new Delivery({
+      bus,
+      log,
+      retained: (topic) => registry.event(topic)?.retain ?? false,
+    })
+    automations = new AutomationEngine({
+      db,
+      registry,
+      host,
+      alerts,
+      bus,
+      profile: () => profile.get(),
+      log,
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+    })
+    await automations.start(delivery)
+  }
   const layout = new LayoutStore(db)
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
@@ -313,6 +343,7 @@ export async function testApp(
     alerts,
     masters,
     daily,
+    ...(automations === undefined ? {} : { automations }),
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
@@ -348,6 +379,8 @@ export async function testApp(
     telegram,
     telegramStore,
     alerts,
+    ...(automations === undefined ? {} : { automations }),
+    ...(delivery === undefined ? {} : { delivery }),
     fakeTelegram,
     admin,
     call,
