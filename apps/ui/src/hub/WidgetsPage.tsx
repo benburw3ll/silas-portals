@@ -1,9 +1,24 @@
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Card, Toggle } from '@silas/ui'
-import { Actions, coreKey, Jobs, Plugins, PortalSwitches, useCoreGet } from './api.ts'
+import { Button, Card, Toggle } from '@silas/ui'
+import {
+  Actions,
+  type Cluster,
+  CLUSTERS,
+  ClusterSaved,
+  coreKey,
+  type Dock,
+  DockSaved,
+  Jobs,
+  Layout,
+  Plugins,
+  PortalSwitches,
+  useCoreGet,
+} from './api.ts'
 import styles from './Hub.module.css'
+import own from './WidgetsPage.module.css'
 
 const when = (iso: string | null) => (iso === null ? 'never' : new Date(iso).toLocaleString())
 
@@ -29,6 +44,10 @@ export function WidgetsPage() {
         The plugins core has loaded. Each one with a widget gets its own window on the desktop.
       </p>
       <PortalsCard />
+      <div className={styles.grid}>
+        <ClustersCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
+        <DockCard />
+      </div>
       <div className={styles.grid}>
         <Card title="Plugins" accent="info">
           {actions.isPending && <p className={styles.muted}>Loading…</p>}
@@ -136,5 +155,212 @@ function PortalsCard() {
         </p>
       )}
     </Card>
+  )
+}
+
+const LAYOUT = '/v1/layout'
+
+/** The headings of the three clusters (docs/design/v1-screens.md, section 2). */
+const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
+
+/**
+ * The desktop widgets in their clusters (#294). The cluster sets the order the shell's Tidy
+ * stacks them in, Home at the top; moving a widget here moves nothing until the next tidy.
+ */
+function ClustersCard({ names }: { names: Map<string, string> }) {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const layout = useCoreGet(LAYOUT, Layout)
+  const plugins = useCoreGet('/v1/plugins', Plugins)
+  const save = useMutation<ClusterSaved, CoreError, { widget: string; cluster: Cluster }>({
+    mutationFn: ({ widget, cluster }) =>
+      client.request('PATCH', `${LAYOUT}/${encodeURIComponent(widget)}/cluster`, ClusterSaved, {
+        body: { cluster },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
+  })
+  const data = layout.data
+  const saved = new Map((data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
+  const clusterOf = (id: string): Cluster => saved.get(id) ?? data?.defaultClusters[id] ?? 'body'
+  const widgets = (plugins.data?.plugins ?? []).filter((p) => p.widget).map((p) => p.id)
+  return (
+    <Card title="Desktop clusters" accent="info">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      <p className={styles.muted}>
+        Tidy widgets (the tray) stacks them down the dock in this order: Home first, then Body, then
+        Mind &amp; tools.
+      </p>
+      {data !== undefined &&
+        CLUSTERS.map((c) => (
+          <section key={c} aria-label={CLUSTER_TITLE[c]}>
+            <h3 className={styles.section}>{CLUSTER_TITLE[c]}</h3>
+            <ul className={styles.list}>
+              {widgets
+                .filter((id) => clusterOf(id) === c)
+                .map((id) => {
+                  const name = names.get(id) ?? id
+                  return (
+                    <li key={id}>
+                      <span>{name}</span>
+                      <select
+                        aria-label={`Cluster for ${name}`}
+                        value={c}
+                        disabled={save.isPending}
+                        onChange={(e) => {
+                          const value = e.currentTarget.value
+                          const cluster = CLUSTERS.find((k) => k === value)
+                          if (cluster !== undefined) save.mutate({ widget: id, cluster })
+                        }}
+                      >
+                        {CLUSTERS.map((k) => (
+                          <option key={k} value={k}>
+                            {CLUSTER_TITLE[k]}
+                          </option>
+                        ))}
+                      </select>
+                    </li>
+                  )
+                })}
+            </ul>
+          </section>
+        ))}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+/**
+ * The dock (#294): the monitor, the edge and the gap the widgets stack down, on a first run, a
+ * monitor setup with no saved places, and the tray's Tidy widgets. Saving moves nothing.
+ */
+function DockCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const layout = useCoreGet(LAYOUT, Layout)
+  // Here, not in the form: the form starts over when the saved dock changes, and the "Saved"
+  // note must outlast that.
+  const save = useMutation<DockSaved, CoreError, Dock>({
+    mutationFn: (body) => client.request('PATCH', `${LAYOUT}/dock`, DockSaved, { body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
+  })
+  const data = layout.data
+  return (
+    <Card title="Dock" accent="gold">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      {layout.isPending && <p className={styles.muted}>Loading…</p>}
+      {data !== undefined && (
+        <DockForm
+          key={JSON.stringify(data.dock)}
+          dock={data.dock}
+          monitors={data.monitors?.monitors ?? []}
+          saving={save.isPending}
+          onSave={(dock) => {
+            save.mutate(dock)
+          }}
+        />
+      )}
+      {save.isSuccess && (
+        <p className={styles.ok} role="status">
+          Saved
+        </p>
+      )}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+type ReportedMonitor = NonNullable<Layout['monitors']>['monitors'][number]
+
+function DockForm({
+  dock,
+  monitors,
+  saving,
+  onSave,
+}: {
+  dock: Dock
+  monitors: ReportedMonitor[]
+  saving: boolean
+  onSave: (dock: Dock) => void
+}) {
+  const [monitor, setMonitor] = useState(dock.monitor)
+  const [edge, setEdge] = useState(dock.edge)
+  // The box's own text, so clearing it is allowed while typing; empty means no gap.
+  const [gapText, setGapText] = useState(String(dock.gap))
+  const gap = gapText.trim() === '' ? 0 : Number(gapText)
+  const gapOk = Number.isInteger(gap) && gap >= 0 && gap <= 64
+  // A docked monitor that isn't connected now still shows, so saving keeps it.
+  const known = dock.monitor === 'primary' || monitors.some((m) => m.key === dock.monitor)
+  return (
+    <form
+      className={styles.form}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (gapOk) onSave({ monitor, edge, gap })
+      }}
+    >
+      <div className={own.fields}>
+        <label className={styles.field}>
+          Monitor
+          <select
+            value={monitor}
+            onChange={(e) => {
+              setMonitor(e.currentTarget.value)
+            }}
+          >
+            <option value="primary">Primary</option>
+            {monitors.map((m, i) => (
+              <option key={m.key} value={m.key}>
+                Monitor {i + 1} · {Math.round(m.work.w)}×{Math.round(m.work.h)}
+                {m.primary ? ' (primary)' : ''}
+              </option>
+            ))}
+            {!known && <option value={dock.monitor}>A monitor not connected now</option>}
+          </select>
+        </label>
+        <label className={styles.field}>
+          Edge
+          <select
+            value={edge}
+            onChange={(e) => {
+              setEdge(e.currentTarget.value === 'left' ? 'left' : 'right')
+            }}
+          >
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </label>
+        <label className={styles.field}>
+          Gap (px)
+          <input
+            type="number"
+            min={0}
+            max={64}
+            step={1}
+            value={gapText}
+            aria-invalid={!gapOk}
+            onChange={(e) => {
+              setGapText(e.currentTarget.value)
+            }}
+          />
+        </label>
+      </div>
+      {!gapOk && <p className={styles.error}>The gap is a whole number from 0 to 64.</p>}
+      {monitors.length === 0 && (
+        <p className={styles.muted}>The shell reports monitors when it runs.</p>
+      )}
+      <div>
+        <Button type="submit" variant="primary" disabled={saving || !gapOk}>
+          Save dock
+        </Button>
+      </div>
+    </form>
   )
 }

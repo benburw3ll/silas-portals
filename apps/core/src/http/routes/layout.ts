@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ADMIN } from '../../auth/scopes.ts'
 import {
   Cluster,
+  DEFAULT_CLUSTERS,
   Dock,
   MAX_WIDGETS,
   MonitorsReport,
@@ -32,10 +33,13 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
       widgets: await store.list(),
       dock: await store.dock(),
       monitors: await store.monitors(),
+      // For a widget with nothing saved yet: its cluster is this, else body.
+      defaultClusters: DEFAULT_CLUSTERS,
     }),
   )
 
-  r.put('/dock', async (c) => {
+  // PATCH too: the hub's client sends PATCH, not PUT (@silas/sdk/client).
+  r.on(['PUT', 'PATCH'], '/dock', async (c) => {
     const body = Dock.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     return c.json({ dock: await store.setDock(body.data) })
@@ -101,7 +105,7 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
     }
   })
 
-  r.put('/:widget/cluster', async (c) => {
+  r.on(['PUT', 'PATCH'], '/:widget/cluster', async (c) => {
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = ClusterBody.safeParse(await c.req.json().catch(() => null))
     if (!widget.success || !body.success) {

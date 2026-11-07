@@ -227,6 +227,8 @@ export async function testApp(
   opts: {
     extraOrigins?: readonly string[]
     plugins?: readonly PluginDef[]
+    /** Compiled in but switched off in this home (#201): known, never run. */
+    off?: readonly PluginDef[]
     /** How the fake Claude answers. */
     respond?: FakeResponder
     /** The alerts' clock; the real one by default. */
@@ -240,7 +242,7 @@ export async function testApp(
   const log = opts.log ?? silentLogger()
   const scrubber = new Scrubber()
   const db = openDatabase(':memory:')
-  const registry = new PluginRegistry(opts.plugins ?? [examplePlugin])
+  const registry = new PluginRegistry(opts.plugins ?? [examplePlugin], opts.off)
   await migrate(db.sqlite, [CORE_MIGRATIONS, ...registry.migrationSources()])
   const tokens = await TokenRegistry.open(db, scrubber)
   const admin = randomToken()
