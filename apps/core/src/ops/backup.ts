@@ -12,6 +12,7 @@ import { decodeRecoveryKey, RecoveryKeyError } from '../backup/recovery-key.ts'
 import {
   AfterSwapError,
   FinishRefusedError,
+  onCopy,
   restore,
   RestoreError,
   type RestoreReport,
@@ -29,7 +30,7 @@ import type { Config } from '../config.ts'
 import { HomeInUseError } from '../home-lock.ts'
 import { parseBackupName } from '../db/backup.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
-import { resolvePaths } from '../paths.ts'
+import { resolvePaths, type Paths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
@@ -361,23 +362,22 @@ export function parseRestoreArgs(args: readonly string[]): RestoreArgs {
 }
 
 /**
- * The backup folder as the home's database names it, read with no pragmas and nothing written:
- * null when there is none, or the database is damaged (a full path still finds the snapshot).
+ * The backup folder as the home's database names it, read from a copy so the live files are never
+ * opened: null when there is none, or the database is damaged (a full path still finds it).
  */
-function folderOf(db: string): string | null {
-  let sqlite: DatabaseSync | null = null
-  try {
-    sqlite = new DatabaseSync(db)
-    const row = sqlite
-      .prepare("SELECT value FROM settings WHERE owner = 'core' AND key = 'backup.folder'")
-      .get()
-    const value = row === undefined ? null : (JSON.parse(String(row.value)) as unknown)
-    return typeof value === 'string' && value !== '' ? value : null
-  } catch {
-    return null
-  } finally {
-    sqlite?.close()
-  }
+async function folderOf(paths: Paths): Promise<string | null> {
+  return onCopy(paths, (file) => {
+    const sqlite = new DatabaseSync(file)
+    try {
+      const row = sqlite
+        .prepare("SELECT value FROM settings WHERE owner = 'core' AND key = 'backup.folder'")
+        .get()
+      const value = row === undefined ? null : (JSON.parse(String(row.value)) as unknown)
+      return typeof value === 'string' && value !== '' ? value : null
+    } finally {
+      sqlite.close()
+    }
+  }).catch(() => null)
 }
 
 /**
@@ -395,7 +395,7 @@ export async function restoreBackup(
   const paths = resolvePaths(config.home)
   let file: string | null = null
   if (args.snapshot !== null && !(await exists(paths.restoreMarker))) {
-    const folder = (await exists(paths.db)) ? folderOf(paths.db) : null
+    const folder = (await exists(paths.db)) ? await folderOf(paths) : null
     file = await findSnapshot(config, args.snapshot, folder)
   }
   await mkdir(paths.home, { recursive: true })

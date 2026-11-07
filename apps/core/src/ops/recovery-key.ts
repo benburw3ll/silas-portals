@@ -67,12 +67,14 @@ export async function checkRecoveryKey(
   }
   const home = keyIdOf(current)
   if (home !== keyId) return { keyId, home, recorded: false }
-  const recorded = await withDatabase(config, (db) =>
-    writeExported(db, { at: new Date().toISOString(), keyId }),
-  ).then(
-    () => true,
-    () => false,
-  )
+  // Written only into a database whose b-trees check: quick_check is enough to know the pages a
+  // one-row write walks are whole, and a damaged home is left exactly as it is for its restore.
+  const recorded = await withDatabase(config, async (db) => {
+    const check = db.sqlite.prepare('PRAGMA quick_check').all()
+    if (check.length !== 1 || Object.values(check[0] ?? {})[0] !== 'ok') return false
+    await writeExported(db, { at: new Date().toISOString(), keyId })
+    return true
+  }).catch(() => false)
   return { keyId, home, recorded }
 }
 

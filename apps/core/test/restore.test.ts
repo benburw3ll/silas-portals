@@ -24,7 +24,7 @@ import { startCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { restoreBackup } from '../src/ops/backup.ts'
+import { listBackups, restoreBackup, verifyBackup } from '../src/ops/backup.ts'
 import { withDatabase } from '../src/ops/database.ts'
 import { doctor } from '../src/ops/doctor.ts'
 import { adoptLegacyHomeForCli, type Keyring } from '../src/ops/legacy-home.ts'
@@ -182,8 +182,10 @@ describe('the restore drill', () => {
     expect(keyIdOf(b.key)).not.toBe(keyIdOf(a.key))
 
     const report = await restore(input(b, file, a))
-    expect(report).toMatchObject({ secrets: 1, blobs: 1, leftOut: [], safety: null })
+    expect(report).toMatchObject({ secrets: 1, blobs: 1, leftOut: [] })
     expect(report.previousKeyId).toBe(keyIdOf(b.key))
+    // Even a home with nothing of the owner's is sealed into a safety snapshot first.
+    expect(report.safety).toMatch(/-prerestore\.snapshot$/)
 
     // The key travelled with the data; B's own is kept under its id, never lost.
     const keys = fileStore(b.home)
@@ -215,6 +217,14 @@ describe('the restore drill', () => {
     const [safety] = await listSnapshots(b.paths.backups, [b.key])
     expect(safety?.manifest?.kind).toBe('prerestore')
     expect((await readBack(b, a.key)).settings).toContain(NOTE)
+    // The command line's list and verify open it too, with the earlier key the keyring keeps.
+    const config = testConfig(b.home)
+    const listed = (await listBackups(config)).places.flatMap((p) => p.snapshots)
+    expect(listed.find((s) => s.name === report.safety)).toMatchObject({
+      foreign: false,
+      missing: 0,
+    })
+    await expect(verifyBackup(config, report.safety ?? '')).resolves.toMatchObject({ missing: [] })
   })
 
   it('blocks the home after a cut-off swap, and running restore again finishes it', async () => {
@@ -241,29 +251,38 @@ describe('the restore drill', () => {
     expect((await readBack(b, a.key)).secret).toBe(SECRET)
   })
 
-  it('refuses to finish when the swap could not have happened, and changes nothing', async () => {
-    const a = await makeHome('a', NOTE)
-    const file = await backedUp(a)
-    const b = await makeHome('b', 'other-note-0042')
-    const cut: RestoreInput = {
-      ...input(b, file, a),
-      replace: true,
-      interrupt: (step) => {
-        if (step === 'keys') throw new Error('power cut')
-      },
-    }
-    await expect(restore(cut)).rejects.toThrow('power cut')
-    // The staging folder is lost (deleted by hand), so the restored database never moved in.
-    const marker = JSON.parse(await readFile(b.paths.restoreMarker, 'utf8')) as { staging: string }
-    await rm(join(workDirOf(b.paths), marker.staging), { recursive: true, force: true })
-    const before = await readFile(b.paths.db)
+  it.each(['another home', 'this home'] as const)(
+    "refuses to finish a swap that didn't happen (a backup of %s), and puts the key back",
+    async (from) => {
+      const b = await startedOnce('b')
+      const a = from === 'this home' ? b : await makeHome('a', NOTE)
+      const file = await backedUp(a)
+      const cut: RestoreInput = {
+        ...input(b, file, a),
+        replace: true,
+        interrupt: (step) => {
+          if (step === 'keys') throw new Error('power cut')
+        },
+      }
+      await expect(restore(cut)).rejects.toThrow('power cut')
+      // The staging folder is lost (deleted by hand), so the restored database never moved in.
+      const marker = JSON.parse(await readFile(b.paths.restoreMarker, 'utf8')) as {
+        staging: string
+      }
+      await rm(join(workDirOf(b.paths), marker.staging), { recursive: true, force: true })
+      const before = await readFile(b.paths.db)
 
-    await expect(restore(input(b, null, null))).rejects.toThrow(
-      /can't be finished.*isn't the restored one/,
-    )
-    expect(existsSync(b.paths.restoreMarker)).toBe(true)
-    expect((await readFile(b.paths.db)).equals(before)).toBe(true)
-  })
+      await expect(restore(input(b, null, null))).rejects.toThrow(
+        /can't be finished.*isn't the one the restore staged/,
+      )
+      expect(existsSync(b.paths.restoreMarker)).toBe(true)
+      expect((await readFile(b.paths.db)).equals(before)).toBe(true)
+      // The home's key is the one its database is under again; the backup's stays kept.
+      const keys = fileStore(b.home)
+      expect((await keys.current())?.equals(b.key)).toBe(true)
+      expect((await keys.byId(keyIdOf(a.key)))?.equals(a.key)).toBe(true)
+    },
+  )
 
   it.each(['unopenable', 'integrity'] as const)(
     'replaces a home whose database is damaged (%s) in the system key store, keeping its files',
