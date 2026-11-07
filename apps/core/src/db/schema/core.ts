@@ -258,3 +258,35 @@ export const callAudit = sqliteTable(
   },
   (t) => [index('call_audit_at').on(t.at)],
 )
+
+/**
+ * Automations (#109): trigger → conditions → actions, run by core with no AI. A portal's
+ * defaults (`source` "default") are upserted at each start: code owns the spec, the owner's
+ * switch and params are kept. The owner's own (`core.<slug>`, "owner") come from the API, and
+ * approved proposals (#148) add "proposal" ones. Inputs and params are plain JSON and never hold
+ * a credential. The table's class is `general` (ADR-0020 rule 8).
+ */
+export const automations = sqliteTable(
+  'automations',
+  {
+    /** A short number for Telegram buttons (#159). */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "<plugin>.<name>" for a default, "core.<slug>" for the owner's own. */
+    key: text('key').notNull(),
+    /** The plugin's id, or "core". */
+    owner: text('owner').notNull(),
+    source: text('source', { enum: ['default', 'owner', 'proposal'] }).notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    spec: text('spec', { mode: 'json' }).notNull(),
+    /** The owner's param values; a missing one falls back to its default. */
+    params: text('params', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+    on: integer('on', { mode: 'boolean' }).notNull().default(false),
+    /** A default its portal no longer ships: kept, off. */
+    gone: integer('gone', { mode: 'boolean' }).notNull().default(false),
+    lastFiredAt: text('last_fired_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('automations_key').on(t.key)],
+)

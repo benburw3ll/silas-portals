@@ -122,6 +122,8 @@ export const connect = defineAction({
   input: z.object({}),
   output: z.object({ connected: z.boolean(), message: z.string() }),
   mutates: true,
+  // A browser sign-in, for the owner alone (#109).
+  automatable: false,
   tool: false,
   timeoutMs: 11 * 60_000,
 })

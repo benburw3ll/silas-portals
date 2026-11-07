@@ -21,6 +21,7 @@ import {
   setDelivery,
   showDelivery,
 } from './ops/alerts.ts'
+import { automationsCommand } from './ops/automations.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import {
   backupFolder,
@@ -96,6 +97,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        Show or change, for every alert: quiet=22:00-07:00 or
                                        none, perHour=<n> or none (the rest go in one summary),
                                        expiry=<minutes> for a failed alert's one retry (30).
+  automations list | on <id> | off <id> | set <id> <param>=<value>...
+                                       Each automation; switch one, or set its params (#109).
   masters list                         Each portal master: goals set, ask and never actions.
   masters show <id>                    One master's wants, may per action and nudges.
   masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,
@@ -308,6 +311,7 @@ async function run(args: readonly string[]): Promise<number> {
     return 0
   }
 
+  if (command === 'automations') return await automationsCommand(config, sub, rest)
   if (command === 'masters' && sub === 'list' && rest.length === 0) {
     const masters = await listMasters(config)
     if (masters.length === 0) console.log('No portal has a master.')
