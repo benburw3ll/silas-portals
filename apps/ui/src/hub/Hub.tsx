@@ -4,6 +4,7 @@ import { Gallery } from '@silas/ui/gallery'
 import { useEffect, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
+import { AutomationsPage } from './AutomationsPage.tsx'
 import styles from './Hub.module.css'
 import { INBOX } from './Inbox.tsx'
 import { SettingsPage } from './SettingsPage.tsx'
@@ -13,6 +14,7 @@ import { WidgetsPage } from './WidgetsPage.tsx'
 const PAGES = {
   widgets: { label: 'Widgets', Page: WidgetsPage },
   usage: { label: 'Usage', Page: UsagePage },
+  automations: { label: 'Automations', Page: AutomationsPage },
   assistant: { label: 'Assistant', Page: AssistantPage },
   settings: { label: 'Settings', Page: SettingsPage },
   gallery: { label: 'Design', Page: Gallery },

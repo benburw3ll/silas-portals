@@ -1,0 +1,246 @@
+// @vitest-environment jsdom
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AutomationView } from './api.ts'
+import { AutomationsPage } from './AutomationsPage.tsx'
+
+/** A synthetic automation, as GET /v1/automations answers once core adds #159's fields. */
+const auto = (over: Partial<AutomationView>): AutomationView => ({
+  n: 1,
+  id: 'zorbulon.glow',
+  owner: 'zorbulon',
+  source: 'default',
+  title: 'Zorbulon glow',
+  description: '',
+  spec: { trigger: { event: 'zorbulon.rang' }, conditions: [], params: {} },
+  params: {},
+  values: {},
+  on: false,
+  gone: false,
+  running: false,
+  skips: { condition: 0, cooldown: 0, hourly: 0, global: 0, running: 0 },
+  lastSkipAt: null,
+  lastSkipReason: null,
+  warnings: [],
+  summary: 'When the zorbulon rings: glow a room',
+  available: true,
+  reason: null,
+  lastRun: null,
+  choicesFrom: {},
+  ...over,
+})
+
+function fakeCore(automations: AutomationView[]) {
+  const list = structuredClone(automations)
+  const calls: { method: string; path: string; body: unknown }[] = []
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const method = init?.method ?? 'GET'
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    const path = url.pathname
+    calls.push({ method, path: path + url.search, body })
+    if (path === '/v1/automations' && method === 'GET')
+      return Promise.resolve(json({ automations: list }))
+    if (path === '/v1/plugins') {
+      return Promise.resolve(
+        json({ plugins: [{ id: 'zorbulon', name: 'Example Portal', widget: true }] }),
+      )
+    }
+    if (path === '/v1/layout') {
+      return Promise.resolve(
+        json({
+          widgets: [],
+          dock: { monitor: 'm', edge: 'right', gap: 8 },
+          monitors: null,
+          defaultClusters: { zorbulon: 'home' },
+        }),
+      )
+    }
+    if (path === '/v1/actions/zorbulon.rooms' && method === 'POST') {
+      return Promise.resolve(
+        json({
+          output: {
+            choices: [
+              { id: 'r1', label: 'Attic' },
+              { id: 'r2', label: 'Cellar' },
+            ],
+          },
+        }),
+      )
+    }
+    const m = /^\/v1\/automations\/([^/]+)(\/.*)?$/.exec(path)
+    const a = list.find((x) => x.id === decodeURIComponent(m?.[1] ?? ''))
+    if (a !== undefined && m?.[2] === '/dry-run') {
+      return Promise.resolve(
+        json({
+          problems: [],
+          conditions: [{ at: 'conditions.0', holds: false, why: 'the sun is up' }],
+          verdict: { fires: false, reason: 'a condition does not hold', warnings: [] },
+        }),
+      )
+    }
+    if (a !== undefined && m?.[2] === '/runs') {
+      return Promise.resolve(
+        json({
+          runs: [
+            {
+              at: '2026-11-03T12:00:00.000Z',
+              trigger: 'event',
+              topic: 'zorbulon.rang',
+              outcome: 'failed',
+              actions: [{ name: 'zorbulon.glow', outcome: 'refused', ms: 3 }],
+            },
+            {
+              at: '2026-11-02T12:00:00.000Z',
+              trigger: 'event',
+              topic: null,
+              outcome: 'done',
+              actions: [],
+            },
+          ],
+        }),
+      )
+    }
+    if (a !== undefined && m?.[2] === undefined && method === 'PATCH') {
+      const patch = body as { on?: boolean; params?: Record<string, unknown> }
+      if (patch.on !== undefined) a.on = patch.on
+      a.params = { ...a.params, ...patch.params }
+      a.values = { ...a.values, ...patch.params }
+      return Promise.resolve(json(a))
+    }
+    if (a !== undefined && m?.[2] === undefined && method === 'DELETE') {
+      list.splice(list.indexOf(a), 1)
+      return Promise.resolve(json({ deleted: true }))
+    }
+    return Promise.resolve(json({ error: 'not_found' }, 404))
+  }
+  const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+  const sent = (method: string) => calls.filter((c) => c.method === method)
+  return { client, calls, sent }
+}
+
+afterEach(() => {
+  cleanup()
+})
+
+function show(automations: AutomationView[]) {
+  const core = fakeCore(automations)
+  render(
+    <CoreProvider client={core.client}>
+      <AutomationsPage />
+    </CoreProvider>,
+  )
+  return core
+}
+
+const open = async (title: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: title }))
+}
+
+describe('the Automations page', () => {
+  it("groups a portal's automations under its cluster and name, and the owner's under Yours", async () => {
+    show([
+      auto({}),
+      auto({ n: 2, id: 'core.mine', owner: 'core', source: 'owner', title: 'My zorb' }),
+    ])
+    const home = await screen.findByRole('region', { name: 'Home' })
+    const portal = within(home).getByRole('region', { name: 'Example Portal' })
+    expect(within(portal).getByText('Zorbulon glow')).toBeTruthy()
+    expect(within(portal).getByText('When the zorbulon rings: glow a room')).toBeTruthy()
+    const yours = screen.getByRole('region', { name: 'Yours' })
+    expect(within(yours).getByText('My zorb')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Body' })).toBeNull()
+  })
+
+  it('switches one at once, and keeps an unavailable one off with its reason', async () => {
+    const core = show([
+      auto({}),
+      auto({
+        n: 2,
+        id: 'zorbulon.dusk',
+        title: 'Zorbulon dusk',
+        available: false,
+        reason: 'Needs a location for sunset. Set it in Settings.',
+        spec: { trigger: { sun: 'sunset' }, conditions: [], params: {} },
+      }),
+    ])
+    const dusk = await screen.findByRole('switch', { name: 'Zorbulon dusk' })
+    expect((dusk as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('Unavailable')).toBeTruthy()
+    expect(screen.getAllByRole('link', { name: 'Settings' }).length).toBeGreaterThan(0)
+    expect(screen.getByText(/A sun automation needs a location/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: 'Zorbulon glow' }))
+    await waitFor(() => {
+      expect(core.sent('PATCH')).toEqual([
+        { method: 'PATCH', path: '/v1/automations/zorbulon.glow', body: { on: true } },
+      ])
+    })
+  })
+
+  it('fills a choice param from its `from` action and saves the pick', async () => {
+    const core = show([
+      auto({
+        spec: {
+          trigger: { event: 'zorbulon.rang' },
+          conditions: [],
+          params: { room: { type: 'choice', label: 'Room', from: 'zorbulon.rooms' } },
+        },
+        choicesFrom: { room: 'zorbulon.rooms' },
+      }),
+    ])
+    await open('Zorbulon glow')
+    const room = await screen.findByRole('combobox', { name: 'Room' })
+    await screen.findByRole('option', { name: 'Cellar' })
+    expect(core.sent('POST')).toContainEqual({
+      method: 'POST',
+      path: '/v1/actions/zorbulon.rooms',
+      body: {},
+    })
+    fireEvent.change(room, { target: { value: 'r2' } })
+    await waitFor(() => {
+      expect(core.sent('PATCH').map((c) => c.body)).toEqual([{ params: { room: 'r2' } }])
+    })
+    expect(await screen.findByText('Saved')).toBeTruthy()
+  })
+
+  it('shows the dry run after the click, and the run log only on demand', async () => {
+    const core = show([auto({})])
+    await open('Zorbulon glow')
+    fireEvent.click(screen.getByRole('button', { name: /Dry run/ }))
+    const dry = await screen.findByLabelText('Dry run result')
+    expect(within(dry).getByText(/would not run now: a condition does not hold/)).toBeTruthy()
+    expect(within(dry).getByText(/the sun is up/)).toBeTruthy()
+    expect(core.calls.some((c) => c.path.includes('/runs'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Run history' }))
+    const runs = await screen.findByRole('list', { name: 'Run history' })
+    const rows = within(runs).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.textContent).toMatch(/Failed.*zorbulon\.glow refused/)
+    expect(rows[1]?.textContent).toMatch(/Success/)
+    expect(core.calls.some((c) => c.path === '/v1/automations/zorbulon.glow/runs?limit=20')).toBe(
+      true,
+    )
+  })
+
+  it("asks once before deleting the owner's own, then calls DELETE", async () => {
+    const core = show([auto({ id: 'core.mine', owner: 'core', source: 'owner', title: 'My zorb' })])
+    await open('My zorb')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(core.sent('DELETE')).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
+    await waitFor(() => {
+      expect(core.sent('DELETE').map((c) => c.path)).toEqual(['/v1/automations/core.mine'])
+    })
+    expect(await screen.findByText('No contraptions running yet.')).toBeTruthy()
+  })
+
+  it("offers no Delete for a portal's default", async () => {
+    show([auto({})])
+    await open('Zorbulon glow')
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+})

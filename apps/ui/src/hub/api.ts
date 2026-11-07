@@ -431,3 +431,91 @@ export const ProposalsView = z.object({
 
 /** What PATCH /v1/proposals/<id> and the approve and reject routes answer. */
 export const ProposalAnswer = z.object({ proposal: ProposalView })
+
+/** One of an automation's params, as its spec defines it (packages/sdk's `AutomationParam`). */
+export const AutomationParamDef = z.object({
+  type: z.enum(['number', 'boolean', 'time', 'choice']),
+  label: z.string(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  from: z.string().optional(),
+  required: z.boolean().optional(),
+})
+export type AutomationParamDef = z.output<typeof AutomationParamDef>
+
+/** A run's outcomes, as core's `RunOutcome` (apps/core/src/automations/store.ts) has them. */
+export const RUN_OUTCOMES = ['done', 'failed', 'loop', 'timeout'] as const
+export type RunOutcome = (typeof RUN_OUTCOMES)[number]
+
+/**
+ * GET /v1/automations (admins only, #109): each automation with its one-line summary, whether it
+ * can run and why not, and its last run (#159).
+ */
+export const AutomationView = z.object({
+  /** The short number Telegram's buttons carry. */
+  n: z.number(),
+  id: z.string(),
+  owner: z.string(),
+  /** `owner` and `proposal`: made by the owner, so they can be deleted. */
+  source: z.enum(['default', 'owner', 'proposal']),
+  title: z.string(),
+  description: z.string(),
+  /** Null when the stored spec no longer parses. */
+  spec: z
+    .looseObject({
+      trigger: z.record(z.string(), z.unknown()),
+      conditions: z.array(z.record(z.string(), z.unknown())).optional(),
+      params: z.record(z.string(), AutomationParamDef),
+    })
+    .nullable(),
+  /** The owner's own values, and the values that apply (theirs that fit, else the defaults). */
+  params: z.record(z.string(), z.unknown()),
+  values: z.record(z.string(), z.unknown()),
+  on: z.boolean(),
+  /** A default its portal no longer ships. */
+  gone: z.boolean(),
+  running: z.boolean(),
+  skips: z.record(z.string(), z.number()),
+  lastSkipAt: z.string().nullable(),
+  lastSkipReason: z.string().nullable(),
+  warnings: z.array(z.string()),
+  summary: z.string(),
+  available: z.boolean(),
+  reason: z.string().nullable(),
+  lastRun: z.object({ at: z.string(), outcome: z.enum(RUN_OUTCOMES) }).nullable(),
+  /** Each choice param's read-only `from` action, as core checked it. */
+  choicesFrom: z.record(z.string(), z.string()),
+})
+export type AutomationView = z.output<typeof AutomationView>
+export const AutomationsView = z.object({ automations: z.array(AutomationView) })
+
+/** GET /v1/automations/<id>/runs?limit= (#158): metadata only, newest first. */
+export const AutomationRuns = z.object({
+  runs: z.array(
+    z.object({
+      at: z.string(),
+      trigger: z.string(),
+      topic: z.string().nullable(),
+      outcome: z.enum(RUN_OUTCOMES),
+      actions: z.array(z.looseObject({ name: z.string(), outcome: z.string() })),
+    }),
+  ),
+})
+export type AutomationRuns = z.output<typeof AutomationRuns>
+
+/** POST /v1/automations/<id>/dry-run (#158): what would happen if the trigger came now. */
+export const AutomationDryRun = z.object({
+  problems: z.array(z.string()),
+  conditions: z.array(z.object({ at: z.string(), holds: z.boolean(), why: z.string().optional() })),
+  verdict: z.object({
+    fires: z.boolean(),
+    reason: z.string().optional(),
+    warnings: z.array(z.string()),
+  }),
+})
+export type AutomationDryRun = z.output<typeof AutomationDryRun>
+
+/** What a choice param's `from` action answers, through POST /v1/actions/<name>. */
+export const ChoicesOutput = z.object({
+  output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
+})
