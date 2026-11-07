@@ -79,6 +79,13 @@ const raise = defineAction({
   input: z.object({}),
   output: z.object({ status: z.string() }),
 })
+const signIn = defineAction({
+  name: 'zorbulon.signIn',
+  description: 'A synthetic sign-in.',
+  input: z.object({}),
+  output: z.object({ ok: z.boolean() }),
+  automatable: false,
+})
 
 const zorbulon = (extra: Partial<Parameters<typeof definePlugin>[0]> = {}): PluginDef =>
   definePlugin({
@@ -89,6 +96,8 @@ const zorbulon = (extra: Partial<Parameters<typeof definePlugin>[0]> = {}): Plug
       description: 'A synthetic portal.',
       apiVersion: SDK_API_VERSION,
     }),
+    alerts: [ping],
+    ...extra,
     actions: [
       implement(raise, async (_input, ctx) => ({
         status: await ctx.alerts.raise(ping, 'k1', {
@@ -96,9 +105,8 @@ const zorbulon = (extra: Partial<Parameters<typeof definePlugin>[0]> = {}): Plug
           buttons: [[{ text: 'OK', id: 'ok' }]],
         }),
       })),
+      implement(signIn, () => ({ ok: true })),
     ],
-    alerts: [ping],
-    ...extra,
   })
 
 describe('core.alertAnswered', () => {
@@ -130,6 +138,15 @@ describe('a portal’s default automations', () => {
       actions: [{ call: 'zorbulon.raise' }],
     })
     expect(new PluginRegistry([zorbulon({ automations: [fine] })]).automations).toHaveLength(1)
+    // Core's own events count once the manifest listens to them.
+    const onAnswer = auto({
+      trigger: { event: 'core.alertAnswered' },
+      actions: [{ alert: { text: 'x' } }],
+    })
+    const listening = zorbulon({ automations: [onAnswer] })
+    const manifest = { ...listening.manifest, listens: ['core.alertAnswered'] }
+    expect(new PluginRegistry([{ ...listening, manifest }]).automations).toHaveLength(1)
+    expect(() => new PluginRegistry([listening])).toThrow(/"listens" first/)
     const cases: [PluginDef['automations'][number], RegExp][] = [
       [
         auto({ trigger: { at: '07:00' }, actions: [{ call: 'zorbulon.raise' }] }, 'other.x'),
@@ -146,6 +163,21 @@ describe('a portal’s default automations', () => {
       [
         auto({ trigger: { at: '07:00' }, actions: [{ call: 'zorbulon.nothing' }] }),
         /isn't its action/,
+      ],
+      [
+        auto({ trigger: { at: '07:00' }, actions: [{ call: 'zorbulon.signIn' }] }),
+        /actions\.0\.call: "zorbulon\.signIn" is marked automatable: false/,
+      ],
+      [
+        auto({ trigger: { event: 'zorbulon.ding' }, actions: [{ call: 'zorbulon.raise' }] }),
+        /trigger\.event: "zorbulon\.ding" isn't its event/,
+      ],
+      [
+        auto({
+          trigger: { answer: { alert: 'glowlamp.warn' } },
+          actions: [{ alert: { text: 'x' } }],
+        }),
+        /trigger\.answer\.alert: "glowlamp\.warn" isn't one of its alerts/,
       ],
     ]
     for (const [def, problem] of cases) {

@@ -36,6 +36,18 @@ describe('automation specs (#109)', () => {
       actions: [{ alert: { text: 'x' } }],
     })
     expect(notList.success).toBe(false)
+    expect(notList.error?.issues[0]?.path).toEqual(['conditions', 0, 'value'])
+    expect(notList.error?.issues[0]?.message).toBe('"in" takes a list')
+
+    const unknownParam = AutomationSpec.safeParse({
+      trigger: { sun: 'sunrise', offsetMinutes: { param: 'early' } },
+      actions: [{ call: 'glowlamp.setOn', input: { lamp: { param: 'nope' } } }],
+      params: { early: { type: 'time', label: 'Early' } },
+    })
+    expect(unknownParam.error?.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+      ['trigger.offsetMinutes', '"early" must be a number param'],
+      ['actions.0.input.lamp', 'no param "nope"'],
+    ])
 
     expect(() =>
       defineAutomation({

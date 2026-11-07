@@ -71,7 +71,7 @@ export const AutomationTrigger = z.union([
 ])
 export type AutomationTrigger = z.output<typeof AutomationTrigger>
 
-const compares = <T extends { op: ConditionOp; value: unknown }>(c: T, ctx: z.RefinementCtx) => {
+const compares = (c: { op: ConditionOp; value: unknown }, ctx: z.RefinementCtx) => {
   if (isParamRef(c.value)) return
   const list = Array.isArray(c.value)
   if (c.op === 'in' && !list) {
@@ -208,16 +208,47 @@ export function paramValue(param: {
 }
 
 /** Trigger → conditions → actions, with the params the owner sets. */
-export const AutomationSpec = z.strictObject({
-  trigger: AutomationTrigger,
-  conditions: z.array(AutomationCondition).max(MAX_AUTOMATION_ITEMS).default([]),
-  actions: z.array(AutomationAction).min(1).max(MAX_AUTOMATION_ITEMS),
-  params: z
-    .record(z.string().regex(PARAM_NAME), AutomationParam)
-    .refine((p) => Object.keys(p).length <= MAX_AUTOMATION_ITEMS, 'at most 10 params')
-    .default({}),
-})
+export const AutomationSpec = z
+  .strictObject({
+    trigger: AutomationTrigger,
+    conditions: z.array(AutomationCondition).max(MAX_AUTOMATION_ITEMS).default([]),
+    actions: z.array(AutomationAction).min(1).max(MAX_AUTOMATION_ITEMS),
+    params: z
+      .record(z.string().regex(PARAM_NAME), AutomationParam)
+      .refine((p) => Object.keys(p).length <= MAX_AUTOMATION_ITEMS, 'at most 10 params')
+      .default({}),
+  })
+  .superRefine((spec, ctx) => {
+    // Each `{ param }` names one of its params, of a type that fits where it stands.
+    const fits: Record<string, string> = { at: 'time', between: 'time', offsetMinutes: 'number' }
+    for (const { param, at } of refsIn(
+      { trigger: spec.trigger, conditions: spec.conditions, actions: spec.actions },
+      '',
+    )) {
+      const def = spec.params[param]
+      const path = at.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p))
+      if (def === undefined) {
+        ctx.addIssue({ code: 'custom', path, message: `no param "${param}"` })
+        continue
+      }
+      const want = Object.entries(fits).find(([field]) => path.includes(field))?.[1]
+      if (want !== undefined && def.type !== want) {
+        ctx.addIssue({ code: 'custom', path, message: `"${param}" must be a ${want} param` })
+      }
+    }
+  })
 export type AutomationSpec = z.output<typeof AutomationSpec>
+
+/** Every `{ param }` under `v`, with its dot path. */
+function refsIn(v: unknown, at: string): { param: string; at: string }[] {
+  if (isParamRef(v)) return [{ param: v.param, at }]
+  const join = (k: string) => (at === '' ? k : `${at}.${k}`)
+  if (Array.isArray(v)) return v.flatMap((x, i) => refsIn(x, join(String(i))))
+  if (typeof v === 'object' && v !== null) {
+    return Object.entries(v).flatMap(([k, x]) => refsIn(x, join(k)))
+  }
+  return []
+}
 
 /** A portal's default automation: off until the owner switches it on. */
 export interface AutomationDef {
@@ -244,24 +275,8 @@ export function defineAutomation(def: {
 }
 
 /** Every `{ param }` a spec refers to, with where (for checks and error messages). */
-export function paramRefs(spec: AutomationSpec): { param: string; at: string }[] {
-  const found: { param: string; at: string }[] = []
-  const walk = (v: unknown, at: string): void => {
-    if (isParamRef(v)) {
-      found.push({ param: v.param, at })
-    } else if (Array.isArray(v)) {
-      v.forEach((x, i) => {
-        walk(x, `${at}.${String(i)}`)
-      })
-    } else if (typeof v === 'object' && v !== null) {
-      for (const [k, x] of Object.entries(v)) walk(x, at === '' ? k : `${at}.${k}`)
-    }
-  }
-  walk(spec.trigger, 'trigger')
-  walk(spec.conditions, 'conditions')
-  walk(spec.actions, 'actions')
-  return found
-}
+export const paramRefs = (spec: AutomationSpec): { param: string; at: string }[] =>
+  refsIn({ trigger: spec.trigger, conditions: spec.conditions, actions: spec.actions }, '')
 
 /** The topics and actions a spec names, for the registry's and core's checks. */
 export function specNames(spec: AutomationSpec): {
