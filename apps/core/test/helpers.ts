@@ -79,6 +79,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     localAppData: null,
     port: 0,
     logLevel: 'warn',
+    logRetentionDays: 14,
     lifeline: 'none',
     allowedOrigins: APP_ORIGINS,
     keyProvider: 'file',

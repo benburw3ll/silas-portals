@@ -16,6 +16,7 @@ describe('loadConfig', () => {
       localAppData: null,
       port: 0,
       logLevel: 'info',
+      logRetentionDays: 14,
       lifeline: 'none',
       allowedOrigins: APP_ORIGINS,
       keyProvider: 'keyring',
@@ -147,6 +148,19 @@ describe('config.json in the data home', () => {
     const home = homeWith(String.fromCharCode(0xfeff) + JSON.stringify({ logLevel: 'debug' }))
     expect(loadConfig({ SILAS_HOME: home }).logLevel).toBe('debug')
     expect(loadConfig({ SILAS_HOME: home, SILAS_LOG_LEVEL: 'warn' }).logLevel).toBe('warn')
+  })
+
+  it('sets the log retention from the file or the environment, 1 to 365 days (#298)', () => {
+    const home = homeWith(JSON.stringify({ logRetentionDays: 30 }))
+    expect(loadConfig({ SILAS_HOME: home }).logRetentionDays).toBe(30)
+    expect(loadConfig({ SILAS_HOME: home, SILAS_LOG_RETENTION_DAYS: '7' }).logRetentionDays).toBe(7)
+    for (const bad of [0, -1, 366, 1.5, 'NaN', '', 'all', true]) {
+      const badHome = homeWith(JSON.stringify({ logRetentionDays: bad }))
+      expect(() => loadConfig({ SILAS_HOME: badHome })).toThrow(ConfigError)
+    }
+    expect(() => loadConfig({ SILAS_HOME: HOME, SILAS_LOG_RETENTION_DAYS: '0' })).toThrow(
+      /SILAS_LOG_RETENTION_DAYS/,
+    )
   })
 
   it('is optional', () => {
