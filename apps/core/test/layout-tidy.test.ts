@@ -199,6 +199,30 @@ describe('/v1/layout settings and tidy', () => {
     expect(await t.layout.monitors()).toBeNull()
   })
 
+  it('takes PATCH for the dock and a cluster too (the hub’s client), admin only, moving nothing', async () => {
+    const t = await testApp()
+    await t.layout.savePosition('zorb', { setup: 'setup-1', monitor: 'mon-a', x: 40, y: 50 })
+    const widget = t.tokens.createEphemeral('window:example', ['plugin:example'])
+    const refused = await t.call('PATCH', '/v1/layout/dock', {
+      token: widget.token,
+      body: DEFAULT_DOCK,
+    })
+    expect(refused.status).toBe(403)
+    const patched = await t.call('PATCH', '/v1/layout/dock', {
+      token: t.admin,
+      body: { monitor: 'mon-a', edge: 'left', gap: 4 },
+    })
+    expect(await patched.json()).toEqual({ dock: { monitor: 'mon-a', edge: 'left', gap: 4 } })
+    const moved = await t.call('PATCH', '/v1/layout/zorb/cluster', {
+      token: t.admin,
+      body: { cluster: 'home' },
+    })
+    expect(await moved.json()).toEqual({ cluster: 'home' })
+    expect(await t.layout.positions('zorb')).toEqual([
+      expect.objectContaining({ setup: 'setup-1', x: 40, y: 50 }),
+    ])
+  })
+
   it('answers 409 before a monitor report, then tidies, saves the places and keeps a lock', async () => {
     const t = await testApp()
     const post = () => t.call('POST', '/v1/layout/tidy', { token: t.admin, body: {} })
