@@ -1,0 +1,158 @@
+// What the hub and Telegram say about an automation (#159), with no AI: a one-line summary built
+// from its spec, its params' labels, the actions' labels and the events' descriptions, and
+// whether it can run here, with the one reason it can't. Core computes both in one place; the
+// doors only show them. Neither ever holds a payload's or a param's value.
+import {
+  ownerOf,
+  specNames,
+  type AutomationCondition,
+  type AutomationSpec,
+  type ConditionOp,
+} from '@silas/sdk'
+import type { Targets } from './checks.ts'
+
+const OPS: Record<ConditionOp, string> = {
+  eq: 'is',
+  ne: 'is not',
+  lt: 'is below',
+  lte: 'is at most',
+  gt: 'is above',
+  gte: 'is at least',
+  in: 'is one of',
+}
+
+const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
+
+/** A `{ param }` is named by its label; anything else is the spec's own constant. */
+function shown(v: unknown, spec: AutomationSpec): string {
+  if (typeof v === 'object' && v !== null && !Array.isArray(v) && 'param' in v) {
+    const name = String(v.param)
+    return spec.params[name]?.label ?? name
+  }
+  if (Array.isArray(v)) return v.map((x) => shown(x, spec)).join(', ')
+  return typeof v === 'string' ? v : JSON.stringify(v)
+}
+
+/**
+ * An event's description as a "When …" clause: its first sentence, with "Sent when" or
+ * "Sent once when" read as "When", and what follows ", with" or ":" left out.
+ */
+function whenEvent(topic: string, targets: Targets): string {
+  const description = targets.event(topic)?.description ?? ''
+  const first = (description.split(/\.\s/)[0] ?? '').replace(/\.$/, '')
+  const clause = (first.split(/, with |: /)[0] ?? '').trim()
+  const m = /^Sent (?:once )?(when|after|by) (.+)$/i.exec(clause)
+  if (m?.[1] !== undefined && m[2] !== undefined) {
+    const lead =
+      m[1].toLowerCase() === 'by'
+        ? 'When sent by'
+        : m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase()
+    return `${lead} ${m[2]}`
+  }
+  return `When "${topic}" comes`
+}
+
+function trigger(spec: AutomationSpec, targets: Targets): string {
+  const t = spec.trigger
+  if ('event' in t) return whenEvent(t.event, targets)
+  if ('schedule' in t) return `On the schedule "${t.schedule}"`
+  if ('at' in t)
+    return `At ${shown(t.at, spec)}${t.days === undefined ? '' : ` on ${t.days.join(', ')}`}`
+  if ('sun' in t) {
+    const o = t.offsetMinutes
+    if (o === undefined || o === 0) return `At ${t.sun}`
+    if (typeof o === 'number') {
+      return `${String(Math.abs(o))} minutes ${o < 0 ? 'before' : 'after'} ${t.sun}`
+    }
+    return `At ${t.sun}, moved by ${shown(o, spec)}`
+  }
+  const alert = targets.alert(t.answer.alert)?.title ?? t.answer.alert
+  return `When "${alert}" is answered${t.answer.button === undefined ? '' : ` with "${t.answer.button}"`}`
+}
+
+function condition(c: AutomationCondition, spec: AutomationSpec): string {
+  if ('payload' in c) return `${c.payload} ${OPS[c.op]} ${shown(c.value, spec)}`
+  if ('latest' in c) return `the latest ${c.latest} ${c.path} ${OPS[c.op]} ${shown(c.value, spec)}`
+  if ('between' in c) return `between ${shown(c.between[0], spec)} and ${shown(c.between[1], spec)}`
+  if ('days' in c) return `on ${c.days.join(', ')}`
+  return `the sun is ${c.sun}`
+}
+
+/** The params a call's input names, by label, in order and once each. */
+function paramLabels(input: unknown, spec: AutomationSpec): string[] {
+  const out: string[] = []
+  const walk = (v: unknown) => {
+    if (typeof v !== 'object' || v === null) return
+    if (!Array.isArray(v) && 'param' in v) {
+      const label = shown(v, spec)
+      if (!out.includes(label)) out.push(label)
+      return
+    }
+    for (const x of Array.isArray(v) ? v : Object.values(v)) walk(x)
+  }
+  walk(input)
+  return out
+}
+
+/**
+ * The one-line summary, such as "When the doorbell rings, if the sun is down: turn a room on
+ * (Room)". Deterministic: the same spec and contracts always give the same words. A label or
+ * description a contract doesn't have falls back to the raw name.
+ */
+export function summarize(spec: AutomationSpec, targets: Targets): string {
+  const conditions = spec.conditions.map((c) => condition(c, spec))
+  const actions = spec.actions.map((a) => {
+    if (!('call' in a)) return 'send an alert'
+    const label = targets.action(a.call)?.contract.label
+    const params = paramLabels(a.input, spec)
+    return `${label === undefined ? a.call : lower(label)}${params.length === 0 ? '' : ` (${params.join(', ')})`}`
+  })
+  const when = conditions.length === 0 ? '' : `, if ${conditions.join(' and ')}`
+  return `${trigger(spec, targets)}${when}: ${actions.join(', then ')}`
+}
+
+/** Whether a spec needs the owner's location: a sun trigger or a sun condition. */
+export const needsLocation = (spec: AutomationSpec): boolean =>
+  'sun' in spec.trigger || spec.conditions.some((c) => 'sun' in c)
+
+/** Whether an automation can run here, and the one reason it can't. */
+export interface Availability {
+  available: boolean
+  reason: string | null
+}
+
+/**
+ * The first reason an automation can't run, in this order: its spec, gone from code, a required
+ * param with no value, a portal that isn't loaded (its own or one it names), no location for the
+ * sun, then any other problem core found.
+ */
+export function availability(input: {
+  spec: AutomationSpec | null
+  owner: string
+  gone: boolean
+  missing: readonly string[]
+  problems: readonly string[]
+  loaded: ReadonlySet<string>
+  hasLocation: boolean
+}): Availability {
+  const no = (reason: string): Availability => ({ available: false, reason })
+  const { spec } = input
+  if (spec === null) return no('Its saved spec is no longer valid.')
+  if (input.gone) return no('Its portal no longer ships it.')
+  const param = input.missing[0]
+  if (param !== undefined) return no(`"${spec.params[param]?.label ?? param}" needs a value.`)
+  const portal = (id: string) => id === 'core' || input.loaded.has(id)
+  if (!portal(input.owner)) return no(`The "${input.owner}" portal isn't loaded.`)
+  const names = specNames(spec)
+  for (const { name } of [...names.topics, ...names.actions, ...names.alerts]) {
+    const id = ownerOf(name)
+    if (!portal(id)) return no(`The "${id}" portal isn't loaded.`)
+  }
+  if (needsLocation(spec) && !input.hasLocation) {
+    return no('It uses the sun, and no location is set: set one in Settings.')
+  }
+  // Only the problem's field, never its text: a check's message could hold a value.
+  const other = input.problems[0]?.split(':')[0]
+  if (other !== undefined) return no(`It can't run here: check ${other}.`)
+  return { available: true, reason: null }
+}

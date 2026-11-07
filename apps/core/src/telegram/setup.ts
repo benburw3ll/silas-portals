@@ -10,6 +10,7 @@ import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
+import type { AutomationsDoor } from './automations.ts'
 import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './client.ts'
 import { PluginCommands } from './commands.ts'
 import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
@@ -54,6 +55,8 @@ export function createTelegram(deps: {
   now?: () => Date
   /** Core's questions (#290: core builds them, so the hub and the tools reach them too). */
   confirms?: ConfirmService
+  /** The automations, which /automations lists and switches (#159). */
+  automations?: { door: AutomationsDoor; timeZone: () => string }
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -98,6 +101,7 @@ export function createTelegram(deps: {
       commands: new PluginCommands(deps.host, deps.log),
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
       ...(deps.daily === undefined ? {} : { daily: deps.daily }),
+      ...(deps.automations === undefined ? {} : { automations: deps.automations }),
       confirms,
       proposals,
     }),
