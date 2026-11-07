@@ -18,7 +18,7 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0010](0010-shell-spike-results.md)              | Shell spike results (memory, windows, z-order)                            | Accepted                                                             |
 | [0011](0011-assistant-and-telegram-in-core.md)   | The assistant and Telegram in core                                        | Accepted; v0.1 parts ended at M8; amended by 0022, 0023 and 0024     |
 | [0012](0012-plugin-data-modes-exports.md)        | Plugin data: tables, modes and exports                                    | Accepted; export defaults superseded by 0013; v0.1 parts ended at M8 |
-| [0013](0013-database-is-the-only-copy.md)        | The database is the only copy; exports only to folders the owner sets     | Accepted; v0.1 parts ended at M8                                     |
+| [0013](0013-database-is-the-only-copy.md)        | The database is the only copy; exports only to folders the owner sets     | Accepted; v0.1 parts ended at M8; amended by 0029                    |
 | [0014](0014-plugin-telegram-commands.md)         | Plugins own Telegram commands, answered without the assistant             | Accepted; v0.1 parts ended at M8                                     |
 | [0015](0015-alerts-in-core.md)                   | Alerts in core: plugins declare them, core sends and routes their buttons | Accepted; v0.1 parts ended at M8                                     |
 | [0016](0016-plugin-secrets-callbacks-blobs.md)   | Plugin secrets, loopback callbacks and blobs                              | Accepted; v0.1 parts ended at M8                                     |
@@ -26,7 +26,7 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0018](0018-the-product-is-silas-portals.md)     | The product is Silas Portals; the assistant is Silas                      | Accepted; "portal" redefined by 0022                                 |
 | [0019](0019-one-hub-many-screens.md)             | One hub, many screens                                                     | Accepted; the hub's own windows load the UI from core since 0027     |
 | [0020](0020-data-and-database-rules.md)          | Data and database rules: twelve rules for every new table                 | Accepted                                                             |
-| [0021](0021-encrypted-backups-recovery-key.md)   | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted                                                             |
+| [0021](0021-encrypted-backups-recovery-key.md)   | Encrypted backups to a folder the owner picks, and a recovery key         | Accepted; amended by 0029                                            |
 | [0022](0022-silas-one-assistant-many-doors.md)   | Silas, one assistant, many doors; Telegram stays the everyday door        | Accepted                                                             |
 | [0023](0023-ai-budget-and-routing.md)            | AI budget and routing: caps as settings, Haiku first, one brain           | Accepted                                                             |
 | [0024](0024-telegram-door-holds.md)              | The Telegram door holds: the poller never gives up, every update answered | Accepted                                                             |
@@ -34,3 +34,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0026](0026-portals-talk-through-core.md)        | Portals talk through core: declared events and actions                    | Accepted                                                             |
 | [0027](0027-the-shell-loads-its-ui-from-core.md) | The shell loads its UI from core                                          | Accepted                                                             |
 | [0028](0028-voice-notes-become-text.md)          | Voice notes become text: a transcriber in the AI service, off by default  | Accepted                                                             |
+| [0029](0029-where-the-data-lives.md)             | Where the data lives: encrypted at rest on the hub, hosted later          | Proposed                                                             |
