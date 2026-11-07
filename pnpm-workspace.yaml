@@ -42,6 +42,9 @@ catalog:
 # The Ring plugin never runs ffmpeg (live view is WebRTC), so a stub stands in for it.
 overrides:
   ffmpeg-for-homebridge: link:./plugins/ring/vendor/no-ffmpeg
+  # GHSA-g3hv-75wg-m249 (pattern amplification) is fixed only in minimatch 11; eslint and
+  # typescript-eslint still ask for ^10. Drop this once they move to 11.
+  'minimatch@>=7.0.0 <11.0.1': 11.0.4
 
 engineStrict: true
 savePrefix: ''
