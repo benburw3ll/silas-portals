@@ -6,6 +6,8 @@ labels: []
 
 Part of the **O? · Outcome name** milestone.
 
+<!-- Optional, right here: **Lore:** _the story the work came from, one or two sentences, with the chronicle date_. Flavour only, never a requirement: a builder works from the sections below. -->
+
 <!-- Issues are public: no names, health, money, habits, machines, accounts or chat ids. Say "the owner". -->
 
 **Why**
