@@ -206,7 +206,7 @@ export const Row = z.object({
 export const Dashboard = z.object({
   /** The Monday the week in progress starts on. */
   week: z.iso.date(),
-  /** The meal day in progress (it only moves on End day). */
+  /** The meal day in progress: the calendar's (it turns at 04:00), or the next after End day. */
   cur: Day,
   /** Its date. */
   date: z.iso.date(),
@@ -226,6 +226,59 @@ export const dashboard = defineAction({
   input: z.object({}),
   output: Dashboard,
   tool: false,
+})
+
+export const DAY_STATES = ['perfect', 'partial', 'missed', 'untracked', 'today', 'future'] as const
+
+export const Recent = z.object({
+  /** The meal day in progress. */
+  today: z.iso.date(),
+  /** Four weeks, Monday first, ending with this one: how each day went. */
+  days: z.array(
+    z.object({
+      date: z.iso.date(),
+      day: Day,
+      /** Ended perfect, partly or with nothing done; not logged; the day in progress; to come. */
+      state: z.enum(DAY_STATES),
+      /** Non-optional items done and due; null when the day wasn't logged. */
+      done: z.number().nullable(),
+      due: z.number().nullable(),
+    }),
+  ),
+  perfectDays: z.number(),
+  bestStreak: z.number(),
+  /** Non-optional items done of due over the logged days, 0–100; null with none logged. */
+  donePct: z.number().nullable(),
+  missedMost: z.array(z.object({ item: z.string(), missed: z.number() })),
+  /** The last few logged days, newest first, with what was missed. */
+  lately: z.array(
+    z.object({
+      date: z.iso.date(),
+      day: Day,
+      perfect: z.boolean(),
+      done: z.number(),
+      due: z.number(),
+      missed: z.array(z.string()),
+    }),
+  ),
+})
+export type Recent = z.output<typeof Recent>
+
+export const recent = defineAction({
+  name: 'meal.recent',
+  description: "The meal widget's History tab: the last four weeks, day by day, and a few stats.",
+  input: z.object({}),
+  output: Recent,
+  tool: false,
+})
+
+export const clearWeek = defineAction({
+  name: 'meal.clear_week',
+  description:
+    "Meal plan: untick everything in the week in progress. History isn't touched. Only when the owner asks to clear or reset the week.",
+  input: z.object({}),
+  output: Result,
+  mutates: true,
 })
 
 export const toggle = defineAction({

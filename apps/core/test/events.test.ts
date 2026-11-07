@@ -195,7 +195,7 @@ describe('the running core', () => {
       gratitude: ['gratitude.export', 'gratitude.prompts'],
       // With no bridge secret, Hue's poll only records why; Ring and WHOOP without a token too.
       hue: ['hue.poll'],
-      meal: ['meal.export'],
+      meal: ['meal.turn_day', 'meal.export'],
       physique: ['physique.export'],
       'quit-that': [],
       ring: ['ring.poll'],

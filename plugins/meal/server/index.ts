@@ -18,6 +18,7 @@ import {
   changePlan,
   check,
   checked,
+  clearWeek,
   dashboard,
   DAYS,
   dayEnded,
@@ -28,6 +29,7 @@ import {
   move,
   PINS,
   plan as planAction,
+  recent,
   split as splitAction,
   today,
   toggle,
@@ -49,6 +51,7 @@ import {
 } from './export.ts'
 import { fromLegacy, idsOf, newId, toLegacy, type Plan } from './plan.ts'
 import { checks, history, perfect, planVersions, state } from './schema.ts'
+import { recentOf } from './recent.ts'
 import { historyStats } from './stats.ts'
 import {
   dayDate,
@@ -64,6 +67,12 @@ import {
   weekdayOf,
   type Tick,
 } from './week.ts'
+
+/**
+ * The meal day turns over at this local hour, not at midnight, so a late snack still counts for
+ * the day before.
+ */
+export const DAY_TURNS_AT_HOUR = 4
 
 /** v0.1's adherence question looks at this many ended days. */
 const ASK_DAYS = 120
@@ -177,7 +186,8 @@ export function mealPlugin() {
     }
   }
 
-  const readState = async (ctx: PluginContext): Promise<StateRow> => {
+  /** The state as stored, without catching up (catchUp's own read). */
+  const loadState = async (ctx: PluginContext): Promise<StateRow> => {
     const [row] = await ctx.db.select().from(state).where(eq(state.id, 1))
     if (row !== undefined) {
       return {
@@ -199,6 +209,74 @@ export function mealPlugin() {
       left: null,
       top: null,
     }
+  }
+
+  /** The meal day the calendar is on: today's date, until DAY_TURNS_AT_HOUR the next morning. */
+  const calendarDay = (ctx: PluginContext): string =>
+    ctx.dayOf(new Date(ctx.now().getTime() - DAY_TURNS_AT_HOUR * 3_600_000))
+
+  // Per core process: the catch-up running now, so two reads at once don't log a day twice.
+  let catching: Promise<void> | null = null
+
+  /**
+   * Moves the meal day in progress up to the calendar's. Before, it only moved on End day, so a
+   * day nobody ended collected every later tick. The day left behind is logged as End day logs
+   * it, marked `auto`, when anything on it was ticked; skipped days with nothing ticked aren't
+   * logged, so history shows them as not tracked. A new week starts with no ticks.
+   */
+  const catchUp = (ctx: PluginContext): Promise<void> => {
+    catching ??= (async () => {
+      const s = await loadState(ctx)
+      const target = calendarDay(ctx)
+      if (dayDate(s.week, s.cur) >= target) return
+      const ticks = tickMap(await readTicks(ctx), s.cur)
+      const tracked = [...ticks.values()].some((t) => t.done)
+      const week = mondayOf(target)
+      const cur = weekdayOf(target)
+      const ended = tracked
+        ? endOfDay({
+            plan: await readPlan(ctx),
+            week: s.week,
+            cur: s.cur,
+            ticks,
+            trained: s.trained,
+            endedAt: localSeconds(ctx.now(), ctx.owner().timeZone),
+          })
+        : null
+      const rolled = week !== s.week
+      const next = stateWrite(ctx, { ...s, week, cur, trained: [] })
+      if (ended === null) {
+        await ctx.db.batch(rolled ? [ctx.db.delete(checks), next] : [next])
+      } else {
+        const { date } = ended.record
+        await ctx.db.batch([
+          ended.perfect
+            ? ctx.db.insert(perfect).values({ date }).onConflictDoNothing()
+            : ctx.db.delete(perfect).where(eq(perfect.date, date)),
+          ctx.db.insert(history).values({ date, record: { ...ended.record, auto: true } }),
+          ...(rolled ? [ctx.db.delete(checks)] : []),
+          next,
+        ])
+        ctx.emit(dayEnded, {
+          date,
+          day: s.cur,
+          perfect: ended.perfect,
+          streak: streak(new Set(await readPerfect(ctx)), week, cur),
+          at: ctx.now().toISOString(),
+        })
+      }
+      ctx.log.info({ logged: ended !== null, rolled }, 'meal day caught up with the calendar')
+      ctx.emit(updated, { at: ctx.now().toISOString() })
+    })().finally(() => {
+      catching = null
+    })
+    return catching
+  }
+
+  /** The week's state, caught up with the calendar first. */
+  const readState = async (ctx: PluginContext): Promise<StateRow> => {
+    await catchUp(ctx)
+    return await loadState(ctx)
   }
 
   /** The write that saves the week's state, built so it can go in a batch. */
@@ -354,10 +432,14 @@ export function mealPlugin() {
     if (hit === undefined) {
       throw new ActionError('no_match', `No item matching '${words}' due on ${s.cur}.`, 404)
     }
+    const on = `${s.cur} ${dayDate(s.week, s.cur)}`
+    if (tickMap(await readTicks(ctx), s.cur).get(hit.id)?.done === true) {
+      return `${hit.text} was already ticked for ${on}; nothing changed.`
+    }
     await setTick(ctx, s.cur, hit.id, true)
     await saveState(ctx, s)
     ctx.log.info({}, 'item checked')
-    return `Checked ${hit.text} for ${s.cur}.`
+    return `Checked ${hit.text} for ${on}.`
   }
 
   async function endTheDay(ctx: PluginContext): Promise<string> {
@@ -514,6 +596,24 @@ export function mealPlugin() {
 
       implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
 
+      implement(recent, async (_input, ctx) => {
+        const s = await readState(ctx)
+        return recentOf({
+          today: dayDate(s.week, s.cur),
+          records: await readHistory(ctx),
+          due: dueOn(await readPlan(ctx), s.week, s.cur),
+          ticks: tickMap(await readTicks(ctx), s.cur),
+        })
+      }),
+
+      implement(clearWeek, async (_input, ctx) => {
+        const s = await readState(ctx)
+        await ctx.db.batch([ctx.db.delete(checks), stateWrite(ctx, { ...s, trained: [] })])
+        ctx.log.info({}, 'week cleared')
+        await changed(ctx)
+        return { ok: true, result: `Cleared every tick for the week of ${s.week}.` }
+      }),
+
       implement(toggle, async ({ day, id, done }, ctx) => {
         const s = await readState(ctx)
         await setTick(ctx, day, id, done)
@@ -631,6 +731,15 @@ export function mealPlugin() {
     ],
     events: [updated, checked, dayEnded],
     jobs: [
+      defineJob({
+        name: 'meal.turn_day',
+        description:
+          'Moves the meal day on to the calendar day each morning, logging the day before.',
+        schedule: `1 ${String(DAY_TURNS_AT_HOUR)} * * *`,
+        catchUp: true,
+        quiet: true,
+        run: (ctx) => catchUp(ctx),
+      }),
       defineJob({
         name: 'meal.export',
         description:
