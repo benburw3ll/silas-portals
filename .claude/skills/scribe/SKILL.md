@@ -35,7 +35,7 @@ The worker skill's helpers (`issue.sh`, `tick.sh`, `pr-brief.sh` in `~/.claude/s
 ## 1. "Is the board up to date?"
 
 1. Run `audit.mjs`. Read the whole report; it is short.
-2. Apply the mechanical part: `audit.mjs --fix`. It adds open issues to the Project, marks closed ones Done, sets Build order from the milestone, fills Version (v1; pass `place.mjs --version v1.1` for a v1.1 outcome) and Agent, and marks In Progress what has an open PR. Nothing else.
+2. Apply the mechanical part: `audit.mjs --fix`. It adds open issues to the Project, marks closed ones Done, sets Build order from the milestone, sets Version from the milestone title and the labels (`references/outcome-shape.md`, "Versions"; a hand-set Version is put back), fills Agent, and marks In Progress what has an open PR. Nothing else. A `later` or `parked` issue never holds its outcome's "done when" open.
 3. Work the **Write** list yourself: rewrite stale bodies (`gh api -X PATCH repos/benburw3ll/silas-portals/issues/<n> -F body=@file`), fix the Roadmap table's Status cells (a docs PR), set missing Areas (`place.mjs`), tick or explain the boxes of closed issues. Each is minutes; do them, don't list them.
 4. Hand the **Decide** list to the owner as it is: closing a milestone, an issue open but Done, a dependency pointing at later work, a name in a public issue, Codex versus Claude. Never make those calls.
 5. **Lore**: a story word in a spec gets moved to the Lore line (edit the body); the rest is the lorekeeper's and the owner's.
@@ -63,6 +63,10 @@ A new milestone, or an old one whose issues no longer add up to its "done when":
 ## The lore boundary, as it reaches the board
 
 Plain titles; one `**Lore:**` line per issue under the milestone line, flavour only; the spec in AGENTS.md's terms; Design (Area Design or the label `lore`) is where the story is the subject. The dictionary and the five rules are the lorekeeper's `references/lore-map.md`; `audit.mjs` and `file.mjs` read its Scan column. Anything about the story itself, new lore, or mapping a story idea into work is the lorekeeper's job.
+
+## Codex one-offs
+
+`codex` and `codex: claimed` mean Codex owns the issue (AGENTS.md, "Codex one-offs"); the audit reads only those two. `codex-safe` is advisory: a small, independent, well-specified one-off the owner may hand to Codex later. It changes nothing for the scripts or the worker: the Agent stays Claude, Claude may take the issue, and only the owner moves it to Codex (the `codex` label and Agent Codex). Add it when filing an issue that fits those three words; never to an issue in a dependency chain, an ADR, or anything that touches secrets, backups or money.
 
 ## Rules that always hold
 

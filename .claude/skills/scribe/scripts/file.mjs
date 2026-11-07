@@ -7,7 +7,7 @@
 //   milestone: O5 · Silas the coach
 //   labels: area: core, area: plugins
 //   area: Silas
-//   version: v1            (default v1 for an issue, v1.1 for a draft)
+//   version: v1.1          (drafts only; an issue's Version follows its milestone and labels)
 //   agent: Claude          (default Claude)
 //   status: Todo           (default Todo for an issue, Needs Benny for a draft)
 //   lore: The mirror split. A copy runs into a ring and comes home with its result. (chronicle 2026-11-06)
@@ -19,8 +19,8 @@
 // would post and every check, and posts nothing.
 import {
   REPO, addItem, createDraft, fetchFields, fetchLabels, fetchMilestones, findLore, findPersonal,
-  gh, log, loreTerms, milestoneCode, optionName, ownerNameWords, parseArgs, readBody, readFile,
-  repoRoot, roadmap, setField, sh,
+  docsRoot, gh, log, loreTerms, milestoneCode, optionName, ownerNameWords, parseArgs, readBody, readFile,
+  repoRoot, roadmap, setField, sh, versionOf,
 } from './lib.mjs'
 
 const { flags, rest } = parseArgs(process.argv.slice(2), [])
@@ -47,7 +47,7 @@ log('reading the milestones, labels and fields…')
 const milestones = fetchMilestones()
 const labels = fetchLabels()
 const fields = fetchFields()
-const road = roadmap(root)
+const road = roadmap(docsRoot())
 const terms = loreTerms()
 const names = ownerNameWords(root)
 
@@ -78,8 +78,12 @@ if (!asDraft) {
 const area = meta.area ? optionName(fields.Area, meta.area) : null
 if (!asDraft && !meta.area) errors.push('no area (every issue has one)')
 if (meta.area && !area) errors.push(`no Area "${meta.area}" (have: ${Object.keys(fields.Area.options).join(', ')})`)
-const version = optionName(fields.Version, meta.version ?? (asDraft ? 'v1.1' : 'v1'))
+// An issue's Version follows its milestone title and labels (lib.mjs versionOf; the audit puts a
+// hand-set one back). A draft keeps what the front matter says, v1.1 by default.
+const derived = asDraft ? null : versionOf({ milestone: milestone?.title ?? null, labels: wantLabels })
+const version = optionName(fields.Version, derived ?? meta.version ?? 'v1.1')
 if (!version) errors.push(`no Version "${meta.version}"`)
+if (derived && meta.version && optionName(fields.Version, meta.version) !== derived) warnings.push(`version: ${meta.version} ignored; ${milestone?.title ?? 'the milestone'} and the labels make it ${derived}`)
 const agent = optionName(fields.Agent, meta.agent ?? 'Claude')
 if (!agent) errors.push(`no Agent "${meta.agent}"`)
 const status = optionName(fields.Status, meta.status ?? (asDraft ? 'Needs Benny' : 'Todo'))

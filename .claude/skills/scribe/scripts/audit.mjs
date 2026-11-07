@@ -1,6 +1,7 @@
 // audit.mjs [--fix] [--json]: checks that the planning is up to date, in one read of GitHub and
 // the docs, and prints what to do, grouped by who does it:
-//   Fix now   mechanical Project edits; `--fix` applies them
+//   Fix now   mechanical Project edits; `--fix` applies them (the Version follows the milestone
+//             title and the labels: lib.mjs versionOf)
 //   Decide    the owner's calls (never made for them)
 //   Write     an issue or a doc an agent should rewrite
 //   Lore      the story layer: lore words in specs, board lore missing from the chronicle
@@ -8,13 +9,14 @@
 // Read-only without --fix. Progress goes to stderr, the report to stdout.
 import { join } from 'node:path'
 import {
-  addItem, fetchFields, fetchIssues, fetchMilestones, fetchProject, fetchPulls, findLore,
-  findPersonal, localGit, log, loreTerms, milestoneCode, ownerNameWords, parseArgs, readBody,
-  readFile, repoRoot, roadmap, setField,
+  addItem, docsRoot, fetchFields, fetchIssues, fetchMilestones, fetchProject, fetchPulls, findLore,
+  findPersonal, isDeferred, localGit, log, loreTerms, milestoneCode, milestoneVersion, ownerNameWords,
+  parseArgs, readBody, readFile, repoRoot, roadmap, setField, versionOf,
 } from './lib.mjs'
 
 const { flags } = parseArgs(process.argv.slice(2), [])
 const root = repoRoot()
+const docs = docsRoot()
 
 log('reading the Project, the issues, the milestones, the PRs and the docs…')
 const project = fetchProject()
@@ -22,11 +24,11 @@ const issues = fetchIssues()
 const milestones = fetchMilestones()
 const openPulls = fetchPulls('open')
 const mergedPulls = fetchPulls('merged', 300)
-const road = roadmap(root)
+const road = roadmap(docs)
 const git = localGit(root)
 const terms = loreTerms()
 const names = ownerNameWords(root)
-const loreText = ['README.md', 'chronicle.md'].map((f) => readFile(join(root, 'docs/lore', f)) ?? '').join('\n')
+const loreText = ['README.md', 'chronicle.md'].map((f) => readFile(join(docs, 'docs/lore', f)) ?? '').join('\n')
 const fields = flags.fix ? fetchFields() : null
 
 const byNumber = new Map(issues.map((i) => [i.number, i]))
@@ -66,9 +68,14 @@ for (const issue of issues) {
   if (issue.state === 'OPEN' && !issue.milestone && !issue.labels.includes('bug')) {
     decide.push(`${ref(issue)}: open with no milestone. Which outcome, or is it a bug (label it)?`)
   }
-  if (!item.version && issue.milestone) {
-    fix.push({ text: `${ref(issue)}: Version unset → v1`, apply: () => set(item, 'Version', 'v1') })
+  // The Version follows the milestone title and the labels (lib.mjs versionOf), so a hand-set value
+  // that disagrees is put back: change the title or the label to move an issue.
+  const version = versionOf(issue)
+  if (version && item.version !== version) {
+    const why = isDeferred(issue) ? `${milestoneCode(issue.milestone)}, ${issue.labels.filter((l) => l === 'later' || l === 'parked').join('/')}` : milestoneCode(issue.milestone)
+    fix.push({ text: `${ref(issue)}: Version ${item.version ?? 'unset'} → ${version} (${why})`, apply: () => set(item, 'Version', version) })
   }
+  // `codex-safe` is advisory (AGENTS.md, "Codex one-offs"); only `codex` and `codex: claimed` mean Codex owns the issue.
   const codex = issue.labels.includes('codex') || issue.labels.includes('codex: claimed')
   if (!item.agent) {
     const agent = codex ? 'Codex' : 'Claude'
@@ -155,7 +162,7 @@ for (const d of drafts) {
 }
 if (drafts.length) ok.push(`${drafts.length} drafts wait for the owner (${drafts.filter((d) => d.status === 'Needs Benny').length} Needs Benny)`)
 
-const chronicle = readFile(join(root, 'docs/lore/chronicle.md')) ?? ''
+const chronicle = readFile(join(docs, 'docs/lore/chronicle.md')) ?? ''
 for (const m of chronicle.matchAll(/^## (.+)$/gm)) {
   const section = chronicle.slice(m.index).split(/^## /m)[1] ?? ''
   if (/Summons produced:\s*none/i.test(section)) lore.push(`chronicle "${m[1]}": no summons yet. Map it when the owner asks (references/lore-to-engineering.md).`)
@@ -171,16 +178,21 @@ for (const row of road.rows) {
     continue
   }
   const st = row.status.toLowerCase()
+  // A `later` or `parked` issue sits in its outcome but isn't part of its "done when".
+  const openNow = issues.filter((i) => i.state === 'OPEN' && i.milestone === ms.title && !isDeferred(i)).length
+  const deferred = ms.open - openNow
+  const tail = deferred ? ` (${deferred} later/parked left open on purpose)` : ''
   if (st.startsWith('done')) {
     if (ms.state === 'OPEN' && ms.open === 0) decide.push(`${ms.title}: the roadmap says Done and every issue is closed, but the milestone is open. Close it?`)
-    if (ms.open > 0) write.push(`${ms.title}: the roadmap says Done but ${ms.open} issue${ms.open > 1 ? 's are' : ' is'} open. Fix the table or move the issues.`)
+    if (openNow > 0) write.push(`${ms.title}: the roadmap says Done but ${openNow} issue${openNow > 1 ? 's are' : ' is'} open${tail}. Fix the table or move the issues.`)
   } else if (st.startsWith('in progress')) {
-    if (ms.open === 0) write.push(`${ms.title}: the roadmap says In progress but no issue is open. Say Done (with the date) in the table.`)
+    if (openNow === 0) write.push(`${ms.title}: the roadmap says In progress but no issue is open${tail}. Say Done (with the date) in the table.`)
   } else if (/^(planned|later|parked)/.test(st)) {
-    if (ms.closed > 0 && ms.open > 0 && !/started/.test(st)) write.push(`${ms.title}: the roadmap says ${row.status} but ${ms.closed} of ${ms.closed + ms.open} issues are closed. Say Started in the table.`)
-    if (ms.open === 0 && ms.closed > 0) write.push(`${ms.title}: the roadmap says ${row.status} but every issue is closed.`)
+    if (ms.closed > 0 && openNow > 0 && !/started/.test(st)) write.push(`${ms.title}: the roadmap says ${row.status} but ${ms.closed} of ${ms.closed + ms.open} issues are closed. Say Started in the table.`)
+    if (openNow === 0 && ms.closed > 0) write.push(`${ms.title}: the roadmap says ${row.status} but every issue is closed${tail}.`)
   }
   if (ms.state === 'CLOSED' && !st.startsWith('done')) write.push(`${ms.title}: the milestone is closed but the roadmap says ${row.status}.`)
+  if (milestoneVersion(row.name) !== milestoneVersion(ms.title)) write.push(`${ms.title}: the milestone title says ${milestoneVersion(ms.title)} but the Roadmap row says ${milestoneVersion(row.name)}. The title is the source; fix the table.`)
 }
 for (const ms of milestones) {
   if (ms.code && !road.order.has(ms.code)) write.push(`${ms.title}: a milestone with no row in the Roadmap table (docs/ARCHITECTURE.md), so it has no build order.`)
@@ -242,7 +254,8 @@ function addToProject(issue) {
   const item = { id, number: issue.number }
   const order = orderOf(issue)
   if (order !== null) set(item, 'Build order', order)
-  if (issue.milestone) set(item, 'Version', 'v1')
+  const version = versionOf(issue)
+  if (version) set(item, 'Version', version)
   set(item, 'Agent', issue.labels.includes('codex') ? 'Codex' : 'Claude')
   set(item, 'Status', issue.state === 'CLOSED' ? 'Done' : 'Todo')
 }

@@ -26,10 +26,15 @@ export function sh(cmd, args, opts = {}) {
 export const gh = (args, opts) => sh('gh', args, opts)
 export const ghJson = (args, opts) => JSON.parse(gh(args, opts) || 'null')
 
-/** The main checkout's root, even when run inside a worktree. */
+/** The main checkout's root, even when run inside a worktree: where worktrees, branches and profile.local.json are. */
 export function repoRoot() {
   const common = sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   return common.replace(/[\\/]\.git$/, '')
+}
+
+/** The checkout the script runs in (a worktree, or the main checkout): where the docs it audits against are. */
+export function docsRoot() {
+  return sh('git', ['rev-parse', '--show-toplevel'])
 }
 
 export function readFile(path) {
@@ -186,6 +191,33 @@ export function fetchLabels() {
 
 /** "O5 · Silas the coach" → "O5". */
 export const milestoneCode = (title) => /^([ON]\d+)\b/.exec(title ?? '')?.[1] ?? null
+
+/**
+ * The Version an issue belongs to, from public data only, so the profile README and the Project
+ * agree: a milestone title ending in "(v1.1)" is v1.1, "(later)" or "(parked)" is Later, anything
+ * else is v1; the labels `later` (v1.1: in its outcome, but after v1) and `parked` (Later) can
+ * only push an issue later, never earlier. An issue with no milestone (a bug) has no derived
+ * Version. Drafts keep the Version set by hand.
+ */
+export const VERSIONS = ['v1', 'v1.1', 'Later']
+export function milestoneVersion(title) {
+  const m = /\((v1\.1|later|parked)\)\s*$/i.exec(title ?? '')
+  if (!m) return 'v1'
+  return m[1].toLowerCase() === 'v1.1' ? 'v1.1' : 'Later'
+}
+export function labelVersion(labels) {
+  if (labels.includes('parked')) return 'Later'
+  if (labels.includes('later')) return 'v1.1'
+  return 'v1'
+}
+export function versionOf(issue) {
+  if (!issue.milestone) return null
+  const a = milestoneVersion(issue.milestone)
+  const b = labelVersion(issue.labels ?? [])
+  return VERSIONS[Math.max(VERSIONS.indexOf(a), VERSIONS.indexOf(b))]
+}
+/** A `later` or `parked` issue: in its outcome, but not part of its "done when". */
+export const isDeferred = (issue) => (issue.labels ?? []).some((l) => l === 'later' || l === 'parked')
 
 // ---------------------------------------------------------------- the repo on disk
 

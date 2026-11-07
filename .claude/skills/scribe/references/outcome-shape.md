@@ -26,5 +26,10 @@ An outcome is a GitHub milestone whose issues are its work list. Four places des
 
 ## Versions
 
-- v1 is everything on today's roadmap (O1–O11 and N1–N4). v1.1 is the next board, drafts until the owner approves them. Later is lore and ideas with no design.
-- A `later` label means "in its outcome, but after the rest of it"; it is not the Version Later. Whether `later` issues move to Version Later is the owner's open question 7 from the review.
+The Version is derived from public data, so the Project, the audit and the owner's profile README (which can't read the private Project) always agree. `lib.mjs` `versionOf` is the rule; `audit.mjs --fix` puts a hand-set Version back.
+
+- **The milestone title carries the version.** No suffix means v1: the candidate the owner tests, and what may be fixed during the testing week (N1–N5, O1–O4). `(v1.1)` is the next board, which starts after the testing week (O5, O6). `(later)` and `(parked)` are Later (O7–O11).
+- **A label can push an issue later, never earlier.** `later` means "in its outcome, but after v1": the issue is v1.1 and doesn't hold its outcome's "done when" open. `parked` means Later. A `later` issue in a `(v1.1)` milestone is v1.1; in a `(later)` milestone it is Later.
+- **To move an issue, move it:** change its milestone or its label. Setting the Version field by hand is undone by the next audit.
+- **Drafts** keep the Version the front matter gives (v1.1 by default): they are ideas, not work.
+- The roadmap table's milestone cell repeats the suffix (`O5 Silas the coach (v1.1)`); the audit reports a row that disagrees with the title.

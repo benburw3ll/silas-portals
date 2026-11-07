@@ -45,6 +45,7 @@ A builder ticks these when the PR merges, so they must be true-or-false, not "wo
 
 ## Depends on, Refs
 
+- A small, independent, well-specified one-off may carry `codex-safe` (advisory; AGENTS.md, "Codex one-offs"). The Agent stays Claude.
 - `**Depends on:** #143, #86` lists the issues that must merge first. Write `**Depends on:** nothing` when that is true, so the audit can tell "none" from "forgot".
 - `**Refs:** ADR-0015, #109` lists what to read.
 - A dependency with a later build order than the issue is a planning mistake: the audit reports it; move one of them.
