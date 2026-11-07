@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { CANCEL, type ConfirmButton, type ConfirmService } from '../confirm/service.ts'
 import type { Button } from '../telegram/client.ts'
 import type { Logger } from '../log.ts'
-import type { Rule } from './settings.ts'
+import { MAX_RULE_LEN, oneLine, type Rule } from './settings.ts'
 import type { AssistantStore } from './store.ts'
 
 export const RULE_CHANGE_KIND = 'rule-change'
@@ -23,6 +23,8 @@ export const RULE_CHANGE_BUTTONS: readonly ConfirmButton[] = [
 const Payload = z.object({
   op: z.enum(['edit', 'remove']),
   id: z.string(),
+  /** Its number when asked: the title and the answer say the same one. */
+  n: z.int(),
   before: z.string(),
   after: z.string().optional(),
 })
@@ -80,7 +82,7 @@ export function registerRuleChange(
         log.info({ id: p.id, op: p.op }, 'rule change stale')
         return 'That rule changed since, so nothing was done. Ask me again.'
       }
-      const n = numberOf(store, p.id)
+      const n = p.n
       log.info({ id: p.id, op: p.op }, 'rule change confirmed')
       if (p.op === 'edit') {
         const rule = await store.editRule(p.id, p.after ?? '')
@@ -97,7 +99,7 @@ export function registerRuleChange(
       hub: (payload) => {
         const p = Payload.parse(payload)
         const r = store.get().rules.find((x) => x.id === p.id)
-        const { title, change } = describeChange(p, numberOf(store, p.id), r?.from === 'default')
+        const { title, change } = describeChange(p, p.n, r?.from === 'default')
         return { title, change }
       },
     },
@@ -128,23 +130,33 @@ export async function askRuleChange(
   text?: string,
 ): Promise<{ preview: string; confirm: TurnConfirm }> {
   const r = findRule(store, ref)
-  const after = op === 'edit' ? (text ?? '').replace(/\s+/g, ' ').trim() : undefined
+  // Cleaned as editRule cleans it, so the preview shows exactly what would be saved.
+  const after = op === 'edit' ? oneLine(text ?? '').slice(0, MAX_RULE_LEN) : undefined
   if (op === 'edit' && after === '') throw new ActionError('empty_rule', 'Empty rule')
+  if (op === 'edit' && after === r.text) {
+    throw new ActionError('unchanged_rule', 'The rule already reads like that.')
+  }
   const payload: Payload = {
     op,
     id: r.id,
+    n: numberOf(store, r.id),
     before: r.text,
     ...(after === undefined ? {} : { after }),
   }
   const { id, buttons } = await confirms.question(RULE_CHANGE_KIND, payload)
   log.info({ id: r.id, op }, 'rule change asked')
-  const d = describeChange(payload, numberOf(store, r.id), r.from === 'default')
+  const d = describeChange(payload, payload.n, r.from === 'default')
   const preview =
     op === 'edit'
       ? `Rule as it is: "${r.text}". As it would be: "${after ?? ''}". It changes only when the owner presses Confirm within 10 minutes.`
       : `${r.from === 'default' ? 'This built-in rule would be switched off' : 'This rule would be removed'}: "${r.text}". Only when the owner presses Confirm within 10 minutes.`
-  return { preview, confirm: { id, kind: RULE_CHANGE_KIND, ...d, buttons: buttons as Button[][] } }
+  return { preview, confirm: { id, kind: RULE_CHANGE_KIND, ...d, buttons } }
 }
 
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** A `rule-change` question's buttons, built from its id alone (never from a tool's output). */
+export const ruleChangeButtons = (id: number): Button[][] => [
+  RULE_CHANGE_BUTTONS.map((b) => ({ text: b.text, callback_data: `wc:${String(id)}:${b.id}` })),
+]

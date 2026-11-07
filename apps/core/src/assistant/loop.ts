@@ -21,10 +21,10 @@ import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
 import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-photo.ts'
-import { TurnConfirm } from './rule-change.ts'
+import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
-import { ASSISTANT_PLUGIN, offeredTools } from './prompt.ts'
+import { ASSISTANT_PLUGIN, offeredTools, RULES_ACTION } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
 
@@ -387,8 +387,13 @@ export async function runTurn(
         // A photo for the chat goes there, never to Claude: it gets a note in its place.
         photo = await handOverChatPhoto(outcome.output, input.sendPhoto ?? null)
         result = photo.output ?? null
-        const asked = Asked.safeParse(outcome.output)
-        if (asked.success) confirms.push(asked.data.confirm)
+        // Only the rules tool's own question, with its buttons built here from its id: no other
+        // tool's output can put a button of core's into the chat.
+        const asked = tool.action === RULES_ACTION ? Asked.safeParse(outcome.output) : null
+        if (asked?.success === true && asked.data.confirm.kind === RULE_CHANGE_KIND) {
+          const c = asked.data.confirm
+          confirms.push({ ...c, buttons: ruleChangeButtons(c.id) })
+        }
       } else {
         result = toolError(outcome)
       }

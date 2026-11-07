@@ -126,6 +126,8 @@ describe('editing a rule (#290)', () => {
     expect(lastEdit(t)).toBe('✅ Rule 3 changed: Zorbulon answers in limericks.')
     const after = rules(t).find((r) => r.id === before?.id)
     expect(after).toEqual({ ...before, text: 'Zorbulon answers in limericks.' })
+    // The log is reached: it has the change, by id, and (afterEach) no rule's text.
+    expect(lines.join('\n')).toContain('rule change confirmed')
   })
 
   it('changes nothing on Cancel, or on a press after 10 minutes', async () => {
