@@ -89,10 +89,11 @@ jobs:
 
   # Green only when every part of the gate succeeded. It runs even when a part failed, was
   # skipped or was cancelled (`if: always()`), and then fails: the ruleset counts a skipped
-  # required check as passing, so this one must never be skipped.
+  # required check as passing, so this one must never be skipped. The advisory check is the one
+  # part that may be skipped, because it runs only when the shell changes and on pushes to main.
   check:
     name: pnpm check
-    needs: [static, lint, typecheck, test]
+    needs: [static, lint, typecheck, test, rust-advisories]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -103,14 +104,19 @@ jobs:
           LINT: ${{ needs.lint.result }}
           TYPECHECK: ${{ needs.typecheck.result }}
           TEST: ${{ needs.test.result }}
+          ADVISORIES: ${{ needs.rust-advisories.result }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST"
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST advisories=$ADVISORIES"
           for result in "$STATIC" "$LINT" "$TYPECHECK" "$TEST"; do
             case "$result" in
               success) ;;
               *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
             esac
           done
+          case "$ADVISORIES" in
+            success | skipped) ;;
+            *) echo "::error::the advisory check ended '$ADVISORIES'"; exit 1 ;;
+          esac
 
   # The real UI in a real browser against a real dev core (apps/ui/e2e). Locally the tests use
   # the installed Edge; here Chromium is installed for them.
@@ -227,10 +233,10 @@ jobs:
 
   # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
   # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
-  # unchanged lock shows on the next merge. It is advisory for now: once its first run is clean, add it to
-  # `check`'s `needs` above. `!cancelled()` stays so it still runs on main if `changes` fails
-  # there: a push whose `before` is not the parent (several commits, or a force push) still needs
-  # a fetch (#322).
+  # unchanged lock shows on the next merge. It is part of the `pnpm check` gate above: a skipped
+  # run counts as fine there, a failed one does not. `!cancelled()` stays so it still runs on main
+  # if `changes` fails there: a push whose `before` is not the parent (several commits, or a force
+  # push) still needs a fetch (#322).
   rust-advisories:
     name: cargo deny advisories
     needs: changes

@@ -22,7 +22,7 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 
 **Security checks** (each box is green, or carries a waiver written under it: the finding, why it is safe until then, and an end date; a dependency advisory that isn't fixed on the spot gets an issue from `.github/ISSUE_TEMPLATE/security.md`, and its waiver goes there, or in a private draft advisory when it is reachable):
 
-- [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. `cargo deny` and its config for the shell's Rust crates come with #300; until that merges, the Rust half can only be waived.
+- [ ] `pnpm audit --prod` and `cargo deny check advisories` are clean, or each finding is waived. The Rust half is CI's job "cargo deny advisories" (config in `apps/desktop/src-tauri/deny.toml`, checked for the Windows target only). It is part of the "pnpm check" gate and runs on every push to `main`, so it is green on the gate's commit.
 - [ ] gitleaks is clean over the full history: CI's job "gitleaks (full history)" (`secrets` in `.github/workflows/ci.yml`) is green on the gate's commit.
 - [ ] The log-redaction test is green: fake secrets, chat text and health values seeded into a run leave nothing in `core.log`. The test comes with #298; until that merges, this box can't be ticked.
 - [ ] The route-walk test is green: every `/v1` route but `/v1/health` answers 401 without a token and 403 with the wrong scope. No test walks every route yet (`apps/core/test/http.test.ts` covers the Host guard, `auth.test.ts` the token routes); it comes with #312.
