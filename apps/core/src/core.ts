@@ -368,6 +368,7 @@ async function startLocked(
       daily,
       proposals,
       confirms,
+      automations: { door: automations, timeZone },
     })
 
     const own = [

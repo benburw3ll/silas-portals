@@ -71,6 +71,7 @@ import {
   type TriggerKind,
 } from './store.ts'
 import { sunTimesOn } from './sun.ts'
+import { availability, summarize, type Availability } from './summary.ts'
 import { conditionsHold, nextTime, readCondition, type Latest, type Situation } from './when.ts'
 
 /** The most actions all automations together may run in a minute (#158): not in any spec. */
@@ -196,6 +197,19 @@ export interface AutomationView {
   lastSkipReason: SkipReason | null
   /** Things to know that don't stop a save, such as a call that may trigger itself (#158). */
   warnings: string[]
+  /** One deterministic line from the spec and the contracts, no values (#159). */
+  summary: string
+  /** Whether it can run here; a switch on is refused while it can't (#159). */
+  available: boolean
+  /** Why it can't run, in words the hub and Telegram both show; null when it can. */
+  reason: string | null
+  /** The newest run-log row's time and outcome, or null. */
+  lastRun: { at: string; outcome: RunOutcome } | null
+  /**
+   * Each choice param's `from` action, only when core checked it is loaded, automatable and
+   * read-only with no input, so a door asking it for the choices changes nothing.
+   */
+  choicesFrom: Record<string, string>
 }
 
 /** A change to an automation. Spec, title and description are only for the owner's own. */
@@ -373,7 +387,7 @@ export class AutomationEngine {
   }
 
   /** Why a stored automation can't run now, or none. */
-  #problems(row: AutomationRow): {
+  #problems(row: Pick<AutomationRow, 'spec' | 'params' | 'owner'>): {
     spec: Spec | null
     values: Record<string, unknown>
     problems: string[]
@@ -1067,7 +1081,9 @@ export class AutomationEngine {
   }
 
   async list(): Promise<AutomationView[]> {
-    return (await this.#store.list()).map((row) => this.#view(row))
+    const views: AutomationView[] = []
+    for (const row of await this.#store.list()) views.push(await this.#view(row))
+    return views
   }
 
   async get(id: string): Promise<AutomationView | undefined> {
@@ -1075,8 +1091,10 @@ export class AutomationEngine {
     return row === undefined ? undefined : this.#view(row)
   }
 
-  #view(row: AutomationRow): AutomationView {
+  async #view(row: AutomationRow): Promise<AutomationView> {
     const { values, problems } = this.#problems(row)
+    // The newest run-log row, read like the rest of the view: a failed read fails the list.
+    const [run] = await this.#store.runs(row.n, 1)
     return {
       ...row,
       values,
@@ -1084,7 +1102,37 @@ export class AutomationEngine {
       running: this.#running.has(row.id),
       ...this.#skipView(row),
       warnings: row.spec === null ? [] : loopWarnings(row.spec),
+      summary: row.spec === null ? row.description : summarize(row.spec, this.targets),
+      ...this.#availability(row),
+      lastRun: run === undefined ? null : { at: run.at, outcome: run.outcome },
+      choicesFrom: row.spec === null ? {} : this.#choicesFrom(row.spec),
     }
+  }
+
+  /** Whether a row can run here and why not: the one place core decides it (#159). */
+  #availability(row: Pick<AutomationRow, 'spec' | 'params' | 'owner' | 'gone'>): Availability {
+    const { problems } = this.#problems(row)
+    return availability({
+      spec: row.spec,
+      owner: row.owner,
+      gone: row.gone,
+      missing: row.spec === null ? [] : effectiveParams(row.spec, row.params).missing,
+      problems,
+      loaded: new Set(this.#registry.plugins.map((p) => p.manifest.id)),
+      hasLocation: this.#profile().location !== null,
+    })
+  }
+
+  #choicesFrom(spec: Spec): Record<string, string> {
+    const out: Record<string, string> = {}
+    for (const [name, p] of Object.entries(spec.params)) {
+      if (p.type !== 'choice') continue
+      const action = this.targets.action(p.from)
+      if (refusedAction(action, p.from) !== null || action === undefined) continue
+      if (action.contract.mutates || !action.contract.input.safeParse({}).success) continue
+      out[name] = action.contract.name
+    }
+    return out
   }
 
   /** The row's skip counters with the ones not yet written added. */
@@ -1120,6 +1168,10 @@ export class AutomationEngine {
     const params = setParams(spec, {}, input.params ?? {})
     const on = input.on ?? false
     this.#check(spec, params, on, true)
+    if (on) {
+      const { reason } = this.#availability({ owner: 'core', gone: false, spec, params })
+      if (reason !== null) throw new AutomationError([reason])
+    }
     await this.#store.insert({
       id,
       owner: 'core',
@@ -1151,6 +1203,11 @@ export class AutomationEngine {
     if (spec === null) throw new AutomationError(['spec: no longer valid; send a new one'])
     const params = setParams(spec, keptParams(spec, row.params), patch.params ?? {})
     const on = patch.on ?? row.on
+    // Switching on what can't run changes nothing, whichever door asks (#159).
+    if (on && !row.on) {
+      const { reason } = this.#availability({ ...row, spec, params })
+      if (reason !== null) throw new AutomationError([reason])
+    }
     if (on && row.gone) throw new NotAllowed(`"${id}" is gone from its portal's code.`)
     this.#check(spec, params, on, row.source !== 'default' || on)
     await this.#store.update(

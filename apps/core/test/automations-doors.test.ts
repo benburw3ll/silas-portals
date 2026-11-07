@@ -1,0 +1,256 @@
+// What the hub and Telegram see of an automation (#159): its summary line, whether it can run and
+// why not, its last run, and /automations with its switch buttons. Through the HTTP route, the
+// fake Telegram client and the fake AI client. Synthetic data only.
+import {
+  defineAction,
+  defineAutomation,
+  defineEvent,
+  defineManifest,
+  definePlugin,
+  EventId,
+  implement,
+  MAX_BUTTON_DATA_BYTES,
+  SDK_API_VERSION,
+  type AutomationSpec,
+  type PluginDef,
+} from '@silas/sdk'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { AutomationView } from '../src/automations/engine.ts'
+import { availability } from '../src/automations/summary.ts'
+import { automationsReply, MAX_LISTED, type AutomationsDoor } from '../src/telegram/automations.ts'
+import type { SendMessage, TgUpdate } from '../src/telegram/client.ts'
+import { testApp, type TestApp } from './helpers.ts'
+
+const CHAT = 1001
+
+const ding = defineEvent({
+  topic: 'zorbulon.ding',
+  description: 'Sent when the synthetic bell rings, with its id.',
+  payload: z.object({ bell: EventId }),
+  retain: false,
+})
+const glow = defineAction({
+  name: 'zorbulon.glow',
+  label: 'Light a lamp',
+  description: 'Sets a synthetic lamp.',
+  input: z.object({ lamp: z.string(), minutes: z.number() }),
+  output: z.object({ ok: z.boolean() }),
+  mutates: false,
+})
+const lamps = defineAction({
+  name: 'zorbulon.lamps',
+  description: 'Lists the synthetic lamps.',
+  input: z.object({}),
+  output: z.object({ choices: z.array(z.object({ value: z.string(), label: z.string() })) }),
+  mutates: false,
+})
+
+const glowed: string[] = []
+const bellGlow = defineAutomation({
+  id: 'zorbulon.bellGlow',
+  title: 'Bell lights a lamp',
+  description: 'Synthetic.',
+  spec: {
+    trigger: { event: 'zorbulon.ding' },
+    conditions: [],
+    actions: [
+      { call: 'zorbulon.glow', input: { lamp: { param: 'lamp' }, minutes: { param: 'minutes' } } },
+    ],
+    params: {
+      lamp: { type: 'choice', label: 'Lamp', from: 'zorbulon.lamps' },
+      minutes: { type: 'number', label: 'Minutes on', min: 1, max: 60, default: 5 },
+    },
+    cooldownSeconds: 0,
+  },
+})
+
+const zorbulon: PluginDef = definePlugin({
+  manifest: defineManifest({
+    id: 'zorbulon',
+    name: 'Example Portal',
+    version: '0.0.0',
+    description: 'A synthetic portal.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  events: [ding],
+  actions: [
+    implement(glow, ({ lamp }) => {
+      glowed.push(lamp)
+      return { ok: true }
+    }),
+    implement(lamps, () => ({ choices: [{ value: 'lampA', label: 'Lamp A' }] })),
+  ],
+  automations: [bellGlow],
+})
+
+const clock = new Date('2026-03-20T12:00:00.000Z')
+const now = () => clock
+
+let running: TestApp[] = []
+afterEach(async () => {
+  for (const t of running) await t.telegram.stop()
+  running = []
+})
+
+async function app(): Promise<TestApp> {
+  glowed.length = 0
+  const t = await testApp({ plugins: [zorbulon], now, automations: true })
+  running.push(t)
+  return t
+}
+
+const view = async (t: TestApp, id = 'zorbulon.bellGlow'): Promise<AutomationView> => {
+  const res = await t.call('GET', '/v1/automations', { token: t.admin })
+  const { automations: all } = (await res.json()) as { automations: AutomationView[] }
+  const a = all.find((x) => x.id === id)
+  if (a === undefined) throw new Error(`no ${id}`)
+  return a
+}
+
+describe('an automation in GET /v1/automations (#159)', () => {
+  it('has a summary from the contracts, says why it cannot run, and the PATCH switch-on is refused with that reason', async () => {
+    const t = await app()
+    const before = await view(t)
+    expect(before.summary).toBe('When the synthetic bell rings: light a lamp (Lamp, Minutes on)')
+    expect(before).toMatchObject({
+      on: false,
+      available: false,
+      reason: '"Lamp" needs a value.',
+      lastRun: null,
+      choicesFrom: { lamp: 'zorbulon.lamps' },
+    })
+
+    const refused = await t.call('PATCH', '/v1/automations/zorbulon.bellGlow', {
+      token: t.admin,
+      body: { on: true },
+    })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ problems: ['"Lamp" needs a value.'] })
+    expect((await view(t)).on).toBe(false)
+
+    const set = await t.call('PATCH', '/v1/automations/zorbulon.bellGlow', {
+      token: t.admin,
+      body: { on: true, params: { lamp: 'lampA' } },
+    })
+    expect(set.status).toBe(200)
+    t.bus.publish('zorbulon.ding', { bell: 'front' }, { retain: false })
+    await t.delivery?.idle()
+    await t.automations?.idle()
+    expect(glowed).toEqual(['lampA'])
+    expect(await view(t)).toMatchObject({
+      available: true,
+      reason: null,
+      lastRun: { at: clock.toISOString(), outcome: 'done' },
+    })
+  })
+})
+
+describe('availability (#159)', () => {
+  const spec = (over: Partial<AutomationSpec> = {}): AutomationSpec => ({
+    trigger: { event: 'zorbulon.ding' },
+    conditions: [],
+    actions: [{ call: 'zorbulon.glow', input: { lamp: 'lampA', minutes: 1 } }],
+    params: {},
+    ...over,
+  })
+  const ok = { owner: 'zorbulon', gone: false, missing: [], problems: [], hasLocation: true }
+  const reason = (over: Partial<Parameters<typeof availability>[0]>) =>
+    availability({ ...ok, spec: spec(), loaded: new Set(['zorbulon']), ...over }).reason
+  it('names each of the four reasons in a plain sentence', () => {
+    expect(reason({})).toBeNull()
+    expect(reason({ gone: true })).toBe('Its portal no longer ships it.')
+    expect(reason({ loaded: new Set() })).toBe('The "zorbulon" portal isn\'t loaded.')
+    const other = spec({ actions: [{ call: 'quibbix.blink', input: {} }] })
+    expect(reason({ owner: 'core', spec: other })).toBe('The "quibbix" portal isn\'t loaded.')
+    expect(reason({ spec: spec({ trigger: { sun: 'sunset' } }), hasLocation: false })).toBe(
+      'It uses the sun, and no location is set: set one in Settings.',
+    )
+  })
+})
+
+let next = 5000
+async function send(t: TestApp, u: Omit<TgUpdate, 'update_id'>): Promise<void> {
+  const before = t.fakeTelegram.calls.filter((c) => c.method === 'getUpdates').length
+  t.fakeTelegram.push({ update_id: next++, ...u })
+  await vi.waitFor(() => {
+    expect(t.fakeTelegram.calls.filter((c) => c.method === 'getUpdates').length).toBeGreaterThan(
+      before,
+    )
+  })
+  await t.telegram.idle()
+}
+const text = (t: TestApp, words: string) =>
+  send(t, {
+    message: {
+      message_id: next,
+      chat: { id: CHAT, type: 'private' },
+      text: words,
+      date: Math.floor(Date.now() / 1000),
+    },
+  })
+const press = (t: TestApp, data: string) =>
+  send(t, {
+    callback_query: {
+      id: `cb${String(next)}`,
+      data,
+      message: { message_id: 1, chat: { id: CHAT, type: 'private' } },
+    },
+  })
+const buttons = (m: SendMessage | undefined) =>
+  (
+    m?.reply_markup as { inline_keyboard?: { text: string; callback_data: string }[][] } | undefined
+  )?.inline_keyboard?.flat() ?? []
+/** What the chat sees, sent or edited in place, newest last. */
+const shown = (t: TestApp): string[] =>
+  t.fakeTelegram.calls.flatMap((c) =>
+    c.method === 'sendMessage' || c.method === 'editMessage' ? [String(c.body.text)] : [],
+  )
+
+describe('/automations in Telegram (#159)', () => {
+  it('lists and switches by button, refuses an unavailable one with its reason, and calls no AI', async () => {
+    const t = await app()
+    await t.telegramStore.update({ mode: 'on', chatId: CHAT })
+    await t.telegram.start()
+    await vi.waitFor(() => {
+      expect(t.telegram.caughtUp()).toBe(true)
+    })
+    const n = (await view(t)).n
+
+    await text(t, '/automations')
+    const list = t.fakeTelegram.delivered.at(-1)
+    expect(list?.text).toContain(`⏸ ${String(n)}. Bell lights a lamp · not run yet`)
+    // Only the title, the switch and the last outcome: no summary, no param label or value.
+    expect(list?.text).not.toContain('Lamp,')
+    const [on] = buttons(list)
+    expect(on?.callback_data).toBe(`wb:/automations on ${String(n)}`)
+    expect(new TextEncoder().encode(on?.callback_data).length).toBeLessThan(MAX_BUTTON_DATA_BYTES)
+
+    // Its required param has no value: the press changes nothing and says why.
+    await press(t, on?.callback_data ?? '')
+    expect(shown(t).at(-1)).toContain('stays off: "Lamp" needs a value.')
+    expect(shown(t).at(-1)).toContain("hub's Automations page")
+    expect((await view(t)).on).toBe(false)
+
+    await t.call('PATCH', '/v1/automations/zorbulon.bellGlow', {
+      token: t.admin,
+      body: { params: { lamp: 'lampA' } },
+    })
+    await press(t, on?.callback_data ?? '')
+    expect(shown(t).at(-1)).toContain('✅ Bell lights a lamp is on.')
+    expect((await view(t)).on).toBe(true)
+    await press(t, `wb:/automations off ${String(n)}`)
+    expect((await view(t)).on).toBe(false)
+    expect(t.fakeAi.requests).toEqual([])
+  })
+
+  it(`lists at most ${String(MAX_LISTED)}, then points to the hub`, async () => {
+    const lastRun = { at: '2026-03-20T12:00:00.000Z', outcome: 'failed' }
+    const views = Array.from({ length: MAX_LISTED + 3 }, (_, n) => ({ n, title: 'Z', lastRun }))
+    const door = { list: () => Promise.resolve(views) } as unknown as AutomationsDoor
+    const reply = await automationsReply(door, '', 'UTC')
+    expect(reply.buttons).toHaveLength(MAX_LISTED)
+    expect(reply.text).toContain('· last run Mar 20, 2026, 12:00 PM, failed')
+    expect(reply.text).toContain('…and 3 more in the hub.')
+  })
+})
