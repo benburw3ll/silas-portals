@@ -6,7 +6,8 @@
 // anything failed). It's the check for win/subclass.rs, for core's restart and hold
 // (core_proc.rs) and for ui.rs: run it after changing those or windows.rs, and after Windows
 // updates (docs/testing/desktop-checklist.md).
-// It saves a place for one widget, so run it on a dev or test data home.
+// It saves a place for one widget, then tidies them all (saving every place), so run it on a dev
+// or test data home.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -17,6 +18,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
+use crate::layout::Rect;
 use crate::log::{error, info};
 use crate::ui::{self, Served};
 use crate::win::{Hwnd, focus, monitors, probe};
@@ -130,6 +132,7 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         // The shell saves it on its own thread.
         sleep(Duration::from_secs(1));
     }
+
     let before = places(app);
 
     // Core crashes: it must be back within the bar, with every widget reopened against it.
@@ -160,8 +163,24 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     );
     snaps.push(s);
 
+    // Tidy widgets (#294), as the tray does it, once the widgets have stopped resizing (a page
+    // refits itself as its data comes in): no two widgets overlap, and each is inside a monitor's
+    // work area. The core swap below restarts core and checks the tidied places come back.
+    let settled = windows::wait_for_sizes_to_settle(app, Duration::from_secs(10));
+    let tidied = windows::tidy(app);
+    sleep(Duration::from_secs(1));
+    let tidy_check = tidy_check(app);
+    let places_tidy = tidied.as_ref().is_ok_and(|&n| n > 0) && tidy_check["ok"] == true;
+    let mut s = snapshot("after tidying the widgets", app);
+    s["tidy"] = tidy_check;
+    s["sizesSettled"] = json!(settled);
+    s["tidyMoved"] = json!(tidied.as_ref().ok());
+    s["tidyError"] = json!(tidied.err());
+    snaps.push(s);
+
     // A core-only install (#198), the shell's side of it.
     let swap = core_swap(app);
+    let places_tidy_kept = places_tidy && swap["placesKept"] == true;
     let swap_ok = swap["ok"] == true;
     let mut s = snapshot("after a core swap", app);
     s["coreSwap"] = swap;
@@ -188,7 +207,9 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .collect();
     json!({
         "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
-            && served_from_core && fallback_ok,
+            && served_from_core && fallback_ok && places_tidy && places_tidy_kept,
+        "placesTidy": places_tidy,
+        "placesTidyKept": places_tidy_kept,
         "windowsOk": windows_ok,
         "servedFromCore": served_from_core,
         "fallbackOk": fallback_ok,
@@ -322,6 +343,57 @@ fn places(app: &AppHandle) -> BTreeMap<String, (i32, i32)> {
         .iter()
         .map(|w| (w.label().to_string(), probe::position(hwnd(w))))
         .collect()
+}
+
+/// After a tidy: every widget window inside one monitor's work area, and no two overlapping.
+/// Physical pixels, from the windows' outer rects; a 1 px overlap is allowed, since places are
+/// rounded from logical pixels at the monitor's scale.
+fn tidy_check(app: &AppHandle) -> Value {
+    let work: Vec<Rect> = monitors::all().iter().map(|m| m.work).collect();
+    let rects: Vec<(String, Rect)> = widget_windows(app)
+        .iter()
+        .filter_map(|w| {
+            let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+            Some((
+                w.label().to_string(),
+                Rect {
+                    x: p.x,
+                    y: p.y,
+                    width: s.width as i32,
+                    height: s.height as i32,
+                },
+            ))
+        })
+        .collect();
+    let inside = |r: &Rect| {
+        work.iter().any(|a| {
+            r.x >= a.x
+                && r.y >= a.y
+                && r.x + r.width <= a.x + a.width
+                && r.y + r.height <= a.y + a.height
+        })
+    };
+    let outside: Vec<&str> = rects
+        .iter()
+        .filter(|(_, r)| !inside(r))
+        .map(|(l, _)| l.as_str())
+        .collect();
+    let mut overlapping = Vec::new();
+    for (i, (la, a)) in rects.iter().enumerate() {
+        for (lb, b) in &rects[i + 1..] {
+            let w = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+            let h = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+            if w > 1 && h > 1 {
+                overlapping.push(format!("{la} and {lb}"));
+            }
+        }
+    }
+    json!({
+        "ok": !rects.is_empty() && outside.is_empty() && overlapping.is_empty(),
+        "widgets": rects.len(),
+        "outsideWorkArea": outside,
+        "overlapping": overlapping,
+    })
 }
 
 /// Windows that may sit below a widget: the desktop itself and the shell's own hidden windows.
