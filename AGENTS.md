@@ -87,7 +87,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 - **One PR per step.** PR titles use Conventional Commits: `type(scope): summary`.
   - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `perf`.
   - Scope: the plugin, app or package.
-- **Merging:** right after opening the PR, turn on auto-merge: `gh pr merge <n> --auto --squash --delete-branch`. GitHub squash-merges it once the required checks pass (the ruleset "main: CI must pass"), so there's no need to wait or ask. A failing check blocks it: fix the cause. Once merged, if you're in the main checkout, run `git switch main; git pull --ff-only`. Benny reviews at the end of each milestone.
+- **Merging:** while the repo is private, GitHub enforces no ruleset, so auto-merge would merge before CI finishes: never use `--auto`. Open the PR, wait until the `pnpm check` check on its head commit is `success` (`gh api repos/benburw3ll/silas-portals/commits/<sha>/check-runs`), then `gh pr merge <n> --squash --delete-branch`. A failing check: fix the cause. Codex never merges; a Codex one-off is merged by Claude after review ("Codex one-offs"). When the repo is public again and the ruleset "main: CI must pass" is back, `gh pr merge <n> --auto --squash --delete-branch` right after opening is fine again. Once merged, if you're in the main checkout, run `git switch main; git pull --ff-only`. Benny reviews at the end of each milestone.
 - **Before opening a PR:**
   1. Run `pnpm check`, plus the checks for what you touched (see "Verify a change").
   2. Run `git status`, and make sure `git diff --cached --name-only` lists nothing under `data/`, `secrets/` or `archive/`.
