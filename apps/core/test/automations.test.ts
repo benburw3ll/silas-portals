@@ -115,6 +115,8 @@ describe('an owner-made automation (#109)', () => {
         ],
         actions: [{ call: 'zorbulon.glow', input: { lamp: 'porch', bright: { param: 'bright' } } }],
         params: { bright: { type: 'number', label: 'Brightness', min: 0, max: 100, default: 40 } },
+        // Two bells in the same fake second both run: no cooldown (#158).
+        cooldownSeconds: 0,
       },
     })
     expect(res.status).toBe(201)

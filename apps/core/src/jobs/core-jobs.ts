@@ -16,8 +16,11 @@ export function coreJobs(deps: {
   daily: DailySummary
   /** The call audit (#157), trimmed daily; no trim job without it. */
   audit?: CallAudit
-  /** The automations engine (#109), ticked every minute; no job without it. */
-  automations?: { tick(): Promise<void> }
+  /**
+   * The automations engine (#109), ticked every minute; no job without it. Its run log (#158) is
+   * pruned with the call audit.
+   */
+  automations?: { tick(): Promise<void>; trimRuns(): Promise<number> }
 }): ScheduledJob[] {
   return [
     {
@@ -51,25 +54,45 @@ export function coreJobs(deps: {
         await deps.daily.nightly(scheduledFor, signal)
       },
     },
-    ...auditJobs(deps.audit, deps.log),
+    ...auditJobs(deps.audit, deps.automations, deps.log),
     ...automationJobs(deps.automations),
   ]
 }
 
-/** Drops call audit rows older than 30 days (#157, ADR-0026). */
-function auditJobs(audit: CallAudit | undefined, log: Logger): ScheduledJob[] {
-  if (audit === undefined) return []
+/**
+ * Core's prune: drops call audit rows older than 30 days (#157, ADR-0026), and automation runs
+ * older than 30 days or past each automation's newest 500 (#158). One failing doesn't stop the
+ * other.
+ */
+function auditJobs(
+  audit: CallAudit | undefined,
+  automations: { trimRuns(): Promise<number> } | undefined,
+  log: Logger,
+): ScheduledJob[] {
+  if (audit === undefined && automations === undefined) return []
   return [
     {
       name: 'core.auditTrim',
-      description: 'Drops call audit rows older than 30 days.',
+      description:
+        'Drops call audit rows and automation runs older than 30 days, and all but the newest ' +
+        '500 runs of each automation.',
       schedule: '25 0 * * *',
       catchUp: true,
       timeoutMs: 60_000,
       quiet: true,
       run: async () => {
-        const gone = await audit.trim(new Date())
-        if (gone > 0) log.info({ gone }, 'call audit trimmed')
+        const [audited, runs] = await Promise.allSettled([
+          audit?.trim(new Date()) ?? Promise.resolve(0),
+          automations?.trimRuns() ?? Promise.resolve(0),
+        ])
+        if (audited.status === 'fulfilled' && audited.value > 0) {
+          log.info({ gone: audited.value }, 'call audit trimmed')
+        }
+        if (runs.status === 'fulfilled' && runs.value > 0) {
+          log.info({ gone: runs.value }, 'automation runs trimmed')
+        }
+        const failed = [audited, runs].find((r) => r.status === 'rejected')
+        if (failed !== undefined) throw failed.reason
       },
     },
   ]

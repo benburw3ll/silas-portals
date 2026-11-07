@@ -7,10 +7,12 @@ import { AlertService } from '../alerts/service.ts'
 import { AutomationError } from '../automations/checks.ts'
 import {
   AUTOMATION_ALERT,
+  AUTOMATION_STOPPED,
   AutomationEngine,
   NotAllowed,
   NotFound,
   type AutomationView,
+  type DryRun,
 } from '../automations/engine.ts'
 import type { Config } from '../config.ts'
 import type { Db } from '../db/client.ts'
@@ -29,7 +31,7 @@ async function engine(db: Db, config: Config, plugins: readonly PluginDef[]) {
   const registry = new PluginRegistry(on)
   const log = pino({ level: 'silent' })
   const alerts = new AlertService({
-    defs: [...registry.alerts, AUTOMATION_ALERT],
+    defs: [...registry.alerts, AUTOMATION_ALERT, AUTOMATION_STOPPED],
     db,
     telegram: new TelegramStore(db),
     client: new FakeTelegramClient(),
@@ -83,6 +85,63 @@ export function changeAutomation(
   })
 }
 
+/**
+ * The dry run (#158) over the data home: what would happen if its trigger came now. It calls,
+ * sends and stores nothing. With no running core here, an event trigger has no latest value, so
+ * give a sample payload.
+ */
+export function dryRunAutomation(
+  config: Config,
+  id: string,
+  payload: unknown,
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<DryRun> {
+  return withDatabase(config, async (db) => {
+    try {
+      return await (
+        await engine(db, config, plugins)
+      ).dryRun({ id, ...(payload === undefined ? {} : { payload }) })
+    } catch (err) {
+      return told(err)
+    }
+  })
+}
+
+/** A dry run as lines for the terminal, values included: the admin's own screen. */
+export function formatDryRun(d: DryRun): string[] {
+  const show = (v: unknown) => (v === undefined ? 'none' : JSON.stringify(v))
+  const t = d.trigger
+  const sun =
+    t.sun === 'no location set'
+      ? 'no location set'
+      : `sunrise ${t.sun.sunrise ?? 'none'}, sunset ${t.sun.sunset ?? 'none'}`
+  return [
+    `${d.id ?? '(unsaved)'}  ${d.on ? 'on' : 'off'}  ${d.verdict.fires ? 'would fire' : `wouldn't fire: ${d.verdict.reason ?? ''}`}`,
+    ...d.problems.map((p) => `  ! ${p}`),
+    ...d.verdict.warnings.map((w) => `  warning: ${w}`),
+    `  trigger: ${t.kind}${t.topic === undefined ? '' : ` ${t.topic}`}` +
+      (t.payload === undefined
+        ? ''
+        : `, payload (${t.payload.from}) ${t.payload.matches ? 'matches' : "doesn't match"}`) +
+      (t.next === undefined ? '' : `, next ${t.next ?? 'never'}`),
+    `  today: ${sun}`,
+    ...d.conditions.map(
+      (c) =>
+        `  ${c.at}: ${c.holds ? 'true' : 'false'}, read ${show(c.value)}` +
+        (c.ageSeconds === undefined ? '' : `, ${String(c.ageSeconds)} s old`) +
+        (c.why === undefined ? '' : ` (${c.why})`),
+    ),
+    `  limits: cooldown ${String(d.limits.cooldownLeftSeconds)} s left of ${String(d.limits.cooldownSeconds)}, ` +
+      `${String(d.limits.runsThisHour)} of ${String(d.limits.maxRunsPerHour)} runs this hour`,
+    ...d.actions.map((a) =>
+      'alert' in a
+        ? `  ${a.at}: alert`
+        : `  ${a.at}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
+          `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
+    ),
+  ]
+}
+
 /** "bright=40", "when=22:00", "loud=false" or "when=" (clears it) as param changes. */
 export function parseParams(args: readonly string[]): Record<string, unknown> {
   const params: Record<string, unknown> = {}
@@ -114,7 +173,16 @@ export function formatAutomation(a: AutomationView): string[] {
     `${a.id}  ${state}  ${a.source}  last run ${a.lastFiredAt ?? 'never'}`,
     `  ${a.title}${a.description === '' ? '' : `: ${a.description}`}`,
     ...(values === '' ? [] : [`  ${values}`]),
+    ...(a.lastSkipAt === null
+      ? []
+      : [
+          `  skipped: ${Object.entries(a.skips)
+            .filter(([, n]) => n > 0)
+            .map(([why, n]) => `${why} ${String(n)}`)
+            .join(', ')}; last ${a.lastSkipAt} (${a.lastSkipReason ?? ''})`,
+        ]),
     ...a.problems.map((p) => `  ! ${p}`),
+    ...a.warnings.map((w) => `  warning: ${w}`),
   ]
 }
 
@@ -141,5 +209,19 @@ export async function automationsCommand(
     console.log(formatAutomation(view).join('\n'))
     return 0
   }
-  throw new CliError('Use: automations list | on <id> | off <id> | set <id> <param>=<value>...')
+  if (sub === 'dry-run' && id !== undefined && args.length <= 1) {
+    let payload: unknown
+    if (args[0] !== undefined) {
+      try {
+        payload = JSON.parse(args[0]) as unknown
+      } catch {
+        throw new CliError('The sample payload must be JSON, like {"level":3}.')
+      }
+    }
+    console.log(formatDryRun(await dryRunAutomation(config, id, payload)).join('\n'))
+    return 0
+  }
+  throw new CliError(
+    'Use: automations list | on <id> | off <id> | set <id> <param>=<value>... | dry-run <id> [<payload json>]',
+  )
 }

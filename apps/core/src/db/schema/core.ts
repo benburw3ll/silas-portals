@@ -287,6 +287,55 @@ export const automations = sqliteTable(
     lastFiredAt: text('last_fired_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
+    /**
+     * Triggers skipped, by reason (#158): its conditions were false, inside its cooldown, over
+     * its hourly limit, over the limit for all automations, or a run was still going. Skips
+     * aren't run-log rows: a trigger on a busy topic would flood the table.
+     */
+    skipsCondition: integer('skips_condition').notNull().default(0),
+    skipsCooldown: integer('skips_cooldown').notNull().default(0),
+    skipsHourly: integer('skips_hourly').notNull().default(0),
+    skipsGlobal: integer('skips_global').notNull().default(0),
+    skipsRunning: integer('skips_running').notNull().default(0),
+    lastSkipAt: text('last_skip_at'),
+    lastSkipReason: text('last_skip_reason'),
   },
   (t) => [uniqueIndex('automations_key').on(t.key)],
+)
+
+/** One action of a run, as the run log keeps it: no input, no output, no message. */
+export interface AutomationRunAction {
+  /** The action's name, or "alert" for an alert action. */
+  name: string
+  /** `ok`, or the error code. */
+  outcome: string
+  ms: number
+}
+
+/**
+ * The automations' run log (#158): one row per run, metadata only (never a payload, an input,
+ * an output, alert text or a param's value). Skips stay counters on the automation's row. Rows
+ * are kept 30 days and at most 500 per automation (`core.auditTrim`). Class `general`.
+ */
+export const automationRuns = sqliteTable(
+  'automation_runs',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** The automation's short number (`automations.id`). */
+    automation: integer('automation').notNull(),
+    at: text('at').notNull(),
+    /** `event`, `schedule`, `at`, `sun` or `answer`. */
+    trigger: text('trigger').notNull(),
+    /** The event's topic, for event and answer triggers. */
+    topic: text('topic'),
+    causeId: text('cause_id').notNull(),
+    depth: integer('depth').notNull(),
+    /** `done`, `failed`, `loop` or `timeout`. */
+    outcome: text('outcome').notNull(),
+    actions: text('actions', { mode: 'json' }).$type<AutomationRunAction[]>().notNull(),
+  },
+  (t) => [
+    index('automation_runs_automation').on(t.automation, t.id),
+    index('automation_runs_at').on(t.at),
+  ],
 )

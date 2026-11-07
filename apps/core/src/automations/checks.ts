@@ -134,6 +134,24 @@ function hasPath(schema: JsonSchema, path: string): boolean {
 const payloadSchema = (event: EventContract): JsonSchema =>
   z.toJSONSchema(event.payload, { io: 'output', reused: 'inline' })
 
+/**
+ * Warnings that don't stop a save (#158): a call to an action of the portal whose event triggers
+ * the automation may trigger it again. The loop guard and the rate limits stop such a loop; the
+ * owner is told here and in the dry run.
+ */
+export function loopWarnings(spec: AutomationSpec): string[] {
+  const t = spec.trigger
+  if (!('event' in t)) return []
+  const portal = ownerOf(t.event)
+  return spec.actions.flatMap((a, i) =>
+    'call' in a && ownerOf(a.call) === portal
+      ? [
+          `actions.${String(i)}.call: "${a.call}" is the "${portal}" portal's, whose event triggers this automation, so it may trigger itself`,
+        ]
+      : [],
+  )
+}
+
 /** Why an automation may not call this action, or null. */
 export function refusedAction(action: ActionImpl | undefined, name: string): string | null {
   if (RESERVED_IDS.has(ownerOf(name))) return `"${name}" is core's or Silas's own`

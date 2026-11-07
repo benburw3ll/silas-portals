@@ -32,7 +32,11 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { EventBus } from '../src/events/bus.ts'
 import { Delivery } from '../src/events/delivery.ts'
-import { AUTOMATION_ALERT, AutomationEngine } from '../src/automations/engine.ts'
+import {
+  AUTOMATION_ALERT,
+  AUTOMATION_STOPPED,
+  AutomationEngine,
+} from '../src/automations/engine.ts'
 import { createApp } from '../src/http/app.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
@@ -253,8 +257,13 @@ export async function testApp(
   const fakeTelegram = new FakeTelegramClient()
   const telegramStore = new TelegramStore(db)
   const alerts: AlertService = new AlertService({
-    defs: opts.automations === true ? [...registry.alerts, AUTOMATION_ALERT] : registry.alerts,
-    ...(opts.automations === true ? { closeOnSend: [AUTOMATION_ALERT.name] } : {}),
+    defs:
+      opts.automations === true
+        ? [...registry.alerts, AUTOMATION_ALERT, AUTOMATION_STOPPED]
+        : registry.alerts,
+    ...(opts.automations === true
+      ? { closeOnSend: [AUTOMATION_ALERT.name, AUTOMATION_STOPPED.name] }
+      : {}),
     db,
     telegram: telegramStore,
     client: fakeTelegram,
