@@ -238,7 +238,15 @@ function ClustersCard({ names }: { names: Map<string, string> }) {
  * monitor setup with no saved places, and the tray's Tidy widgets. Saving moves nothing.
  */
 function DockCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
   const layout = useCoreGet(LAYOUT, Layout)
+  // Here, not in the form: the form starts over when the saved dock changes, and the "Saved"
+  // note must outlast that.
+  const save = useMutation<DockSaved, CoreError, Dock>({
+    mutationFn: (body) => client.request('PATCH', `${LAYOUT}/dock`, DockSaved, { body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
+  })
   const data = layout.data
   return (
     <Card title="Dock" accent="gold">
@@ -249,7 +257,21 @@ function DockCard() {
           key={JSON.stringify(data.dock)}
           dock={data.dock}
           monitors={data.monitors?.monitors ?? []}
+          saving={save.isPending}
+          onSave={(dock) => {
+            save.mutate(dock)
+          }}
         />
+      )}
+      {save.isSuccess && (
+        <p className={styles.ok} role="status">
+          Saved
+        </p>
+      )}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
       )}
     </Card>
   )
@@ -257,14 +279,23 @@ function DockCard() {
 
 type ReportedMonitor = NonNullable<Layout['monitors']>['monitors'][number]
 
-function DockForm({ dock, monitors }: { dock: Dock; monitors: ReportedMonitor[] }) {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const [edit, setEdit] = useState<Dock>(dock)
-  const save = useMutation<DockSaved, CoreError, Dock>({
-    mutationFn: (body) => client.request('PATCH', `${LAYOUT}/dock`, DockSaved, { body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
-  })
+function DockForm({
+  dock,
+  monitors,
+  saving,
+  onSave,
+}: {
+  dock: Dock
+  monitors: ReportedMonitor[]
+  saving: boolean
+  onSave: (dock: Dock) => void
+}) {
+  const [monitor, setMonitor] = useState(dock.monitor)
+  const [edge, setEdge] = useState(dock.edge)
+  // The box's own text, so clearing it is allowed while typing; empty means no gap.
+  const [gapText, setGapText] = useState(String(dock.gap))
+  const gap = gapText.trim() === '' ? 0 : Number(gapText)
+  const gapOk = Number.isInteger(gap) && gap >= 0 && gap <= 64
   // A docked monitor that isn't connected now still shows, so saving keeps it.
   const known = dock.monitor === 'primary' || monitors.some((m) => m.key === dock.monitor)
   return (
@@ -272,16 +303,16 @@ function DockForm({ dock, monitors }: { dock: Dock; monitors: ReportedMonitor[] 
       className={styles.form}
       onSubmit={(e) => {
         e.preventDefault()
-        save.mutate(edit)
+        if (gapOk) onSave({ monitor, edge, gap })
       }}
     >
       <div className={own.fields}>
         <label className={styles.field}>
           Monitor
           <select
-            value={edit.monitor}
+            value={monitor}
             onChange={(e) => {
-              setEdit({ ...edit, monitor: e.currentTarget.value })
+              setMonitor(e.currentTarget.value)
             }}
           >
             <option value="primary">Primary</option>
@@ -297,9 +328,9 @@ function DockForm({ dock, monitors }: { dock: Dock; monitors: ReportedMonitor[] 
         <label className={styles.field}>
           Edge
           <select
-            value={edit.edge}
+            value={edge}
             onChange={(e) => {
-              setEdit({ ...edit, edge: e.currentTarget.value === 'left' ? 'left' : 'right' })
+              setEdge(e.currentTarget.value === 'left' ? 'left' : 'right')
             }}
           >
             <option value="right">Right</option>
@@ -313,31 +344,23 @@ function DockForm({ dock, monitors }: { dock: Dock; monitors: ReportedMonitor[] 
             min={0}
             max={64}
             step={1}
-            value={edit.gap}
+            value={gapText}
+            aria-invalid={!gapOk}
             onChange={(e) => {
-              setEdit({ ...edit, gap: e.currentTarget.valueAsNumber })
+              setGapText(e.currentTarget.value)
             }}
           />
         </label>
       </div>
+      {!gapOk && <p className={styles.error}>The gap is a whole number from 0 to 64.</p>}
       {monitors.length === 0 && (
         <p className={styles.muted}>The shell reports monitors when it runs.</p>
       )}
       <div>
-        <Button type="submit" variant="primary" disabled={save.isPending}>
+        <Button type="submit" variant="primary" disabled={saving || !gapOk}>
           Save dock
         </Button>
       </div>
-      {save.isSuccess && (
-        <p className={styles.ok} role="status">
-          Saved
-        </p>
-      )}
-      {save.error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {save.error.message}
-        </p>
-      )}
     </form>
   )
 }
