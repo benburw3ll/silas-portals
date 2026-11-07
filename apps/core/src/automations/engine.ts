@@ -212,6 +212,9 @@ export interface AutomationView {
   choicesFrom: Record<string, string>
 }
 
+/** What core needs of a row to say whether it can run (#159). */
+type Placed = Pick<AutomationRow, 'spec' | 'params' | 'owner' | 'gone'>
+
 /** A change to an automation. Spec, title and description are only for the owner's own. */
 export interface AutomationPatch {
   title?: string
@@ -1110,7 +1113,7 @@ export class AutomationEngine {
   }
 
   /** Whether a row can run here and why not: the one place core decides it (#159). */
-  #availability(row: Pick<AutomationRow, 'spec' | 'params' | 'owner' | 'gone'>): Availability {
+  #availability(row: Placed): Availability {
     const { problems } = this.#problems(row)
     return availability({
       spec: row.spec,
@@ -1121,6 +1124,12 @@ export class AutomationEngine {
       loaded: new Set(this.#registry.plugins.map((p) => p.manifest.id)),
       hasLocation: this.#profile().location !== null,
     })
+  }
+
+  /** Switching on what can't run changes nothing, whichever door asks (#159). */
+  #refuseUnavailable(row: Placed): void {
+    const { reason } = this.#availability(row)
+    if (reason !== null) throw new AutomationError([reason])
   }
 
   #choicesFrom(spec: Spec): Record<string, string> {
@@ -1167,11 +1176,8 @@ export class AutomationEngine {
     const spec = parseSpec(input.spec)
     const params = setParams(spec, {}, input.params ?? {})
     const on = input.on ?? false
+    if (on) this.#refuseUnavailable({ owner: 'core', gone: false, spec, params })
     this.#check(spec, params, on, true)
-    if (on) {
-      const { reason } = this.#availability({ owner: 'core', gone: false, spec, params })
-      if (reason !== null) throw new AutomationError([reason])
-    }
     await this.#store.insert({
       id,
       owner: 'core',
@@ -1203,12 +1209,8 @@ export class AutomationEngine {
     if (spec === null) throw new AutomationError(['spec: no longer valid; send a new one'])
     const params = setParams(spec, keptParams(spec, row.params), patch.params ?? {})
     const on = patch.on ?? row.on
-    // Switching on what can't run changes nothing, whichever door asks (#159).
-    if (on && !row.on) {
-      const { reason } = this.#availability({ ...row, spec, params })
-      if (reason !== null) throw new AutomationError([reason])
-    }
     if (on && row.gone) throw new NotAllowed(`"${id}" is gone from its portal's code.`)
+    if (on && !row.on) this.#refuseUnavailable({ ...row, spec, params })
     this.#check(spec, params, on, row.source !== 'default' || on)
     await this.#store.update(
       id,

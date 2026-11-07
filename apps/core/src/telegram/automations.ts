@@ -2,7 +2,6 @@
 // that switches it. No AI. Only the title, the switch and the last outcome reach the chat: never
 // a param's value, a summary, a payload or a run's details. Whether one can be switched on is
 // core's to say (the engine refuses with the reason); this only shows it.
-import { MAX_BUTTON_DATA_BYTES } from '@silas/sdk'
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationPatch, AutomationView } from '../automations/engine.ts'
 import { CORE_CALLBACK, esc, type Reply } from './format.ts'
@@ -19,7 +18,10 @@ export const MAX_LISTED = 20
 const HUB = "Open the hub's Automations page to set it up."
 const USAGE = 'Usage: /automations, or /automations on|off &lt;number&gt;'
 
-/** A button's data: the command with the automation's short number, well within 64 bytes. */
+/**
+ * A button's data: ASCII, so its bytes are its length, at most 36 for a safe integer: well within
+ * Telegram's MAX_BUTTON_DATA_BYTES (64), which a test checks.
+ */
 export const switchData = (n: number, on: boolean): string =>
   `${CORE_CALLBACK}/automations ${on ? 'on' : 'off'} ${String(n)}`
 
@@ -28,15 +30,8 @@ const when = (iso: string, timeZone: string): string =>
     new Date(iso),
   )
 
-type Outcome = NonNullable<AutomationView['lastRun']>['outcome']
-const OUTCOME: Record<Outcome, string> = {
-  done: 'done',
-  failed: 'failed',
-  loop: 'stopped: loop',
-  timeout: 'timed out',
-}
+const OUTCOME: Partial<Record<string, string>> = { loop: 'stopped: loop', timeout: 'timed out' }
 
-const utf8 = new TextEncoder()
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
 function list(views: AutomationView[], timeZone: string, lead?: string): Reply {
@@ -48,7 +43,7 @@ function list(views: AutomationView[], timeZone: string, lead?: string): Reply {
     const last =
       a.lastRun === null
         ? 'not run yet'
-        : `last run ${when(a.lastRun.at, timeZone)}, ${OUTCOME[a.lastRun.outcome]}`
+        : `last run ${when(a.lastRun.at, timeZone)}, ${OUTCOME[a.lastRun.outcome] ?? a.lastRun.outcome}`
     return `${a.on ? '✅' : '⏸'} ${String(a.n)}. ${esc(a.title)} · ${last}`
   })
   const more = views.length - shown.length
@@ -59,12 +54,6 @@ function list(views: AutomationView[], timeZone: string, lead?: string): Reply {
       callback_data: switchData(a.n, !a.on),
     },
   ])
-  for (const [b] of buttons) {
-    // Telegram refuses a whole message whose button data is over 64 bytes; a number never is.
-    if (b !== undefined && utf8.encode(b.callback_data).length > MAX_BUTTON_DATA_BYTES) {
-      throw new Error('automation button data is over 64 bytes')
-    }
-  }
   const head = lead === undefined ? '<b>Automations</b>' : `${lead}\n\n<b>Automations</b>`
   return { text: [head, ...lines].join('\n'), buttons }
 }
@@ -89,10 +78,11 @@ export async function automationsReply(
   try {
     await door.edit(a.id, { on })
   } catch (err) {
-    if (err instanceof AutomationError) {
-      return { text: `⏸ ${esc(a.title)} stays off: ${esc(err.problems[0] ?? '')} ${HUB}` }
-    }
-    throw err
+    // Only core's own sentence reaches the chat; a check's text could name a value.
+    if (!(err instanceof AutomationError)) throw err
+    const why =
+      a.reason !== null && err.problems[0] === a.reason ? a.reason : "it can't be switched on."
+    return { text: `⏸ ${esc(a.title)} stays off: ${esc(why)} ${HUB}` }
   }
   const said = on ? `✅ ${esc(a.title)} is on.` : `⏸ ${esc(a.title)} is off.`
   return list(await door.list(), timeZone, said)

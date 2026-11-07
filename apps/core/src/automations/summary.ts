@@ -151,7 +151,8 @@ export function availability(input: {
   if (needsLocation(spec) && !input.hasLocation) {
     return no('It uses the sun, and no location is set: set one in Settings.')
   }
-  const other = input.problems[0]
-  if (other !== undefined) return no(`It can't run here: ${other}.`)
+  // Only the problem's field, never its text: a check's message could hold a value.
+  const other = input.problems[0]?.split(':')[0]
+  if (other !== undefined) return no(`It can't run here: check ${other}.`)
   return { available: true, reason: null }
 }

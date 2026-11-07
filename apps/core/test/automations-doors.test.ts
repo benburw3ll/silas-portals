@@ -163,8 +163,12 @@ describe('availability (#159)', () => {
     expect(reason({ loaded: new Set() })).toBe('The "zorbulon" portal isn\'t loaded.')
     const other = spec({ actions: [{ call: 'quibbix.blink', input: {} }] })
     expect(reason({ owner: 'core', spec: other })).toBe('The "quibbix" portal isn\'t loaded.')
-    expect(reason({ spec: spec({ trigger: { sun: 'sunset' } }), hasLocation: false })).toBe(
-      'It uses the sun, and no location is set: set one in Settings.',
+    const sun = 'It uses the sun, and no location is set: set one in Settings.'
+    expect(reason({ spec: spec({ trigger: { sun: 'sunset' } }), hasLocation: false })).toBe(sun)
+    expect(reason({ spec: spec({ conditions: [{ sun: 'down' }] }), hasLocation: false })).toBe(sun)
+    expect(reason({ missing: ['lamp'] })).toBe('"lamp" needs a value.')
+    expect(reason({ problems: ['input.lamp: Zorbulon-7 is wrong'] })).toBe(
+      "It can't run here: check input.lamp.",
     )
   })
 })
@@ -248,9 +252,9 @@ describe('/automations in Telegram (#159)', () => {
     const lastRun = { at: '2026-03-20T12:00:00.000Z', outcome: 'failed' }
     const views = Array.from({ length: MAX_LISTED + 3 }, (_, n) => ({ n, title: 'Z', lastRun }))
     const door = { list: () => Promise.resolve(views) } as unknown as AutomationsDoor
-    const reply = await automationsReply(door, '', 'UTC')
+    const reply = await automationsReply(door, '', 'Asia/Tokyo')
     expect(reply.buttons).toHaveLength(MAX_LISTED)
-    expect(reply.text).toContain('· last run Mar 20, 2026, 12:00 PM, failed')
+    expect(reply.text).toContain('· last run Mar 20, 2026, 9:00 PM, failed')
     expect(reply.text).toContain('…and 3 more in the hub.')
   })
 })
