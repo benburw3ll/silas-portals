@@ -20,6 +20,7 @@ import {
   coreKey,
   Layout,
   Plugins,
+  Profile,
   type RunOutcome,
   useCoreGet,
 } from './api.ts'
@@ -66,6 +67,7 @@ export function AutomationsPage() {
   const list = useCoreGet(AUTOMATIONS, AutomationsView)
   const plugins = useCoreGet('/v1/plugins', Plugins)
   const layout = useCoreGet('/v1/layout', Layout)
+  const profile = useCoreGet('/v1/profile', Profile)
   const [open, setOpen] = useState<string | null>(null)
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   // The same cluster a portal's widget sits in on the Widgets page.
@@ -96,7 +98,7 @@ export function AutomationsPage() {
       groups: [{ key: 'yours', name: null, items: all.filter(ownerMade) }],
     },
   ].filter((col) => col.groups.some((g) => g.items.length > 0))
-  const needsLocation = all.some((a) => usesSun(a) && /location/i.test(a.reason ?? ''))
+  const needsLocation = profile.data?.profile.location === null && all.some(usesSun)
   const toggle = (id: string) => {
     setOpen((o) => (o === id ? null : id))
   }
@@ -280,12 +282,21 @@ function Details({ a }: { a: AutomationView }) {
   const client = useCore()
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(AUTOMATIONS) })
-  const save = useMutation<unknown, CoreError, Record<string, unknown>>({
-    mutationFn: (params) => client.request('PATCH', at(a.id), Ok, { body: { params } }),
-    onSuccess: refresh,
-  })
   const dry = useMutation<AutomationDryRun, CoreError>({
     mutationFn: () => client.request('POST', `${at(a.id)}/dry-run`, AutomationDryRun, { body: {} }),
+  })
+  // Bumped when a save fails, so each control starts over from the saved value.
+  const [failures, setFailures] = useState(0)
+  const save = useMutation<unknown, CoreError, Record<string, unknown>>({
+    mutationFn: (params) => client.request('PATCH', at(a.id), Ok, { body: { params } }),
+    onSuccess: () => {
+      // A dry run from before the change no longer says what would happen.
+      dry.reset()
+      return refresh()
+    },
+    onError: () => {
+      setFailures((n) => n + 1)
+    },
   })
   const remove = useMutation<unknown, CoreError>({
     mutationFn: () => client.request('DELETE', at(a.id), Ok),
@@ -308,7 +319,7 @@ function Details({ a }: { a: AutomationView }) {
           <div className={styles.form}>
             {params.map(([name, def]) => (
               <Param
-                key={`${name}:${String(a.values[name])}`}
+                key={`${name}:${String(a.values[name])}:${String(failures)}`}
                 name={name}
                 def={def}
                 value={a.values[name]}
@@ -521,17 +532,17 @@ function NumberParam(props: {
     if (text.trim() !== '' && Number.isFinite(v) && v !== saved) onSave(v)
     else setText(saved === undefined ? '' : String(saved))
   }
-  const ranged = def.min !== undefined && def.max !== undefined
+  const { min, max } = def
   return (
     <label className={styles.field}>
       {def.label}
       <span className={own.number}>
-        {ranged && (
+        {min !== undefined && max !== undefined && (
           <Slider
             label={def.label}
             value={n}
-            min={def.min}
-            max={def.max}
+            min={min}
+            max={max}
             disabled={disabled}
             onChange={(v) => {
               setN(v)
@@ -612,7 +623,7 @@ function ChoiceParam(props: {
       {props.label}
       <select
         value={props.value}
-        disabled={props.disabled || choices.isPending}
+        disabled={props.disabled || choices.isLoading}
         onChange={(e) => {
           const v = e.currentTarget.value
           if (v !== '' && v !== props.value) props.onSave(v)

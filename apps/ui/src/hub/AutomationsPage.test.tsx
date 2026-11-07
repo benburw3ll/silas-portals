@@ -32,7 +32,7 @@ const auto = (over: Partial<AutomationView>): AutomationView => ({
   ...over,
 })
 
-function fakeCore(automations: AutomationView[]) {
+function fakeCore(automations: AutomationView[], opts: { refuse?: boolean } = {}) {
   const list = structuredClone(automations)
   const calls: { method: string; path: string; body: unknown }[] = []
   const json = (body: unknown, status = 200) =>
@@ -45,6 +45,11 @@ function fakeCore(automations: AutomationView[]) {
     calls.push({ method, path: path + url.search, body })
     if (path === '/v1/automations' && method === 'GET')
       return Promise.resolve(json({ automations: list }))
+    if (path === '/v1/profile') {
+      const units = { weight: 'kg', length: 'cm', temperature: 'c' }
+      const profile = { name: '', timeZone: 'UTC', units, aboutMe: '', location: null }
+      return Promise.resolve(json({ profile, updatedAt: null }))
+    }
     if (path === '/v1/plugins') {
       return Promise.resolve(
         json({ plugins: [{ id: 'zorbulon', name: 'Example Portal', widget: true }] }),
@@ -105,6 +110,11 @@ function fakeCore(automations: AutomationView[]) {
         }),
       )
     }
+    if (a !== undefined && m?.[2] === undefined && method === 'PATCH' && opts.refuse === true) {
+      return Promise.resolve(
+        json({ error: 'invalid_automation', problems: ['params.level: too big'] }, 400),
+      )
+    }
     if (a !== undefined && m?.[2] === undefined && method === 'PATCH') {
       const patch = body as { on?: boolean; params?: Record<string, unknown> }
       if (patch.on !== undefined) a.on = patch.on
@@ -127,8 +137,8 @@ afterEach(() => {
   cleanup()
 })
 
-function show(automations: AutomationView[]) {
-  const core = fakeCore(automations)
+function show(automations: AutomationView[], opts: { refuse?: boolean } = {}) {
+  const core = fakeCore(automations, opts)
   render(
     <CoreProvider client={core.client}>
       <AutomationsPage />
@@ -173,6 +183,7 @@ describe('the Automations page', () => {
     expect(screen.getByText('Unavailable')).toBeTruthy()
     expect(screen.getAllByRole('link', { name: 'Settings' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/A sun automation needs a location/)).toBeTruthy()
+    fireEvent.click(dusk)
     fireEvent.click(screen.getByRole('switch', { name: 'Zorbulon glow' }))
     await waitFor(() => {
       expect(core.sent('PATCH')).toEqual([
@@ -242,5 +253,35 @@ describe('the Automations page', () => {
     show([auto({})])
     await open('Zorbulon glow')
     expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+
+  it('puts a refused number back to the saved value and says it was not saved', async () => {
+    show(
+      [
+        auto({
+          spec: {
+            trigger: { event: 'zorbulon.rang' },
+            conditions: [],
+            params: { level: { type: 'number', label: 'Level', min: 0, max: 10 } },
+          },
+          values: { level: 4 },
+        }),
+      ],
+      { refuse: true },
+    )
+    await open('Zorbulon glow')
+    const box = await screen.findByLabelText('Level value')
+    fireEvent.change(box, { target: { value: '9' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(await screen.findByText(/Not saved/)).toBeTruthy()
+    await waitFor(() => {
+      expect(screen.getByLabelText<HTMLInputElement>('Level value').value).toBe('4')
+    })
+  })
+
+  it('leaves out the location line when no sun automation exists', async () => {
+    show([auto({})])
+    await screen.findByText('Zorbulon glow')
+    expect(screen.queryByText(/needs a location/)).toBeNull()
   })
 })
