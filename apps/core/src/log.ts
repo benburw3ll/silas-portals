@@ -1,6 +1,5 @@
 // Structured JSON logs. Log ids, counts and durations, never message, journal or health text,
 // and never secret values (AGENTS.md hard rule 1).
-import { ActionError } from '@silas/sdk'
 import { once } from 'node:events'
 import { lstat, open, readdir, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -110,30 +109,26 @@ export interface ErrFields {
   code?: string
   /** An HTTP status, when the error carries one. */
   status?: number
-  /** Core's own errors only: a message core wrote. */
+  /** Core's own ConfigError only: a message core wrote. */
   message?: string
 }
 
-const MAX_FIELD_LENGTH = 64
 const MAX_MESSAGE_LENGTH = 200
-/** A name or code is an identifier, like TypeError or ECONNRESET, never a sentence or a value. */
-const IDENTIFIER = /^[A-Za-z0-9_.:-]+$/
+/**
+ * A name or code is an identifier, like TypeError, ECONNRESET or not_found: a letter first, then
+ * letters, digits and underscores, 48 at most. Never a sentence, a number or a dotted value.
+ */
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,47}$/
 
-/** Errors core writes the message of. A portal's or a library's error is never one. */
-const isCoreError = (err: unknown): err is Error =>
-  err instanceof ActionError || err instanceof ConfigError
-
-const identifier = (value: unknown): string | undefined => {
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value)
-  if (typeof value !== 'string') return undefined
-  return value.length <= MAX_FIELD_LENGTH && IDENTIFIER.test(value) ? value : undefined
-}
+const identifier = (value: unknown): string | undefined =>
+  typeof value === 'string' && IDENTIFIER.test(value) ? value : undefined
 
 /**
  * The parts of an error a log line may keep (#298). An error from outside core (a portal, an
  * outside service, a library) keeps its name, code and HTTP status only: its message, body,
- * cause and stack can carry the owner's values. Core's own errors (ActionError, ConfigError)
- * also keep their short message. Only short strings and a number come back, never an object.
+ * cause and stack can carry the owner's values. An ActionError counts as outside too, since
+ * portals put a service's reply in its message; its code says what happened. Only core's
+ * ConfigError keeps its short message. Only short strings and a number come back.
  */
 export function errFields(err: unknown): ErrFields {
   const out: ErrFields = { name: 'Error' }
@@ -148,7 +143,7 @@ export function errFields(err: unknown): ErrFields {
     if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
       out.status = status
     }
-    if (isCoreError(err) && typeof err.message === 'string') {
+    if (err instanceof ConfigError && typeof err.message === 'string') {
       out.message = err.message.slice(0, MAX_MESSAGE_LENGTH)
     }
   } catch {
@@ -232,12 +227,11 @@ export class LogRotation {
     } catch (err) {
       this.#log.warn({ err: errFields(err) }, "couldn't rotate the log")
     }
-    const now = this.#now()
-    const swept = await pruneLogs(dirname(this.#file), {
-      today: dayKey(now, this.#timeZone()),
-      now,
-      retentionDays: this.#retentionDays,
-    }).catch((err: unknown) => {
+    const swept = await (async () => {
+      const now = this.#now()
+      const today = dayKey(now, this.#timeZone())
+      return pruneLogs(dirname(this.#file), { today, now, retentionDays: this.#retentionDays })
+    })().catch((err: unknown) => {
       this.#log.warn({ err: errFields(err) }, "couldn't delete old logs")
       return { deleted: 0, failed: 0 }
     })
@@ -250,7 +244,18 @@ export class LogRotation {
   /** The rotated file's name, or null when the log isn't due. Throws when a step failed. */
   async #rotate(): Promise<string | null> {
     const sinks = fileSinks.get(this.#log) ?? []
-    await flushLogger(this.#log)
+    // A file that never drains must not hold every later run up.
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      flushLogger(this.#log),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('the log did not flush'))
+        }, REOPEN_TIMEOUT_MS)
+      }),
+    ]).finally(() => {
+      clearTimeout(timer)
+    })
     if (this.#detached) {
       // Last run renamed core.log but couldn't open a new one: the lines went to the renamed file.
       await reopenAll(sinks)
@@ -337,8 +342,10 @@ async function reopen(sink: FileSink): Promise<void> {
 
 /**
  * Deletes rotated logs older than `retentionDays` (#298): only regular files directly in `dir`
- * named core-YYYY-MM-DD.log (age from the date in the name) or core.<n>.log (age from the file's
- * last write). Never core.log, a folder, a link or anything else. One that can't be deleted is
+ * named core-YYYY-MM-DD.log (the date in the name past the retention) or core.<n>.log, and in
+ * both cases last written before the retention: a file just rotated, or still being written
+ * after a failed reopen, stays. Never core.log, a folder, a link or anything else. One that can't
+ * be deleted is
  * counted, and the rest still go.
  */
 export async function pruneLogs(
@@ -367,7 +374,7 @@ export async function pruneLogs(
       // Looked at again just before the delete: still a plain file, never a link.
       const current = await lstat(path)
       if (!current.isFile()) continue
-      if (numbered && current.mtimeMs >= cutoff) continue
+      if (current.mtimeMs >= cutoff) continue
       await unlink(path)
       deleted++
     } catch {
