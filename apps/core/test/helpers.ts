@@ -43,6 +43,7 @@ import { ProposalService } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
+import { CallAudit } from '../src/plugins/audit.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
@@ -383,6 +384,8 @@ export async function testApp(
     alerts,
     masters,
     daily,
+    // Mounted as in core, so the route walk reaches /v1/audit too (#312).
+    audit: new CallAudit(db),
     ...(automations === undefined ? {} : { automations }),
     proposals,
     // Every test plugin is on, as if the owner had switched each one on.
