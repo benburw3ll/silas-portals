@@ -1,6 +1,8 @@
 // The hub's Automations page (#159; docs/design/v1-screens.md, section 3): every automation by
-// cluster and portal, then the owner's own, each with its switch and last run. Making and editing one stays in the
-// API and `cli` (#293).
+// cluster and portal, then the owner's own, each with its switch and last run; a click opens its
+// params, dry run and run log (AutomationDetails.tsx). Making and editing one stays in the API
+// and `cli` (#293).
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
@@ -16,6 +18,7 @@ import {
   Profile,
   useCoreGet,
 } from './api.ts'
+import { AutomationDetails } from './AutomationDetails.tsx'
 import {
   at,
   AUTOMATIONS,
@@ -41,6 +44,7 @@ export function AutomationsPage() {
   const plugins = useCoreGet('/v1/plugins', Plugins)
   const layout = useCoreGet('/v1/layout', Layout)
   const profile = useCoreGet('/v1/profile', Profile)
+  const [open, setOpen] = useState<string | null>(null)
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   // The same cluster a portal's widget sits in on the Widgets page.
   const saved = new Map((layout.data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
@@ -71,6 +75,9 @@ export function AutomationsPage() {
     },
   ].filter((col) => col.groups.some((g) => g.items.length > 0))
   const needsLocation = profile.data?.profile.location === null && all.some(usesSun)
+  const toggle = (id: string) => {
+    setOpen((o) => (o === id ? null : id))
+  }
   return (
     <div className={own.page}>
       <h1>Automations</h1>
@@ -105,7 +112,14 @@ export function AutomationsPage() {
                 {g.name !== null && <h3 className={own.portal}>{g.name}</h3>}
                 <ul className={own.rows}>
                   {g.items.map((a) => (
-                    <AutomationRow key={a.id} a={a} />
+                    <AutomationRow
+                      key={a.id}
+                      a={a}
+                      open={open === a.id}
+                      onToggle={() => {
+                        toggle(a.id)
+                      }}
+                    />
                   ))}
                 </ul>
               </section>
@@ -153,7 +167,15 @@ function LastRun({ a }: { a: AutomationView }) {
   )
 }
 
-function AutomationRow({ a }: { a: AutomationView }) {
+function AutomationRow({
+  a,
+  open,
+  onToggle,
+}: {
+  a: AutomationView
+  open: boolean
+  onToggle: () => void
+}) {
   const client = useCore()
   const queryClient = useQueryClient()
   const save = useMutation<unknown, CoreError, object>({
@@ -163,11 +185,25 @@ function AutomationRow({ a }: { a: AutomationView }) {
   // Switching off always works; switching on waits until it can run.
   const canSwitch = a.on || a.available
   return (
-    <li className={own.row}>
-      <div className={own.rowHead}>
+    <li className={open ? `${own.row} ${own.open}` : own.row}>
+      <div
+        className={own.rowHead}
+        // A click anywhere on the row opens it; the title button is the keyboard's way in.
+        onClick={onToggle}
+      >
         <div className={own.rowText}>
           <span className={own.titleLine}>
-            <strong className={own.title}>{a.title}</strong>
+            <button
+              type="button"
+              className={own.title}
+              aria-expanded={open}
+              onClick={(e) => {
+                e.stopPropagation()
+                onToggle()
+              }}
+            >
+              {a.title}
+            </button>
             {!a.available && <Chip tone="warn">Unavailable</Chip>}
           </span>
           <span className={own.summary}>{a.summary}</span>
@@ -179,7 +215,11 @@ function AutomationRow({ a }: { a: AutomationView }) {
             </p>
           )}
         </div>
-        <span>
+        <span
+          onClick={(e) => {
+            e.stopPropagation()
+          }}
+        >
           <Toggle
             checked={a.on}
             label={a.title}
@@ -195,6 +235,7 @@ function AutomationRow({ a }: { a: AutomationView }) {
           Not saved: {save.error.message}
         </p>
       )}
+      {open && <AutomationDetails a={a} />}
     </li>
   )
 }

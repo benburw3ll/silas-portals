@@ -488,3 +488,29 @@ export const AutomationView = z.object({
 })
 export type AutomationView = z.output<typeof AutomationView>
 export const AutomationsView = z.object({ automations: z.array(AutomationView) })
+
+/** GET /v1/automations/<id>/runs?limit= (#158): metadata only, newest first. */
+export const AutomationRuns = z.object({
+  runs: z.array(
+    z.object({
+      at: z.string(),
+      trigger: z.string(),
+      topic: z.string().nullable(),
+      outcome: z.enum(RUN_OUTCOMES),
+      actions: z.array(z.looseObject({ name: z.string(), outcome: z.string() })),
+    }),
+  ),
+})
+export type AutomationRuns = z.output<typeof AutomationRuns>
+
+/** POST /v1/automations/<id>/dry-run (#158): what would happen if the trigger came now. */
+export const AutomationDryRun = z.object({
+  problems: z.array(z.string()),
+  conditions: z.array(z.object({ at: z.string(), holds: z.boolean(), why: z.string().optional() })),
+  verdict: z.object({
+    fires: z.boolean(),
+    reason: z.string().optional(),
+    warnings: z.array(z.string()),
+  }),
+})
+export type AutomationDryRun = z.output<typeof AutomationDryRun>
