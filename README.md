@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="Silas, a looney logic mad scientist goblin, runs through glowing circular portals" /></p>
+<p align="center"><img src="docs/readme/threshold.svg" width="960" alt="Silas speaks when portals reveal patterns, watches out automatically, and helps the owner follow house rules" /></p>
 
 <h1 align="center">Silas Portals</h1>
 
@@ -18,11 +18,8 @@ There is no last portal. New ones can appear whenever Silas finds another way to
 
 ## Silas on Telegram
 
-> **Silas:** Hey Ben, you forgot to turn off the basement lights. They've been keeping me up down here for five hours. Can I turn them off?
->
-> **Ben:** Please do.
->
-> **Silas:** Done. Back to my experiments.
+<p align="center"><img src="docs/readme/telegram-sample.svg" width="440" alt="Illustrated Telegram chat: Silas asks to turn off a light left on, the owner agrees, and Silas does it" /></p>
+<p align="center"><sub>Illustrated sample conversation.</sub></p>
 
 When he has permission to act, Silas can take care of a forgotten light. When he needs a decision, he asks in the same voice that lives in the house.
 

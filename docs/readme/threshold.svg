@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="Silas Portals threshold: Silas the logic goblin races through three cinematic circular portals and carries their colors in his leg" font-family="'Cascadia Code', Consolas, 'Liberation Mono', monospace">
-  <title>Silas Portals threshold: Silas the logic goblin races through three cinematic circular portals and carries their colors in his leg</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="Silas Portals threshold: Silas speaks when portals reveal patterns, watches out automatically, and helps the owner follow house rules" font-family="'Cascadia Code', Consolas, 'Liberation Mono', monospace">
+  <title>Silas Portals threshold: Silas speaks when portals reveal patterns, watches out automatically, and helps the owner follow house rules</title>
   <defs>
     <radialGradient id="night"><stop stop-color="#182137"/><stop offset=".55" stop-color="#0b1122"/><stop offset="1" stop-color="#070a14"/></radialGradient>
     <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182438"/><stop offset="1" stop-color="#0a0f1c"/></linearGradient>
@@ -80,8 +80,8 @@
     <circle cx="186" cy="297" r="116" fill="none" stroke="#f6bc79" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
     <path d="M58 297h20m216 0h20M186 169v20m0 216v20" stroke="#f6bc79" stroke-width="2" stroke-opacity=".75"/>
     <text x="186" y="245" fill="#f6bc79" font-size="12" text-anchor="middle" letter-spacing="2">◈  01  ◈</text>
-    <text x="186" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">LIGHTS</text>
-    <text x="186" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">ROOMS / SCENES / COLOR</text>
+    <text x="186" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">SILAS SPEAKS UP</text>
+    <text x="186" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">PATTERNS ACROSS PORTALS</text>
     <text x="186" y="421" fill="#f6bc79" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <g>
@@ -107,8 +107,8 @@
     <circle cx="480" cy="297" r="116" fill="none" stroke="#77d6cf" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
     <path d="M352 297h20m216 0h20M480 169v20m0 216v20" stroke="#77d6cf" stroke-width="2" stroke-opacity=".75"/>
     <text x="480" y="245" fill="#77d6cf" font-size="12" text-anchor="middle" letter-spacing="2">◈  02  ◈</text>
-    <text x="480" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">FRONT DOOR</text>
-    <text x="480" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">LIVE VIEW / EVENTS</text>
+    <text x="480" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">ALWAYS ON WATCH</text>
+    <text x="480" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">LOOKS OUT FOR YOU</text>
     <text x="480" y="421" fill="#77d6cf" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <g>
@@ -134,8 +134,8 @@
     <circle cx="774" cy="297" r="116" fill="none" stroke="#b6a0f7" stroke-opacity=".5" stroke-width="1" stroke-dasharray="19 11 2 11"/>
     <path d="M646 297h20m216 0h20M774 169v20m0 216v20" stroke="#b6a0f7" stroke-width="2" stroke-opacity=".75"/>
     <text x="774" y="245" fill="#b6a0f7" font-size="12" text-anchor="middle" letter-spacing="2">◈  03  ◈</text>
-    <text x="774" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">WHOOP</text>
-    <text x="774" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">SLEEP / RECOVERY</text>
+    <text x="774" y="305" fill="#f1ecdf" font-size="19" text-anchor="middle" font-weight="700" letter-spacing="1">HOUSE RULES HOLD</text>
+    <text x="774" y="329" fill="#f1ecdf" font-size="10" text-anchor="middle" letter-spacing=".8">KEEPS YOU ON TRACK</text>
     <text x="774" y="421" fill="#b6a0f7" font-size="10" text-anchor="middle" letter-spacing="2">IF  ·  THEN  ·  ELSE</text>
   </g>
     <path d="M38 440h884" stroke="#ffd27a" stroke-opacity=".42" stroke-dasharray="2 5"/>
