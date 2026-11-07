@@ -5,7 +5,7 @@
 // the last staged release build; the open PRs with their age. Read-only. Progress goes to stderr.
 import {
   fetchIssues, fetchMilestones, fetchProject, fetchPulls, localGit, log, milestoneCode, parseArgs,
-  readBody, repoRoot, roadmap, sh,
+  docsRoot, readBody, repoRoot, roadmap, sh,
 } from '../../scribe/scripts/lib.mjs'
 
 const { flags } = parseArgs(process.argv.slice(2), ['days'])
@@ -21,7 +21,7 @@ const issues = fetchIssues()
 const milestones = fetchMilestones()
 const merged = fetchPulls('merged', 300)
 const open = fetchPulls('open')
-const road = roadmap(root)
+const road = roadmap(docsRoot())
 const git = localGit(root)
 const byNumber = new Map(issues.map((i) => [i.number, i]))
 const items = new Map(project.items.filter((i) => i.kind === 'issue').map((i) => [i.number, i]))
