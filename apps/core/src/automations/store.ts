@@ -219,16 +219,17 @@ export class AutomationStore {
       .where(eq(automations.key, id))
   }
 
-  /** Deletes one and its runs; a failed runs delete leaves rows the prune drops later. */
   async remove(id: string): Promise<boolean> {
     const gone = await this.#db.orm
       .delete(automations)
       .where(eq(automations.key, id))
       .returning({ n: automations.id })
-    for (const { n } of gone) {
-      await this.#db.orm.delete(automationRuns).where(eq(automationRuns.automation, n))
-    }
     return gone.length > 0
+  }
+
+  /** Deletes one automation's runs (its number is never reused: AUTOINCREMENT). */
+  async removeRuns(n: number): Promise<void> {
+    await this.#db.orm.delete(automationRuns).where(eq(automationRuns.automation, n))
   }
 
   /** One run-log row. */

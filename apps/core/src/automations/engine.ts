@@ -246,6 +246,11 @@ export class AutomationEngine {
   readonly #recent = new Map<string, number[]>()
   /** When each automation's loop stops in the last hour were (epoch ms). */
   readonly #loops = new Map<string, number[]>()
+  /** The ids whose last hour was read from the run log. */
+  readonly #seededRuns = new Set<string>()
+  /** The ids a switch-off for looping is being written for, and when one was last tried. */
+  readonly #switching = new Set<string>()
+  readonly #switchTriedAt = new Map<string, number>()
   /** When the actions of the last minute were reserved, for all automations (epoch ms). */
   #calls: number[] = []
   #globalWarnAt = -Infinity
@@ -405,7 +410,7 @@ export class AutomationEngine {
       }
       this.#warned.delete(row.id)
       live.set(row.id, { row, spec, values })
-      if (!this.#recent.has(row.id)) await this.#seedRuns(row, now)
+      if (!this.#seededRuns.has(row.id)) await this.#seedRuns(row, now)
     }
     this.#live = live
     for (const id of this.#covered.keys()) if (!live.has(id)) this.#covered.delete(id)
@@ -434,8 +439,12 @@ export class AutomationEngine {
         this.#store.runTimes(row.n, since, 'ran'),
         this.#store.runTimes(row.n, since, 'loop'),
       ])
-      this.#recent.set(row.id, ran)
-      this.#loops.set(row.id, loops)
+      // Merged with what this engine counted meanwhile; the same start is in both at most once.
+      const merge = (stored: number[], kept: number[] | undefined) =>
+        [...new Set([...stored, ...(kept ?? [])])].sort((a, b) => a - b)
+      this.#recent.set(row.id, merge(ran, this.#recent.get(row.id)))
+      this.#loops.set(row.id, merge(loops, this.#loops.get(row.id)))
+      this.#seededRuns.add(row.id)
     } catch (err) {
       this.#log.warn(
         { automation: row.id, error: (err as Error).name },
@@ -552,6 +561,21 @@ export class AutomationEngine {
     if (this.#stop.signal.aborted) return
     const step = `automation:${id}`
     const trigger = triggerKind(live.spec.trigger)
+    // Conditions first: a trigger that wouldn't run anyway (its own change made the condition
+    // false) is a skip, not a loop.
+    const { timeZone, location } = this.#profile()
+    const holds = conditionsHold(live.spec, {
+      now,
+      timeZone,
+      location,
+      values: live.values,
+      ...(event === undefined ? {} : { payload: event.payload }),
+      latest: (topic) => this.#latest.get(this.#registry.resolveTopic(topic)),
+    })
+    if (!holds) {
+      this.#skip(id, 'condition', now)
+      return
+    }
     let cause: Cause
     if (event === undefined) {
       cause = freshCause('automation')
@@ -565,19 +589,6 @@ export class AutomationEngine {
     }
     if (this.#running.has(id)) {
       this.#skip(id, 'running', now)
-      return
-    }
-    const { timeZone, location } = this.#profile()
-    const holds = conditionsHold(live.spec, {
-      now,
-      timeZone,
-      location,
-      values: live.values,
-      ...(event === undefined ? {} : { payload: event.payload }),
-      latest: (topic) => this.#latest.get(this.#registry.resolveTopic(topic)),
-    })
-    if (!holds) {
-      this.#skip(id, 'condition', now)
       return
     }
     const limits = this.#limits(live.spec, now, this.#recentRuns(id, now), live.row.lastFiredAt)
@@ -703,8 +714,17 @@ export class AutomationEngine {
     const { id } = live.row
     const loops = this.#loops.get(id) ?? []
     this.#loops.set(id, loops)
-    loops.push(now.getTime())
     within(loops, now, HOUR_MS)
+    if (loops.length >= LOOP_STRIKES) {
+      // Past its third strike, so it is being switched off: no more rows or warnings, and the
+      // switch-off is tried again at most once a minute.
+      this.#log.debug({ automation: id }, 'automation stopped again: it is being switched off')
+      if (now.getTime() - (this.#switchTriedAt.get(id) ?? -Infinity) >= MINUTE_MS) {
+        this.#track(this.#switchOff(live, loops.length, now), id)
+      }
+      return
+    }
+    loops.push(now.getTime())
     this.#log.warn(
       { automation: id, depth: at.cause.depth, cause: at.cause.origin, stops: loops.length },
       'automation stopped: it is in a loop',
@@ -724,17 +744,30 @@ export class AutomationEngine {
   async #afterLoop(live: Live, row: RunRow, stops: number, now: Date): Promise<void> {
     const { id } = live.row
     await this.#logRun(id, live.row.n, row)
-    if (stops < LOOP_STRIKES) return
+    if (stops >= LOOP_STRIKES) await this.#switchOff(live, stops, now)
+  }
+
+  /**
+   * Switches a looping automation off on its row (one statement), then tells the owner. One at a
+   * time per automation; the alert goes only when this call switched it.
+   */
+  async #switchOff(live: Live, stops: number, now: Date): Promise<void> {
+    const { id } = live.row
+    if (this.#switching.has(id)) return
+    this.#switching.add(id)
+    this.#switchTriedAt.set(id, now.getTime())
     let off: boolean
     try {
       off = await this.#store.switchOff(id, now)
     } catch (err) {
-      // Still on: the next stop tries again, and the guard keeps stopping each loop meanwhile.
+      // Still on: a later stop tries again, and the guard keeps stopping each loop meanwhile.
       this.#log.error(
         { automation: id, error: (err as Error).name },
         "couldn't switch off a looping automation",
       )
       return
+    } finally {
+      this.#switching.delete(id)
     }
     this.#live.delete(id)
     if (!off) return
@@ -973,7 +1006,7 @@ export class AutomationEngine {
       const kept = this.#recent.get(row.id)
       recent =
         kept === undefined
-          ? await this.#store.runTimes(row.n, new Date(now.getTime() - HOUR_MS), 'ran')
+          ? await this.#store.runTimes(row.n, new Date(at.getTime() - HOUR_MS), 'ran')
           : kept.filter((ms) => ms > at.getTime() - HOUR_MS)
     }
     const limits = this.#limits(spec, at, recent, row?.lastFiredAt ?? null)
@@ -1129,6 +1162,8 @@ export class AutomationEngine {
       },
       this.#now(),
     )
+    // Switched on again by the owner, after a loop stop maybe: the strikes start over.
+    if (on && !row.on) this.#loops.delete(id)
     await this.reload()
     return this.#mustView(id)
   }
@@ -1141,6 +1176,12 @@ export class AutomationEngine {
       throw new NotAllowed(`"${id}" is its portal's default: switch it off instead.`)
     }
     await this.#store.remove(id)
+    try {
+      await this.#store.removeRuns(row.n)
+    } catch (err) {
+      // The automation is gone either way; the prune drops its runs within 30 days.
+      this.#log.warn({ automation: id, error: (err as Error).name }, "couldn't delete its runs")
+    }
     await this.reload()
   }
 
