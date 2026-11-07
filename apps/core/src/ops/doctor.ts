@@ -5,7 +5,8 @@
 import { describeStatus, type PluginDef, type PortalStatus } from '@silas/sdk'
 import { existsSync } from 'node:fs'
 import { access, constants, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { execFile } from 'node:child_process'
+import { isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { count } from 'drizzle-orm'
 import { pino } from 'pino'
 import { Budget, formatUsd, nearCap } from '../ai/budget.ts'
@@ -63,6 +64,132 @@ export interface DoctorOptions {
   now?: () => Date
   /** Where the synced folders are (OneDrive's variables); this process's unless a test says. */
   env?: Record<string, string | undefined>
+  /** Runs the read-only disk encryption probe; tests pass a fake so nothing is spawned. */
+  runCommand?: RunCommand
+  /** Defaults to this process's platform; the probe runs only on Windows. */
+  platform?: NodeJS.Platform
+}
+
+/** What a finished command said. A command that can't start or times out rejects instead. */
+export interface CommandResult {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+export type RunCommand = (
+  file: string,
+  args: readonly string[],
+  opts: { timeoutMs: number },
+) => Promise<CommandResult>
+
+/** How long each probe may take before its child is killed. */
+const PROBE_TIMEOUT_MS = 4_000
+
+/**
+ * The real runner: no shell (an args array, so nothing in them is ever parsed as a command), no
+ * window, and the child killed when the timeout hits.
+ */
+export const execRunCommand: RunCommand = (file, args, { timeoutMs }) =>
+  new Promise((done, fail) => {
+    execFile(
+      file,
+      args,
+      {
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        if (err === null) done({ code: 0, stdout, stderr })
+        else if (typeof err.code === 'number' && err.killed !== true) {
+          done({ code: err.code, stdout, stderr })
+        } else
+          fail(
+            Object.assign(new Error('probe failed'), {
+              code: err.code,
+              killed: err.killed,
+              signal: err.signal,
+            }),
+          )
+      },
+    )
+  })
+
+/**
+ * The only two commands the doctor ever runs for the disk: both read the status, nothing else.
+ * Full paths under the system folder, so a same-named program in the current folder never runs.
+ */
+export function diskProbeCommands(
+  drive: string,
+  systemRoot: string,
+): { file: string; args: string[] }[] {
+  const system32 = win32.join(systemRoot, 'System32')
+  return [
+    { file: win32.join(system32, 'manage-bde.exe'), args: ['-status', drive] },
+    {
+      file: win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      args: [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-CimInstance -Namespace root/CIMV2/Security/MicrosoftVolumeEncryption ' +
+          `-ClassName Win32_EncryptableVolume -Filter "DriveLetter='${drive}'").ProtectionStatus`,
+      ],
+    },
+  ]
+}
+
+type ProbeAnswer = { state: 'on' | 'off' } | { state: 'unknown'; reason: string }
+
+/** Only the protection state is read from the output; nothing else in it is kept. */
+function parseManageBde(stdout: string): 'on' | 'off' | null {
+  const m = /Protection Status:\s*Protection (On|Off)/i.exec(stdout)
+  return m === null ? null : m[1]?.toLowerCase() === 'on' ? 'on' : 'off'
+}
+
+function parseProtectionStatus(stdout: string): 'on' | 'off' | null {
+  const value = stdout.trim()
+  return value === '1' ? 'on' : value === '0' ? 'off' : null
+}
+
+/** A failed run in a few words, never the command's own text. */
+function reasonOf(err: unknown): string {
+  const e = err as { code?: unknown; killed?: unknown; signal?: unknown } | null
+  if (e?.code === 'ENOENT') return 'the status tool is missing'
+  if (e?.code === 'EACCES' || e?.code === 'EPERM') return 'access denied'
+  if (e?.killed === true || e?.code === 'ETIMEDOUT' || e?.signal != null) return 'timed out'
+  return "the status tool didn't run"
+}
+
+/** Whether BitLocker protects the volume that holds `home`; read-only. */
+export async function probeDiskEncryption(
+  home: string,
+  run: RunCommand,
+  platform: NodeJS.Platform,
+  systemRoot: string,
+): Promise<ProbeAnswer> {
+  if (platform !== 'win32') return { state: 'unknown', reason: 'not Windows' }
+  const drive = win32.parse(win32.resolve(home)).root.replace(/[\\/]+$/, '')
+  if (!/^[A-Za-z]:$/.test(drive)) return { state: 'unknown', reason: 'no drive letter' }
+  const parsers = [parseManageBde, parseProtectionStatus]
+  let reason = 'unreadable answer'
+  for (const [i, { file, args }] of diskProbeCommands(drive.toUpperCase(), systemRoot).entries()) {
+    try {
+      const out = await run(file, args, { timeoutMs: PROBE_TIMEOUT_MS })
+      const state = out.code === 0 ? (parsers[i]?.(out.stdout) ?? null) : null
+      if (state !== null) return { state }
+      reason =
+        out.code !== 0 && /denied|administrator/i.test(out.stdout + out.stderr)
+          ? 'access denied'
+          : 'unreadable answer'
+    } catch (err) {
+      reason = reasonOf(err)
+    }
+  }
+  return { state: 'unknown', reason }
 }
 
 /** Folder names the common sync clients use; OneDrive's also come from its variables. */
@@ -244,6 +371,18 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
         'half-write. Keep the data home on this disk, and set that folder as the backup folder instead',
     )
   }
+  // The live database, its WAL and blobs are plain files: only disk encryption guards them on a
+  // lost disk. Read-only, and never a fail: the doctor can't always tell.
+  const disk = await probeDiskEncryption(
+    paths.home,
+    opts.runCommand ?? execRunCommand,
+    opts.platform ?? process.platform,
+    (opts.env ?? process.env).SystemRoot ?? 'C:\\Windows',
+  )
+  if (disk.state === 'unknown') {
+    add('Disk encryption', 'warn', `cannot tell (${disk.reason}): see docs/backups.md`)
+  } else if (disk.state === 'on') add('Disk encryption', 'ok', 'BitLocker on')
+  else add('Disk encryption', 'warn', 'BitLocker off: see docs/backups.md (Disk encryption)')
 
   try {
     const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)

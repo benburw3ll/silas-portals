@@ -345,7 +345,7 @@ describe('the recovery key', () => {
     const h = await startedOnce('h')
     const config = testConfig(h.home)
     const line = async () =>
-      (await doctor(config, { telegramClient: new FakeTelegramClient() })).find(
+      (await doctor(config, { telegramClient: new FakeTelegramClient(), platform: 'linux' })).find(
         (c) => c.name === 'Recovery key',
       )?.level
     await exportRecoveryKey(config, true)

@@ -44,6 +44,13 @@ const tables = (sqlite: DatabaseSync): string[] =>
     }[]
   ).map((r) => r.name)
 
+describe('openDatabase', () => {
+  it('turns on secure_delete for the connection, beside WAL', () => {
+    expect(db.sqlite.prepare('PRAGMA secure_delete').get()).toEqual({ secure_delete: 1 })
+    expect(db.sqlite.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+  })
+})
+
 describe('migrate', () => {
   it('applies the core migrations once', async () => {
     const first = await migrate(db.sqlite, [CORE_MIGRATIONS])
