@@ -23,6 +23,7 @@ apps\desktop\dist\SilasPortals.exe                                              
 | Showing widgets doesn't take the focus from the user's app                                                                                                                                                                    | `userAppKeptFocus`                                     |
 | A killed core is back within 5 s, with every widget reopened                                                                                                                                                                  | `restartOk`, `msToCoreBack`, `msToWidgetsBack`         |
 | A widget dropped on another monitor (by code, as a drag ends) is saved there, and every widget is back in its place after core's restart                                                                                      | `placesKept`, `placesBefore`, `placesAfter`            |
+| Tidy widgets (#294), as the tray does it, once widgets stop refitting: no two overlap (1 px allowed for rounding), each is inside a work area, and the core swap brings the tidied places back                                | `placesTidy`, `placesTidyKept`, `tidy` in its stage    |
 | A core swap as a core-only install does it (#198): core stops when asked and stays down while `core.hold` is there, the widgets stay on screen, and once the hold goes core is back within 5 s with every widget in its place | `coreSwapOk`, `coreSwap` in its stage                  |
 | Every widget's page came from core, through the shell's protocol (#204)                                                                                                                                                       | `servedFromCore`                                       |
 | While core is held, a widget that reloads and the hub opened then show the fallback page; with core back, both have core's pages again                                                                                        | `fallbackWhileDown`, `pagesBackWithCore` in `coreSwap` |
@@ -50,6 +51,7 @@ apps\desktop\dist\SilasPortals.exe                                              
     - The widget comes over to a monitor that's left, whole.
     - Arrange a little, then plug the monitor back in: the widgets go back to where they were with both monitors.
     - Moving the taskbar, or changing a resolution, keeps every widget on-screen.
+14. **Tidy widgets** (the tray): every widget goes into one column down the dock edge (the hub's Widgets page sets the monitor, edge and gap; by default the primary's right edge), Home first, then Body, then Mind & tools, with a second column inward if the first is full. No two overlap, and each widget's lock is as it was. After Quit and a fresh start, they're where the tidy put them.
 
 ## Results
 

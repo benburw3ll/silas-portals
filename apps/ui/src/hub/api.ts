@@ -206,7 +206,13 @@ export const TelegramView = z.object({
   reason: z.string().nullable(),
   lastUpdateAt: z.string().nullable(),
   lastErrorCode: z.number().nullable(),
+  /** While a pairing code is live (#297), when it expires: never the code. */
+  pairing: z.object({ expires: z.string() }).nullable().catch(null),
 })
+
+/** POST /v1/telegram/pair: the one-time code for the private /start, in this answer only. */
+export const TelegramPair = z.object({ code: z.string(), expires: z.string() })
+export type TelegramPair = z.output<typeof TelegramPair>
 
 /** What an alert raised in quiet hours does: goes anyway, waits until they end, or is dropped. */
 export const QUIET_MODES = ['send', 'hold', 'drop'] as const

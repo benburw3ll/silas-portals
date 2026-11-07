@@ -12,7 +12,7 @@ export type TelegramMode = (typeof TELEGRAM_MODES)[number]
 
 const State = z.object({
   mode: z.enum(TELEGRAM_MODES).catch('off'),
-  /** The only chat core answers; captured from the first private /start while none is set. */
+  /** The only chat core answers; captured by a private /start with the pairing code (#297). */
   chatId: z.number().nullable().catch(null),
   offset: z.int().min(0).catch(0),
 })

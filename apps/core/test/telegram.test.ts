@@ -135,12 +135,12 @@ describe('Telegram polling', () => {
     expect((await t.telegram.view()).mode).toBe('off')
   })
 
-  it('captures the chat from a private /start, then answers messages and buttons in order', async () => {
+  it('captures the chat from a private /start with the code, then answers in order', async () => {
     const t = await testApp({ respond: () => ({ text: 'The **kitchen** is on.' }) })
     await t.assistant.store.update({ rules: [{ text: 'Be brief.', on: true, from: 'hub' }] })
     const { service, store, client } = await serviceFor(t)
     await started(service)
-    client.push(text('/start'))
+    client.push(text(`/start ${(await service.pair()).code}`))
     client.push(text('lights?'))
     client.push(press('wb:/rules'))
     await vi.waitFor(() => {
@@ -665,6 +665,7 @@ describe('Telegram in a running core', () => {
       mode: 'off',
       chatSet: false,
       bot: { key: 'dev', client: 'fake' },
+      pairing: null,
       state: 'off',
       reason: null,
       lastUpdateAt: null,

@@ -4,7 +4,8 @@
 //   top-left of a monitor's work area, so it stays on that monitor at any scale.
 // - The place that applies: this setup's or v0.1's (imported at cutover), whichever is newer;
 //   else the newest from another setup on a monitor that's connected now; else none, and the
-//   widget takes the next spot down the right edge of the primary monitor (Placement).
+//   widget takes the next spot down the dock's edge of the dock's monitor (Placement; by
+//   default the right edge of the primary).
 // - Wherever it goes, it's pulled fully onto its monitor's work area.
 
 /// v0.1's places, imported as they were: WPF Left/Top, which are pixels at the primary monitor's
@@ -166,39 +167,86 @@ pub fn from_physical(monitors: &[Monitor], position: (i32, i32), size: (i32, i32
     })
 }
 
-/// Where widgets without a place go: down the right edge of the primary monitor's work area,
-/// then in a new column to the left. Widget frames carry their own shadow room, so they sit
-/// edge to edge.
+/// Which side of the monitor the widgets stack down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    #[default]
+    Right,
+}
+
+/// The dock (#294), core's setting (apps/core/src/layout/settings.ts): which monitor and edge
+/// widgets without a place stack down, and the space between them. It's a setting, not a place,
+/// so a new monitor setup uses it too.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dock {
+    /// A monitor's key; None for the primary.
+    pub monitor: Option<String>,
+    pub edge: Edge,
+    /// Logical pixels between widgets and between columns.
+    pub gap: f64,
+}
+
+/// The dock's monitor: the one whose key matches, else the primary, else the first.
+pub fn dock_monitor(dock: &Dock, monitors: &[Monitor]) -> Option<usize> {
+    dock.monitor
+        .as_ref()
+        .and_then(|k| monitors.iter().position(|m| &m.key == k))
+        .or_else(|| monitors.iter().position(|m| m.primary))
+        .or(if monitors.is_empty() { None } else { Some(0) })
+}
+
+/// Where widgets without a place go: down the dock's edge of its monitor's work area, then in a
+/// new column inward. Widget frames carry their own shadow room, so with no gap they sit edge to
+/// edge. Core's tidy (apps/core/src/layout/tidy.ts) stacks the same way.
 #[derive(Default)]
 pub struct Placement {
-    /// The right edge of the current column, and how wide it is so far.
+    dock: Dock,
+    /// How far the current column's outer side is from the edge's margin, and how wide it is
+    /// so far.
     column: Option<(i32, i32)>,
     /// Where the next widget's top goes.
     next_y: i32,
 }
 
-/// Space between the work area's edge and the widgets, in logical pixels.
-const EDGE: f64 = 8.0;
+/// Space between the work area's edge and the widgets, in logical pixels (core's EDGE).
+pub const EDGE: f64 = 8.0;
 
 impl Placement {
+    pub fn new(dock: Dock) -> Placement {
+        Placement {
+            dock,
+            ..Placement::default()
+        }
+    }
+
+    pub fn dock(&self) -> &Dock {
+        &self.dock
+    }
+
     /// The next spot for a widget of `size` (physical pixels), in physical pixels.
     pub fn next(&mut self, area: Rect, scale: f64, size: (i32, i32)) -> (i32, i32) {
         let edge = (EDGE * scale).round() as i32;
+        let gap = (self.dock.gap.clamp(0.0, 64.0) * scale).round() as i32;
         let (w, h) = size;
         let top = area.y + edge;
-        let (mut right, mut width) = self.column.unwrap_or((area.x + area.width - edge, 0));
+        let (mut inset, mut width) = self.column.unwrap_or((0, 0));
         if self.column.is_none() {
             self.next_y = top;
         }
         if self.next_y > top && self.next_y + h > area.y + area.height - edge {
-            right -= width;
+            inset += width + gap;
             width = 0;
             self.next_y = top;
         }
-        let position = (right - w, self.next_y);
-        self.column = Some((right, width.max(w)));
-        self.next_y += h;
-        position
+        let x = match self.dock.edge {
+            Edge::Left => area.x + edge + inset,
+            Edge::Right => area.x + area.width - edge - inset - w,
+        };
+        let y = self.next_y;
+        self.column = Some((inset, width.max(w)));
+        self.next_y += h + gap;
+        (x, y)
     }
 }
 
@@ -420,6 +468,49 @@ mod tests {
             ..AREA
         };
         assert_eq!(p.next(area, 1.5, (450, 300)), (-1920 + 1000 - 12 - 450, 52));
+    }
+
+    #[test]
+    fn the_dock_puts_widgets_down_the_left_edge_with_its_gap() {
+        let mut p = Placement::new(Dock {
+            monitor: None,
+            edge: Edge::Left,
+            gap: 10.0,
+        });
+        assert_eq!(p.next(AREA, 1.0, (300, 200)), (8, 8));
+        assert_eq!(p.next(AREA, 1.0, (250, 200)), (8, 218));
+        // 428 + 200 runs past 492: a new column right of the widest one, plus the gap.
+        assert_eq!(p.next(AREA, 1.0, (300, 200)), (8 + 310, 8));
+        let mut r = Placement::new(Dock {
+            gap: 10.0,
+            ..Dock::default()
+        });
+        assert_eq!(r.next(AREA, 1.0, (300, 200)), (692, 8));
+        assert_eq!(r.next(AREA, 1.0, (300, 200)), (692, 218));
+        assert_eq!(r.next(AREA, 1.0, (300, 200)), (692 - 310, 8));
+    }
+
+    #[test]
+    fn the_dock_monitor_is_its_key_else_the_primary() {
+        let ms = two_monitors();
+        let dock = |k: Option<&str>| Dock {
+            monitor: k.map(String::from),
+            ..Dock::default()
+        };
+        assert_eq!(dock_monitor(&dock(Some("side")), &ms), Some(1));
+        assert_eq!(dock_monitor(&dock(Some("gone")), &ms), Some(0));
+        assert_eq!(dock_monitor(&dock(None), &ms), Some(0));
+        let no_primary: Vec<Monitor> = ms
+            .iter()
+            .rev()
+            .cloned()
+            .map(|m| Monitor {
+                primary: false,
+                ..m
+            })
+            .collect();
+        assert_eq!(dock_monitor(&dock(None), &no_primary), Some(0));
+        assert_eq!(dock_monitor(&dock(None), &[]), None);
     }
 
     #[test]
