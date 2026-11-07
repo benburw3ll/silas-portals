@@ -169,6 +169,10 @@ describe('/v1/proposals (#148)', () => {
       400,
       'invalid_input',
     ])
+    for (const body of [{}, { payload: null }]) {
+      const empty = await t.call('PATCH', `/v1/proposals/${String(a.id)}`, { token: t.admin, body })
+      expect(empty.status).toBe(400)
+    }
     const edited = await t.call('PATCH', `/v1/proposals/${String(a.id)}`, {
       token: t.admin,
       body: { payload: { text: 'Zorbulon second.' } },
@@ -254,7 +258,9 @@ describe("Silas's propose tool (#148)", () => {
     const tools = t.host.actions().filter((a) => a.contract.tool)
     expect(tools.map((a) => a.contract.name)).toContain('assistant.propose')
     expect(tools.filter((a) => /approve|apply|decide/i.test(a.contract.name))).toEqual([])
-    const strings = [String(rule.id), String(auto.id), rule.title, auto.title, 'approve']
+    // A valid rule payload too, so a call with `replaces` really revises one.
+    const valid = JSON.stringify({ text: 'Zorbulon, revised.' })
+    const strings = [String(rule.id), String(auto.id), rule.title, auto.title, 'approve', valid]
     let calls = 0
     for (const action of tools) {
       for (const input of inputsFor(actionSchemas(action.contract).input, strings, [
@@ -266,10 +272,29 @@ describe("Silas's propose tool (#148)", () => {
       }
     }
     expect(calls).toBeGreaterThan(tools.length)
-    for (const p of [rule, auto]) {
-      expect((await t.proposals.get(p.id))?.state).toBe('pending')
-      expect((await t.proposals.events(p.id)).map((e) => e.event)).toEqual(['created'])
+    // And a real revision, which supersedes the rule and applies nothing.
+    const revised = {
+      kind: 'rule',
+      title: 'Zorbulon',
+      why: 'Revised.',
+      payload: valid,
+      replaces: rule.id,
     }
+    expect(await t.host.call('assistant.propose', revised)).toMatchObject({ ok: true })
+    // Revised maybe (superseded, by Silas), never decided or applied.
+    for (const row of rows(t)) expect(['pending', 'superseded']).toContain(row.state)
+    expect((await t.proposals.get(rule.id))?.state).toBe('superseded')
+    for (const row of rows(t)) {
+      const events = (await t.proposals.events(row.id)).map((e) => e.event)
+      expect(events.filter((e) => !['created', 'edited'].includes(e))).toEqual([])
+    }
+    // Structurally: the assistant's own tools are these, and ctx.proposals only proposes.
+    expect(
+      tools.filter((a) => a.contract.name.startsWith('assistant.')).map((a) => a.contract.name),
+    ).toEqual(['assistant.rules', 'assistant.propose'])
+    expect(Object.keys(t.host.context('zorbulon', AbortSignal.timeout(1000)).proposals)).toEqual([
+      'propose',
+    ])
     expect(silasRules(t)).toEqual([])
     expect(autos(t)).toEqual([])
   })

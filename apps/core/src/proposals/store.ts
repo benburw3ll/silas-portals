@@ -3,7 +3,7 @@
 // racing a click in the hub, can't both win, and nothing applies twice. A new proposal is
 // checked against the limits and written, with its event and the supersede of the one it
 // replaces, in one immediate transaction: a failure leaves nothing half-written.
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { proposalEvents, proposals, PROPOSAL_STATES } from '../db/schema/core.ts'
 
@@ -30,9 +30,13 @@ export interface NewProposal {
 
 /** What a new proposal's checks read, inside the transaction that writes it. */
 export interface ProposalTx {
-  countPending(): number
-  /** The `created` times of Silas's proposals made at or after `since`. */
-  silasCreatedSince(since: string): string[]
+  /** Pending ones, of one source when `from` is given. */
+  countPending(from?: string): number
+  /**
+   * The `created` times of one source's proposals made at or after `since`: new ones, or with
+   * `revisions` the revisions the source made itself (not the owner's edits).
+   */
+  createdSince(from: string, since: string, revisions: boolean): string[]
   pendingDuplicate(kind: string, payload: string): boolean
   get(id: number): ProposalRow | undefined
 }
@@ -53,21 +57,35 @@ export class ProposalStore {
     return this.#db.orm.transaction(
       (tx) => {
         const view: ProposalTx = {
-          countPending: () =>
+          countPending: (from) =>
             tx
               .select({ id: proposals.id })
               .from(proposals)
-              .where(eq(proposals.state, 'pending'))
+              .where(
+                and(
+                  eq(proposals.state, 'pending'),
+                  from === undefined ? undefined : eq(proposals.from, from),
+                ),
+              )
               .all().length,
-          silasCreatedSince: (since) =>
+          createdSince: (from, since, revisions) =>
             tx
               .select({ created: proposals.created })
               .from(proposals)
+              .innerJoin(
+                proposalEvents,
+                and(eq(proposalEvents.proposal, proposals.id), eq(proposalEvents.event, 'created')),
+              )
               .where(
                 and(
-                  eq(proposals.from, 'silas'),
-                  isNull(proposals.replaces),
+                  eq(proposals.from, from),
                   gte(proposals.created, since),
+                  revisions
+                    ? and(
+                        isNotNull(proposals.replaces),
+                        inArray(proposalEvents.where, ['silas', 'portal']),
+                      )
+                    : isNull(proposals.replaces),
                 ),
               )
               .all()

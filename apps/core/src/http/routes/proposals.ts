@@ -5,11 +5,16 @@ import { ProposalError, type ProposalService } from '../../proposals/service.ts'
 import { eventView, proposalView } from '../../proposals/view.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
-const Patch = z.strictObject({
-  title: z.string().optional(),
-  why: z.string().optional(),
-  payload: z.unknown().optional(),
-})
+const Patch = z
+  .strictObject({
+    title: z.string().optional(),
+    why: z.string().optional(),
+    payload: z
+      .unknown()
+      .refine((v) => v !== null, 'a payload, not null')
+      .optional(),
+  })
+  .refine((p) => Object.values(p).some((v) => v !== undefined), 'nothing to change')
 
 const STATUS = {
   invalid_proposal: 400,
