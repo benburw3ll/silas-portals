@@ -61,7 +61,12 @@ describe('the build stamp', () => {
 
 describe('the build a home last started on', () => {
   const start = async (b: BuildInfo) => {
-    core = await startCore(testConfig(home), { stdout: false, plugins: [examplePlugin], build: b })
+    core = await startCore(testConfig(home), {
+      stdout: false,
+      plugins: [examplePlugin],
+      build: b,
+      platform: 'linux',
+    })
     return core
   }
   const restart = async (b: BuildInfo) => {
@@ -69,7 +74,11 @@ describe('the build a home last started on', () => {
     return (await start(b)).build
   }
   const doctorOn = async (b: BuildInfo) => {
-    const checks = await doctor(testConfig(home), { plugins: [examplePlugin], build: b })
+    const checks = await doctor(testConfig(home), {
+      plugins: [examplePlugin],
+      build: b,
+      platform: 'linux',
+    })
     return (name: string) => checks.find((c) => c.name === name)
   }
 

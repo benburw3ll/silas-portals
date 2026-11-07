@@ -9,7 +9,7 @@ import { fileProvider } from '../src/secrets/key-provider.ts'
 import type { Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
-import { doctor, type Check } from '../src/ops/doctor.ts'
+import { diskProbeCommands, doctor, type Check, type RunCommand } from '../src/ops/doctor.ts'
 import { CliError } from '../src/ops/database.ts'
 import { listSecrets, setSecret } from '../src/ops/secrets.ts'
 import { resolvePaths } from '../src/paths.ts'
@@ -33,7 +33,8 @@ afterEach(async () => {
 
 const levels = (checks: Check[]) => Object.fromEntries(checks.map((c) => [c.name, c.level]))
 const detail = (checks: Check[], name: string) => checks.find((c) => c.name === name)?.detail
-const run = (config: Config) => doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
+const run = (config: Config) =>
+  doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0', platform: 'linux' })
 
 /** Starts core once so the home has a database, a key and a saved profile, then stops it. */
 async function preparedHome(overrides: Partial<Config> = {}): Promise<Config> {
@@ -43,6 +44,97 @@ async function preparedHome(overrides: Partial<Config> = {}): Promise<Config> {
   await started.stop('prepared')
   return config
 }
+
+describe('doctor: disk encryption', () => {
+  type Call = { file: string; args: readonly string[] }
+  /** A runner that records each call and answers from a script, one entry per call. */
+  function fakeRunner(...answers: (string | Error | { code: number; stdout: string })[]) {
+    const calls: Call[] = []
+    const runCommand: RunCommand = (file, args) => {
+      calls.push({ file, args })
+      const a = answers.shift() ?? new Error('no scripted answer')
+      if (a instanceof Error) return Promise.reject(a)
+      return Promise.resolve(
+        typeof a === 'string' ? { code: 0, stdout: a, stderr: '' } : { ...a, stderr: '' },
+      )
+    }
+    return { calls, runCommand }
+  }
+  const failure = (props: object) => Object.assign(new Error('synthetic failure'), props)
+  const disk = async (fake: ReturnType<typeof fakeRunner>, at = 'Z:\\Example Portal\\home') => {
+    const checks = await doctor(testConfig(at), {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+      platform: 'win32',
+      runCommand: fake.runCommand,
+    })
+    return checks.find((c) => c.name === 'Disk encryption')
+  }
+  const allowed = diskProbeCommands('Z:')
+  const onlyStatusCommands = (calls: Call[]) => {
+    for (const c of calls) expect(allowed).toContainEqual({ file: c.file, args: [...c.args] })
+  }
+  const manageBde = (state: string) =>
+    `Volume Z: [Zorbulon]\n    Conversion Status:    Fully Encrypted\n    Protection Status:    Protection ${state}\n`
+
+  it('is ok when protection is on, and warns when it is off', async () => {
+    const on = fakeRunner(manageBde('On'))
+    expect(await disk(on)).toEqual({ name: 'Disk encryption', level: 'ok', detail: 'BitLocker on' })
+    const off = fakeRunner(manageBde('Off'))
+    expect(await disk(off)).toMatchObject({ level: 'warn', detail: /^BitLocker off: see docs/ })
+    expect([...on.calls, ...off.calls]).toEqual([allowed[0], allowed[0]])
+  })
+
+  it('falls back to the WMI status when manage-bde is missing, and keeps only the state', async () => {
+    const fake = fakeRunner(failure({ code: 'ENOENT' }), '1\r\n')
+    expect(await disk(fake)).toMatchObject({ level: 'ok', detail: 'BitLocker on' })
+    expect(fake.calls).toEqual(allowed)
+  })
+
+  it('warns, never fails, when the runner fails, is denied or times out', async () => {
+    const cases: [ReturnType<typeof fakeRunner>, RegExp][] = [
+      [fakeRunner(failure({ code: 'ENOENT' }), failure({ code: 'ENOENT' })), /tool is missing/],
+      [fakeRunner(failure({ killed: true }), failure({ killed: true })), /timed out/],
+      [
+        fakeRunner({ code: 1, stdout: 'Access denied' }, { code: 1, stdout: 'Access denied' }),
+        /access denied/,
+      ],
+      [fakeRunner('Zorbulon says hello', 'Zorbulon'), /unreadable answer/],
+    ]
+    for (const [fake, reason] of cases) {
+      const check = await disk(fake)
+      expect(check?.level).toBe('warn')
+      expect(check?.detail).toMatch(reason)
+      expect(check?.detail).not.toMatch(/Zorbulon/)
+      expect(fake.calls).toHaveLength(2)
+      onlyStatusCommands(fake.calls)
+    }
+  })
+
+  it('never runs anything but the read-only status commands', async () => {
+    const fakes = [
+      fakeRunner(manageBde('On')),
+      fakeRunner(failure({ code: 'EPERM' }), '0'),
+      fakeRunner(failure({ killed: true }), failure({ code: 'ENOENT' })),
+    ]
+    for (const fake of fakes) await disk(fake)
+    const calls = fakes.flatMap((f) => f.calls)
+    expect(calls.length).toBeGreaterThan(0)
+    onlyStatusCommands(calls)
+    const text = JSON.stringify(calls)
+    for (const word of ['-on', '-protectors', 'Enable-BitLocker', '-unlock', 'RecoveryPassword']) {
+      expect(text).not.toContain(word)
+    }
+  })
+
+  it('spawns nothing off Windows or without a drive letter', async () => {
+    const fake = fakeRunner()
+    const linux = await doctor(testConfig(home), { platform: 'linux', runCommand: fake.runCommand })
+    expect(linux.find((c) => c.name === 'Disk encryption')?.detail).toMatch(/not Windows/)
+    expect(await disk(fake, '\\\\server\\share\\home')).toMatchObject({ detail: /no drive letter/ })
+    expect(fake.calls).toEqual([])
+  })
+})
 
 describe('doctor', () => {
   it('only warns about a home core has never used, and creates nothing', async () => {
@@ -54,12 +146,13 @@ describe('doctor', () => {
       Plugins: 'ok',
       'Data home': 'warn',
       Database: 'warn',
+      'Disk encryption': 'warn',
       'Master key': 'warn',
       Core: 'warn',
     })
     expect(detail(checks, 'Build')).toBe('dev (run from source)')
     // Still nothing there afterwards. With every plugin, the doctor also lists experimental ones (ring).
-    expect(await doctor(testConfig(fresh))).toHaveLength(8)
+    expect(await doctor(testConfig(fresh), { platform: 'linux' })).toHaveLength(9)
     await expect(import('node:fs/promises').then((fs) => fs.stat(fresh))).rejects.toThrow()
   })
 
@@ -76,7 +169,9 @@ describe('doctor', () => {
     // As "cli recovery-key export" records it (it shows the key only on a terminal).
     await writeExported(core.db, { at: new Date().toISOString(), keyId: keyIdOf(key) })
     const checks = await run(config)
-    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
+    // The disk can't be told off Windows; its own tests cover it.
+    const notOk = checks.filter((c) => c.level !== 'ok' && c.name !== 'Disk encryption')
+    expect(notOk).toEqual([])
     expect(detail(checks, 'Backups')).toMatch(/^last good: manual, 0 minutes old, /)
     expect(detail(checks, 'Core')).toMatch(new RegExp(`port ${String(core.port)}`))
     expect(detail(checks, 'Database')).toMatch(/migrations applied/)
@@ -103,9 +198,13 @@ describe('doctor', () => {
     const started = await startCore(config, { stdout: false, plugins: [examplePlugin, sensor] })
     await started.stop('prepared')
     const check = async () =>
-      (await doctor(config, { plugins: [examplePlugin, sensor], nodeVersion: '26.13.0' })).filter(
-        (c) => c.name.startsWith('Portal '),
-      )
+      (
+        await doctor(config, {
+          plugins: [examplePlugin, sensor],
+          nodeVersion: '26.13.0',
+          platform: 'linux',
+        })
+      ).filter((c) => c.name.startsWith('Portal '))
     // Only the portals on in the home: the example is dev-only, so off.
     expect(await check()).toEqual([
       { name: 'Portal sensor', level: 'warn', detail: `needs setup: ${step}` },
@@ -120,7 +219,11 @@ describe('doctor', () => {
     const profile = await ProfileStore.open(db, silentLogger())
     await profile.update({ exportFolders: [join(home, 'no-such-folder')] })
     db.close()
-    const checks = await doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
+    const checks = await doctor(config, {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+      platform: 'linux',
+    })
     expect(levels(checks)['Export folders']).toBe('warn')
   })
 
@@ -139,8 +242,12 @@ describe('doctor', () => {
 
   it('fails on a wrong Node, a newer database, or secrets without their key', async () => {
     const config = await preparedHome()
-    expect(levels(await doctor(config, { nodeVersion: '25.2.0' })).Node).toBe('fail')
-    expect(levels(await doctor(config, { nodeVersion: '27.0.0' })).Node).toBe('fail')
+    expect(levels(await doctor(config, { nodeVersion: '25.2.0', platform: 'linux' })).Node).toBe(
+      'fail',
+    )
+    expect(levels(await doctor(config, { nodeVersion: '27.0.0', platform: 'linux' })).Node).toBe(
+      'fail',
+    )
 
     const paths = resolvePaths(home)
     const db = openDatabase(paths.db)
@@ -215,7 +322,12 @@ describe('doctor and the live poller (#195)', () => {
   it('checks the token with getMe when no core runs, and never polls', async () => {
     const config = await telegramHome()
     const client = new FakeTelegramClient()
-    const opts = { plugins: [examplePlugin], nodeVersion: '26.13.0', telegramClient: client }
+    const opts = {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+      platform: 'linux',
+      telegramClient: client,
+    }
     let checks = await doctor(config, opts)
     expect(levels(checks).Telegram).toBe('ok')
     expect(detail(checks, 'Telegram')).toMatch(/token works \(@fake_test_bot\)/)

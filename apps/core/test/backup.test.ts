@@ -247,7 +247,11 @@ describe('a backup run', () => {
     expect((await readStatus(db)).last?.place).toBe('home')
 
     const config = testConfig(home)
-    const checks = await doctor(config, { plugins: [examplePlugin], nodeVersion: '26.13.0' })
+    const checks = await doctor(config, {
+      plugins: [examplePlugin],
+      nodeVersion: '26.13.0',
+      platform: 'linux',
+    })
     const level = (n: string) => checks.find((c) => c.name === n)?.level
     expect(level('Backup folder')).toBe('warn')
     // The fallback is fresh, but no copy has reached the folder: that is what the line says.
@@ -257,6 +261,7 @@ describe('a backup run', () => {
     const later = await doctor(config, {
       plugins: [examplePlugin],
       nodeVersion: '26.13.0',
+      platform: 'linux',
       now: () => new Date(Date.now() + 2 * 24 * 60 * 60_000),
     })
     expect(later.find((c) => c.name === 'Backups')?.detail).toMatch(/over a day old/)
@@ -359,6 +364,7 @@ describe('a broken source never costs a good copy', () => {
     const checks = await doctor(testConfig(home), {
       plugins: [examplePlugin],
       nodeVersion: '26.13.0',
+      platform: 'linux',
     })
     expect(checks.find((c) => c.name === 'Portal files')).toMatchObject({ level: 'warn' })
   })

@@ -18,7 +18,10 @@ export interface Db {
 export function openDatabase(file: string): Db {
   const sqlite = new DatabaseSync(file)
   // WAL lets readers run while one writer commits; NORMAL is durable enough with WAL.
+  // secure_delete zeroes deleted and overwritten rows, so they don't linger in free pages. It holds
+  // per connection only, so it is set here, where every connection to the live database opens.
   sqlite.exec(`
+    PRAGMA secure_delete = ON;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
