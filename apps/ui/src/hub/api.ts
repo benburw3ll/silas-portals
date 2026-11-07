@@ -356,8 +356,17 @@ export const AskOutput = z.object({
     portals: z.array(z.string()).optional(),
     allPortals: z.boolean().optional(),
     portalReason: z.string().nullable().optional(),
+    /** Questions the turn left (#290): a rule's edit or removal, waiting for Confirm. */
+    confirms: z
+      .array(
+        z.object({ id: z.number(), title: z.string(), change: z.string(), detail: z.string() }),
+      )
+      .optional(),
   }),
 })
+
+/** POST /v1/confirms/<id>/press (admins only, #290): what the press did, in words. */
+export const ConfirmPressed = z.object({ result: z.string() })
 
 /**
  * GET /v1/daily (admins only, #108): the daily summary, newest day first. Today is live; a day

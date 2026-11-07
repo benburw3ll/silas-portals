@@ -181,6 +181,7 @@ async function startLocked(
   let audit: CallAudit
   let automations: AutomationEngine
   let proposals: ProposalService
+  let confirms: ConfirmService
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -265,7 +266,7 @@ async function startLocked(
     telegramStore = new TelegramStore(db)
     // Core's questions (#86): Telegram's buttons, and the hub's presses and Silas's rule changes
     // (#290), all through the one service.
-    const confirms = new ConfirmService({
+    confirms = new ConfirmService({
       db,
       client: telegramClient,
       log,
@@ -432,6 +433,7 @@ async function startLocked(
     audit,
     automations,
     proposals,
+    confirms,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

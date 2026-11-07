@@ -71,6 +71,7 @@ function fakeCore() {
   let settings = structuredClone(SETTINGS)
   const patches: unknown[] = []
   const asks: unknown[] = []
+  const presses: unknown[] = []
   const alertPatches: unknown[] = []
   const masterPatches: unknown[] = []
   const master = {
@@ -187,8 +188,37 @@ function fakeCore() {
         }),
       )
     }
+    if (url.pathname === '/v1/confirms/7/press') {
+      presses.push(body)
+      return Promise.resolve(json({ result: '✅ Rule 3 removed' }))
+    }
     if (url.pathname === '/v1/actions/assistant.ask') {
       asks.push(body)
+      if ((body as { text?: string }).text === 'Forget the haiku rule.') {
+        return Promise.resolve(
+          json({
+            output: {
+              text: 'Press Confirm to remove it.',
+              tools: ['assistant_rules'],
+              rounds: 2,
+              usd: 0.001,
+              stop: 'answered',
+              model: null,
+              reason: null,
+              confirms: [
+                {
+                  id: 7,
+                  kind: 'rule-change',
+                  title: 'Remove rule 3',
+                  change: 'remove it',
+                  detail: 'Zorbulon answers in haiku.',
+                  buttons: [],
+                },
+              ],
+            },
+          }),
+        )
+      }
       return Promise.resolve(
         json({
           output: {
@@ -206,7 +236,7 @@ function fakeCore() {
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
-  return { client, patches, asks, alertPatches, deliveryPatches, masterPatches }
+  return { client, patches, asks, presses, alertPatches, deliveryPatches, masterPatches }
 }
 
 afterEach(() => {
@@ -381,6 +411,23 @@ describe('the Assistant tab', () => {
         { text: 'Kitchen?', model: 'claude-sonnet-5-5' },
       ])
     })
+  })
+
+  it('shows a rule change the answer left, with Confirm and Cancel, and presses it (#290)', async () => {
+    const core = show()
+    fireEvent.change(await screen.findByLabelText('Message to the assistant'), {
+      target: { value: 'Forget the haiku rule.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }))
+    const block = await screen.findByRole('region', { name: 'Remove rule 3' })
+    expect(block.textContent).toContain('Change: remove it')
+    expect(block.textContent).toContain('Zorbulon answers in haiku.')
+    fireEvent.click(within(block).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => {
+      expect(block.textContent).toContain('✅ Rule 3 removed')
+    })
+    expect(core.presses).toEqual([{ button: 'confirm' }])
+    expect(within(block).queryByRole('button', { name: 'Cancel' })).toBeNull()
   })
 
   it('makes a pairing code from the Telegram card while no chat is set (#297)', async () => {

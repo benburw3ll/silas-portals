@@ -110,6 +110,8 @@ export const askAction = defineAction({
     portals: z.array(z.string()),
     allPortals: z.boolean(),
     portalReason: z.enum(SELECT_REASONS).nullable(),
+    /** Questions the turn left for the owner (#290), shown with Confirm and Cancel. */
+    confirms: z.array(TurnConfirm).optional(),
   }),
   mutates: true,
   tool: false,

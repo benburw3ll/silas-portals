@@ -170,7 +170,16 @@ export class ConfirmService {
     const rows = await this.#store.pendingOf(kinds, this.#now())
     return rows.map((r) => {
       const describe = this.#kinds.get(r.kind)?.describe
-      const d = describe?.(JSON.parse(r.payload) as unknown) ?? { title: r.kind, change: '' }
+      let d: ConfirmDescription = { title: r.kind, change: '' }
+      try {
+        d = describe?.(JSON.parse(r.payload) as unknown) ?? d
+      } catch (err) {
+        // One bad row never hides the others.
+        this.#log.warn(
+          { id: r.id, kind: r.kind, error: (err as Error).name },
+          'a question could not be described',
+        )
+      }
       return { id: r.id, kind: r.kind, created: r.created, expires: r.expires, ...d }
     })
   }
