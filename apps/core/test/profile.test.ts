@@ -65,6 +65,7 @@ describe('ProfileStore', () => {
       units: { weight: 'kg', length: 'cm', temperature: 'c' },
       aboutMe: '',
       exportFolders: null,
+      location: null,
     })
   })
 
@@ -80,6 +81,7 @@ describe('ProfileStore', () => {
       units: { weight: 'lb', length: 'cm', temperature: 'c' },
       aboutMe: '',
       exportFolders: null,
+      location: null,
     })
     expect(again.updatedAt).not.toBeNull()
   })

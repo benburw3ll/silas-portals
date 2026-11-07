@@ -13,9 +13,11 @@ import {
   ownerOf,
   PLUGIN_ID,
   SDK_API_VERSION,
+  specNames,
   usesProblems,
   type ActionImpl,
   type AlertDef,
+  type AutomationDef,
   type CommandDef,
   type EventContract,
   type JobDef,
@@ -24,6 +26,7 @@ import {
 } from '@silas/sdk'
 import { z } from 'zod'
 import type { MigrationSource } from '../db/migrate.ts'
+import { CORE_EVENT_CONTRACTS } from '../events/core-events.ts'
 import { actionSchemas } from './tools.ts'
 
 /**
@@ -54,16 +57,22 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Events core itself publishes that a manifest may list in `listens` (ADR-0026). None yet: #109
- * adds "core.alertAnswered".
+ * Events core itself publishes that a manifest may list in `listens` (ADR-0026), from the one
+ * list in events/core-events.ts: "core.alertAnswered" (#109).
  */
-export const CORE_EVENTS: ReadonlySet<string> = new Set()
+export const CORE_EVENTS: ReadonlySet<string> = new Set(CORE_EVENT_CONTRACTS.map((e) => e.topic))
 
 /** A plugin's listener (#156), with its plugin and the topic it gets: aliases resolved. */
 export interface PluginListener {
   readonly pluginId: string
   readonly def: ListenerDef
   readonly topic: string
+}
+
+/** A plugin's default automation (#109), with its plugin. */
+export interface PluginAutomation {
+  readonly pluginId: string
+  readonly def: AutomationDef
 }
 
 /** A `listens` topic that `known` plugins don't declare, or name only by an old alias. */
@@ -156,6 +165,7 @@ export class PluginRegistry {
   /** Old topic → the event's topic now. */
   readonly #aliases = new Map<string, string>()
   readonly #listeners: PluginListener[] = []
+  readonly #automations = new Map<string, PluginAutomation>()
   /** Each plugin's `listens`, aliases resolved. */
   readonly #listens = new Map<string, ReadonlySet<string>>()
   /** Old action name → the action's name now (#157). */
@@ -179,7 +189,8 @@ export class PluginRegistry {
     const ids = new Set<string>()
     const ports = new Map<number, string>()
     const listening: { pluginId: string; def: ListenerDef }[] = []
-    for (const { manifest, actions, events, jobs, commands, alerts, listeners } of plugins) {
+    for (const plugin of plugins) {
+      const { manifest, actions, events, jobs, commands, alerts, listeners, automations } = plugin
       const { id } = manifest
       const fail = (problem: string): never => {
         throw new PluginError(`Plugin "${id}": ${problem}`)
@@ -299,6 +310,39 @@ export class PluginRegistry {
         })
         if (problems.length > 0) fail(problems.join('; '))
       }
+      // Default automations (#109) name only the portal's own events, alerts and actions, or
+      // its `listens` and `uses`. Whether another portal's targets exist and fit is checked
+      // when core loads them, since that portal may be off in this home.
+      for (const def of automations) {
+        own('automation', def.id, this.#automations)
+        const at = (field: string, problem: string) =>
+          fail(`automation "${def.id}" ${field}: ${problem}`)
+        const names = specNames(def.spec)
+        for (const { name, at: field } of names.topics) {
+          if (ownerOf(name) === id) {
+            if (!this.#events.has(this.resolveTopic(name))) at(field, `"${name}" isn't its event`)
+          } else if (!listens.includes(name)) {
+            at(field, `add "${name}" to the manifest's "listens" first`)
+          }
+        }
+        for (const { name, at: field } of names.actions) {
+          if (ownerOf(name) === id) {
+            const action = this.#actions.get(this.resolveAction(name))
+            if (action === undefined) at(field, `"${name}" isn't its action`)
+            if (action?.contract.automatable === false) {
+              at(field, `"${name}" is marked automatable: false`)
+            }
+          } else if (!uses.includes(name)) {
+            at(field, `add "${name}" to the manifest's "uses" first`)
+          }
+        }
+        for (const { name, at: field } of names.alerts) {
+          if (!this.#alerts.has(name) || ownerOf(name) !== id) {
+            at(field, `"${name}" isn't one of its alerts`)
+          }
+        }
+        this.#automations.set(def.id, { pluginId: id, def })
+      }
     }
     // Resolved once every plugin's aliases are known: a target may come after its listener.
     for (const { manifest } of plugins) {
@@ -330,6 +374,11 @@ export class PluginRegistry {
   /** The actions a running plugin's manifest `uses`, aliases resolved; none for others. */
   usesOf(id: string): ReadonlySet<string> {
     return this.#uses.get(id) ?? new Set()
+  }
+
+  /** Every running plugin's default automations (#109), in plugin order. */
+  get automations(): readonly PluginAutomation[] {
+    return [...this.#automations.values()]
   }
 
   /** Every running plugin's listeners, in plugin order. */

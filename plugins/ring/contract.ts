@@ -174,6 +174,7 @@ export const liveStart = defineAction({
   output: z.object({ session: z.string(), answer: z.string() }),
   mutates: true,
   tool: false,
+  automatable: false,
   timeoutMs: 45_000,
 })
 
@@ -184,6 +185,7 @@ export const liveEnd = defineAction({
   output: z.object({ ok: z.literal(true) }),
   mutates: true,
   tool: false,
+  automatable: false,
 })
 
 export const signIn = defineAction({
@@ -210,6 +212,7 @@ export const signIn = defineAction({
   ]),
   mutates: true,
   tool: false,
+  automatable: false,
   timeoutMs: 60_000,
 })
 

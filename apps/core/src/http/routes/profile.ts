@@ -6,16 +6,17 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 /**
  * /v1/profile: any token reads the owner's name, time zone and units; only admins see the
- * "about me" text and the export folders (with the ones in use), and change the profile.
+ * "about me" text, the export folders (with the ones in use) and the location (#109), and
+ * change the profile.
  */
 export function profileRoutes(store: ProfileStore): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
   const answer = (admin: boolean) => {
-    const { aboutMe, exportFolders, ...rest } = store.get()
+    const { aboutMe, exportFolders, location, ...rest } = store.get()
     return admin
       ? {
-          profile: { ...rest, aboutMe, exportFolders },
+          profile: { ...rest, aboutMe, exportFolders, location },
           exportFoldersInUse: store.exportFolders(),
           updatedAt: store.updatedAt,
         }

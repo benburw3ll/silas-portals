@@ -1,0 +1,303 @@
+// Automations (#109): trigger → conditions → actions, run by core with no AI at run time. This is
+// the shape core, plugins and the hub share. A portal ships defaults with `defineAutomation()` in
+// `definePlugin({ automations })`, always off until the owner switches them on; the owner makes
+// their own (`core.<slug>`) through core's API. Core checks every spec again against the running
+// portals (topics, payload paths, actions and their inputs) when it saves or loads one.
+import { z } from 'zod'
+import { ALERT_BUTTON_ID } from './alert.ts'
+import { assertQualifiedName, MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
+
+/** A time of day, 24-hour "HH:MM", read in the owner's time zone. */
+export const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+
+/** A param's name: lowerCamelCase or snake_case, at most 32 characters. */
+export const PARAM_NAME = /^[a-z][a-zA-Z0-9_]{0,31}$/
+
+/** The days `at` triggers and `days` conditions name, Monday first. */
+export const AUTOMATION_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
+export type AutomationDay = (typeof AUTOMATION_DAYS)[number]
+
+/** How a condition compares a value with its own. `in` takes a list. */
+export const CONDITION_OPS = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'in'] as const
+export type ConditionOp = (typeof CONDITION_OPS)[number]
+
+/** The most conditions, actions and params one automation may have. */
+export const MAX_AUTOMATION_ITEMS = 10
+/** The longest a call's input may be, as JSON. */
+export const MAX_AUTOMATION_INPUT_CHARS = 4_000
+/** The longest an alert action's text may be. */
+export const MAX_AUTOMATION_ALERT_CHARS = 500
+/** The most an `offsetMinutes` may move a sun trigger, either way. */
+export const MAX_SUN_OFFSET_MINUTES = 180
+
+/** `{ param: "name" }`: the owner's value of one of the automation's params. */
+export const ParamRef = z.strictObject({ param: z.string().regex(PARAM_NAME) })
+export type ParamRef = z.output<typeof ParamRef>
+
+/** Whether a value is a `{ param: "name" }` reference. */
+export const isParamRef = (v: unknown): v is ParamRef => ParamRef.safeParse(v).success
+
+const Name = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
+const Clock = z.string().regex(CLOCK_TIME, 'must be a time of day like "07:30"')
+const ClockOrParam = z.union([Clock, ParamRef])
+const Days = z.array(z.enum(AUTOMATION_DAYS)).min(1).max(7)
+/** A dot path into a payload, like "level" or "light.on". */
+const Path = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/, 'must be a dot path like "level"')
+const Scalar = z.union([z.string().max(200), z.number(), z.boolean(), z.null()])
+const Value = z.union([Scalar, z.array(Scalar).min(1).max(20), ParamRef])
+/** A choice's id, like a light's or a room's: no free text. */
+const ChoiceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/)
+
+/** Exactly one of these: each is a strict object, so a second trigger key is refused. */
+export const AutomationTrigger = z.union([
+  /** A portal's event, or one of core's (`core.alertAnswered`). */
+  z.strictObject({ event: Name }),
+  /** A cron pattern, read in the owner's time zone. Core checks the pattern. */
+  z.strictObject({ schedule: z.string().trim().min(9).max(100) }),
+  z.strictObject({ at: ClockOrParam, days: Days.optional() }),
+  z.strictObject({
+    sun: z.enum(['sunrise', 'sunset']),
+    offsetMinutes: z
+      .union([z.number().int().min(-MAX_SUN_OFFSET_MINUTES).max(MAX_SUN_OFFSET_MINUTES), ParamRef])
+      .optional(),
+  }),
+  /** A press of one of an alert's buttons, any button unless one is named. */
+  z.strictObject({
+    answer: z.strictObject({ alert: Name, button: z.string().regex(ALERT_BUTTON_ID).optional() }),
+  }),
+])
+export type AutomationTrigger = z.output<typeof AutomationTrigger>
+
+const compares = (c: { op: ConditionOp; value: unknown }, ctx: z.RefinementCtx) => {
+  if (isParamRef(c.value)) return
+  const list = Array.isArray(c.value)
+  if (c.op === 'in' && !list) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: '"in" takes a list' })
+  } else if (c.op !== 'in' && list) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: `"${c.op}" takes one value` })
+  }
+}
+
+/** All must hold for the actions to run. */
+export const AutomationCondition = z.union([
+  /** On the trigger event's payload. */
+  z.strictObject({ payload: Path, op: z.enum(CONDITION_OPS), value: Value }).superRefine(compares),
+  /** On the latest payload of a topic: false with none since core started, or one too old. */
+  z
+    .strictObject({
+      latest: Name,
+      path: Path,
+      op: z.enum(CONDITION_OPS),
+      value: Value,
+      maxAgeMinutes: z
+        .number()
+        .int()
+        .min(1)
+        .max(7 * 24 * 60)
+        .optional(),
+    })
+    .superRefine(compares),
+  /** From the first time to the second, which may be past midnight. */
+  z.strictObject({ between: z.tuple([ClockOrParam, ClockOrParam]) }),
+  z.strictObject({ days: Days }),
+  /** False with no location set. */
+  z.strictObject({ sun: z.enum(['up', 'down']) }),
+])
+export type AutomationCondition = z.output<typeof AutomationCondition>
+
+const Input = z
+  .record(z.string(), z.json())
+  .refine(
+    (input) => JSON.stringify(input).length <= MAX_AUTOMATION_INPUT_CHARS,
+    `must be at most ${String(MAX_AUTOMATION_INPUT_CHARS)} characters as JSON`,
+  )
+
+/** In order; the first that fails stops the rest. */
+export const AutomationAction = z.union([
+  /**
+   * Any registered action but `assistant.*`, `core.*` and those with `automatable: false`. The
+   * input is plain JSON (never a credential), where `{ param: "name" }` stands for a param.
+   */
+  z.strictObject({ call: Name, input: Input.default({}) }),
+  /**
+   * A core alert (`core.automation`), keyed by the automation's id. The text is fixed: it never
+   * holds a payload's values.
+   */
+  z.strictObject({
+    alert: z.strictObject({ text: z.string().trim().min(1).max(MAX_AUTOMATION_ALERT_CHARS) }),
+  }),
+])
+export type AutomationAction = z.output<typeof AutomationAction>
+
+const Label = z.string().trim().min(1).max(100)
+
+/**
+ * A value the owner sets. None holds free text, so a param can't carry a secret. One with
+ * `required` (the default) and no value keeps the automation off; an optional one with no value
+ * leaves its input field out.
+ */
+export const AutomationParam = z.union([
+  z
+    .strictObject({
+      type: z.literal('number'),
+      label: Label,
+      min: z.number().optional(),
+      max: z.number().optional(),
+      default: z.number().optional(),
+      required: z.boolean().default(true),
+    })
+    .refine((p) => p.min === undefined || p.max === undefined || p.min <= p.max, 'min > max')
+    .refine((p) => p.default === undefined || paramValue(p).safeParse(p.default).success, {
+      message: 'the default is out of range',
+      path: ['default'],
+    }),
+  z.strictObject({
+    type: z.literal('boolean'),
+    label: Label,
+    default: z.boolean().optional(),
+    required: z.boolean().default(true),
+  }),
+  z.strictObject({
+    type: z.literal('time'),
+    label: Label,
+    default: Clock.optional(),
+    required: z.boolean().default(true),
+  }),
+  /**
+   * One of the choices a read-only action answers, `{ choices: [{ id, label }] }`, such as a
+   * list of rooms. The value is the choice's id.
+   */
+  z.strictObject({
+    type: z.literal('choice'),
+    label: Label,
+    from: Name,
+    default: ChoiceId.optional(),
+    required: z.boolean().default(true),
+  }),
+])
+export type AutomationParam = z.output<typeof AutomationParam>
+
+/** What a `choice` param's `from` action answers. */
+export const AutomationChoices = z.object({
+  choices: z.array(z.object({ id: z.string(), label: z.string() })).max(200),
+})
+
+/** The schema of one param's value: what the owner may set it to. */
+export function paramValue(param: {
+  type: 'number' | 'boolean' | 'time' | 'choice'
+  min?: number | undefined
+  max?: number | undefined
+}): z.ZodType {
+  switch (param.type) {
+    case 'number': {
+      let n = z.number()
+      if (param.min !== undefined) n = n.min(param.min)
+      if (param.max !== undefined) n = n.max(param.max)
+      return n
+    }
+    case 'boolean':
+      return z.boolean()
+    case 'time':
+      return Clock
+    case 'choice':
+      return ChoiceId
+  }
+}
+
+/** Trigger → conditions → actions, with the params the owner sets. */
+export const AutomationSpec = z
+  .strictObject({
+    trigger: AutomationTrigger,
+    conditions: z.array(AutomationCondition).max(MAX_AUTOMATION_ITEMS).default([]),
+    actions: z.array(AutomationAction).min(1).max(MAX_AUTOMATION_ITEMS),
+    params: z
+      .record(z.string().regex(PARAM_NAME), AutomationParam)
+      .refine((p) => Object.keys(p).length <= MAX_AUTOMATION_ITEMS, 'at most 10 params')
+      .default({}),
+  })
+  .superRefine((spec, ctx) => {
+    // Each `{ param }` names one of its params, of a type that fits where it stands.
+    const fits: Record<string, string> = { at: 'time', between: 'time', offsetMinutes: 'number' }
+    for (const { param, at } of refsIn(
+      { trigger: spec.trigger, conditions: spec.conditions, actions: spec.actions },
+      '',
+    )) {
+      const def = spec.params[param]
+      const path = at.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : p))
+      if (def === undefined) {
+        ctx.addIssue({ code: 'custom', path, message: `no param "${param}"` })
+        continue
+      }
+      const want = Object.entries(fits).find(([field]) => path.includes(field))?.[1]
+      if (want !== undefined && def.type !== want) {
+        ctx.addIssue({ code: 'custom', path, message: `"${param}" must be a ${want} param` })
+      }
+    }
+  })
+export type AutomationSpec = z.output<typeof AutomationSpec>
+
+/** Every `{ param }` under `v`, with its dot path. */
+function refsIn(v: unknown, at: string): { param: string; at: string }[] {
+  if (isParamRef(v)) return [{ param: v.param, at }]
+  const join = (k: string) => (at === '' ? k : `${at}.${k}`)
+  if (Array.isArray(v)) return v.flatMap((x, i) => refsIn(x, join(String(i))))
+  if (typeof v === 'object' && v !== null) {
+    return Object.entries(v).flatMap(([k, x]) => refsIn(x, join(k)))
+  }
+  return []
+}
+
+/** A portal's default automation: off until the owner switches it on. */
+export interface AutomationDef {
+  /** "<plugin>.<name>": the plugin's own prefix. */
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly spec: AutomationSpec
+}
+
+export function defineAutomation(def: {
+  id: string
+  title: string
+  description: string
+  spec: z.input<typeof AutomationSpec>
+}): AutomationDef {
+  assertQualifiedName('Automation', def.id)
+  const spec = AutomationSpec.safeParse(def.spec)
+  if (!spec.success) {
+    const at = spec.error.issues.map((i) => `${i.path.join('.') || '(spec)'}: ${i.message}`)
+    throw new Error(`Automation "${def.id}": ${at.join('; ')}`)
+  }
+  return { id: def.id, title: def.title, description: def.description, spec: spec.data }
+}
+
+/** Every `{ param }` a spec refers to, with where (for checks and error messages). */
+export const paramRefs = (spec: AutomationSpec): { param: string; at: string }[] =>
+  refsIn({ trigger: spec.trigger, conditions: spec.conditions, actions: spec.actions }, '')
+
+/** The topics and actions a spec names, for the registry's and core's checks. */
+export function specNames(spec: AutomationSpec): {
+  topics: { name: string; at: string }[]
+  actions: { name: string; at: string }[]
+  alerts: { name: string; at: string }[]
+} {
+  const topics: { name: string; at: string }[] = []
+  const actions: { name: string; at: string }[] = []
+  const alerts: { name: string; at: string }[] = []
+  const t = spec.trigger
+  if ('event' in t) topics.push({ name: t.event, at: 'trigger.event' })
+  if ('answer' in t) alerts.push({ name: t.answer.alert, at: 'trigger.answer.alert' })
+  spec.conditions.forEach((c, i) => {
+    if ('latest' in c) topics.push({ name: c.latest, at: `conditions.${String(i)}.latest` })
+  })
+  spec.actions.forEach((a, i) => {
+    if ('call' in a) actions.push({ name: a.call, at: `actions.${String(i)}.call` })
+  })
+  for (const [name, p] of Object.entries(spec.params)) {
+    if (p.type === 'choice') actions.push({ name: p.from, at: `params.${name}.from` })
+  }
+  return { topics, actions, alerts }
+}

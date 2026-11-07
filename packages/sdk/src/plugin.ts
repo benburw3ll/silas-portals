@@ -1,5 +1,6 @@
 import type { ActionImpl } from './action.ts'
 import type { AlertDef } from './alert.ts'
+import type { AutomationDef } from './automation.ts'
 import type { CommandDef } from './command.ts'
 import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
@@ -26,6 +27,12 @@ export interface PluginDef {
    * published (ADR-0026, #156), one event at a time per listener.
    */
   readonly listeners: readonly ListenerDef[]
+  /**
+   * Default automations (#109), ids "<id>.<name>": off until the owner switches them on. Each
+   * spec names only the plugin's own events, alerts and actions, or its manifest's `listens`
+   * and `uses`.
+   */
+  readonly automations: readonly AutomationDef[]
   /** Folder of the plugin's drizzle-kit migrations (tables named "<id>_..."), if it has tables. */
   readonly migrations: URL | null
   /** Words from the owner's data that mean this portal (see `PortalTerms`), if it has any. */
@@ -78,6 +85,7 @@ export function definePlugin(def: {
   commands?: readonly CommandDef[]
   alerts?: readonly AlertDef[]
   listeners?: readonly ListenerDef[]
+  automations?: readonly AutomationDef[]
   migrations?: URL
   terms?: PortalTerms
   knows?: PortalKnows
@@ -91,6 +99,7 @@ export function definePlugin(def: {
     commands: def.commands ?? [],
     alerts: def.alerts ?? [],
     listeners: def.listeners ?? [],
+    automations: def.automations ?? [],
     migrations: def.migrations ?? null,
     terms: def.terms ?? null,
     knows: def.knows ?? null,
