@@ -1,0 +1,23 @@
+# Adds every new or reopened issue to the Silas Portals Project (a user-level Project v2).
+# It needs a classic PAT with the `project` and `repo` scopes, saved as the repository secret
+# ADD_TO_PROJECT_PAT. Until the owner adds it, the job fails harmlessly. Instead, the owner can
+# turn on the Project's built-in auto-add workflow in the Project UI.
+# It runs only on issues events, so it is never a check on a PR and cannot block a merge.
+name: Add issues to the Project
+
+on:
+  issues:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  add:
+    name: add to the Project
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/add-to-project@244f685bbc3b7adfa8466e08b698b5577571133e # v1.0.2
+        with:
+          project-url: https://github.com/users/benburw3ll/projects/1
+          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}

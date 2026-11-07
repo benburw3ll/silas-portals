@@ -291,6 +291,8 @@ From M0 to M8, v0.1 ran beside the new platform and was replaced one piece at a 
 
 The work after M8 is kept as GitHub milestones, and their issues are the work list: <https://github.com/benburw3ll/silas-portals/milestones>.
 
+The planning board is the Silas Portals Project: <https://github.com/users/benburw3ll/projects/1>. Each item has an Area, a Version (v1, v1.1 or Later) and a Build order, which is the outcome's place in the table above. This table stays the source of the build order, and the Project is kept in step with it.
+
 **The lane N1 → N2 → N3 → N4 comes first.** It was pulled ahead of the remaining outcomes on 2026-11-05, because the owner leans on Telegram every day and keeps adding portals. N1, N2 and N3 were done on 2026-11-06, and N4 is in progress:
 
 - **N1** makes Silas answer every time. It took #138 and #139 from O3.
