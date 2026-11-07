@@ -33,6 +33,7 @@ import type { DailySummary } from '../daily/summary.ts'
 import type { Logger } from '../log.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate, TgVoice } from './client.ts'
+import { automationsReply, type AutomationsDoor } from './automations.ts'
 import type { PluginCommands } from './commands.ts'
 import { AnswerDrafts, type DraftOptions, type DraftSwitch } from './drafts.ts'
 import {
@@ -125,6 +126,7 @@ Commands:
 /rules — the rules I follow. Say "from now on …" to teach me a new one
 /proposals — what I suggest, waiting for your yes
 /day [YYYY-MM-DD] — how a day went, a line from each portal
+/automations — see your automations and switch them
 /reset — clear our conversation memory
 /help — this list`
 
@@ -218,6 +220,8 @@ export interface DispatchDeps {
   drafts?: DraftOptions
   /** The proposals inbox's messages and buttons (#148); without it, /proposals is unknown. */
   proposals?: ProposalTelegram | null
+  /** The automations (#159), which /automations lists and switches; without them it is unknown. */
+  automations?: { door: AutomationsDoor; timeZone: () => string } | null
 }
 
 export class TelegramDispatch {
@@ -230,6 +234,7 @@ export class TelegramDispatch {
   readonly #daily: DailySummary | null
   readonly #drafts: DraftOptions
   readonly #proposals: ProposalTelegram | null
+  readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
   /** Off once Telegram refuses a draft, until core starts again (#210). */
   readonly #draftSwitch: DraftSwitch = { off: false }
 
@@ -245,6 +250,7 @@ export class TelegramDispatch {
     this.#proposals = deps.proposals ?? null
     // A proposal's Approve, Edit and Decline (#148) are questions of their own kind.
     if (this.#confirms !== null) this.#proposals?.attach(this.#confirms)
+    this.#automations = deps.automations ?? null
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
@@ -791,6 +797,12 @@ export class TelegramDispatch {
       case '/day':
         if (this.#daily !== null) return await this.#day(this.#daily, arg)
         return await this.#run(chat, cmd, arg, signal)
+      case '/automations':
+        // A switch pressed while core was away is asked about first; the list is just shown.
+        if (late !== null && arg.trim() !== '' && this.#automations !== null) {
+          return await this.#askFirst(cmd, arg, trimmed, late)
+        }
+        return await this.#run(chat, cmd, arg, signal)
       default: {
         if (late !== null && commands?.find(cmd.slice(1)) !== undefined) {
           return await this.#askFirst(cmd, arg, trimmed, late)
@@ -814,6 +826,12 @@ export class TelegramDispatch {
       case '/think': {
         const limited = AbortSignal.any([signal, AbortSignal.timeout(this.turnMs())])
         return await this.#ask(chat, arg, limited, undefined, cmd === '/think', null, [])
+      }
+      case '/automations': {
+        // No AI: the engine's own list and switch (#159).
+        const a = this.#automations
+        if (a === null) return { text: UNKNOWN_COMMAND }
+        return await automationsReply(a.door, arg, a.timeZone())
       }
       default: {
         const plugin = commands?.find(cmd.slice(1))

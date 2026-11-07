@@ -388,6 +388,7 @@ export async function testApp(
     proposals,
     confirms,
     ...(opts.now === undefined ? {} : { now: opts.now }),
+    ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
   })
   const app = createApp({
     log,
