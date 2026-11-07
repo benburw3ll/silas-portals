@@ -429,7 +429,10 @@ export class PluginHost {
     const may = await this.#may(action)
     if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
     if (unattended) return null
-    return may === 'ask' && !OWNER_CHAINS.has(cause.kind) ? needsOk : null
+    // An automation's call is never the owner's own click, even when the event it runs on
+    // came from one (#109): an `ask` write waits for the OK flow (#143).
+    const owners = caller.kind !== 'automation' && OWNER_CHAINS.has(cause.kind)
+    return may === 'ask' && !owners ? needsOk : null
   }
 
   /** The target's `may` now: the owner's, else the shipped one; `never` when it can't be read. */

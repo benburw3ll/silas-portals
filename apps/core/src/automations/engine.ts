@@ -137,6 +137,8 @@ export class AutomationEngine {
   readonly #triggerSubs = new Map<string, () => void>()
   #latestSub: { topics: string; stop: () => void } | null = null
   #started = false
+  /** Whether the first reload after start has seeded the time triggers. */
+  #seeded = false
 
   constructor(deps: {
     db: Db
@@ -289,7 +291,17 @@ export class AutomationEngine {
     }
     this.#live = live
     for (const id of this.#covered.keys()) if (!live.has(id)) this.#covered.delete(id)
-    for (const id of live.keys()) if (!this.#covered.has(id)) this.#covered.set(id, now.getTime())
+    for (const [id, { row }] of live) {
+      if (this.#covered.has(id)) continue
+      // At start, a time trigger counts from its last run, so a time due in the two minutes
+      // core was down still fires; one switched on later counts from now.
+      const last = this.#seeded ? NaN : Date.parse(row.lastFiredAt ?? '')
+      const since = Number.isNaN(last)
+        ? now.getTime()
+        : Math.max(last, now.getTime() - LATE_AFTER_MS)
+      this.#covered.set(id, Math.min(since, now.getTime()))
+    }
+    this.#seeded = true
     this.#follow()
   }
 
@@ -404,10 +416,16 @@ export class AutomationEngine {
       event === undefined
         ? freshCause('automation')
         : deeper(event.cause ?? freshCause('job'), step)
-    const run = this.#run(live, now, cause).finally(() => {
-      this.#running.delete(id)
-      this.#runs.delete(run)
-    })
+    const run = this.#run(live, now, cause)
+      .catch((err: unknown) => {
+        // #run catches what it expects; this keeps a bug from becoming an unhandled rejection.
+        const error = err instanceof Error ? err.name : typeof err
+        this.#log.error({ automation: id, error }, 'automation run failed')
+      })
+      .finally(() => {
+        this.#running.delete(id)
+        this.#runs.delete(run)
+      })
     this.#runs.add(run)
   }
 
@@ -444,7 +462,7 @@ export class AutomationEngine {
       }
       // Checked again here, so a row changed by hand can't reach what a save refuses.
       const refused = refusedAction(this.#registry.action(action.call), action.call)
-      const input = fillInput(action.input, live.values)
+      const input = fillInput(action.input, live.spec, live.values)
       if (refused !== null || input === null) {
         this.#log.warn(
           { automation: id, step: i, action: action.call },
@@ -628,7 +646,7 @@ function setParams(
       continue
     }
     if (value === null) {
-      delete params[name]
+      Reflect.deleteProperty(params, name)
       continue
     }
     const fits = paramFits(def, value)

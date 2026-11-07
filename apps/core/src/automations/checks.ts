@@ -90,14 +90,19 @@ export function resolve(v: unknown, values: Record<string, unknown>): unknown {
  */
 export function fillInput(
   input: Record<string, unknown>,
+  spec: AutomationSpec,
   values: Record<string, unknown>,
 ): Record<string, unknown> | null {
-  let complete = true
+  const optional = (name: string) => spec.params[name]?.required === false
+  /** Whether `v` holds a param with no value that its field can't simply leave out. */
+  const blocked = (v: unknown, asField: boolean): boolean => {
+    if (isParamRef(v)) return !Object.hasOwn(values, v.param) && !(asField && optional(v.param))
+    if (Array.isArray(v)) return v.some((x) => blocked(x, false))
+    if (typeof v === 'object' && v !== null) return Object.values(v).some((x) => blocked(x, true))
+    return false
+  }
+  if (blocked(input, false)) return null
   const strip = (v: unknown): unknown => {
-    if (v === UNSET) {
-      complete = false
-      return undefined
-    }
     if (Array.isArray(v)) return v.map(strip)
     if (typeof v === 'object' && v !== null) {
       return Object.fromEntries(
@@ -106,31 +111,28 @@ export function fillInput(
     }
     return v
   }
-  const filled = strip(resolve(input, values)) as Record<string, unknown>
-  return complete ? filled : null
+  return strip(resolve(input, values)) as Record<string, unknown>
 }
 
 type JsonSchema = Record<string, unknown>
 
 /** Whether a dot path names a field of a payload's JSON Schema. */
 function hasPath(schema: JsonSchema, path: string): boolean {
-  let node: JsonSchema | undefined = schema
+  let nodes: JsonSchema[] = [schema]
   for (const part of path.split('.')) {
-    const branches: JsonSchema[] = Array.isArray(node?.anyOf)
-      ? (node.anyOf as JsonSchema[])
-      : node === undefined
-        ? []
-        : [node]
-    node = branches
-      .map((b) => (b.properties as Record<string, JsonSchema> | undefined)?.[part])
-      .find((n) => n !== undefined)
-    if (node === undefined) return false
+    nodes = nodes
+      .flatMap((n) => (Array.isArray(n.anyOf) ? (n.anyOf as JsonSchema[]) : [n]))
+      .flatMap((n) => {
+        const child = (n.properties as Record<string, JsonSchema> | undefined)?.[part]
+        return child === undefined ? [] : [child]
+      })
+    if (nodes.length === 0) return false
   }
   return true
 }
 
 const payloadSchema = (event: EventContract): JsonSchema =>
-  z.toJSONSchema(event.payload, { io: 'output', reused: 'inline' }) as JsonSchema
+  z.toJSONSchema(event.payload, { io: 'output', reused: 'inline' })
 
 /** Why an automation may not call this action, or null. */
 export function refusedAction(action: ActionImpl | undefined, name: string): string | null {
@@ -192,7 +194,7 @@ export function specProblems(
       problems.push(`${at}.call: ${refused ?? 'unknown'}`)
       return
     }
-    const input = fillInput(a.input, values)
+    const input = fillInput(a.input, spec, values)
     if (input === null) return
     const parsed = action.contract.input.safeParse(input)
     if (!parsed.success) {

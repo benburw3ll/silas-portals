@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AutomationEngine } from '../src/automations/engine.ts'
 import { sunTimes } from '../src/automations/sun.ts'
+import { freshCause } from '../src/events/cause.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -143,6 +144,14 @@ describe('an owner-made automation (#109)', () => {
     await settle(t)
     expect(glows).toHaveLength(2)
     expect(t.fakeAi.requests).toEqual([])
+
+    // A write waits for the owner's OK (`may: ask`), even when the event came from a click.
+    const write = await t.host.call(
+      'zorbulon.signIn',
+      { secret: 'x' },
+      { caller: { kind: 'automation', id: 'core.bellGlow' }, cause: freshCause('http') },
+    )
+    expect(write).toMatchObject({ ok: false, error: 'needs_ok' })
   })
 })
 
@@ -185,8 +194,15 @@ describe('time triggers (#109)', () => {
 
     // With no location, sunset never fires.
     await t.profile.update({ location: null })
-    expect(await tick('2026-03-22T18:00:00Z')).toHaveLength(3)
-    expect(await tick('2026-03-22T18:30:00Z')).toHaveLength(3)
+    const next = sunTimes('2026-03-22', { lat: 0, lon: 0 }).sunset?.getTime() ?? 0
+    const nextMinute = Math.floor(next / 60_000) * 60_000
+    expect(await tick(new Date(nextMinute).toISOString())).toHaveLength(3)
+    expect(await tick(new Date(nextMinute + 60_000).toISOString())).toHaveLength(3)
+
+    // Times are read in the owner's zone: 07:30 at UTC-6 is 13:30 UTC.
+    await t.profile.update({ timeZone: 'Etc/GMT+6' })
+    expect(await tick('2026-03-23T07:30:00Z')).toHaveLength(3)
+    expect(await tick('2026-03-23T13:30:00Z')).toEqual(['morning', 'dusk', 'morning', 'morning'])
   })
 })
 
