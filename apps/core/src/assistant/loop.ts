@@ -13,6 +13,7 @@
 // API streams it, and the portals whose tools run in between. It is the same call either way.
 import type Anthropic from '@anthropic-ai/sdk'
 import { ActionError, NOT_SET_UP, type AiImageType, type AiModel } from '@silas/sdk'
+import { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
 import type { AiStreamListener } from '../ai/client.ts'
 import type { AiService } from '../ai/service.ts'
@@ -20,9 +21,10 @@ import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { AssistantPrompt } from './assistant.ts'
 import { handOverChatPhoto, type HandedOver, type PhotoSender } from './chat-photo.ts'
+import { RULE_CHANGE_KIND, ruleChangeButtons, TurnConfirm } from './rule-change.ts'
 import type { Remembered } from './memory.ts'
 import type { ProgressListener, TurnProgress } from './progress.ts'
-import { ASSISTANT_PLUGIN, offeredTools } from './prompt.ts'
+import { ASSISTANT_PLUGIN, offeredTools, RULES_ACTION } from './prompt.ts'
 import type { AssistantSettings } from './settings.ts'
 import { resultText, toolError, type ToolError } from './tool-result.ts'
 
@@ -81,6 +83,9 @@ export interface HeldCall {
   input: unknown
 }
 
+/** A tool's result that left a question for the owner (#290). */
+const Asked = z.object({ confirm: TurnConfirm })
+
 export interface TurnResult {
   /** The answer, as Claude wrote it (light Markdown), or why there is none. */
   text: string
@@ -93,6 +98,11 @@ export interface TurnResult {
   ran: ToolRun[]
   /** The calls kept back for the owner's OK, in order and each once; absent when none. */
   held?: HeldCall[]
+  /**
+   * The questions a tool left for the owner (#290: a rule's edit or removal), for the door that
+   * asked to show with their buttons; absent when none.
+   */
+  confirms?: TurnConfirm[]
 }
 
 export interface TurnInput {
@@ -232,11 +242,16 @@ export async function runTurn(
   const used: string[] = []
   const ran: ToolRun[] = []
   const held: HeldCall[] = []
+  const confirms: TurnConfirm[] = []
   const hold = input.hold ?? null
   let usd = 0
 
   /** The result, with the held calls when there are any. */
-  const ended = (r: TurnResult): TurnResult => (held.length === 0 ? r : { ...r, held: [...held] })
+  const ended = (r: TurnResult): TurnResult => ({
+    ...r,
+    ...(held.length === 0 ? {} : { held: [...held] }),
+    ...(confirms.length === 0 ? {} : { confirms: [...confirms] }),
+  })
   /** The reply for a turn that stops here: why, then what ran. */
   const early = (stop: TurnStop, why: string, rounds: number): TurnResult => {
     // Copies: a tool that is still running fills in its own entry later.
@@ -372,6 +387,13 @@ export async function runTurn(
         // A photo for the chat goes there, never to Claude: it gets a note in its place.
         photo = await handOverChatPhoto(outcome.output, input.sendPhoto ?? null)
         result = photo.output ?? null
+        // Only the rules tool's own question, with its buttons built here from its id: no other
+        // tool's output can put a button of core's into the chat.
+        const asked = tool.action === RULES_ACTION ? Asked.safeParse(outcome.output) : null
+        if (asked?.success === true && asked.data.confirm.kind === RULE_CHANGE_KIND) {
+          const c = asked.data.confirm
+          confirms.push({ ...c, buttons: ruleChangeButtons(c.id) })
+        }
       } else {
         result = toolError(outcome)
       }

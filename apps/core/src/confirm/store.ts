@@ -1,7 +1,7 @@
 // The `confirms` table (#86): what waits for the owner's OK. A press claims its row in one
 // statement (pending, and not yet expired, to done or cancelled), so two presses, or a press
 // racing a cancel, can't both win, and nothing runs twice.
-import { and, eq, gt, lt } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, lt } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { confirms } from '../db/schema/core.ts'
 
@@ -54,6 +54,22 @@ export class ConfirmStore {
         ),
       )
     return row?.id
+  }
+
+  /** The pending rows of these kinds that haven't expired by `at`, oldest first. */
+  async pendingOf(kinds: readonly string[], at: Date): Promise<ConfirmRow[]> {
+    if (kinds.length === 0) return []
+    return await this.#db.orm
+      .select()
+      .from(confirms)
+      .where(
+        and(
+          inArray(confirms.kind, [...kinds]),
+          eq(confirms.state, 'pending'),
+          gt(confirms.expires, at.toISOString()),
+        ),
+      )
+      .orderBy(asc(confirms.id))
   }
 
   async byId(id: number): Promise<ConfirmRow | undefined> {

@@ -14,6 +14,9 @@ import { ROUTE_REASONS } from './route.ts'
 import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
 import type { AssistantStore } from './store.ts'
+import { askRuleChange, TurnConfirm } from './rule-change.ts'
+import type { ConfirmService } from '../confirm/service.ts'
+import type { Logger } from '../log.ts'
 
 const RuleOut = z.object({
   id: z.string(),
@@ -27,15 +30,20 @@ export const rulesAction = defineAction({
   name: RULES_ACTION,
   label: 'Learn rules in a chat',
   description:
-    "The owner's standing rules for you: list them, add one, or switch one on or off. Add only " +
+    "The owner's standing rules for you: list them, add one, switch one on or off, or change " +
+    'or remove one. Add only ' +
     'when the owner explicitly asks you to behave differently from now on ("from now on ...", ' +
     '"always ...", "never ...", "stop ..."), written as one short instruction in their words. ' +
-    'Never for "remember ...": that is a fact to keep, not a rule. For on and off, pass the ' +
-    "rule's number or id from the list.",
+    'Never for "remember ...": that is a fact to keep, not a rule. For on, off, edit and ' +
+    "remove, pass the rule's number or id from the list. Edit and remove change nothing yet: " +
+    'they show the owner a preview with Confirm and Cancel, and the change applies only on ' +
+    'Confirm. Tell the owner to press Confirm.',
   input: z.object({
-    action: z.enum(['list', 'add', 'on', 'off']).describe('What to do with the rules'),
-    text: z.string().optional().describe('The rule, for add'),
-    id: z.string().optional().describe('The rule’s number or id, for on and off'),
+    action: z
+      .enum(['list', 'add', 'on', 'off', 'edit', 'remove'])
+      .describe('What to do with the rules'),
+    text: z.string().optional().describe('The rule, for add; its new wording, for edit'),
+    id: z.string().optional().describe('The rule’s number or id, for on, off, edit and remove'),
   }),
   output: z.object({
     rules: z
@@ -43,6 +51,10 @@ export const rulesAction = defineAction({
       .optional(),
     rule: RuleOut.optional(),
     note: z.string().optional(),
+    /** Edit and remove (#290): nothing changed yet; the owner confirms. */
+    pending: z.literal(true).optional(),
+    preview: z.string().optional(),
+    confirm: TurnConfirm.optional(),
   }),
   mutates: true,
 })
@@ -135,6 +147,8 @@ export class AssistantActions implements ActionSource {
     assistant: () => Assistant
     /** The inbox (#148): Silas proposes into it, and nothing here approves. */
     proposals: Pick<ProposalService, 'propose'>
+    /** Core's questions (#290): edit and remove wait in one for the owner's Confirm. */
+    ruleChanges?: { confirms: ConfirmService; log: Logger }
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -146,6 +160,15 @@ export class AssistantActions implements ActionSource {
       if (action === 'add') return await store.addRule(text ?? '', 'chat')
       if (id === undefined || id.trim() === '') {
         throw new ActionError('missing_id', 'Say which rule: its number or id from the list.')
+      }
+      if (action === 'edit' || action === 'remove') {
+        // Two steps: a preview and a question; nothing changes until the owner's Confirm.
+        const rc = deps.ruleChanges
+        if (rc === undefined) {
+          throw new ActionError('unavailable', 'Rules can be changed in the hub for now.')
+        }
+        const asked = await askRuleChange(rc.confirms, store, rc.log, action, id.trim(), text)
+        return { pending: true as const, ...asked }
       }
       return { rule: await store.setRule(id.trim(), action === 'on') }
     })

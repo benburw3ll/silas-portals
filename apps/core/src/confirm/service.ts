@@ -53,6 +53,32 @@ interface Kind {
   buttons: readonly ConfirmButton[]
   /** How long a press counts; CONFIRM_TTL_MS unless the kind says. */
   ttlMs: number
+  /** How the hub shows a question of this kind; set only for kinds the hub may list and press. */
+  describe: ((payload: unknown) => ConfirmDescription) | null
+}
+
+/** A question as the hub lists it (#290): a title and its change in one line. */
+export interface ConfirmDescription {
+  title: string
+  change: string
+}
+
+/** A pending question of a hub kind (#290). */
+export interface PendingConfirm extends ConfirmDescription {
+  id: number
+  kind: string
+  created: string
+  expires: string
+}
+
+/** Why a hub press ran nothing (#290). */
+export class ConfirmPressError extends Error {
+  override name = 'ConfirmPressError'
+  readonly code: 'unknown_confirm' | 'expired' | 'not_pending' | 'unknown_button'
+  constructor(code: ConfirmPressError['code']) {
+    super(code)
+    this.code = code
+  }
 }
 
 const PRESS = /^wc:(\d{1,12}):([a-z]{1,16})$/
@@ -62,6 +88,8 @@ export interface ConfirmDeps {
   client: TelegramClient
   log: Logger
   now?: () => Date
+  /** The owner's Telegram chat, for a hub press's handler; 0 while none is known. */
+  owner?: () => Promise<number | null>
 }
 
 export class ConfirmService {
@@ -70,8 +98,10 @@ export class ConfirmService {
   readonly #log: Logger
   readonly #now: () => Date
   readonly #kinds = new Map<string, Kind>()
+  readonly #owner: () => Promise<number | null>
 
   constructor(deps: ConfirmDeps) {
+    this.#owner = deps.owner ?? (() => Promise.resolve(null))
     this.#store = new ConfirmStore(deps.db)
     this.#client = deps.client
     this.#log = deps.log.child({ component: 'confirm' })
@@ -86,9 +116,18 @@ export class ConfirmService {
     kind: string,
     handler: ConfirmHandler,
     buttons: readonly ConfirmButton[] = RUN_OR_CANCEL,
-    opts: { ttlMs?: number } = {},
+    /**
+     * `hub`: how the hub lists a question of this kind (#290). Only a kind that gives it can be
+     * listed and pressed from the hub; the others (an old command's, held calls) can't.
+     */
+    opts: { ttlMs?: number; hub?: (payload: unknown) => ConfirmDescription } = {},
   ) {
-    this.#kinds.set(kind, { handler, buttons, ttlMs: opts.ttlMs ?? CONFIRM_TTL_MS })
+    this.#kinds.set(kind, {
+      handler,
+      buttons,
+      ttlMs: opts.ttlMs ?? CONFIRM_TTL_MS,
+      describe: opts.hub ?? null,
+    })
   }
 
   /**
@@ -102,18 +141,75 @@ export class ConfirmService {
     /** `ttlMs`: this question's own time, in place of the kind's. */
     opts: { reuse?: boolean; ttlMs?: number } = {},
   ): Promise<Button[][]> {
+    return (await this.question(kind, payload, opts)).buttons
+  }
+
+  /** As `ask`, with the question's id too (#290: a tool hands it to the door that asked). */
+  async question(
+    kind: string,
+    payload: unknown,
+    opts: { reuse?: boolean; ttlMs?: number } = {},
+  ): Promise<{ id: number; buttons: Button[][] }> {
     const k = this.#kinds.get(kind)
     if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
     const now = this.#now()
     const open = opts.reuse === true ? await this.#store.pending(kind, payload, now) : undefined
     if (open !== undefined) {
       this.#log.info({ id: open, kind }, 'asked the owner again')
-      return buttonsFor(open, k.buttons)
+      return { id: open, buttons: buttonsFor(open, k.buttons) }
     }
     await this.prune()
     const id = await this.#store.create(kind, payload, now, opts.ttlMs ?? k.ttlMs)
     this.#log.info({ id, kind }, 'asked the owner')
-    return buttonsFor(id, k.buttons)
+    return { id, buttons: buttonsFor(id, k.buttons) }
+  }
+
+  /** The pending questions the hub may list (#290): of kinds registered with `hub`. */
+  async pendingForHub(): Promise<PendingConfirm[]> {
+    const kinds = [...this.#kinds].filter(([, k]) => k.describe !== null).map(([name]) => name)
+    const rows = await this.#store.pendingOf(kinds, this.#now())
+    return rows.map((r) => {
+      const describe = this.#kinds.get(r.kind)?.describe
+      const d = describe?.(JSON.parse(r.payload) as unknown) ?? { title: r.kind, change: '' }
+      return { id: r.id, kind: r.kind, created: r.created, expires: r.expires, ...d }
+    })
+  }
+
+  /**
+   * A press from the hub (#290, admins only): the same claim and handler as a Telegram press,
+   * for kinds registered with `hub` only, so the hub can't run an old command or held calls.
+   * Answers the handler's text; nothing is edited. Throws ConfirmPressError when nothing ran.
+   */
+  async pressFromHub(id: number, button: string, signal: AbortSignal): Promise<string> {
+    const found = await this.#store.byId(id)
+    const kind = found === undefined ? undefined : this.#kinds.get(found.kind)
+    if (found === undefined || kind === undefined || kind.describe === null) {
+      throw new ConfirmPressError('unknown_confirm')
+    }
+    if (button !== CANCEL && !kind.buttons.some((b) => b.id === button)) {
+      throw new ConfirmPressError('unknown_button')
+    }
+    const now = this.#now()
+    const row = await this.#store.claim(id, button === CANCEL ? 'cancelled' : 'done', now)
+    if (row === undefined) {
+      const again = await this.#store.byId(id)
+      throw new ConfirmPressError(again?.state === 'pending' ? 'expired' : 'not_pending')
+    }
+    const fields = { id, kind: row.kind, button, via: 'hub' }
+    if (button === CANCEL) {
+      this.#log.info(fields, 'question cancelled')
+      return CANCELLED_LINE
+    }
+    const chat = (await this.#owner()) ?? 0
+    try {
+      const text = await kind.handler(JSON.parse(row.payload) as unknown, button, { chat, signal })
+      this.#log.info({ ...fields, ok: true }, 'question answered')
+      // The hub shows words, not Telegram's HTML.
+      return plain(text)
+    } catch (err) {
+      this.#log.error({ ...fields, err }, 'a question button failed')
+      return "⚠️ Something went wrong. The details are in core's log."
+    }
   }
 
   /**
