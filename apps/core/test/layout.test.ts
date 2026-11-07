@@ -42,10 +42,11 @@ describe('LayoutStore', () => {
     await store.setLocked('usage', false)
     await store.setLocked('hue', true)
     expect(await store.list()).toEqual([
-      { widget: 'hue', locked: true, positions: [] },
+      { widget: 'hue', locked: true, cluster: 'home', positions: [] },
       {
         widget: 'usage',
         locked: false,
+        cluster: 'mind',
         positions: [
           { setup: 's1', monitor: 'm9', x: 5.5, y: -6, updatedAt: '2026-11-03T12:00:00.000Z' },
           { setup: 's2', monitor: 'm2', x: 3, y: 4, updatedAt: '2026-11-03T11:00:00.000Z' },
@@ -95,9 +96,12 @@ describe('/v1/layout', () => {
         {
           widget: 'usage',
           locked: false,
+          cluster: 'mind',
           positions: [expect.objectContaining({ setup: 'a1b2c3', x: 12.5 })],
         },
       ],
+      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      monitors: null,
     })
   })
 
