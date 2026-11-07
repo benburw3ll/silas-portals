@@ -44,14 +44,20 @@ Adding `codex` to a `codex-safe` issue is how it moves to you; Claude's workers 
 
 Never work in `R` itself: it holds leftover files that fail the gate, and Claude sessions use it. Make your own worktree from `origin/main`, with a branch `codex/<n>-<slug>` (slug: three or four words from the title, lower case, dashes):
 
+From here on, add a third line to every call: `$W = "$HOME\codex-worktrees\silas-<n>"`. Pass `$W` to every command (`git -C $W`, `pnpm -C $W`) instead of relying on `cd`: a call that forgets the `cd` runs in `R`, with whatever Node and pnpm that folder resolves to.
+
 ```powershell
 git -C $R fetch origin
-git -C $R worktree add "$HOME\codex-worktrees\silas-<n>" -b codex/<n>-<slug> origin/main
-cd "$HOME\codex-worktrees\silas-<n>"
-pnpm install
+git -C $R worktree add $W -b codex/<n>-<slug> origin/main
 ```
 
-If the branch or folder exists from a stopped run, read what is on it before you reuse or remove it, and say which in the report. `pnpm install` must run in the worktree: it installs the git hooks, and the pre-push hook refuses pushes to `main`.
+Check the toolchain in the worktree before installing anything. Node's major version must match `$W\.node-version` (26), and `pnpm -C $W --version` must print 12.x (the root `package.json` pins it in `packageManager`). If pnpm is older, run `npm i -g pnpm@12`, and check again in a fresh call, since the old one can stay first on PATH; if Node is wrong, stop as `blocked` (installing Node is the owner's). Then:
+
+```powershell
+pnpm -C $W install
+```
+
+If the branch or folder exists from a stopped run, read what is on it before you reuse or remove it, and say which in the report. `pnpm install` must run in the worktree: it installs the git hooks, and the pre-push hook refuses pushes to `main`. The pre-commit hook may say gitleaks is not installed; its built-in checks still run and CI runs gitleaks, so that is fine.
 
 Then read, in the worktree: `AGENTS.md` in full (above all "Codex one-offs", "Platform", "Data, secrets and the real machine", "Verify a change"), and the whole issue: Why, What exists today, Scope, Boundaries, Done when, Depends on. A "For Codex" section, when there is one, overrides the rest of the issue; without one, the issue body is the spec. Where `AGENTS.md` and this skill differ, `AGENTS.md` wins; log it.
 
@@ -61,15 +67,16 @@ If the issue contradicts the code (a file, function or name it lists does not ex
 
 - The smallest change that turns every "Done when" box true, inside Scope and Boundaries. Neighbouring problems go in the report, not the diff.
 - Tests: the few essential ones the Done when asks for, next to the existing tests for that code. Synthetic data only, temp folders for any home (`mkdtemp`), never a real path or name. `scripts/check-personal.ts` refuses personal values and the gate runs it.
+- A dev smoke run (`pnpm -C $W dev`) is optional and only ever uses the worktree's `.dev-home`. After you stop it, check that its core really exited before you treat anything as stale: read the `pid` in `$W\.dev-home\core.json` and run `Get-Process -Id <pid>`. If no process answers, the file is left over from Ctrl+C and you may delete it; if one does, stop it with `Stop-Process -Id <pid>` first.
 - Never touch the real machine: `%LOCALAPPDATA%\SilasPortals`, the installed app, Credential Manager, the owner's shell profile. Never run `recovery-key export`, `ai caps set`, an install or the desktop shell against the real home.
 - Do not edit the Project, the milestones, the Roadmap table in `docs/ARCHITECTURE.md`, ADRs, `docs/lore/`, `docs/brand.md`, the READMEs, `AGENTS.md` or this skill. Each change you would make goes in the report.
 
 ## 4. Check, commit, push
 
-- Run the checks for what you touched from "Verify a change" in `AGENTS.md` while you work (a single test file: `pnpm test <path>`), then `pnpm check` once at the end. It runs format, static checks, lint, typecheck and every test, and takes several minutes on Windows; run it with a long timeout. `pnpm format` fixes formatting. Fix the cause of a failure; never `--no-verify`.
-- `git status`, and make sure nothing under `data/`, `secrets/`, `archive/` or `.dev-home/` is staged.
+- Run the checks for what you touched from "Verify a change" in `AGENTS.md` while you work (a single test file: `pnpm -C $W test <path>`), then `pnpm -C $W check` once at the end. It runs format, static checks, lint, typecheck and every test, and takes several minutes on Windows; run it with a long timeout. `pnpm -C $W format` fixes formatting. Fix the cause of a failure; never `--no-verify`.
+- `git -C $W status`, and make sure nothing under `data/`, `secrets/`, `archive/` or `.dev-home/` is staged.
 - One commit (or a few), Conventional Commits: `feat(core): …`, `fix(<plugin>): …`, `test(…)`, `docs(…)`, with a short body that says why. No attribution lines, no co-author trailers.
-- `git push -u origin codex/<n>-<slug>`.
+- `git -C $W push -u origin codex/<n>-<slug>`.
 
 ## 5. Open the pull request and wait for CI
 
@@ -82,7 +89,7 @@ gh api -X POST repos/benburw3ll/silas-portals/pulls -f title="<type>(<scope>): <
 Then wait for CI once, over REST, on the commit you pushed:
 
 ```powershell
-node "$S\scripts\wait-ci.mjs" (git rev-parse HEAD)
+node "$S\scripts\wait-ci.mjs" (git -C $W rev-parse HEAD)
 ```
 
 It polls once a minute and exits 0 when every check passed, 1 with the failing jobs' links, 2 on a timeout. On a failure, read the log (`gh run view --log-failed --job <job id>`), fix the cause, push again and wait once more; at most two fix rounds, then report it as `partly` with the failure. Never use `gh pr checks --watch` (it polls GraphQL every few seconds), never enable auto-merge and never merge: the repo has no enforced ruleset while it is private, so auto-merge would merge unreviewed.
