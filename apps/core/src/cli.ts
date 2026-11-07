@@ -369,8 +369,11 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`commands     ${p.commands.map((c) => '/' + c.command).join(' ')}`)
       return 0
     }
-    // Always a CliError (#297): no chat to pair, no core, or where to make the code.
-    if (sub === 'pair') return await telegramPair(config)
+    if (sub === 'pair') {
+      // Where to make the code (#297); a CliError when no core runs or a chat is set.
+      console.log(await telegramPair(config))
+      return 0
+    }
   }
 
   if (command === 'ai' && sub === 'caps' && rest.length === 0) {

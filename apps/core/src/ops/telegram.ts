@@ -139,7 +139,7 @@ export const PAIR_IN_HUB = 'Make the code in the hub: Assistant page, Pair a cha
  * and the shell's, held in memory (`auth/tokens.ts`), so a token this process stored now would
  * be refused: the command finds the running core and says where to make the code instead.
  */
-export function telegramPair(config: Config): Promise<never> {
+export function telegramPair(config: Config): Promise<string> {
   return withStores(config, async (store) => {
     if ((await store.get()).chatId !== null) {
       throw new CliError('A chat is already set: there is nothing to pair.')
@@ -148,6 +148,6 @@ export function telegramPair(config: Config): Promise<never> {
     if (probe?.health == null) {
       throw new CliError('Core is not running: start Silas Portals, then run this again.')
     }
-    throw new CliError(PAIR_IN_HUB)
+    return PAIR_IN_HUB
   })
 }

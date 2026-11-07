@@ -287,7 +287,9 @@ export class TelegramService {
     const { chatId } = await this.#store.get()
     if (chatId !== null) throw new PairingRefused()
     let code = ''
-    for (let i = 0; i < PAIR_LENGTH; i++) code += PAIR_ALPHABET[randomInt(0, PAIR_ALPHABET.length)]
+    for (let i = 0; i < PAIR_LENGTH; i++) {
+      code += PAIR_ALPHABET.charAt(randomInt(0, PAIR_ALPHABET.length))
+    }
     const expires = new Date(this.#now().getTime() + PAIR_MS)
     this.#pairing = { code, expires, refusals: 0 }
     this.#log.info('Telegram pairing code made')
@@ -496,7 +498,8 @@ export class TelegramService {
 
   /**
    * Whether `text` carries the live pairing code, which it then spends. Anything else is a
-   * refusal, counted and logged with the count only; the fifth in a code's life spends the code.
+   * refusal, counted and logged with the count only; the fifth wrong code in a code's life
+   * spends it.
    */
   #spendPairing(text: string): boolean {
     let p = this.#pairing
@@ -514,7 +517,9 @@ export class TelegramService {
       }
     }
     let refusals: number
-    if (p === null) refusals = ++this.#refused
+    // Only a guess (a /start with a code) uses up the code's tries: a bare /start, such as
+    // Telegram's own Start button, gets the same line but can't spend the owner's code.
+    if (p === null || given === undefined) refusals = ++this.#refused
     else {
       refusals = ++p.refusals
       if (refusals >= PAIR_TRIES) this.#pairing = null

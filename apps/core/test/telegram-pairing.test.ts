@@ -34,11 +34,11 @@ afterEach(async () => {
 })
 
 /** A service on a clock the test moves, logging at debug into `lines`, switched on and started. */
-async function paired(t: TestApp) {
+async function paired(t: TestApp, chatId: number | null = null) {
   let ms = Date.UTC(2030, 0, 1)
   const lines: string[] = []
   const store = new TelegramStore(t.db)
-  await store.update({ mode: 'on' })
+  await store.update({ mode: 'on', chatId })
   const client = t.fakeTelegram
   const service = new TelegramService({
     bot: { key: 'dev', client: 'fake' },
@@ -48,7 +48,7 @@ async function paired(t: TestApp) {
     journal: new TelegramJournal(t.db),
     // No time, pid or host: any number left in a line is the service's own.
     log: pino(
-      { level: 'debug', base: undefined, timestamp: false },
+      { level: 'debug', base: null, timestamp: false },
       { write: (s: string) => lines.push(s) },
     ),
     sleep: () => Promise.resolve(),
@@ -110,7 +110,7 @@ describe('Telegram pairing', () => {
     expect((await store.get()).chatId).toBe(OWNER)
 
     const all = lines.join('\n')
-    expect(all).toContain('"refusals":2')
+    expect(all.match(/refused a Telegram pairing/g)).toHaveLength(2)
     expect(all).toContain('Telegram chat captured')
     clean(lines, [code, code.toLowerCase(), WRONG])
     // Nothing of the pairing was journaled: the code never reaches the database.
@@ -138,14 +138,18 @@ describe('Telegram pairing', () => {
     clean(lines, [old, replaced, live])
   })
 
-  it('spends the code after 5 refusals, so the right one fails after them', async () => {
+  it('spends the code after 5 wrong codes, so the right one fails after them', async () => {
     const t = await testApp()
     const { service, store, client, lines, send } = await paired(t)
     const { code } = await service.pair()
-    for (let i = 1; i <= PAIR_TRIES; i++) await send(text(`/start ${WRONG}`), i)
+    // A bare /start (Telegram's Start button) is refused but uses none of the code's tries.
+    await send(text('/start'), 1)
+    for (let i = 1; i < PAIR_TRIES; i++) await send(text(`/start ${WRONG}`), 1 + i)
+    expect((await service.view()).pairing).not.toBeNull()
+    await send(text(`/start ${WRONG}`), PAIR_TRIES + 1)
     expect((await service.view()).pairing).toBeNull()
-    await send(text(`/start ${code}`), PAIR_TRIES + 1)
-    expect(client.sent.map((m) => m.text)).toEqual(Array(PAIR_TRIES + 1).fill(PRIVATE_LINE))
+    await send(text(`/start ${code}`), PAIR_TRIES + 2)
+    expect(client.sent.map((m) => m.text)).toEqual(Array(PAIR_TRIES + 2).fill(PRIVATE_LINE))
     expect((await store.get()).chatId).toBeNull()
     expect(lines.join('\n')).toContain('Telegram pairing code spent')
     clean(lines, [code, WRONG])
@@ -153,16 +157,19 @@ describe('Telegram pairing', () => {
 
   it('changes nothing for a home with a chat set: no code, and /start <code> from another chat is ignored', async () => {
     const t = await testApp()
-    const { service, store, client, lines, send } = await paired(t)
-    const { code } = await service.pair()
-    await store.update({ chatId: OWNER })
+    const { service, store, client, lines, send } = await paired(t, OWNER)
     await expect(service.pair()).rejects.toBeInstanceOf(PairingRefused)
     expect((await service.view()).pairing).toBeNull()
-    client.push(text(`/start ${code}`, STRANGER))
-    await send(text('/reset'), 1)
+    const guess = 'ZORBUL'
+    client.push(text(`/start ${guess}`, STRANGER))
+    const reset = text('/reset')
+    await send(reset, 1)
     expect(client.sent[0]?.chat_id).toBe(OWNER)
     expect((await store.get()).chatId).toBe(OWNER)
-    clean(lines, [code])
+    // The owner's updates are journaled as before; the stranger's is not.
+    const ids = t.db.sqlite.prepare('SELECT id FROM telegram_updates').all()
+    expect(ids).toEqual([{ id: reset.update_id }])
+    clean(lines, [guess])
   })
 })
 
