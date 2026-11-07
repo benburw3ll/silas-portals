@@ -105,7 +105,9 @@ async function setup() {
   }
 }
 
-const noAi = (t: TestApp) => expect(t.fakeAi.requests).toEqual([])
+const noAi = (t: TestApp) => {
+  expect(t.fakeAi.requests).toEqual([])
+}
 
 describe('the doorbell after dark (#160)', () => {
   it('turns the chosen room on for a ring after sunset, and the poll turns it off after the set minutes, with no AI call', async () => {
