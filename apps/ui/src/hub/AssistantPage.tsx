@@ -36,6 +36,7 @@ const SOURCE: Record<AssistantSettings['rules'][number]['from'], string> = {
   default: 'built in',
   hub: 'added here',
   chat: 'taught in a chat',
+  silas: "Silas's, approved",
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)

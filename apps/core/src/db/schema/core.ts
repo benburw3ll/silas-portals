@@ -377,6 +377,8 @@ export const proposals = sqliteTable(
     /** `telegram` or `hub`. */
     decidedWhere: text('decided_where'),
     reason: text('reason'),
+    /** When an approved one's apply was recorded, done or failed; null before. */
+    settledAt: text('settled_at'),
     /** The pending proposal this one superseded. */
     replaces: integer('replaces'),
     chat: integer('chat'),

@@ -3,7 +3,7 @@
 // racing a click in the hub, can't both win, and nothing applies twice. A new proposal is
 // checked against the limits and written, with its event and the supersede of the one it
 // replaces, in one immediate transaction: a failure leaves nothing half-written.
-import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { proposalEvents, proposals, PROPOSAL_STATES } from '../db/schema/core.ts'
 
@@ -63,7 +63,13 @@ export class ProposalStore {
             tx
               .select({ created: proposals.created })
               .from(proposals)
-              .where(and(eq(proposals.from, 'silas'), gte(proposals.created, since)))
+              .where(
+                and(
+                  eq(proposals.from, 'silas'),
+                  isNull(proposals.replaces),
+                  gte(proposals.created, since),
+                ),
+              )
               .all()
               .map((r) => r.created),
           pendingDuplicate: (kind, payload) =>
@@ -75,6 +81,8 @@ export class ProposalStore {
                   eq(proposals.kind, kind),
                   eq(proposals.payload, payload),
                   eq(proposals.state, 'pending'),
+                  // The one a revision replaces may carry the same change.
+                  p.replaces === null ? undefined : ne(proposals.id, p.replaces),
                 ),
               )
               .all().length > 0,
@@ -148,21 +156,32 @@ export class ProposalStore {
   }
 
   /**
-   * Moves a pending proposal to `to` in one statement, recording when and where. Answers
-   * whether this call moved it: false when it was no longer pending (the other door won).
+   * Moves a pending proposal to `to` in one conditional statement, recording when and where,
+   * with its event in the same transaction. Answers whether this call moved it: false when it
+   * was no longer pending (the other door won), and then nothing is written.
    */
-  async claim(
+  claim(
     id: number,
     to: 'approved' | 'rejected' | 'expired',
     at: string,
     where: DecidedWhere | null,
-  ): Promise<boolean> {
-    const moved = await this.#db.orm
-      .update(proposals)
-      .set({ state: to, decidedAt: at, decidedWhere: where })
-      .where(and(eq(proposals.id, id), eq(proposals.state, 'pending')))
-      .returning({ id: proposals.id })
-    return moved.length === 1
+  ): boolean {
+    return this.#db.orm.transaction(
+      (tx) => {
+        const moved = tx
+          .update(proposals)
+          .set({ state: to, decidedAt: at, decidedWhere: where })
+          .where(and(eq(proposals.id, id), eq(proposals.state, 'pending')))
+          .returning({ id: proposals.id })
+          .all()
+        if (moved.length !== 1) return false
+        tx.insert(proposalEvents)
+          .values({ proposal: id, at, event: to, where: where ?? 'core' })
+          .run()
+        return true
+      },
+      { behavior: 'immediate' },
+    )
   }
 
   /** An approved proposal's apply: done (with a note, maybe) or failed with its reason. */
@@ -174,7 +193,7 @@ export class ProposalStore {
     this.#db.orm.transaction(
       (tx) => {
         tx.update(proposals)
-          .set({ state: outcome.state, reason: outcome.reason })
+          .set({ state: outcome.state, reason: outcome.reason, settledAt: event.at })
           .where(and(eq(proposals.id, id), eq(proposals.state, 'approved')))
           .run()
         tx.insert(proposalEvents)
@@ -232,26 +251,12 @@ export class ProposalStore {
     )
   }
 
-  /** Approved ones with no `applied` or `apply-failed` event: core stopped between the two. */
+  /** Approved ones whose apply was never settled: core stopped between the claim and it. */
   async unsettled(): Promise<ProposalRow[]> {
-    const approved = await this.#db.orm
+    return await this.#db.orm
       .select()
       .from(proposals)
-      .where(eq(proposals.state, 'approved'))
-    const out: ProposalRow[] = []
-    for (const p of approved) {
-      const [done] = await this.#db.orm
-        .select({ id: proposalEvents.id })
-        .from(proposalEvents)
-        .where(
-          and(
-            eq(proposalEvents.proposal, p.id),
-            inArray(proposalEvents.event, ['applied', 'apply-failed']),
-          ),
-        )
-      if (done === undefined) out.push(p)
-    }
-    return out
+      .where(and(eq(proposals.state, 'approved'), isNull(proposals.settledAt)))
   }
 
   /** Drops events from before `before`; answers how many. */

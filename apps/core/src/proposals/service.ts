@@ -25,6 +25,8 @@ export const MAX_WHY_LEN = 300
 /** Events are kept this long. */
 export const EVENT_KEEP_MS = 400 * 24 * 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
+/** The reason the start-up sweep gives: the apply may or may not have landed. */
+export const SWEPT = 'core stopped while applying it: the change may or may not have been made'
 
 export const PROPOSAL_ERRORS = [
   'invalid_proposal',
@@ -175,8 +177,17 @@ export class ProposalService {
           const old = tx.get(replaces)
           if (old === undefined) throw new ProposalError('unknown_proposal')
           if (old.state !== 'pending') throw new ProposalError('not_pending')
+          // A revision stays what it was and whose it was: Silas can't take over a portal's.
+          if (old.kind !== input.kind || old.from !== input.from) {
+            throw new ProposalError('invalid_proposal', [
+              'replaces: a revision keeps the kind and the source of the one it replaces',
+            ])
+          }
         }
-        if (tx.countPending() >= MAX_PENDING) throw new ProposalError('too_many_pending')
+        // A revision leaves the count as it was.
+        if (replaces === null && tx.countPending() >= MAX_PENDING) {
+          throw new ProposalError('too_many_pending')
+        }
         if (input.from === 'silas' && replaces === null) {
           // The owner's day, never UTC's: any of today's lies within the last two days.
           const since = new Date(now.getTime() - 2 * DAY_MS).toISOString()
@@ -202,8 +213,7 @@ export class ProposalService {
   async approve(id: number, where: DecidedWhere): Promise<ProposalRow> {
     const row = await this.#pendingOrThrow(id)
     const at = this.#now().toISOString()
-    if (!(await this.#store.claim(id, 'approved', at, where))) throw await this.#decided(id)
-    await this.#store.addEvent(id, at, 'approved', where)
+    if (!this.#store.claim(id, 'approved', at, where)) throw await this.#decided(id)
     const def = this.#kinds.get(row.kind)
     let outcome: { state: 'approved' | 'failed'; reason: string | null }
     try {
@@ -235,8 +245,7 @@ export class ProposalService {
   async reject(id: number, where: DecidedWhere): Promise<ProposalRow> {
     const row = await this.#pendingOrThrow(id)
     const at = this.#now().toISOString()
-    if (!(await this.#store.claim(id, 'rejected', at, where))) throw await this.#decided(id)
-    await this.#store.addEvent(id, at, 'rejected', where)
+    if (!this.#store.claim(id, 'rejected', at, where)) throw await this.#decided(id)
     this.#log.info({ id, kind: row.kind, state: 'rejected' }, 'proposal rejected')
     const after = await this.#mustGet(id)
     await this.#tell('decided', after)
@@ -294,7 +303,7 @@ export class ProposalService {
     for (const r of rows) {
       this.#store.settle(
         r.id,
-        { state: 'failed', reason: 'core stopped before the change was applied' },
+        { state: 'failed', reason: SWEPT },
         { at: this.#now().toISOString(), event: 'apply-failed', where: 'core' },
       )
       this.#log.warn({ id: r.id, kind: r.kind, state: 'failed' }, 'proposal swept')
@@ -331,8 +340,7 @@ export class ProposalService {
     if (row.state !== 'pending') throw new ProposalError('not_pending')
     const at = this.#now().toISOString()
     if (row.expires <= at) {
-      if (await this.#store.claim(id, 'expired', at, null)) {
-        await this.#store.addEvent(id, at, 'expired', 'core')
+      if (this.#store.claim(id, 'expired', at, null)) {
         this.#log.info({ id, kind: row.kind, state: 'expired' }, 'proposal expired')
         await this.#tell('expired', await this.#mustGet(id))
       }

@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "18d3ebcd-9c82-47de-8016-5e4b86186de9",
+  "id": "af683a01-2101-434a-8ae0-08882f3c7739",
   "prevIds": [
     "25f93f8a-9859-4189-b74f-48e82af87054"
   ],
@@ -1167,6 +1167,16 @@
     {
       "table": "proposals",
       "name": "reason",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "proposals",
+      "name": "settled_at",
       "type": "text",
       "notNull": false,
       "autoincrement": false,

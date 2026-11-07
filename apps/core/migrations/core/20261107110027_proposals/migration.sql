@@ -21,6 +21,7 @@ CREATE TABLE `proposals` (
 	`decided_at` text,
 	`decided_where` text,
 	`reason` text,
+	`settled_at` text,
 	`replaces` integer,
 	`chat` integer,
 	`message` integer

@@ -11,7 +11,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { proposals as proposalsTable } from '../src/db/schema/core.ts'
-import { ProposalError, type ProposeInput } from '../src/proposals/service.ts'
+import { ProposalError, SWEPT, type ProposeInput } from '../src/proposals/service.ts'
 import { changeLine } from '../src/proposals/words.ts'
 import { testApp, type TestApp } from './helpers.ts'
 
@@ -187,11 +187,24 @@ describe('reject, expire and edit (#148)', () => {
     expect(await events(t, n.id)).toEqual(['created'])
     expect(await code(t.proposals.edit(p.id, { title: 'Again' }, 'hub'))).toBe('not_pending')
   })
+
+  it('an edit of the title alone is no duplicate; a revision keeps its kind and source', async () => {
+    const t = await app()
+    const p = await t.proposals.propose(rule(), 'silas')
+    const n = await t.proposals.edit(p.id, { title: 'Greet Zorbulon' }, 'hub')
+    expect(n.payload).toBe(p.payload)
+    const other = { ...rule('Zorbulon waves.'), from: 'portal:zorbulon', replaces: n.id }
+    expect(await code(t.proposals.propose(other, 'portal'))).toBe('invalid_proposal')
+    expect((await t.proposals.get(n.id))?.state).toBe('pending')
+  })
 })
 
 describe('the limits (#148)', () => {
   it('at most 3 a day from Silas, by the owner’s day; a revision does not count', async () => {
     const t = await app()
+    // UTC+14: 09:00Z is 23:00 on the owner's 20th; 10:30Z is 00:30 on the 21st, the same UTC day.
+    await t.profile.update({ timeZone: 'Pacific/Kiritimati' })
+    clock = new Date('2026-03-20T09:00:00.000Z')
     const ids: number[] = []
     for (const n of [1, 2, 3])
       ids.push((await t.proposals.propose(rule(`Zorbulon ${String(n)}.`), 'silas')).id)
@@ -203,9 +216,14 @@ describe('the limits (#148)', () => {
       ),
     ).toBe('ok')
     expect(
-      await code(t.proposals.propose({ ...rule('Zorbulon 6.'), replaces: ids[0] }, 'silas')),
+      await code(t.proposals.propose({ ...rule('Zorbulon 6.'), replaces: ids[0] ?? 0 }, 'silas')),
     ).toBe('ok')
-    clock = new Date('2026-03-21T00:00:01.000Z')
+    // An owner's edit of one of Silas's keeps it Silas's, and doesn't use up his day either.
+    expect(await code(t.proposals.edit(ids[1] ?? 0, { title: 'Zorbulon, again' }, 'hub'))).toBe(
+      'ok',
+    )
+    expect(await code(t.proposals.propose(rule('Zorbulon 4.'), 'silas'))).toBe('daily_limit')
+    clock = new Date('2026-03-20T10:30:00.000Z')
     expect(await code(t.proposals.propose(rule('Zorbulon 7.'), 'silas'))).toBe('ok')
   })
 
@@ -246,15 +264,25 @@ describe('the start-up sweep (#148)', () => {
     const t = await app()
     const p = await t.proposals.propose(rule(), 'silas')
     // As if core stopped right after the claim.
-    await t.proposals.store.claim(p.id, 'approved', clock.toISOString(), 'hub')
+    t.proposals.store.claim(p.id, 'approved', clock.toISOString(), 'hub')
     expect(await t.proposals.sweep()).toBe(1)
     const after = await t.proposals.get(p.id)
     expect(after).toMatchObject({
       state: 'failed',
-      reason: 'core stopped before the change was applied',
+      reason: SWEPT,
     })
-    expect(await events(t, p.id)).toEqual(['created', 'apply-failed'])
+    expect(await events(t, p.id)).toEqual(['created', 'approved', 'apply-failed'])
     expect(await t.proposals.sweep()).toBe(0)
+  })
+
+  it('leaves a settled approval alone, even once its events are trimmed', async () => {
+    const t = await app()
+    const p = await t.proposals.propose(rule(), 'silas')
+    await t.proposals.approve(p.id, 'hub')
+    clock = new Date('2027-06-01T00:00:00.000Z')
+    expect(await t.proposals.trim()).toBe(3)
+    expect(await t.proposals.sweep()).toBe(0)
+    expect((await t.proposals.get(p.id))?.state).toBe('approved')
   })
 })
 
@@ -268,14 +296,17 @@ describe('the change line (#148)', () => {
         spec: {
           trigger: { sun: 'sunset', offsetMinutes: -15 },
           conditions: [{ days: ['mon'] }],
-          actions: [{ call: 'zorbulon.glow', input: { lamp: 'hall' } }, { alert: { text: 'Hi' } }],
-          params: {},
+          actions: [
+            { call: 'zorbulon.glow', input: { lamp: 'hall), x.y (', level: { param: 'level' } } },
+            { alert: { text: 'Hi' } },
+          ],
+          params: { level: { type: 'number', label: 'Level', default: 40 } },
           cooldownSeconds: 60,
           maxRunsPerHour: 12,
         },
       }),
     ).toBe(
-      'Hall light: When 15 min before sunset, if 1 condition holds: zorbulon.glow (lamp hall), an alert',
+      'Hall light: When 15 min before sunset, if 1 condition holds: zorbulon.glow (lamp "hall), x.y (", level 40), an alert "Hi"',
     )
   })
 })
