@@ -2,8 +2,9 @@
 // the owner's press. Each kind (an old message's held tool calls, an old command) registers what
 // its buttons do; the question's row keeps the kind's payload in the database, and the buttons
 // carry only "wc:<id>:<button>". Like alerts' (ADR-0015), the message is edited on a press, so
-// its buttons go. A press after 30 minutes answers "That has expired." and does nothing. #143's
-// `ask` autonomy and #148's proposals are meant to reuse it with kinds and buttons of their own.
+// its buttons go. A press after its time (30 minutes unless the kind says) answers "That has
+// expired." and does nothing. #143's `ask` autonomy and #148's proposals reuse it with kinds and
+// buttons of their own.
 //
 // Logs hold ids, kinds, buttons and outcomes, never a payload.
 import type { Db } from '../db/client.ts'
@@ -15,7 +16,7 @@ import {
   type TgMessage,
 } from '../telegram/client.ts'
 import { deliver, plain } from '../telegram/format.ts'
-import { ConfirmStore } from './store.ts'
+import { CONFIRM_TTL_MS, ConfirmStore } from './store.ts'
 
 /** Button data of core's questions: "wc:<row id>:<button>". */
 export const CONFIRM_CALLBACK = 'wc:'
@@ -50,6 +51,8 @@ export type ConfirmHandler = (
 interface Kind {
   handler: ConfirmHandler
   buttons: readonly ConfirmButton[]
+  /** How long a press counts; CONFIRM_TTL_MS unless the kind says. */
+  ttlMs: number
 }
 
 const PRESS = /^wc:(\d{1,12}):([a-z]{1,16})$/
@@ -75,9 +78,17 @@ export class ConfirmService {
     this.#now = deps.now ?? (() => new Date())
   }
 
-  /** Registers a kind: what its buttons are, and what a press of one does. */
-  on(kind: string, handler: ConfirmHandler, buttons: readonly ConfirmButton[] = RUN_OR_CANCEL) {
-    this.#kinds.set(kind, { handler, buttons })
+  /**
+   * Registers a kind: what its buttons are, what a press of one does, and how long a press
+   * counts (30 minutes unless `ttlMs` says; a proposal's lasts its 7 days, #148).
+   */
+  on(
+    kind: string,
+    handler: ConfirmHandler,
+    buttons: readonly ConfirmButton[] = RUN_OR_CANCEL,
+    opts: { ttlMs?: number } = {},
+  ) {
+    this.#kinds.set(kind, { handler, buttons, ttlMs: opts.ttlMs ?? CONFIRM_TTL_MS })
   }
 
   /**
@@ -85,7 +96,12 @@ export class ConfirmService {
    * it. The 30 minutes start now: the message goes out right after. `reuse`: the same question
    * still pending (same kind and payload) is asked again with its own buttons, not a second one.
    */
-  async ask(kind: string, payload: unknown, opts: { reuse?: boolean } = {}): Promise<Button[][]> {
+  async ask(
+    kind: string,
+    payload: unknown,
+    /** `ttlMs`: this question's own time, in place of the kind's. */
+    opts: { reuse?: boolean; ttlMs?: number } = {},
+  ): Promise<Button[][]> {
     const k = this.#kinds.get(kind)
     if (k === undefined) throw new Error(`no confirm kind "${kind}"`)
     const now = this.#now()
@@ -95,7 +111,7 @@ export class ConfirmService {
       return buttonsFor(open, k.buttons)
     }
     await this.prune()
-    const id = await this.#store.create(kind, payload, now)
+    const id = await this.#store.create(kind, payload, now, opts.ttlMs ?? k.ttlMs)
     this.#log.info({ id, kind }, 'asked the owner')
     return buttonsFor(id, k.buttons)
   }
@@ -158,7 +174,7 @@ export class ConfirmService {
     await this.#edit(chat, message, text)
   }
 
-  /** Drops rows older than 7 days. Never throws. */
+  /** Drops rows older than 7 days that have expired. Never throws. */
   async prune(): Promise<void> {
     try {
       const gone = await this.#store.prune(this.#now())
@@ -224,6 +240,8 @@ export class ConfirmService {
         await this.#client.editMessage({ ...body, parse_mode: 'HTML' }, caption)
         return
       } catch (err) {
+        // Already the text (a proposal's message the inbox edited first, #148): nothing to do.
+        if (err instanceof TelegramError && /not modified/i.test(err.message)) return
         if (err instanceof TelegramError && /parse entities/i.test(err.message)) {
           const edited = await this.#client
             .editMessage({ ...body, text: plain(html) }, caption)

@@ -327,7 +327,7 @@ describe('the change line (#148)', () => {
         },
       }),
     ).toBe(
-      'Hall light: When 15 min before sunset, if 1 condition holds: zorbulon.glow (lamp "hall), x.y (", level 40), an alert "Hi"',
+      'Hall light: When 15 min before sunset, if on mon: zorbulon.glow (lamp "hall), x.y (", level 40), an alert "Hi"',
     )
   })
 })

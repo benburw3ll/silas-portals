@@ -365,6 +365,8 @@ export async function testApp(
     store: telegramStore,
     alerts,
     daily,
+    proposals,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   const app = createApp({
     log,

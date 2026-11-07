@@ -9,7 +9,7 @@ export type ConfirmRow = typeof confirms.$inferSelect
 
 /** A press counts this long after the question was sent. */
 export const CONFIRM_TTL_MS = 30 * 60_000
-/** Rows are kept this long after they were made, answered or not. */
+/** Rows are kept this long after they were made, answered or not, and never before they expire. */
 export const CONFIRM_KEEP_MS = 7 * 24 * 60 * 60_000
 
 export class ConfirmStore {
@@ -19,15 +19,20 @@ export class ConfirmStore {
     this.#db = db
   }
 
-  /** A new pending row, expiring CONFIRM_TTL_MS from `at`; answers its id. */
-  async create(kind: string, payload: unknown, at: Date): Promise<number> {
+  /** A new pending row, expiring `ttlMs` from `at`; answers its id. */
+  async create(
+    kind: string,
+    payload: unknown,
+    at: Date,
+    ttlMs: number = CONFIRM_TTL_MS,
+  ): Promise<number> {
     const [row] = await this.#db.orm
       .insert(confirms)
       .values({
         kind,
         payload: JSON.stringify(payload),
         created: at.toISOString(),
-        expires: new Date(at.getTime() + CONFIRM_TTL_MS).toISOString(),
+        expires: new Date(at.getTime() + ttlMs).toISOString(),
         state: 'pending',
       })
       .returning({ id: confirms.id })
@@ -75,12 +80,15 @@ export class ConfirmStore {
     return row
   }
 
-  /** Drops rows made more than CONFIRM_KEEP_MS before `at`; answers how many. */
+  /**
+   * Drops rows made more than CONFIRM_KEEP_MS before `at` that have expired by then too, so a
+   * long-lived kind (a proposal's 7 days, #148) stays pressable until it expires; answers how many.
+   */
   async prune(at: Date): Promise<number> {
     const before = new Date(at.getTime() - CONFIRM_KEEP_MS).toISOString()
     const gone = await this.#db.orm
       .delete(confirms)
-      .where(lt(confirms.created, before))
+      .where(and(lt(confirms.created, before), lt(confirms.expires, at.toISOString())))
       .returning({ id: confirms.id })
     return gone.length
   }
