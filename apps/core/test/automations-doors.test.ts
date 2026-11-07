@@ -1,6 +1,5 @@
-// What the hub and Telegram see of an automation (#159): its summary line, whether it can run and
-// why not, its last run, and /automations with its switch buttons. Through the HTTP route, the
-// fake Telegram client and the fake AI client. Synthetic data only.
+// An automation's summary, availability and last run (#159), and /automations: through the HTTP
+// route and the fake Telegram and AI clients. Synthetic data only.
 import {
   defineAction,
   defineAutomation,
@@ -152,6 +151,7 @@ describe('availability (#159)', () => {
     conditions: [],
     actions: [{ call: 'zorbulon.glow', input: { lamp: 'lampA', minutes: 1 } }],
     params: {},
+    ...{ cooldownSeconds: 0, maxRunsPerHour: 60 },
     ...over,
   })
   const ok = { owner: 'zorbulon', gone: false, missing: [], problems: [], hasLocation: true }
@@ -204,7 +204,7 @@ const buttons = (m: SendMessage | undefined) =>
 /** What the chat sees, sent or edited in place, newest last. */
 const shown = (t: TestApp): string[] =>
   t.fakeTelegram.calls.flatMap((c) =>
-    c.method === 'sendMessage' || c.method === 'editMessage' ? [String(c.body.text)] : [],
+    c.method === 'sendMessage' || c.method === 'editMessage' ? [c.body.text] : [],
   )
 
 describe('/automations in Telegram (#159)', () => {

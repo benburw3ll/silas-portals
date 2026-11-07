@@ -26,7 +26,7 @@ const lower = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 /** A `{ param }` is named by its label; anything else is the spec's own constant. */
 function shown(v: unknown, spec: AutomationSpec): string {
   if (typeof v === 'object' && v !== null && !Array.isArray(v) && 'param' in v) {
-    const name = String((v as { param: unknown }).param)
+    const name = String(v.param)
     return spec.params[name]?.label ?? name
   }
   if (Array.isArray(v)) return v.map((x) => shown(x, spec)).join(', ')
