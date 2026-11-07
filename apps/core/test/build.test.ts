@@ -65,7 +65,6 @@ describe('the build a home last started on', () => {
       stdout: false,
       plugins: [examplePlugin],
       build: b,
-      platform: 'linux',
     })
     return core
   }

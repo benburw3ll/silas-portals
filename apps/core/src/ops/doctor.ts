@@ -111,12 +111,19 @@ export const execRunCommand: RunCommand = (file, args, { timeoutMs }) =>
     )
   })
 
-/** The only two commands the doctor ever runs for the disk: both read the status, nothing else. */
-export function diskProbeCommands(drive: string): { file: string; args: string[] }[] {
+/**
+ * The only two commands the doctor ever runs for the disk: both read the status, nothing else.
+ * Full paths under the system folder, so a same-named program in the current folder never runs.
+ */
+export function diskProbeCommands(
+  drive: string,
+  systemRoot: string,
+): { file: string; args: string[] }[] {
+  const system32 = win32.join(systemRoot, 'System32')
   return [
-    { file: 'manage-bde.exe', args: ['-status', drive] },
+    { file: win32.join(system32, 'manage-bde.exe'), args: ['-status', drive] },
     {
-      file: 'powershell.exe',
+      file: win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       args: [
         '-NoProfile',
         '-NonInteractive',
@@ -155,13 +162,14 @@ export async function probeDiskEncryption(
   home: string,
   run: RunCommand,
   platform: NodeJS.Platform,
+  systemRoot: string,
 ): Promise<ProbeAnswer> {
   if (platform !== 'win32') return { state: 'unknown', reason: 'not Windows' }
   const drive = win32.parse(win32.resolve(home)).root.replace(/[\\/]+$/, '')
   if (!/^[A-Za-z]:$/.test(drive)) return { state: 'unknown', reason: 'no drive letter' }
   const parsers = [parseManageBde, parseProtectionStatus]
   let reason = 'unreadable answer'
-  for (const [i, { file, args }] of diskProbeCommands(drive.toUpperCase()).entries()) {
+  for (const [i, { file, args }] of diskProbeCommands(drive.toUpperCase(), systemRoot).entries()) {
     try {
       const out = await run(file, args, { timeoutMs: PROBE_TIMEOUT_MS })
       const state = out.code === 0 ? (parsers[i]?.(out.stdout) ?? null) : null
@@ -362,13 +370,12 @@ export async function doctor(config: Config, opts: DoctorOptions = {}): Promise<
     paths.home,
     opts.runCommand ?? execRunCommand,
     opts.platform ?? process.platform,
+    (opts.env ?? process.env).SystemRoot ?? 'C:\\Windows',
   )
-  if (disk.state === 'on') add('Disk encryption', 'ok', 'BitLocker on')
-  else if (disk.state === 'off') {
-    add('Disk encryption', 'warn', 'BitLocker off: see docs/backups.md (Disk encryption)')
-  } else {
+  if (disk.state === 'unknown') {
     add('Disk encryption', 'warn', `cannot tell (${disk.reason}): see docs/backups.md`)
-  }
+  } else if (disk.state === 'on') add('Disk encryption', 'ok', 'BitLocker on')
+  else add('Disk encryption', 'warn', 'BitLocker off: see docs/backups.md (Disk encryption)')
 
   try {
     const secrets = await checkKeyAndData(config, db, add, log, probe, opts.telegramClient)

@@ -66,11 +66,12 @@ describe('doctor: disk encryption', () => {
       plugins: [examplePlugin],
       nodeVersion: '26.13.0',
       platform: 'win32',
+      env: { SystemRoot: 'Z:\\Zorbulon' },
       runCommand: fake.runCommand,
     })
     return checks.find((c) => c.name === 'Disk encryption')
   }
-  const allowed = diskProbeCommands('Z:')
+  const allowed = diskProbeCommands('Z:', 'Z:\\Zorbulon')
   const onlyStatusCommands = (calls: Call[]) => {
     for (const c of calls) expect(allowed).toContainEqual({ file: c.file, args: [...c.args] })
   }
@@ -325,7 +326,7 @@ describe('doctor and the live poller (#195)', () => {
     const opts = {
       plugins: [examplePlugin],
       nodeVersion: '26.13.0',
-      platform: 'linux',
+      platform: 'linux' as const,
       telegramClient: client,
     }
     let checks = await doctor(config, opts)

@@ -154,6 +154,6 @@ $app = "$env:LOCALAPPDATA\Programs\SilasPortals"
 - **`cli install`** still takes a plain database copy (kind `install`) in the data home's `backups\` before it swaps the app's folder, and so does core's start in the rare case the master key isn't in place before the migrations. Those never leave the data home.
 - **Older plain copies** (`silas-portals-<time>-daily.db` and the like) from before this change stay in `backups\`. Delete them once a few encrypted snapshots exist.
 - **A synced folder is a mirror, not a vault** (ADR-0021): against ransomware or a deleted folder, only the provider's own version history helps.
-- **Disk encryption** (BitLocker) on the hub is recommended: the live database and files are plain; backup encryption protects only the copies. `cli doctor` says whether the data home's disk is encrypted (its "Disk encryption" line); it only reads the status and never turns BitLocker on.
+- **Disk encryption** (BitLocker) on the hub is recommended: the live database and files are plain; backup encryption protects only the copies. `cli doctor` says whether the data home's disk is encrypted (its "Disk encryption" line); it only reads the status and never turns BitLocker on. Without admin rights Windows may not tell it, and the line says "cannot tell (access denied)".
 - **Changing the key isn't built** (ADR-0021): if the recovery key leaks, a new master key means re-encrypting the secrets and starting a new set of backups.
 - **Restoring onto another operating system** comes with #73.
