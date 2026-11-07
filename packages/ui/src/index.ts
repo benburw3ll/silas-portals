@@ -27,6 +27,7 @@ export {
 } from './charts/TimeSeries.tsx'
 export { Button, type ButtonProps } from './components/Button.tsx'
 export { Card, type CardProps } from './components/Card.tsx'
+export { Chip, type ChipProps } from './components/Chip.tsx'
 export { Dial, type DialProps } from './components/Dial.tsx'
 export { LockPin, type LockPinProps } from './components/LockPin.tsx'
 export { ProgressBar, type ProgressBarProps } from './components/ProgressBar.tsx'

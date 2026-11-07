@@ -317,3 +317,151 @@
   font-weight: 700;
   letter-spacing: 0.12em;
 }
+
+/* A section heading inside a card (WAITING, HISTORY): small capitals and a thin rule after. */
+.section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--wb-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.section::after {
+  flex: 1;
+  height: 1px;
+  background: rgb(255 255 255 / 0.12);
+  content: '';
+}
+
+/* The Proposals inbox (#148): Waiting, the selected one, History; one column under 900 px. */
+.inbox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .inboxCard {
+    width: min(1180px, calc(100vw - 40px));
+  }
+}
+
+@media (max-width: 899.98px) {
+  .inbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.waiting,
+.history {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposalRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.03);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.proposalRow:hover {
+  background: rgb(255 255 255 / 0.07);
+}
+
+.proposalRow:focus-visible,
+.proposalRow[aria-current='true'] {
+  border-color: transparent;
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
+.proposalText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.proposalTitle {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chevron {
+  color: var(--wb-text-muted);
+  font-size: 16px;
+}
+
+.selected {
+  padding: 10px 12px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+}
+
+.selected p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.selectedHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.selectedHead h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.label {
+  margin: 8px 0 2px;
+  color: var(--wb-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.history li {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.historyHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* How many proposals wait, after "Assistant" in the top bar (#148): gold, as the one action. */
+.navCount {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ffd27a;
+  color: #1a1a1e;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

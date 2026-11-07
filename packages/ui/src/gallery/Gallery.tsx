@@ -10,6 +10,7 @@ import { Heatmap } from '../charts/Heatmap.tsx'
 import { TimeSeries, type ChartPoint } from '../charts/TimeSeries.tsx'
 import { Button } from '../components/Button.tsx'
 import { Card } from '../components/Card.tsx'
+import { Chip } from '../components/Chip.tsx'
 import { Dial } from '../components/Dial.tsx'
 import { ProgressBar } from '../components/ProgressBar.tsx'
 import { Slider } from '../components/Slider.tsx'
@@ -337,6 +338,13 @@ function Components({ family }: { family: Family }) {
           <StaleBadge updatedAt={minutesAgo(30)} staleAfterMs={3_600_000} offline now={NOW} />
         </div>
         <p className={styles.note}>A fresh badge renders nothing, so only three show.</p>
+      </Card>
+      <Card title="Chips" accent="gold">
+        <div className={styles.buttons}>
+          <Chip tone="good">3 waiting</Chip>
+          <Chip tone="warn">6 days left</Chip>
+          <Chip tone="neutral">Draft</Chip>
+        </div>
       </Card>
     </WidgetFrame>
   )
