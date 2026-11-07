@@ -1,8 +1,9 @@
 // Core's Telegram bot (ADR-0011): the one getUpdates poller for its token, once it is switched on.
 // Updates are handled off the polling loop, so a slow answer never stalls the next poll. Only one
-// chat is answered, and everything it sends gets an answer (#196): a photo goes to a portal or
-// Silas (#211), a kind Silas can't read yet or an edit gets one line, and a failed update a plain
-// reply.
+// chat is answered, captured by a private /start with a one-time code that lives in this
+// process's memory (#297), and everything it sends gets an answer (#196): a photo goes to a
+// portal or Silas (#211), a kind Silas can't read yet or an edit gets one line, and a failed
+// update a plain reply.
 //
 // Two lanes, each in arrival order (#194). Messages that may run an assistant turn, or change its
 // chat memory, take the turn lane, one at a time, under a deadline (the assistant's
@@ -33,6 +34,7 @@
 // cuts it short and gives it STOP_TELL_MS to say so; what is still running then is reported at
 // the next start. Nothing waiting starts once core is stopping.
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomInt, timingSafeEqual } from 'node:crypto'
 import type { CallEnd, CallWatcher, WatchedCall } from '../plugins/host.ts'
 import { LIMITS } from '../assistant/settings.ts'
 import type { Logger } from '../log.ts'
@@ -82,6 +84,30 @@ export const STOP_TELL_MS = 1_000
 const ALBUMS_KEPT = 50
 /** How often done journal rows are pruned while core runs. */
 const PRUNE_EVERY_MS = 60 * 60_000
+/**
+ * The pairing code (#297): 6 characters from 32 that can't be misread (no 0, O, 1 or I), so
+ * 2^30 codes against 5 tries; it lasts 5 minutes and captures one chat.
+ */
+export const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+export const PAIR_LENGTH = 6
+export const PAIR_MS = 5 * 60_000
+export const PAIR_TRIES = 5
+/** The one answer to a /start without the live code, whatever was wrong with it. */
+export const PRIVATE_LINE = 'This bot is private.'
+/** A /start (to this bot by name or not), with whatever follows. */
+const START = /^\/start(?:@\w+)?(?:\s|$)/
+/** A /start with a code and nothing else. */
+const PAIR_START = /^\/start(?:@\w+)?\s+([A-Za-z0-9]{6})\s*$/
+
+/** No code is made for a home whose chat is already set (409 on the route). */
+export class PairingRefused extends Error {
+  override name = 'PairingRefused'
+  readonly code = 'chat_set'
+  constructor() {
+    super('A chat is already set; there is nothing to pair.')
+  }
+}
+
 /** Why core's stop aborts: the words the assistant quotes to the owner. */
 const CORE_STOPPING = 'core is stopping'
 
@@ -126,6 +152,8 @@ export interface TelegramView extends TelegramStatus {
   mode: TelegramMode
   chatSet: boolean
   bot: TelegramBot
+  /** While a pairing code is live, when it expires: never the code itself. */
+  pairing: { expires: string } | null
 }
 
 /** Which bot core uses (live or dev), and whether through the real API or the fake. */
@@ -214,6 +242,10 @@ export class TelegramService {
   #catchingUp = true
   /** Albums seen lately (#211), and whether the owner was told only the first photo is read. */
   readonly #albums = new Map<string, boolean>()
+  /** The live pairing code (#297): in this process's memory only, never stored or logged. */
+  #pairing: { code: string; expires: Date; refusals: number } | null = null
+  /** Refusals while no code was live, for the log's count. */
+  #refused = 0
 
   constructor(deps: TelegramServiceDeps) {
     this.#bot = deps.bot
@@ -236,7 +268,30 @@ export class TelegramService {
 
   async view(): Promise<TelegramView> {
     const { mode, chatId } = await this.#store.get()
-    return { mode, chatSet: chatId !== null, bot: this.#bot, ...this.status() }
+    const p = this.#pairing
+    const live = chatId === null && p !== null && p.expires.getTime() > this.#now().getTime()
+    return {
+      mode,
+      chatSet: chatId !== null,
+      bot: this.#bot,
+      pairing: live ? { expires: p.expires.toISOString() } : null,
+      ...this.status(),
+    }
+  }
+
+  /**
+   * Makes the one-time code a private /start must carry to capture the chat (#297), replacing
+   * any before it. Refused once a chat is set. The code is in the answer and nowhere else.
+   */
+  async pair(): Promise<{ code: string; expires: string }> {
+    const { chatId } = await this.#store.get()
+    if (chatId !== null) throw new PairingRefused()
+    let code = ''
+    for (let i = 0; i < PAIR_LENGTH; i++) code += PAIR_ALPHABET[randomInt(0, PAIR_ALPHABET.length)]
+    const expires = new Date(this.#now().getTime() + PAIR_MS)
+    this.#pairing = { code, expires, refusals: 0 }
+    this.#log.info('Telegram pairing code made')
+    return { code, expires: expires.toISOString() }
   }
 
   /** Starts polling if Telegram is switched on. Never throws. */
@@ -342,8 +397,8 @@ export class TelegramService {
         // Noted before they are taken in and the offset moves past them (#202). Should the offset
         // not be saved, Telegram sends them again, and one already noted isn't taken twice: it
         // is answered here, or after a crash by the next start.
-        // Only the owner's (or a /start that may capture the chat): nothing of a stranger's is
-        // written down. Theirs go straight in, to be ignored.
+        // Only the owner's: nothing of a stranger's is written down, nor a pairing /start. Those
+        // go straight in, to be ignored or to capture the chat.
         const owners = updates.filter((u) => this.#ownersOrCapture(u))
         const fresh = await this.#journal.receive(owners, backlog, this.#now())
         for (const u of updates) {
@@ -440,7 +495,39 @@ export class TelegramService {
   }
 
   /**
-   * Checks the chat, captures it on a first private /start, and queues the update's answer;
+   * Whether `text` carries the live pairing code, which it then spends. Anything else is a
+   * refusal, counted and logged with the count only; the fifth in a code's life spends the code.
+   */
+  #spendPairing(text: string): boolean {
+    let p = this.#pairing
+    if (p !== null && p.expires.getTime() <= this.#now().getTime()) {
+      this.#pairing = null
+      p = null
+    }
+    const given = PAIR_START.exec(text)?.[1]?.toUpperCase()
+    if (p !== null && given !== undefined) {
+      const a = Buffer.from(given)
+      const b = Buffer.from(p.code)
+      if (a.length === b.length && timingSafeEqual(a, b)) {
+        this.#pairing = null
+        return true
+      }
+    }
+    let refusals: number
+    if (p === null) refusals = ++this.#refused
+    else {
+      refusals = ++p.refusals
+      if (refusals >= PAIR_TRIES) this.#pairing = null
+    }
+    // The count only: never the chat, the text or the code.
+    this.#log.info({ refusals }, 'refused a Telegram pairing')
+    if (p !== null && this.#pairing === null) this.#log.info('Telegram pairing code spent')
+    return false
+  }
+
+  /**
+   * Checks the chat, captures it on a private /start with the live pairing code (#297), and
+   * queues the update's answer;
    * answers whether it queued one. `backlog`: a press in it was made while core was away.
    * `recovered`: taken in again after a start; its press was answered when it first came.
    */
@@ -460,7 +547,12 @@ export class TelegramService {
     }
     let { chatId } = await this.#store.get()
     this.#owner = chatId
-    if (chatId === null && m?.chat.type === 'private' && (m.text ?? '').startsWith('/start')) {
+    if (chatId === null && m?.chat.type === 'private' && START.test(m.text ?? '')) {
+      // Only the live code captures the chat (#297); every other /start gets the same one line.
+      if (!this.#spendPairing(m.text ?? '')) {
+        this.#line(chat, kind, { text: PRIVATE_LINE })
+        return false
+      }
       chatId = chat
       await this.#store.update({ chatId })
       this.#owner = chatId
@@ -723,15 +815,14 @@ export class TelegramService {
   }
 
   /**
-   * Whether an update is the owner's chat's (as last read), or, while none is captured, a private
-   * /start that may capture it: the only ones the journal keeps.
+   * Whether an update is the owner's chat's (as last read): the only ones the journal keeps.
+   * While none is captured, nothing is kept, not even a /start: its text may hold the pairing
+   * code, which never reaches the database (#297). A capture a crash cut off is sent again.
    */
   #ownersOrCapture(u: TgUpdate): boolean {
     const chat = chatOf(u)
-    if (chat === undefined) return false
-    if (this.#owner !== null) return chat === this.#owner
-    const m = u.message
-    return m?.chat.type === 'private' && (m.text ?? '').startsWith('/start')
+    if (chat === undefined || this.#owner === null) return false
+    return chat === this.#owner
   }
 
   /** Notes an action call against the update whose task makes it, if any (the host's watch). */

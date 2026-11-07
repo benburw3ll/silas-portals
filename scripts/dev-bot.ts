@@ -10,11 +10,14 @@
 //   --real-ai    AI through the dev key (anthropic.dev-api-key), under the home's caps; the
 //                default is the fake AI client, which spends nothing
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConfigError } from '../apps/core/src/config.ts'
 import { HOME_IN_USE_EXIT_CODE, HomeInUseError } from '../apps/core/src/home-lock.ts'
+import { readCoreFile } from '../apps/core/src/core-file.ts'
 import { CliError } from '../apps/core/src/ops/database.ts'
+import { resolvePaths } from '../apps/core/src/paths.ts'
 import {
   devBotEnv,
   devBotName,
@@ -69,6 +72,32 @@ function run(entry: string, entryArgs: string[], env: Record<string, string>, li
     }
     process.exit(code ?? 1)
   })
+  return child
+}
+
+/**
+ * Asks the dev core this script started for a pairing code (#297), with the admin token only that
+ * core holds (in memory, as the shell's). Null when it doesn't answer within a minute.
+ */
+async function pairCode(home: string, pid: number, admin: string): Promise<string | null> {
+  const file = resolvePaths(home).coreFile
+  for (let i = 0; i < 60; i++) {
+    const info = await readCoreFile(file)
+    if (info?.pid === pid) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/telegram/pair`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${admin}` },
+          signal: AbortSignal.timeout(5_000),
+        })
+        return res.ok ? ((await res.json()) as { code: string }).code : null
+      } catch {
+        // Not listening yet: try again.
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+  }
+  return null
 }
 
 try {
@@ -78,7 +107,9 @@ try {
     await setupDevBot(config, await readStdin())
     console.log(`The dev bot is set up in ${config.home}.`)
     await sayBot(config)
-    console.log('Next: node scripts/dev-bot.ts, then send /start to the dev bot from your phone.')
+    console.log(
+      'Next: node scripts/dev-bot.ts, then send /start and the code it prints to the dev bot from your phone.',
+    )
   } else if (command[0] === 'install') {
     throw new CliError('install is the owner’s command for the real app, not one for the dev bot.')
   } else if (command.length > 0) {
@@ -89,9 +120,18 @@ try {
     console.log(
       `Dev core on the dev bot, home ${config.home}, ${realAi ? 'real AI (dev key)' : 'fake AI'}.`,
     )
-    if (!chatSet)
-      console.log('Send /start to the dev bot from your phone: that chat becomes its only one.')
-    run('main.ts', [], env, true)
+    if (chatSet) run('main.ts', [], env, true)
+    else {
+      // A /start needs a code from the running core (#297): this run's core gets a token for it.
+      const admin = randomBytes(32).toString('base64url')
+      const child = run('main.ts', [], { ...env, SILAS_BOOTSTRAP_TOKEN: admin }, true)
+      const code = child.pid === undefined ? null : await pairCode(config.home, child.pid, admin)
+      console.log(
+        code === null
+          ? 'No pairing code: the dev core did not answer. Stop it and run this again.'
+          : `Send /start ${code} to the dev bot from your phone within 5 minutes: that chat becomes its only one.`,
+      )
+    }
   }
 } catch (err) {
   const known =

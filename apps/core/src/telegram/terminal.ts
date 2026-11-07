@@ -152,7 +152,8 @@ export class TerminalChat {
 
   /**
    * Starts a core on `config`'s home with the terminal's fake client, whatever the config says,
-   * switches its bot on for this run, and pairs the chat with /start when the home has none.
+   * switches its bot on for this run, and pairs the chat with /start and a fresh pairing code
+   * when the home has none.
    */
   static async start(
     config: Config,
@@ -171,7 +172,8 @@ export class TerminalChat {
         await core.telegram.start()
       }
       const chat = new TerminalChat(core, client, opts.print, store, before)
-      if (before.chatId === null) await chat.say('/start')
+      // A /start needs the live pairing code (#297), made here as the hub's button would.
+      if (before.chatId === null) await chat.say(`/start ${(await core.telegram.pair()).code}`)
       return chat
     } catch (err) {
       await core.stop('terminal chat failed to start')
