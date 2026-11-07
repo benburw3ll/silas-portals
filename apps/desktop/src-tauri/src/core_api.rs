@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::layout::Saved;
+use crate::layout::{Dock, Edge, Monitor, Saved};
 use crate::win::random;
 
 /// The most an answer may weigh; core's largest UI file is well under 1 MB.
@@ -128,28 +128,121 @@ impl Core {
             .map(|_| ())
     }
 
-    /// Each widget's lock and saved places (apps/core/src/http/routes/layout.ts).
-    pub fn layout(&self) -> Result<Vec<WidgetLayout>, String> {
+    /// Each widget's lock and saved places, and the dock (apps/core/src/http/routes/layout.ts).
+    pub fn layout(&self) -> Result<Layout, String> {
         let v = self.call("GET", "/v1/layout", None, 200)?;
-        let list = v["widgets"]
-            .as_array()
-            .ok_or("GET /v1/layout: no widget list")?;
-        Ok(list
-            .iter()
-            .filter_map(|w| {
-                Some(WidgetLayout {
-                    widget: w["widget"].as_str()?.to_string(),
-                    locked: w["locked"].as_bool()?,
-                    positions: w["positions"]
-                        .as_array()?
-                        .iter()
-                        .filter_map(saved)
-                        .collect(),
-                })
-            })
-            .collect())
+        Ok(Layout {
+            widgets: widgets(&v)?,
+            dock: dock(&v["dock"]),
+        })
     }
 
+    /// Tells core the monitors there are now (logical pixels; keys are hashes, nothing else
+    /// about a monitor goes), so it can tidy and the hub can list them. Moves nothing.
+    pub fn save_monitors(&self, setup: &str, monitors: &[Monitor]) -> Result<(), String> {
+        let list: Vec<Value> = monitors
+            .iter()
+            .map(|m| {
+                let logical = |v: i32| (f64::from(v) / m.scale * 100.0).round() / 100.0;
+                json!({
+                    "key": m.key,
+                    "primary": m.primary,
+                    "work": { "w": logical(m.work.width), "h": logical(m.work.height) },
+                    "scale": m.scale,
+                })
+            })
+            .collect();
+        let body = json!({ "setup": setup, "monitors": list });
+        self.call("PUT", "/v1/layout/monitors", Some(&body), 200)
+            .map(|_| ())
+    }
+
+    /// Tells core a widget's fitted size, in logical pixels. Moves nothing.
+    pub fn save_size(&self, widget: &str, w: f64, h: f64) -> Result<(), String> {
+        let path = format!("/v1/layout/{widget}/size");
+        self.call("PUT", &path, Some(&json!({ "w": w, "h": h })), 200)
+            .map(|_| ())
+    }
+
+    /// Core stacks these widgets down the dock edge for the setup last reported and saves each
+    /// place; each widget left out (no size, no room) stays where it is.
+    pub fn tidy(&self, widgets: &[String]) -> Result<Tidied, String> {
+        let v = self.call(
+            "POST",
+            "/v1/layout/tidy",
+            Some(&json!({ "widgets": widgets })),
+            200,
+        )?;
+        let places = v["places"]
+            .as_array()
+            .ok_or("POST /v1/layout/tidy: no places")?
+            .iter()
+            .filter_map(|p| {
+                Some((
+                    p["widget"].as_str()?.to_string(),
+                    p["x"].as_f64()?,
+                    p["y"].as_f64()?,
+                ))
+            })
+            .collect();
+        Ok(Tidied {
+            setup: v["setup"].as_str().unwrap_or_default().to_string(),
+            monitor: v["monitor"].as_str().unwrap_or_default().to_string(),
+            places,
+        })
+    }
+}
+
+/// What a tidy did: the setup and monitor its places are for, and each (widget, x, y).
+pub struct Tidied {
+    pub setup: String,
+    pub monitor: String,
+    pub places: Vec<(String, f64, f64)>,
+}
+
+/// GET /v1/layout's answer.
+pub struct Layout {
+    pub widgets: Vec<WidgetLayout>,
+    pub dock: Dock,
+}
+
+/// Core's dock, or the default when its answer has none (an older core).
+fn dock(v: &Value) -> Dock {
+    Dock {
+        monitor: v["monitor"]
+            .as_str()
+            .filter(|k| *k != "primary")
+            .map(String::from),
+        edge: if v["edge"] == "left" {
+            Edge::Left
+        } else {
+            Edge::Right
+        },
+        gap: v["gap"].as_f64().unwrap_or(0.0).clamp(0.0, 64.0),
+    }
+}
+
+fn widgets(v: &Value) -> Result<Vec<WidgetLayout>, String> {
+    let list = v["widgets"]
+        .as_array()
+        .ok_or("GET /v1/layout: no widget list")?;
+    Ok(list
+        .iter()
+        .filter_map(|w| {
+            Some(WidgetLayout {
+                widget: w["widget"].as_str()?.to_string(),
+                locked: w["locked"].as_bool()?,
+                positions: w["positions"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(saved)
+                    .collect(),
+            })
+        })
+        .collect())
+}
+
+impl Core {
     pub fn save_position(
         &self,
         widget: &str,
@@ -395,7 +488,10 @@ mod tests {
             r#"{"setup":"s2","monitor":"m2","x":"far"}]},{"widget":"hue"}]}"#
         );
         let sent = round_trip(answer, |core| {
-            let layout = core.layout().unwrap();
+            let read = core.layout().unwrap();
+            // An answer without a dock (an older core) reads as the default dock.
+            assert_eq!(read.dock, Dock::default());
+            let layout = read.widgets;
             assert_eq!(layout.len(), 1);
             let usage = &layout[0];
             assert_eq!((usage.widget.as_str(), usage.locked), ("usage", false));
@@ -421,6 +517,66 @@ mod tests {
         });
         assert!(sent.starts_with("PUT /v1/layout/usage/position HTTP/1.0\r\n"));
         assert!(sent.ends_with(r#"{"monitor":"m1","setup":"s1","x":1.0,"y":2.0}"#));
+    }
+
+    #[test]
+    fn reads_the_dock() {
+        let d = dock(&json!({ "monitor": "abc123", "edge": "left", "gap": 6 }));
+        assert_eq!(
+            d,
+            Dock {
+                monitor: Some("abc123".into()),
+                edge: Edge::Left,
+                gap: 6.0
+            }
+        );
+        assert_eq!(
+            dock(&json!({ "monitor": "primary", "edge": "right", "gap": 0 })),
+            Dock::default()
+        );
+    }
+
+    #[test]
+    fn reports_monitors_in_logical_pixels_and_only_their_keys() {
+        let m = Monitor {
+            key: "k1".into(),
+            primary: true,
+            bounds: crate::layout::Rect {
+                x: 0,
+                y: 0,
+                width: 3000,
+                height: 2000,
+            },
+            work: crate::layout::Rect {
+                x: 0,
+                y: 0,
+                width: 3000,
+                height: 1925,
+            },
+            scale: 1.5,
+        };
+        let sent = round_trip("HTTP/1.1 200 OK\r\n\r\n{}", move |core| {
+            core.save_monitors("s1", &[m]).unwrap();
+        });
+        assert!(sent.starts_with("PUT /v1/layout/monitors HTTP/1.0\r\n"));
+        assert!(sent.ends_with(
+            r#"{"monitors":[{"key":"k1","primary":true,"scale":1.5,"work":{"h":1283.33,"w":2000.0}}],"setup":"s1"}"#
+        ));
+    }
+
+    #[test]
+    fn reads_a_tidy() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"setup":"s1","monitor":"m1","places":[{"widget":"zorb","x":8,"y":8.5}],"skipped":["yolt"]}"#
+        );
+        let sent = round_trip(answer, |core| {
+            let t = core.tidy(&["zorb".into(), "yolt".into()]).unwrap();
+            assert_eq!((t.setup.as_str(), t.monitor.as_str()), ("s1", "m1"));
+            assert_eq!(t.places, vec![("zorb".to_string(), 8.0, 8.5)]);
+        });
+        assert!(sent.starts_with("POST /v1/layout/tidy HTTP/1.0\r\n"));
+        assert!(sent.ends_with(r#"{"widgets":["zorb","yolt"]}"#));
     }
 
     #[test]

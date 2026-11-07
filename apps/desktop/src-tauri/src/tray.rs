@@ -31,6 +31,8 @@ pub fn create(app: &App) -> tauri::Result<()> {
     // Edit mode: every widget can be dragged, locked or not (windows.rs).
     let arrange =
         CheckMenuItem::with_id(app, "arrange", "Arrange widgets", true, false, None::<&str>)?;
+    // One column down the dock edge, every place saved, locks kept (windows.rs, #294).
+    let tidy = MenuItem::with_id(app, "tidy", "Tidy widgets", true, None::<&str>)?;
     // Autostart registers this exe without the environment, so it would start on the real data
     // home: only offered when this shell runs on the real home.
     let autostart = CheckMenuItem::with_id(
@@ -52,6 +54,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
             &hub,
             &toggle,
             &arrange,
+            &tidy,
             &autostart,
             &PredefinedMenuItem::separator(app)?,
             &restart,
@@ -67,6 +70,15 @@ pub fn create(app: &App) -> tauri::Result<()> {
             "toggle" => windows::toggle_widgets(app),
             // The click has already toggled the check mark.
             "arrange" => windows::set_editing(app, arrange.is_checked().unwrap_or(false)),
+            "tidy" => {
+                // Off the main thread: it waits on core and moves windows.
+                let app = app.clone();
+                thread::spawn(move || {
+                    if let Err(e) = windows::tidy(&app) {
+                        warn!("could not tidy the widgets: {e}");
+                    }
+                });
+            }
             "autostart" => set_autostart(app, &autostart),
             "restart-core" => core_proc::restart(app),
             "quit" => quit(app),

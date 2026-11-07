@@ -149,13 +149,29 @@ pub fn generation(app: &AppHandle) -> (u64, usize) {
 pub fn core_ready(app: &AppHandle, core: Core) {
     let hub_was_open = app.get_webview_window(HUB).is_some();
     close_and_wait(app, app.webview_windows().into_values().collect());
+    report_monitors(&core);
     let layout = core.layout();
     {
         let mut s = state(app);
         s.core = Some(core.clone());
         s.fitted.clear();
+        // Every window refits against this core, so each size is reported to it again (a size
+        // fitted while core was down would otherwise never reach it).
+        s.sizes.clear();
         match layout {
-            Ok(widgets) => s.layout = widgets.into_iter().map(|w| (w.widget.clone(), w)).collect(),
+            Ok(read) => {
+                s.layout = read
+                    .widgets
+                    .into_iter()
+                    .map(|w| (w.widget.clone(), w))
+                    .collect();
+                // The dock is a setting, read whatever the setup: widgets with no place for this
+                // one stack down it. A changed dock starts a fresh column.
+                if *s.placement.dock() != read.dock {
+                    s.placement = Placement::new(read.dock);
+                    s.defaults.clear();
+                }
+            }
             // The last layout read stays, so widgets keep their places this time.
             Err(e) => error!("could not read the widget layout: {e}"),
         }
@@ -325,7 +341,21 @@ pub fn widget_fit(
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
     window.set_size(size).map_err(|e| e.to_string())?;
-    state(&app).sizes.insert(label.to_string(), size);
+    let (changed, core) = {
+        let mut s = state(&app);
+        let changed = s.sizes.insert(label.to_string(), size) != Some(size);
+        (changed, s.core.clone())
+    };
+    // Core keeps the size for its tidy. Off the main thread, which this command runs on; a
+    // failed report is logged and changes nothing here.
+    if changed && let Some(core) = core {
+        let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
+        thread::spawn(move || {
+            if let Err(e) = core.save_size(&plugin, size.width, size.height) {
+                warn!("could not report {plugin}'s size: {e}");
+            }
+        });
+    }
     if !is_fitted(&app, label) {
         place(&app, &window);
     }
@@ -433,11 +463,14 @@ fn place_for(app: &AppHandle, w: &WebviewWindow) -> Option<PhysicalPosition<i32>
     if let Some(p) = s.defaults.get(label) {
         return Some(*p);
     }
+    // No place for this setup: the next spot down the dock (the primary's right edge until core
+    // has said otherwise).
+    let dock = &monitors[layout::dock_monitor(s.placement.dock(), &monitors)?];
     let physical = (
-        (size.width * primary.scale).round() as i32,
-        (size.height * primary.scale).round() as i32,
+        (size.width * dock.scale).round() as i32,
+        (size.height * dock.scale).round() as i32,
     );
-    let (x, y) = s.placement.next(primary.work, primary.scale, physical);
+    let (x, y) = s.placement.next(dock.work, dock.scale, physical);
     let p = PhysicalPosition::new(x, y);
     s.defaults.insert(label.to_string(), p);
     Some(p)
@@ -481,6 +514,9 @@ pub fn watch(app: &AppHandle) {
                     }
                     for h in moved {
                         save_drag(&app, h);
+                    }
+                    if let Some(core) = core(&app) {
+                        report_monitors(&core);
                     }
                     relayout(&app);
                 }
@@ -563,12 +599,160 @@ fn describe_monitors() -> String {
     )
 }
 
+/// Tells core the monitors there are now (core_api.rs). A failure is logged, never in the way.
+fn report_monitors(core: &Core) {
+    let monitors = win::monitors::all();
+    if monitors.is_empty() {
+        return;
+    }
+    if let Err(e) = core.save_monitors(&layout::setup_key(&monitors), &monitors) {
+        warn!("could not report the monitors: {e}");
+    }
+}
+
+/// Tidy widgets (the tray, #294): core stacks every fitted widget down the dock edge and saves
+/// each place for this setup; this moves the windows there. Locks are not touched, and a widget
+/// core left out stays where it is. Not on the main thread. Returns how many moved.
+///
+/// A widget moved onto a monitor at another scale refits itself there, and its page may come out
+/// a pixel or two different, so when any size changed after the move, it tidies once more with
+/// the new sizes.
+pub fn tidy(app: &AppHandle) -> Result<usize, String> {
+    let before = state(app).sizes.clone();
+    let moved = tidy_once(app)?;
+    thread::sleep(TIDY_REFIT);
+    if state(app).sizes == before {
+        return Ok(moved);
+    }
+    info!("widgets refitted after moving; tidying again");
+    tidy_once(app)
+}
+
+/// How long a moved widget gets to refit before tidy checks its size again.
+const TIDY_REFIT: Duration = Duration::from_millis(1500);
+
+fn tidy_once(app: &AppHandle) -> Result<usize, String> {
+    let Some(core) = core(app) else {
+        return Err("core is down".into());
+    };
+    let monitors = win::monitors::all();
+    if monitors.is_empty() {
+        return Err("no monitors".into());
+    }
+    let setup = layout::setup_key(&monitors);
+    core.save_monitors(&setup, &monitors)?;
+    let fitted: Vec<(String, LogicalSize<f64>)> = {
+        let s = state(app);
+        let mut each: Vec<_> = s
+            .fitted
+            .iter()
+            .filter_map(|label| {
+                let plugin = label.strip_prefix(WIDGET_PREFIX)?;
+                Some((plugin.to_string(), *s.sizes.get(label)?))
+            })
+            .collect();
+        each.sort_by(|a, b| a.0.cmp(&b.0));
+        each
+    };
+    for (plugin, size) in &fitted {
+        if let Err(e) = core.save_size(plugin, size.width, size.height) {
+            warn!("could not report {plugin}'s size: {e}");
+        }
+    }
+    let widgets: Vec<String> = fitted.iter().map(|(p, _)| p.clone()).collect();
+    let tidied = core.tidy(&widgets)?;
+    // Core has saved them: read its layout back, so place_for finds them from now on (the next
+    // display change too). If that read fails, the places go in by hand, with no time (older than
+    // any v0.1 place, which is what resolve compares the time with).
+    match core.layout() {
+        Ok(read) => {
+            let mut s = state(app);
+            for w in read.widgets {
+                s.layout.insert(w.widget.clone(), w);
+            }
+        }
+        Err(e) => {
+            warn!("could not read the layout back after tidying: {e}");
+            let mut s = state(app);
+            for (plugin, x, y) in &tidied.places {
+                let entry = s
+                    .layout
+                    .entry(plugin.clone())
+                    .or_insert_with(|| WidgetLayout {
+                        widget: plugin.clone(),
+                        locked: LOCKED_BY_DEFAULT,
+                        positions: Vec::new(),
+                    });
+                entry.positions.retain(|p| p.setup != tidied.setup);
+                entry.positions.insert(
+                    0,
+                    layout::Saved {
+                        setup: tidied.setup.clone(),
+                        monitor: tidied.monitor.clone(),
+                        x: *x,
+                        y: *y,
+                        updated_at: String::new(),
+                    },
+                );
+            }
+        }
+    }
+    let Some(m) = monitors.iter().position(|m| m.key == tidied.monitor) else {
+        return Err("core tidied onto a monitor that isn't connected".into());
+    };
+    if tidied.setup != setup {
+        return Err("the monitors changed while tidying".into());
+    }
+    let mut moved = 0;
+    for (plugin, x, y) in &tidied.places {
+        let label = format!("{WIDGET_PREFIX}{plugin}");
+        let (Some(w), Some(size)) = (
+            app.get_webview_window(&label),
+            fitted.iter().find(|(p, _)| p == plugin).map(|(_, s)| *s),
+        ) else {
+            continue;
+        };
+        let spot = layout::Spot {
+            monitor: m,
+            x: *x,
+            y: *y,
+        };
+        let (px, py) = layout::to_physical(&monitors[m], spot, (size.width, size.height));
+        match w.set_position(PhysicalPosition::new(px, py)) {
+            Ok(()) => moved += 1,
+            Err(e) => warn!("{label}: could not move it: {e}"),
+        }
+    }
+    info!(
+        "tidied {moved} widgets down the dock on monitor {}",
+        tidied.monitor
+    );
+    Ok(moved)
+}
+
+/// Waits until no widget has been refitted for a second (the self-test, before it tidies), at
+/// most `limit`. Whether they settled.
+pub fn wait_for_sizes_to_settle(app: &AppHandle, limit: Duration) -> bool {
+    let t = Instant::now();
+    let mut last = state(app).sizes.clone();
+    while t.elapsed() < limit {
+        thread::sleep(Duration::from_secs(1));
+        let now = state(app).sizes.clone();
+        if now == last {
+            return true;
+        }
+        last = now;
+    }
+    false
+}
+
 /// The monitors changed: every widget goes to its place for the setup there is now.
 fn relayout(app: &AppHandle) {
     {
         let mut s = state(app);
         s.defaults.clear();
-        s.placement = Placement::default();
+        let dock = s.placement.dock().clone();
+        s.placement = Placement::new(dock);
     }
     info!(
         "monitors changed: {}; placing widgets again",
