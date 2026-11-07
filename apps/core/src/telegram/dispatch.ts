@@ -393,8 +393,10 @@ export class TelegramDispatch {
       // The words after an Edit press (#148) go to Silas with the proposal attached; any next
       // message ends the window, and a command keeps its own meaning.
       const edit = from === 'text' ? await this.#proposals?.takeEdit(chat) : null
-      const words = edit !== null && edit !== undefined && !text.trim().startsWith('/')
-      reply = await this.#command(chat, text, signal, name, words ? edit : quoted, late, after)
+      const words = typeof edit === 'string' && !text.trim().startsWith('/')
+      // A reply-to quote stays, after the proposal.
+      const attached = !words ? quoted : quoted === undefined ? edit : `${edit}\n${quoted}`
+      reply = await this.#command(chat, text, signal, name, attached, late, after)
     } catch (err) {
       await this.#failed(chat, name, err, t0, signal)
       return

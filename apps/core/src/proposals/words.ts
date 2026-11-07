@@ -40,6 +40,30 @@ function triggerWords(t: Spec['trigger'], values: Values): string {
   return `an answer to ${t.answer.alert}`
 }
 
+const OPS: Record<string, string> = {
+  eq: 'is',
+  ne: 'is not',
+  lt: '<',
+  lte: '<=',
+  gt: '>',
+  gte: '>=',
+  in: 'is one of',
+}
+
+/** Each condition in full, so the owner sees when it will run. */
+function conditionWords(c: Spec['conditions'][number], values: Values): string {
+  if ('payload' in c) return `${c.payload} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}`
+  if ('latest' in c) {
+    const age = c.maxAgeMinutes === undefined ? '' : ` (at most ${String(c.maxAgeMinutes)} min old)`
+    return `${c.latest} ${c.path} ${OPS[c.op] ?? c.op} ${valueText(c.value, values)}${age}`
+  }
+  if ('between' in c) {
+    return `between ${bare(c.between[0], values)} and ${bare(c.between[1], values)}`
+  }
+  if ('days' in c) return `on ${c.days.join(', ')}`
+  return `the sun is ${c.sun}`
+}
+
 function actionWords(a: Spec['actions'][number], values: Values): string {
   if ('alert' in a) return `an alert ${JSON.stringify(a.alert.text)}`
   const input = Object.entries(a.input)
@@ -55,8 +79,8 @@ export function specLine(spec: Spec, params: Values = {}): string {
     const value = params[name] ?? (def as { default?: unknown }).default
     if (value !== undefined) values[name] = value
   }
-  const n = spec.conditions.length
-  const cond = n === 0 ? '' : `, if ${String(n)} condition${n === 1 ? ' holds' : 's hold'}`
+  const conds = spec.conditions.map((c) => conditionWords(c, values))
+  const cond = conds.length === 0 ? '' : `, if ${conds.join(' and ')}`
   const actions = spec.actions.map((a) => actionWords(a, values)).join(', ')
   return `When ${triggerWords(spec.trigger, values)}${cond}: ${actions}`
 }

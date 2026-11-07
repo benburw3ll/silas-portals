@@ -73,7 +73,11 @@ export function createTelegram(deps: {
       : new ProposalTelegram({
           proposals: deps.proposals,
           client,
-          owner: async () => (await store.get()).chatId,
+          // Only while the bot is on, as alerts go (a paused bot sends nothing).
+          owner: async () => {
+            const { mode, chatId } = await store.get()
+            return mode === 'on' ? chatId : null
+          },
           log: deps.log,
           ...now,
         })

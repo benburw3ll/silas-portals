@@ -15,6 +15,8 @@ import { errFields, type Logger } from '../log.ts'
 import { PROPOSAL_TTL_MS, ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { changeLine } from '../proposals/words.ts'
+import { PROPOSE_ACTION } from '../assistant/prompt.ts'
+import { toolName } from '../plugins/tools.ts'
 import type { TelegramClient } from './client.ts'
 import { esc, sendReply, type Reply } from './format.ts'
 
@@ -28,15 +30,18 @@ export const PROPOSAL_BUTTONS: readonly ConfirmButton[] = [
 
 /** How long after Edit the owner's next message goes to Silas with the proposal. */
 export const EDIT_WINDOW_MS = 10 * 60_000
-export const EDIT_QUESTION = 'What should change? Reply within 10 minutes.'
+export const EDIT_QUESTION =
+  'What should change? Reply within 10 minutes. /proposals shows its buttons again.'
 export const EMPTY_LINE = 'No experiments waiting for your yes.'
 
 const Payload = z.object({ proposal: z.int() })
-const DAY_MS = 24 * 60 * 60_000
+const HOUR_MS = 60 * 60_000
+const DAY_MS = 24 * HOUR_MS
 
 /** "Expires in 7 days", "Expires in 1 day", "Expires today". */
 export function expiresLine(expires: string, now: Date): string {
-  const days = Math.floor((Date.parse(expires) - now.getTime()) / DAY_MS)
+  // An hour's grace, so a message sent a moment after the proposal still says 7 days.
+  const days = Math.floor((Date.parse(expires) - now.getTime() + HOUR_MS) / DAY_MS)
   if (days < 1) return 'Expires today'
   return `Expires in ${String(days)} day${days === 1 ? '' : 's'}`
 }
@@ -140,14 +145,15 @@ export class ProposalTelegram {
       `Why: ${p.why}`,
       `Change: ${changeLine(p.kind, payload)}`,
       `Payload: ${p.payload}`,
-      `The owner pressed Edit on it. Make the change they ask for and send it with assistant_propose, kind "${p.kind}" and replaces ${String(p.id)}.`,
+      `The owner pressed Edit on it. Make the change they ask for and send it with ${toolName(PROPOSE_ACTION)}, kind "${p.kind}" and replaces ${String(p.id)}.`,
     ].join('\n')
   }
 
   async #reply(p: ProposalRow): Promise<Reply> {
     const text = proposalText(p, this.#now())
     if (this.#confirms === null) return { text }
-    const ttlMs = Math.max(0, Date.parse(p.expires) - this.#now().getTime())
+    // A day past the proposal's own expiry, so a late press reaches the inbox and says "Expired".
+    const ttlMs = Math.max(0, Date.parse(p.expires) - this.#now().getTime()) + DAY_MS
     const buttons = await this.#confirms.ask(
       PROPOSAL_KIND,
       { proposal: p.id },

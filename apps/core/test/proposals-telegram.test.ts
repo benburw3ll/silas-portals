@@ -138,8 +138,16 @@ describe('a proposal in Telegram (#148)', () => {
     expect(row?.chat).toBe(CHAT)
     expect(row?.message).toEqual(expect.any(Number))
 
+    // The inbox edits the message first; the press's own edit then finds it done already
+    // ("not modified"), and sends nothing new.
+    t.fakeTelegram.fail('editMessage', 400, 'Bad Request: message is not modified', 2)
+    const sentBefore = delivered(t).length
     await press(t, button(m, 'Approve'), row?.message ?? 0)
-    expect(edits(t).at(-1)?.text).toBe('<b>Greet &lt;Zorbulon&gt;</b>\n✅ Approved')
+    expect(delivered(t).length).toBe(sentBefore)
+    expect(edits(t).map((e) => e.text)).toEqual([
+      '<b>Greet &lt;Zorbulon&gt;</b>\n✅ Approved',
+      '<b>Greet &lt;Zorbulon&gt;</b>\n✅ Approved',
+    ])
     expect(await t.proposals.get(p.id)).toMatchObject({
       state: 'approved',
       decidedWhere: 'telegram',
@@ -172,7 +180,10 @@ describe('a proposal in Telegram (#148)', () => {
     expect(prompt).toContain(`replaces ${String(p.id)}`)
     expect(prompt).toContain('Make it shorter.')
     // The window is spent: the next message is an ordinary one.
+    const asked = t.fakeAi.requests.length
     await text(t, 'Zorbulon, hello.')
+    expect(t.fakeAi.requests.length).toBeGreaterThan(asked)
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain('Zorbulon, hello.')
     expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).not.toContain('Proposal #')
 
     // Past the 10 minutes, a message is an ordinary one too.
@@ -180,7 +191,10 @@ describe('a proposal in Telegram (#148)', () => {
     const relisted = delivered(t).at(-1)
     await press(t, button(relisted, 'Edit'), 900)
     at(20 * MIN)
+    const askedLater = t.fakeAi.requests.length
     await text(t, 'Make it longer.')
+    expect(t.fakeAi.requests.length).toBeGreaterThan(askedLater)
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain('Make it longer.')
     expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).not.toContain('Proposal #')
   })
 
@@ -213,7 +227,13 @@ describe('a proposal in Telegram (#148)', () => {
     const aMessage = (await t.proposals.get(a.id))?.message
     expect(edits(t).find((e) => e.id === aMessage)?.text).toContain('Expired')
     // A stale Approve tells the truth and applies nothing.
+    const editsBefore = edits(t).length
     await press(t, button(delivered(t)[0], 'Approve'), aMessage ?? 0)
+    expect(
+      edits(t)
+        .slice(editsBefore)
+        .map((e) => e.text),
+    ).toEqual(['<b>Greet &lt;Zorbulon&gt;</b>\nExpired'])
     expect(t.assistant.store.get().rules.filter((r) => r.from === 'silas')).toHaveLength(1)
   })
 })
