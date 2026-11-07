@@ -229,7 +229,7 @@ export const updated = defineEvent({
 export const ding = defineEvent({
   topic: 'ring.ding',
   description:
-    'Sent once when the poll sees a new doorbell ring under 15 minutes old. Carries the camera and event ids, never a name or a photo.',
+    'Sent once when the poll sees a new doorbell ring at most 2 minutes old. Carries the camera and event ids, never a name or a photo.',
   payload: z.object({
     /** The doorbell's id, as ring.dashboard gives it. */
     cameraId: EventId,
@@ -244,7 +244,7 @@ export const ding = defineEvent({
 export const motion = defineEvent({
   topic: 'ring.motion',
   description:
-    'Sent once when the poll sees new motion under 15 minutes old, with whether Ring saw a person. Carries the camera and event ids, never a name or a photo.',
+    'Sent once when the poll sees new motion at most 2 minutes old, with whether Ring saw a person. Carries the camera and event ids, never a name or a photo.',
   payload: z.object({
     cameraId: EventId,
     eventId: EventId,

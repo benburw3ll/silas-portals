@@ -39,6 +39,7 @@ import {
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
 import { isPerson, label, localFull, localShort, short, toBase64 } from './format.ts'
 import {
@@ -69,6 +70,11 @@ export const BATTERY_MS = 60 * 60_000
 export const WIRED_MS = 25_000
 /** Only events younger than this alert, so a first poll sends nothing old. */
 export const FRESH_MS = 15 * 60_000
+/**
+ * Only events at most this old send ring.ding and ring.motion (#160), alert or not: what an
+ * automation does with one (a light on) is for now, so a ring found after a restart sends none.
+ */
+export const EVENT_FRESH_MS = 2 * 60_000
 /** ring.events and /ring read Ring first when the last read is older than this. */
 const STALE_MS = 90_000
 /** How long the dashboard waits for a due snapshot before answering with the one it has. */
@@ -496,9 +502,14 @@ export function ringPlugin(opts: RingOptions = {}) {
       .sort((a, b) => a.at.localeCompare(b.at))
   }
 
-  /** ring.ding or ring.motion for each fresh event: ids and times, never names or photos. */
+  /**
+   * ring.ding or ring.motion for each fresh event at most 2 minutes old: ids and times, never
+   * names or photos.
+   */
   function announce(ctx: PluginContext, fresh: readonly SourceEvent[]): void {
+    const now = ctx.now().getTime()
     for (const e of fresh) {
+      if (now - Date.parse(e.at) > EVENT_FRESH_MS) continue
       const at = new Date(e.at).toISOString()
       if (e.kind === 'ding') ctx.emit(dingEvent, { cameraId: e.cameraId, eventId: e.id, at })
       else {
@@ -869,6 +880,7 @@ export function ringPlugin(opts: RingOptions = {}) {
       }),
     ],
     events: [updated, dingEvent, motionEvent],
+    automations,
     jobs: [
       defineJob({
         name: 'ring.poll',

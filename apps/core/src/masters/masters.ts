@@ -104,6 +104,14 @@ export function mayOf(input: {
   return input.mutates && shipped === 'auto' ? 'ask' : shipped
 }
 
+/**
+ * The actions the owner sets a `may` for: Silas's tools, and every write an automation may call
+ * (`automatable`, #109), since the host asks `may` before an automation's write (#160).
+ */
+const hasMay = (a: {
+  contract: { tool: boolean; mutates: boolean; automatable?: boolean }
+}): boolean => a.contract.tool || (a.contract.mutates && a.contract.automatable === true)
+
 /** A change the master can't take: the message names the field. */
 export class MasterSettingError extends Error {
   override name = 'MasterSettingError'
@@ -194,19 +202,17 @@ export class MasterStore {
         value: wants[field] ?? null,
         ...(wantKind(schema) ?? { kind: 'number' as const }),
       })),
-      // Only Silas's tools: `may` for an action that is no tool does nothing yet (#109, #157).
-      may: plugin.actions
-        .filter((a) => a.contract.tool)
-        .map(({ contract: c }) => ({
-          action: c.name,
+      // Silas's tools, and what an automation may call (#109): the host reads `may` for both.
+      may: plugin.actions.filter(hasMay).map(({ contract: c }) => ({
+        action: c.name,
+        mutates: c.mutates,
+        may: mayOf({
           mutates: c.mutates,
-          may: mayOf({
-            mutates: c.mutates,
-            shipped: master.may?.[c.name],
-            owner: values.may[c.name],
-            toolOff: toolsOff.has(c.name),
-          }),
-        })),
+          shipped: master.may?.[c.name],
+          owner: values.may[c.name],
+          toolOff: toolsOff.has(c.name),
+        }),
+      })),
       nudges: (master.nudges ?? []).map((n) => ({
         name: n.name,
         title: n.title,
@@ -236,11 +242,12 @@ export class MasterStore {
       next.wants = without(next.wants, field)
       if (value !== null) next.wants[field] = value
     }
-    const actions = new Set(
-      plugin.actions.filter((a) => a.contract.tool).map((a) => a.contract.name),
-    )
+    const actions = new Set(plugin.actions.filter(hasMay).map((a) => a.contract.name))
     for (const [action, level] of Object.entries(patch.may ?? {})) {
-      if (!actions.has(action)) throw new MasterSettingError(`"${action}" isn't one of its tools`)
+      if (!actions.has(action))
+        throw new MasterSettingError(
+          `"${action}" isn't one of its tools or the writes an automation may call`,
+        )
       next.may = without(next.may, action)
       if (level !== null) next.may[action] = level
     }

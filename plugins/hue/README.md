@@ -6,6 +6,14 @@ Philips Hue lights through the bridge on the home network: rooms and zones with 
 
 - **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, JSON with `bridge` and `username`, stored with `cli secrets set hue.bridge` (the value on stdin); the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.
 - **On-for times:** `hue_onsince` (room id, name, since). The poll keeps it: a room seen on gets a time, kept until the room is seen off.
+- **Holds:** `hue_holds` (room id, end time, and the lights `hue.lightFor` turned on with their brightness, as the bridge showed them right after). Ids and numbers only. They survive a restart.
+
+## Holds (`hue.lightFor`, #160)
+
+- **A light someone turned on is never turned off by a hold.** If any light in the room is on, `hue.lightFor` changes nothing and answers `{ changed: false }`.
+- Otherwise it turns the room on (at `brightness` % when given) and stores a hold until now plus `minutes`. A second call while the room still shows what the hold set extends it, never shortens it.
+- Each poll compares the room with what its hold set. A room someone changed since (a light switched on or off, the brightness moved) loses its hold at once and stays as they left it. A due hold whose room is unchanged is turned off; a refused turn-off keeps the hold, and the next poll tries again.
+- If storing the hold fails, the room is put back off and the call fails, so nothing is left on with no hold to end it.
 
 ## Actions
 
@@ -17,14 +25,19 @@ Philips Hue lights through the bridge on the home network: rooms and zones with 
 | `hue.mood`      | no   | v0.1's `hue_mood`: Claude turns a description into a state per light (Sonnet 5.5, effort low, `core:hue`); applied light by light. |
 | `hue.dashboard` | no   | What the widget shows.                                                                                                             |
 | `hue.apply`     | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                     |
+| `hue.lightFor`  | no   | For automations: a room or zone on for 1–120 minutes (brightness optional), held in `hue_holds`; a room already on is left alone.  |
+| `hue.rooms`     | no   | The rooms and zones as `{ choices: [{ id, label }] }`, for an automation's room setting.                                           |
 
 Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
 ## Events, jobs, command and alert
 
-- **`hue.updated`:** the dashboard, sent when anything it shows changes.
+- **`hue.updated`:** the dashboard, sent when anything it shows changes, and at least once a minute while the bridge answers, so an automation's "at most 5 minutes old" means the bridge was read lately. A failing bridge's state isn't sent again.
+- **Automations** (#109), shipped off; the owner switches them on and sets them in settings:
+  - `hue.allOffLate`: at `time` (23:30 by default), `hue.set` turns every light off, if the latest `hue.updated` (at most 5 minutes old) has a light on.
+  - `hue.roomOnAtSunset`: at sunset plus `offset` minutes (−15 by default), `hue.apply` turns the chosen `room` on, if the latest `hue.updated` has every light off. The room is a required choice from `hue.rooms` with no default.
 - **`hue.roomSwitched`** (a named event, ADR-0026; not retained): the poll saw a room or zone go from all off to on, or back to all off. `{ roomId, type, on, at }`: the bridge's group id (never its name), `Room` or `Zone`, whether it's on now, and when the poll saw it. The first poll on a new home reports every room that is already on.
-- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, and the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert.
+- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert.
 - **`/hue`:** `on`, `off` or a scene name, as v0.1's. With nothing after it, it offers On, Off and up to 12 scenes as buttons.
 - **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Assistant page and in `cli alerts`.
 

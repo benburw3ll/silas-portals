@@ -235,9 +235,49 @@ export const apply = defineAction({
   tool: false,
 })
 
+/** A room's or zone's bridge id, as hue.rooms and hue.dashboard give it. */
+const RoomId = z.string().regex(/^\d{1,4}$/)
+
+export const lightFor = defineAction({
+  name: 'hue.lightFor',
+  description:
+    'Turns a room or zone on for some minutes, then off, for automations. A room with any light already on is left alone, so a light someone turned on is never turned off by it.',
+  input: z.object({
+    roomId: RoomId.describe("The room's or zone's bridge id, as hue.rooms gives it"),
+    minutes: z.int().min(1).max(120).describe('How long it stays on, 1-120 minutes'),
+    brightness: z
+      .int()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Brightness 1-100 percent; the room's last brightness when left out"),
+  }),
+  output: z.object({
+    /** True when it turned the room on now. */
+    changed: z.boolean(),
+    /** True when the room was already held on by an earlier call: its time was extended. */
+    extended: z.boolean(),
+    /** When the poll turns it off; null when nothing is held. */
+    until: z.iso.datetime().nullable(),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+export const rooms = defineAction({
+  name: 'hue.rooms',
+  description: "The bridge's rooms and zones, as choices for an automation's room setting.",
+  input: z.object({}),
+  output: z.object({
+    choices: z.array(z.object({ id: RoomId, label: z.string() })).max(200),
+  }),
+  tool: false,
+})
+
 export const updated = defineEvent({
   topic: 'hue.updated',
-  description: 'Sent when the lights change, with what the widget shows.',
+  description:
+    'Sent when the lights change, with what the widget shows, and at least once a minute while the bridge answers, so its age says how fresh it is.',
   payload: Dashboard,
 })
 

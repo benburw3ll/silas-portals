@@ -388,7 +388,7 @@ describe('hue.dashboard', () => {
     expect(last.rooms).toHaveLength(3)
   })
 
-  it('sends hue.updated only when something changed', async () => {
+  it('sends hue.updated when something changed, and again after a minute without a change', async () => {
     const s = setup()
     const f = s.make()
     const updates = () => f.emitted.filter((e) => e.topic === 'hue.updated')
@@ -398,6 +398,74 @@ describe('hue.dashboard', () => {
     s.bridge.light('3').state.on = false
     await s.poll(f)
     expect(updates()).toHaveLength(2)
+    const g = s.make({ now: new Date(T0.getTime() + 60_000) })
+    await s.poll(g)
+    expect(g.emitted.filter((e) => e.topic === 'hue.updated')).toHaveLength(1)
+  })
+})
+
+describe('hue.lightFor and hue.rooms (#160)', () => {
+  const minutesOn = (n: number) => ({ now: new Date(T0.getTime() + n * 60_000) })
+
+  it('holds an off room on across a restart, extends it, then the poll turns it off', async () => {
+    const s = setup()
+    // Room 1's lamp is someone's: nothing changes and nothing is held.
+    const busy = await s.action('hue.lightFor').run({ roomId: '1', minutes: 5 }, s.make().ctx)
+    expect(busy).toEqual({ changed: false, extended: false, until: null })
+    s.bridge.light('1').state.on = false
+    const lamp = () => s.bridge.light('1').state
+    const first = await s
+      .action('hue.lightFor')
+      .run({ roomId: '1', minutes: 5, brightness: 50 }, s.make().ctx)
+    expect(first).toMatchObject({ changed: true, until: '2026-03-01T12:05:00.000Z' })
+    expect([lamp().on, lamp().bri, s.bridge.light('2').state.on]).toEqual([true, 127, true])
+    const again = await s
+      .action('hue.lightFor')
+      .run({ roomId: '1', minutes: 10 }, s.make(minutesOn(2)).ctx)
+    expect(again).toEqual({ changed: false, extended: true, until: '2026-03-01T12:12:00.000Z' })
+
+    // A restart: a new plugin on the same database keeps the hold.
+    const after = setup({ bridge: s.bridge, db: s.db })
+    await after.poll(after.make(minutesOn(11)))
+    expect(lamp().on).toBe(true)
+    await after.poll(after.make(minutesOn(12)))
+    expect([lamp().on, s.bridge.light('2').state.on]).toEqual([false, false])
+  })
+
+  it('keeps the hold when the read-back fails, and the poll still ends it', async () => {
+    const bridge = fakeBridge()
+    bridge.light('1').state.on = false
+    // The bridge drops off the network right after the turn-on.
+    const plugin = huePlugin({
+      fetch: bridge.fetch,
+      sleep: () => {
+        bridge.down = true
+        return Promise.resolve()
+      },
+    })
+    const db = testDb(plugin.migrations)
+    const make = (n: number) => fakeContext({ secrets: secrets(), db, ...minutesOn(n) })
+    const lightFor = plugin.actions.find((a) => a.contract.name === 'hue.lightFor')
+    expect(await lightFor?.run({ roomId: '1', minutes: 5 }, make(0).ctx)).toMatchObject({
+      changed: true,
+    })
+    bridge.down = false
+    const poll = (n: number) => plugin.jobs.find((j) => j.name === 'hue.poll')?.run(make(n).job)
+    await poll(2)
+    expect(bridge.light('1').state.on).toBe(true)
+    await poll(5)
+    expect(bridge.light('1').state.on).toBe(false)
+  })
+
+  it('lists rooms and zones as choices', async () => {
+    const s = setup()
+    expect(await s.action('hue.rooms').run({}, s.make().ctx)).toEqual({
+      choices: [
+        { id: '1', label: 'Den' },
+        { id: '2', label: 'Studio' },
+        { id: '3', label: 'Reading corner (zone)' },
+      ],
+    })
   })
 })
 

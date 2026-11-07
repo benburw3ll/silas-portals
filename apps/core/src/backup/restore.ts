@@ -64,8 +64,9 @@ type Marker = z.output<typeof Marker>
 // has started once (the new-machine case) has none, and needs no --replace. The rule:
 //   - counted: portal files; stored secrets; settings rows, except the ones core and the portals
 //     write by themselves (MACHINE_SETTINGS); and rows in any other table, the portals' included;
-//   - not counted: the tables core writes as it runs (BOOKKEEPING), and a portal's `<id>_state`
-//     table, the one row of status it keeps by itself (such as its connection) from its first start;
+//   - not counted: the tables core writes as it runs (BOOKKEEPING), a portal's `<id>_state`
+//     table, the one row of status it keeps by itself (such as its connection) from its first start,
+//     and a portal's default automations while they are as shipped (off, unset, never run);
 //   - a damaged database (won't open, isn't a database, fails integrity_check) always counts.
 // Whatever is counted or not, nothing is lost: a sound database is sealed into the safety snapshot
 // first, and a replaced database is never deleted (the swap keeps it as files).
@@ -181,7 +182,13 @@ function ownersRows(db: DatabaseSync): string[] {
       if (rest.length > 0) found.push(`settings (${rest.slice(0, 3).join(', ')})`)
       continue
     }
-    const row = db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT 1`).get()
+    // A portal's default automation is upserted, off, at every start (#109, #160): only one the
+    // owner switched on or set is theirs.
+    const where =
+      table === 'automations'
+        ? ` WHERE source != 'default' OR "on" != 0 OR params != '{}' OR last_fired_at IS NOT NULL`
+        : ''
+    const row = db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}"${where} LIMIT 1`).get()
     if (row !== undefined) found.push(`rows in ${table}`)
   }
   return found
