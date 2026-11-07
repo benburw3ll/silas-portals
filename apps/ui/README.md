@@ -5,6 +5,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
 - **`hub.html`:** the hub window, with pages on hash routes:
   - `#/widgets`: the plugins and scheduled jobs core has loaded;
   - `#/usage`: AI spend against the caps;
+  - `#/automations`: every automation by cluster and portal, then the owner's own, with its switch and last run (#159);
   - `#/assistant`: the assistant (ADR-0011): its rules, tool switches, limits and model, Telegram's state, the exact prompt and tools, and a "Try it" box (real AI calls through core);
   - `#/settings`: the owner profile, with Connections still a stub;
   - `#/gallery`: the design system.
