@@ -56,9 +56,21 @@ describe('tidy', () => {
         for (const b of all) if (a !== b) expect(overlaps(a, b)).toBe(false)
       }
       // 600 tall: three fit in the first column, the rest start a second one at the top.
-      expect(new Set(r.places.map((p) => p.x)).size).toBeGreaterThan(1)
-      expect(r.places.filter((p) => p.y === EDGE)).toHaveLength(2)
+      // By name (all body): frel, gwin, quib fill 600; yolt and zorb go inward by quib's 320 + 6.
+      expect(r.places.filter((p) => p.y === EDGE).map((p) => p.widget)).toEqual(['frel', 'yolt'])
+      const yolt = r.places.find((p) => p.widget === 'yolt')
+      expect(yolt?.x).toBe(edge === 'left' ? EDGE + 326 : 1000 - EDGE - 326 - 260)
     }
+  })
+
+  it('leaves a widget too big for the work area where it is, and goes on with the column', () => {
+    const sizes = { frel: { w: 100, h: 100 }, gwin: { w: 100, h: 1900 }, quib: { w: 100, h: 100 } }
+    const r = tidy(input({ sizes, widgets: Object.keys(sizes) }))
+    expect(r.skipped).toEqual(['gwin'])
+    expect(r.places.map((p) => [p.widget, p.y])).toEqual([
+      ['frel', EDGE],
+      ['quib', EDGE + 100],
+    ])
   })
 
   it('puts the right edge flush and the left at the margin, each next one under with the gap', () => {
@@ -120,13 +132,37 @@ describe('LayoutStore settings', () => {
     expect(await s.sizes()).toEqual({ zorb: { w: 50, h: 60 }, yolt: { w: 70, h: 80 } })
 
     await s.setCluster('zorb', 'mind')
-    expect((await s.list()).map((w) => [w.widget, w.cluster])).toEqual([['zorb', 'mind']])
+    expect((await s.list()).map((w) => [w.widget, w.cluster])).toEqual([
+      ['yolt', 'body'],
+      ['zorb', 'mind'],
+    ])
     await s.savePosition('hue', { setup: 'setup-2', monitor: 'mon-a', x: 1, y: 1 })
     expect((await s.list()).find((w) => w.widget === 'hue')?.cluster).toBe('home')
 
     await expect(s.setDock({ monitor: 'primary', edge: 'top', gap: 0 })).rejects.toThrow()
     await expect(s.setSize('zorb', { w: 5000, h: 60 })).rejects.toThrow()
     expect(await s.sizes()).toEqual({ zorb: { w: 50, h: 60 }, yolt: { w: 70, h: 80 } })
+  })
+
+  it('drops a stale entry alone, keeping the other clusters', async () => {
+    const t = await testApp()
+    await t.layout.setCluster('zorb', 'mind')
+    await t.layout.setCluster('yolt', 'home')
+    t.db.sqlite
+      .prepare("UPDATE settings SET value = json_set(value, '$.quib', 'attic') WHERE key = ?")
+      .run('clusters')
+    await t.layout.setCluster('frel', 'mind')
+    expect(await t.layout.clusters()).toEqual({ zorb: 'mind', yolt: 'home', frel: 'mind' })
+  })
+
+  it('tidies a subset into the order without losing the rest of the last order', async () => {
+    const t = await testApp()
+    await t.layout.setMonitors({ setup: 'setup-1', monitors: [main] })
+    for (const w of ['frel', 'yolt', 'zorb']) await t.layout.setSize(w, { w: 100, h: 50 })
+    await t.layout.tidy()
+    expect(await t.layout.order()).toEqual(['frel', 'yolt', 'zorb'])
+    await t.layout.tidy(['zorb'])
+    expect(await t.layout.order()).toEqual(['zorb', 'frel', 'yolt'])
   })
 })
 

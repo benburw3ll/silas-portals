@@ -48,7 +48,15 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
   })
 
   r.post('/tidy', async (c) => {
-    const body = TidyBody.safeParse(await c.req.json().catch(() => ({})))
+    // No body tidies every widget with a size; a body that isn't JSON is refused, as elsewhere.
+    const text = await c.req.text()
+    let json: unknown = {}
+    try {
+      if (text.trim() !== '') json = JSON.parse(text)
+    } catch {
+      json = null
+    }
+    const body = TidyBody.safeParse(json)
     if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
     try {
       return c.json(await store.tidy(body.data.widgets))

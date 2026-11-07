@@ -69,41 +69,48 @@ export function tidyOrder(
   )
 }
 
-const round = (n: number) => Math.round(n * 100) / 100
+/** Logical pixels to whole hundredths. */
+const c = (n: number) => Math.round(n * 100)
 
 export function tidy(input: TidyInput): TidyResult {
   const monitors = input.monitors?.monitors ?? []
   const monitor = dockMonitor(input.dock, monitors)
   if (input.monitors === null || monitor === undefined) throw new NoMonitorsError()
-  const { gap, edge } = input.dock
-  const { w: workW, h: workH } = monitor.work
-  const bottom = workH - EDGE
+  const { edge } = input.dock
+  // In whole hundredths of a logical pixel (the shell's rounding), so sums never drift apart.
+  const space = c(input.dock.gap)
+  const left = c(EDGE)
+  const top = c(EDGE)
+  const right = c(monitor.work.w) - c(EDGE)
+  const bottom = c(monitor.work.h) - c(EDGE)
   const places: TidyPlace[] = []
   const skipped: string[] = []
   // `inset` is how far the current column's outer side sits from the dock edge's margin.
   let inset = 0
   let width = 0
-  let y = EDGE
+  let y = top
   for (const widget of tidyOrder(input.widgets, input.clusters, input.order)) {
-    const size = input.sizes[widget]
-    if (size === undefined) {
+    const reported = input.sizes[widget]
+    // Too tall for any column, or no size at all: left where it is, and the column goes on.
+    if (reported === undefined || c(reported.h) > bottom - top) {
       skipped.push(widget)
       continue
     }
-    if (y > EDGE && y + size.h > bottom) {
-      inset += width + gap
+    const w = c(reported.w)
+    const h = c(reported.h)
+    if (y > top && y + h > bottom) {
+      inset += width + space
       width = 0
-      y = EDGE
+      y = top
     }
-    const fits = EDGE + inset + size.w <= workW - EDGE && y + size.h <= bottom
-    if (!fits) {
+    if (left + inset + w > right) {
       skipped.push(widget)
       continue
     }
-    const x = edge === 'left' ? EDGE + inset : workW - EDGE - inset - size.w
-    places.push({ widget, x: round(x), y: round(y) })
-    width = Math.max(width, size.w)
-    y += size.h + gap
+    const x = edge === 'left' ? left + inset : right - inset - w
+    places.push({ widget, x: x / 100, y: y / 100 })
+    width = Math.max(width, w)
+    y += h + space
   }
   return { setup: input.monitors.setup, monitor: monitor.key, places, skipped }
 }

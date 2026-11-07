@@ -9,7 +9,7 @@ import type { Db } from '../db/client.ts'
 import { layoutLocks, layoutPositions, settings } from '../db/schema/core.ts'
 import {
   Cluster,
-  Clusters,
+  type Clusters,
   clusterOf,
   Coordinate,
   DEFAULT_DOCK,
@@ -20,7 +20,7 @@ import {
   MonitorsReport,
   Order,
   Size,
-  Sizes,
+  type Sizes,
   WidgetId,
 } from './settings.ts'
 import { tidy, type TidyResult } from './tidy.ts'
@@ -63,6 +63,55 @@ function check<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data
 }
 
+/** Hundredths, as the shell's from_physical rounds, so sums of sizes stay exact enough to compare. */
+const round = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * A map row read entry by entry: an entry that doesn't fit (a stale widget id, a size past a
+ * bound changed later) is dropped alone, so it never takes the owner's other choices with it.
+ */
+function readMap<T>(entry: z.ZodType<T>, raw: unknown): Record<string, T> {
+  const out: Record<string, T> = {}
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out
+  for (const [widget, value] of Object.entries(raw)) {
+    if (Object.keys(out).length >= MAX_WIDGETS) break
+    const parsed = entry.safeParse(value)
+    if (WidgetId.safeParse(widget).success && parsed.success) out[widget] = parsed.data
+  }
+  return out
+}
+
+type Tx = Parameters<Parameters<Db['orm']['transaction']>[0]>[0]
+
+function readSync(tx: Tx, key: SettingKey): unknown {
+  const [row] = tx
+    .select({ value: settings.value })
+    .from(settings)
+    .where(and(eq(settings.owner, OWNER), eq(settings.key, key)))
+    .all()
+  return row?.value
+}
+
+function writeSync(tx: Tx, key: SettingKey, value: unknown, updatedAt: string): void {
+  tx.insert(settings)
+    .values({ owner: OWNER, key, value, updatedAt })
+    .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
+    .run()
+}
+
+const readDock = (raw: unknown): Dock => {
+  const parsed = Dock.safeParse(raw)
+  return parsed.success ? parsed.data : { ...DEFAULT_DOCK }
+}
+const readMonitors = (raw: unknown): Monitors | null => {
+  const parsed = Monitors.safeParse(raw)
+  return parsed.success ? parsed.data : null
+}
+const readOrder = (raw: unknown): string[] => {
+  const parsed = Order.safeParse(raw)
+  return parsed.success ? parsed.data : []
+}
+
 export class LayoutStore {
   readonly #db: Db
 
@@ -70,7 +119,7 @@ export class LayoutStore {
     this.#db = db
   }
 
-  /** Every widget with a saved position, lock or cluster, by id. */
+  /** Every widget with a saved position, lock, cluster or reported size, by id. */
   async list(): Promise<WidgetLayout[]> {
     const positions = await this.#db.orm
       .select()
@@ -78,6 +127,7 @@ export class LayoutStore {
       .orderBy(desc(layoutPositions.updatedAt))
     const locks = await this.#db.orm.select().from(layoutLocks)
     const clusters = await this.clusters()
+    const sizes = await this.sizes()
     const byWidget = new Map<string, WidgetLayout>()
     const entry = (widget: string): WidgetLayout => {
       let e = byWidget.get(widget)
@@ -94,7 +144,7 @@ export class LayoutStore {
     }
     for (const { widget, ...p } of positions) entry(widget).positions.push(p)
     for (const l of locks) entry(l.widget).locked = l.locked
-    for (const widget of Object.keys(clusters)) entry(widget)
+    for (const widget of [...Object.keys(clusters), ...Object.keys(sizes)]) entry(widget)
     return [...byWidget.values()].sort((a, b) => a.widget.localeCompare(b.widget))
   }
 
@@ -135,175 +185,134 @@ export class LayoutStore {
       .onConflictDoUpdate({ target: layoutLocks.widget, set: { locked, updatedAt } })
   }
 
-  // --- Settings: one JSON row each. Reads are forgiving (a row that doesn't fit is its default);
-  // writes are checked before anything is written.
+  // --- Settings: one JSON row each. Reads are forgiving (what doesn't fit reads as its default);
+  // writes are checked before anything is written. Each runs in one synchronous transaction, so
+  // two at once (the shell reports every widget's size together) can't undo each other.
 
-  async #read(key: SettingKey): Promise<unknown> {
-    const [row] = await this.#db.orm
-      .select({ value: settings.value })
-      .from(settings)
-      .where(and(eq(settings.owner, OWNER), eq(settings.key, key)))
-    return row?.value
+  /** Runs `body` (synchronous: no promise inside) in one transaction; a throw rejects. */
+  #run<T>(body: (tx: Tx) => T): Promise<T> {
+    return new Promise((resolve) => {
+      let out: T | undefined
+      this.#db.orm.transaction(
+        (tx) => {
+          out = body(tx)
+        },
+        { behavior: 'immediate' },
+      )
+      resolve(out as T)
+    })
   }
 
-  async #write(key: SettingKey, value: unknown, at: Date): Promise<void> {
-    const updatedAt = at.toISOString()
-    await this.#db.orm
-      .insert(settings)
-      .values({ owner: OWNER, key, value, updatedAt })
-      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
+  #patchMap<T>(key: 'clusters' | 'sizes', entry: z.ZodType<T>, widget: string, value: T, at: Date) {
+    return this.#run((tx) => {
+      const map = readMap(entry, readSync(tx, key))
+      if (!(widget in map) && Object.keys(map).length >= MAX_WIDGETS) {
+        throw new LayoutError(`Layout setting: more than ${String(MAX_WIDGETS)} widgets.`)
+      }
+      map[widget] = value
+      writeSync(tx, key, map, at.toISOString())
+      return value
+    })
   }
 
-  /** Changes one entry of a map row in one transaction, so two reports at once both land. */
-  #patchMap<T>(
-    key: 'clusters' | 'sizes',
-    schema: z.ZodType<Record<string, T>>,
-    widget: string,
-    value: T,
-    at: Date,
-  ): void {
-    this.#db.orm.transaction(
-      (tx) => {
-        const [row] = tx
-          .select({ value: settings.value })
-          .from(settings)
-          .where(and(eq(settings.owner, OWNER), eq(settings.key, key)))
-          .all()
-        const parsed = schema.safeParse(row?.value)
-        const map: Record<string, T> = parsed.success ? { ...parsed.data } : {}
-        if (!(widget in map) && Object.keys(map).length >= MAX_WIDGETS) {
-          throw new LayoutError(`Layout setting: more than ${String(MAX_WIDGETS)} widgets.`)
-        }
-        map[widget] = value
-        const updatedAt = at.toISOString()
-        tx.insert(settings)
-          .values({ owner: OWNER, key, value: map, updatedAt })
-          .onConflictDoUpdate({
-            target: [settings.owner, settings.key],
-            set: { value: map, updatedAt },
-          })
-          .run()
-      },
-      { behavior: 'immediate' },
-    )
+  dock(): Promise<Dock> {
+    return this.#run((tx) => readDock(readSync(tx, 'dock')))
   }
 
-  async dock(): Promise<Dock> {
-    const parsed = Dock.safeParse(await this.#read('dock'))
-    return parsed.success ? parsed.data : { ...DEFAULT_DOCK }
+  setDock(dock: unknown, at = new Date()): Promise<Dock> {
+    return this.#run((tx) => {
+      const value = check(Dock, dock)
+      writeSync(tx, 'dock', value, at.toISOString())
+      return value
+    })
   }
 
-  async setDock(dock: unknown, at = new Date()): Promise<Dock> {
-    const value = check(Dock, dock)
-    await this.#write('dock', value, at)
-    return value
-  }
-
-  async clusters(): Promise<Clusters> {
-    const parsed = Clusters.safeParse(await this.#read('clusters'))
-    return parsed.success ? parsed.data : {}
+  clusters(): Promise<Clusters> {
+    return this.#run((tx) => readMap(Cluster, readSync(tx, 'clusters')))
   }
 
   /** Rejects with a LayoutError, writing nothing, when the widget or cluster doesn't fit. */
   setCluster(widget: string, cluster: unknown, at = new Date()): Promise<Cluster> {
-    return new Promise((resolve) => {
-      const value = check(Cluster, cluster)
-      this.#patchMap('clusters', Clusters, check(WidgetId, widget), value, at)
-      resolve(value)
-    })
+    return this.#run(() => [check(WidgetId, widget), check(Cluster, cluster)] as const).then(
+      ([id, value]) => this.#patchMap('clusters', Cluster, id, value, at),
+    )
   }
 
   /** What the shell last reported; null until it has. */
-  async monitors(): Promise<Monitors | null> {
-    const parsed = Monitors.safeParse(await this.#read('monitors'))
-    return parsed.success ? parsed.data : null
+  monitors(): Promise<Monitors | null> {
+    return this.#run((tx) => readMonitors(readSync(tx, 'monitors')))
   }
 
-  async setMonitors(report: unknown, at = new Date()): Promise<Monitors> {
-    const value: Monitors = { ...check(MonitorsReport, report), updatedAt: at.toISOString() }
-    await this.#write('monitors', value, at)
-    return value
+  setMonitors(report: unknown, at = new Date()): Promise<Monitors> {
+    return this.#run((tx) => {
+      const r = check(MonitorsReport, report)
+      const value: Monitors = {
+        setup: r.setup,
+        monitors: r.monitors.map((m) => ({
+          ...m,
+          work: { w: round(m.work.w), h: round(m.work.h) },
+        })),
+        updatedAt: at.toISOString(),
+      }
+      writeSync(tx, 'monitors', value, value.updatedAt)
+      return value
+    })
   }
 
-  async sizes(): Promise<Sizes> {
-    const parsed = Sizes.safeParse(await this.#read('sizes'))
-    return parsed.success ? parsed.data : {}
+  sizes(): Promise<Sizes> {
+    return this.#run((tx) => readMap(Size, readSync(tx, 'sizes')))
   }
 
   /** Rejects with a LayoutError, writing nothing, when the widget or size doesn't fit. */
   setSize(widget: string, size: unknown, at = new Date()): Promise<Size> {
-    return new Promise((resolve) => {
-      const value = check(Size, size)
-      this.#patchMap('sizes', Sizes, check(WidgetId, widget), value, at)
-      resolve(value)
-    })
+    return this.#run(() => [check(WidgetId, widget), check(Size, size)] as const).then(([id, s]) =>
+      this.#patchMap('sizes', Size, id, { w: round(s.w), h: round(s.h) }, at),
+    )
   }
 
-  async order(): Promise<string[]> {
-    const parsed = Order.safeParse(await this.#read('order'))
-    return parsed.success ? parsed.data : []
-  }
-
-  async setOrder(list: unknown, at = new Date()): Promise<string[]> {
-    const value = check(Order, list)
-    await this.#write('order', value, at)
-    return value
+  order(): Promise<string[]> {
+    return this.#run((tx) => readOrder(readSync(tx, 'order')))
   }
 
   /**
    * Tidies the given widgets (default: every widget with a reported size) for the setup the shell
-   * last reported, and saves the result. Throws NoMonitorsError before any write when there is none.
+   * last reported, and saves every place and the order. It reads and writes in one transaction, so
+   * a monitor report can't land in between, and a failure part-way saves none of it; a missing
+   * monitor report throws NoMonitorsError before any write. Locks are not touched.
    */
-  async tidy(widgets?: readonly string[], at = new Date()): Promise<TidyResult> {
-    const sizes = await this.sizes()
-    const result = tidy({
-      dock: await this.dock(),
-      monitors: await this.monitors(),
-      sizes,
-      clusters: await this.clusters(),
-      order: await this.order(),
-      widgets: widgets ?? Object.keys(sizes),
-    })
-    this.saveTidy(result, at)
-    return result
-  }
-
-  /**
-   * Saves a tidy: every place for its setup and the order, in one transaction, so a failure
-   * part-way saves none of it. Locks are not touched.
-   */
-  saveTidy(result: TidyResult, at = new Date()): void {
-    const updatedAt = at.toISOString()
-    const order = check(
-      Order,
-      result.places.map((p) => p.widget),
-    )
-    this.#db.orm.transaction(
-      (tx) => {
-        for (const p of result.places) {
-          const place = check(Position, {
-            setup: result.setup,
-            monitor: result.monitor,
-            x: p.x,
-            y: p.y,
-          })
-          tx.insert(layoutPositions)
-            .values({ widget: p.widget, ...place, updatedAt })
-            .onConflictDoUpdate({
-              target: [layoutPositions.setup, layoutPositions.widget],
-              set: { monitor: place.monitor, x: place.x, y: place.y, updatedAt },
-            })
-            .run()
-        }
-        tx.insert(settings)
-          .values({ owner: OWNER, key: 'order', value: order, updatedAt })
+  tidy(widgets?: readonly string[], at = new Date()): Promise<TidyResult> {
+    return this.#run((tx) => {
+      const sizes = readMap(Size, readSync(tx, 'sizes'))
+      const previous = readOrder(readSync(tx, 'order'))
+      const result = tidy({
+        dock: readDock(readSync(tx, 'dock')),
+        monitors: readMonitors(readSync(tx, 'monitors')),
+        sizes,
+        clusters: readMap(Cluster, readSync(tx, 'clusters')),
+        order: previous,
+        widgets: widgets ?? Object.keys(sizes),
+      })
+      const updatedAt = at.toISOString()
+      for (const p of result.places) {
+        const place = check(Position, {
+          setup: result.setup,
+          monitor: result.monitor,
+          x: p.x,
+          y: p.y,
+        })
+        tx.insert(layoutPositions)
+          .values({ widget: p.widget, ...place, updatedAt })
           .onConflictDoUpdate({
-            target: [settings.owner, settings.key],
-            set: { value: order, updatedAt },
+            target: [layoutPositions.setup, layoutPositions.widget],
+            set: { monitor: place.monitor, x: place.x, y: place.y, updatedAt },
           })
           .run()
-      },
-      { behavior: 'immediate' },
-    )
+      }
+      // This tidy's order first, then the rest of the last one, so a widget left out keeps its turn.
+      const placed = result.places.map((p) => p.widget)
+      const order = [...placed, ...previous.filter((w) => !placed.includes(w))]
+      writeSync(tx, 'order', order.slice(0, MAX_WIDGETS), updatedAt)
+      return result
+    })
   }
 }
