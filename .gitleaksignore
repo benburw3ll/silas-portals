@@ -9,3 +9,8 @@ af13dd69e0481b602751b7b716d75282586fbf34:.claude/skills/whoop-widget/SKILL.md:ge
 
 # The first version of this file (PR #7, branch only) quoted that same description text.
 497a0565eba7e5b86637e8e03a08c8c7a3cb87b6:.gitleaksignore:generic-api-key:4
+
+# #298's redaction test planted an invented value, assembled at runtime from short parts, next to
+# the word the generic-api-key rule looks for. Checked 2026-11-07: no secret. The next commit on
+# the branch renames it; this commit stays in the pull request branch's history, which CI scans.
+61f955ecde3498919013960a038d2ecd1392afc4:apps/core/test/log-redaction.test.ts:generic-api-key:12
