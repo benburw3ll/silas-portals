@@ -514,3 +514,8 @@ export const AutomationDryRun = z.object({
   }),
 })
 export type AutomationDryRun = z.output<typeof AutomationDryRun>
+
+/** What a choice param's `from` action answers, through POST /v1/actions/<name>. */
+export const ChoicesOutput = z.object({
+  output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
+})

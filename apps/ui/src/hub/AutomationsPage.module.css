@@ -155,6 +155,16 @@
   font-size: 12px;
 }
 
+.number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.number input[type='number'] {
+  width: 72px;
+}
+
 .textButton {
   padding: 0;
   border: none;

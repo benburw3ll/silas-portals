@@ -12,6 +12,7 @@ import {
   coreKey,
   useCoreGet,
 } from './api.ts'
+import { AutomationParams } from './AutomationParams.tsx'
 import {
   at,
   AUTOMATIONS,
@@ -43,6 +44,13 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
   const skips = Object.entries(a.skips).filter(([, n]) => n > 0)
   return (
     <div className={own.details}>
+      <AutomationParams
+        a={a}
+        onSaved={() => {
+          // A dry run from before the change no longer says what would happen.
+          dry.reset()
+        }}
+      />
       {skips.length > 0 && (
         <p className={own.meta}>
           Skipped: {skips.map(([r, n]) => `${skipText(r)} ${String(n)}`).join(' · ')}
