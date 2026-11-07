@@ -29,7 +29,8 @@ export interface CatalogEvent {
 
 export interface CatalogAction {
   name: string
-  label: string
+  /** The short name the hub shows; null when the contract has none. */
+  label: string | null
   description: string
   input: JsonSchema
   mutates: boolean
@@ -127,7 +128,7 @@ export class CatalogService {
         const may = d.on && hasMay({ contract }) ? await this.#mayFor(contract.name) : null
         return {
           name: contract.name,
-          label: contract.label,
+          label: contract.label ?? null,
           description: contract.description,
           input: toJsonSchema(contract.input, 'input'),
           mutates: contract.mutates,
