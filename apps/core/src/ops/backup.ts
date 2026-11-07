@@ -5,10 +5,18 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pino } from 'pino'
-import { BackupFormatError, exists, WrongKeyError } from '../backup/format.ts'
-import { KeyStoreError, keyStoreFor } from '../backup/keys.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { BackupFormatError, exists, keyIdOf, readHeader, WrongKeyError } from '../backup/format.ts'
+import { KeyStoreError, keyStoreFor, type KeyStore } from '../backup/keys.ts'
 import { decodeRecoveryKey, RecoveryKeyError } from '../backup/recovery-key.ts'
-import { AfterSwapError, restore, RestoreError, type RestoreReport } from '../backup/restore.ts'
+import {
+  AfterSwapError,
+  FinishRefusedError,
+  onCopy,
+  restore,
+  RestoreError,
+  type RestoreReport,
+} from '../backup/restore.ts'
 import { runBackup, workDirOf, type RunResult } from '../backup/run.ts'
 import { readFolder, writeFolder } from '../backup/settings.ts'
 import {
@@ -22,7 +30,7 @@ import type { Config } from '../config.ts'
 import { HomeInUseError } from '../home-lock.ts'
 import { parseBackupName } from '../db/backup.ts'
 import { CORE_MIGRATIONS } from '../db/sources.ts'
-import { resolvePaths } from '../paths.ts'
+import { resolvePaths, type Paths } from '../paths.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PluginRegistry } from '../plugins/registry.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
@@ -73,6 +81,7 @@ export function listBackups(
   return withDatabase(config, async (db) => {
     const paths = resolvePaths(config.home)
     const key = await masterKey(config)
+    const store = keyStoreFor(config)
     const folder = await readFolder(db)
     const places: ListedPlace[] = []
     const dirs = [
@@ -81,9 +90,24 @@ export function listBackups(
     ]
     for (const { place, dir } of dirs) {
       const snapshots: ListedSnapshot[] = []
-      for (const entry of await listSnapshots(dir, [key])) {
+      // The home's earlier keys too (#272): after a restore, its prerestore snapshot is under the
+      // key the home had before, kept in the keyring under its id.
+      let keys = [key]
+      let entries = await listSnapshots(dir, keys)
+      const kept = await keptKeys(
+        store,
+        entries.filter((e) => e.foreign).map((e) => e.keyId),
+      )
+      if (kept.length > 0) {
+        keys = [key, ...kept]
+        entries = await listSnapshots(dir, keys)
+      }
+      for (const entry of entries) {
+        const own = keys.find((k) => keyIdOf(k) === entry.keyId)
         const missing =
-          entry.manifest === null ? null : (await missingBlobs(dir, key, entry.manifest)).length
+          entry.manifest === null || own === undefined
+            ? null
+            : (await missingBlobs(dir, own, entry.manifest)).length
         snapshots.push({ ...entry, missing })
       }
       const plain =
@@ -94,6 +118,17 @@ export function listBackups(
     }
     return { folder, places }
   })
+}
+
+/** The keys the keyring keeps under these ids: the home's earlier ones. */
+async function keptKeys(store: KeyStore, ids: readonly (string | null)[]): Promise<Buffer[]> {
+  const found: Buffer[] = []
+  for (const id of new Set(ids)) {
+    if (id === null) continue
+    const key = await store.byId(id)
+    if (key !== null) found.push(key)
+  }
+  return found
 }
 
 /** A snapshot named by its path, or by its file name in the backup folder or the data home. */
@@ -128,9 +163,12 @@ export function verifyBackup(config: Config, arg: string): Promise<VerifyReport>
     await mkdir(workDir, { recursive: true })
     const stagingDir = join(workDir, `verify-${randomUUID()}`)
     try {
+      // Under this home's key, or an earlier one the keyring keeps under its id (#272).
+      const { keyId } = await readHeader(file)
+      const kept = keyId === keyIdOf(key) ? [] : await keptKeys(keyStoreFor(config), [keyId])
       const staged = await stageSnapshot({
         file,
-        keys: [key],
+        keys: [key, ...kept],
         stagingDir,
         migrations: [CORE_MIGRATIONS, ...new PluginRegistry(PLUGINS).migrationSources()],
         writeBlobs: false,
@@ -233,7 +271,7 @@ export function formatVerify(r: VerifyReport): string[] {
     `  made ${m.at} (${m.kind}) by version ${m.app}, build ${m.build}`,
     `  every chunk authenticated; database ${mb(m.database.bytes)}, matches its hash, ` +
       'passes integrity_check, not newer than this app',
-    `  ${String(r.secrets)} stored secrets, all open with this home's key`,
+    `  ${String(r.secrets)} stored secrets, all open with the key it was made with`,
     `  ${String(r.blobs)} of ${String(m.blobs.length)} portal files match their ids`,
   ]
   if (r.missing.length > 0) {
@@ -324,20 +362,40 @@ export function parseRestoreArgs(args: readonly string[]): RestoreArgs {
 }
 
 /**
+ * The backup folder as the home's database names it, read from a copy so the live files are never
+ * opened: null when there is none, or the database is damaged (a full path still finds it).
+ */
+async function folderOf(paths: Paths): Promise<string | null> {
+  return onCopy(paths, (file) => {
+    const sqlite = new DatabaseSync(file)
+    try {
+      const row = sqlite
+        .prepare("SELECT value FROM settings WHERE owner = 'core' AND key = 'backup.folder'")
+        .get()
+      const value = row === undefined ? null : (JSON.parse(String(row.value)) as unknown)
+      return typeof value === 'string' && value !== '' ? value : null
+    } finally {
+      sqlite.close()
+    }
+  }).catch(() => null)
+}
+
+/**
  * `cli backup restore`: puts a snapshot back, with core stopped (restore.ts). The key comes from
- * the keyring, or `typedKey` asks for the recovery key when the snapshot is another key's.
+ * the keyring, or `typedKey` asks for the recovery key when the snapshot is another key's. The
+ * live database is only read, never opened as core opens it: it may be the damaged thing this
+ * restore replaces. Tests pass `keys` to stand in for Credential Manager.
  */
 export async function restoreBackup(
   config: Config,
   args: RestoreArgs,
   typedKey: () => Promise<string | null>,
+  keys: KeyStore = keyStoreFor(config),
 ): Promise<RestoreReport & { file: string | null }> {
   const paths = resolvePaths(config.home)
   let file: string | null = null
   if (args.snapshot !== null && !(await exists(paths.restoreMarker))) {
-    const folder = (await exists(paths.db))
-      ? await withDatabase(config, readFolder).catch(() => null)
-      : null
+    const folder = (await exists(paths.db)) ? await folderOf(paths) : null
     file = await findSnapshot(config, args.snapshot, folder)
   }
   await mkdir(paths.home, { recursive: true })
@@ -345,7 +403,7 @@ export async function restoreBackup(
     const report = await restore({
       paths,
       file,
-      keys: keyStoreFor(config),
+      keys,
       typedKey: async () => {
         const text = await typedKey()
         if (text === null || text.trim() === '') return null
@@ -371,6 +429,7 @@ export async function restoreBackup(
     if (err instanceof AfterSwapError) {
       throw new CliError(`The data is restored, but ${why}. Run "cli doctor".`)
     }
+    if (err instanceof FinishRefusedError) throw new CliError(err.message)
     // After the marker the home is part way through the swap: finishing is the way on.
     if (await exists(paths.restoreMarker)) {
       throw new CliError(
@@ -394,19 +453,26 @@ export async function restoreBackup(
 
 /** What a restore did, and what the owner does next. */
 export function formatRestore(r: RestoreReport & { file: string | null }): string[] {
+  // A restore with no stored secret proves the key by the key id the database recorded: said
+  // plainly, never as "secrets open".
+  const proof =
+    r.secrets > 0
+      ? `${String(r.secrets)} stored secrets open with this home's key`
+      : "there is no stored secret to prove the key with; the database's recorded key id matches it"
   if (r.manifest === null) {
     return [
-      'Finished the interrupted restore. Start Silas Portals, then run "cli doctor".',
+      `Finished the interrupted restore: ${proof}.`,
       ...(r.replaced === null
         ? []
         : [`The replaced files are kept as they were in ${r.replaced}; delete it when happy.`]),
+      'Start Silas Portals, then run "cli doctor".',
     ]
   }
   const m = r.manifest
   const lines = [
     `Restored ${r.file ?? ''}: made ${m.at} (${m.kind}) by version ${m.app}.`,
-    `  ${String(r.secrets)} stored secrets open with this home's key, which is now the backup's; ` +
-      `${String(r.blobs)} of ${String(m.blobs.length)} portal files are back.`,
+    `  The home's key is now the backup's: ${proof}.`,
+    `  ${String(r.blobs)} of ${String(m.blobs.length)} portal files are back.`,
   ]
   if (r.leftOut.length > 0) {
     lines.push(`  ${String(r.leftOut.length)} portal files were left out (--partial).`)

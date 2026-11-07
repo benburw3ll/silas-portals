@@ -11,7 +11,10 @@ const FOLDER = { owner: 'core', key: 'backup.folder' } as const
 const STATUS = { owner: 'core', key: 'backup.status' } as const
 /** The key id of the master key this home's data is under; written at every start. */
 const KEY_ID = { owner: 'core', key: 'key.id' } as const
-/** When the recovery key was last shown, and which key it was: never the key itself. */
+/**
+ * When a copy of the recovery key last passed `cli recovery-key check`, and which key it was: never
+ * the key itself. The row keeps its first name ("exported"); only a passed check writes it (#272).
+ */
 const EXPORTED = { owner: 'core', key: 'recovery-key.exported' } as const
 
 /** Where a snapshot went: the owner's backup folder, or the data home's backups folder. */

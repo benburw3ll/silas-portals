@@ -72,7 +72,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm vitest run apps/core/test/empty-home.test.ts apps/core/test/home-lock.test.ts
+      - run: pnpm vitest run apps/core/test/empty-home.test.ts apps/core/test/home-lock.test.ts apps/core/test/restore.test.ts
 
   secrets:
     name: gitleaks (full history)

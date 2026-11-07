@@ -223,7 +223,11 @@ export function legacyLines(home: HomeReport | null, key: KeyReport | null): Leg
   return lines
 }
 
-/** The CLI's way in: every step, opening the database only if there is one. */
+/**
+ * The CLI's way in: every step. The database is opened only when the key step has work to do:
+ * not when this home's entry is in Credential Manager already, the usual case, so a damaged
+ * database doesn't stop every command here (#272).
+ */
 export async function adoptLegacyHomeForCli(
   config: Pick<Config, 'home' | 'localAppData' | 'keyProvider'>,
   keyring?: Keyring,
@@ -231,7 +235,10 @@ export async function adoptLegacyHomeForCli(
   const home = adoptLegacyHome(config.home, config.localAppData)
   const file = resolvePaths(config.home).db
   let key: KeyReport | null = null
-  if (config.keyProvider === 'keyring' && existsSync(file)) {
+  const present = async () =>
+    (await (keyring ?? credentialManager).get(KEYRING_SERVICE, keyringAccount(config.home))) !==
+    null
+  if (config.keyProvider === 'keyring' && existsSync(file) && !(await present())) {
     const db = openDatabase(file)
     try {
       key = await adoptLegacyKey({ ...config, db, keyring })
