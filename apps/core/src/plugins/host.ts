@@ -29,7 +29,7 @@ import {
 } from '../events/cause.ts'
 import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
-import type { Logger } from '../log.ts'
+import { errFields, type Logger } from '../log.ts'
 import { mayOf } from '../masters/masters.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
@@ -558,7 +558,8 @@ export class PluginHost {
           ? { ok: false, status: 504, error: 'timeout' }
           : { ok: false, status: 503, error: 'aborted' }
       }
-      this.#log.error({ err, action: name, ms: ms() }, 'action failed')
+      // A portal's or an outside service's error: its name, code and status, never its text.
+      this.#log.error({ err: errFields(err), action: name, ms: ms() }, 'action failed')
       return { ok: false, status: 500, error: 'action_failed' }
     }
   }

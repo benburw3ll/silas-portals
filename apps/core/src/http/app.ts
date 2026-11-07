@@ -9,7 +9,7 @@ import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
 import type { TelegramService } from '../telegram/service.ts'
 import type { LayoutStore } from '../layout/store.ts'
-import type { Logger } from '../log.ts'
+import { errFields, type Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { PortalSwitches } from '../plugins/switches.ts'
 import type { ProfileStore } from '../profile/store.ts'
@@ -153,7 +153,11 @@ export function createApp(deps: AppDeps): Hono {
 
   app.notFound((c) => c.json({ error: 'not_found' }, 404))
   app.onError((err, c) => {
-    deps.log.error({ err, method: c.req.method, path: c.req.path }, 'request failed')
+    // Its name, code and status only: an outside error's text can carry the owner's values.
+    deps.log.error(
+      { err: errFields(err), method: c.req.method, path: c.req.path },
+      'request failed',
+    )
     return c.json({ error: 'internal' }, 500)
   })
   return app
