@@ -185,6 +185,7 @@ describe("Hue's defaults (#160)", () => {
     await s.huePoll()
     const fired: number[] = []
     for (let m = -20; m <= -10; m++) {
+      await s.huePoll()
       await s.t.automations?.tick(clock)
       await s.settle()
       if (s.room().every(Boolean)) fired.push(m)

@@ -432,6 +432,31 @@ describe('hue.lightFor and hue.rooms (#160)', () => {
     expect([lamp().on, s.bridge.light('2').state.on]).toEqual([false, false])
   })
 
+  it('keeps the hold when the read-back fails, and the poll still ends it', async () => {
+    const bridge = fakeBridge()
+    bridge.light('1').state.on = false
+    // The bridge drops off the network right after the turn-on.
+    const plugin = huePlugin({
+      fetch: bridge.fetch,
+      sleep: () => {
+        bridge.down = true
+        return Promise.resolve()
+      },
+    })
+    const db = testDb(plugin.migrations)
+    const make = (n: number) => fakeContext({ secrets: secrets(), db, ...minutesOn(n) })
+    const lightFor = plugin.actions.find((a) => a.contract.name === 'hue.lightFor')
+    expect(await lightFor?.run({ roomId: '1', minutes: 5 }, make(0).ctx)).toMatchObject({
+      changed: true,
+    })
+    bridge.down = false
+    const poll = (n: number) => plugin.jobs.find((j) => j.name === 'hue.poll')?.run(make(n).job)
+    await poll(2)
+    expect(bridge.light('1').state.on).toBe(true)
+    await poll(5)
+    expect(bridge.light('1').state.on).toBe(false)
+  })
+
   it('lists rooms and zones as choices', async () => {
     const s = setup()
     expect(await s.action('hue.rooms').run({}, s.make().ctx)).toEqual({

@@ -22,7 +22,7 @@ export const roomOnAtSunset = defineAutomation({
   description: 'Around sunset, turns the chosen room on if every light is off.',
   spec: {
     trigger: { sun: 'sunset', offsetMinutes: { param: 'offset' } },
-    conditions: [{ latest: 'hue.updated', path: 'lightsOn', op: 'eq', value: 0 }],
+    conditions: [{ latest: 'hue.updated', path: 'lightsOn', op: 'eq', value: 0, maxAgeMinutes: 5 }],
     actions: [{ call: 'hue.apply', input: { kind: 'room', id: { param: 'room' }, on: true } }],
     params: {
       room: { type: 'choice', label: 'Room', from: 'hue.rooms' },

@@ -17,7 +17,7 @@ import {
   type AlertDef,
   type PluginContext,
 } from '@silas/sdk'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import {
@@ -71,6 +71,8 @@ const SCENE_BUTTONS = 12
  * hue.updated at most 5 minutes old" means the bridge was read lately, not that a light changed.
  */
 const HEARTBEAT_MS = 60_000
+/** How long a hold hue.lightFor hasn't read back yet is left to that call (it runs in seconds). */
+const PENDING_MS = 60_000
 
 /** The lights of a room that are on now, with their brightness: what a hold compares. */
 function onLights(
@@ -86,7 +88,11 @@ function onLights(
 }
 
 /** Whether a room still shows what a hold set: the same lights on, at the same brightness. */
-function sameLights(now: Record<string, number | null>, held: Record<string, number | null>) {
+function sameLights(
+  now: Record<string, number | null>,
+  held: Record<string, number | null> | null,
+): boolean {
+  if (held === null) return false
   const a = Object.keys(now)
   const b = Object.keys(held)
   return a.length === b.length && a.every((id) => id in held && held[id] === now[id])
@@ -248,6 +254,20 @@ export function huePlugin(opts: HueOptions = {}) {
     for (const h of rows) {
       const g = groups[h.room]
       const mine = and(eq(holds.room, h.room), eq(holds.until, h.until))
+      if (h.lights === null) {
+        // A hold hue.lightFor wrote before turning the room on, and never read back (it failed
+        // or core stopped): left alone while that call may still run, then it takes what the
+        // room shows, or goes when nothing came on.
+        if (now - Date.parse(h.createdAt) < PENDING_MS) continue
+        const lit = g === undefined ? {} : onLights(g, lights)
+        if (Object.keys(lit).length === 0) await ctx.db.delete(holds).where(mine)
+        else
+          await ctx.db
+            .update(holds)
+            .set({ lights: lit })
+            .where(and(mine, isNull(holds.lights)))
+        continue
+      }
       if (g === undefined || !sameLights(onLights(g, lights), h.lights)) {
         await ctx.db.delete(holds).where(mine)
         ctx.log.info({ room: h.room }, 'hold dropped: the room was changed')
@@ -648,10 +668,13 @@ export function huePlugin(opts: HueOptions = {}) {
         // Still as this plugin left it: a second call extends the hold, never shortens it.
         if (held !== undefined && Object.keys(lit).length > 0 && sameLights(lit, held.lights)) {
           const later = held.until > until ? held.until : until
-          await ctx.db
+          const kept = await ctx.db
             .update(holds)
             .set({ until: later })
             .where(and(eq(holds.room, roomId), eq(holds.until, held.until)))
+            .returning({ room: holds.room })
+          // The poll ended it meanwhile: nothing is held now.
+          if (kept.length === 0) return { changed: false, extended: false, until: null }
           ctx.log.info({ room: roomId, minutes: mins }, 'hold extended')
           return { changed: false, extended: true, until: later }
         }
@@ -661,26 +684,42 @@ export function huePlugin(opts: HueOptions = {}) {
         if (brightness !== undefined) {
           body.bri = Math.max(1, Math.min(254, Math.round(brightness * 2.54)))
         }
-        const error = await bridge.put(`/groups/${roomId}/action`, body)
-        if (error !== null) throw new ActionError('bridge_refused', error, 422)
+        // The hold is written first, so a room this turns on always has one, even if core stops
+        // right after; the poll fills in a hold that was never read back (endHolds).
+        const mine = and(eq(holds.room, roomId), eq(holds.until, until))
+        const row = { room: roomId, until, lights: null, createdAt: ctx.now().toISOString() }
+        await ctx.db.insert(holds).values(row).onConflictDoUpdate({ target: holds.room, set: row })
+        let error: string | null
+        try {
+          error = await bridge.put(`/groups/${roomId}/action`, body)
+        } catch (err) {
+          await ctx.db.delete(holds).where(mine)
+          throw err
+        }
+        if (error !== null) {
+          await ctx.db.delete(holds).where(mine)
+          throw new ActionError('bridge_refused', error, 422)
+        }
         await sleep(VERIFY_MS)
-        const set = onLights(g, await bridge.lights())
+        let set: Record<string, number | null>
+        try {
+          set = onLights(g, await bridge.lights())
+        } catch (err) {
+          if (!(err instanceof ActionError)) throw err
+          // Not read back: the hold stays, and the poll reads the room for it.
+          ctx.log.warn({ room: roomId }, 'room held on, not read back yet')
+          return { changed: true, extended: false, until }
+        }
         if (Object.keys(set).length === 0) {
           // Nothing came on (every light unreachable): nothing to hold.
+          await ctx.db.delete(holds).where(mine)
           await refresh(ctx)
           return { changed: false, extended: false, until: null }
         }
-        const row = { room: roomId, until, lights: set, createdAt: ctx.now().toISOString() }
-        try {
-          await ctx.db
-            .insert(holds)
-            .values(row)
-            .onConflictDoUpdate({ target: holds.room, set: row })
-        } catch (err) {
-          // Without its hold nothing would turn the room off: put it back off, then fail.
-          await bridge.put(`/groups/${roomId}/action`, { on: false }).catch(() => null)
-          throw err
-        }
+        await ctx.db
+          .update(holds)
+          .set({ lights: set })
+          .where(and(mine, isNull(holds.lights)))
         ctx.log.info(
           { room: roomId, minutes: mins, lights: Object.keys(set).length },
           'room held on',

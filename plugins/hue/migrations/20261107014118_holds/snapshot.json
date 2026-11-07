@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "e91ed5b1-c5ea-4dad-b04d-3e24077653d7",
+  "id": "98823d38-c4ff-4bd2-ac59-c7f57431cc11",
   "prevIds": [
     "a2b559bd-49ae-4ca6-bcd8-3289907adab9"
   ],
@@ -38,7 +38,7 @@
       "table": "hue_holds",
       "name": "lights",
       "type": "text",
-      "notNull": true,
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,

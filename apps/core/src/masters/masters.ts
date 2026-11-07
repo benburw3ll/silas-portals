@@ -105,11 +105,12 @@ export function mayOf(input: {
 }
 
 /**
- * The actions the owner sets a `may` for: Silas's tools, and every action an automation may call
+ * The actions the owner sets a `may` for: Silas's tools, and every write an automation may call
  * (`automatable`, #109), since the host asks `may` before an automation's write (#160).
  */
-const hasMay = (a: { contract: { tool: boolean; automatable?: boolean } }): boolean =>
-  a.contract.tool || a.contract.automatable === true
+const hasMay = (a: {
+  contract: { tool: boolean; mutates: boolean; automatable?: boolean }
+}): boolean => a.contract.tool || (a.contract.mutates && a.contract.automatable === true)
 
 /** A change the master can't take: the message names the field. */
 export class MasterSettingError extends Error {
@@ -243,7 +244,10 @@ export class MasterStore {
     }
     const actions = new Set(plugin.actions.filter(hasMay).map((a) => a.contract.name))
     for (const [action, level] of Object.entries(patch.may ?? {})) {
-      if (!actions.has(action)) throw new MasterSettingError(`"${action}" isn't one of its tools`)
+      if (!actions.has(action))
+        throw new MasterSettingError(
+          `"${action}" isn't one of its tools or the writes an automation may call`,
+        )
       next.may = without(next.may, action)
       if (level !== null) next.may[action] = level
     }
