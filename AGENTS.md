@@ -98,6 +98,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 - The label `codex` marks an issue a one-off Codex can do alone; `codex: claimed` means Codex is working on it. Codex branches are `codex/<issue>-<slug>`.
 - Claude sessions never take an issue labelled `codex` and never touch a `codex/` branch. Only the owner moves an issue between Claude and Codex, by changing the label and the Agent field.
 - Each such issue carries a "For Codex" section with its scope, files and done criteria. Codex follows it and this file.
+- Codex works through the `silas-story` skill (`docs/codex/silas-story/`): one issue per run, one pull request, no merge, and a report block the owner pastes back to Claude. Only Codex installs it, into its own skills folder (`Copy-Item -Recurse -Force docs\codex\silas-story "$HOME\.codex\skills\"`); Claude never loads it. Claude reviews and merges the finished pull request, applies the report's "For Claude to update" with the scribe, and still never pushes to a `codex/` branch.
 - `codex-safe` is advisory: a small, independent, well-specified one-off the owner may hand to Codex later. The Agent stays Claude and Claude may still take it; only the owner moves it (the `codex` label and Agent Codex), and an active claim, branch or PR is respected.
 
 ## Platform
