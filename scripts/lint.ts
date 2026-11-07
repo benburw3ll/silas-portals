@@ -3,7 +3,9 @@
 // process for the whole repo outgrew even an 8 GB heap at its eleventh plugin (#200). The plugins
 // are linted a few at a time, each batch in a process of its own, and everything else in one
 // more. Options are passed on to every run (`pnpm lint --fix`); given files or folders
-// (`pnpm lint plugins/hue`), it lints just those, in one run.
+// (`pnpm lint plugins/hue`), it lints just those, in one run. `--part 2/4` does every fourth run,
+// starting with the second: CI lints the parts side by side, and parts 1/n to n/n together are
+// every run (#273).
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -13,6 +15,19 @@ const repo = fileURLToPath(new URL('..', import.meta.url))
 const PLUGINS_PER_RUN = 4
 
 const args = process.argv.slice(2)
+let part = 1
+let parts = 1
+const partAt = args.indexOf('--part')
+if (partAt !== -1) {
+  const match = /^(\d+)\/(\d+)$/.exec(args[partAt + 1] ?? '')
+  if (!match || Number(match[1]) < 1 || Number(match[1]) > Number(match[2])) {
+    console.error('--part takes k/n, with 1 <= k <= n')
+    process.exit(2)
+  }
+  part = Number(match[1])
+  parts = Number(match[2])
+  args.splice(partAt, 2)
+}
 /** An argument that names a file or folder, not an option or an option's value. */
 const isPath = (arg: string) => !arg.startsWith('-') && existsSync(resolve(repo, arg))
 
@@ -30,7 +45,7 @@ else {
 }
 
 let failed = false
-for (const run of runs) {
+for (const run of runs.filter((_, i) => i % parts === part - 1)) {
   const eslint = [
     '--max-old-space-size=8192',
     'node_modules/eslint/bin/eslint.js',

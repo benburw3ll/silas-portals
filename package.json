@@ -22,7 +22,8 @@
     "dev:fixture": "node scripts/dev-fixture.ts",
     "desktop": "node scripts/desktop.ts",
     "silas": "node apps/core/src/cli.ts",
-    "check": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && node scripts/check-old-name.ts && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    "check:static": "node scripts/gen-plugins.ts --check && node scripts/check-plugins.ts && node scripts/check-personal.ts && node scripts/check-old-name.ts && pnpm format:check",
+    "check": "pnpm check:static && pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "catalog:",
