@@ -1249,7 +1249,10 @@ function ConfirmBlock({
   confirm: { id: number; title: string; change: string; detail: string }
 }) {
   const client = useCore()
+  const queryClient = useQueryClient()
   const press = useMutation<string, CoreError, 'confirm' | 'cancel'>({
+    // The rules changed: the page's settings are read again, so a later Save can't undo it.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(VIEW) }),
     mutationFn: async (button) =>
       (
         await client.request('POST', `/v1/confirms/${String(confirm.id)}/press`, ConfirmPressed, {

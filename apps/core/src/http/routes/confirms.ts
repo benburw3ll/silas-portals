@@ -12,6 +12,8 @@ const STATUS = {
   not_pending: 409,
   unknown_button: 400,
 } as const
+/** A button the question doesn't have reads as a bad body. */
+const CODE = { unknown_button: 'invalid_input' } as const
 
 /** How long a hub press may run: a rule change is one settings write. */
 const PRESS_MS = 30_000
@@ -48,7 +50,8 @@ export function confirmRoutes(confirms: ConfirmService): Hono<{ Variables: AuthV
       return c.json({ result })
     } catch (err) {
       if (!(err instanceof ConfirmPressError)) throw err
-      return c.json({ error: err.code }, STATUS[err.code])
+      const error = err.code === 'unknown_button' ? CODE.unknown_button : err.code
+      return c.json({ error }, STATUS[err.code])
     }
   })
 

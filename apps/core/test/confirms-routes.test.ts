@@ -60,7 +60,11 @@ describe('/v1/confirms (#290)', () => {
     // The old command's question: as if it didn't exist, from the hub.
     const commandId = Number(/^wc:(\d+):/.exec(run?.callback_data ?? '')?.[1])
     expect((await press(commandId, 'run')).status).toBe(404)
-    expect((await press(asked, 'nope')).status).toBe(400)
+    const nope = await press(asked, 'nope')
+    expect([nope.status, ((await nope.json()) as { error: string }).error]).toEqual([
+      400,
+      'invalid_input',
+    ])
     expect(
       (await t.call('POST', `/v1/confirms/${String(asked)}/press`, { token: t.admin, body: {} }))
         .status,
@@ -86,6 +90,22 @@ describe('/v1/confirms (#290)', () => {
     })
     expect([res.status, await res.json()]).toEqual([409, { error: 'expired' }])
     expect(t.assistant.store.get().rules[2]?.text).toBe('Zorbulon answers in haiku.')
+  })
+})
+
+describe('a hub Cancel (#290)', () => {
+  it('answers the cancelled line and changes nothing', async () => {
+    const t = await app()
+    const out = await t.host.call('assistant.rules', { action: 'remove', id: '3' })
+    const id = (out as { output: { confirm: { id: number } } }).output.confirm.id
+    const res = await t.call('POST', `/v1/confirms/${String(id)}/press`, {
+      token: t.admin,
+      body: { button: 'cancel' },
+    })
+    expect(await res.json()).toEqual({ result: '✖ Cancelled. Nothing ran.' })
+    expect(t.assistant.store.get().rules[2]?.text).toBe('Zorbulon answers in haiku.')
+    const list = await t.call('GET', '/v1/confirms', { token: t.admin })
+    expect(await list.json()).toEqual({ pending: [] })
   })
 })
 
