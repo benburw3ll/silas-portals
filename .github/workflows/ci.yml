@@ -224,11 +224,12 @@ jobs:
   # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
   # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
   # unchanged lock shows on the next merge. It is advisory for now: once its first run is clean, add it to
-  # `check`'s `needs` above.
+  # `check`'s `needs` above. `!cancelled()` keeps it running on main when `changes` fails there
+  # (its paths filter cannot fetch the previous commit of a private repo without credentials).
   rust-advisories:
     name: cargo deny advisories
     needs: changes
-    if: needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: ${{ !cancelled() && (needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
