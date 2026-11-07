@@ -153,6 +153,8 @@ export interface EditMessage {
   message_id: number
   text: string
   parse_mode?: 'HTML'
+  /** New buttons (/rules' list after a switch, #290); without it, the buttons go. */
+  reply_markup?: { inline_keyboard: Button[][] }
 }
 
 /** Telegram answered `ok: false` (or not at all as JSON); `code` is its error_code, such as 409. */

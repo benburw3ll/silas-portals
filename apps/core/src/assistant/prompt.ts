@@ -98,6 +98,10 @@ export const REMEMBER = `"Remember …" asks you to keep a fact, not to follow a
 /** The hint that goes with REMEMBER while the rules tool is on: it names the tool, so it drops out with it. */
 export const FROM_NOW_ON = `If {owner} says "remember …" but means a standing instruction, say that "from now on …" saves it as a rule with ${toolName(RULES_ACTION)}.`
 
+/** Changing and removing a rule (#290): in the prompt while the rules tool is on. */
+export const CHANGE_RULE = `"Change the rule about …" is ${toolName(RULES_ACTION)} edit, and "drop …" or "forget the rule about …" is ${toolName(RULES_ACTION)} remove: list the rules first to find the one, and when none or more than one matches, show {owner} the numbered rules and ask which.`
+export const RULE_PREVIEW = `${toolName(RULES_ACTION)} edit and remove never change a rule by themselves: they show {owner} a preview with Confirm and Cancel, and the rule changes only when {owner} presses Confirm. Say so, and never claim it changed before that.`
+
 /**
  * The explicit path and the inbox stay apart (#148): what the owner asks for is never a
  * proposal. In the prompt while the propose tool is offered.
@@ -119,6 +123,8 @@ export const CORE_RULES: readonly string[] = [
   EXPLICIT_RULES,
   REMEMBER,
   FROM_NOW_ON,
+  CHANGE_RULE,
+  RULE_PREVIEW,
   EXPLICIT_PATH,
 ]
 

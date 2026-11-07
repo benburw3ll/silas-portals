@@ -111,6 +111,38 @@ export class AssistantStore {
     return rule
   }
 
+  /**
+   * Changes a rule's text (#290), keeping its id, source, switch and date. Only the confirmed
+   * `rule-change` question calls it. The same limits as addRule.
+   */
+  async editRule(id: string, text: string): Promise<Rule> {
+    const s = this.get()
+    const t = oneLine(text).slice(0, MAX_RULE_LEN)
+    if (t === '') throw new ActionError('empty_rule', 'Empty rule')
+    const r = s.rules.find((x) => x.id === id)
+    if (r === undefined) throw new ActionError('unknown_rule', `No rule "${id}".`)
+    const rule = { ...r, text: t }
+    await this.update({ rules: s.rules.map((x) => (x === r ? rule : x)) })
+    return rule
+  }
+
+  /**
+   * Removes a rule (#290); a built-in one is switched off instead, and the answer says so. Only
+   * the confirmed `rule-change` question calls it.
+   */
+  async removeRule(id: string): Promise<{ rule: Rule; removed: boolean; note?: string }> {
+    const s = this.get()
+    const r = s.rules.find((x) => x.id === id)
+    if (r === undefined) throw new ActionError('unknown_rule', `No rule "${id}".`)
+    if (r.from === 'default') {
+      const rule = { ...r, on: false }
+      await this.update({ rules: s.rules.map((x) => (x === r ? rule : x)) })
+      return { rule, removed: false, note: 'A built-in rule is switched off, not removed.' }
+    }
+    await this.update({ rules: s.rules.filter((x) => x !== r) })
+    return { rule: r, removed: true }
+  }
+
   async #write(next: AssistantSettings, at: Date): Promise<void> {
     const updatedAt = at.toISOString()
     await this.#db.orm

@@ -46,6 +46,7 @@ import {
   type Reply,
 } from './format.ts'
 import type { ProposalTelegram } from './proposals.ts'
+import { askRuleChange, type TurnConfirm } from '../assistant/rule-change.ts'
 import {
   fetchPhoto,
   PHOTO_FAILED_LINE,
@@ -94,6 +95,19 @@ interface LogName {
 const TYPING_EVERY_MS = 4500
 
 const WHERE = 'You can also edit them in the hub: open it from the tray, then Assistant.'
+
+/** A rule's buttons under /rules (#290): "wb:rule:<id>:on|off|rm", within Telegram's 64 bytes. */
+const RULE_CALLBACK = `${CORE_CALLBACK}rule:`
+const RULE_PRESS = /^wb:rule:([\w-]{1,40}):(on|off|rm)$/
+const MAX_RULE_BUTTONS = 20
+
+/** A question a tool left (#290): the proposal layout without "Why", and its buttons. */
+const confirmReply = (c: TurnConfirm): Reply => ({
+  text: [`<b>${esc(c.title)}</b>`, `Change: ${esc(c.change)}`, `<i>${esc(c.detail)}</i>`].join(
+    '\n',
+  ),
+  buttons: c.buttons,
+})
 
 const UNKNOWN_COMMAND = 'Unknown command. /help lists what I can do.'
 const UNKNOWN_BUTTON = 'That button no longer works. /help lists what I can do.'
@@ -677,6 +691,15 @@ export class TelegramDispatch {
     late = false,
   ): Promise<void> {
     const message = update.callback_query?.message
+    if (data.startsWith(RULE_CALLBACK)) {
+      const t0 = performance.now()
+      try {
+        await this.#rulePress(chat, message, data, late)
+      } catch (err) {
+        await this.#failed(chat, { command: 'rule', via: 'button' }, err, t0, signal)
+      }
+      return
+    }
     if (data.startsWith(CORE_CALLBACK)) {
       // Core's own buttons, and plugins', carry a command: "wb:/rules".
       const command = data.slice(CORE_CALLBACK.length)
@@ -873,6 +896,8 @@ export class TelegramDispatch {
       })
       const held = result.held ?? []
       if (held.length > 0) after.push(await this.#heldQuestion(held, late))
+      // A rule's edit or removal waits for Confirm (#290): its preview, with the buttons.
+      for (const c of result.confirms ?? []) after.push(confirmReply(c))
       return { text: md2html(result.text) }
     } finally {
       clearInterval(timer)
@@ -924,9 +949,84 @@ export class TelegramDispatch {
       return { text: `No rules yet. Say "from now on …" to teach me one. ${WHERE}` }
     }
     const list = rules.map((r, i) => `${r.on ? '✅' : '⏸'} ${String(i + 1)}. ${esc(r.text)}`)
+    // Per rule, a switch and Remove (#290), for the first 20; the rest are in the hub.
+    const buttons = rules.slice(0, MAX_RULE_BUTTONS).map((r, i) => {
+      const n = String(i + 1)
+      return [
+        {
+          text: r.on ? `⏸ ${n} Off` : `▶ ${n} On`,
+          callback_data: `${RULE_CALLBACK}${r.id}:${r.on ? 'off' : 'on'}`,
+        },
+        { text: `🗑 ${n} Remove`, callback_data: `${RULE_CALLBACK}${r.id}:rm` },
+      ]
+    })
+    const more =
+      rules.length > MAX_RULE_BUTTONS ? '\nThe buttons cover the first 20: more in the hub.' : ''
     return {
-      text: `<b>Your rules</b>\n${list.join('\n')}\nSay "from now on …" to teach me a new one. ${WHERE}`,
+      text: `<b>Your rules</b>\n${list.join('\n')}\nSay "from now on …" to teach me a new one. ${WHERE}${more}`,
+      ...(this.#confirms === null ? {} : { buttons }),
     }
+  }
+
+  /**
+   * A press of a rule's button under /rules (#290): On and Off apply at once and the list is
+   * edited; Remove asks the same Confirm question as Silas's tool. The id in the data is checked
+   * against the list now, so a stale list can't switch another rule. A press made while core was
+   * away runs nothing.
+   */
+  async #rulePress(
+    chat: number,
+    message: TgMessage | undefined,
+    data: string,
+    late: boolean,
+  ): Promise<void> {
+    const m = RULE_PRESS.exec(data)
+    const store = this.#assistant.store
+    const rule = m === null ? undefined : store.get().rules.find((r) => r.id === m[1])
+    if (m === null || rule === undefined) {
+      await deliver(
+        this.#client,
+        chat,
+        { text: 'That rule is gone. Send /rules again.' },
+        this.#log,
+      )
+      return
+    }
+    if (late) {
+      const text = 'You pressed that while I was away, so nothing changed. Send /rules again.'
+      await deliver(this.#client, chat, { text }, this.#log)
+      return
+    }
+    const op = m[2] ?? ''
+    this.#log.info({ id: rule.id, op }, 'rule button')
+    if (op === 'rm') {
+      if (this.#confirms === null) return
+      const { confirm } = await askRuleChange(this.#confirms, store, this.#log, 'remove', rule.id)
+      await deliver(this.#client, chat, confirmReply(confirm), this.#log)
+      return
+    }
+    await store.setRule(rule.id, op === 'on')
+    const list = this.#rules()
+    if (message === undefined) {
+      await deliver(this.#client, chat, list, this.#log)
+      return
+    }
+    const markup =
+      list.buttons === undefined ? {} : { reply_markup: { inline_keyboard: list.buttons } }
+    await this.#client
+      .editMessage(
+        {
+          chat_id: chat,
+          message_id: message.message_id,
+          text: list.text,
+          parse_mode: 'HTML',
+          ...markup,
+        },
+        false,
+      )
+      .catch((err: unknown) => {
+        this.#log.warn({ error: errorName(err) }, 'could not edit the rules list')
+      })
   }
 
   /**

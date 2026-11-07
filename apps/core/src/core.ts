@@ -16,6 +16,8 @@ import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
 import { AssistantStore } from './assistant/store.ts'
+import { registerRuleChange } from './assistant/rule-change.ts'
+import { ConfirmService } from './confirm/service.ts'
 import type { TelegramClient } from './telegram/client.ts'
 import type { TelegramService } from './telegram/service.ts'
 import { syncMenu, type MenuSync } from './telegram/menu.ts'
@@ -261,6 +263,15 @@ async function startLocked(
     )
     telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     telegramStore = new TelegramStore(db)
+    // Core's questions (#86): Telegram's buttons, and the hub's presses and Silas's rule changes
+    // (#290), all through the one service.
+    const confirms = new ConfirmService({
+      db,
+      client: telegramClient,
+      log,
+      owner: async () => (await telegramStore.get()).chatId,
+    })
+    registerRuleChange(confirms, assistantStore, log)
     alerts = new AlertService({
       defs: [...registry.alerts, BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
       db,
@@ -293,7 +304,12 @@ async function startLocked(
       alerts,
       proposals,
       extraActions: [
-        new AssistantActions({ store: assistantStore, assistant: () => assistant, proposals }),
+        new AssistantActions({
+          store: assistantStore,
+          assistant: () => assistant,
+          proposals,
+          ruleChanges: { confirms, log },
+        }),
       ],
       audit,
       // Read afresh for each call, like the assistant does per message (ADR-0025).
@@ -344,6 +360,7 @@ async function startLocked(
       alerts,
       daily,
       proposals,
+      confirms,
     })
 
     const own = [

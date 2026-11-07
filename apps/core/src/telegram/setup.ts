@@ -52,12 +52,15 @@ export function createTelegram(deps: {
   proposals?: ProposalService
   /** The questions' and proposals' clock; the real one unless a test says. */
   now?: () => Date
+  /** Core's questions (#290: core builds them, so the hub and the tools reach them too). */
+  confirms?: ConfirmService
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
   // Core asks before it acts on an old message (#86); held tool calls run through the host.
   const now = deps.now === undefined ? {} : { now: deps.now }
-  const confirms = new ConfirmService({ db: deps.db, client, log: deps.log, ...now })
+  const confirms =
+    deps.confirms ?? new ConfirmService({ db: deps.db, client, log: deps.log, ...now })
   confirms.on(
     HELD_KIND,
     heldHandler({

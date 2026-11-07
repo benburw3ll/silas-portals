@@ -40,6 +40,8 @@ import {
 import { createApp } from '../src/http/app.ts'
 import { automationKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
+import { registerRuleChange } from '../src/assistant/rule-change.ts'
+import { ConfirmService } from '../src/confirm/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
@@ -201,6 +203,8 @@ export interface TestApp {
   /** The automations engine and its delivery, when the test asked for them (#109). */
   automations?: AutomationEngine
   delivery?: Delivery
+  /** Core's questions (#86, #290), on the test's clock. */
+  confirms: ConfirmService
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
   proposals: ProposalService
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
@@ -262,6 +266,15 @@ export async function testApp(
   const assistantStore = await AssistantStore.open(db, log, () => dayKey(new Date(), 'UTC'))
   const fakeTelegram = new FakeTelegramClient()
   const telegramStore = new TelegramStore(db)
+  // Core's questions, shared by Telegram, the hub and Silas's rule changes (#290).
+  const confirms = new ConfirmService({
+    db,
+    client: fakeTelegram,
+    log,
+    owner: async () => (await telegramStore.get()).chatId,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
+  registerRuleChange(confirms, assistantStore, log)
   const alerts: AlertService = new AlertService({
     defs:
       opts.automations === true
@@ -298,7 +311,12 @@ export async function testApp(
     alerts,
     proposals,
     extraActions: [
-      new AssistantActions({ store: assistantStore, assistant: () => assistant, proposals }),
+      new AssistantActions({
+        store: assistantStore,
+        assistant: () => assistant,
+        proposals,
+        ruleChanges: { confirms, log },
+      }),
     ],
     // The owner's `may`, read afresh as core does (#160: an automation's write needs `auto`).
     ownerMay: async (action) => {
@@ -364,6 +382,7 @@ export async function testApp(
     alerts,
     daily,
     proposals,
+    confirms,
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   const app = createApp({
@@ -423,6 +442,7 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations }),
     ...(delivery === undefined ? {} : { delivery }),
     proposals,
+    confirms,
     fakeTelegram,
     admin,
     call,
