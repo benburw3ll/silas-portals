@@ -1,15 +1,15 @@
 # Meal
 
-The coach's meal plan as a checklist for the meal day in progress: meals with their foods and amounts, supplement and medication pins on their own schedules, the training split as chips, the week as a grid, End day, and the streak of perfect days. Claude can read a new plan from the coach's PDF, change the plan from a plain-language request, and answer questions about adherence. It ports v0.1's meal widget and its hub tools.
+The coach's meal plan as a checklist for the meal day in progress: meals with their foods and amounts, supplement and medication pins on their own schedules, the training split as chips, a strip of the week, and the streak of perfect days. A History tab shows the last four weeks. The meal day follows the calendar: it turns at 04:00, and the day before is logged then. Claude can read a new plan from the coach's PDF, change the plan from a plain-language request, and answer questions about adherence. It ports v0.1's meal widget and its hub tools.
 
 ## Data
 
 All in core's database (ADR-0013):
 
 - **`meal_plan_versions`:** every plan the owner has had, newest last (v0.1's `meal-plan.json` and its `.bak` copies). The plan's items and pins carry short ids, so a tick follows its item when it moves to another meal or survives an AI edit; v0.1 matched ticks by their text.
-- **`meal_state`:** the week in progress (its Monday), the meal day in progress (`cur`, which only moves on End day), the split chips, what was trained today, and v0.1's window place (kept for the tracker export).
+- **`meal_state`:** the week in progress (its Monday), the meal day in progress (`cur`: the calendar's, turning at 04:00, or the next day after End day), the split chips, what was trained today, and v0.1's window place (kept for the tracker export).
 - **`meal_checks`:** the week's ticks by day and item id, with the local time of each, unticked cells included, as v0.1 keeps them. A v0.1 tick whose item the plan no longer has keeps its text (`legacy:<Group>|<Item>`).
-- **`meal_history`:** one record per ended day, v0.1's `meal-history.jsonl` lines.
+- **`meal_history`:** one record per ended day, v0.1's `meal-history.jsonl` lines. A day the calendar ended carries `auto: true`; a day with nothing ticked isn't logged, so it reads as not tracked.
 - **`meal_perfect`:** the perfect days the streak counts.
 
 ## Actions
@@ -24,7 +24,9 @@ All in core's database (ADR-0013):
 | `meal.edit_plan`   | no   | v0.1's `meal_edit_plan`: Claude changes the plan from a request, one edit at a time (widget, `/plan`).    |
 | `meal.end_day`     | yes  | v0.1's `meal_end_day`: logs the day (perfect or not), moves on, and rolls the week over after Sunday.     |
 | `meal.ask`         | no   | v0.1's `meal_ask`: Claude answers over the plan, the last 120 ended days and the week (Ask panel).        |
+| `meal.clear_week`  | yes  | Unticks the whole week in progress; history isn't touched (the widget's ⋯ menu, with a second tap).       |
 | `meal.dashboard`   | no   | What the widget shows.                                                                                    |
+| `meal.recent`      | no   | The History tab: four weeks day by day (perfect, partial, missed, not tracked) and a few stats.           |
 | `meal.toggle`      | no   | Ticks or unticks one cell of the week.                                                                    |
 | `meal.split`       | no   | Switches a split chip, or clears them ("reset"). When every chip is on, they start over, as in v0.1.      |
 | `meal.move`        | no   | Moves a food to another meal (drag and drop); its ticks go with it.                                       |
@@ -45,6 +47,7 @@ All three calls are Sonnet 5.5, charged to `core:meal` under the shared caps and
 - **Named events** (ADR-0026), not retained, with ids and never an item's text:
   - **`meal.checked`:** an item of the plan was ticked or unticked (`meal.check`, `/check` or the widget). `{ itemId, day, done, pinned, at }`: the item's id, the weekday (`Mon`…`Sun`), whether it's done now, whether it's a pinned item (a supplement or a medication) rather than a food, and when.
   - **`meal.dayEnded`:** the day in progress was ended (`meal.end_day` or `/endday`). `{ date, day, perfect, streak, at }`: its date and weekday, whether it was perfect, the streak after it, and when.
+- **`meal.turn_day`** (04:01, and on any read): moves the meal day on to the calendar's, logging the day left behind if anything on it was ticked. Before, the day only moved on End day, so one day nobody ended took every later tick.
 - **`meal.export`** (nightly and after each change): the three files in v0.1's shapes, in the owner's export folders if they set any.
 - **Commands, as v0.1's:** `/meal` (and `/meals`), `/check <item>`, `/endday`, and `/plan <change>` (and `/mealedit`).
 

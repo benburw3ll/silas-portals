@@ -4,6 +4,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
 import {
   dashboard as dashboardContract,
+  recent as recentContract,
   today as todayContract,
   type Dashboard,
 } from '../contract.ts'
@@ -103,9 +104,14 @@ describe('writing', () => {
     const s = await setup()
     expect(await s.run('meal.check', { item: 'chick' })).toEqual({
       ok: true,
-      result: 'Checked Chicken (6 oz) for Wed.',
+      result: 'Checked Chicken (6 oz) for Wed 2026-03-04.',
     })
     expect(cell(await s.dash(), 'Chicken (6 oz)', 'Wed')?.done).toBe(true)
+    // Ticking it again says so, with the day, so nobody mistakes an old tick for today's.
+    expect(await s.run('meal.check', { item: 'chick' })).toEqual({
+      ok: true,
+      result: 'Chicken (6 oz) was already ticked for Wed 2026-03-04; nothing changed.',
+    })
     await expect(s.run('meal.check', { item: 'fish oil' })).rejects.toMatchObject({
       message: "No item matching 'fish oil' due on Wed.",
     })
@@ -164,6 +170,52 @@ describe('writing', () => {
     expect(await s.run('meal.end_day', {})).toMatchObject({
       result: 'Ended Thu (2026-03-05). Perfect day: False. Streak: 0. Now on Fri.',
     })
+  })
+
+  it('follows the calendar: logs the day left behind, skips untracked days, shows them in History', async () => {
+    const s = await setup()
+    // Friday morning, nobody pressed End day on Wednesday (which has ticks) or Thursday.
+    const later = { now: new Date('2026-03-06T10:00:00.000Z') }
+    const d = await s.dash(later)
+    expect(d).toMatchObject({ week: '2026-03-02', cur: 'Fri', date: '2026-03-06', loggedDays: 2 })
+    const logged = await s.db.select().from(history)
+    expect(logged.map((r) => [r.date, (r.record as { auto?: boolean }).auto])).toEqual([
+      ['2026-03-02', undefined],
+      ['2026-03-04', true],
+    ])
+    const r = recentContract.output.parse(await s.run('meal.recent', {}, later))
+    const at = (date: string) => r.days.find((x) => x.date === date)?.state
+    expect([at('2026-03-02'), at('2026-03-03'), at('2026-03-04'), at('2026-03-05')]).toEqual([
+      'perfect',
+      'untracked',
+      'partial',
+      'untracked',
+    ])
+    expect([at('2026-03-06'), at('2026-03-07')]).toEqual(['today', 'future'])
+    expect(r.lately.map((x) => x.date)).toEqual(['2026-03-04', '2026-03-02'])
+  })
+
+  it('turns the day at 04:00, and a new week starts with no ticks', async () => {
+    const s = await setup()
+    // 03:00 on Monday still counts as Sunday; 05:00 is Monday of the next week.
+    expect(await s.dash({ now: new Date('2026-03-09T03:00:00.000Z') })).toMatchObject({
+      week: '2026-03-02',
+      cur: 'Sun',
+    })
+    const d = await s.dash({ now: new Date('2026-03-09T05:00:00.000Z') })
+    expect(d).toMatchObject({ week: '2026-03-09', cur: 'Mon' })
+    expect(d.groups.flatMap((g) => g.rows.flatMap((x) => x.cells)).some((c) => c.done)).toBe(false)
+  })
+
+  it('clears the week’s ticks without touching history', async () => {
+    const s = await setup()
+    expect(await s.run('meal.clear_week')).toEqual({
+      ok: true,
+      result: 'Cleared every tick for the week of 2026-03-02.',
+    })
+    const d = await s.dash()
+    expect(d.groups.flatMap((g) => g.rows.flatMap((x) => x.cells)).some((c) => c.done)).toBe(false)
+    expect(d.loggedDays).toBe(1)
   })
 
   it('rolls the week over after Sunday, and clears its ticks', async () => {
@@ -362,7 +414,7 @@ describe('Telegram commands, as v0.1’s', () => {
       '⬜ Oats (1 cup)',
     ])
     expect((await s.command('check').run('oats', ctx)).text).toBe(
-      '✅ Checked Oats (1 cup) for Wed.',
+      '✅ Checked Oats (1 cup) for Wed 2026-03-04.',
     )
     expect((await s.command('check').run('pizza', ctx)).text).toBe(
       "⚠️ No item matching 'pizza' due on Wed.",

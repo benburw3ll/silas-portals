@@ -79,8 +79,10 @@ describe('one brain: Silas thinks, its tools return data (#138)', () => {
     // A message about meals carries the meal portal's tools (#140).
     expect(offered(first)).toEqual(expect.arrayContaining(['meal_history', 'meal_change_plan']))
     for (const gone of ['meal_ask', 'meal_edit_plan']) expect(offered(first)).not.toContain(gone)
+    // The fixture's week is in the past, so the meal day has caught up with the calendar: the
+    // ticked day in progress was logged, and the streak ended with it.
     expect(resultsOf(second)).toEqual([
-      expect.objectContaining({ ok: true, days: 1, perfectDays: 1, streak: 2 }),
+      expect.objectContaining({ ok: true, days: 2, perfectDays: 1, streak: 0 }),
     ])
 
     expect(await ask('Swap the rice for quinoa.')).toMatchObject({
