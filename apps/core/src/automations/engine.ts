@@ -1100,7 +1100,10 @@ export class AutomationEngine {
     return { skips, lastSkipAt: pending.at.toISOString(), lastSkipReason: pending.reason }
   }
 
-  /** Makes an owner's automation, `core.<slug>`. Refused with every problem named. */
+  /**
+   * Makes an owner's automation, `core.<slug>`. Refused with every problem named. `source` is
+   * `proposal` for one the owner approved from the inbox (#148); the API's are `owner`.
+   */
   async create(input: {
     slug: string
     title: string
@@ -1108,6 +1111,7 @@ export class AutomationEngine {
     spec: unknown
     params?: Record<string, unknown>
     on?: boolean
+    source?: Exclude<AutomationSource, 'default'>
   }): Promise<AutomationView> {
     if (!OWNER_SLUG.test(input.slug)) {
       throw new AutomationError(['slug: lowerCamelCase or snake_case, like "porchLight"'])
@@ -1121,7 +1125,7 @@ export class AutomationEngine {
     await this.#store.insert({
       id,
       owner: 'core',
-      source: 'owner',
+      source: input.source ?? 'owner',
       title: input.title,
       description: input.description ?? '',
       spec,

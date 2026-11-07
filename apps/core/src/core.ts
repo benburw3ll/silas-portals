@@ -9,6 +9,9 @@ import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
+import { automationKind, ruleKind } from './proposals/appliers.ts'
+import { ProposalService } from './proposals/service.ts'
+import { ProposalStore } from './proposals/store.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
 import { ChatMemory } from './assistant/memory.ts'
@@ -77,6 +80,8 @@ export interface RunningCore {
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
+  /** The proposals inbox (#148). */
+  proposals: ProposalService
   /** Which portals are on in this home (#201); this core runs the ones that were as it started. */
   switches: PortalSwitches
   /** The build this core runs, and whether this is the first start on it (#191). */
@@ -173,6 +178,7 @@ async function startLocked(
   let daily: DailySummary
   let audit: CallAudit
   let automations: AutomationEngine
+  let proposals: ProposalService
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
@@ -302,6 +308,14 @@ async function startLocked(
       profile: () => profile.get(),
       log,
     })
+    // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
+    proposals = new ProposalService({ store: new ProposalStore(db), log, timeZone })
+    proposals.register('rule', ruleKind(assistantStore))
+    proposals.register(
+      'automation',
+      automationKind({ engine: automations, mayFor: (a) => plugins.mayFor(a) }),
+    )
+    await proposals.sweep()
     assistant = new Assistant({
       store: assistantStore,
       masters,
@@ -328,7 +342,7 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations, logs }),
+      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations, logs, proposals }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]
@@ -533,6 +547,7 @@ async function startLocked(
     assistant,
     telegram,
     alerts,
+    proposals,
     switches,
     build,
     back,

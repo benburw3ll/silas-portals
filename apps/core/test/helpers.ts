@@ -38,6 +38,9 @@ import {
   AutomationEngine,
 } from '../src/automations/engine.ts'
 import { createApp } from '../src/http/app.ts'
+import { automationKind, ruleKind } from '../src/proposals/appliers.ts'
+import { ProposalService } from '../src/proposals/service.ts'
+import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { PluginHost } from '../src/plugins/host.ts'
@@ -198,6 +201,8 @@ export interface TestApp {
   /** The automations engine and its delivery, when the test asked for them (#109). */
   automations?: AutomationEngine
   delivery?: Delivery
+  /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
+  proposals: ProposalService
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
   fakeTelegram: FakeTelegramClient
   /** An admin token, like the shell's bootstrap token. */
@@ -329,6 +334,19 @@ export async function testApp(
     })
     await automations.start(delivery)
   }
+  const proposals = new ProposalService({
+    store: new ProposalStore(db),
+    log,
+    timeZone,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
+  proposals.register('rule', ruleKind(assistantStore))
+  if (automations !== undefined) {
+    proposals.register(
+      'automation',
+      automationKind({ engine: automations, mayFor: (a) => host.mayFor(a) }),
+    )
+  }
   const layout = new LayoutStore(db)
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
@@ -398,6 +416,7 @@ export async function testApp(
     alerts,
     ...(automations === undefined ? {} : { automations }),
     ...(delivery === undefined ? {} : { delivery }),
+    proposals,
     fakeTelegram,
     admin,
     call,

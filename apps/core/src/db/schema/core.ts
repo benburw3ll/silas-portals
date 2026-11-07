@@ -339,3 +339,64 @@ export const automationRuns = sqliteTable(
     index('automation_runs_at').on(t.at),
   ],
 )
+
+/**
+ * What Silas or a portal suggests (#148): an automation or a rule that waits for the owner's
+ * Approve, in Telegram or the hub. Nothing applies without it. `payload` is the kind's checked
+ * payload as canonical JSON (sorted keys), so a duplicate is the same text. `reason` is why an
+ * apply failed, or a note on what applying did. `chat` and `message` are the Telegram message
+ * that shows it, so a decision in the hub or expiry can edit it. Class `general`; the title, why
+ * and payload are the owner's words and never go into a log.
+ */
+export const PROPOSAL_STATES = [
+  'pending',
+  'approved',
+  'rejected',
+  'expired',
+  'superseded',
+  'failed',
+] as const
+
+export const proposals = sqliteTable(
+  'proposals',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** `automation` or `rule`; open for `memory`, `goal` and `nudge` (v1.1). */
+    kind: text('kind').notNull(),
+    /** The portal it is about; null for core's and general ones. */
+    portal: text('portal'),
+    /** `silas` or `portal:<id>`. */
+    from: text('from').notNull(),
+    title: text('title').notNull(),
+    why: text('why').notNull(),
+    payload: text('payload').notNull(),
+    state: text('state', { enum: PROPOSAL_STATES }).notNull(),
+    created: text('created').notNull(),
+    expires: text('expires').notNull(),
+    decidedAt: text('decided_at'),
+    /** `telegram` or `hub`. */
+    decidedWhere: text('decided_where'),
+    reason: text('reason'),
+    /** The pending proposal this one superseded. */
+    replaces: integer('replaces'),
+    chat: integer('chat'),
+    message: integer('message'),
+  },
+  (t) => [index('proposals_state').on(t.state)],
+)
+
+/** Each proposal's audit trail (#148): kept 400 days (`core.proposals`). Metadata only. */
+export const proposalEvents = sqliteTable(
+  'proposal_events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    proposal: integer('proposal').notNull(),
+    at: text('at').notNull(),
+    /** `created`, `edited`, `approved`, `applied`, `apply-failed`, `rejected` or `expired`. */
+    event: text('event').notNull(),
+    /** `silas`, `portal`, `telegram`, `hub` or `core`. */
+    where: text('where').notNull(),
+    detail: text('detail'),
+  },
+  (t) => [index('proposal_events_proposal').on(t.proposal)],
+)

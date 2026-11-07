@@ -1,0 +1,265 @@
+// The `proposals` and `proposal_events` tables (#148). A decision claims its row in one
+// conditional statement (`WHERE state = 'pending'`), so two presses, or a press in Telegram
+// racing a click in the hub, can't both win, and nothing applies twice. A new proposal is
+// checked against the limits and written, with its event and the supersede of the one it
+// replaces, in one immediate transaction: a failure leaves nothing half-written.
+import { and, asc, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm'
+import type { Db } from '../db/client.ts'
+import { proposalEvents, proposals, PROPOSAL_STATES } from '../db/schema/core.ts'
+
+export type ProposalRow = typeof proposals.$inferSelect
+export type ProposalEventRow = typeof proposalEvents.$inferSelect
+export type ProposalState = (typeof PROPOSAL_STATES)[number]
+export type DecidedWhere = 'telegram' | 'hub'
+export type EventWhere = 'silas' | 'portal' | 'telegram' | 'hub' | 'core'
+export type ProposalEvent =
+  'created' | 'edited' | 'approved' | 'applied' | 'apply-failed' | 'rejected' | 'expired'
+
+export interface NewProposal {
+  kind: string
+  portal: string | null
+  from: string
+  title: string
+  why: string
+  /** Canonical JSON. */
+  payload: string
+  created: string
+  expires: string
+  replaces: number | null
+}
+
+/** What a new proposal's checks read, inside the transaction that writes it. */
+export interface ProposalTx {
+  countPending(): number
+  /** The `created` times of Silas's proposals made at or after `since`. */
+  silasCreatedSince(since: string): string[]
+  pendingDuplicate(kind: string, payload: string): boolean
+  get(id: number): ProposalRow | undefined
+}
+
+export class ProposalStore {
+  readonly #db: Db
+
+  constructor(db: Db) {
+    this.#db = db
+  }
+
+  /**
+   * Runs `check` and writes the proposal, its `created` event and, with `replaces`, the old one
+   * claimed `superseded` with an `edited` event, all in one immediate transaction. `check`
+   * throws to refuse; then nothing is written.
+   */
+  create(p: NewProposal, where: EventWhere, check: (tx: ProposalTx) => void): ProposalRow {
+    return this.#db.orm.transaction(
+      (tx) => {
+        const view: ProposalTx = {
+          countPending: () =>
+            tx
+              .select({ id: proposals.id })
+              .from(proposals)
+              .where(eq(proposals.state, 'pending'))
+              .all().length,
+          silasCreatedSince: (since) =>
+            tx
+              .select({ created: proposals.created })
+              .from(proposals)
+              .where(and(eq(proposals.from, 'silas'), gte(proposals.created, since)))
+              .all()
+              .map((r) => r.created),
+          pendingDuplicate: (kind, payload) =>
+            tx
+              .select({ id: proposals.id })
+              .from(proposals)
+              .where(
+                and(
+                  eq(proposals.kind, kind),
+                  eq(proposals.payload, payload),
+                  eq(proposals.state, 'pending'),
+                ),
+              )
+              .all().length > 0,
+          get: (id) => tx.select().from(proposals).where(eq(proposals.id, id)).all()[0],
+        }
+        check(view)
+        const [row] = tx
+          .insert(proposals)
+          .values({ ...p, state: 'pending' })
+          .returning()
+          .all()
+        if (row === undefined) throw new Error('the proposal insert returned no row')
+        tx.insert(proposalEvents)
+          .values({ proposal: row.id, at: p.created, event: 'created', where })
+          .run()
+        if (p.replaces !== null) {
+          const gone = tx
+            .update(proposals)
+            .set({ state: 'superseded', decidedAt: p.created })
+            .where(and(eq(proposals.id, p.replaces), eq(proposals.state, 'pending')))
+            .returning({ id: proposals.id })
+            .all()
+          // The check saw it pending in this same transaction; anything else is a bug.
+          if (gone.length !== 1) throw new Error('the superseded proposal was not pending')
+          tx.insert(proposalEvents)
+            .values({
+              proposal: p.replaces,
+              at: p.created,
+              event: 'edited',
+              where,
+              detail: `superseded by ${String(row.id)}`,
+            })
+            .run()
+        }
+        return row
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  async get(id: number): Promise<ProposalRow | undefined> {
+    const [row] = await this.#db.orm.select().from(proposals).where(eq(proposals.id, id))
+    return row
+  }
+
+  /** Every pending proposal, the soonest to expire first. */
+  async pending(): Promise<ProposalRow[]> {
+    return await this.#db.orm
+      .select()
+      .from(proposals)
+      .where(eq(proposals.state, 'pending'))
+      .orderBy(asc(proposals.expires), asc(proposals.id))
+  }
+
+  /** Decided ones (any state but pending) made at or after `since`, newest first. */
+  async history(since: string, limit: number): Promise<ProposalRow[]> {
+    return await this.#db.orm
+      .select()
+      .from(proposals)
+      .where(
+        and(
+          inArray(
+            proposals.state,
+            PROPOSAL_STATES.filter((s) => s !== 'pending'),
+          ),
+          gte(proposals.created, since),
+        ),
+      )
+      .orderBy(desc(proposals.id))
+      .limit(limit)
+  }
+
+  /**
+   * Moves a pending proposal to `to` in one statement, recording when and where. Answers
+   * whether this call moved it: false when it was no longer pending (the other door won).
+   */
+  async claim(
+    id: number,
+    to: 'approved' | 'rejected' | 'expired',
+    at: string,
+    where: DecidedWhere | null,
+  ): Promise<boolean> {
+    const moved = await this.#db.orm
+      .update(proposals)
+      .set({ state: to, decidedAt: at, decidedWhere: where })
+      .where(and(eq(proposals.id, id), eq(proposals.state, 'pending')))
+      .returning({ id: proposals.id })
+    return moved.length === 1
+  }
+
+  /** An approved proposal's apply: done (with a note, maybe) or failed with its reason. */
+  settle(
+    id: number,
+    outcome: { state: 'approved' | 'failed'; reason: string | null },
+    event: { at: string; event: 'applied' | 'apply-failed'; where: EventWhere },
+  ): void {
+    this.#db.orm.transaction(
+      (tx) => {
+        tx.update(proposals)
+          .set({ state: outcome.state, reason: outcome.reason })
+          .where(and(eq(proposals.id, id), eq(proposals.state, 'approved')))
+          .run()
+        tx.insert(proposalEvents)
+          .values({ proposal: id, ...event, detail: outcome.reason })
+          .run()
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  async setMessage(id: number, chat: number, message: number): Promise<void> {
+    await this.#db.orm.update(proposals).set({ chat, message }).where(eq(proposals.id, id))
+  }
+
+  async addEvent(
+    id: number,
+    at: string,
+    event: ProposalEvent,
+    where: EventWhere,
+    detail: string | null = null,
+  ): Promise<void> {
+    await this.#db.orm.insert(proposalEvents).values({ proposal: id, at, event, where, detail })
+  }
+
+  /** A proposal's events, oldest first. */
+  async events(id: number): Promise<ProposalEventRow[]> {
+    return await this.#db.orm
+      .select()
+      .from(proposalEvents)
+      .where(eq(proposalEvents.proposal, id))
+      .orderBy(asc(proposalEvents.id))
+  }
+
+  /**
+   * Marks every pending proposal that expired by `at` as expired, each with an `expired` event,
+   * in one transaction; answers the rows it moved, as they are now.
+   */
+  expireDue(at: string): ProposalRow[] {
+    return this.#db.orm.transaction(
+      (tx) => {
+        const rows = tx
+          .update(proposals)
+          .set({ state: 'expired', decidedAt: at })
+          .where(and(eq(proposals.state, 'pending'), lte(proposals.expires, at)))
+          .returning()
+          .all()
+        for (const r of rows) {
+          tx.insert(proposalEvents)
+            .values({ proposal: r.id, at, event: 'expired', where: 'core' })
+            .run()
+        }
+        return rows
+      },
+      { behavior: 'immediate' },
+    )
+  }
+
+  /** Approved ones with no `applied` or `apply-failed` event: core stopped between the two. */
+  async unsettled(): Promise<ProposalRow[]> {
+    const approved = await this.#db.orm
+      .select()
+      .from(proposals)
+      .where(eq(proposals.state, 'approved'))
+    const out: ProposalRow[] = []
+    for (const p of approved) {
+      const [done] = await this.#db.orm
+        .select({ id: proposalEvents.id })
+        .from(proposalEvents)
+        .where(
+          and(
+            eq(proposalEvents.proposal, p.id),
+            inArray(proposalEvents.event, ['applied', 'apply-failed']),
+          ),
+        )
+      if (done === undefined) out.push(p)
+    }
+    return out
+  }
+
+  /** Drops events from before `before`; answers how many. */
+  async trimEvents(before: string): Promise<number> {
+    const gone = await this.#db.orm
+      .delete(proposalEvents)
+      .where(lt(proposalEvents.at, before))
+      .returning({ id: proposalEvents.id })
+    return gone.length
+  }
+}
