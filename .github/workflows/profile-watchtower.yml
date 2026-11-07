@@ -1,0 +1,41 @@
+name: Publish public watchtower
+
+# The private source repo can read its own issues with GITHUB_TOKEN. A deploy key
+# scoped only to the public profile repo publishes the rendered, sanitized board.
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out public profile
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: benburw3ll/benburw3ll
+          ref: main
+          path: public-profile
+          ssh-key: ${{ secrets.PROFILE_PUBLISH_KEY }}
+          persist-credentials: true
+      - name: Refresh the board from private milestones
+        working-directory: public-profile
+        run: node scripts/update-outcomes.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Publish the public artifacts
+        working-directory: public-profile
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then echo "No change"; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md outcomes/operations.svg assets/private-banner.svg
+          git commit -m 'chore: refresh public watchtower'
+          git push origin HEAD:main
