@@ -38,15 +38,29 @@ const open = (
     <filter id="halo" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="11"/></filter>
     <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 3.5H4" stroke="#fff" stroke-opacity=".027"/></pattern>
 ${extraDefs ? `    ${extraDefs}\n` : ''}  </defs>`
-const stars = (w, h, count) =>
+const stars = (w, h, count, animated = false) =>
   Array.from({ length: count }, (_, i) => {
     const x = 11 + ((i * 283 + i * i * 13) % (w - 22))
     const y = 9 + ((i * 137 + i * i * 7) % (h - 18))
     const r = i % 13 === 0 ? 1.35 : 0.55
-    return `<circle cx="${x}" cy="${y}" r="${r}" fill="#d9e8ff" opacity="${i % 9 === 0 ? '.45' : '.16'}"/>`
+    return `<circle cx="${x}" cy="${y}" r="${r}" fill="#d9e8ff" opacity="${i % 9 === 0 ? '.45' : '.16'}"${animated && i % 9 === 0 ? ` class="star-flare star-phase-${i % 3}"` : ''}/>`
   }).join('')
-// Silas is a mad scientist gremlin: pointed ears, impossible hair, oversized
-// goggles, a crooked grin, lab coat, gloves and boots. Keep the silhouette bold
+const logicDust = (w, h, count) =>
+  Array.from({ length: count }, (_, i) => {
+    const glyphs = ['∧', '∨', '¬', '⊕', '⇒', '0', '1']
+    const x = 25 + ((i * 179 + i * i * 31) % (w - 50))
+    const y = 44 + ((i * 97 + i * i * 19) % (h - 80))
+    return txt(
+      x,
+      y,
+      glyphs[i % glyphs.length],
+      i % 6 ? 12 : 18,
+      i % 3 ? '#7bd6ce' : '#b6a0f7',
+      `class="logic-dust dust-phase-${i % 3}" opacity=".12"`,
+    )
+  }).join('')
+// Silas is a goth hacker and mad scientist: pointed ears, impossible hair, oversized
+// goggles, a crooked grin, dark lab coat, gloves and boots. Keep the silhouette bold
 // enough to read inside a GitHub README image.
 const sprite = () => `<g id="silas-figure">
   <ellipse cy="3" rx="31" ry="5" fill="#03050b" opacity=".72"/>
@@ -54,22 +68,43 @@ const sprite = () => `<g id="silas-figure">
   <path d="M-22-3l17 2M22-3L5-1" stroke="${gold}" stroke-width="5" stroke-linecap="square"/>
   <path class="leg-charge" d="M11-18l8 15-13 2-6-15z" fill="${colors.lights}" opacity=".95"/>
   <path class="leg-charge" d="M22-3L5-1" fill="none" stroke="${colors.lights}" stroke-width="5" stroke-linecap="square"/>
-  <path d="M-17-44l-12 6-6 19 10 5 9-13M17-44l12 6 6 19-10 5-9-13" fill="#efe3cf" stroke="#41414a" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-18-45l-7 34 13-2 12 2 12-2 13 2-7-34-9-8H-9z" fill="#efe3cf" stroke="#555160" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-11-48l11 14 11-14M0-34v21" fill="none" stroke="#736d74" stroke-width="2"/>
-  <path d="M-6-27h5m-5 7h5" stroke="#d35668" stroke-width="2.5"/>
+  <path d="M-23-49l-14 27-5 19 14-7 8-23M23-49l14 27 5 19-14-7-8-23" fill="#171827" stroke="#b6a0f7" stroke-width="2"/>
+  <path d="M-17-44l-12 6-6 19 10 5 9-13M17-44l12 6 6 19-10 5-9-13" fill="#222636" stroke="#b6a0f7" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-18-45l-7 34 13-2 12 2 12-2 13 2-7-34-9-8H-9z" fill="#202232" stroke="#a99dc5" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M-11-48l11 14 11-14M0-34v21" fill="none" stroke="#b6a0f7" stroke-width="2"/>
+  <path d="M-17-15l8-2m18 0 8 2M-18-36l-4 20M18-36l4 20" fill="none" stroke="#7bd6ce" stroke-width="1.4" stroke-dasharray="3 3"/>
+  <path d="M-6-27h5m-5 7h5" stroke="#e46d94" stroke-width="2.5"/>
   <path d="M8-31h9v8H8z" fill="#283c49" stroke="${gold}" stroke-width="1"/><path d="M10-27h5m-3-2v4" stroke="#7bd6ce" stroke-width="1"/>
   <path d="M-31-19l-7 6 8 5 7-7M31-19l7 6-8 5-7-7" fill="#8eaf91" stroke="#345457" stroke-width="2" stroke-linejoin="round"/>
   <path d="M-20-63l-21-6 7 18 14 1M20-63l21-6-7 18-14 1" fill="#88a990" stroke="#345457" stroke-width="2.4" stroke-linejoin="round"/>
   <path d="M-22-67l7-8h30l7 8-2 21-10 8h-20l-10-8z" fill="#92b49a" stroke="#345457" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M-23-65l-3-10 10 4 5-15 7 10 8-14 5 13 11-7-2 13 8-2-6 12-10-5-6 5-8-4-7 6-5-6z" fill="#e4dfd5" stroke="#6d6a76" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M-23-65l-3-10 10 4 5-15 7 10 8-14 5 13 11-7-2 13 8-2-6 12-10-5-6 5-8-4-7 6-5-6z" fill="#20202c" stroke="#a99dc5" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M-16-78l4-8 7 13M5-77l4-13 3 11M15-70l10-4" fill="none" stroke="#d8d0e7" stroke-width="2" stroke-linecap="round"/>
   <path d="M-18-62h36" stroke="#6b636b" stroke-width="3"/>
-  <circle cx="-9" cy="-57" r="8" fill="#18303d" stroke="${gold}" stroke-width="3"/>
-  <circle cx="9" cy="-57" r="8" fill="#18303d" stroke="${gold}" stroke-width="3"/>
+  <circle cx="-9" cy="-57" r="8" fill="#18303d" stroke="#b6a0f7" stroke-width="3"/>
+  <circle cx="9" cy="-57" r="8" fill="#18303d" stroke="#b6a0f7" stroke-width="3"/>
   <path d="M-16-60l5-3M2-60l5-3" stroke="#7bd6ce" stroke-width="2"/>
   <path d="M-7-43q8 6 16-2" fill="none" stroke="#263942" stroke-width="2.3" stroke-linecap="round"/>
   <path d="M8-42l4-3" stroke="#f2e8d4" stroke-width="1.4"/>
 </g>`
+const binaryRain = (cx, cy, color, id) =>
+  `<g clip-path="url(#portal-clip-${id})" opacity=".23">
+    ${Array.from(
+      { length: 5 },
+      (_, col) => `<g class="binary-column binary-speed-${col % 3}">
+      ${Array.from({ length: 13 }, (_, row) =>
+        txt(
+          cx - 64 + col * 32,
+          cy - 104 + row * 18,
+          (row * 7 + col * 3 + id) % 5 < 2 ? '1' : '0',
+          12,
+          color,
+          'font-weight="700"',
+        ),
+      ).join('')}
+    </g>`,
+    ).join('')}
+  </g>`
 const arch = (x, y, w, h, color, label, detail, id) => {
   const cx = x + w / 2
   const cy = y + 135
@@ -84,6 +119,7 @@ const arch = (x, y, w, h, color, label, detail, id) => {
     <circle cx="${cx}" cy="${cy}" r="112" fill="none" stroke="${color}" stroke-opacity=".64" stroke-width="25" filter="url(#halo)"/>
     <circle cx="${cx}" cy="${cy}" r="105" fill="#030711" stroke="url(#portal-rim-${id})" stroke-width="12"/>
     <circle cx="${cx}" cy="${cy}" r="94" fill="url(#portal-well-${id})"/>
+    ${binaryRain(cx, cy, color, id)}
     <g id="portal-substance-${id}" clip-path="url(#portal-clip-${id})" opacity=".85">
       <ellipse cx="${cx}" cy="${cy + 5}" rx="74" ry="91" fill="none" stroke="${color}" stroke-width="15" stroke-opacity=".12" filter="url(#halo)"/>
       <path d="M${cx - 115} ${cy + 46}C${cx - 46} ${cy - 70} ${cx + 32} ${cy + 90} ${cx + 114} ${cy - 40}" fill="none" stroke="${color}" stroke-width="19" stroke-opacity=".21"/>
@@ -136,6 +172,9 @@ const arch = (x, y, w, h, color, label, detail, id) => {
         54%, 76% { fill: ${colors.whoop}; stroke: ${colors.whoop} }
       }
       @keyframes think { 0%, 100% { transform: translateY(0); opacity: .42 } 50% { transform: translateY(-7px); opacity: .9 } }
+      @keyframes binary-fall { from { transform: translateY(-18px) } to { transform: translateY(18px) } }
+      @keyframes logic-twinkle { 0%, 65%, 100% { opacity: .08 } 70%, 78% { opacity: .34 } 74% { opacity: .15 } }
+      @keyframes star-twinkle { 0%, 100% { opacity: .18 } 45% { opacity: .65 } 53% { opacity: .3 } }
       @media (prefers-reduced-motion: no-preference) {
         #silas-run { animation: roam 24s ease-in-out infinite }
         #silas-figure { animation: step .38s ease-in-out infinite }
@@ -146,10 +185,20 @@ const arch = (x, y, w, h, color, label, detail, id) => {
         #portal-substance-2 { animation: wake-two 24s ease-in-out infinite }
         #portal-substance-3 { animation: wake-three 24s ease-in-out infinite }
         .matter-flow { stroke-dasharray: 9 8; animation: stream 4s linear infinite }
+        .binary-column { animation: binary-fall 5.5s linear infinite }
+        .binary-speed-1 { animation-duration: 7s; animation-delay: -2s }
+        .binary-speed-2 { animation-duration: 4.3s; animation-delay: -3s }
+        .logic-dust { animation: logic-twinkle 8s ease-in-out infinite }
+        .dust-phase-1 { animation-delay: -2.6s }
+        .dust-phase-2 { animation-delay: -5.2s }
+        .star-flare { animation: star-twinkle 5s ease-in-out infinite }
+        .star-phase-1 { animation-delay: -1.7s }
+        .star-phase-2 { animation-delay: -3.4s }
       }
     </style>
     <rect width="960" height="500" fill="url(#night)"/>
-    ${stars(w, h, 115)}
+    ${stars(w, h, 115, true)}
+    ${logicDust(w, h, 55)}
     <rect width="960" height="500" fill="url(#scan)"/>
     <path d="M186 265L25 440H347ZM480 265L317 440H643ZM774 265L611 440H935Z" fill="${colors.whoop}" opacity=".045"/>
     <path d="M186 265L25 440H347Z" fill="${colors.lights}" opacity=".055"/>
