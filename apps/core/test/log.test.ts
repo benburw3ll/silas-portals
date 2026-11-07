@@ -78,13 +78,9 @@ describe('errFields', () => {
     expect(errFields(new TypeError('Zorbulon'))).toEqual({ name: 'TypeError' })
   })
 
-  it("keeps core's own short message", () => {
-    expect(errFields(new ActionError('not_found', 'No such thing.', 404))).toEqual({
-      name: 'ActionError',
-      code: 'not_found',
-      status: 404,
-      message: 'No such thing.',
-    })
+  it("keeps ConfigError's short message, and never an ActionError's (a portal's text)", () => {
+    const portal = new ActionError('bridge_down', 'The bridge said: Zorbulon', 503)
+    expect(errFields(portal)).toEqual({ name: 'ActionError', code: 'bridge_down', status: 503 })
     const long = errFields(new ConfigError('x'.repeat(1_000)))
     expect(long).toEqual({ name: 'ConfigError', message: 'x'.repeat(200) })
   })
@@ -99,8 +95,9 @@ describe('errFields', () => {
     expect(errFields(odd)).toEqual({ name: 'Error' })
     expect(errFields({ name: 'Zorbulon at lat 0 lon 0', code: 42, status: 1e9 })).toEqual({
       name: 'Error',
-      code: '42',
     })
+    // Value-shaped strings: a number, a dashed token.
+    expect(errFields({ name: '97.4321', code: 'zorbulon-secret-0000' })).toEqual({ name: 'Error' })
     const throwing = Object.defineProperty({}, 'name', {
       get: () => {
         throw new Error('Zorbulon')

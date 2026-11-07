@@ -1,6 +1,5 @@
 // Structured JSON logs. Log ids, counts and durations, never message, journal or health text,
 // and never secret values (AGENTS.md hard rule 1).
-import { ActionError } from '@silas/sdk'
 import { once } from 'node:events'
 import { rename, rm, stat } from 'node:fs/promises'
 import { pino, type Logger } from 'pino'
@@ -108,30 +107,26 @@ export interface ErrFields {
   code?: string
   /** An HTTP status, when the error carries one. */
   status?: number
-  /** Core's own errors only: a message core wrote. */
+  /** Core's own ConfigError only: a message core wrote. */
   message?: string
 }
 
-const MAX_FIELD_LENGTH = 64
 const MAX_MESSAGE_LENGTH = 200
-/** A name or code is an identifier, like TypeError or ECONNRESET, never a sentence or a value. */
-const IDENTIFIER = /^[A-Za-z0-9_.:-]+$/
+/**
+ * A name or code is an identifier, like TypeError, ECONNRESET or not_found: a letter first, then
+ * letters, digits and underscores, 48 at most. Never a sentence, a number or a dotted value.
+ */
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,47}$/
 
-/** Errors core writes the message of. A portal's or a library's error is never one. */
-const isCoreError = (err: unknown): err is Error =>
-  err instanceof ActionError || err instanceof ConfigError
-
-const identifier = (value: unknown): string | undefined => {
-  if (typeof value === 'number' && Number.isSafeInteger(value)) return String(value)
-  if (typeof value !== 'string') return undefined
-  return value.length <= MAX_FIELD_LENGTH && IDENTIFIER.test(value) ? value : undefined
-}
+const identifier = (value: unknown): string | undefined =>
+  typeof value === 'string' && IDENTIFIER.test(value) ? value : undefined
 
 /**
  * The parts of an error a log line may keep (#298). An error from outside core (a portal, an
  * outside service, a library) keeps its name, code and HTTP status only: its message, body,
- * cause and stack can carry the owner's values. Core's own errors (ActionError, ConfigError)
- * also keep their short message. Only short strings and a number come back, never an object.
+ * cause and stack can carry the owner's values. An ActionError counts as outside too, since
+ * portals put a service's reply in its message; its code says what happened. Only core's
+ * ConfigError keeps its short message. Only short strings and a number come back.
  */
 export function errFields(err: unknown): ErrFields {
   const out: ErrFields = { name: 'Error' }
@@ -146,7 +141,7 @@ export function errFields(err: unknown): ErrFields {
     if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
       out.status = status
     }
-    if (isCoreError(err) && typeof err.message === 'string') {
+    if (err instanceof ConfigError && typeof err.message === 'string') {
       out.message = err.message.slice(0, MAX_MESSAGE_LENGTH)
     }
   } catch {
