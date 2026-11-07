@@ -66,7 +66,7 @@ Plain titles; one `**Lore:**` line per issue under the milestone line, flavour o
 
 ## Codex one-offs
 
-`codex` and `codex: claimed` mean Codex owns the issue (AGENTS.md, "Codex one-offs"); the audit reads only those two. `codex-safe` is advisory: a small, independent, well-specified one-off the owner may hand to Codex later. It changes nothing for the scripts or the worker: the Agent stays Claude, Claude may take the issue, and only the owner moves it to Codex (the `codex` label and Agent Codex). Add it when filing an issue that fits those three words; never to an issue in a dependency chain, an ADR, or anything that touches secrets, backups or money.
+`codex` and `codex: claimed` mean Codex owns the issue (AGENTS.md, "Codex one-offs"); the audit reads only those two. `codex-safe` marks a small, independent, well-specified one-off either agent may take. The Agent stays Claude and Claude may take it, until the Codex worker claims it by adding `codex` and `codex: claimed`; then the audit reports the label against Agent Claude, and you set Agent Codex from the Codex report. Add it when filing an issue that fits those three words; never to an issue in a dependency chain, an ADR, or anything that touches secrets, backups or money.
 
 ## Rules that always hold
 

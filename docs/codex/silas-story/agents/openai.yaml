@@ -1,4 +1,0 @@
-interface:
-  display_name: 'Silas Story'
-  short_description: 'Take one Silas Portals issue to a pull request, then report to Claude'
-  default_prompt: 'Use $silas-story to take one issue marked for Codex, solve it in a pull request, and write the report for Claude.'
