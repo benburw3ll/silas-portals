@@ -33,8 +33,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:static
 
+  # Lint is the longest part, so it is split again: each leg runs every fourth ESLint process of
+  # `scripts/lint.ts`, and the four legs together run all of them.
   lint:
-    name: lint
+    name: lint (${{ matrix.part }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -47,7 +53,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      - run: pnpm lint --part ${{ matrix.part }}/4
 
   typecheck:
     name: typecheck
