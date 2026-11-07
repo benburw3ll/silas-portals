@@ -6,7 +6,7 @@ import { AI_EFFORTS, AI_MODELS } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button, Card, Toggle } from '@silas/ui'
-import { useState, type SyntheticEvent } from 'react'
+import { useEffect, useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import {
   AlertDelivery,
@@ -21,6 +21,7 @@ import {
   MasterView,
   PortalStates,
   QUIET_MODES,
+  TelegramPair,
   TelegramView,
   useCoreGet,
   type AssistantSettings,
@@ -486,8 +487,36 @@ const STATE_TEXT: Record<string, string> = {
 }
 
 function TelegramCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
   const telegram = useCoreGet('/v1/telegram', TelegramView)
   const t = telegram.data
+  const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey('/v1/telegram') })
+  const [now, setNow] = useState(() => Date.now())
+  // The one-time code a private /start needs (#297): shown here and nowhere else.
+  const pair = useMutation<TelegramPair, CoreError>({
+    mutationFn: () => client.request('POST', '/v1/telegram/pair', TelegramPair),
+    onSuccess: () => {
+      setNow(Date.now())
+      void refresh()
+    },
+    // 409: a chat was set meanwhile, so the card shows it.
+    onError: (err) => {
+      if (err.status === 409) void refresh()
+    },
+  })
+  const code = t?.chatSet === false ? pair.data : undefined
+  useEffect(() => {
+    if (code === undefined) return
+    const timer = setInterval(() => {
+      setNow(Date.now())
+    }, 15_000)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [code])
+  const minutesLeft =
+    code === undefined ? 0 : Math.ceil((new Date(code.expires).getTime() - now) / 60_000)
   return (
     <Card title="Telegram" accent="info">
       {telegram.error !== null && <p className={styles.error}>{telegram.error.message}</p>}
@@ -514,6 +543,17 @@ function TelegramCard() {
             <span>Chat</span>
             <span>{t.chatSet ? 'set' : 'none yet'}</span>
           </li>
+          {code !== undefined && (
+            <li>
+              <span>Pairing code</span>
+              <span>
+                <span className={styles.pairCode}>{code.code}</span>{' '}
+                {minutesLeft > 0
+                  ? `expires in ${String(minutesLeft)} minute${minutesLeft === 1 ? '' : 's'}`
+                  : 'expired: make a new one'}
+              </span>
+            </li>
+          )}
           {t.lastUpdateAt !== null && (
             <li>
               <span>Last message</span>
@@ -521,6 +561,24 @@ function TelegramCard() {
             </li>
           )}
         </ul>
+      )}
+      {t?.chatSet === false && (
+        <p>
+          <Button
+            disabled={pair.isPending}
+            onClick={() => {
+              pair.mutate()
+            }}
+          >
+            Pair a chat
+          </Button>{' '}
+          <span className={styles.muted}>
+            Then send <code>/start &lt;code&gt;</code> to the bot in a private chat.
+          </span>
+        </p>
+      )}
+      {pair.error !== null && pair.error.status !== 409 && (
+        <p className={styles.error}>{pair.error.message}</p>
       )}
       <p className={styles.muted}>
         Switched with <code>cli telegram enable</code> and <code>disable</code>.
