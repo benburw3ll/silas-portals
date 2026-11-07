@@ -41,14 +41,14 @@ Inside the Gristmill there are three rooms:
 
 Real-world home: `apps/core`, the headless core that owns all behaviour and data.
 
-**Name for the brain hub: open.** Options, in the owner's words the "something cooler" the brain hub needs:
+**Name for the brain hub: Overlord Tower** (the owner's call, 2026-11-07; see the [chronicle](chronicle.md)). It is the story name only; "hub" stays the system term. These were the options, in the owner's words the "something cooler" the brain hub needs:
 
 1. **The Gristmill** (recommended): an evil factory that grinds fragments into logic. Works as a mill, a factory and a grudge.
 2. **The Marrow:** where memory is made and kept. Quiet, bony, a little disgusting.
 3. **The Ossuary:** a store of old fragments. Gothic, very still.
 4. **The Wicked Loom:** logic is woven here. Good for the Hexwright, less good for the fragments.
 
-Until the owner picks, the docs say "the hub (core)" and the story says "the Gristmill".
+The docs say "the hub (core)" and the story says "Overlord Tower". The three rooms above keep their names for now; whether the Gristmill is a room inside the tower is open (section 10).
 
 ### The rings (portals)
 
@@ -145,7 +145,7 @@ Kept close to the owner's words, so the Scribe can read the source before it wri
 
 ## 10. Open questions for the Patron
 
-1. **The brain hub's name:** the Gristmill, or one of the other three options?
+1. **The Gristmill under the new name:** now that the hub's story name is Overlord Tower, is the Gristmill a room inside it, the old name, or gone?
 2. **The species:** keep "Hushkin" as the placeholder, or name the species and its look now?
 3. **The helpers' names:** keep the working names (Scribe, Hexwright, Inkmourner, Stonebinder), or rename them?
 4. **Farming:** building, or hauling (see section 6)?
