@@ -229,7 +229,8 @@ jobs:
   # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
   # unchanged lock shows on the next merge. It is advisory for now: once its first run is clean, add it to
   # `check`'s `needs` above. `!cancelled()` stays so it still runs on main if `changes` fails
-  # there: a push whose `before` is older than the checkout's two commits still needs a fetch (#322).
+  # there: a push whose `before` is not the parent (several commits, or a force push) still needs
+  # a fetch (#322).
   rust-advisories:
     name: cargo deny advisories
     needs: changes
