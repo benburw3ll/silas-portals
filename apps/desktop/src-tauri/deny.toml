@@ -1,5 +1,11 @@
 # cargo deny's settings for the desktop shell's crates, read from this folder by the CI job
 # `rust-advisories` (.github/workflows/ci.yml). Only advisories for now: licences and bans stay out.
+# The shell is built only for Windows (the `desktop` job runs on windows-latest and the installer is
+# Windows-only), so only the crates that go into that build are checked. Without this, cargo deny
+# also reads the Linux-only GTK and D-Bus crates the lock holds for every target (#320).
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
 [advisories]
 # The RustSec advisory database (cargo deny's default, written out so it is plain).
 db-urls = ["https://github.com/RustSec/advisory-db"]
