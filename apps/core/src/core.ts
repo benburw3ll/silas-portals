@@ -41,7 +41,7 @@ import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
 import { LayoutStore } from './layout/store.ts'
-import { createLogger, flushLogger, rotateLog, type Logger } from './log.ts'
+import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
 import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
 import { ensureDirs, resolvePaths, type Paths } from './paths.ts'
 import { BlobService } from './plugins/blobs.ts'
@@ -143,7 +143,6 @@ async function startLocked(
   legacyHome: ReturnType<typeof adoptLegacyHome>,
   homeLock: HomeLock,
 ): Promise<RunningCore> {
-  await rotateLog(paths.logFile)
   const scrubber = new Scrubber()
   const log = createLogger({
     level: config.logLevel,
@@ -180,6 +179,7 @@ async function startLocked(
   let registry: PluginRegistry
   let pluginIds: string[]
   let masterKey: Buffer
+  let logs: LogRotation
   try {
     // Only the portals switched on in this home run (#201). An off one's migrations wait too:
     // its tables stay as they are until it's switched on, and that start migrates them.
@@ -218,6 +218,15 @@ async function startLocked(
     profile = await ProfileStore.open(db, log)
     log.info({ timeZone: profile.timeZone(), saved: profile.updatedAt !== null }, 'owner profile')
     const timeZone = () => profile.timeZone()
+    // The startup rotation (#298), once the owner's day is known: a log from an earlier day or
+    // past 10 MB moves aside, with this start's first lines. The job does the same while it runs.
+    logs = new LogRotation({
+      log,
+      file: paths.logFile,
+      timeZone,
+      retentionDays: config.logRetentionDays,
+    })
+    await logs.run()
     const assistantStore = await AssistantStore.open(db, log, () =>
       dayKey(new Date(), profile.timeZone()),
     )
@@ -319,7 +328,7 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations }),
+      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations, logs }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]

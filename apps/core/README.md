@@ -281,6 +281,7 @@ Messages core pushes to the owner over its Telegram bot when something needs att
 ```
 
 - `logLevel` stands for `SILAS_LOG_LEVEL`, and the variable wins when it is set.
+- `logRetentionDays` stands for `SILAS_LOG_RETENTION_DAYS` (default 14, 1 to 365): `core.log` turns into `core-YYYY-MM-DD.log` each day or past 10 MB, and rotated logs older than that many days are deleted.
 - Unknown keys and bad values stop core with an error that names the file. `legacyRoot` and `legacyHub`, which pointed at v0.1 until M8, are still accepted and ignored, so an older file loads.
 - The file is optional.
 

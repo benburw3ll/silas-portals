@@ -23,6 +23,8 @@ export interface Config {
   /** Port to bind on 127.0.0.1; 0 picks a free one (the real port goes in core.json). */
   port: number
   logLevel: LogLevel
+  /** Rotated logs (core-YYYY-MM-DD.log) older than this many days are deleted (#298). */
+  logRetentionDays: number
   /** 'stdin': exit when stdin closes (the shell holds the other end). */
   lifeline: 'stdin' | 'none'
   /** Browser origins allowed to call the API: the app's windows plus any dev servers. */
@@ -68,6 +70,7 @@ const Env = z.object({
   LOCALAPPDATA: z.string().trim().min(1).optional(),
   SILAS_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   SILAS_LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+  SILAS_LOG_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   SILAS_LIFELINE: z.enum(['stdin', 'none']).default('none'),
   SILAS_DEV_ORIGINS: z
     .string()
@@ -98,10 +101,13 @@ export const CONFIG_FILE = 'config.json'
 /** What config.json may set, and the variable each stands for. The environment wins. */
 const FILE_SETTINGS = {
   logLevel: 'SILAS_LOG_LEVEL',
+  logRetentionDays: 'SILAS_LOG_RETENTION_DAYS',
 } as const
 
 const HomeSettings = z.strictObject({
   logLevel: z.string().optional(),
+  // A JSON number, or a string like the variable; the variable's own check then applies to both.
+  logRetentionDays: z.union([z.number(), z.string()]).optional(),
   // v0.1's checkout and hub, which core used until M8: still accepted, so an older file loads,
   // and ignored whatever they hold.
   legacyRoot: z.unknown().optional(),
@@ -138,7 +144,7 @@ function readHomeSettings(home: string): Record<string, string> {
   const vars: Record<string, string> = {}
   for (const [key, name] of Object.entries(FILE_SETTINGS)) {
     const value = parsed.data[key as keyof typeof FILE_SETTINGS]
-    if (value !== undefined) vars[name] = value
+    if (value !== undefined) vars[name] = String(value)
   }
   return vars
 }
@@ -171,6 +177,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     localAppData: fromEnv.LOCALAPPDATA ?? null,
     port: e.SILAS_PORT,
     logLevel: e.SILAS_LOG_LEVEL,
+    logRetentionDays: e.SILAS_LOG_RETENTION_DAYS,
     lifeline: e.SILAS_LIFELINE,
     allowedOrigins: [...APP_ORIGINS, ...e.SILAS_DEV_ORIGINS],
     keyProvider: e.SILAS_KEY_PROVIDER,

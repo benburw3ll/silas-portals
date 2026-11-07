@@ -21,6 +21,8 @@ export function coreJobs(deps: {
    * pruned with the call audit.
    */
   automations?: { tick(): Promise<void>; trimRuns(): Promise<number> }
+  /** The log's rotation and sweep (#298); no job without it. */
+  logs?: { run(): Promise<unknown> }
 }): ScheduledJob[] {
   return [
     {
@@ -56,6 +58,32 @@ export function coreJobs(deps: {
     },
     ...auditJobs(deps.audit, deps.automations, deps.log),
     ...automationJobs(deps.automations),
+    ...logJobs(deps.logs),
+  ]
+}
+
+/**
+ * Turns the log over at the day's turn in the owner's time zone, like every job, and deletes
+ * rotated logs past the retention (#298). It looks every hour, so a log past 10 MB rotates
+ * within the hour; the day's file still turns once a day. A failed step is logged, never
+ * thrown, and the next run tries again.
+ */
+function logJobs(logs: { run(): Promise<unknown> } | undefined): ScheduledJob[] {
+  if (logs === undefined) return []
+  return [
+    {
+      name: 'core.logRotate',
+      description:
+        'Starts a new log file each day, or once it passes 10 MB, and deletes rotated logs ' +
+        'older than the retention setting.',
+      schedule: '0 * * * *',
+      catchUp: true,
+      timeoutMs: 60_000,
+      quiet: true,
+      run: async () => {
+        await logs.run()
+      },
+    },
   ]
 }
 
