@@ -409,6 +409,7 @@ export async function testApp(
     audit: new CallAudit(db),
     ...(automations === undefined ? {} : { automations }),
     proposals,
+    confirms,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],

@@ -28,6 +28,8 @@ import { automationRoutes } from './routes/automations.ts'
 import { catalogRoutes } from './routes/catalog.ts'
 import { CatalogService } from '../catalog/service.ts'
 import { proposalRoutes } from './routes/proposals.ts'
+import { confirmRoutes } from './routes/confirms.ts'
+import type { ConfirmService } from '../confirm/service.ts'
 import type { ProposalService } from '../proposals/service.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { authRoutes } from './routes/auth.ts'
@@ -64,6 +66,8 @@ export interface AppDeps {
   automations?: AutomationEngine
   /** The proposals inbox (#148); without it, no /v1/proposals. */
   proposals?: ProposalService
+  /** Core's questions (#290); without them, no /v1/confirms. */
+  confirms?: ConfirmService
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
@@ -147,6 +151,7 @@ export function createApp(deps: AppDeps): Hono {
     v1.route('/catalog', catalogRoutes(catalog))
   }
   if (deps.proposals !== undefined) v1.route('/proposals', proposalRoutes(deps.proposals))
+  if (deps.confirms !== undefined) v1.route('/confirms', confirmRoutes(deps.confirms))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

@@ -67,6 +67,8 @@ irm "http://127.0.0.1:$port/v1/ai/usage" -Headers $auth
 | `GET /v1/proposals[/<id>]`         | admin                        | The inbox (#148): pending ones and 30 days of history, or one with its events.                                                                                      |
 | `PATCH /v1/proposals/<id>`         | admin                        | Edits a pending proposal: a new one (`{ title, why, payload }`) supersedes it.                                                                                      |
 | `POST /v1/proposals/<id>/…`        | admin                        | `approve` applies it (an automation stays off unless each call is `auto`); `reject`.                                                                                |
+| `GET /v1/confirms`                 | admin                        | Questions the hub may answer (#290): a rule edit or removal waiting for Confirm.                                                                                    |
+| `POST /v1/confirms/<id>/press`     | admin                        | Presses one (`{ button }`): it runs once, within its 10 minutes; others 404.                                                                                        |
 
 Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a second subprotocol: `new WebSocket(url, ['silas.v1', 'bearer.' + token])`. Core answers with `silas.v1` only.
 

@@ -13,6 +13,7 @@ import {
   AlertsView,
   AlertView,
   AskOutput,
+  ConfirmPressed,
   AssistantView,
   COACH_TONES,
   coreKey,
@@ -1229,7 +1230,69 @@ function TryCard() {
           </p>
         </div>
       )}
+      {ask.data?.confirms?.map((c) => (
+        <ConfirmBlock key={c.id} confirm={c} />
+      ))}
       {reset.isSuccess && ask.data === undefined && <p className={styles.ok}>Chat forgotten.</p>}
     </Card>
+  )
+}
+
+/**
+ * A question the answer left (#290): a rule's change or removal, with Confirm and Cancel. The
+ * press goes to core's question, which runs once and only within its 10 minutes; its words
+ * replace the block.
+ */
+function ConfirmBlock({
+  confirm,
+}: {
+  confirm: { id: number; title: string; change: string; detail: string }
+}) {
+  const client = useCore()
+  const press = useMutation<string, CoreError, 'confirm' | 'cancel'>({
+    mutationFn: async (button) =>
+      (
+        await client.request('POST', `/v1/confirms/${String(confirm.id)}/press`, ConfirmPressed, {
+          body: { button },
+        })
+      ).result,
+  })
+  return (
+    <div role="region" aria-label={confirm.title}>
+      <p>
+        <strong>{confirm.title}</strong>
+      </p>
+      {press.data !== undefined ? (
+        <p className={styles.ok}>{press.data}</p>
+      ) : (
+        <>
+          <p>Change: {confirm.change}</p>
+          <p className={styles.muted}>{confirm.detail}</p>
+          <div className={styles.actions}>
+            <Button
+              disabled={press.isPending}
+              onClick={() => {
+                press.mutate('confirm')
+              }}
+            >
+              Confirm
+            </Button>
+            <Button
+              disabled={press.isPending}
+              onClick={() => {
+                press.mutate('cancel')
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+      {press.error !== null && (
+        <p className={styles.error} role="alert">
+          {press.error.message}
+        </p>
+      )}
+    </div>
   )
 }
