@@ -96,10 +96,10 @@ The app is for one owner now. A second person later should mean packaging, not a
 ### Codex one-offs
 
 - The label `codex` marks an issue a one-off Codex can do alone; `codex: claimed` means Codex is working on it. Codex branches are `codex/<issue>-<slug>`.
-- Claude sessions never take an issue labelled `codex` and never touch a `codex/` branch. Only the owner moves an issue between Claude and Codex, by changing the label and the Agent field.
-- Each such issue carries a "For Codex" section with its scope, files and done criteria. Codex follows it and this file.
-- Codex works through the `silas-story` skill (`docs/codex/silas-story/`): one issue per run, one pull request, no merge, and a report block the owner pastes back to Claude. Only Codex installs it, into its own skills folder (`Copy-Item -Recurse -Force docs\codex\silas-story "$HOME\.codex\skills\"`); Claude never loads it. Claude reviews and merges the finished pull request, applies the report's "For Claude to update" with the scribe, and still never pushes to a `codex/` branch.
-- `codex-safe` is advisory: a small, independent, well-specified one-off the owner may hand to Codex later. The Agent stays Claude and Claude may still take it; only the owner moves it (the `codex` label and Agent Codex), and an active claim, branch or PR is respected.
+- Claude sessions never take an issue labelled `codex` and never touch a `codex/` branch. The owner moves an issue between Claude and Codex by changing the label and the Agent field; the one other move is Codex claiming a `codex-safe` issue (below).
+- Such an issue may carry a "For Codex" section with its scope, files and done criteria, which overrides the rest of the issue; without one, the issue body is the spec. Codex follows it and this file.
+- Codex works through the `codex-silas-story-worker` skill (`docs/codex/codex-silas-story-worker/`): its `scripts/pick.mjs` picks one issue over REST, then one worktree, one pull request, no merge, and a report block the owner pastes back to Claude. Only Codex installs it, into its own skills folder (`Copy-Item -Recurse -Force docs\codex\codex-silas-story-worker "$HOME\.codex\skills\"`); Claude never loads it. Claude reviews the finished pull request and merges it by hand on green CI, applies the report's "For Claude to update" with the scribe, turns its trouble log into fixes for the skill, and still never pushes to a `codex/` branch.
+- `codex-safe` marks a small, independent, well-specified one-off either agent may take; the Agent stays Claude until one claims it. When the owner runs the Codex worker and no `codex` issue is free, Codex may take a `codex-safe` one: it claims it by adding `codex` and `codex: claimed`, and from then on it is Codex's like any `codex` issue. The picker skips an issue that is In Progress or Needs Benny or already has a branch or PR; Claude's workers skip it once it is labelled `codex`.
 
 ## Platform
 

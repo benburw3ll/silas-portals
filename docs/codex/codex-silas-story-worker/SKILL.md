@@ -1,0 +1,123 @@
+---
+name: codex-silas-story-worker
+description: Codex's worker for Silas Portals. Picks the one issue Codex should take next from the planning board (or the issue the owner names), claims it, builds it in its own worktree, opens one pull request, waits for CI, and ends with a report the owner pastes back to Claude. Use when the owner types $codex-silas-story-worker, asks Codex to "take the next Silas Portals story", "pick off a codex-safe issue", "do some Codex work on the board" or names an issue for Codex. One issue per run; no merge.
+---
+
+# codex-silas-story-worker
+
+Claude drives Silas Portals: it keeps the Project, the milestones, the roadmap, the lore, the reviews and the merges. You pick off one small, well-specified story, build it, and hand back a pull request and a report. The report is half the job: Claude uses it to review your work and to fix this skill, so a run with trouble and an honest log is worth more than a quiet one.
+
+The commands are PowerShell. Each shell call starts fresh, so begin every call that uses them with these two lines (`$S` is this skill's folder; `$R` is the owner's main checkout, which you only fetch from and add worktrees to):
+
+```powershell
+$S = "$HOME\.codex\skills\codex-silas-story-worker"
+$R = "$HOME\silas-portals"
+```
+
+Write down the time you start; the report asks how long each step took.
+
+## 1. Pick one issue
+
+Run the picker. It reads the issues, the Project and the open PRs over REST and prints one pick with the reason, then every other candidate and why it was skipped:
+
+```powershell
+node "$S\scripts\pick.mjs"              # no issue named
+node "$S\scripts\pick.mjs" --issue 301  # the owner named one: is it free?
+```
+
+What it does, so you can check it: candidates are open issues labelled `codex` (the owner handed them to Codex) and then `codex-safe` (small one-offs the owner lets you take when nothing `codex` is free). It skips `codex: claimed`, Project Status Done, In Progress or Needs Benny, Version other than v1, `parked`/`later`, an open PR or a remote branch already on the issue (`<type>/<n>-…`), an open "Depends on", and an issue with no "Done when". It ranks `codex` first, then the Project's Build order, then the lowest number.
+
+- Exit 0: take the pick. If the owner named an issue and it prints FREE, take that one.
+- Exit 3 (nothing free, or the named issue is NOT FREE): build nothing. Go to step 6 with Result `blocked`, and paste the picker's output into the report.
+- Exit 2 (the board could not be read): wait two minutes and run it once more. Never pick by reading the board yourself; the picker is what keeps you off Claude's work.
+
+Claim it right away, over REST, then run the picker with `--issue <n>` once more (it should now say "already codex: claimed"; anything else means a Claude session got there first, so remove your labels and stop as `blocked`):
+
+```powershell
+gh api -X POST repos/benburw3ll/silas-portals/issues/<n>/labels -f "labels[]=codex" -f "labels[]=codex: claimed"
+gh api -X POST repos/benburw3ll/silas-portals/issues/<n>/comments -f body="Codex claimed this issue (codex-silas-story-worker). A pull request follows."
+```
+
+Adding `codex` to a `codex-safe` issue is how it moves to you; Claude's workers skip anything labelled `codex`. Leave the Project alone: Claude sets Agent and Status from your report.
+
+## 2. Set up a worktree
+
+Never work in `R` itself: it holds leftover files that fail the gate, and Claude sessions use it. Make your own worktree from `origin/main`, with a branch `codex/<n>-<slug>` (slug: three or four words from the title, lower case, dashes):
+
+```powershell
+git -C $R fetch origin
+git -C $R worktree add "$HOME\codex-worktrees\silas-<n>" -b codex/<n>-<slug> origin/main
+cd "$HOME\codex-worktrees\silas-<n>"
+pnpm install
+```
+
+If the branch or folder exists from a stopped run, read what is on it before you reuse or remove it, and say which in the report. `pnpm install` must run in the worktree: it installs the git hooks, and the pre-push hook refuses pushes to `main`.
+
+Then read, in the worktree: `AGENTS.md` in full (above all "Codex one-offs", "Platform", "Data, secrets and the real machine", "Verify a change"), and the whole issue: Why, What exists today, Scope, Boundaries, Done when, Depends on. A "For Codex" section, when there is one, overrides the rest of the issue; without one, the issue body is the spec. Where `AGENTS.md` and this skill differ, `AGENTS.md` wins; log it.
+
+If the issue contradicts the code (a file, function or name it lists does not exist or does something else), stop before building: Result `blocked`, with what you found.
+
+## 3. Build
+
+- The smallest change that turns every "Done when" box true, inside Scope and Boundaries. Neighbouring problems go in the report, not the diff.
+- Tests: the few essential ones the Done when asks for, next to the existing tests for that code. Synthetic data only, temp folders for any home (`mkdtemp`), never a real path or name. `scripts/check-personal.ts` refuses personal values and the gate runs it.
+- Never touch the real machine: `%LOCALAPPDATA%\SilasPortals`, the installed app, Credential Manager, the owner's shell profile. Never run `recovery-key export`, `ai caps set`, an install or the desktop shell against the real home.
+- Do not edit the Project, the milestones, the Roadmap table in `docs/ARCHITECTURE.md`, ADRs, `docs/lore/`, `docs/brand.md`, the READMEs, `AGENTS.md` or this skill. Each change you would make goes in the report.
+
+## 4. Check, commit, push
+
+- Run the checks for what you touched from "Verify a change" in `AGENTS.md` while you work (a single test file: `pnpm test <path>`), then `pnpm check` once at the end. It runs format, static checks, lint, typecheck and every test, and takes several minutes on Windows; run it with a long timeout. `pnpm format` fixes formatting. Fix the cause of a failure; never `--no-verify`.
+- `git status`, and make sure nothing under `data/`, `secrets/`, `archive/` or `.dev-home/` is staged.
+- One commit (or a few), Conventional Commits: `feat(core): …`, `fix(<plugin>): …`, `test(…)`, `docs(…)`, with a short body that says why. No attribution lines, no co-author trailers.
+- `git push -u origin codex/<n>-<slug>`.
+
+## 5. Open the pull request and wait for CI
+
+Write the body to a file outside the worktree (for example `$env:TEMP\pr-<n>.md`): what changed and why, how it was checked, each Done when box with its evidence, and last `Closes #<n>`. Write "the owner", never a name. Open it over REST (`gh pr create` is GraphQL and was rate-limited on the first runs):
+
+```powershell
+gh api -X POST repos/benburw3ll/silas-portals/pulls -f title="<type>(<scope>): <summary>" -f head=codex/<n>-<slug> -f base=main -F body=@$env:TEMP\pr-<n>.md --jq .html_url
+```
+
+Then wait for CI once, over REST, on the commit you pushed:
+
+```powershell
+node "$S\scripts\wait-ci.mjs" (git rev-parse HEAD)
+```
+
+It polls once a minute and exits 0 when every check passed, 1 with the failing jobs' links, 2 on a timeout. On a failure, read the log (`gh run view --log-failed --job <job id>`), fix the cause, push again and wait once more; at most two fix rounds, then report it as `partly` with the failure. Never use `gh pr checks --watch` (it polls GraphQL every few seconds), never enable auto-merge and never merge: the repo has no enforced ruleset while it is private, so auto-merge would merge unreviewed.
+
+## 6. The report for Claude
+
+Finish with exactly one fenced block the owner can paste into Claude, and nothing after it. It is a prompt addressed to Claude. Fill every part; write "none" rather than leaving one out.
+
+```text
+Claude: Codex ran codex-silas-story-worker on issue #<n> (<title>). Review PR #<pr>, merge it if it passes, bring the board in step, and fix the worker skill from the trouble log.
+
+Result: done | partly | blocked
+Picked: #<n> because <the picker's Why line, or "named by the owner">; other candidates: <#n reason, one per line, or "none">
+PR: <url>   Branch: codex/<n>-<slug>   Head: <short sha>   Worktree: <path>
+Checks: pnpm check <pass/fail, which step, minutes>; CI <pass/fail, which job>
+Time: <start> to <end>; pick <min>, setup <min>, build <min>, pnpm check <min>, CI wait <min>
+
+Done when:
+- [x] or [ ] <each box, with the evidence: test name, file, command>
+
+Changed: <files, one line each>
+Not verified: <anything you could not run or see, or "none">
+Neighbouring problems seen, not fixed: <one line each, or "none">
+
+Trouble log (one line each: what happened, minutes lost, what would have prevented it):
+- <sandbox, permission or network refusals and what you asked to escalate; gh auth or API errors; Windows and PowerShell quirks; hook or CI failures; slow steps; text in this skill, AGENTS.md or the issue that was unclear, wrong or contradicted the code; anywhere you guessed>
+
+Suggested changes (each: the file, the change, why):
+- <this skill (docs/codex/codex-silas-story-worker/), its scripts, AGENTS.md, the issue template or the issue; or "none">
+
+For Claude to update:
+- Project: #<n> Agent Codex, Status <In Progress until merged, then Done>; remove the label `codex: claimed` after the merge
+- Issue #<n>: tick its boxes; comment with the PR
+- Roadmap table / ADRs / lore / docs: <what, or "none">
+- Follow-up issues to file (title and one line why): <list, or "none">
+
+Steps for Claude: 1. Review the PR against the issue's Done when (code-review). 2. If it passes and the "pnpm check" check on its head is green, merge it by hand (squash, delete the branch); never push to a codex/ branch and never use --auto. 3. With the scribe skill, apply "For Claude to update" and run its audit. 4. Turn the trouble log and suggested changes into a docs PR against docs/codex/codex-silas-story-worker/ (and AGENTS.md where needed), then tell the owner to reinstall the skill in Codex. 5. Remove Codex's worktree once the PR is merged: git worktree remove <path>.
+```
