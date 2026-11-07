@@ -1,7 +1,11 @@
 import { request } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_HOME_DIR, loadConfig } from '../src/config.ts'
 import { readCoreFile } from '../src/core-file.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
+import { flushLogger } from '../src/log.ts'
 import { API_VERSION } from '../src/version.ts'
 import { tempHome, testConfig } from './helpers.ts'
 
@@ -30,6 +34,36 @@ function rawGet(port: number, path: string, host: string): Promise<number> {
 }
 
 describe('startCore', () => {
+  it('logs one warning naming dev-only settings allowed on a synthetic real home', async () => {
+    const config = loadConfig({
+      LOCALAPPDATA: home,
+      SILAS_HOME: join(home, DEFAULT_HOME_DIR),
+      SILAS_DEV: '1',
+      SILAS_KEY_PROVIDER: 'file',
+      SILAS_AI_CLIENT: 'fake',
+      SILAS_TELEGRAM_CLIENT: 'fake',
+      SILAS_DEV_ORIGINS: 'http://localhost:5173',
+    })
+    core = await startCore(config, { stdout: false, plugins: [] })
+    await flushLogger(core.log)
+    const records = (await readFile(core.paths.logFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { level: number; variables?: string[]; msg: string })
+    const warnings = records.filter((record) => record.msg.includes('dev-only settings allowed'))
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        level: 40,
+        variables: [
+          'SILAS_KEY_PROVIDER',
+          'SILAS_DEV_ORIGINS',
+          'SILAS_AI_CLIENT',
+          'SILAS_TELEGRAM_CLIENT',
+        ],
+      }),
+    ])
+  })
+
   it('listens on a free loopback port, writes core.json and serves health', async () => {
     core = await startCore(testConfig(home), { stdout: false })
     expect(core.port).toBeGreaterThan(0)

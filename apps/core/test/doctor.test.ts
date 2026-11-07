@@ -6,7 +6,7 @@ import { runBackup } from '../src/backup/run.ts'
 import { keyIdOf } from '../src/backup/format.ts'
 import { writeExported, writeFolder } from '../src/backup/settings.ts'
 import { fileProvider } from '../src/secrets/key-provider.ts'
-import type { Config } from '../src/config.ts'
+import { DEFAULT_HOME_DIR, loadConfig, type Config } from '../src/config.ts'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { diskProbeCommands, doctor, type Check, type RunCommand } from '../src/ops/doctor.ts'
@@ -141,6 +141,15 @@ describe('doctor: disk encryption', () => {
 })
 
 describe('doctor', () => {
+  it('identifies the real and other homes in the data home line', async () => {
+    const real = loadConfig({ LOCALAPPDATA: home })
+    const other = loadConfig({ LOCALAPPDATA: home, SILAS_HOME: join(home, '.dev-home') })
+    expect(detail(await run(real), 'Data home')).toContain(
+      `${join(home, DEFAULT_HOME_DIR)} (real home)`,
+    )
+    expect(detail(await run(other), 'Data home')).toContain('.dev-home (other home)')
+  })
+
   it('only warns about a home core has never used, and creates nothing', async () => {
     const fresh = join(home, 'fresh')
     const checks = await run(testConfig(fresh))

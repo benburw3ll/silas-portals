@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { APP_ORIGINS, CONFIG_FILE, ConfigError, loadConfig } from '../src/config.ts'
+import { join, sep } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { APP_ORIGINS, CONFIG_FILE, ConfigError, isRealHome, loadConfig } from '../src/config.ts'
 
 // Built from the temp folder so they are absolute on every OS (CI runs on Linux).
 const BASE = tmpdir()
@@ -25,6 +25,7 @@ describe('loadConfig', () => {
       aiClient: 'anthropic',
       aiKey: 'live',
       telegramClient: 'telegram',
+      devOverrides: [],
       telegramKey: 'live',
       switchSettleMs: 3_000,
     })
@@ -128,6 +129,65 @@ describe('loadConfig', () => {
         /SILAS_DEV_ORIGINS/,
       )
     }
+  })
+})
+
+describe('dev-only settings on the real data home', () => {
+  let localAppData: string
+  let realHome: string
+  beforeEach(() => {
+    localAppData = mkdtempSync(join(tmpdir(), 'silas-config-appdata-'))
+    realHome = join(localAppData, 'SilasPortals')
+  })
+  afterEach(() => {
+    rmSync(localAppData, { recursive: true, force: true })
+  })
+
+  const devSettings = {
+    SILAS_KEY_PROVIDER: 'file',
+    SILAS_DEV_ORIGINS: 'http://localhost:5173',
+    SILAS_AI_CLIENT: 'fake',
+    SILAS_TELEGRAM_CLIENT: 'fake',
+  }
+
+  it.each(Object.entries(devSettings))('refuses %s on the real home', (name, value) => {
+    const env = { LOCALAPPDATA: localAppData, SILAS_HOME: realHome, [name]: value }
+    expect(() => loadConfig(env)).toThrow(ConfigError)
+    expect(() => loadConfig(env)).toThrow(new RegExp(name))
+    expect(() => loadConfig(env)).toThrow(/dev-only, refused on the real data home/)
+  })
+
+  it('refuses every variable together, including a case change or trailing separator', () => {
+    for (const home of [realHome, realHome.toUpperCase(), `${realHome}${sep}`]) {
+      expect(isRealHome(home, localAppData)).toBe(true)
+      expect(() =>
+        loadConfig({ LOCALAPPDATA: localAppData, SILAS_HOME: home, ...devSettings }),
+      ).toThrow(/SILAS_KEY_PROVIDER, SILAS_DEV_ORIGINS, SILAS_AI_CLIENT, SILAS_TELEGRAM_CLIENT/)
+    }
+    expect(isRealHome(realHome, null)).toBe(false)
+    expect(isRealHome(join(localAppData, 'other'), localAppData)).toBe(false)
+  })
+
+  it('allows the variables with SILAS_DEV=1 and records them for one startup warning', () => {
+    const c = loadConfig({ LOCALAPPDATA: localAppData, SILAS_DEV: '1', ...devSettings })
+    expect(c.home).toBe(realHome)
+    expect(c.devOverrides).toEqual(Object.keys(devSettings))
+    expect(() => loadConfig({ LOCALAPPDATA: localAppData, SILAS_DEV: 'yes' })).toThrow(/SILAS_DEV/)
+  })
+
+  it('keeps all four settings on a separate dev home', () => {
+    const c = loadConfig({
+      LOCALAPPDATA: localAppData,
+      SILAS_HOME: join(localAppData, '.dev-home'),
+      ...devSettings,
+    })
+    expect(c).toMatchObject({
+      keyProvider: 'file',
+      aiClient: 'fake',
+      telegramClient: 'fake',
+      devOverrides: [],
+    })
+    expect(c.allowedOrigins).toContain(devSettings.SILAS_DEV_ORIGINS)
   })
 })
 
