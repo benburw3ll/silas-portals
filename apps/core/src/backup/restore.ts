@@ -4,14 +4,17 @@
 //   1. The snapshot is staged in the data home and checked as `backup verify` does. A portal file
 //      missing from its folder may come from the home's own files when its bytes match its id.
 //      Anything missing then refuses the restore unless the owner allows it (`--partial`).
-//   2. A home that has data is refused unless the owner says to replace it. Then a `prerestore`
-//      snapshot of what is there is made in the data home first, under its own key, and read back.
+//   2. A home that has the owner's data (homeData) is refused unless the owner says to replace it.
+//      Then a `prerestore` snapshot of what is there is made in the data home first, under its own
+//      key, and read back; a damaged database gets none, and its files are kept by the swap.
 //   3. The staged database loses the rows that name places on the old machine: the backup folder
 //      and the export folders. The owner sets them again.
 //   4. The swap: a marker file first; the backup's key becomes the home's master key (the old one
 //      kept under its key id); the old database (with its write-ahead files) and portal files are
 //      moved aside; the staged ones moved in; the marker removed last. Core and the command line
-//      refuse a home with the marker, and running restore again finishes the swap.
+//      refuse a home with the marker, and running restore again finishes the swap, once it has
+//      proven the swap can be finished. After the swap, every stored secret is opened with the
+//      home's key as it now is.
 // A restore that fails before the marker changes nothing in the home.
 import { blobExtension } from '@silas/sdk'
 import { createHash } from 'node:crypto'
@@ -52,11 +55,17 @@ const Marker = z.object({
 })
 type Marker = z.output<typeof Marker>
 
-/** Written by core as it runs; a home with rows only here has no data of the owner's yet. */
+// "Has data" (#272) means the owner's data: what only the owner's use creates. A home that core
+// has started once (the new-machine case) has none, and needs no --replace. The rule:
+//   - counted: portal files; stored secrets; settings rows, except the ones core and the portals
+//     write by themselves (MACHINE_SETTINGS); and rows in any other table, the portals' included;
+//   - not counted: the tables core writes as it runs (BOOKKEEPING), and a portal's `<id>_state`
+//     table, the one row of status it keeps by itself (such as its connection) from its first start;
+//   - a damaged database (won't open, isn't a database, fails integrity_check) always counts.
+// Whatever is counted or not, a replaced database is never deleted: the swap keeps it as files.
 const BOOKKEEPING = new Set([
   '_migrations',
   'jobs',
-  'settings',
   'tokens',
   'telegram_updates',
   'layout_positions',
@@ -64,47 +73,84 @@ const BOOKKEEPING = new Set([
   'confirms',
   'alerts',
   'daily_summary',
+  'call_audit',
 ])
 
-/** What the home holds that a restore would replace: empty for a fresh home. */
-export async function homeData(paths: Pick<Paths, 'db' | 'blobs'>): Promise<string[]> {
+/** Settings rows core or a portal writes by itself; every other settings row is the owner's. */
+const MACHINE_SETTINGS = new Set([
+  'core/alive',
+  'core/build',
+  'core/key.id',
+  'core/backup.status',
+  'core/recovery-key.exported',
+  'telegram/menu',
+  'alerts/outbox',
+])
+
+export interface HomeData {
+  /** What the home holds of the owner's, that a restore would replace: empty for a fresh home. */
+  found: string[]
+  /** Why its database counts as damaged; null when it is sound, or there is none. */
+  damaged: string | null
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/**
+ * What the home holds. The database is opened with no pragmas (nothing written to it) and must
+ * pass `PRAGMA integrity_check`: the full check, not quick_check, since the safety snapshot's copy
+ * must pass the full one, and a database that fails it can't be copied into a snapshot.
+ */
+export async function homeData(paths: Pick<Paths, 'db' | 'blobs'>): Promise<HomeData> {
   const found: string[] = []
   const blobs = await listHomeBlobs(paths.blobs)
   if (blobs.length > 0) found.push(`${String(blobs.length)} portal files`)
-  if (!(await exists(paths.db))) return found
-  // Read-write: a read-only connection can't open a WAL database whose -shm file is gone.
-  let db: DatabaseSync
+  if (!(await exists(paths.db))) return { found, damaged: null }
+  let db: DatabaseSync | null = null
   try {
+    // Read-write: a read-only connection can't open a WAL database whose -shm file is gone.
     db = new DatabaseSync(paths.db)
-  } catch (err) {
-    found.push(
-      `a database that can't be read (${err instanceof Error ? err.message : String(err)})`,
-    )
-    return found
-  }
-  try {
-    const tables = db
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    const check = db
+      .prepare('PRAGMA integrity_check')
       .all()
-      .map((r) => String(r.name))
-    for (const table of tables) {
-      if (BOOKKEEPING.has(table)) continue
-      const row = db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT 1`).get()
-      if (row !== undefined) found.push(`rows in ${table}`)
+      .map((r) => String(Object.values(r)[0]))
+    if (check.length !== 1 || check[0] !== 'ok') {
+      // One row of many lines, or many rows: the first of them is enough to say why.
+      const first = check.join('\n').split('\n').slice(0, 2).join(' ').slice(0, 200)
+      throw new Error(`it fails integrity_check: ${first}`)
     }
-    if (
-      tables.includes('settings') &&
-      db.prepare("SELECT 1 FROM settings WHERE owner = 'core' AND key = 'profile'").get() !==
-        undefined
-    ) {
-      found.push('a saved owner profile')
-    }
+    found.push(...ownersRows(db))
+    return { found, damaged: null }
   } catch (err) {
-    found.push(
-      `a database that can't be read (${err instanceof Error ? err.message : String(err)})`,
-    )
+    const why = message(err)
+    found.push(`a damaged database (${why})`)
+    return { found, damaged: why }
   } finally {
-    db.close()
+    db?.close()
+  }
+}
+
+function ownersRows(db: DatabaseSync): string[] {
+  const found: string[] = []
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all()
+    .map((r) => String(r.name))
+  for (const table of tables) {
+    if (BOOKKEEPING.has(table) || table.endsWith('_state')) continue
+    if (table === 'settings') {
+      const owners = db
+        .prepare('SELECT owner, key FROM settings')
+        .all()
+        .map((r) => `${String(r.owner)}/${String(r.key)}`)
+        .filter((name) => !MACHINE_SETTINGS.has(name))
+      if (owners.includes('core/profile')) found.push('a saved owner profile')
+      const rest = owners.filter((name) => name !== 'core/profile')
+      if (rest.length > 0) found.push(`settings (${rest.slice(0, 3).join(', ')})`)
+      continue
+    }
+    const row = db.prepare(`SELECT 1 FROM "${table.replaceAll('"', '""')}" LIMIT 1`).get()
+    if (row !== undefined) found.push(`rows in ${table}`)
   }
   return found
 }
@@ -143,14 +189,14 @@ export class RestoreError extends Error {
   override name = 'RestoreError'
 }
 
+/** An interrupted swap that can't be finished as it stands; nothing was changed. */
+export class FinishRefusedError extends RestoreError {
+  override name = 'FinishRefusedError'
+}
+
 /** The swap is done, but a check after it failed: the data is restored. */
 export class AfterSwapError extends RestoreError {
   override name = 'AfterSwapError'
-}
-
-/** The home's database can't be opened, so no safety snapshot of it can be made. */
-class UnreadableHomeError extends Error {
-  override name = 'UnreadableHomeError'
 }
 
 async function writeMarker(paths: Paths, marker: Marker): Promise<void> {
@@ -178,11 +224,16 @@ export async function restore(input: RestoreInput): Promise<RestoreReport> {
   try {
     const marker = await readMarker(paths)
     if (marker !== null) {
-      const replaced = await finishSwap(paths, marker, input)
+      // Finishing is proven, never assumed (#272): the swap must still have its database to move
+      // in, or the home's must already be the restored one. Otherwise nothing is changed.
+      const key = await markerKey(marker, input)
+      await checkFinishable(paths, marker, key)
+      const replaced = await finishSwap(paths, marker, key, input)
+      const secrets = await provenSecrets(paths, input.keys)
       return {
         replaced,
         manifest: null,
-        secrets: 0,
+        secrets,
         blobs: 0,
         leftOut: [],
         safety: null,
@@ -230,11 +281,15 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
     if (key === null || keyIdOf(key) !== header.keyId) throw new WrongKeyError(header.keyId)
   }
 
-  const found = await homeData(paths)
+  const home = await homeData(paths)
+  const found = home.found
   if (found.length > 0 && !input.replace) {
     throw new RestoreError(
       `This home already has data (${found.join(', ')}). To replace it, run the restore again ` +
-        'with --replace: it first makes a snapshot of what is here.',
+        'with --replace: ' +
+        (home.damaged === null
+          ? 'it first makes a snapshot of what is here.'
+          : "its damaged database can't be copied, so its files are kept as they are."),
     )
   }
 
@@ -291,15 +346,15 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
     let previousKeyId: string | null = null
     const current = await keys.current()
     if (current !== null && keyIdOf(current) !== header.keyId) previousKeyId = keyIdOf(current)
-    if (found.length > 0) {
-      // What is here, sealed under its own key, read back before anything is touched.
+    // What is here, sealed under its own key, read back before anything is touched. A damaged
+    // database (or blobs with no database) gets no snapshot: its files are kept as they are, in
+    // the replaced folder, by the swap.
+    if (found.length > 0 && home.damaged === null && (await exists(paths.db))) {
       const own = current ?? key
       await keys.keep(own)
       await mkdir(paths.backups, { recursive: true })
-      const unreadable = found.some((f) => f.startsWith("a database that can't be read"))
-      const db = unreadable ? null : openDatabase(paths.db)
+      const db = openDatabase(paths.db)
       try {
-        if (db === null) throw new UnreadableHomeError()
         const made = await makeSnapshot({
           sqlite: db.sqlite,
           blobsDir: paths.blobs,
@@ -324,11 +379,10 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
         }
         safety = made.name
       } catch (err) {
-        // A home database too damaged to copy: its files are kept as they are, in the replaced
-        // folder, instead of a snapshot of them.
-        if (!(err instanceof UnreadableHomeError)) throw err
+        if (err instanceof RestoreError) throw err
+        throw new RestoreError(`The safety snapshot of what is here failed: ${message(err)}`)
       } finally {
-        db?.close()
+        db.close()
       }
       if (safety !== null && !(await exists(join(paths.backups, safety)))) {
         throw new RestoreError('The safety snapshot is missing after it was written.')
@@ -338,12 +392,8 @@ async function restoreNew(input: RestoreInput, file: string): Promise<RestoreRep
     // The backup's key is kept under its id before the marker, so finishing never needs it typed.
     await keys.keep(key)
     await writeMarker(paths, { staging: name, keyId: header.keyId })
-    const replaced = await finishSwap(paths, { staging: name, keyId: header.keyId }, input)
-    const secrets = await proveSecrets(paths, keys).catch((err: unknown) => {
-      if (err instanceof AfterSwapError) throw err
-      const why = err instanceof Error ? err.message : String(err)
-      throw new AfterSwapError(`a stored secret doesn't open with the home's key: ${why}`)
-    })
+    const replaced = await finishSwap(paths, { staging: name, keyId: header.keyId }, key, input)
+    const secrets = await provenSecrets(paths, keys)
     return {
       manifest: staged.manifest,
       secrets,
@@ -375,23 +425,101 @@ function clearLocalRows(file: string): void {
   }
 }
 
-/** Every stored secret opens with the home's key as it now is: the proof that they came back. */
-async function proveSecrets(paths: Paths, keys: KeyStore): Promise<number> {
-  const key = await keys.current()
-  if (key === null) throw new AfterSwapError('the home has no master key after the restore')
-  const db = openDatabase(paths.db)
+/**
+ * Every stored secret, opened with `key`: their number, or why not. A database with none says
+ * whose it is by the key id core recorded in it at its last start.
+ */
+function whoseDatabase(
+  file: string,
+  key: Buffer,
+): { ok: true; secrets: number } | { ok: false; why: string } {
+  let db: DatabaseSync | null = null
   try {
-    const rows = db.sqlite.prepare('SELECT name, nonce, ciphertext FROM secrets').all()
+    db = new DatabaseSync(file)
+    const has = (name: string) =>
+      db?.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+      undefined
+    const rows = has('secrets')
+      ? db.prepare('SELECT name, nonce, ciphertext FROM secrets').all()
+      : []
     for (const row of rows) {
-      openSecret(key, String(row.name), {
-        nonce: Buffer.from(row.nonce as Uint8Array),
-        ciphertext: Buffer.from(row.ciphertext as Uint8Array),
-      })
+      try {
+        openSecret(key, String(row.name), {
+          nonce: Buffer.from(row.nonce as Uint8Array),
+          ciphertext: Buffer.from(row.ciphertext as Uint8Array),
+        })
+      } catch {
+        return {
+          ok: false,
+          why: `its stored secrets don't open with key id ${keyIdOf(key)}`,
+        }
+      }
     }
-    return rows.length
+    if (rows.length > 0) return { ok: true, secrets: rows.length }
+    const recorded = has('settings')
+      ? db.prepare("SELECT value FROM settings WHERE owner = 'core' AND key = 'key.id'").get()
+      : undefined
+    const id = recorded === undefined ? null : (JSON.parse(String(recorded.value)) as unknown)
+    if (id === keyIdOf(key)) return { ok: true, secrets: 0 }
+    return {
+      ok: false,
+      why:
+        typeof id === 'string'
+          ? `it was made under key id ${id}, not ${keyIdOf(key)}`
+          : 'it has no stored secret and no recorded key id that could prove whose it is',
+    }
+  } catch (err) {
+    return { ok: false, why: `it can't be read (${message(err)})` }
   } finally {
-    db.close()
+    db?.close()
   }
+}
+
+/** After the swap: every stored secret opens with the home's key as it now is. */
+async function provenSecrets(paths: Paths, keys: KeyStore): Promise<number> {
+  const key = await keys.current().catch((err: unknown) => {
+    throw new AfterSwapError(`the home's key can't be read back: ${message(err)}`)
+  })
+  if (key === null) throw new AfterSwapError('the home has no master key after the restore')
+  const proof = whoseDatabase(paths.db, key)
+  if (!proof.ok) throw new AfterSwapError(`the restored database doesn't check: ${proof.why}`)
+  return proof.secrets
+}
+
+/** The key a marker names: from the keyring, or the recovery key when the keyring lost it. */
+async function markerKey(marker: Marker, input: RestoreInput): Promise<Buffer> {
+  const key = await input.keys.byId(marker.keyId)
+  if (key !== null) return key
+  const typed = await input.typedKey()
+  if (typed === null || keyIdOf(typed) !== marker.keyId) {
+    throw new RestoreError(
+      `Finishing needs the recovery key with key id ${marker.keyId}, which isn't in the keyring.`,
+    )
+  }
+  return typed
+}
+
+/**
+ * A swap can be finished when its staged database is still there to move in, or when the home's
+ * database is already the restored one (the swap stopped after moving it). Anything else, such as
+ * a staging folder deleted by hand, is refused before anything changes.
+ */
+async function checkFinishable(paths: Paths, marker: Marker, key: Buffer): Promise<void> {
+  const staging = join(workDirOf(paths), marker.staging)
+  if (await exists(join(staging, 'silas-portals.db'))) return
+  const why = (await exists(paths.db))
+    ? (() => {
+        const proof = whoseDatabase(paths.db, key)
+        return proof.ok ? null : `the database here isn't the restored one: ${proof.why}`
+      })()
+    : 'there is no database here'
+  if (why === null) return
+  throw new FinishRefusedError(
+    `The interrupted restore can't be finished: its staging folder backups\\.work\\${marker.staging} ` +
+      `no longer holds the restored database, and ${why}. Nothing was changed, and no key is ` +
+      "lost: the home's earlier key is in the keyring, as its key or under its key id. To restore, delete " +
+      `${paths.restoreMarker}, then run the restore again with the snapshot and --replace.`,
+  )
 }
 
 const SIDECARS = ['-wal', '-shm', '-journal'] as const
@@ -400,22 +528,12 @@ const SIDECARS = ['-wal', '-shm', '-journal'] as const
 async function finishSwap(
   paths: Paths,
   marker: Marker,
+  key: Buffer,
   input: RestoreInput,
 ): Promise<string | null> {
   const staging = join(workDirOf(paths), marker.staging)
   const old = join(staging, 'old')
-  let key = await input.keys.byId(marker.keyId)
-  if (key === null) {
-    // The keyring lost it since the marker was written: the recovery key finishes the swap.
-    const typed = await input.typedKey()
-    if (typed === null || keyIdOf(typed) !== marker.keyId) {
-      throw new RestoreError(
-        `Finishing needs the recovery key with key id ${marker.keyId}, which isn't in the keyring.`,
-      )
-    }
-    await input.keys.keep(typed)
-    key = typed
-  }
+  await input.keys.keep(key)
   await input.keys.makeCurrent(key)
   input.interrupt?.('keys')
 

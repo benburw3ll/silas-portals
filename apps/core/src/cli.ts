@@ -40,7 +40,12 @@ import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { listLayout } from './ops/layout.ts'
-import { adoptLegacyHomeForCli, LegacyHomeError } from './ops/legacy-home.ts'
+import {
+  adoptLegacyHome,
+  adoptLegacyHomeForCli,
+  LegacyHomeError,
+  legacyLines,
+} from './ops/legacy-home.ts'
 import { formatPlugin, listPlugins, switchPlugins } from './ops/plugins.ts'
 import { listSecrets, setSecret } from './ops/secrets.ts'
 import {
@@ -134,11 +139,15 @@ async function run(args: readonly string[]): Promise<number> {
   if (command === 'install') return installCommand(args.slice(1), process.env)
   const config = loadConfig(process.env)
   // A home from before the rename (ADR-0018) is adopted before any command opens it.
-  // A home whose keyring entry was lost refuses that step, and the recovery commands are how
-  // the owner repairs it (#71): they go ahead, and prove the key themselves.
+  // The recovery commands are how the owner repairs a damaged home or a lost keyring entry (#71,
+  // #272): they adopt only the files, never open the live database for the key step (it may be
+  // the damaged thing they repair), get past a step that refuses, and prove the key themselves.
   const recovering = command === 'recovery-key' || (command === 'backup' && sub === 'restore')
   try {
-    for (const line of await adoptLegacyHomeForCli(config)) console.error(line.msg)
+    const lines = recovering
+      ? legacyLines(adoptLegacyHome(config.home, config.localAppData), null)
+      : await adoptLegacyHomeForCli(config)
+    for (const line of lines) console.error(line.msg)
   } catch (err) {
     if (!(recovering && err instanceof LegacyHomeError)) throw err
   }
@@ -208,7 +217,8 @@ async function run(args: readonly string[]): Promise<number> {
         'This is the recovery key for this data home. With it and a backup, anyone can read',
         'everything in the backup, stored tokens included; without it, nobody can, you neither.',
         'Keep it in a password manager, or printed and put away from this PC. Never in the backup',
-        'folder, and never as a plain file in the same cloud account. Then clear this window.',
+        'folder, and never as a plain file in the same cloud account. Then clear this window, and',
+        'test the copy you kept with "cli recovery-key check": "cli doctor" warns until one passes.',
         '',
         `  ${text}`,
         '',
@@ -223,7 +233,10 @@ async function run(args: readonly string[]): Promise<number> {
       const yes = r.home === r.keyId
       console.log(
         yes
-          ? `It is this home's recovery key (key id ${r.keyId}).`
+          ? `It is this home's recovery key (key id ${r.keyId}).` +
+              (r.recorded
+                ? ' Recorded: "cli doctor" shows the recovery key as checked.'
+                : ' The check couldn\'t be recorded in the database, so "cli doctor" still warns.')
           : `It is not this home's recovery key: it is key id ${r.keyId}, this home's is ${r.home ?? 'unknown'}.`,
       )
       return yes ? 0 : 1
