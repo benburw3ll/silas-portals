@@ -1,0 +1,130 @@
+/* The Automations page (#159; docs/design/v1-screens.md, section 3). */
+@media (min-width: 900px) {
+  .page {
+    width: min(1180px, calc(100vw - 40px));
+  }
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Home, Body, Mind & tools, then Yours; a cluster with nothing is left out. One column when narrow. */
+.columns {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 899.98px) {
+  .columns {
+    grid-auto-flow: row;
+  }
+}
+
+.column {
+  min-width: 0;
+}
+
+.portal {
+  margin: 8px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rows {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  padding: 8px 10px;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.03);
+}
+
+.rowHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.rowText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.titleLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.summary {
+  color: var(--wb-text-secondary);
+}
+
+.meta {
+  margin: 2px 0 0;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.warn {
+  margin: 2px 0 0;
+  color: var(--wb-tone-warn);
+  font-size: 12px;
+}
+
+.warn a {
+  color: inherit;
+}
+
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.good {
+  background: var(--wb-tone-good);
+}
+
+.warnTone {
+  background: var(--wb-tone-warn);
+}
+
+.bad {
+  background: var(--wb-tone-bad);
+}
+
+.info {
+  background: var(--wb-tone-info);
+}
+
+.neutral {
+  background: var(--wb-tone-neutral);
+}
