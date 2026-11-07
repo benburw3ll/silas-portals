@@ -174,7 +174,7 @@ export function fetchMilestones() {
 }
 
 export function fetchPulls(state, limit = 200) {
-  return ghJson(['pr', 'list', '--repo', REPO, '--state', state, '--limit', String(limit), '--json', 'number,title,headRefName,isDraft,closingIssuesReferences,url,state']).map((p) => ({
+  return ghJson(['pr', 'list', '--repo', REPO, '--state', state, '--limit', String(limit), '--json', 'number,title,headRefName,isDraft,closingIssuesReferences,url,state,createdAt,mergedAt']).map((p) => ({
     ...p,
     closes: (p.closingIssuesReferences ?? []).map((r) => r.number),
   }))
@@ -221,9 +221,10 @@ export function roadmap(root) {
   return { rows, order }
 }
 
-/** The lore words to keep out of specs, from references/lore-map.md (rows whose last cell is "yes"). */
+/** The lore words to keep out of specs: the lorekeeper's lore-map.md, rows whose Scan cell is "yes". */
+export const LORE_MAP = join(SKILL_DIR, '..', 'lorekeeper', 'references', 'lore-map.md')
 export function loreTerms() {
-  const text = readFile(join(SKILL_DIR, 'references', 'lore-map.md')) ?? ''
+  const text = readFile(LORE_MAP) ?? ''
   const terms = []
   for (const line of text.split('\n')) {
     const cells = line.split('|').map((c) => c.trim())
