@@ -180,8 +180,12 @@ jobs:
     outputs:
       desktop: ${{ steps.filter.outputs.desktop }}
     steps:
+      # On a push to main the filter diffs against the push's `before` commit, and fetches it when
+      # it is not already here, which a private repo refuses without credentials (#322). Main
+      # gets only squash merges, so `before` is the parent: two commits keep it local, no fetch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -224,8 +228,8 @@ jobs:
   # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
   # Cargo.toml), when the shell changes and on every push to main, so a new advisory against an
   # unchanged lock shows on the next merge. It is advisory for now: once its first run is clean, add it to
-  # `check`'s `needs` above. `!cancelled()` keeps it running on main when `changes` fails there
-  # (its paths filter cannot fetch the previous commit of a private repo without credentials).
+  # `check`'s `needs` above. `!cancelled()` stays so it still runs on main if `changes` fails
+  # there: a push whose `before` is older than the checkout's two commits still needs a fetch (#322).
   rust-advisories:
     name: cargo deny advisories
     needs: changes
