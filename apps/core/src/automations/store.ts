@@ -1,11 +1,31 @@
 // The `automations` table (#109): one row per automation, its spec, the owner's param values and
-// switch. Every write is one statement, so a failed one leaves the row as it was.
-import { AutomationSpec, type AutomationSpec as Spec } from '@silas/sdk'
-import { asc, eq } from 'drizzle-orm'
+// switch, and its skip counters (#158). Every write is one statement, so a failed one leaves the
+// row as it was. The run log (`automation_runs`, #158) holds metadata only: ids, kinds, outcome
+// codes and durations, never a payload, an input, an output, alert text or a param's value.
+import {
+  AutomationSpec,
+  COOLDOWN_SECONDS,
+  MAX_RUNS_PER_HOUR,
+  type AutomationSpec as Spec,
+} from '@silas/sdk'
+import { and, asc, desc, eq, gte, lt, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { automations } from '../db/schema/core.ts'
+import { automationRuns, automations, type AutomationRunAction } from '../db/schema/core.ts'
 
 export type AutomationSource = 'default' | 'owner' | 'proposal'
+
+/** Why a trigger didn't start a run (#158): counters on the row, never run-log rows. */
+export const SKIP_REASONS = ['condition', 'cooldown', 'hourly', 'global', 'running'] as const
+export type SkipReason = (typeof SKIP_REASONS)[number]
+export type Skips = Record<SkipReason, number>
+
+export const noSkips = (): Skips => ({
+  condition: 0,
+  cooldown: 0,
+  hourly: 0,
+  global: 0,
+  running: 0,
+})
 
 /** One stored automation. `spec` is null when the stored one no longer parses. */
 export interface AutomationRow {
@@ -22,15 +42,57 @@ export interface AutomationRow {
   lastFiredAt: string | null
   createdAt: string
   updatedAt: string
+  /** Triggers skipped, by reason, as last written. */
+  skips: Skips
+  lastSkipAt: string | null
+  lastSkipReason: SkipReason | null
 }
+
+export type TriggerKind = 'event' | 'schedule' | 'at' | 'sun' | 'answer'
+export type RunOutcome = 'done' | 'failed' | 'loop' | 'timeout'
+
+/** One run, as the run log keeps it. */
+export interface RunRow {
+  at: string
+  trigger: TriggerKind
+  topic: string | null
+  causeId: string
+  depth: number
+  outcome: RunOutcome
+  actions: AutomationRunAction[]
+}
+
+/** How long runs are kept, and the most kept per automation. */
+export const RUN_DAYS = 30
+export const MAX_RUNS_KEPT = 500
 
 type Raw = typeof automations.$inferSelect
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
+const clamp = (v: unknown, range: { min: number; max: number }): unknown =>
+  typeof v === 'number' && Number.isFinite(v)
+    ? Math.min(range.max, Math.max(range.min, Math.trunc(v)))
+    : v
+
+/**
+ * A stored spec with its rate limits pulled back into their ranges, so a row edited by hand can
+ * neither lift them nor make the spec unreadable. Missing ones take their defaults.
+ */
+function clamped(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw
+  const out = { ...raw }
+  if ('cooldownSeconds' in raw) out.cooldownSeconds = clamp(raw.cooldownSeconds, COOLDOWN_SECONDS)
+  if ('maxRunsPerHour' in raw) out.maxRunsPerHour = clamp(raw.maxRunsPerHour, MAX_RUNS_PER_HOUR)
+  return out
+}
+
+const isReason = (v: unknown): v is SkipReason =>
+  typeof v === 'string' && (SKIP_REASONS as readonly string[]).includes(v)
+
 function fromRaw(r: Raw): AutomationRow {
-  const spec = AutomationSpec.safeParse(r.spec)
+  const spec = AutomationSpec.safeParse(clamped(r.spec))
   return {
     n: r.id,
     id: r.key,
@@ -45,8 +107,19 @@ function fromRaw(r: Raw): AutomationRow {
     lastFiredAt: r.lastFiredAt,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
+    skips: {
+      condition: r.skipsCondition,
+      cooldown: r.skipsCooldown,
+      hourly: r.skipsHourly,
+      global: r.skipsGlobal,
+      running: r.skipsRunning,
+    },
+    lastSkipAt: r.lastSkipAt,
+    lastSkipReason: isReason(r.lastSkipReason) ? r.lastSkipReason : null,
   }
 }
+
+const add = (column: typeof automations.skipsCondition, n: number) => sql<number>`${column} + ${n}`
 
 export class AutomationStore {
   readonly #db: Db
@@ -110,6 +183,19 @@ export class AutomationStore {
       .where(eq(automations.key, id))
   }
 
+  /**
+   * Switches one off in one statement, only if it is on: answers whether this call did it, so
+   * two loop stops at once raise one alert.
+   */
+  async switchOff(id: string, at: Date): Promise<boolean> {
+    const done = await this.#db.orm
+      .update(automations)
+      .set({ on: false, updatedAt: at.toISOString() })
+      .where(and(eq(automations.key, id), eq(automations.on, true)))
+      .returning({ id: automations.id })
+    return done.length > 0
+  }
+
   async fired(id: string, at: Date): Promise<void> {
     await this.#db.orm
       .update(automations)
@@ -117,11 +203,84 @@ export class AutomationStore {
       .where(eq(automations.key, id))
   }
 
+  /** Adds skips to the row's counters, with the last one's time and reason, in one statement. */
+  async skipped(id: string, more: Skips, last: { at: Date; reason: SkipReason }): Promise<void> {
+    await this.#db.orm
+      .update(automations)
+      .set({
+        skipsCondition: add(automations.skipsCondition, more.condition),
+        skipsCooldown: add(automations.skipsCooldown, more.cooldown),
+        skipsHourly: add(automations.skipsHourly, more.hourly),
+        skipsGlobal: add(automations.skipsGlobal, more.global),
+        skipsRunning: add(automations.skipsRunning, more.running),
+        lastSkipAt: last.at.toISOString(),
+        lastSkipReason: last.reason,
+      })
+      .where(eq(automations.key, id))
+  }
+
   async remove(id: string): Promise<boolean> {
     const gone = await this.#db.orm
       .delete(automations)
       .where(eq(automations.key, id))
-      .returning({ id: automations.id })
+      .returning({ n: automations.id })
     return gone.length > 0
+  }
+
+  /** Deletes one automation's runs (its number is never reused: AUTOINCREMENT). */
+  async removeRuns(n: number): Promise<void> {
+    await this.#db.orm.delete(automationRuns).where(eq(automationRuns.automation, n))
+  }
+
+  /** One run-log row. */
+  async logRun(n: number, run: RunRow): Promise<void> {
+    await this.#db.orm.insert(automationRuns).values({ automation: n, ...run })
+  }
+
+  /** The newest runs of one automation first, at most `limit` (1 to MAX_RUNS_KEPT). */
+  async runs(n: number, limit: number): Promise<RunRow[]> {
+    const rows = await this.#db.orm
+      .select({
+        at: automationRuns.at,
+        trigger: automationRuns.trigger,
+        topic: automationRuns.topic,
+        causeId: automationRuns.causeId,
+        depth: automationRuns.depth,
+        outcome: automationRuns.outcome,
+        actions: automationRuns.actions,
+      })
+      .from(automationRuns)
+      .where(eq(automationRuns.automation, n))
+      .orderBy(desc(automationRuns.id))
+      .limit(Math.min(Math.max(1, Math.trunc(limit)), MAX_RUNS_KEPT))
+    return rows as RunRow[]
+  }
+
+  /**
+   * When one automation's runs since `since` started (epoch ms), oldest first: its loop stops,
+   * or the runs that weren't one.
+   */
+  async runTimes(n: number, since: Date, kind: 'loop' | 'ran'): Promise<number[]> {
+    const rows = await this.#db.orm
+      .select({ at: automationRuns.at, outcome: automationRuns.outcome })
+      .from(automationRuns)
+      .where(and(eq(automationRuns.automation, n), gte(automationRuns.at, since.toISOString())))
+      .orderBy(asc(automationRuns.id))
+    return rows
+      .filter((r) => (kind === 'loop') === (r.outcome === 'loop'))
+      .map((r) => Date.parse(r.at))
+  }
+
+  /** Drops runs older than RUN_DAYS, then all but each automation's newest MAX_RUNS_KEPT. */
+  async trimRuns(now: Date): Promise<number> {
+    const before = new Date(now.getTime() - RUN_DAYS * 86_400_000).toISOString()
+    const old = await this.#db.orm
+      .delete(automationRuns)
+      .where(lt(automationRuns.at, before))
+      .returning({ id: automationRuns.id })
+    const over = this.#db.orm.all<{ id: number }>(
+      sql`DELETE FROM automation_runs WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY automation ORDER BY id DESC) AS k FROM automation_runs) WHERE k > ${MAX_RUNS_KEPT}) RETURNING id`,
+    )
+    return old.length + over.length
   }
 }

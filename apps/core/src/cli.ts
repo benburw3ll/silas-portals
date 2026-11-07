@@ -99,6 +99,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        expiry=<minutes> for a failed alert's one retry (30).
   automations list | on <id> | off <id> | set <id> <param>=<value>...
                                        Each automation; switch one, or set its params (#109).
+  automations dry-run <id> [<payload json>]
+                                       What would happen if its trigger came now; calls nothing.
   masters list                         Each portal master: goals set, ask and never actions.
   masters show <id>                    One master's wants, may per action and nudges.
   masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,

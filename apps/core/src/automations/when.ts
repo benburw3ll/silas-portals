@@ -112,36 +112,56 @@ export function compare(op: string, actual: unknown, wanted: unknown): boolean {
   return false
 }
 
-function holds(c: AutomationCondition, s: Situation): boolean {
+/**
+ * One condition read in a situation: whether it holds, the value it read (a payload's or a
+ * latest value's field, the local time or day, the sun) and, for a latest value, its age. The
+ * engine uses only `holds`; the dry run (#158) shows the rest to the admin, never logs it.
+ */
+export interface Reading {
+  holds: boolean
+  /** Undefined when there was nothing to read. */
+  value?: unknown
+  ageSeconds?: number
+  /** Why it is false when there was nothing to compare: "no event yet", "no location set". */
+  why?: string
+}
+
+export function readCondition(c: AutomationCondition, s: Situation): Reading {
   if ('payload' in c) {
-    if (s.payload === undefined) return false
-    return compare(c.op, at(s.payload, c.payload), resolve(c.value, s.values))
+    if (s.payload === undefined) return { holds: false, why: 'no payload' }
+    const value = at(s.payload, c.payload)
+    return { holds: compare(c.op, value, resolve(c.value, s.values)), value }
   }
   if ('latest' in c) {
     const latest = s.latest(c.latest)
-    if (latest === undefined) return false
-    if (c.maxAgeMinutes !== undefined && s.now.getTime() - latest.at > c.maxAgeMinutes * 60_000) {
-      return false
+    if (latest === undefined) return { holds: false, why: 'no event yet since core started' }
+    const age = s.now.getTime() - latest.at
+    const value = at(latest.payload, c.path)
+    const ageSeconds = Math.round(age / 1000)
+    if (c.maxAgeMinutes !== undefined && age > c.maxAgeMinutes * 60_000) {
+      return { holds: false, value, ageSeconds, why: 'too old' }
     }
-    return compare(c.op, at(latest.payload, c.path), resolve(c.value, s.values))
+    return { holds: compare(c.op, value, resolve(c.value, s.values)), value, ageSeconds }
   }
   if ('between' in c) {
     const from = clockOf(resolve(c.between[0], s.values))
     const to = clockOf(resolve(c.between[1], s.values))
-    if (from === null || to === null) return false
+    const { minutes } = local(s.now, s.timeZone)
+    const value = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+    if (from === null || to === null) return { holds: false, value, why: 'a param has no value' }
     const a = from.h * 60 + from.m
     const b = to.h * 60 + to.m
-    const { minutes } = local(s.now, s.timeZone)
-    return a <= b ? minutes >= a && minutes < b : minutes >= a || minutes < b
+    return { holds: a <= b ? minutes >= a && minutes < b : minutes >= a || minutes < b, value }
   }
   if ('days' in c) {
     const { day } = local(s.now, s.timeZone)
-    return (c.days as readonly string[]).includes(day)
+    return { holds: (c.days as readonly string[]).includes(day), value: day }
   }
-  if (s.location === null) return false
-  return sunIsUp(s.now, s.location, s.timeZone) === (c.sun === 'up')
+  if (s.location === null) return { holds: false, why: 'no location set' }
+  const up = sunIsUp(s.now, s.location, s.timeZone)
+  return { holds: up === (c.sun === 'up'), value: up ? 'up' : 'down' }
 }
 
 /** Whether every condition holds now. */
 export const conditionsHold = (spec: AutomationSpec, s: Situation): boolean =>
-  spec.conditions.every((c) => holds(c, s))
+  spec.conditions.every((c) => readCondition(c, s).holds)

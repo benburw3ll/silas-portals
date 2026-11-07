@@ -14,9 +14,23 @@
 // Rows are read again on every tick and after every change through the API, so `cli
 // automations` reaches a running core within a minute. Each is checked again before it runs.
 // Logs carry automation ids, topics, action names and error codes, never a payload or an input.
+//
+// Safety (#158), none of which a spec or a row can switch off:
+// - Loop guard: an event whose chain already passed through the automation, or a run that would
+//   be MAX_DEPTH deep, stops with a `loop` run row and one warning. Three in an hour switch the
+//   automation off (written to its row) and raise `core.automationStopped`.
+// - Rate limits: the spec's cooldown and runs per hour (clamped to their ranges at load), and at
+//   most MAX_CALLS_PER_MINUTE actions a minute for all automations together. Skips are counters
+//   on the automation's row, written each tick, never run rows.
+// - The run log (`automation_runs`): one row per run, written after it, metadata only. A failed
+//   write is logged and the run's result stands.
+// - The dry run: the same checks and readings as a run, with nothing called, sent or stored.
 import {
   AutomationSpec,
+  COOLDOWN_SECONDS,
   defineAlert,
+  MAX_RUNS_PER_HOUR,
+  ownerOf,
   paramValue as paramSchema,
   type AutomationSpec as Spec,
   type OwnerProfile,
@@ -24,8 +38,9 @@ import {
 import { z } from 'zod'
 import type { AlertService } from '../alerts/service.ts'
 import type { Db } from '../db/client.ts'
+import type { AutomationRunAction } from '../db/schema/core.ts'
 import type { BusEvent, EventBus } from '../events/bus.ts'
-import { deeper, freshCause, type Cause } from '../events/cause.ts'
+import { deeper, freshCause, MAX_DEPTH, type Cause } from '../events/cause.ts'
 import { ALERT_ANSWERED, coreEvent } from '../events/core-events.ts'
 import type { Delivery } from '../events/delivery.ts'
 import { LATE_AFTER_MS } from '../jobs/scheduler.ts'
@@ -37,12 +52,101 @@ import {
   effectiveParams,
   fillInput,
   keptParams,
+  loopWarnings,
   refusedAction,
   specProblems,
   type Targets,
 } from './checks.ts'
-import { AutomationStore, type AutomationRow, type AutomationSource } from './store.ts'
-import { conditionsHold, nextTime, type Latest } from './when.ts'
+import {
+  AutomationStore,
+  noSkips,
+  SKIP_REASONS,
+  type AutomationRow,
+  type AutomationSource,
+  type RunOutcome,
+  type RunRow,
+  type SkipReason,
+  type Skips,
+  type TriggerKind,
+} from './store.ts'
+import { sunTimesOn } from './sun.ts'
+import { conditionsHold, nextTime, readCondition, type Latest, type Situation } from './when.ts'
+
+/** The most actions all automations together may run in a minute (#158): not in any spec. */
+export const MAX_CALLS_PER_MINUTE = 30
+/** Loop stops in an hour that switch an automation off (#158). */
+export const LOOP_STRIKES = 3
+const HOUR_MS = 3_600_000
+const MINUTE_MS = 60_000
+
+/**
+ * Tells the owner an automation was switched off for looping (#158), keyed by its id. The text
+ * names it by its title only: never a payload or an input.
+ */
+export const AUTOMATION_STOPPED = defineAlert({
+  name: 'core.automationStopped',
+  title: 'Automation switched off',
+  description: 'An automation kept triggering itself, so core switched it off.',
+  options: z.object({}),
+  defaultOn: true,
+  onButton: () => ({ text: 'OK.', resolve: true }),
+})
+
+/** The kind of trigger a spec has, as the run log names it. */
+export function triggerKind(t: Spec['trigger']): TriggerKind {
+  if ('event' in t) return 'event'
+  if ('schedule' in t) return 'schedule'
+  if ('at' in t) return 'at'
+  if ('sun' in t) return 'sun'
+  return 'answer'
+}
+
+/** What the dry run (#158) answers. Values are for the admin only: never logged or stored. */
+export interface DryRun {
+  /** Null for an unsaved spec. */
+  id: string | null
+  on: boolean
+  /** Why it can't run at all here, each naming its field. */
+  problems: string[]
+  trigger: {
+    kind: TriggerKind
+    topic?: string
+    /** For event and answer triggers: the payload looked at, and where it came from. */
+    payload?: { from: 'sample' | 'latest' | 'none'; value?: unknown; matches: boolean }
+    /** For time triggers: the next time it fires, or null. */
+    next?: string | null
+    sun: { sunrise: string | null; sunset: string | null } | 'no location set'
+  }
+  conditions: {
+    at: string
+    holds: boolean
+    value?: unknown
+    ageSeconds?: number
+    why?: string
+  }[]
+  limits: {
+    cooldownSeconds: number
+    cooldownLeftSeconds: number
+    maxRunsPerHour: number
+    runsThisHour: number
+    callsThisMinute: number
+    maxCallsPerMinute: number
+  }
+  actions: (
+    | {
+        at: string
+        call: string
+        /** With params filled in; null while a param still has no value. */
+        input: Record<string, unknown> | null
+        fits: boolean
+        issues: string[]
+        loaded: boolean
+        automatable: boolean
+      }
+    | { at: string; alert: string }
+  )[]
+  verdict: { fires: boolean; reason?: string; warnings: string[] }
+}
 
 /**
  * The alert an automation's `alert` action raises, keyed by the automation's id. Its text is the
@@ -85,8 +189,12 @@ export interface AutomationView {
   /** Why it can't run now (fields named), or none. */
   problems: string[]
   running: boolean
-  /** Triggers skipped because a run was still going, since core started. */
-  skipped: number
+  /** Triggers skipped, by reason (#158), with the last one's time and reason. */
+  skips: Skips
+  lastSkipAt: string | null
+  lastSkipReason: SkipReason | null
+  /** Things to know that don't stop a save, such as a call that may trigger itself (#158). */
+  warnings: string[]
 }
 
 /** A change to an automation. Spec, title and description are only for the owner's own. */
@@ -132,7 +240,21 @@ export class AutomationEngine {
   readonly #covered = new Map<string, number>()
   readonly #running = new Set<string>()
   readonly #runs = new Set<Promise<void>>()
-  readonly #skipped = new Map<string, number>()
+  /** Skips not yet added to their rows, written on each tick (#158). */
+  readonly #skips = new Map<string, { skips: Skips; at: Date; reason: SkipReason }>()
+  /** When each automation's runs in the last hour started (epoch ms), seeded from the run log. */
+  readonly #recent = new Map<string, number[]>()
+  /** When each automation's loop stops in the last hour were (epoch ms). */
+  readonly #loops = new Map<string, number[]>()
+  /** The ids whose last hour was read from the run log. */
+  readonly #seededRuns = new Set<string>()
+  /** The ids a switch-off for looping is being written for, and when one was last tried. */
+  readonly #switching = new Set<string>()
+  readonly #switchTriedAt = new Map<string, number>()
+  /** When the actions of the last minute were reserved, for all automations (epoch ms). */
+  #calls: number[] = []
+  #globalWarnAt = -Infinity
+  #globalSkipped = 0
   readonly #latest = new Map<string, Latest>()
   readonly #triggerSubs = new Map<string, () => void>()
   #latestSub: { topics: string; stop: () => void } | null = null
@@ -288,6 +410,7 @@ export class AutomationEngine {
       }
       this.#warned.delete(row.id)
       live.set(row.id, { row, spec, values })
+      if (!this.#seededRuns.has(row.id)) await this.#seedRuns(row, now)
     }
     this.#live = live
     for (const id of this.#covered.keys()) if (!live.has(id)) this.#covered.delete(id)
@@ -303,6 +426,41 @@ export class AutomationEngine {
     }
     this.#seeded = true
     this.#follow()
+  }
+
+  /**
+   * The last hour's runs and loop stops from the run log, so a restart doesn't reset the hourly
+   * limit or the three strikes. A failed read starts from none and is tried again next reload.
+   */
+  async #seedRuns(row: AutomationRow, now: Date): Promise<void> {
+    const since = new Date(now.getTime() - HOUR_MS)
+    try {
+      const [ran, loops] = await Promise.all([
+        this.#store.runTimes(row.n, since, 'ran'),
+        this.#store.runTimes(row.n, since, 'loop'),
+      ])
+      // Merged with what this engine counted meanwhile; the same start is in both at most once.
+      const merge = (stored: number[], kept: number[] | undefined) =>
+        [...new Set([...stored, ...(kept ?? [])])].sort((a, b) => a - b)
+      this.#recent.set(row.id, merge(ran, this.#recent.get(row.id)))
+      this.#loops.set(row.id, merge(loops, this.#loops.get(row.id)))
+      this.#seededRuns.add(row.id)
+    } catch (err) {
+      this.#log.warn(
+        { automation: row.id, error: (err as Error).name },
+        "couldn't read an automation's recent runs",
+      )
+    }
+  }
+
+  /** The automation's run starts in the hour before `now`. */
+  #recentRuns(id: string, now: Date): number[] {
+    let list = this.#recent.get(id)
+    if (list === undefined) {
+      list = []
+      this.#recent.set(id, list)
+    }
+    return within(list, now, HOUR_MS)
   }
 
   /** Subscribes to exactly the topics the runnable automations trigger on and read. */
@@ -372,6 +530,7 @@ export class AutomationEngine {
    */
   async tick(now = this.#now()): Promise<void> {
     if (!this.#started || this.#stop.signal.aborted) return
+    await this.flushSkips(now)
     await this.reload(now)
     const { timeZone, location } = this.#profile()
     for (const live of this.#live.values()) {
@@ -391,15 +550,19 @@ export class AutomationEngine {
     }
   }
 
-  /** Starts a run when its conditions hold and none is going. */
+  /**
+   * Starts a run, unless the loop guard stops it or a skip applies (#158): its conditions are
+   * false, it is inside its cooldown or over its hourly limit, all automations are over theirs,
+   * or a run is going. The loop guard comes first and reads only the cause, which the engine
+   * makes: no spec, param or row can switch it off.
+   */
   #fire(live: Live, now: Date, event?: BusEvent): void {
     const { id } = live.row
     if (this.#stop.signal.aborted) return
-    if (this.#running.has(id)) {
-      this.#skipped.set(id, (this.#skipped.get(id) ?? 0) + 1)
-      this.#log.debug({ automation: id }, 'automation trigger skipped: a run is going')
-      return
-    }
+    const step = `automation:${id}`
+    const trigger = triggerKind(live.spec.trigger)
+    // Conditions first: a trigger that wouldn't run anyway (its own change made the condition
+    // false) is a skip, not a loop.
     const { timeZone, location } = this.#profile()
     const holds = conditionsHold(live.spec, {
       now,
@@ -409,28 +572,243 @@ export class AutomationEngine {
       ...(event === undefined ? {} : { payload: event.payload }),
       latest: (topic) => this.#latest.get(this.#registry.resolveTopic(topic)),
     })
-    if (!holds) return
+    if (!holds) {
+      this.#skip(id, 'condition', now)
+      return
+    }
+    let cause: Cause
+    if (event === undefined) {
+      cause = freshCause('automation')
+    } else {
+      const from = event.cause ?? freshCause('job')
+      cause = deeper(from, step)
+      if (from.chain.includes(step) || cause.depth >= MAX_DEPTH) {
+        this.#loopStop(live, now, { trigger, topic: event.topic, cause })
+        return
+      }
+    }
+    if (this.#running.has(id)) {
+      this.#skip(id, 'running', now)
+      return
+    }
+    const limits = this.#limits(live.spec, now, this.#recentRuns(id, now), live.row.lastFiredAt)
+    if (limits.cooldownLeftSeconds > 0) {
+      this.#skip(id, 'cooldown', now)
+      return
+    }
+    if (limits.runsThisHour >= limits.maxRunsPerHour) {
+      this.#skip(id, 'hourly', now)
+      return
+    }
+    const n = live.spec.actions.length
+    if (limits.callsThisMinute + n > MAX_CALLS_PER_MINUTE) {
+      this.#globalSkipped++
+      if (now.getTime() - this.#globalWarnAt >= MINUTE_MS) {
+        this.#globalWarnAt = now.getTime()
+        this.#log.warn(
+          { skipped: this.#globalSkipped, max: MAX_CALLS_PER_MINUTE },
+          'automations over their limit of actions a minute; runs skipped',
+        )
+        this.#globalSkipped = 0
+      }
+      this.#skip(id, 'global', now)
+      return
+    }
+    // Reserved before the run starts, so runs that start together can't pass the limits.
+    within(this.#calls, now, MINUTE_MS)
+    this.#recentRuns(id, now).push(now.getTime())
+    for (let i = 0; i < n; i++) this.#calls.push(now.getTime())
     this.#running.add(id)
-    const step = `automation:${id}`
-    const cause =
-      event === undefined
-        ? freshCause('automation')
-        : deeper(event.cause ?? freshCause('job'), step)
-    const run = this.#run(live, now, cause)
+    this.#track(
+      this.#run(live, now, cause, { trigger, topic: event?.topic ?? null }).finally(() => {
+        this.#running.delete(id)
+      }),
+      id,
+    )
+  }
+
+  /** Keeps a run's promise for idle(), and keeps a bug from becoming an unhandled rejection. */
+  #track(work: Promise<void>, id: string): void {
+    const run = work
       .catch((err: unknown) => {
-        // #run catches what it expects; this keeps a bug from becoming an unhandled rejection.
         const error = err instanceof Error ? err.name : typeof err
         this.#log.error({ automation: id, error }, 'automation run failed')
       })
       .finally(() => {
-        this.#running.delete(id)
         this.#runs.delete(run)
       })
     this.#runs.add(run)
   }
 
-  /** Runs the actions in order, stopping at the first that fails. Never throws. */
-  async #run(live: Live, now: Date, cause: Cause): Promise<void> {
+  /** The rate limits as they stand at `now`: the spec's, clamped again, and the global one. */
+  #limits(
+    spec: Spec,
+    now: Date,
+    recent: readonly number[],
+    lastFiredAt: string | null,
+  ): DryRun['limits'] {
+    const cooldownSeconds = Math.min(
+      COOLDOWN_SECONDS.max,
+      Math.max(COOLDOWN_SECONDS.min, spec.cooldownSeconds),
+    )
+    const maxRunsPerHour = Math.min(
+      MAX_RUNS_PER_HOUR.max,
+      Math.max(MAX_RUNS_PER_HOUR.min, spec.maxRunsPerHour),
+    )
+    const stored = Date.parse(lastFiredAt ?? '')
+    const last = Math.max(recent.at(-1) ?? -Infinity, Number.isNaN(stored) ? -Infinity : stored)
+    const left = last + cooldownSeconds * 1000 - now.getTime()
+    return {
+      cooldownSeconds,
+      cooldownLeftSeconds: left > 0 ? Math.ceil(left / 1000) : 0,
+      maxRunsPerHour,
+      runsThisHour: recent.length,
+      callsThisMinute: this.#calls.filter((ms) => ms > now.getTime() - MINUTE_MS).length,
+      maxCallsPerMinute: MAX_CALLS_PER_MINUTE,
+    }
+  }
+
+  /** Counts a skip, written to the row on the next tick; logged at debug only. */
+  #skip(id: string, reason: SkipReason, now: Date): void {
+    const pending = this.#skips.get(id) ?? { skips: noSkips(), at: now, reason }
+    pending.skips[reason]++
+    pending.at = now
+    pending.reason = reason
+    this.#skips.set(id, pending)
+    this.#log.debug({ automation: id, reason }, 'automation trigger skipped')
+  }
+
+  /**
+   * Adds the counted skips to their rows, one statement each. A failed write keeps its counts for
+   * the next tick.
+   */
+  async flushSkips(now = this.#now()): Promise<void> {
+    for (const [id, pending] of [...this.#skips]) {
+      this.#skips.delete(id)
+      try {
+        await this.#store.skipped(id, pending.skips, pending)
+      } catch (err) {
+        const later = this.#skips.get(id)
+        if (later !== undefined) {
+          for (const r of SKIP_REASONS) later.skips[r] += pending.skips[r]
+        } else {
+          this.#skips.set(id, pending)
+        }
+        this.#log.warn(
+          { automation: id, error: (err as Error).name, at: now.toISOString() },
+          "couldn't count an automation's skips",
+        )
+      }
+    }
+  }
+
+  /**
+   * The loop guard stopped a run: one `loop` row and one warning. The third in an hour switches
+   * the automation off, on its row first, then tells the owner; a failed alert leaves it off.
+   */
+  #loopStop(
+    live: Live,
+    now: Date,
+    at: { trigger: TriggerKind; topic: string; cause: Cause },
+  ): void {
+    const { id } = live.row
+    const loops = this.#loops.get(id) ?? []
+    this.#loops.set(id, loops)
+    within(loops, now, HOUR_MS)
+    if (loops.length >= LOOP_STRIKES) {
+      // Past its third strike, so it is being switched off: no more rows or warnings, and the
+      // switch-off is tried again at most once a minute.
+      this.#log.debug({ automation: id }, 'automation stopped again: it is being switched off')
+      if (now.getTime() - (this.#switchTriedAt.get(id) ?? -Infinity) >= MINUTE_MS) {
+        this.#track(this.#switchOff(live, loops.length, now), id)
+      }
+      return
+    }
+    loops.push(now.getTime())
+    this.#log.warn(
+      { automation: id, depth: at.cause.depth, cause: at.cause.origin, stops: loops.length },
+      'automation stopped: it is in a loop',
+    )
+    const row: RunRow = {
+      at: now.toISOString(),
+      trigger: at.trigger,
+      topic: at.topic,
+      causeId: at.cause.origin,
+      depth: at.cause.depth,
+      outcome: 'loop',
+      actions: [],
+    }
+    this.#track(this.#afterLoop(live, row, loops.length, now), id)
+  }
+
+  async #afterLoop(live: Live, row: RunRow, stops: number, now: Date): Promise<void> {
+    const { id } = live.row
+    await this.#logRun(id, live.row.n, row)
+    if (stops >= LOOP_STRIKES) await this.#switchOff(live, stops, now)
+  }
+
+  /**
+   * Switches a looping automation off on its row (one statement), then tells the owner. One at a
+   * time per automation; the alert goes only when this call switched it.
+   */
+  async #switchOff(live: Live, stops: number, now: Date): Promise<void> {
+    const { id } = live.row
+    if (this.#switching.has(id)) return
+    this.#switching.add(id)
+    this.#switchTriedAt.set(id, now.getTime())
+    let off: boolean
+    try {
+      off = await this.#store.switchOff(id, now)
+    } catch (err) {
+      // Still on: a later stop tries again, and the guard keeps stopping each loop meanwhile.
+      this.#log.error(
+        { automation: id, error: (err as Error).name },
+        "couldn't switch off a looping automation",
+      )
+      return
+    } finally {
+      this.#switching.delete(id)
+    }
+    this.#live.delete(id)
+    if (!off) return
+    this.#log.warn(
+      { automation: id, stops, strikes: LOOP_STRIKES },
+      'automation switched off: it looped too often in an hour',
+    )
+    try {
+      await this.#alerts.forOwner('core').raise(AUTOMATION_STOPPED, id, {
+        text: `"${live.row.title}" kept triggering itself, so it is switched off. Check it, then switch it on again.`,
+      })
+    } catch (err) {
+      this.#log.warn(
+        { automation: id, error: (err as Error).name },
+        "couldn't tell the owner an automation was switched off; it stays off",
+      )
+    }
+  }
+
+  /** Writes one run-log row; a failure is logged and changes nothing else. */
+  async #logRun(id: string, n: number, row: RunRow): Promise<void> {
+    try {
+      await this.#store.logRun(n, row)
+    } catch (err) {
+      this.#log.warn(
+        { automation: id, outcome: row.outcome, error: (err as Error).name },
+        "couldn't write an automation's run to the run log",
+      )
+    }
+  }
+
+  /**
+   * Runs the actions in order, stopping at the first that fails, then writes its run-log row.
+   * Never throws.
+   */
+  async #run(
+    live: Live,
+    now: Date,
+    cause: Cause,
+    at: { trigger: TriggerKind; topic: string | null },
+  ): Promise<void> {
     const { id } = live.row
     const t0 = performance.now()
     try {
@@ -442,9 +820,16 @@ export class AutomationEngine {
         "couldn't note an automation's run",
       )
     }
-    let done = 0
+    const done: AutomationRunAction[] = []
+    let outcome: RunOutcome = 'done'
     for (const [i, action] of live.spec.actions.entries()) {
-      if (this.#stop.signal.aborted) return
+      const a0 = performance.now()
+      const ms = () => Math.round(performance.now() - a0)
+      if (this.#stop.signal.aborted) {
+        done.push({ name: 'call' in action ? action.call : 'alert', outcome: 'aborted', ms: 0 })
+        outcome = 'failed'
+        break
+      }
       if ('alert' in action) {
         try {
           await this.#alerts
@@ -455,9 +840,11 @@ export class AutomationEngine {
             { automation: id, step: i, error: (err as Error).name },
             'automation alert failed; the run stops',
           )
-          return
+          done.push({ name: 'alert', outcome: 'alert_failed', ms: ms() })
+          outcome = 'failed'
+          break
         }
-        done++
+        done.push({ name: 'alert', outcome: 'ok', ms: ms() })
         continue
       }
       // Checked again here, so a row changed by hand can't reach what a save refuses.
@@ -468,26 +855,217 @@ export class AutomationEngine {
           { automation: id, step: i, action: action.call },
           'automation call refused; the run stops',
         )
-        return
+        done.push({ name: action.call, outcome: 'refused', ms: 0 })
+        outcome = 'failed'
+        break
       }
-      const outcome = await this.#host.call(action.call, input, {
+      const result = await this.#host.call(action.call, input, {
         caller: { kind: 'automation', id },
         cause,
         signal: this.#stop.signal,
       })
-      if (!outcome.ok) {
+      done.push({ name: action.call, outcome: result.ok ? 'ok' : result.error, ms: ms() })
+      if (!result.ok) {
         this.#log.warn(
-          { automation: id, step: i, action: action.call, error: outcome.error },
+          { automation: id, step: i, action: action.call, error: result.error },
           'automation call failed; the run stops',
         )
-        return
+        outcome = result.error === 'timeout' ? 'timeout' : 'failed'
+        break
       }
-      done++
     }
     this.#log.info(
-      { automation: id, actions: done, ms: Math.round(performance.now() - t0) },
+      {
+        automation: id,
+        trigger: at.trigger,
+        outcome,
+        actions: done.length,
+        depth: cause.depth,
+        ms: Math.round(performance.now() - t0),
+      },
       'automation ran',
     )
+    // After the run, so a failed write can't undo what it did.
+    await this.#logRun(id, live.row.n, {
+      at: now.toISOString(),
+      trigger: at.trigger,
+      topic: at.topic,
+      causeId: cause.origin,
+      depth: cause.depth,
+      outcome,
+      actions: done,
+    })
+  }
+
+  /** One automation's newest runs first (#158). */
+  async runs(id: string, limit = 50): Promise<RunRow[]> {
+    const row = await this.#store.get(id)
+    if (row === undefined) throw new NotFound(`No automation "${id}".`)
+    return this.#store.runs(row.n, limit)
+  }
+
+  /** The prune (#158): runs older than 30 days, and all but each one's newest 500. */
+  async trimRuns(): Promise<number> {
+    return this.#store.trimRuns(this.#now())
+  }
+
+  /**
+   * What would happen if the automation's trigger came now (#158), with the same readings and
+   * checks a run makes, and nothing called, sent, logged or stored. An event trigger looks at
+   * `payload` when given, else the topic's latest; a time trigger at its next time.
+   */
+  async dryRun(input: {
+    id?: string
+    spec?: unknown
+    params?: Record<string, unknown>
+    payload?: unknown
+  }): Promise<DryRun> {
+    let row: AutomationRow | undefined
+    let spec: Spec
+    let values: Record<string, unknown>
+    let problems: string[]
+    if (input.id !== undefined) {
+      row = await this.#store.get(input.id)
+      if (row === undefined) throw new NotFound(`No automation "${input.id}".`)
+      const checked = this.#problems(row)
+      if (checked.spec === null) throw new AutomationError(checked.problems)
+      ;({ spec, values, problems } = { ...checked, spec: checked.spec })
+    } else {
+      spec = parseSpec(input.spec)
+      const params = setParams(spec, {}, input.params ?? {})
+      const eff = effectiveParams(spec, params)
+      values = eff.values
+      problems = [
+        ...eff.missing.map((m) => `params.${m}: required, and it has no value`),
+        ...specProblems(spec, values, this.targets),
+      ]
+    }
+    const now = this.#now()
+    const { timeZone, location } = this.#profile()
+    const t = spec.trigger
+    const kind = triggerKind(t)
+    const latestOf = (topic: string): Latest | undefined => {
+      const resolved = this.#registry.resolveTopic(topic)
+      const kept = this.#latest.get(resolved)
+      if (kept !== undefined) return kept
+      const e = this.#bus.retainedFor([resolved]).at(-1)
+      return e === undefined ? undefined : { payload: e.payload, at: Date.parse(e.at) }
+    }
+    const sunToday = location === null ? null : sunTimesOn(now, location, timeZone)
+    const trigger: DryRun['trigger'] = {
+      kind,
+      sun:
+        sunToday === null
+          ? 'no location set'
+          : {
+              sunrise: sunToday.sunrise?.toISOString() ?? null,
+              sunset: sunToday.sunset?.toISOString() ?? null,
+            },
+    }
+    let reason: string | undefined
+    let payload: unknown
+    let at = now
+    if ('event' in t || 'answer' in t) {
+      const topic = 'event' in t ? this.#registry.resolveTopic(t.event) : ALERT_ANSWERED.topic
+      trigger.topic = topic
+      const latest = input.payload === undefined ? latestOf(topic) : undefined
+      payload = input.payload ?? latest?.payload
+      const from = input.payload !== undefined ? 'sample' : latest !== undefined ? 'latest' : 'none'
+      const contract = this.targets.event(topic)
+      const matches =
+        payload !== undefined &&
+        (contract?.payload.safeParse(payload).success ?? false) &&
+        ('answer' in t ? answers(t.answer, payload) : true)
+      trigger.payload = { from, matches, ...(payload === undefined ? {} : { value: payload }) }
+      if (from === 'none') reason = `no "${topic}" event since core started: send a sample payload`
+      else if (!matches) reason = `the ${from} payload doesn't match the trigger`
+    } else {
+      const next = nextTime(t, values, now, timeZone, location)
+      trigger.next = next?.toISOString() ?? null
+      if (next === null) {
+        reason = 'sun' in t && location === null ? 'no location set' : 'it has no next time'
+      } else {
+        at = next
+      }
+    }
+    const situation: Situation = {
+      now: at,
+      timeZone,
+      location,
+      values,
+      ...(payload === undefined ? {} : { payload }),
+      latest: latestOf,
+    }
+    const conditions = spec.conditions.map((c, i) => ({
+      at: `conditions.${String(i)}`,
+      ...readCondition(c, situation),
+    }))
+    // The hour's runs as a run would count them: the engine's, else the run log's (read only).
+    let recent: number[] = []
+    if (row !== undefined) {
+      const kept = this.#recent.get(row.id)
+      recent =
+        kept === undefined
+          ? await this.#store.runTimes(row.n, new Date(at.getTime() - HOUR_MS), 'ran')
+          : kept.filter((ms) => ms > at.getTime() - HOUR_MS)
+    }
+    const limits = this.#limits(spec, at, recent, row?.lastFiredAt ?? null)
+    const actions: DryRun['actions'] = spec.actions.map((a, i) => {
+      const where = `actions.${String(i)}`
+      if ('alert' in a) return { at: where, alert: a.alert.text }
+      const action = this.#registry.action(a.call)
+      const filled = fillInput(a.input, spec, values)
+      const parsed =
+        filled === null || action === undefined ? null : action.contract.input.safeParse(filled)
+      return {
+        at: where,
+        call: a.call,
+        input: filled,
+        fits: parsed?.success ?? false,
+        issues:
+          parsed === null
+            ? [filled === null ? 'a param has no value' : `no action "${a.call}" runs here`]
+            : (parsed.error?.issues.map(
+                (x) => `${[where, 'input', ...x.path.map(String)].join('.')}: ${x.message}`,
+              ) ?? []),
+        loaded: this.#registry.plugins.some((p) => p.manifest.id === ownerOf(a.call)),
+        automatable: refusedAction(action, a.call) === null,
+      }
+    })
+    const falseAt = conditions.find((c) => !c.holds)
+    const n = spec.actions.length
+    reason ??=
+      problems[0] !== undefined
+        ? `it can't run here: ${problems[0]}`
+        : row !== undefined && this.#running.has(row.id)
+          ? 'a run is going'
+          : falseAt !== undefined
+            ? `${falseAt.at} is false${falseAt.why === undefined ? '' : ` (${falseAt.why})`}`
+            : limits.cooldownLeftSeconds > 0
+              ? `inside its cooldown for ${String(limits.cooldownLeftSeconds)} more seconds`
+              : limits.runsThisHour >= limits.maxRunsPerHour
+                ? 'over its limit of runs this hour'
+                : limits.callsThisMinute + n > MAX_CALLS_PER_MINUTE
+                  ? 'all automations are over their limit of actions a minute'
+                  : undefined
+    if (reason === undefined) {
+      const bad = actions.find((a) => 'call' in a && (!a.fits || !a.loaded || !a.automatable))
+      if (bad !== undefined) reason = `${bad.at} can't run`
+    }
+    return {
+      id: row?.id ?? null,
+      on: row?.on ?? false,
+      problems,
+      trigger,
+      conditions,
+      limits,
+      actions,
+      verdict: {
+        fires: reason === undefined,
+        ...(reason === undefined ? {} : { reason }),
+        warnings: loopWarnings(spec),
+      },
+    }
   }
 
   async list(): Promise<AutomationView[]> {
@@ -506,8 +1084,20 @@ export class AutomationEngine {
       values,
       problems,
       running: this.#running.has(row.id),
-      skipped: this.#skipped.get(row.id) ?? 0,
+      ...this.#skipView(row),
+      warnings: row.spec === null ? [] : loopWarnings(row.spec),
     }
+  }
+
+  /** The row's skip counters with the ones not yet written added. */
+  #skipView(row: AutomationRow): Pick<AutomationView, 'skips' | 'lastSkipAt' | 'lastSkipReason'> {
+    const pending = this.#skips.get(row.id)
+    if (pending === undefined) {
+      return { skips: row.skips, lastSkipAt: row.lastSkipAt, lastSkipReason: row.lastSkipReason }
+    }
+    const skips = noSkips()
+    for (const r of SKIP_REASONS) skips[r] = row.skips[r] + pending.skips[r]
+    return { skips, lastSkipAt: pending.at.toISOString(), lastSkipReason: pending.reason }
   }
 
   /** Makes an owner's automation, `core.<slug>`. Refused with every problem named. */
@@ -572,6 +1162,8 @@ export class AutomationEngine {
       },
       this.#now(),
     )
+    // Switched on again by the owner, after a loop stop maybe: the strikes start over.
+    if (on && !row.on) this.#loops.delete(id)
     await this.reload()
     return this.#mustView(id)
   }
@@ -584,6 +1176,12 @@ export class AutomationEngine {
       throw new NotAllowed(`"${id}" is its portal's default: switch it off instead.`)
     }
     await this.#store.remove(id)
+    try {
+      await this.#store.removeRuns(row.n)
+    } catch (err) {
+      // The automation is gone either way; the prune drops its runs within 30 days.
+      this.#log.warn({ automation: id, error: (err as Error).name }, "couldn't delete its runs")
+    }
     await this.reload()
   }
 
@@ -615,6 +1213,13 @@ export class AutomationEngine {
     this.#latestSub?.stop()
     this.#latestSub = null
   }
+}
+
+/** The times in `list` (oldest first) within `ms` before `now`, pruned in place. */
+function within(list: number[], now: Date, ms: number): number[] {
+  const from = now.getTime() - ms
+  while (list.length > 0 && (list[0] ?? 0) <= from) list.shift()
+  return list
 }
 
 /** Whether a `core.alertAnswered` payload is the answer an `answer` trigger waits for. */

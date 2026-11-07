@@ -7,7 +7,7 @@ import { CapsStore } from './ai/caps.ts'
 import type { AiService } from './ai/service.ts'
 import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
-import { AUTOMATION_ALERT, AutomationEngine } from './automations/engine.ts'
+import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
@@ -247,7 +247,7 @@ async function startLocked(
     telegramClient = opts.telegramClient ?? createTelegramClient(config, secrets, scrubber)
     telegramStore = new TelegramStore(db)
     alerts = new AlertService({
-      defs: [...registry.alerts, BACK_ALERT, AUTOMATION_ALERT],
+      defs: [...registry.alerts, BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
       db,
       telegram: telegramStore,
       client: telegramClient,
@@ -256,7 +256,7 @@ async function startLocked(
       off: (id) => registry.offPlugin(id),
       timeZone,
       // Nothing answers them, so the next raise sends afresh.
-      closeOnSend: [BACK_ALERT.name, AUTOMATION_ALERT.name],
+      closeOnSend: [BACK_ALERT.name, AUTOMATION_ALERT.name, AUTOMATION_STOPPED.name],
       portalName: (id) => registry.plugins.find((p) => p.manifest.id === id)?.manifest.name ?? id,
       // What went joins the owner's conversation (#208); alerts go only to the owner's chat.
       noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),

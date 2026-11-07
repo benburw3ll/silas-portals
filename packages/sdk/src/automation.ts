@@ -30,6 +30,14 @@ export const MAX_AUTOMATION_ALERT_CHARS = 500
 /** The most an `offsetMinutes` may move a sun trigger, either way. */
 export const MAX_SUN_OFFSET_MINUTES = 180
 
+/**
+ * An automation's own rate limits (#158): the least time between two runs, and the most runs in
+ * an hour. A trigger inside either is skipped and counted. Core clamps stored values to these
+ * ranges again when it loads a row, so a hand edit can't lift them.
+ */
+export const COOLDOWN_SECONDS = { min: 0, max: 86_400, default: 60 } as const
+export const MAX_RUNS_PER_HOUR = { min: 1, max: 120, default: 12 } as const
+
 /** `{ param: "name" }`: the owner's value of one of the automation's params. */
 export const ParamRef = z.strictObject({ param: z.string().regex(PARAM_NAME) })
 export type ParamRef = z.output<typeof ParamRef>
@@ -217,6 +225,20 @@ export const AutomationSpec = z
       .record(z.string().regex(PARAM_NAME), AutomationParam)
       .refine((p) => Object.keys(p).length <= MAX_AUTOMATION_ITEMS, 'at most 10 params')
       .default({}),
+    /** The least time between two runs (#158). */
+    cooldownSeconds: z
+      .number()
+      .int()
+      .min(COOLDOWN_SECONDS.min)
+      .max(COOLDOWN_SECONDS.max)
+      .default(COOLDOWN_SECONDS.default),
+    /** The most runs in any hour (#158). */
+    maxRunsPerHour: z
+      .number()
+      .int()
+      .min(MAX_RUNS_PER_HOUR.min)
+      .max(MAX_RUNS_PER_HOUR.max)
+      .default(MAX_RUNS_PER_HOUR.default),
   })
   .superRefine((spec, ctx) => {
     // Each `{ param }` names one of its params, of a type that fits where it stands.

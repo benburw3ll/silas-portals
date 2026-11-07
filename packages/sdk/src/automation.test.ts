@@ -58,4 +58,14 @@ describe('automation specs (#109)', () => {
       }),
     ).toThrow(/trigger/)
   })
+
+  it('defaults the rate limits and refuses them out of range (#158)', () => {
+    const base = { trigger: { at: '07:00' }, actions: [{ alert: { text: 'x' } }] }
+    expect(AutomationSpec.parse(base)).toMatchObject({ cooldownSeconds: 60, maxRunsPerHour: 12 })
+    const out = AutomationSpec.safeParse({ ...base, cooldownSeconds: -1, maxRunsPerHour: 121 })
+    expect(out.error?.issues.map((i) => i.path.join('.'))).toEqual([
+      'cooldownSeconds',
+      'maxRunsPerHour',
+    ])
+  })
 })
