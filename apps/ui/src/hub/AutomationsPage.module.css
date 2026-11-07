@@ -53,6 +53,12 @@
   background: rgb(255 255 255 / 0.03);
 }
 
+/* The open row: the family's focus ring as its border. */
+.open {
+  border-color: transparent;
+  box-shadow: var(--wb-focus);
+}
+
 .rowHead {
   display: flex;
   align-items: flex-start;
@@ -76,8 +82,21 @@
 }
 
 .title {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
   font-size: 13px;
   font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.title:focus-visible {
+  border-radius: 4px;
+  box-shadow: var(--wb-focus);
+  outline: none;
 }
 
 .summary {
@@ -127,4 +146,42 @@
 
 .neutral {
   background: var(--wb-tone-neutral);
+}
+
+.details {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.textButton {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--wb-text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dry {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--wb-text-secondary);
+}
+
+.dry p,
+.dry ul {
+  margin: 0 0 4px;
+}
+
+.runs {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
 }

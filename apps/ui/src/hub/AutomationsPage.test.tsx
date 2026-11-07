@@ -67,12 +67,47 @@ function fakeCore(automations: AutomationView[]) {
     }
     const m = /^\/v1\/automations\/([^/]+)(\/.*)?$/.exec(path)
     const a = list.find((x) => x.id === decodeURIComponent(m?.[1] ?? ''))
+    if (a !== undefined && m?.[2] === '/dry-run') {
+      return Promise.resolve(
+        json({
+          problems: [],
+          conditions: [{ at: 'conditions.0', holds: false, why: 'the sun is up' }],
+          verdict: { fires: false, reason: 'a condition does not hold', warnings: [] },
+        }),
+      )
+    }
+    if (a !== undefined && m?.[2] === '/runs') {
+      return Promise.resolve(
+        json({
+          runs: [
+            {
+              at: '2026-11-03T12:00:00.000Z',
+              trigger: 'event',
+              topic: 'zorbulon.rang',
+              outcome: 'failed',
+              actions: [{ name: 'zorbulon.glow', outcome: 'refused', ms: 3 }],
+            },
+            {
+              at: '2026-11-02T12:00:00.000Z',
+              trigger: 'event',
+              topic: null,
+              outcome: 'done',
+              actions: [],
+            },
+          ],
+        }),
+      )
+    }
     if (a !== undefined && m?.[2] === undefined && method === 'PATCH') {
       const patch = body as { on?: boolean; params?: Record<string, unknown> }
       if (patch.on !== undefined) a.on = patch.on
       a.params = { ...a.params, ...patch.params }
       a.values = { ...a.values, ...patch.params }
       return Promise.resolve(json(a))
+    }
+    if (a !== undefined && m?.[2] === undefined && method === 'DELETE') {
+      list.splice(list.indexOf(a), 1)
+      return Promise.resolve(json({ deleted: true }))
     }
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
@@ -93,6 +128,10 @@ function show(automations: AutomationView[]) {
     </CoreProvider>,
   )
   return core
+}
+
+const open = async (title: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: title }))
 }
 
 describe('the Automations page', () => {
@@ -134,6 +173,43 @@ describe('the Automations page', () => {
         { method: 'PATCH', path: '/v1/automations/zorbulon.glow', body: { on: true } },
       ])
     })
+  })
+
+  it('shows the dry run after the click, and the run log only on demand', async () => {
+    const core = show([auto({})])
+    await open('Zorbulon glow')
+    fireEvent.click(screen.getByRole('button', { name: /Dry run/ }))
+    const dry = await screen.findByLabelText('Dry run result')
+    expect(within(dry).getByText(/would not run now: a condition does not hold/)).toBeTruthy()
+    expect(within(dry).getByText(/the sun is up/)).toBeTruthy()
+    expect(core.calls.some((c) => c.path.includes('/runs'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Run history' }))
+    const runs = await screen.findByRole('list', { name: 'Run history' })
+    const rows = within(runs).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.textContent).toMatch(/Failed.*zorbulon\.glow refused/)
+    expect(rows[1]?.textContent).toMatch(/Success/)
+    expect(core.calls.some((c) => c.path === '/v1/automations/zorbulon.glow/runs?limit=20')).toBe(
+      true,
+    )
+  })
+
+  it("asks once before deleting the owner's own, then calls DELETE", async () => {
+    const core = show([auto({ id: 'core.mine', owner: 'core', source: 'owner', title: 'My zorb' })])
+    await open('My zorb')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(core.sent('DELETE')).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
+    await waitFor(() => {
+      expect(core.sent('DELETE').map((c) => c.path)).toEqual(['/v1/automations/core.mine'])
+    })
+    expect(await screen.findByText('No contraptions running yet.')).toBeTruthy()
+  })
+
+  it("offers no Delete for a portal's default", async () => {
+    show([auto({})])
+    await open('Zorbulon glow')
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
   })
 
   it('leaves out the location line when no sun automation exists', async () => {
