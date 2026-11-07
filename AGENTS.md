@@ -12,7 +12,7 @@ Silas Portals is one personal hub on an always-on Windows PC with many portals. 
 - `packages/sdk`, `packages/ui`, `packages/tsconfig`: the plugin SDK, the design system and shared configs.
 - `plugins/<id>`: one plugin per area (usage, weight, gratitude, hue, meal, whoop, physique, ring...).
 
-Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
+Design: `docs/ARCHITECTURE.md`. Decisions: `docs/adr/`. The v1 screens (the widgets, the Automations page, the Proposals inbox): `docs/design/v1-screens.md`. The rebuild from v0.1 (PowerShell widgets and a Node hub) finished at M8 on 2026-11-05: v0.1 is retired and deleted from the repo, and the tag `v0.1-final` keeps the last commit that had it. `docs/migration/` and `docs/legacy/` are history.
 
 Brand: `docs/brand.md` has the product's story (Silas, the AI psychosis goblin: a mad scientist who wires the portals together), its tone, a sample voice and where to keep things plain. Use it lightly wherever you are already choosing words or pictures.
 
