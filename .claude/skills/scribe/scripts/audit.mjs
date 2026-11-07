@@ -153,9 +153,13 @@ if (closedOffBoard) ok.push(`${closedOffBoard} closed issues are not in the Proj
 // ---------------------------------------------------------------- drafts
 
 const drafts = project.items.filter((i) => i.kind === 'draft')
+// A draft titled "Decide: …", "Do: …", "Check: …" or "Confirm: …" is one of the owner's items (a Needs Benny
+// call with its recommendation), not lore, so the chronicle check leaves it out.
+const ownerItem = (d) => /^"?(Decide|Do|Check|Confirm):/i.test(d.title)
 for (const d of drafts) {
   const personal = findPersonal(`${d.title}\n${d.body ?? ''}`, names)
   if (personal.length) decide.push(`draft "${d.title}": says ${personal.join(' and ')}. Reword before the Project goes public.`)
+  if (ownerItem(d)) continue
   const words = d.title.toLowerCase().replace(/[^\p{L}\s-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 5)
   const inLore = words.some((w) => loreText.toLowerCase().includes(w.replace(/(ing|s)$/, '')))
   if (words.length && !inLore) lore.push(`draft "${d.title}": not in docs/lore. Add it to the chronicle if it is canon, or drop the draft if the story moved on.`)
