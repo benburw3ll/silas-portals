@@ -8,7 +8,8 @@ import { z } from 'zod'
 import type { ActionSource } from '../plugins/host.ts'
 import type { Assistant } from './assistant.ts'
 import { TURN_STOPS } from './loop.ts'
-import { RULES_ACTION } from './prompt.ts'
+import { ProposalError, type ProposalService } from '../proposals/service.ts'
+import { PROPOSE_ACTION, RULES_ACTION } from './prompt.ts'
 import { ROUTE_REASONS } from './route.ts'
 import { SELECT_REASONS } from './select.ts'
 import { RULE_SOURCES } from './settings.ts'
@@ -43,6 +44,34 @@ export const rulesAction = defineAction({
     rule: RuleOut.optional(),
     note: z.string().optional(),
   }),
+  mutates: true,
+})
+
+/**
+ * Silas's proposals tool (#148): a change it thinks of itself waits in the owner's inbox. There
+ * is no tool to approve, reject or apply one: only the owner's press or an admin call does.
+ */
+export const proposeAction = defineAction({
+  name: PROPOSE_ACTION,
+  label: 'Suggest a change',
+  description:
+    "Suggests a rule or an automation you thought of yourself, for the owner's inbox. It " +
+    'changes nothing until the owner approves it in the inbox. Never use it for what the ' +
+    'owner asks for: a "from now on …" goes to assistant_rules. A rule’s payload is ' +
+    '{ "text": "…" }; an automation’s is { "title": "…", "spec": { trigger, conditions?, ' +
+    'actions, params? }, "params"?: { … } }, as an automation is made. Pass "replaces" with a ' +
+    "pending proposal's id only when the owner asked you to change that one. At most 3 new ones " +
+    'a day.',
+  input: z.object({
+    kind: z.enum(['automation', 'rule']).describe('What it changes'),
+    portal: z.string().optional().describe('The portal it is about, if one'),
+    title: z.string().describe('One short line the owner sees first'),
+    why: z.string().describe('One line: why you suggest it'),
+    // A JSON string: strict tools can't take an open object, and a spec is one.
+    payload: z.string().max(8000).describe('The change itself, by kind, as JSON'),
+    replaces: z.int().optional().describe('The pending proposal this one revises'),
+  }),
+  output: z.object({ id: z.int(), state: z.string(), expires: z.string() }),
   mutates: true,
 })
 
@@ -85,6 +114,15 @@ export const resetAction = defineAction({
   tool: false,
 })
 
+/** The tool's payload: JSON text, so a bad one reads as an invalid proposal. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new ProposalError('invalid_proposal', ['payload: not valid JSON'])
+  }
+}
+
 /** The hub's "Try it" box is one chat on the hub channel. */
 const HUB_CHAT = 'hub'
 
@@ -92,8 +130,13 @@ export class AssistantActions implements ActionSource {
   readonly #actions: Map<string, ActionImpl>
 
   /** `assistant` is a getter: the assistant needs the plugin host, which needs these actions. */
-  constructor(deps: { store: AssistantStore; assistant: () => Assistant }) {
-    const { store, assistant } = deps
+  constructor(deps: {
+    store: AssistantStore
+    assistant: () => Assistant
+    /** The inbox (#148): Silas proposes into it, and nothing here approves. */
+    proposals: Pick<ProposalService, 'propose'>
+  }) {
+    const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
       if (action === 'list') {
         return {
@@ -106,6 +149,27 @@ export class AssistantActions implements ActionSource {
       }
       return { rule: await store.setRule(id.trim(), action === 'on') }
     })
+    const propose = implement(proposeAction, async (input) => {
+      try {
+        const row = await proposals.propose(
+          {
+            kind: input.kind,
+            title: input.title,
+            why: input.why,
+            payload: parseJson(input.payload),
+            ...(input.portal === undefined ? {} : { portal: input.portal }),
+            ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+            from: 'silas',
+          },
+          'silas',
+        )
+        return { id: row.id, state: row.state, expires: row.expires }
+      } catch (err) {
+        // The code and the problems go back to Silas, so it can tell the owner.
+        if (err instanceof ProposalError) throw new ActionError(err.code, err.message, 409)
+        throw err
+      }
+    })
     const ask = implement(askAction, ({ text, model }, ctx) =>
       assistant().ask('hub', HUB_CHAT, text, ctx.signal, model === undefined ? {} : { model }),
     )
@@ -114,7 +178,7 @@ export class AssistantActions implements ActionSource {
       return { cleared: true as const }
     })
     this.#actions = new Map<string, ActionImpl>(
-      [rules, ask, reset].map((a) => [a.contract.name, a as ActionImpl]),
+      [rules, propose, ask, reset].map((a) => [a.contract.name, a as ActionImpl]),
     )
   }
 

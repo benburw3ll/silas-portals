@@ -74,6 +74,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.secrets` for the plugin's own secrets (`tokens` is stored as `<id>.tokens`). Use `rotate()` for tokens that change on every refresh (ADR-0016). The owner stores one the plugin can't get itself, like an API key, with `cli secrets set <id>.<name>` (the value on stdin), so say which in its README and its "not set up" error;
   - `ctx.blobs` for images and MP4 videos (photos, clips), named by their SHA-256, with what they belong to in your tables. Widgets get them through an action. An images-only plugin puts with `{ types: IMAGE_BLOB_TYPES }` (ADR-0016);
   - `ctx.loopback.receive()` for an OAuth sign-in whose redirect URI is a fixed loopback port: list the port in the manifest's `callbackPorts`. Core opens the page, checks the `state` and hands you the callback's query (ADR-0016);
+  - `ctx.proposals.propose({ kind, title, why, payload })` to suggest a rule or an automation for the owner's inbox (#148): nothing applies until the owner approves it;
   - `ctx.log`, with ids, counts and durations only, never personal text;
   - `ctx.signal`, passed on to `fetch` and other slow work.
 - **Nothing user-specific in code:** no user folders, time zones or names (`pnpm check` refuses them). Paths come from environment variables a tool already defines (like `CODEX_HOME`), from `os.homedir()`, or from `ctx.dataHome` for a file a tool outside core leaves in the data home (like `claude-limits.json`).

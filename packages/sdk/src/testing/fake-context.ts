@@ -17,6 +17,7 @@ import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
 import type { OwnerInfo } from '../profile.ts'
+import type { ProposalInput } from '../proposals.ts'
 import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
 
 export interface FakeContextOptions {
@@ -92,6 +93,8 @@ export interface FakeContext {
   raised: FakeRaise[]
   /** Every ctx.alerts.resolve that ended an alert. */
   resolved: { alert: string; key: string; text: string | null }[]
+  /** Every ctx.proposals.propose, in order; each answers a pending row with the next id. */
+  proposed: ProposalInput[]
 }
 
 const noop = () => undefined
@@ -268,6 +271,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const asked: AiRequest[] = []
   const raised: FakeRaise[] = []
   const resolved: FakeContext['resolved'] = []
+  const proposed: ProposalInput[] = []
   const ai: PluginAi = {
     ask: (request) => {
       asked.push(request)
@@ -335,6 +339,16 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     blobs: fakeBlobs(blobs),
     loopback: fakeLoopback(opts.loopback, opened),
     alerts: fakeAlerts(opts, raised, resolved),
+    proposals: {
+      propose: (input) => {
+        proposed.push(input)
+        return Promise.resolve({
+          id: proposed.length,
+          state: 'pending',
+          expires: new Date(now.getTime() + 7 * 24 * 60 * 60_000).toISOString(),
+        })
+      },
+    },
     dataHome: opts.dataHome ?? null,
   }
   return {
@@ -349,5 +363,6 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     opened,
     raised,
     resolved,
+    proposed,
   }
 }

@@ -25,6 +25,8 @@ import type { CallAudit } from '../plugins/audit.ts'
 import { assistantRoutes } from './routes/assistant.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { automationRoutes } from './routes/automations.ts'
+import { proposalRoutes } from './routes/proposals.ts'
+import type { ProposalService } from '../proposals/service.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { authRoutes } from './routes/auth.ts'
 import { dailyRoutes } from './routes/daily.ts'
@@ -58,6 +60,8 @@ export interface AppDeps {
   audit?: CallAudit
   /** The automations engine (#109); without it, no /v1/automations. */
   automations?: AutomationEngine
+  /** The proposals inbox (#148); without it, no /v1/proposals. */
+  proposals?: ProposalService
   assistant: Assistant
   telegram: TelegramService
   alerts: AlertService
@@ -129,6 +133,7 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
   if (deps.audit !== undefined) v1.route('/audit', auditRoutes(deps.audit))
   if (deps.automations !== undefined) v1.route('/automations', automationRoutes(deps.automations))
+  if (deps.proposals !== undefined) v1.route('/proposals', proposalRoutes(deps.proposals))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(

@@ -23,8 +23,8 @@ import type { AssistantSettings, CoachTone } from './settings.ts'
 export const ASSISTANT_PLUGIN = 'assistant'
 export const RULES_ACTION = 'assistant.rules'
 /**
- * Silas's proposals tool (#148), not built yet. Its rules line drops out while the tool isn't
- * offered, as the rules line does, so today the prompt doesn't carry it.
+ * Silas's proposals tool (#148). Its rules lines drop out while the tool isn't offered, as the
+ * rules line does.
  */
 export const PROPOSE_ACTION = 'assistant.propose'
 /** How the system prompt marks a portal whose tools a message doesn't carry (#140). */
@@ -99,6 +99,12 @@ export const REMEMBER = `"Remember …" asks you to keep a fact, not to follow a
 export const FROM_NOW_ON = `If {owner} says "remember …" but means a standing instruction, say that "from now on …" saves it as a rule with ${toolName(RULES_ACTION)}.`
 
 /**
+ * The explicit path and the inbox stay apart (#148): what the owner asks for is never a
+ * proposal. In the prompt while the propose tool is offered.
+ */
+export const EXPLICIT_PATH = `What {owner} asks for is never a proposal: a rule {owner} asks for ("from now on …") is saved with ${toolName(RULES_ACTION)}, and an automation {owner} asks for is made the explicit way, never with ${toolName(PROPOSE_ACTION)}. Use ${toolName(PROPOSE_ACTION)} only for what you think of yourself, and say that a proposal changes nothing until {owner} approves it in the inbox.`
+
+/**
  * The built-in rules, worded for core's tool results; {owner} is the owner's name. The coach's
  * first, then v0.1's routing and safety rules with "portal" for "area". A line that names one of
  * core's own tools drops out while that tool isn't offered.
@@ -113,6 +119,7 @@ export const CORE_RULES: readonly string[] = [
   EXPLICIT_RULES,
   REMEMBER,
   FROM_NOW_ON,
+  EXPLICIT_PATH,
 ]
 
 /** The rule the prompt carries while a portal needs setup (#206); {owner} is the owner's name. */

@@ -277,6 +277,8 @@ async function startLocked(
       noteSent: (chat, note) => assistant.noteSent('telegram', String(chat), note),
       bus,
     })
+    // Silas and the portals propose into it (#148); only the doors approve.
+    proposals = new ProposalService({ store: new ProposalStore(db), log, timeZone })
     plugins = new PluginHost(registry, {
       bus,
       log,
@@ -289,7 +291,10 @@ async function startLocked(
       blobs: new BlobService({ dir: paths.blobs, log }),
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
       alerts,
-      extraActions: [new AssistantActions({ store: assistantStore, assistant: () => assistant })],
+      proposals,
+      extraActions: [
+        new AssistantActions({ store: assistantStore, assistant: () => assistant, proposals }),
+      ],
       audit,
       // Read afresh for each call, like the assistant does per message (ADR-0025).
       ownerMay: async (action) => {
@@ -309,7 +314,6 @@ async function startLocked(
       log,
     })
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
-    proposals = new ProposalService({ store: new ProposalStore(db), log, timeZone })
     proposals.register('rule', ruleKind(assistantStore))
     proposals.register(
       'automation',
@@ -409,6 +413,7 @@ async function startLocked(
     daily,
     audit,
     automations,
+    proposals,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

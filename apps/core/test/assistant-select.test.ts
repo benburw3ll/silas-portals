@@ -101,7 +101,7 @@ describe('lean context (#140)', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     at(0)
     const { app, turns, routerCalls, toolsOf, ask } = await setup(fake(() => ['meals']))
-    const lights = ['lights_status', 'assistant_rules']
+    const lights = ['lights_status', 'assistant_rules', 'assistant_propose']
     for (const [i, text] of ['turn the lamp off', 'are the ligfhts on?', 'den off'].entries()) {
       const r = await ask(`named-${String(i)}`, text)
       expect(toolsOf(turns().at(-1))).toEqual(lights)
@@ -109,7 +109,11 @@ describe('lean context (#140)', () => {
     }
     // A habit's alias, from the plugin's terms hook.
     await ask('alias', 'had a pop just now')
-    expect(toolsOf(turns().at(-1))).toEqual(['habits_status', 'assistant_rules'])
+    expect(toolsOf(turns().at(-1))).toEqual([
+      'habits_status',
+      'assistant_rules',
+      'assistant_propose',
+    ])
     // A room added later is known once the portal says it changed.
     rooms = ['Den', 'Attic']
     app.bus.publish('lights.updated', {}, { retain: false })
@@ -127,14 +131,18 @@ describe('lean context (#140)', () => {
     await ask('chat', 'lamp off')
     at(9 * MINUTE)
     const follow = await ask('chat', 'and the other one too')
-    expect(toolsOf(turns().at(-1))).toEqual(['lights_status', 'assistant_rules'])
+    expect(toolsOf(turns().at(-1))).toEqual([
+      'lights_status',
+      'assistant_rules',
+      'assistant_propose',
+    ])
     expect(follow.portalReason).toBe('recent')
     expect(routerCalls()).toBe(0)
     // Ten minutes after the last turn, it no longer is one.
     at(19 * MINUTE)
     const late = await ask('chat', 'and the other one too')
     expect(late.portalReason).toBe('router-none')
-    expect(toolsOf(turns().at(-1))).toEqual(['assistant_rules'])
+    expect(toolsOf(turns().at(-1))).toEqual(['assistant_rules', 'assistant_propose'])
     // A follow-up to a turn that left no portal has nothing to go on: every portal, on Haiku.
     at(20 * MINUTE)
     const yes = await ask('chat', 'yes')
@@ -158,7 +166,11 @@ describe('lean context (#140)', () => {
       at(i * 3 * MINUTE)
       const r = await ask('chat', text ?? '')
       expect(r).toMatchObject({ portals: [portal], model: 'claude-haiku-5-5', reason: 'plain' })
-      expect(toolsOf(turns().at(-1))).toEqual([`${portal ?? ''}_status`, 'assistant_rules'])
+      expect(toolsOf(turns().at(-1))).toEqual([
+        `${portal ?? ''}_status`,
+        'assistant_rules',
+        'assistant_propose',
+      ])
     }
   })
 
@@ -189,7 +201,11 @@ describe('lean context (#140)', () => {
     const r = await ask('b', 'what should I have tonight?')
     expect(routerCalls()).toBe(1)
     expect(r).toMatchObject({ portals: ['meals'], portalReason: 'router' })
-    expect(toolsOf(turns().at(-1))).toEqual(['meals_status', 'assistant_rules'])
+    expect(toolsOf(turns().at(-1))).toEqual([
+      'meals_status',
+      'assistant_rules',
+      'assistant_propose',
+    ])
     const router = app.fakeAi.requests.find(isRouter)
     expect(router).toMatchObject({ model: 'claude-haiku-5-5', max_tokens: 100 })
     const rows = await app.db.orm.select().from(aiUsage)
@@ -207,7 +223,7 @@ describe('lean context (#140)', () => {
       routed = bad
       const failed = await ask(`c${String(i)}`, 'how am I doing?')
       expect(failed).toMatchObject({ allPortals: true, portalReason: 'router-failed' })
-      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 1)
+      expect(toolsOf(turns().at(-1))).toHaveLength(PORTALS.length + 2)
     }
 
     // Over half the portals is no pick at all.

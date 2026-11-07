@@ -227,17 +227,38 @@ describe('the limits (#148)', () => {
     expect(await code(t.proposals.propose(rule('Zorbulon 7.'), 'silas'))).toBe('ok')
   })
 
-  it('at most 20 pending', async () => {
+  it('at most 20 pending, and 5 from one portal', async () => {
     const t = await app()
-    for (let n = 0; n < 20; n++) {
-      await t.proposals.propose(
-        { ...rule(`Zorbulon ${String(n)}.`), from: 'portal:zorbulon' },
-        'portal',
-      )
+    const from = (n: number) => ({
+      ...rule(`Zorbulon ${String(n)}.`),
+      from: `portal:p${String(n % 4)}`,
+    })
+    for (let n = 0; n < 20; n++) await t.proposals.propose(from(n), 'portal')
+    expect(await code(t.proposals.propose({ ...from(20), from: 'portal:other' }, 'portal'))).toBe(
+      'too_many_pending',
+    )
+    await t.proposals.reject(1, 'hub')
+    expect(await code(t.proposals.propose(from(21), 'portal'))).toBe('too_many_pending')
+    expect(await code(t.proposals.propose({ ...from(25), from: 'portal:other' }, 'portal'))).toBe(
+      'ok',
+    )
+  })
+
+  it('a source revising its own: 10 a day, and never an expired one', async () => {
+    const t = await app()
+    let id = (await t.proposals.propose(rule('Zorbulon 0.'), 'silas')).id
+    for (let n = 1; n <= 10; n++) {
+      id = (await t.proposals.propose({ ...rule(`Zorbulon ${String(n)}.`), replaces: id }, 'silas'))
+        .id
     }
-    expect(
-      await code(t.proposals.propose({ ...rule('One more.'), from: 'portal:zorbulon' }, 'portal')),
-    ).toBe('too_many_pending')
+    const more = { ...rule('Zorbulon 11.'), replaces: id }
+    expect(await code(t.proposals.propose(more, 'silas'))).toBe('daily_limit')
+    // The owner's own edits don't count.
+    expect(await code(t.proposals.edit(id, { title: 'Zorbulon, edited' }, 'hub'))).toBe('ok')
+    const [last] = await t.proposals.pending()
+    clock = new Date('2026-03-28T00:00:00.000Z')
+    const late = { ...rule('Zorbulon 12.'), replaces: last?.id ?? 0 }
+    expect(await code(t.proposals.propose(late, 'silas'))).toBe('expired')
   })
 
   it('refuses a pending duplicate, an unknown kind, a bad payload and an unknown replaces', async () => {

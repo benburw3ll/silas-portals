@@ -12,6 +12,7 @@ import {
   type OwnerProfile,
   type PluginAi,
   type PluginContext,
+  type PluginProposals,
   type PluginDb,
 } from '@silas/sdk'
 import type { z } from 'zod'
@@ -31,6 +32,7 @@ import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
 import { mayOf } from '../masters/masters.ts'
+import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
 import type { AuditRow, CallAudit } from './audit.ts'
@@ -140,6 +142,39 @@ export const unavailable = (what: string): never =>
 const NO_DB: PluginDb = unavailable('database')
 
 /**
+ * ctx.proposals for one portal (#148): it can only propose, and always as itself. The source and
+ * the portal are set here, never taken from the input, so a portal can't propose as Silas or as
+ * another portal. A refusal is an ActionError with the inbox's code.
+ */
+function portalProposals(
+  service: Pick<ProposalService, 'propose'>,
+  pluginId: string,
+): PluginProposals {
+  return {
+    propose: async (input) => {
+      try {
+        const row = await service.propose(
+          {
+            kind: input.kind,
+            title: input.title,
+            why: input.why,
+            payload: input.payload,
+            ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+            portal: pluginId,
+            from: `portal:${pluginId}`,
+          },
+          'portal',
+        )
+        return { id: row.id, state: row.state, expires: row.expires }
+      } catch (err) {
+        if (err instanceof ProposalError) throw new ActionError(err.code, err.message, 409)
+        throw err
+      }
+    },
+  }
+}
+
+/**
  * ctx.ai for a listener and anything down its chain, and for a chain the assistant, MCP or an
  * automation began (ADR-0026): no AI, answered as an ActionError so the caller can catch it.
  * Nothing is reserved or sent. Reading the usage stays allowed.
@@ -184,6 +219,7 @@ export class PluginHost {
   readonly #blobs: BlobService | null
   readonly #loopback: LoopbackService | null
   readonly #alerts: AlertService | null
+  readonly #proposals: Pick<ProposalService, 'propose'> | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #ownerMay: (action: string) => Promise<May | undefined>
@@ -212,6 +248,8 @@ export class PluginHost {
       loopback?: LoopbackService
       /** Alerts (ADR-0015); none are sent when not given. */
       alerts?: AlertService
+      /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
+      proposals?: Pick<ProposalService, 'propose'>
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
@@ -233,6 +271,7 @@ export class PluginHost {
     this.#blobs = deps.blobs ?? null
     this.#loopback = deps.loopback ?? null
     this.#alerts = deps.alerts ?? null
+    this.#proposals = deps.proposals ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
     this.#ownerMay = deps.ownerMay ?? (() => Promise.resolve(undefined))
@@ -329,6 +368,10 @@ export class PluginHost {
           ? unavailable('loopback callbacks')
           : this.#loopback.forPlugin(pluginId, manifest?.callbackPorts ?? [], signal),
       alerts: this.#alerts?.forOwner(pluginId) ?? NO_ALERTS,
+      proposals:
+        this.#proposals === null
+          ? unavailable('proposals')
+          : portalProposals(this.#proposals, pluginId),
       dataHome: this.#home,
     }
   }

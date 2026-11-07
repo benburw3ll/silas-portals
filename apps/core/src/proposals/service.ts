@@ -20,6 +20,10 @@ import type {
 export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60_000
 export const MAX_PENDING = 20
 export const MAX_FROM_SILAS_PER_DAY = 3
+/** One portal's pending ones, so one portal can't fill the inbox. */
+export const MAX_PENDING_PER_PORTAL = 5
+/** Revisions a source makes itself in a day (the owner's edits don't count). */
+export const MAX_REVISIONS_PER_DAY = 10
 export const MAX_TITLE_LEN = 120
 export const MAX_WHY_LEN = 300
 /** Events are kept this long. */
@@ -177,6 +181,7 @@ export class ProposalService {
           const old = tx.get(replaces)
           if (old === undefined) throw new ProposalError('unknown_proposal')
           if (old.state !== 'pending') throw new ProposalError('not_pending')
+          if (old.expires <= now.toISOString()) throw new ProposalError('expired')
           // A revision stays what it was and whose it was: Silas can't take over a portal's.
           if (old.kind !== input.kind || old.from !== input.from) {
             throw new ProposalError('invalid_proposal', [
@@ -184,22 +189,40 @@ export class ProposalService {
             ])
           }
         }
-        // A revision leaves the count as it was.
-        if (replaces === null && tx.countPending() >= MAX_PENDING) {
-          throw new ProposalError('too_many_pending')
+        // A revision leaves the counts as they were.
+        if (replaces === null) {
+          if (tx.countPending() >= MAX_PENDING) throw new ProposalError('too_many_pending')
+          if (input.from !== 'silas' && tx.countPending(input.from) >= MAX_PENDING_PER_PORTAL) {
+            throw new ProposalError('too_many_pending')
+          }
         }
-        if (input.from === 'silas' && replaces === null) {
-          // The owner's day, never UTC's: any of today's lies within the last two days.
-          const since = new Date(now.getTime() - 2 * DAY_MS).toISOString()
-          const todays = tx
-            .silasCreatedSince(since)
-            .filter((c) => dayKey(new Date(c), tz) === today)
-          if (todays.length >= MAX_FROM_SILAS_PER_DAY) throw new ProposalError('daily_limit')
+        // The owner's day, never UTC's: any of today's lies within the last two days.
+        const since = new Date(now.getTime() - 2 * DAY_MS).toISOString()
+        const todays = (revisions: boolean) =>
+          tx
+            .createdSince(input.from, since, revisions)
+            .filter((c) => dayKey(new Date(c), tz) === today).length
+        if (
+          input.from === 'silas' &&
+          replaces === null &&
+          todays(false) >= MAX_FROM_SILAS_PER_DAY
+        ) {
+          throw new ProposalError('daily_limit')
+        }
+        // A source revising its own (not the owner's edit) has a daily limit too.
+        const own = where === 'silas' || where === 'portal'
+        if (replaces !== null && own && todays(true) >= MAX_REVISIONS_PER_DAY) {
+          throw new ProposalError('daily_limit')
         }
         if (tx.pendingDuplicate(input.kind, payload)) throw new ProposalError('duplicate')
       },
     )
     this.#log.info({ id: row.id, kind: row.kind, state: row.state, replaces }, 'proposal made')
+    // The one it superseded is decided too, so a door can drop its buttons.
+    if (replaces !== null) {
+      const old = await this.#store.get(replaces)
+      if (old !== undefined) await this.#tell('decided', old)
+    }
     await this.#tell('created', row)
     return row
   }

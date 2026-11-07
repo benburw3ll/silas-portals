@@ -8,7 +8,7 @@ import {
 } from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { AssistantActions, rulesAction } from '../src/assistant/actions.ts'
+import { AssistantActions, proposeAction, rulesAction } from '../src/assistant/actions.ts'
 import {
   buildSystem,
   claudeTools,
@@ -283,6 +283,7 @@ describe('toolGroups', () => {
       assistant: () => {
         throw new Error('not used')
       },
+      proposals: { propose: () => Promise.reject(new Error('not used')) },
     }).actions
     const empty = definePlugin({
       manifest: defineManifest({
@@ -307,7 +308,13 @@ describe('toolGroups', () => {
         ],
       ],
       ['usage', [['usage.status', true]]],
-      ['assistant', [['assistant.rules', true]]],
+      [
+        'assistant',
+        [
+          ['assistant.rules', true],
+          ['assistant.propose', true],
+        ],
+      ],
     ])
     expect(groups[0]).toMatchObject({
       name: 'Lamp',
@@ -457,10 +464,11 @@ describe('the coach prompt (#144)', () => {
   const owner = testProfile({ name: 'Sam' })
   // Core's own rules tool, so its line is in the prompt.
   const RULES = implement(rulesAction, () => ({}))
+  const PROPOSE = implement(proposeAction, () => ({ id: 1, state: 'pending', expires: '' }))
   const system = (patch: Partial<AssistantSettings> = {}) => {
     const settings = { ...defaultSettings(TODAY), ...patch }
     return buildSystem(
-      toolGroups({ plugins: PLUGINS, actions: [...ACTIONS, RULES], settings }),
+      toolGroups({ plugins: PLUGINS, actions: [...ACTIONS, RULES, PROPOSE], settings }),
       settings,
       owner,
     )
@@ -478,14 +486,23 @@ describe('the coach prompt (#144)', () => {
       '- Usage: Claude and Codex limits and API spend: usage_status\n\nYour own tools, apart from the portals:\n- Assistant rules: ',
     )
     expect(text).toContain('- Keep it short: one to three sentences, and one suggestion at a time.')
-    // The proposals line waits for #148's tool, and "remember …" saves no rule until #152.
-    expect(text).not.toContain('assistant_propose')
+    // The proposals line is in with #148's tool, and "remember …" saves no rule until #152.
+    expect(text).toContain('suggest it as a proposal with assistant_propose')
+    // The explicit path and the inbox stay apart (#148).
+    expect(text).toContain(
+      'a rule Sam asks for ("from now on …") is saved with assistant_rules, and an automation Sam asks for is made the explicit way, never with assistant_propose',
+    )
+    expect(text).toContain('Use assistant_propose only for what you think of yourself')
+    // With the propose tool off, both of its lines go.
+    expect(system({ tools: { 'assistant.propose': false } })).not.toContain('assistant_propose')
     expect(text).toContain('"Remember …" asks you to keep a fact, not to follow a new rule')
     expect(text).toContain('"from now on …" saves it as a rule with assistant_rules.')
-    // With the rules tool off, the "from now on" hint goes with it, and so does the own list.
+    // With the rules tool off, the "from now on" hint goes with it; with both off, the own list.
     const off = system({ tools: { 'assistant.rules': false } })
     expect(off).toContain('"Remember …" asks you to keep a fact')
-    expect(off).not.toMatch(/assistant_rules|Your own tools/)
+    expect(off).not.toMatch(/assistant_rules/)
+    const none = system({ tools: { 'assistant.rules': false, 'assistant.propose': false } })
+    expect(none).not.toMatch(/assistant_rules|assistant_propose|Your own tools/)
   })
 
   it('keeps the never-claim, explicit-rules and never-shame lines with every tone', () => {
@@ -554,6 +571,7 @@ describe('/v1/assistant and assistant.rules', () => {
     expect(view.tools.map((x) => [x.name, x.strict])).toEqual([
       ['usage_status', undefined],
       ['assistant_rules', true],
+      ['assistant_propose', true],
     ])
     expect(view.system).toContain('- Usage: Claude and Codex limits and API spend: usage_status')
     expect(view.system).toBe(t.assistant.prompt().system)
