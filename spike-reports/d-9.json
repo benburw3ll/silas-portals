@@ -1,0 +1,703 @@
+{
+  "candidate": "D",
+  "clickThrough": {
+    "focus": {
+      "amongSpikeWindows": "spike:s-scene",
+      "exTransparent": false,
+      "layered": false,
+      "noRedirectionBitmap": false,
+      "passesThrough": true,
+      "point": [
+        2552,
+        1384
+      ],
+      "window": "s-focus",
+      "windowFromPoint": "other:claude.exe:Chrome_WidgetWin_1"
+    },
+    "scene": {
+      "amongSpikeWindows": "spike:s-scene",
+      "exTransparent": false,
+      "layered": false,
+      "noRedirectionBitmap": false,
+      "passesThrough": false,
+      "point": [
+        2460,
+        1292
+      ],
+      "window": "s-scene",
+      "windowFromPoint": "other:claude.exe:Chrome_WidgetWin_1"
+    },
+    "slot": {
+      "amongSpikeWindows": "spike:s-scene",
+      "exTransparent": false,
+      "layered": false,
+      "noRedirectionBitmap": false,
+      "passesThrough": true,
+      "point": [
+        2552,
+        1384
+      ],
+      "window": "s-slot-01",
+      "windowFromPoint": "other:claude.exe:Chrome_WidgetWin_1"
+    }
+  },
+  "coreRestart": {
+    "after": {
+      "byKind": {
+        "focus": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 1
+        },
+        "scene": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 1
+        },
+        "slot": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 9
+        }
+      },
+      "foregroundIsSpikeWindow": false,
+      "offenders": [],
+      "ok": true,
+      "sceneLowestOfSpikeWindows": true,
+      "spikeWindowsBelowScene": [],
+      "stage": "after the core restart"
+    },
+    "coreKilled": true,
+    "everyTokenNew": true,
+    "msToEveryWindowReopened": 5176,
+    "ok": true,
+    "sameWindows": true,
+    "tokensMinted": 11,
+    "windows": 11
+  },
+  "cpu10s": {
+    "coreCpuPercentOfOneCore": 0.98,
+    "gpuError": null,
+    "logicalProcessors": 16,
+    "mainThreadCpuPercentOfOneCore": 0.0,
+    "seconds": 11.2,
+    "shellCpuPercentOfOneCore": 7.4,
+    "shellGpuPercent": 0.27,
+    "shellProcesses": 12
+  },
+  "dpi": {
+    "byKind": {
+      "focus": [
+        {
+          "dpi": 96,
+          "label": "s-focus",
+          "logical": [
+            420.0,
+            520.0
+          ],
+          "ok": true,
+          "physical": [
+            420,
+            520
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        }
+      ],
+      "scene": [
+        {
+          "dpi": 96,
+          "label": "s-scene",
+          "logical": [
+            2560.0,
+            1392.0
+          ],
+          "ok": true,
+          "physical": [
+            2560,
+            1392
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        }
+      ],
+      "slot": [
+        {
+          "dpi": 96,
+          "label": "s-slot-01",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-02",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-03",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-04",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-05",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-06",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-07",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-08",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        },
+        {
+          "dpi": 96,
+          "label": "s-slot-09",
+          "logical": [
+            260.0,
+            170.0
+          ],
+          "ok": true,
+          "physical": [
+            260,
+            170
+          ],
+          "scale": 1.0,
+          "span100px": 100.0
+        }
+      ]
+    },
+    "ok": true
+  },
+  "memory": {
+    "core": {
+      "byName": {
+        "node.exe": 1
+      },
+      "privateBytesMB": 163.8,
+      "privateWorkingSetMB": 120.6,
+      "processes": 1,
+      "workingSetMB": 169.9
+    },
+    "shellAndWebView2": {
+      "privateBytesMB": 438.6,
+      "privateWorkingSetMB": 279.8,
+      "processes": 12,
+      "workingSetMB": 817.6
+    },
+    "wholeTreeWithCore": {
+      "byName": {
+        "msedgewebview2.exe": 11,
+        "node.exe": 1,
+        "silas-portals.exe": 1
+      },
+      "privateBytesMB": 602.4,
+      "privateWorkingSetMB": 400.4,
+      "processes": 13,
+      "workingSetMB": 987.5
+    }
+  },
+  "monitors": [
+    {
+      "primary": true,
+      "scale": 1.0,
+      "work": [
+        2560.0,
+        1392.0
+      ]
+    },
+    {
+      "primary": false,
+      "scale": 1.5,
+      "work": [
+        1440.0,
+        2512.0
+      ]
+    }
+  ],
+  "msFromStartToEveryPageLoaded": 3587,
+  "ownersAppKeptFocusAfterOpen": false,
+  "ownersAppKnown": true,
+  "pages": 9,
+  "rendererCrash": {
+    "after": {
+      "byKind": {
+        "focus": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 1
+        },
+        "scene": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 1
+        },
+        "slot": {
+          "allAtBottom": true,
+          "allToolWindows": true,
+          "noneInAltTab": true,
+          "windows": 9
+        }
+      },
+      "foregroundIsSpikeWindow": false,
+      "offenders": [],
+      "ok": true,
+      "sceneLowestOfSpikeWindows": true,
+      "spikeWindowsBelowScene": [],
+      "stage": "after the renderer crash"
+    },
+    "msToEveryWindowReloaded": 1107,
+    "ok": true,
+    "renderersKilled": 6,
+    "windowsNotReloaded": []
+  },
+  "snapshot": {
+    "byKind": {
+      "focus": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 1
+      },
+      "scene": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 1
+      },
+      "slot": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 9
+      }
+    },
+    "foregroundIsSpikeWindow": true,
+    "offenders": [],
+    "ok": true,
+    "sceneLowestOfSpikeWindows": true,
+    "spikeWindowsBelowScene": [],
+    "stage": "after load"
+  },
+  "snapshotAtEnd": {
+    "byKind": {
+      "focus": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 1
+      },
+      "scene": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 1
+      },
+      "slot": {
+        "allAtBottom": true,
+        "allToolWindows": true,
+        "noneInAltTab": true,
+        "windows": 9
+      }
+    },
+    "foregroundIsSpikeWindow": false,
+    "offenders": [],
+    "ok": true,
+    "sceneLowestOfSpikeWindows": true,
+    "spikeWindowsBelowScene": [],
+    "stage": "at the end"
+  },
+  "tauri": "2.12.5",
+  "windowsByKind": {
+    "focus": 1,
+    "scene": 1,
+    "slot": 9
+  },
+  "zOrder": {
+    "focus": {
+      "activationSucceeded": true,
+      "altTabSwitched": true,
+      "bottomAfterActivation": true,
+      "bottomAfterAltTab": true,
+      "bottomWhileOwnersAppHasFocus": true,
+      "details": [
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": true,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "activated and raised"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "raised while the owner's app has the focus"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "after an Alt+Tab to another app",
+          "switched": true
+        }
+      ],
+      "focusReturned": true,
+      "window": "s-focus"
+    },
+    "scene": {
+      "activationSucceeded": true,
+      "altTabSwitched": true,
+      "bottomAfterActivation": true,
+      "bottomAfterAltTab": true,
+      "bottomWhileOwnersAppHasFocus": true,
+      "details": [
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": true,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "activated and raised"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "raised while the owner's app has the focus"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "after an Alt+Tab to another app",
+          "switched": true
+        }
+      ],
+      "focusReturned": true,
+      "window": "s-scene"
+    },
+    "slot": {
+      "activationSucceeded": true,
+      "altTabSwitched": true,
+      "bottomAfterActivation": true,
+      "bottomAfterAltTab": true,
+      "bottomWhileOwnersAppHasFocus": true,
+      "details": [
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": true,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "activated and raised"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "raised while the owner's app has the focus"
+        },
+        {
+          "byKind": {
+            "focus": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "scene": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 1
+            },
+            "slot": {
+              "allAtBottom": true,
+              "allToolWindows": true,
+              "noneInAltTab": true,
+              "windows": 9
+            }
+          },
+          "foregroundIsSpikeWindow": false,
+          "offenders": [],
+          "ok": true,
+          "sceneLowestOfSpikeWindows": true,
+          "spikeWindowsBelowScene": [],
+          "stage": "after an Alt+Tab to another app",
+          "switched": true
+        }
+      ],
+      "focusReturned": true,
+      "window": "s-slot-01"
+    }
+  }
+}

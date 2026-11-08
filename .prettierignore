@@ -15,3 +15,6 @@ pnpm-lock.yaml
 apps/desktop/src-tauri/gen/
 # drizzle-kit output; merged migrations are never edited (their checksums are recorded)
 **/migrations/
+
+# The #386 spike's reports, as the shell writes them (spike/scene-windows only).
+spike-reports/

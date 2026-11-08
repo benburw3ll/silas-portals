@@ -33,3 +33,6 @@ test-results/
 playwright-report/
 .claude/worktrees/
 .claude/settings.local.json
+
+# The #386 spike's throwaway home (spike/scene-windows only).
+.dev-home-386/
