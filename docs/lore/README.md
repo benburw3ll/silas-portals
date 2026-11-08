@@ -41,14 +41,16 @@ Inside the Gristmill there are three rooms:
 
 Real-world home: `apps/core`, the headless core that owns all behaviour and data.
 
-**Name for the brain hub: Overlord Tower** (the owner's call, 2026-11-07; see the [chronicle](chronicle.md)). It is the story name only; "hub" stays the system term. These were the options, in the owner's words the "something cooler" the brain hub needs:
+**Name for the brain hub: the Overlord Watchtower** (the owner's call of 2026-11-08, which replaced "Overlord Tower" from 2026-11-07; see the [chronicle](chronicle.md)). It is the story name only; "hub" stays the system term. These were the options, in the owner's words the "something cooler" the brain hub needs:
 
 1. **The Gristmill** (recommended): an evil factory that grinds fragments into logic. Works as a mill, a factory and a grudge.
 2. **The Marrow:** where memory is made and kept. Quiet, bony, a little disgusting.
 3. **The Ossuary:** a store of old fragments. Gothic, very still.
 4. **The Wicked Loom:** logic is woven here. Good for the Hexwright, less good for the fragments.
 
-The docs say "the hub (core)" and the story says "Overlord Tower". The three rooms above keep their names for now; whether the Gristmill is a room inside the tower is open (section 10).
+The docs say "the hub (core)" and the story says "the Overlord Watchtower". The three rooms above keep their names for now; whether the Gristmill is a room inside the tower is open (section 10).
+
+**The tower's face on the desktop** (chronicle 2026-11-08): the gate at the foot of the tower is the desktop's anchor, bottom left and modest; the rings hang around it as orbs, the equipped ones in reach and the rest in the tower's collection; the watchposts above the gate are the few lookouts whose views the Patron chooses; and through the gate lie the tower's rooms, the hub's pages. The plain spec, with the system's terms (scene, gate, belt, orb, collection, glance slot, focus view, entry), is [docs/design/desktop-scene.md](../design/desktop-scene.md); the outcome is O12.
 
 ### The rings (portals)
 
@@ -145,7 +147,7 @@ Kept close to the owner's words, so the Scribe can read the source before it wri
 
 ## 10. Open questions for the Patron
 
-1. **The Gristmill under the new name:** now that the hub's story name is Overlord Tower, is the Gristmill a room inside it, the old name, or gone?
+1. **The Gristmill under the new name:** now that the hub's story name is the Overlord Watchtower, is the Gristmill a room inside it, the old name, or gone?
 2. **The species:** keep "Hushkin" as the placeholder, or name the species and its look now?
 3. **The helpers' names:** keep the working names (Scribe, Hexwright, Inkmourner, Stonebinder), or rename them?
 4. **Farming:** building, or hauling (see section 6)?
