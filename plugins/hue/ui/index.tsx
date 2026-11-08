@@ -1,8 +1,9 @@
-// Hue's widget, laid out as v0.1's (hue-widget.ps1): an all-lights switch in the header; a card
-// per room or zone, tinted by its lights' colours, with a switch, a brightness slider, "N of M on
-// · % · on for", its lights (switch and colour dot each) and its scenes; a colour picker for a room
-// or a light (colour pad, white temperature, brightness); and the AI mood box. It follows
-// hue.updated live.
+// The Lights widget (#356, docs/design/v1-screens.md section 2): one row per room or zone, in
+// the dashboard's order, with a dot in its lights' colour, its name, its state in muted type, a
+// thin brightness bar that is the control, and a switch. A click on the name opens what v0.1's
+// card held under the row (its lights, scenes and the colour picker), one room at a time. The
+// all-lights switch and the AI mood box sit folded at the bottom, so the resting widget is rows.
+// It follows hue.updated live.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -15,7 +16,13 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useState, type CSSProperties, type PointerEvent } from 'react'
+import {
+  useEffect,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
 import { apply, dashboard, mood, updated, type Light, type Room } from '../contract.ts'
@@ -23,14 +30,14 @@ import { apply, dashboard, mood, updated, type Light, type Room } from '../contr
 type ApplyInput = z.input<(typeof apply)['input']>
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
+const warn: CSSProperties = { ...muted, color: 'var(--wb-tone-warn-to)' }
+const plain: CSSProperties = {
+  all: 'unset',
+  cursor: 'pointer',
+  boxSizing: 'border-box',
+}
 const rgb = (c: readonly number[]) =>
   `rgb(${c.map((v) => String(Math.max(0, Math.min(255, Math.round(v))))).join(',')})`
-
-/** "#rrggbb" darkened by f, as v0.1's Dim. */
-function dim(hex: string, f: number): string {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return rgb([(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v * f))
-}
 
 /** The time now, again every 30 seconds, so on-for times move on their own. */
 function useNow(everyMs = 30_000): Date {
@@ -46,7 +53,7 @@ function useNow(everyMs = 30_000): Date {
   return now
 }
 
-/** v0.1's on-for text: "· on 2h 5m", or "· on since 7:42 PM" in its first minute. */
+/** v0.1's on-for text: " · on 2h 5m", or " · on since 7:42 PM" in its first minute. */
 function onFor(since: string | null, now: Date, timeZone: string | undefined): string {
   if (since === null) return ''
   const t = new Date(since)
@@ -57,30 +64,82 @@ function onFor(since: string | null, now: Date, timeZone: string | undefined): s
       minute: '2-digit',
       ...(timeZone === undefined ? {} : { timeZone }),
     })
-    return `  ·  on since ${at}`
+    return ` · on since ${at}`
   }
-  return `  ·  on ${String(Math.floor(m / 60))}h ${String(m % 60)}m`
+  return ` · on ${String(Math.floor(m / 60))}h ${String(m % 60)}m`
 }
 
-/** v0.1's card line: "All lights on · 80%", "2 of 3 on · 45%" or "Off". */
-function roomLine(r: Room, since: string): string {
-  const pct = Math.round(((r.bri ?? 0) / 254) * 100)
-  if (r.allOn) return `All lights on  ·  ${String(pct)}%${since}`
-  if (r.anyOn)
-    return `${String(r.lightsOn)} of ${String(r.lightsTotal)} on  ·  ${String(pct)}%${since}`
-  return 'Off'
+/** The whites a light can show, 153 to 500 mireds, as the colours the server paints them. */
+const WHITES = Array.from({ length: 36 }, (_, i) => 153 + i * 10).map((ct) => ({
+  ct,
+  rgb: ctRgb(ct),
+}))
+
+const HUES: readonly (readonly [number, string])[] = [
+  [15, 'Red'],
+  [38, 'Orange'],
+  [50, 'Amber'],
+  [70, 'Yellow'],
+  [165, 'Green'],
+  [200, 'Cyan'],
+  [260, 'Blue'],
+  [290, 'Purple'],
+  [340, 'Pink'],
+  [361, 'Red'],
+]
+
+/** A light's "#rrggbb" in words: a white by its warmth, else the nearest hue's name. */
+function colourName(hex: string): string {
+  const n = Number.parseInt(hex.slice(1), 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  const max = Math.max(r, g, b)
+  if (max === 0) return 'Off'
+  const k = 255 / max
+  const clamp = (v: number) => Math.max(0, Math.min(255, v))
+  // Near the white curve: say how warm it is (the server paints a white with ctRgb).
+  let near = { ct: 0, d: Number.POSITIVE_INFINITY }
+  for (const w of WHITES) {
+    const d = Math.hypot(r * k - clamp(w.rgb[0]), g * k - clamp(w.rgb[1]), b * k - clamp(w.rgb[2]))
+    if (d < near.d) near = { ct: w.ct, d }
+  }
+  if (near.d < 28) return near.ct >= 330 ? 'Warm white' : near.ct >= 220 ? 'White' : 'Cool white'
+  const min = Math.min(r, g, b)
+  const d = max - min
+  if (d < 0.16 * max) return 'White'
+  const h =
+    max === r
+      ? (((g - b) / d) * 60 + 360) % 360
+      : max === g
+        ? ((b - r) / d) * 60 + 120
+        : ((r - g) / d) * 60 + 240
+  return HUES.find(([to]) => h < to)?.[1] ?? 'Red'
 }
 
-/** The card's tint: its lights' colours, brighter with brightness; grey when off. */
-function cardStyle(r: Room): CSSProperties {
-  if (r.colors.length === 0) {
-    return { background: 'linear-gradient(135deg, rgb(58,58,64), rgb(36,36,40))', opacity: 0.85 }
+/** The row's state: "Warm white · 47%", "2 of 3 lights · Blue · 80% · on 1h 5m", or "Off". */
+function stateLine(r: Room, since: string): string {
+  if (!r.anyOn) return 'Off'
+  const names = [...new Set(r.colors.map(colourName))]
+  const colour = names.length === 0 ? 'On' : names.length === 1 ? (names[0] ?? 'On') : 'Mixed'
+  const pct = r.bri === null ? '' : ` · ${String(Math.max(1, Math.round((r.bri / 254) * 100)))}%`
+  const some = r.allOn ? '' : `${String(r.lightsOn)} of ${String(r.lightsTotal)} lights · `
+  return `${some}${colour}${pct}${since}`
+}
+
+/** The room's dot: its lights' own colours, grey when it's off. */
+function dotStyle(r: Room): CSSProperties {
+  const base: CSSProperties = { width: 22, height: 22, borderRadius: 11, flex: 'none' }
+  if (!r.anyOn || r.colors.length === 0) return { ...base, background: 'var(--wb-chart-empty)' }
+  const first = r.colors[0] ?? ''
+  return {
+    ...base,
+    background:
+      r.colors.length === 1
+        ? `radial-gradient(circle at 35% 35%, ${rgb(hsRgb(0, 0))}, ${first} 60%)`
+        : `linear-gradient(135deg, ${r.colors.slice(0, 4).join(', ')})`,
+    boxShadow: `0 0 10px ${first}`,
   }
-  const f = 0.55 + 0.45 * ((r.bri ?? 254) / 254)
-  const first = r.colors[0] ?? '#ffd6a0'
-  const stops =
-    r.colors.length === 1 ? [dim(first, f), dim(first, f * 0.6)] : r.colors.map((c) => dim(c, f))
-  return { background: `linear-gradient(135deg, ${stops.join(', ')})` }
 }
 
 /**
@@ -119,6 +178,15 @@ function compactLine(
   return { value, state: `${brightest.name} · ${String(pct)}%`, tone: 'info' }
 }
 
+/** The status line: "Hue · 3 of 4 rooms on" or "Hue · All off" (rooms only, as the line). */
+function statusLine(data: z.output<typeof dashboard.output> | undefined): string {
+  if (data === undefined) return 'Hue · Connecting…'
+  const rooms = data.rooms.filter((r) => r.type === 'Room')
+  const on = rooms.filter((r) => r.anyOn).length
+  if (on === 0) return 'Hue · All off'
+  return `Hue · ${String(on)} of ${String(rooms.length)} rooms on`
+}
+
 interface Target {
   kind: 'room' | 'light'
   id: string
@@ -129,149 +197,164 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const change = useAction(apply, { invalidates: [dashboard] })
   const data = query.data
+  // Only one room open at a time.
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [moodOpen, setMoodOpen] = useState(false)
   const set = (input: ApplyInput) => {
     change.mutate(input)
   }
   const anyOn = data?.rooms.some((r) => r.anyOn) ?? false
-  const time =
-    data?.updatedAt == null
-      ? ''
-      : new Date(data.updatedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
   return (
     <WidgetFrame
       family="glass"
-      title="Hue"
+      title="Lights"
       width={340}
       compact={compactLine(data, query.error !== null, offline)}
-      subtitle={
-        data === undefined
-          ? 'Connecting…'
-          : `${String(data.lightsOn)} of ${String(data.lightsTotal)} lights on${time === '' ? '' : `  ·  updated ${time}`}`
-      }
-      actions={
-        <>
-          <Toggle
-            checked={anyOn}
-            label="All lights"
-            disabled={change.isPending}
-            onChange={(on) => {
-              set({ kind: 'room', id: '0', on })
-            }}
-          />
-          <StaleBadge
-            updatedAt={data?.updatedAt == null ? null : new Date(data.updatedAt)}
-            staleAfterMs={5 * 60_000}
-            offline={offline}
-          />
-        </>
-      }
+      subtitle={statusLine(data)}
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
       {data?.error != null && (
-        <p role="alert" style={{ ...muted, color: 'var(--wb-tone-warn-to)' }}>
+        <p role="alert" style={warn}>
           {data.error}
         </p>
       )}
       {change.error !== null && (
-        <p role="alert" style={{ ...muted, color: 'var(--wb-tone-warn-to)' }}>
+        <p role="alert" style={warn}>
           {change.error.message}
         </p>
       )}
-      {data?.rooms.map((r) => (
-        <RoomCard key={r.id} room={r} busy={change.isPending} set={set} />
-      ))}
-      {data !== undefined && <MoodBox />}
+      {data !== undefined && data.rooms.length > 0 && (
+        <div
+          style={{
+            background: 'var(--wb-card-bg)',
+            border: '1px solid var(--wb-card-border)',
+            borderRadius: 'var(--wb-card-radius)',
+            padding: '2px 12px',
+          }}
+        >
+          {data.rooms.map((r, i) => (
+            <RoomRow
+              key={r.id}
+              room={r}
+              first={i === 0}
+              open={openId === r.id}
+              onOpen={() => {
+                setOpenId(openId === r.id ? null : r.id)
+              }}
+              set={set}
+            />
+          ))}
+        </div>
+      )}
+      {data !== undefined && (
+        <div style={{ marginTop: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30 }}>
+            <button
+              type="button"
+              aria-expanded={moodOpen}
+              style={{ ...plain, ...muted, flex: 1, minWidth: 0, fontWeight: 600 }}
+              onClick={() => {
+                setMoodOpen(!moodOpen)
+              }}
+            >
+              {moodOpen ? '▾' : '▸'} Describe a mood
+            </button>
+            <StaleBadge
+              updatedAt={data.updatedAt == null ? null : new Date(data.updatedAt)}
+              staleAfterMs={5 * 60_000}
+              offline={offline}
+            />
+            <span style={muted}>All</span>
+            <Toggle
+              checked={anyOn}
+              label="All lights"
+              disabled={change.isPending}
+              onChange={(on) => {
+                set({ kind: 'room', id: '0', on })
+              }}
+            />
+          </div>
+          {moodOpen && <MoodBox />}
+        </div>
+      )}
     </WidgetFrame>
   )
 }
 
-function RoomCard(props: { room: Room; busy: boolean; set: (input: ApplyInput) => void }) {
-  const { room: r, set } = props
+function RoomRow(props: {
+  room: Room
+  first: boolean
+  open: boolean
+  onOpen: () => void
+  set: (input: ApplyInput) => void
+}) {
+  const { room: r, set, open } = props
   const owner = useOwner()
   const now = useNow()
-  const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState<Target | null>(null)
-  // While the slider moves, its own value; otherwise the room's.
-  const [dragged, setDragged] = useState<number | null>(null)
   const pickLight =
     picking?.kind === 'light' ? r.lights.find((l) => l.id === picking.id) : undefined
   return (
     <section
       aria-label={r.name}
-      style={{ ...cardStyle(r), borderRadius: 16, marginBottom: 10, overflow: 'hidden' }}
+      style={{
+        padding: '10px 0',
+        borderTop: props.first ? undefined : '1px solid var(--wb-card-border)',
+      }}
     >
-      <div style={{ padding: '14px 16px', background: 'rgba(0,0,0,0.15)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <span aria-hidden style={dotStyle(r)} />
+        <div style={{ flex: 1, minWidth: 0 }}>
           <button
             type="button"
-            title="Room colour"
-            onClick={() => {
-              setPicking(picking?.kind === 'room' ? null : { kind: 'room', id: r.id })
+            aria-expanded={open}
+            title={open ? `Fold ${r.name}` : `Open ${r.name}`}
+            onClick={props.onOpen}
+            style={{
+              ...plain,
+              display: 'block',
+              maxWidth: '100%',
+              fontSize: 14,
+              fontWeight: 600,
+              color: 'var(--wb-text)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
             }}
-            style={{ all: 'unset', cursor: 'pointer', flex: 1, minWidth: 0 }}
           >
-            <div style={{ fontSize: 16, fontWeight: 700, textShadow: '0 0 4px rgba(0,0,0,.5)' }}>
-              {r.name}
-              {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
-            </div>
-            <div style={{ fontSize: 12, opacity: 0.87 }}>
-              {roomLine(r, onFor(r.onSince, now, owner?.timeZone))}
-            </div>
+            {r.name}
+            {r.type === 'Zone' && <span style={{ ...muted, marginLeft: 6 }}>ZONE</span>}
           </button>
-          <Toggle
-            checked={r.anyOn}
-            label={`${r.name} on`}
-            onChange={(on) => {
-              set({ kind: 'room', id: r.id, on })
+          <div
+            style={{
+              ...muted,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
             }}
-          />
-        </div>
-        <div style={{ marginTop: 12 }}>
-          <Slider
+          >
+            {stateLine(r, onFor(r.onSince, now, owner?.timeZone))}
+          </div>
+          <BrightnessBar
             label={`${r.name} brightness`}
-            min={1}
-            max={254}
-            value={dragged ?? r.bri ?? 254}
-            onChange={setDragged}
+            value={r.bri ?? 254}
+            on={r.anyOn}
             onCommit={(v) => {
-              setDragged(null)
               set({ kind: 'room', id: r.id, on: true, bri: v })
             }}
           />
         </div>
-        {picking?.kind === 'room' && (
-          <Picker
-            name={r.name}
-            kind="color"
-            ct={{ min: 153, max: 500 }}
-            start={{ hue: 8000, sat: 140, ct: 366, bri: r.bri ?? 254 }}
-            onApply={(state) => {
-              set({ kind: 'room', id: r.id, ...state })
-            }}
-            onClose={() => {
-              setPicking(null)
-            }}
-          />
-        )}
-        <button
-          type="button"
-          style={{
-            all: 'unset',
-            cursor: 'pointer',
-            fontSize: 11,
-            fontWeight: 600,
-            marginTop: 10,
-            display: 'block',
+        <Toggle
+          checked={r.anyOn}
+          label={`${r.name} on`}
+          onChange={(on) => {
+            set({ kind: 'room', id: r.id, on })
           }}
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-          }}
-        >
-          {open ? '▾' : '▸'} {r.lights.length} lights
-        </button>
-        {open &&
-          r.lights.map((l) => (
+        />
+      </div>
+      {open && (
+        <div role="group" aria-label={`${r.name} lights and scenes`} style={{ marginTop: 8 }}>
+          {r.lights.map((l) => (
             <LightRow
               key={l.id}
               light={l}
@@ -281,68 +364,177 @@ function RoomCard(props: { room: Room; busy: boolean; set: (input: ApplyInput) =
               set={set}
             />
           ))}
-        {pickLight !== undefined && (
-          <Picker
-            name={pickLight.name}
-            kind={pickLight.kind}
-            ct={pickLight.ct}
-            start={{
-              hue: pickLight.hue ?? 8000,
-              sat: pickLight.sat ?? 140,
-              ct: pickLight.ctNow ?? 366,
-              bri: pickLight.bri ?? 254,
-            }}
-            onApply={(state) => {
-              set({ kind: 'light', id: pickLight.id, ...state })
-            }}
-            onClose={() => {
-              setPicking(null)
-            }}
-          />
-        )}
-        {r.scenes.length > 0 && (
-          <>
-            <div
-              style={{
-                ...muted,
-                fontWeight: 600,
-                margin: '10px 2px 4px',
-                color: 'rgba(255,255,255,.67)',
+          {r.scenes.length > 0 && (
+            <>
+              <div style={{ ...muted, fontWeight: 600, margin: '10px 2px 4px' }}>SCENES</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {r.scenes.map((s) => (
+                  <Button
+                    key={s.id}
+                    onClick={() => {
+                      set({ kind: 'room', id: r.id, scene: s.id })
+                    }}
+                  >
+                    <span aria-hidden style={{ display: 'inline-flex', marginRight: 6 }}>
+                      {s.swatches.map((c, i) => (
+                        <span
+                          key={`${c}${String(i)}`}
+                          style={{
+                            width: 12,
+                            height: 12,
+                            borderRadius: 6,
+                            background: c,
+                            marginLeft: i === 0 ? 0 : -3,
+                            border: '1px solid var(--wb-track-border)',
+                          }}
+                        />
+                      ))}
+                    </span>
+                    {s.name}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+          <div style={{ marginTop: 8 }}>
+            <Button
+              onClick={() => {
+                setPicking(picking?.kind === 'room' ? null : { kind: 'room', id: r.id })
               }}
             >
-              SCENES
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {r.scenes.map((s) => (
-                <Button
-                  key={s.id}
-                  onClick={() => {
-                    set({ kind: 'room', id: r.id, scene: s.id })
-                  }}
-                >
-                  <span aria-hidden style={{ display: 'inline-flex', marginRight: 6 }}>
-                    {s.swatches.map((c, i) => (
-                      <span
-                        key={`${c}${String(i)}`}
-                        style={{
-                          width: 12,
-                          height: 12,
-                          borderRadius: 6,
-                          background: c,
-                          marginLeft: i === 0 ? 0 : -3,
-                          border: '1px solid rgba(0,0,0,.5)',
-                        }}
-                      />
-                    ))}
-                  </span>
-                  {s.name}
-                </Button>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
+              Room colour
+            </Button>
+          </div>
+          {picking?.kind === 'room' && (
+            <Picker
+              name={r.name}
+              kind="color"
+              ct={{ min: 153, max: 500 }}
+              start={{ hue: 8000, sat: 140, ct: 366, bri: r.bri ?? 254 }}
+              onApply={(state) => {
+                set({ kind: 'room', id: r.id, ...state })
+              }}
+              onClose={() => {
+                setPicking(null)
+              }}
+            />
+          )}
+          {pickLight !== undefined && (
+            <Picker
+              name={pickLight.name}
+              kind={pickLight.kind}
+              ct={pickLight.ct}
+              start={{
+                hue: pickLight.hue ?? 8000,
+                sat: pickLight.sat ?? 140,
+                ct: pickLight.ctNow ?? 366,
+                bri: pickLight.bri ?? 254,
+              }}
+              onApply={(state) => {
+                set({ kind: 'light', id: pickLight.id, ...state })
+              }}
+              onClose={() => {
+                setPicking(null)
+              }}
+            />
+          )}
+        </div>
+      )}
     </section>
+  )
+}
+
+const STEP = 13
+
+/**
+ * The row's thin brightness bar, which is the control: a click or drag sets the level (1 to
+ * 254) and sends it once, when the pointer lets go, as the Slider did; arrows, Home and End too.
+ */
+function BrightnessBar(props: {
+  label: string
+  value: number
+  on: boolean
+  onCommit: (value: number) => void
+}) {
+  // While it moves, its own value; otherwise the room's.
+  const [moving, setMoving] = useState<number | null>(null)
+  const value = moving ?? props.value
+  const at = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    const f = Math.max(0, Math.min(1, (e.clientX - box.left) / Math.max(1, box.width)))
+    return Math.max(1, Math.round(f * 254))
+  }
+  const done = (v: number) => {
+    setMoving(null)
+    props.onCommit(v)
+  }
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next =
+      e.key === 'ArrowRight' || e.key === 'ArrowUp'
+        ? value + STEP
+        : e.key === 'ArrowLeft' || e.key === 'ArrowDown'
+          ? value - STEP
+          : e.key === 'Home'
+            ? 1
+            : e.key === 'End'
+              ? 254
+              : null
+    if (next === null) return
+    e.preventDefault()
+    setMoving(Math.max(1, Math.min(254, next)))
+  }
+  const pct = Math.max(1, Math.round((value / 254) * 100))
+  return (
+    <div
+      role="slider"
+      aria-label={props.label}
+      aria-valuemin={1}
+      aria-valuemax={254}
+      aria-valuenow={value}
+      aria-valuetext={`${String(pct)}%`}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {
+          // No capture (a test DOM): the drag still ends on this element.
+        }
+        setMoving(at(e))
+      }}
+      onPointerMove={(e) => {
+        if (moving !== null) setMoving(at(e))
+      }}
+      onPointerUp={(e) => {
+        if (moving !== null) done(at(e))
+      }}
+      onPointerCancel={() => {
+        setMoving(null)
+      }}
+      onKeyDown={key}
+      onKeyUp={() => {
+        if (moving !== null) done(moving)
+      }}
+      style={{ padding: '6px 0 2px', cursor: 'pointer', touchAction: 'none' }}
+    >
+      <div
+        style={{
+          height: 4,
+          borderRadius: 2,
+          overflow: 'hidden',
+          background: 'var(--wb-chart-empty)',
+        }}
+      >
+        <div
+          style={{
+            width: `${String(pct)}%`,
+            height: '100%',
+            borderRadius: 'inherit',
+            background: 'var(--wb-fill)',
+            opacity: props.on ? 1 : 0.35,
+          }}
+        />
+      </div>
+    </div>
   )
 }
 
@@ -357,8 +549,7 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
         padding: '6px 10px',
         marginTop: 3,
         borderRadius: 10,
-        background: 'rgba(0,0,0,.19)',
-        opacity: l.reachable ? 1 : 0.45,
+        background: 'var(--wb-track)',
       }}
     >
       <button
@@ -368,18 +559,19 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
         disabled={!l.reachable}
         onClick={props.onPick}
         style={{
-          all: 'unset',
-          cursor: 'pointer',
+          ...plain,
           width: 14,
           height: 14,
           borderRadius: 7,
-          border: '1px solid rgba(255,255,255,.25)',
-          background: l.color ?? '#55606068',
+          flex: 'none',
+          border: '1px solid var(--wb-control-border)',
+          background: l.color ?? 'var(--wb-chart-empty)',
+          opacity: l.reachable ? 1 : 0.45,
         }}
       />
-      <span style={{ flex: 1, fontSize: 12 }}>
-        {l.name}
-        {l.reachable ? '' : '  ·  unreachable'}
+      <span style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
+        <span style={{ opacity: l.reachable ? 1 : 0.6 }}>{l.name}</span>
+        {!l.reachable && <span style={{ ...warn, marginLeft: 6 }}>Not reachable</span>}
       </span>
       <Toggle
         checked={l.on && l.reachable}
@@ -394,8 +586,10 @@ function LightRow(props: { light: Light; onPick: () => void; set: (input: ApplyI
 }
 
 const RAINBOW = [0, 10923, 21845, 32768, 43690, 54613, 65535].map((h) => rgb(hsRgb(h, 254)))
+/** Saturation 0: the top of the colour pad. */
+const UNSATURATED = rgb(hsRgb(0, 0))
 
-/** v0.1's colour picker, inside the card: colour pad (hue × saturation), white, brightness. */
+/** v0.1's colour picker, under the row: colour pad (hue × saturation), white, brightness. */
 function Picker(props: {
   name: string
   kind: Light['kind']
@@ -425,7 +619,13 @@ function Picker(props: {
     <div
       role="group"
       aria-label={`Colour for ${props.name}`}
-      style={{ marginTop: 12, padding: 12, borderRadius: 14, background: 'rgba(22,22,26,.92)' }}
+      style={{
+        marginTop: 10,
+        padding: 12,
+        borderRadius: 14,
+        background: 'var(--wb-track)',
+        border: '1px solid var(--wb-card-border)',
+      }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
         <span
@@ -435,10 +635,10 @@ function Picker(props: {
             height: 22,
             borderRadius: 11,
             background: swatch,
-            border: '1px solid rgba(255,255,255,.3)',
+            border: '1px solid var(--wb-control-border)',
           }}
         />
-        <b style={{ flex: 1 }}>{props.name}</b>
+        <b style={{ flex: 1, minWidth: 0 }}>{props.name}</b>
         <Button aria-label="Close the colour picker" onClick={props.onClose}>
           ×
         </Button>
@@ -484,7 +684,7 @@ function Picker(props: {
             height: 140,
             borderRadius: 14,
             cursor: 'crosshair',
-            background: `linear-gradient(to bottom, rgba(255,255,255,0), #fff), linear-gradient(to right, ${RAINBOW.join(', ')})`,
+            background: `linear-gradient(to bottom, transparent, ${UNSATURATED}), linear-gradient(to right, ${RAINBOW.join(', ')})`,
             marginBottom: 12,
           }}
         >
@@ -498,8 +698,8 @@ function Picker(props: {
               height: 18,
               margin: -9,
               borderRadius: 9,
-              border: '2px solid #fff',
-              boxShadow: '0 1px 4px rgba(0,0,0,.5)',
+              border: '2px solid var(--wb-text)',
+              boxShadow: '0 0 0 1px var(--wb-track)',
             }}
           />
         </div>
@@ -591,7 +791,7 @@ function MoodBox() {
       </form>
       {said !== null && <p style={{ ...muted, margin: '6px 4px 0' }}>{said}</p>}
       {error !== null && (
-        <p role="alert" style={{ ...muted, margin: '6px 4px 0', color: 'var(--wb-tone-warn-to)' }}>
+        <p role="alert" style={{ ...warn, margin: '6px 4px 0' }}>
           {error.message}
         </p>
       )}
