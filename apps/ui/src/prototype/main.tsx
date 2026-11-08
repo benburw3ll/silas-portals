@@ -1,0 +1,46 @@
+// The desktop scene prototype (#385, docs/design/desktop-scene.md section 7): dev only, never a
+// build input. prototype.html draws the scene; prototype.html?interior=<page> is one real hub
+// page alone, which the scene frames inside the gate (an iframe, so the page sees a viewport the
+// size of the ring's inside, as a hub window shaped to it would).
+import '@silas/ui/styles.css'
+import { Gallery } from '@silas/ui/gallery'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Booted } from '../Booted.tsx'
+import { AssistantPage } from '../hub/AssistantPage.tsx'
+import { AutomationsPage } from '../hub/AutomationsPage.tsx'
+import hub from '../hub/Hub.module.css'
+import { SettingsPage } from '../hub/SettingsPage.tsx'
+import { UsagePage } from '../hub/UsagePage.tsx'
+import { WidgetsPage } from '../hub/WidgetsPage.tsx'
+import { PAGES, type PageId } from './pages.ts'
+import { Prototype } from './Scene.tsx'
+
+const VIEWS: Record<PageId, () => React.JSX.Element> = {
+  widgets: WidgetsPage,
+  usage: UsagePage,
+  automations: AutomationsPage,
+  assistant: AssistantPage,
+  settings: SettingsPage,
+  gallery: Gallery,
+}
+
+const root = document.getElementById('root')
+if (root === null) throw new Error('no #root element')
+const interior = new URLSearchParams(location.search).get('interior')
+const Page = PAGES.some((p) => p.id === interior) ? VIEWS[interior as PageId] : null
+createRoot(root).render(
+  <StrictMode>
+    {Page === null ? (
+      <Prototype />
+    ) : (
+      <Booted plugin={null}>
+        <div className={hub.hub}>
+          <main className={interior === 'gallery' ? undefined : hub.main} data-wb-family="glass">
+            <Page />
+          </main>
+        </div>
+      </Booted>
+    )}
+  </StrictMode>,
+)
