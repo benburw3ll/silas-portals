@@ -447,30 +447,41 @@ pub mod scene {
     }
 
     /// The focus view: 40 px right of the zone when the work area has room for it and the padding,
-    /// else above the zone with 24 px of clearance. Above, it is kept inside the work area and below
-    /// the slot rail, shrinking only on a work area too small for its shape.
+    /// else above the zone with 24 px of clearance. Either way it stays inside the work area and
+    /// below the slot rail, shrinking only on a work area too small for its shape (a short
+    /// landscape one, such as 1920 by 1080 at 150%: the prototype has no such case).
     pub fn focus_rect(work: &LRect, zone: &LRect, rail_bottom: f64) -> (LRect, bool) {
         let (w, h) = shapes(work).focus;
-        if work.right() >= zone.right() + FOCUS_GAP + w + SCENE_PAD {
-            let rect = LRect {
-                x: zone.right() + FOCUS_GAP,
-                y: work.bottom() - FOCUS_LIFT - h,
-                width: w,
-                height: h,
-            };
-            return (rect, true);
+        let top = rail_bottom.max(work.y) + SCENE_PAD;
+        let right = {
+            let x = zone.right() + FOCUS_GAP;
+            let bottom = work.bottom() - FOCUS_LIFT;
+            let height = h.min(bottom - top).max(0.0);
+            let width = w.min(work.right() - SCENE_PAD - x).max(0.0);
+            LRect {
+                x,
+                y: bottom - height,
+                width,
+                height,
+            }
+        };
+        if right.width == w {
+            return (right, true);
         }
         let width = w.min(work.width - 2.0 * SCENE_PAD).max(0.0);
-        let top = rail_bottom.max(work.y) + SCENE_PAD;
         let height = h.min(zone.y - SCENE_PAD - top).max(0.0);
-        let x = zone.x.min(work.right() - SCENE_PAD - width).max(work.x);
-        let rect = LRect {
-            x,
+        let above = LRect {
+            x: zone.x.min(work.right() - SCENE_PAD - width).max(work.x),
             y: zone.y - SCENE_PAD - height,
             width,
             height,
         };
-        (rect, false)
+        // Room for neither at full size: the side with more of it.
+        let area = |r: &LRect| r.width * r.height;
+        if above.height < h && area(&right) > area(&above) {
+            return (right, true);
+        }
+        (above, false)
     }
 
     /// The whole placement rule.
@@ -526,10 +537,13 @@ pub mod scene {
     /// not the size, so rects that touch in logical pixels still touch, and none leaves the work area.
     pub fn scene_physical(m: &Monitor, r: &LRect) -> Rect {
         let px = |v: f64| (v * m.scale).round() as i32;
-        let (x0, y0) = (px(r.x), px(r.y));
+        let (x0, y0) = (
+            px(r.x).clamp(0, m.work.width),
+            px(r.y).clamp(0, m.work.height),
+        );
         let (x1, y1) = (
-            px(r.right()).min(m.work.width),
-            px(r.bottom()).min(m.work.height),
+            px(r.right()).clamp(x0, m.work.width),
+            px(r.bottom()).clamp(y0, m.work.height),
         );
         Rect {
             x: m.work.x + x0,
@@ -570,6 +584,8 @@ pub mod scene {
         if focus_open {
             shapes.push(Shape::Rect(local(&plan.focus)));
         }
+        // An empty part (a focus view squeezed to nothing) adds nothing to a region.
+        shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
         shapes
     }
 
@@ -886,6 +902,8 @@ mod tests {
     /// The two monitors of ADR-0010, in physical px with their scale.
     const LANDSCAPE_PX: (f64, f64, f64) = (2560.0, 1440.0, 1.0);
     const PORTRAIT_PX: (f64, f64, f64) = (2160.0, 3840.0, 1.5);
+    /// A short landscape monitor: 1920 by 1080, whose work area at 150% is 1280 by 672.
+    const SHORT_PX: (f64, f64, f64) = (1920.0, 1080.0, 1.0);
 
     fn scene(work: LRect, slots: usize) -> ScenePlan {
         place_scene(&SceneInput {
@@ -958,15 +976,39 @@ mod tests {
             )
         };
         let edge = (at(2560.0).zone.right() + 40.0 + 720.0 + 24.0).ceil();
-        assert!(at(edge).focus_right);
+        let wide = at(edge);
+        assert!(wide.focus_right);
+        assert_eq!(wide.focus.width, 720.0);
+        // One pixel short: the prototype puts it above, where a landscape work area has no room
+        // for 644 px under the rail (its rect would leave the area). Here it keeps the side with
+        // more room, 1 px narrower, inside the area and clear of the rail.
         let narrow = at(edge - 1.0);
-        assert!(!narrow.focus_right);
-        // Too narrow for it beside the gate: above, with 24 px of clearance, inside the area.
-        assert!(narrow.zone.y - narrow.focus.bottom() >= 24.0);
-        assert!(narrow.focus.inside(&LRect {
+        let area = LRect {
             width: edge - 1.0,
             ..landscape()
-        }));
+        };
+        assert!(narrow.focus.inside(&area));
+        assert!(narrow.slots.iter().all(|s| !s.intersects(&narrow.focus)));
+        assert!(narrow.focus_right && (719.0..720.0).contains(&narrow.focus.width));
+    }
+
+    #[test]
+    fn a_work_area_too_narrow_beside_the_gate_puts_the_focus_view_above_with_24_px() {
+        for wa in [
+            portrait(),
+            LRect {
+                width: 1100.0,
+                height: 2000.0,
+                ..portrait()
+            },
+        ] {
+            let s = scene(wa, 3);
+            assert!(!s.focus_right);
+            assert_eq!([s.focus.width, s.focus.height], [800.0, 672.0]);
+            assert!(s.zone.y - s.focus.bottom() >= 24.0);
+            assert!(s.focus.inside(&wa));
+            assert!(s.slots.iter().all(|r| !r.intersects(&s.focus)));
+        }
     }
 
     #[test]
@@ -1012,7 +1054,7 @@ mod tests {
 
     #[test]
     fn every_scene_rect_fits_at_each_scale_with_the_taskbar_on_any_side() {
-        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX] {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
             for scale in [1.0, 1.25, 1.5] {
                 for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
                     let wa = work_area((w, h), scale, bar);
@@ -1084,7 +1126,7 @@ mod tests {
 
     #[test]
     fn the_region_and_every_rect_stay_inside_the_work_area_in_physical_pixels() {
-        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX] {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
             for scale in [1.0, 1.25, 1.5] {
                 for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
                     let m = monitor("zorbulon", true, -1920, (w as i32, h as i32), scale, bar);
@@ -1101,7 +1143,12 @@ mod tests {
                         );
                     }
                     let region = scene_region(&m, &s, true, true);
-                    assert_eq!(region.len(), 1 + 6 + s.slots.len() + 1);
+                    assert_eq!(
+                        region.len(),
+                        1 + 6 + s.slots.len() + 1,
+                        "{w}x{h} at {scale}: focus {:?}",
+                        s.focus
+                    );
                     for shape in region {
                         let (Shape::Ellipse(r) | Shape::Rect(r)) = shape;
                         assert!(r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0);
@@ -1150,7 +1197,7 @@ mod tests {
         let s = scene(scene_work(m), 3);
         for r in [s.zone, s.focus].iter().chain(&s.slots) {
             let p = scene_physical(m, r);
-            assert!(p.x >= 0 && p.x + p.width <= 2560 && p.y + p.height <= 1392);
+            assert!(p.x >= 0 && p.y >= 0 && p.x + p.width <= 2560 && p.y + p.height <= 1392);
         }
         assert_eq!(monitor_or_primary(Some("side"), &both), Some(1));
         assert_eq!(monitor_or_primary(None, &both), Some(0));
