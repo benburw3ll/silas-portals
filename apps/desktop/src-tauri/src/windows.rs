@@ -365,8 +365,8 @@ pub fn dock_edge(app: &AppHandle) -> Edge {
 /// Sizes a widget's window to its page. Runs on the main thread. A page swaps between its compact
 /// line and its full body many times a session (#295), so once the widget has its place, every
 /// refit that changes the size keeps the window's side that faces the dock edge, grows away from
-/// it and down, pulls the window fully onto its work area, and, when it grew taller, raises it
-/// above the other widgets (never above other apps). A refit to the same size moves nothing.
+/// it and down, pulls the window fully onto its work area, and raises it above the other widgets
+/// (never above other apps). A refit to the same size moves nothing.
 fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     let label = window.label();
     if !width.is_finite() || !height.is_finite() {
@@ -423,8 +423,7 @@ fn outer_rect(w: &WebviewWindow) -> Option<Rect> {
     })
 }
 
-/// After a resize: moves the window where refit_rect says, and raises it among the widgets when
-/// it grew taller.
+/// After a resize: moves the window where refit_rect says, and raises it among the widgets.
 fn settle(app: &AppHandle, w: &WebviewWindow, before: Rect, edge: Edge) {
     let Ok(outer) = w.outer_size() else {
         return;
@@ -452,9 +451,11 @@ fn settle(app: &AppHandle, w: &WebviewWindow, before: Rect, edge: Edge) {
     {
         warn!("{label}: could not move it after a refit: {e}");
     }
-    if after.height > before.height {
-        raise_among_widgets(app, hwnd(w));
-    }
+    // Every refit raises it, not only one that grew: each move or resize sends the window back to
+    // the bottom of the band (the subclass), so a widget that refits again while expanded (a
+    // chart coming in, a narrower body) would otherwise drop under its neighbours. A shrunk one
+    // on top overlaps nothing it didn't already.
+    raise_among_widgets(app, hwnd(w));
 }
 
 /// Where a widget window goes when a refit makes it `size` (physical pixels): it keeps the side
@@ -1095,5 +1096,14 @@ mod tests {
         let (after, pull) = refit_rect(before, (0, 0), (320, 200), Edge::Right, WORK);
         assert_eq!(after, before);
         assert_eq!(pull, (0, 0));
+    }
+    #[test]
+    fn a_widget_grown_wider_than_the_room_left_of_it_is_pulled_right() {
+        let before = rect(108, 8, 320, 40);
+        let (after, pull) = refit_rect(before, (0, 0), (500, 40), Edge::Right, WORK);
+        assert_eq!(after, rect(0, 8, 500, 40));
+        assert_eq!(pull, (72, 0));
+        let (back, _) = refit_rect(after, pull, (320, 40), Edge::Right, WORK);
+        assert_eq!(back, before);
     }
 }
