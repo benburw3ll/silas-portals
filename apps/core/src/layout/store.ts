@@ -11,7 +11,10 @@ import {
   Cluster,
   type Clusters,
   clusterOf,
+  type Compact,
+  CompactValue,
   Coordinate,
+  DEFAULT_COMPACT,
   DEFAULT_DOCK,
   Dock,
   Key,
@@ -47,7 +50,7 @@ export interface WidgetLayout {
 export const LOCKED_BY_DEFAULT = true
 
 const OWNER = 'layout'
-type SettingKey = 'dock' | 'clusters' | 'monitors' | 'sizes' | 'order'
+type SettingKey = 'dock' | 'clusters' | 'monitors' | 'sizes' | 'order' | 'compact'
 
 /** A value that doesn't fit the store: the message says why. */
 export class LayoutError extends Error {
@@ -106,6 +109,16 @@ const readDock = (raw: unknown): Dock => {
 const readMonitors = (raw: unknown): Monitors | null => {
   const parsed = Monitors.safeParse(raw)
   return parsed.success ? parsed.data : null
+}
+/** Field by field: a bad default reads as on, a bad widget entry is dropped alone. */
+const readCompact = (raw: unknown): Compact => {
+  const row: { default?: unknown; widgets?: unknown } =
+    typeof raw === 'object' && raw !== null ? raw : {}
+  const parsed = CompactValue.safeParse(row.default)
+  return {
+    default: parsed.success ? parsed.data : DEFAULT_COMPACT.default,
+    widgets: readMap(CompactValue, row.widgets),
+  }
 }
 const readOrder = (raw: unknown): string[] => {
   const parsed = Order.safeParse(raw)
@@ -268,6 +281,42 @@ export class LayoutStore {
     return this.#run(() => [check(WidgetId, widget), check(Size, size)] as const).then(([id, s]) =>
       this.#patchMap('sizes', Size, id, { w: round(s.w), h: round(s.h) }, at),
     )
+  }
+
+  /** The compact default and each widget's override (#295); `{ default: 'on', widgets: {} }` at first. */
+  compact(): Promise<Compact> {
+    return this.#run((tx) => readCompact(readSync(tx, 'compact')))
+  }
+
+  /** Sets the default every widget without an override follows; the overrides stay. */
+  setCompactDefault(value: unknown, at = new Date()): Promise<Compact> {
+    return this.#run((tx) => {
+      const next = { ...readCompact(readSync(tx, 'compact')), default: check(CompactValue, value) }
+      writeSync(tx, 'compact', next, at.toISOString())
+      return next
+    })
+  }
+
+  /**
+   * Sets one widget's override, or clears it with null so the widget follows the default again.
+   * The other widgets' entries stay. Rejects with a LayoutError, writing nothing, on a bad value.
+   */
+  setCompact(widget: string, value: unknown, at = new Date()): Promise<Compact> {
+    return this.#run((tx) => {
+      const id = check(WidgetId, widget)
+      const v = value === null ? null : check(CompactValue, value)
+      const current = readCompact(readSync(tx, 'compact'))
+      const widgets = Object.fromEntries(Object.entries(current.widgets).filter(([w]) => w !== id))
+      if (v !== null) {
+        if (Object.keys(widgets).length >= MAX_WIDGETS) {
+          throw new LayoutError(`Layout setting: more than ${String(MAX_WIDGETS)} widgets.`)
+        }
+        widgets[id] = v
+      }
+      const next: Compact = { default: current.default, widgets }
+      writeSync(tx, 'compact', next, at.toISOString())
+      return next
+    })
   }
 
   order(): Promise<string[]> {
