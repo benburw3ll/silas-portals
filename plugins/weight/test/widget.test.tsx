@@ -58,7 +58,9 @@ describe('the Weight widget', () => {
     const { container } = show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('No weigh-in today')
     expect(container.querySelector('[data-wb-family="glass"]')).not.toBeNull()
-    expect(container.querySelector('[style*="width: 340px"]')).not.toBeNull()
+    expect(
+      container.querySelector('[data-wb-family="glass"] > * > [style="width: 340px;"]'),
+    ).not.toBeNull()
     const regions = ['Current', 'Change 7d', 'Change 30d', 'Since start']
     for (const name of regions) expect(screen.getByRole('region', { name })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
@@ -69,9 +71,11 @@ describe('the Weight widget', () => {
       'need 30+ days',
     )
     expect(screen.getAllByRole('img', { name: /^Weight, last 30 days/ })).toHaveLength(1)
-    // The low and high values and the first and last days frame the line.
-    expect(screen.getByText('181.0')).toBeTruthy()
-    expect(screen.getByText('179.2', { selector: 'figure span' })).toBeTruthy()
+    // The high over the low at the line's left, its first and last days under it.
+    const axis = [...(container.querySelector('figure > div > div')?.children ?? [])]
+    expect(axis.map((el) => el.textContent)).toEqual(['181.0', '179.2'])
+    const days = [...(container.querySelector('figcaption')?.children ?? [])]
+    expect(days.map((el) => el.textContent)).toEqual(['2/20', '3/4'])
     // The old panel's charts are folded under "More", closed by default.
     const more = container.querySelector('details')
     expect(more?.open).toBe(false)
@@ -99,7 +103,9 @@ describe('the Weight widget', () => {
     const spark = screen.getByRole('img', { name: /^Weight, last 30 days: not enough/ })
     expect(spark.querySelector('line')).not.toBeNull()
     expect(spark.querySelector('polyline')).toBeNull()
-    expect(container.querySelector('figcaption')?.textContent).toBe('2/43/5')
+    // With no weigh-ins the dates are the 30-day window's ends.
+    const days = [...(container.querySelector('figcaption')?.children ?? [])]
+    expect(days.map((el) => el.textContent)).toEqual(['2/4', '3/5'])
   })
 
   it('says when today was weighed', async () => {
