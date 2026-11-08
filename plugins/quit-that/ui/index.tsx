@@ -107,6 +107,10 @@ const splitAliases = (text: string) =>
     .map((a) => a.trim())
     .filter((a) => a !== '')
 
+/** The row's glyph: the name's first character (an emoji stays whole), upper-cased. */
+const glyph = (name: string) =>
+  (new Intl.Segmenter().segment(name)[Symbol.iterator]().next().value?.segment ?? '?').toUpperCase()
+
 /** "1 day", "28 days". */
 const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
 
@@ -390,7 +394,7 @@ function HabitRow({
       onClick={onToggle}
     >
       <span style={tile} aria-hidden>
-        {[...habit.name][0]?.toUpperCase() ?? '?'}
+        {glyph(habit.name)}
       </span>
       <span style={nameCol}>
         <span style={{ ...ellipsis, fontWeight: 600 }}>{habit.name}</span>
