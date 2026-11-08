@@ -2,10 +2,10 @@
 
 A daily gratitude journal, ported from v0.1's gratitude widget:
 
-- three entries a day, each with a prompt Claude writes for that day;
+- three entries a day, each with a prompt the assistant writes for that day;
 - a tracker of lists, things, full days and the streak;
 - a random day from the past, and the countdown to the next day;
-- "Reflect on my journey": Claude reflects on the journal. It runs once a day after the third entry, or when asked.
+- "Reflect on my journey": the assistant reflects on the journal. It runs once a day after the third entry, or when asked.
 
 ## The widget
 

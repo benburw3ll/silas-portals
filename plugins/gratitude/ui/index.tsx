@@ -196,11 +196,17 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
           <input
             aria-label={`Entry ${String(n)}`}
             placeholder="Your answer"
+            // A rewrite starts with the cursor in the box, so typing or Escape works at once.
+            autoFocus={editing}
             value={text}
             disabled={save.isPending}
             style={input}
             onChange={(e) => {
               setText(e.currentTarget.value)
+            }}
+            onKeyDown={(e) => {
+              // Escape leaves a rewrite without saving; the saved entry stays as it was.
+              if (e.key === 'Escape' && editing) setEditing(false)
             }}
           />
           <Button type="submit" disabled={save.isPending} aria-label={`Save entry ${String(n)}`}>

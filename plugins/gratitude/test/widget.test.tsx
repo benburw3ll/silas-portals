@@ -80,6 +80,12 @@ describe('the Gratitude widget', () => {
     expect(screen.getByText('Prompt two…')).toBeTruthy()
     expect(screen.getByText('Prompt three…')).toBeTruthy()
     expect(screen.getByText('Friday · 1 of 3 today')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Gratitude' })).toBeTruthy()
+    // The left rule: good once answered, info while open.
+    expect(first.style.borderLeft).toContain('--wb-tone-good')
+    expect(screen.getByRole('region', { name: 'Prompt 2' }).style.borderLeft).toContain(
+      '--wb-tone-info',
+    )
 
     await userEvent.type(screen.getByLabelText('Entry 2'), 'An invented good thing')
     await userEvent.click(screen.getByRole('button', { name: 'Save entry 2' }))
@@ -98,7 +104,11 @@ describe('the Gratitude widget', () => {
     expect(container.querySelectorAll('[data-answered]')).toHaveLength(3)
     expect(screen.getByRole('heading', { name: 'Gratitude' })).toBeTruthy()
     expect(screen.queryByText(/Done for today/)).toBeNull()
-    expect(screen.getByText('23 days')).toBeTruthy()
+    // The streak is a Chip in the header: its text with a good-toned dot beside it.
+    const chip = screen.getByText('23 days').parentElement
+    expect(chip?.querySelector<HTMLElement>('[aria-hidden]')?.style.background).toBe(
+      'var(--wb-tone-good)',
+    )
     // The day's third entry still starts the once-a-day reflection by itself.
     await screen.findByRole('button', { name: 'Reflect on my journey' })
     expect(mock.calls.filter((c) => c.action === 'gratitude.reflect')).toHaveLength(1)
@@ -112,6 +122,26 @@ describe('the Gratitude widget', () => {
     expect(reflectButton.className).not.toBe(save.className)
     expect(reflectButton.className.startsWith(save.className)).toBe(true)
     expect(container.querySelectorAll(`button[class="${reflectButton.className}"]`)).toHaveLength(1)
+  })
+
+  it('rewrites a saved entry as a correction, and Escape leaves it as it was', async () => {
+    const mock = new MockCore()
+      .handle(today, () => data())
+      .handle(add, ({ text, number }) => ({
+        saved: { date: '2026-01-02', number: number ?? 1, text },
+      }))
+    show(mock)
+    await userEvent.click(await screen.findByRole('button', { name: /^Entry 1: / }))
+    expect(screen.getByLabelText<HTMLInputElement>('Entry 1').value).toBe(
+      'Zorbulon fixed the kettle',
+    )
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: /^Entry 1: / }))
+    await userEvent.type(screen.getByLabelText('Entry 1'), ' again')
+    await userEvent.click(screen.getByRole('button', { name: 'Save entry 1' }))
+    expect(mock.calls.filter((c) => c.action === 'gratitude.add')).toEqual([
+      { action: 'gratitude.add', input: { text: 'Zorbulon fixed the kettle again', number: 1 } },
+    ])
   })
 
   it('renders the compact line as "1 of 3" with the streak', async () => {
