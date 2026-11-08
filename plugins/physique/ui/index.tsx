@@ -1,18 +1,22 @@
-// Physique's widget, laid out as v0.1's: the selected check-in (the latest by default) with its
-// six scores, the top 3 focus, the last 5 weights, its photos and note; buttons to add a
-// check-in, judge it and add inspiration, and the Compare switch; then folds for the advice,
-// the history, the inspiration board and the judge prompt. Before photos first go to Claude, a
-// consent screen says what is sent and where.
+// Physique's widget (N6, docs/design/v1-screens.md section 2): the shown check-in (the latest
+// by default) as its first three photos, the Overall score big and the other scores as chips,
+// then the buttons to add a check-in, judge it and add inspiration, and the Compare switch.
+// Everything else (the focus, the weights, the advice, the history, the inspiration board, the
+// judge prompt and the consent footer) waits under one "More" fold. Before photos first go to
+// Claude, a consent screen says what is sent and where.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
+  Chip,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
   Sparkline,
   StaleBadge,
-  Stat,
   Toggle,
   WidgetFrame,
+  type CompactLine,
   type Tone,
 } from '@silas/ui'
 import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
@@ -55,11 +59,55 @@ export function focusFor(data: Data, index: number): string[] {
   return (judged.at(-1)?.focus ?? data.defaultFocus).slice(0, 3)
 }
 
-const grid3: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }
 const row: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }
 const muted: CSSProperties = { fontSize: 11, color: 'var(--wb-text-muted)', margin: '4px 2px' }
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)`, fontSize: 11 })
 const unitWord = (u: Data['unit']) => (u === 'lb' ? 'lb' : 'kg')
+/** A score as the mockup writes it: one decimal, "8.0" rather than "8". */
+const score = (v: number) => v.toFixed(1)
+/** The widget's width: the dock column's (docs/design/v1-screens.md section 2). */
+const WIDTH = 340
+
+/** A check-in's day of the week, from its local date ("2026-03-01" is a Sunday). */
+export function weekday(date: string): string {
+  const d = new Date(`${date}T12:00:00Z`)
+  return Number.isNaN(d.getTime())
+    ? date
+    : d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
+}
+
+/** "Check-in #14 · Sunday": the check-in's number from one and its day. */
+const checkinName = (c: Checkin) => `Check-in #${String(c.index + 1)} · ${weekday(c.date)}`
+
+/** The status line under the title: the shown check-in, and whether it waits for scores. */
+export function statusLine(c: Checkin | undefined): string {
+  if (c === undefined) return 'No check-ins yet'
+  return `${checkinName(c)}${c.scores === null ? ' · scores pending' : ''}`
+}
+
+/** The compact line (#295): the latest Overall score and the latest check-in's name. */
+export function compactLine(
+  data: Data | undefined,
+  failed: boolean,
+  offline: boolean,
+): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) {
+    return failed
+      ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+      : { value: '--' }
+  }
+  const latest = data.checkins.at(-1)
+  if (latest === undefined) {
+    return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+  }
+  const overall = latest.scores?.Overall
+  return overall === undefined
+    ? { value: '--', state: `${checkinName(latest)} · scores pending`, tone: 'neutral' }
+    : { value: score(overall), state: checkinName(latest), tone: scoreTone(overall) }
+}
 
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
@@ -74,9 +122,10 @@ export default function Widget() {
   return (
     <WidgetFrame
       family="glass"
-      title="Physique & Grooming"
-      width={400}
-      subtitle={data === undefined ? 'Loading…' : subtitle(data, current, index)}
+      title="Physique"
+      width={WIDTH}
+      compact={compactLine(data, query.error !== null, offline)}
+      subtitle={data === undefined ? 'Loading…' : statusLine(current)}
       actions={
         <StaleBadge
           updatedAt={data === undefined ? null : new Date(query.dataUpdatedAt)}
@@ -111,15 +160,6 @@ export default function Widget() {
       )}
     </WidgetFrame>
   )
-}
-
-function subtitle(data: Data, c: Checkin | undefined, index: number): string {
-  if (c === undefined) return 'No check-ins yet'
-  const latest = index === data.checkins.length - 1
-  let s = `${latest ? 'Latest check-in' : `Check-in ${String(index + 1)} of ${String(data.checkins.length)}`} ${c.date}`
-  if (c.weight !== null) s += `  •  ${String(c.weight)} ${unitWord(data.unit)}`
-  if (c.status === 'pending review') s += '  •  scores pending review'
-  return s
 }
 
 function Main(props: {
@@ -205,59 +245,14 @@ function Main(props: {
     )
   }
 
-  const scores = current?.scores ?? null
   const weights = data.checkins.filter((c) => c.weight !== null).slice(-5)
   return (
     <>
-      <Card
-        title={`Scores /10${scores !== null && current !== undefined ? `  (${current.date})` : ''}`}
-      >
-        <div style={grid3}>
-          {CATEGORIES.map((cat) => {
-            const v = scores?.[cat]
-            return v === undefined ? (
-              <Stat key={cat} label={cat} value="pending" />
-            ) : (
-              <Stat key={cat} label={cat} value={String(v)} unit="/10" tone={scoreTone(v)} />
-            )
-          })}
-        </div>
-      </Card>
-      <Card title="Top 3 focus">
-        <ol style={{ margin: 0, paddingLeft: 18 }}>
-          {focusFor(data, index).map((f, i) => (
-            <li key={i}>{f}</li>
-          ))}
-        </ol>
-      </Card>
-      {weights.length > 1 && (
-        <Card title="Weight trend (last 5)">
-          <Sparkline
-            values={weights.map((w) => w.weight ?? 0)}
-            label={`The last ${String(weights.length)} check-in weights`}
-            width={340}
-            height={40}
-          />
-          <WeightDelta first={weights[0]} last={weights.at(-1)} unit={data.unit} />
-        </Card>
+      <Photos checkin={current} />
+      {current !== undefined && current.note !== '' && (
+        <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
       )}
-      {weights.length === 1 && (
-        <Card title="Weight">
-          <p style={muted}>
-            {`${String(weights[0]?.weight)} ${unitWord(data.unit)} on ${weights[0]?.date ?? ''}`}
-          </p>
-        </Card>
-      )}
-      <Card title="Photos">
-        {current === undefined || current.photos.length === 0 ? (
-          <p style={muted}>No photos yet</p>
-        ) : (
-          <Thumbs photos={current.photos.slice(0, 6)} />
-        )}
-        {current !== undefined && current.note !== '' && (
-          <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
-        )}
-      </Card>
+      <Scores checkin={current} />
       <div style={row}>
         <Button
           onClick={() => {
@@ -299,37 +294,179 @@ function Main(props: {
           {note.text}
         </p>
       )}
-      {current?.advice !== null && current?.advice !== undefined && (
-        <Fold
-          title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString()})`}`}
-          open
-        >
-          <AdviceCards advice={current.advice} />
+      <Fold title="More">
+        {current !== undefined && (
+          <p style={muted}>
+            {`${current.date}${current.weight === null ? '' : `  •  ${String(current.weight)} ${unitWord(data.unit)}`}  •  ${current.status}`}
+          </p>
+        )}
+        <Card title="Top 3 focus">
+          <ol style={{ margin: 0, paddingLeft: 18 }}>
+            {focusFor(data, index).map((f, i) => (
+              <li key={i}>{f}</li>
+            ))}
+          </ol>
+        </Card>
+        {weights.length > 1 && (
+          <Card title="Weight trend (last 5)">
+            <Sparkline
+              values={weights.map((w) => w.weight ?? 0)}
+              label={`The last ${String(weights.length)} check-in weights`}
+              width={WIDTH - 40}
+              height={40}
+            />
+            <WeightDelta first={weights[0]} last={weights.at(-1)} unit={data.unit} />
+          </Card>
+        )}
+        {weights.length === 1 && (
+          <Card title="Weight">
+            <p style={muted}>
+              {`${String(weights[0]?.weight)} ${unitWord(data.unit)} on ${weights[0]?.date ?? ''}`}
+            </p>
+          </Card>
+        )}
+        {current !== undefined && current.photos.length > SHOWN_PHOTOS && (
+          <Fold title={`All photos  (${String(current.photos.length)})`}>
+            <Thumbs photos={current.photos.slice(0, 6)} />
+          </Fold>
+        )}
+        {current?.advice !== null && current?.advice !== undefined && (
+          <Fold
+            title={`Advice${current.judgedAt === null ? '' : `  (${new Date(current.judgedAt).toLocaleString()})`}`}
+            open
+          >
+            <AdviceCards advice={current.advice} />
+          </Fold>
+        )}
+        {data.checkins.length > 1 && (
+          <Fold title={`History  (${String(data.checkins.length)} check-ins)`}>
+            {[...data.checkins].reverse().map((c) => (
+              <Button
+                key={c.index}
+                aria-pressed={c.index === index}
+                onClick={() => {
+                  props.onSelect(c.index)
+                }}
+              >
+                {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${String(c.photos.length)} photo(s)   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
+              </Button>
+            ))}
+          </Fold>
+        )}
+        <Fold title={`Inspiration  (${String(data.inspiration.length)})`}>
+          <InspirationBoard data={data} />
         </Fold>
-      )}
-      {data.checkins.length > 1 && (
-        <Fold title={`History  (${String(data.checkins.length)} check-ins)`}>
-          {[...data.checkins].reverse().map((c) => (
-            <Button
-              key={c.index}
-              aria-pressed={c.index === index}
-              onClick={() => {
-                props.onSelect(c.index)
-              }}
-            >
-              {`${c.date}   ${c.weight === null ? '' : `${String(c.weight)} ${unitWord(data.unit)}   `}${String(c.photos.length)} photo(s)   ${c.scores?.Overall === undefined ? 'pending review' : `overall ${String(c.scores.Overall)}/10`}`}
-            </Button>
-          ))}
+        <Fold title="Judge prompt">
+          <PromptEditor key={data.prompt} data={data} />
         </Fold>
-      )}
-      <Fold title={`Inspiration  (${String(data.inspiration.length)})`}>
-        <InspirationBoard data={data} />
+        <ConsentFooter data={data} />
       </Fold>
-      <Fold title="Judge prompt">
-        <PromptEditor key={data.prompt} data={data} />
-      </Fold>
-      <ConsentFooter data={data} />
     </>
+  )
+}
+
+/** How many photos the body shows; the rest wait under More. */
+const SHOWN_PHOTOS = 3
+
+const tiles: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: `repeat(${String(SHOWN_PHOTOS)}, minmax(0, 1fr))`,
+  gap: 6,
+}
+const caption: CSSProperties = {
+  ...muted,
+  margin: '2px 2px 0',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+
+/** The shown check-in's first three photos as tall tiles, each named; a click enlarges one. */
+function Photos({ checkin }: { checkin: Checkin | undefined }) {
+  const [big, setBig] = useState<Photo | null>(null)
+  const photos = checkin?.photos.slice(0, SHOWN_PHOTOS) ?? []
+  if (photos.length === 0) {
+    return (
+      <div role="group" aria-label="Photos" style={tiles}>
+        <div style={{ ...TALL, display: 'grid', placeItems: 'center' }}>
+          <span style={muted}>No photos</span>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <>
+      <div role="group" aria-label="Photos" style={tiles}>
+        {photos.map((p) => (
+          <figure key={p.name} style={{ margin: 0, minWidth: 0 }}>
+            <Thumb
+              photo={p}
+              size="tall"
+              onClick={() => {
+                setBig(p)
+              }}
+            />
+            <figcaption style={caption}>{p.name}</figcaption>
+          </figure>
+        ))}
+      </div>
+      {big !== null && <Enlarged photo={big} onClose={setBig} />}
+    </>
+  )
+}
+
+/** The Overall score big in its tone, and the other categories as chips in theirs. */
+function Scores({ checkin }: { checkin: Checkin | undefined }) {
+  const scores = checkin?.scores ?? null
+  const overall = scores?.Overall
+  const t = overall === undefined ? undefined : scoreTone(overall)
+  return (
+    <Card>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <div
+          aria-label={`Overall ${overall === undefined ? 'pending' : `${score(overall)} out of 10`}`}
+          style={{ display: 'flex', alignItems: 'baseline', gap: 2, flex: 'none' }}
+        >
+          <span
+            data-tone={t ?? 'neutral'}
+            style={{
+              fontFamily: 'var(--wb-font-number)',
+              fontSize: 32,
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              lineHeight: 1,
+              color: t === undefined ? 'var(--wb-text-muted)' : `var(--wb-tone-${t}-to)`,
+            }}
+          >
+            {overall === undefined ? '--' : score(overall)}
+          </span>
+          <span style={{ fontSize: 11, color: 'var(--wb-text-muted)' }}>/10</span>
+        </div>
+        <ul
+          aria-label="Part scores"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 6,
+            margin: 0,
+            padding: 0,
+            listStyle: 'none',
+            minWidth: 0,
+          }}
+        >
+          {CATEGORIES.filter((c) => c !== 'Overall').map((cat) => {
+            const v = scores?.[cat]
+            return (
+              <li key={cat} data-tone={v === undefined ? 'neutral' : scoreTone(v)}>
+                <Chip tone={v === undefined ? 'neutral' : scoreTone(v)}>
+                  {`${cat} ${v === undefined ? 'pending' : score(v)}`}
+                </Chip>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </Card>
   )
 }
 
@@ -391,10 +528,19 @@ function AdviceCards({ advice }: { advice: NonNullable<Checkin['advice']> }) {
   )
 }
 
+/** A tall tile in the body's row of three: the column's third, at 4:5. */
+const TALL: CSSProperties = {
+  width: '100%',
+  aspectRatio: '4 / 5',
+  objectFit: 'cover',
+  borderRadius: 8,
+  background: 'var(--wb-control-bg)',
+}
+
 /** One photo, loaded through physique.photo: the thumbnail if there is one, else the larger copy. */
 function Thumb(props: {
   photo: Photo
-  size?: 'thumb' | 'view'
+  size?: 'thumb' | 'tall' | 'view'
   title?: string
   onClick?: () => void
 }) {
@@ -404,7 +550,9 @@ function Thumb(props: {
   const style: CSSProperties =
     props.size === 'view'
       ? { maxWidth: '100%', maxHeight: 420, borderRadius: 8 }
-      : { width: 56, height: 70, objectFit: 'cover', borderRadius: 8, cursor: 'pointer' }
+      : props.size === 'tall'
+        ? { ...TALL, display: 'block', cursor: 'pointer' }
+        : { width: 56, height: 70, objectFit: 'cover', borderRadius: 8, cursor: 'pointer' }
   if (img.data === undefined)
     return <div style={{ ...style, background: 'var(--wb-control-bg)' }} />
   return (
@@ -415,6 +563,22 @@ function Thumb(props: {
       style={style}
       onClick={props.onClick}
     />
+  )
+}
+
+/** One photo enlarged in place, with a Close button. */
+function Enlarged(props: { photo: Photo; onClose: (p: null) => void }) {
+  return (
+    <div role="dialog" aria-label={props.photo.name} style={{ marginTop: 8 }}>
+      <Thumb photo={props.photo} size="view" />
+      <Button
+        onClick={() => {
+          props.onClose(null)
+        }}
+      >
+        Close
+      </Button>
+    </div>
   )
 }
 
@@ -433,18 +597,7 @@ function Thumbs({ photos }: { photos: readonly Photo[] }) {
           />
         ))}
       </div>
-      {big !== null && (
-        <div role="dialog" aria-label={big.name} style={{ marginTop: 8 }}>
-          <Thumb photo={big} size="view" />
-          <Button
-            onClick={() => {
-              setBig(null)
-            }}
-          >
-            Close
-          </Button>
-        </div>
-      )}
+      {big !== null && <Enlarged photo={big} onClose={setBig} />}
     </>
   )
 }

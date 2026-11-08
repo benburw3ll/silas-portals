@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 // The Physique widget against a mock core, with synthetic data and a 1-pixel image.
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
   addCheckin,
+  CATEGORIES,
   consent,
   CONSENT_VERSION,
   dashboard,
@@ -95,26 +97,142 @@ function data(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Das
 const PIXEL =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 
-function show(mock: MockCore) {
+/** The fourteenth check-in, judged, with four photos and a weight. */
+function judged(): z.input<typeof Dashboard> {
+  const base = data()
+  const [first] = base.checkins
+  if (first === undefined) throw new Error('the fixture has a check-in')
+  return {
+    ...base,
+    checkins: [
+      {
+        ...first,
+        index: 13,
+        date: '2026-03-01',
+        photos: ['A', 'B', 'C', 'D'].map((x) => pic(`Pose ${x}.jpg`)),
+        scores: {
+          'Shoulders/arms': 8.2,
+          Chest: 6.4,
+          'Back width': 5.1,
+          Midsection: 4.3,
+          Grooming: 7,
+          Overall: 7.8,
+        },
+      },
+    ],
+  }
+}
+
+function show(mock: MockCore, compact = false) {
   mock.handle(photo, () => ({ type: 'image/png', data: PIXEL }))
   client = mock.client({ plugin: 'physique' })
-  render(
+  const widget = (
     <CoreProvider client={client}>
       <Widget />
-    </CoreProvider>,
+    </CoreProvider>
   )
+  render(
+    compact ? (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {widget}
+      </WidgetCompactContext.Provider>
+    ) : (
+      widget
+    ),
+  )
+}
+
+const showCompact = (mock: MockCore) => {
+  show(mock, true)
 }
 
 describe('the Physique widget', () => {
   it('shows the latest check-in: pending scores, the judged focus so far, the photos and the note', async () => {
     show(new MockCore().handle(dashboard, () => data()))
-    await screen.findByText(/^Latest check-in 2026-03-01 +. +181.4 lb +. +scores pending review$/)
-    expect(screen.getAllByText('pending')).toHaveLength(6)
-    // The newest judged focus up to this check-in, as v0.1 shows it.
+    await screen.findByText('Check-in #2 · Sunday · scores pending')
+    // Unjudged: the Overall is "--" and every other category is a neutral "pending" chip.
+    expect(screen.getByLabelText('Overall pending').textContent).toBe('--/10')
+    const chips = within(screen.getByRole('list', { name: 'Part scores' })).getAllByRole('listitem')
+    expect(chips.map((c) => c.textContent)).toEqual(
+      CATEGORIES.filter((c) => c !== 'Overall').map((c) => `${c} pending`),
+    )
+    expect(chips.every((c) => c.dataset.tone === 'neutral')).toBe(true)
+    // The newest judged focus up to this check-in, as v0.1 shows it (under More).
     expect(screen.getByText('Area one')).toBeTruthy()
     expect(await screen.findAllByRole('img', { name: /20260301-070000-\d\.jpg/ })).toHaveLength(2)
     expect(screen.getByText('“Week one”')).toBeTruthy()
     expect(screen.getByText('-0.6 lb since 2026-02-20')).toBeTruthy()
+    // The rest waits under one More fold, closed by default.
+    const more = screen.getByText('More').closest('details')
+    expect(more?.open).toBe(false)
+    expect(more?.textContent).toContain('Top 3 focus')
+  })
+
+  it('a judged check-in with three photos: three named tiles, the Overall big and a toned chip per part', async () => {
+    show(new MockCore().handle(dashboard, () => judged()))
+    await screen.findByText('Check-in #14 · Sunday')
+    const tiles = within(await screen.findByRole('group', { name: 'Photos' }))
+    // Only the first three in the body; the fourth waits under More's "All photos".
+    expect((await tiles.findAllByRole('img')).map((i) => i.getAttribute('alt'))).toEqual([
+      'Pose A.jpg',
+      'Pose B.jpg',
+      'Pose C.jpg',
+    ])
+    expect(tiles.getByText('Pose A.jpg').tagName).toBe('FIGCAPTION')
+    const overall = screen.getByLabelText('Overall 7.8 out of 10')
+    expect(overall.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('info')
+    const chips = within(screen.getByRole('list', { name: 'Part scores' })).getAllByRole('listitem')
+    expect(chips.map((c) => [c.textContent, c.dataset.tone])).toEqual([
+      ['Shoulders/arms 8.2', 'good'],
+      ['Chest 6.4', 'info'],
+      ['Back width 5.1', 'warn'],
+      ['Midsection 4.3', 'bad'],
+      ['Grooming 7.0', 'info'],
+    ])
+    // A click enlarges a tile in place.
+    await userEvent.click(tiles.getByRole('img', { name: 'Pose B.jpg' }))
+    expect(screen.getByRole('dialog', { name: 'Pose B.jpg' })).toBeTruthy()
+  })
+
+  it('a check-in without photos shows one "No photos" tile', async () => {
+    const d = judged()
+    show(
+      new MockCore().handle(dashboard, () => ({
+        ...d,
+        checkins: d.checkins.map((c) => ({ ...c, photos: [] })),
+      })),
+    )
+    expect(await screen.findByText('No photos')).toBeTruthy()
+    expect(screen.queryAllByRole('img')).toHaveLength(0)
+  })
+
+  it('nothing in the body is set wider than the column', async () => {
+    show(new MockCore().handle(dashboard, () => judged()))
+    await screen.findByText('Check-in #14 · Sunday')
+    // jsdom has no layout, so this checks the fixed widths: none passes the frame's 340 px, and
+    // the chips' row wraps.
+    const [section] = screen.getAllByRole('region', { name: 'Physique' })
+    const widths = [...(section?.querySelectorAll<HTMLElement>('[style]') ?? [])]
+      .map((el) => el.style.width)
+      .filter((w) => w.endsWith('px'))
+      .map((w) => Number.parseFloat(w))
+    expect(widths[0]).toBe(340)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(340)
+    expect(screen.getByRole('list', { name: 'Part scores' }).style.flexWrap).toBe('wrap')
+  })
+
+  it('the compact line: the latest Overall and its check-in, "--" before the first', async () => {
+    showCompact(new MockCore().handle(dashboard, () => judged()))
+    const line = await screen.findByText('7.8')
+    expect(line.parentElement?.textContent).toBe('Physique7.8Check-in #14 · Sunday')
+    expect(screen.queryAllByRole('img')).toHaveLength(0) // photos stay in the body
+    cleanup()
+    client?.close()
+    showCompact(new MockCore().handle(dashboard, () => data({ checkins: [] })))
+    expect(await screen.findByText(COMPACT_STATE_TEXT.empty)).toBeTruthy()
+    expect(screen.getByText('--')).toBeTruthy()
   })
 
   it('asks for consent before the first Judge me, then judges', async () => {
