@@ -1,16 +1,21 @@
 # WHOOP
 
-Recovery, strain and sleep from WHOOP's developer API v2, ported from v0.1's WHOOP widget. The layout is v0.1's:
+Recovery, strain and sleep from WHOOP's developer API v2, ported from v0.1's WHOOP widget.
 
-- a status line ("✓ Updated 8 min ago", "Offline: last data …", "Login expired: reconnect");
-- three dials:
-  - recovery, coloured green from 67 and yellow from 34;
-  - day strain, out of 21;
-  - sleep performance, with the hours slept;
-- a line with HRV, resting heart rate, SpO2 and skin temperature;
-- the last 7 days: recovery bars by zone, with the strain line on its own 0–21 axis (`ComboChart`).
+## The widget
 
-There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapshot's `stress` entry says so for the assistant. The widget uses the Panel family. No AI.
+The widget is in the glass family, the column's width (340 px), as `docs/design/v1-screens.md` section 2 draws it:
+
+- **the status line:** "Synced at 7:05 AM" in the owner's time zone (with the weekday when it wasn't today), or "Connect WHOOP to see your data", "Login expired: reconnect" and "Offline: last data …" in their tones;
+- **three dials in a row:**
+  - recovery, coloured green from 67 and yellow from 34, with the HRV under it ("HRV 64 ms");
+  - day strain, "of 21";
+  - sleep performance, with the hours slept ("7h 42m");
+- **Recovery, last 7 days:** a bar a day in its zone's tone, the value above it and the weekday's first letter below; a day with no cycle is an empty slot. Strain is in its dial, so there is no strain line;
+- **More,** folded: resting heart rate, SpO2 and skin temperature, and Refresh now;
+- **the compact line** (#295): the recovery ("78%") in its tone, then strain and sleep ("12.4 · 7h 42m"); "--" with "Set up in the hub" while WHOOP isn't connected.
+
+Without a sign-in, Connect WHOOP takes the body's place. There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapshot's `stress` entry says so for the assistant. No AI.
 
 ## Fetching and signing in
 
@@ -62,4 +67,5 @@ There's no stress dial: WHOOP's API v2 has no stress data (#39), and the snapsho
 - **The callback port** is 8767, always; v0.1 took it from its config's redirect URI.
 - **Refreshes:** a fetch refreshes the token at most once, where v0.1 could refresh again on a second 401 in the same fetch.
 - **Dropped:** the login dialog's paste-the-URL fallback, and the "Open folder" menu item.
-- **The middle zone** is the Panel family's warn colour (orange); v0.1 drew it yellow. The dial still says "yellow", WHOOP's name for it.
+- **The middle zone** is the glass family's warn colour; v0.1 drew it yellow.
+- **The layout:** v0.1's line of four numbers went: HRV is the recovery dial's sub, and the other three are under More. Hours slept read "7h 42m", where v0.1 wrote "7:07 h".

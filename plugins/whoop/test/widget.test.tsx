@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
-// The WHOOP widget against a mock core, with synthetic data: the golden "typical" snapshot.
+// The WHOOP widget against a mock core, with synthetic data: the golden "typical" snapshot, and
+// an invented "design" snapshot with the numbers the v1 screens show.
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetCompactContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { connect, dashboard, refresh, updated, type Dashboard, type Data } from '../contract.ts'
-import Widget, { hoursText, recoveryTone } from '../ui/index.tsx'
+import Widget, { hoursText, recoveryTone, WIDTH } from '../ui/index.tsx'
 import { normalized } from './golden/normalized.ts'
 
 let client: CoreClient | undefined
@@ -31,43 +33,136 @@ const typical = (): Data => ({
   updated_at: new Date(NOW.getTime() - 8 * 60_000).toISOString(),
 })
 
+/** Invented numbers in the design's shape: recovery 78, strain 12.4, 7h 42m of sleep. */
+const RECOVERIES = [62, 45, 81, 31, null, 88, 78]
+const design = (): Data => {
+  const base = typical()
+  return {
+    ...base,
+    updated_at: '2026-03-10T07:05:00.000Z',
+    recovery: {
+      ...base.recovery,
+      score: 78,
+      hrv_ms: 64,
+      resting_hr: 50,
+      spo2: 97,
+      skin_temp_c: 33.1,
+    },
+    strain: { ...base.strain, day_strain: 12.4 },
+    sleep: { ...base.sleep, performance_pct: 91, hours_slept: 7.7 },
+    history: RECOVERIES.map((recovery, i) => ({
+      date: `2026-03-0${String(i + 3)}`,
+      weekday: ['Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun', 'Mon'][i] ?? 'Mon',
+      cycle_id: recovery === null ? null : 2000 + i,
+      recovery,
+      strain: null,
+      hrv_ms: null,
+      resting_hr: null,
+    })),
+  }
+}
+
 function view(over: Partial<z.input<typeof Dashboard>> = {}): z.input<typeof Dashboard> {
   return { snapshot: typical(), source: 'core', connected: true, ...over }
 }
 
-function show(mock: MockCore) {
+function show(mock: MockCore, compact = false) {
   client = mock.client({ plugin: 'whoop' })
-  render(
+  const widget = (
     <CoreProvider client={client}>
       <Widget />
-    </CoreProvider>,
+    </CoreProvider>
+  )
+  return render(
+    compact ? (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {widget}
+      </WidgetCompactContext.Provider>
+    ) : (
+      widget
+    ),
   )
 }
 
+/** jsdom lays nothing out, so: no element asks for more width than the frame gives. */
+function widest(root: HTMLElement): number {
+  let max = 0
+  for (const el of root.querySelectorAll<HTMLElement | SVGElement>('[style], svg')) {
+    const w = el.getAttribute('width') ?? (el as HTMLElement).style.width
+    const px = Number.parseFloat(w)
+    if (Number.isFinite(px)) max = Math.max(max, px)
+  }
+  return max
+}
+
 describe('the WHOOP widget', () => {
-  it('shows the dials, the info line and the last 7 days', async () => {
+  it('draws three dials over the 7 recovery bars, in the glass family', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
-    show(new MockCore().handle(dashboard, () => view()))
+    const { container } = show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
 
     const recovery = await screen.findByRole('meter', { name: 'Recovery' })
-    expect(recovery.getAttribute('aria-valuenow')).toBe('67')
-    expect(recovery.textContent).toContain('67%')
-    expect(recovery.textContent).toContain('green')
-    // The latest cycle is still being scored: no strain yet.
-    expect(screen.getByRole('meter', { name: 'Strain' }).textContent).toContain('--')
-    expect(screen.getByRole('meter', { name: 'Sleep' }).textContent).toContain('7:07 h')
-    expect(screen.getByText(/HRV 62 ms · RHR 52 bpm · SpO2 96% · Skin 33\.5°C/)).toBeTruthy()
-    expect(screen.getByText('✓ Updated 8 min ago')).toBeTruthy()
+    expect(container.querySelector('[data-wb-family="glass"]')).not.toBeNull()
+    expect(recovery.getAttribute('aria-valuenow')).toBe('78')
+    expect(recovery.textContent).toContain('78%')
+    expect(recovery.textContent).toContain('HRV 64 ms')
+    expect(screen.getByRole('meter', { name: 'Strain' }).textContent).toContain('of 21')
+    expect(screen.getByRole('meter', { name: 'Strain' }).textContent).toContain('12.4')
+    expect(screen.getByRole('meter', { name: 'Sleep' }).textContent).toContain('7h 42m')
+    // The owner's zone is UTC in MockCore.
+    await screen.findByText('Synced at 7:05 AM')
+    expect(screen.getByText('Recovery, last 7 days')).toBeTruthy()
 
-    const chart = screen.getByRole('img', { name: 'Recovery and strain over the last 7 days' })
-    // Four recoveries and four strains: two days had no cycle, one cycle had no recovery,
-    // and today's cycle is still being scored.
-    expect(chart.querySelectorAll('rect')).toHaveLength(4)
-    expect(chart.querySelectorAll('circle')).toHaveLength(4)
-    expect([...chart.querySelectorAll('rect title')].map((t) => t.textContent)).toContain(
-      'Sun 2026-03-08: recovery 34%, strain 12.2',
+    const chart = screen.getByRole('img', { name: 'Recovery over the last 7 days' })
+    const bars = [...chart.querySelectorAll('rect')]
+    // Six bars: the day with no cycle is an empty slot, its letter still there.
+    expect(bars.map((b) => b.getAttribute('data-tone'))).toEqual([
+      'warn',
+      'warn',
+      'good',
+      'bad',
+      'good',
+      'good',
+    ])
+    const words = [...chart.querySelectorAll('text')].map((t) => t.textContent)
+    expect(words).toEqual(
+      expect.arrayContaining(['62', '45', '81', '31', '88', '78', 'T', 'W', 'F', 'S', 'M']),
     )
+    expect(words.filter((w) => w.length === 1)).toHaveLength(7)
+    // No strain line: strain is in its dial.
+    expect(chart.querySelector('polyline')).toBeNull()
+    expect(widest(container)).toBeLessThanOrEqual(WIDTH)
+  })
+
+  it('folds resting heart rate, SpO2, skin and Refresh now under More', async () => {
+    show(new MockCore().handle(dashboard, () => view({ snapshot: design() })))
+    const more = (await screen.findByText('More')).closest('details')
+    expect(more).not.toBeNull()
+    expect(more?.open).toBe(false)
+    expect(more?.textContent).toContain('RHR 50 bpm · SpO2 97% · Skin 33.1°C')
+    expect(more?.querySelector('button')?.textContent).toBe('Refresh now')
+  })
+
+  it('reads 78% with strain and sleep on the compact line', async () => {
+    const { container } = show(
+      new MockCore().handle(dashboard, () => view({ snapshot: design() })),
+      true,
+    )
+    await screen.findByText('78%')
+    const line = container.querySelector('[data-wb-compact]')
+    expect(line?.textContent).toContain('12.4 · 7h 42m')
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
+  it('says "Set up in the hub" on the compact line while not connected', async () => {
+    const { container } = show(
+      new MockCore().handle(dashboard, () => view({ snapshot: null, connected: false })),
+      true,
+    )
+    await screen.findByText('Set up in the hub')
+    expect(container.querySelector('[data-wb-compact]')?.textContent).toContain('--')
   })
 
   it('keeps showing the last good data while WHOOP is down', async () => {
@@ -82,9 +177,11 @@ describe('the WHOOP widget', () => {
     show(new MockCore().handle(dashboard, () => view({ snapshot })))
     await screen.findByText('● Offline: last data 8 min ago')
     expect(screen.getByRole('meter', { name: 'Recovery' }).textContent).toContain('67%')
+    // The latest cycle is still being scored: no strain yet.
+    expect(screen.getByRole('meter', { name: 'Strain' }).textContent).toContain('--')
   })
 
-  it('offers to connect, and says what the sign-in did', async () => {
+  it('offers to connect in the body, within the width, and says what the sign-in did', async () => {
     let calls = 0
     const mock = new MockCore()
       .handle(dashboard, () => view({ snapshot: null, connected: false, source: null }))
@@ -92,16 +189,19 @@ describe('the WHOOP widget', () => {
         calls++
         return { connected: true, message: 'WHOOP is connected.' }
       })
-    show(mock)
+    const { container } = show(mock)
     await userEvent.click(await screen.findByRole('button', { name: 'Connect WHOOP' }))
     await screen.findByText('WHOOP is connected.')
     expect(calls).toBe(1)
+    expect(screen.getByText('● Connect WHOOP to see your data')).toBeTruthy()
+    expect(screen.queryByRole('meter')).toBeNull()
+    expect(widest(container)).toBeLessThanOrEqual(WIDTH)
   })
 
   it('asks for a new sign-in when the login expired', async () => {
     const snapshot = {
       status: 'reauth_needed' as const,
-      error: 'WHOOP refused the token request (400, invalid_grant)',
+      error: 'WHOOP refused the sign-in (400)',
       error_at: NOW.toISOString(),
       last_good: typical(),
     }
@@ -123,6 +223,7 @@ describe('the WHOOP widget', () => {
         return view()
       })
     show(mock)
+    await userEvent.click(await screen.findByText('More'))
     await userEvent.click(await screen.findByRole('button', { name: 'Refresh now' }))
     expect(refreshes).toBe(1)
     const before = dashCalls
@@ -137,9 +238,10 @@ describe('the WHOOP widget', () => {
 
 describe('helpers', () => {
   it.each([
-    [7.12, '7:07 h'],
-    [6.999, '7:00 h'],
-    [null, ''],
+    [7.7, '7h 42m'],
+    [7.12, '7h 07m'],
+    [6.999, '7h 00m'],
+    [null, '--'],
   ])('hoursText(%s) is %j', (hours, text) => {
     expect(hoursText(hours)).toBe(text)
   })
