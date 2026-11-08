@@ -5,7 +5,16 @@
 // hue.updated live.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
-import { Button, Slider, StaleBadge, Toggle, WidgetFrame } from '@silas/ui'
+import {
+  Button,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  Slider,
+  StaleBadge,
+  Toggle,
+  WidgetFrame,
+  type CompactLine,
+} from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type PointerEvent } from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
@@ -74,6 +83,40 @@ function cardStyle(r: Room): CSSProperties {
   return { background: `linear-gradient(135deg, ${stops.join(', ')})` }
 }
 
+/**
+ * The compact line (#295, docs/design/v1-screens.md): rooms on, and the brightest room that is
+ * on with its level. The dot stays info, not good: the light's own colour is the state.
+ */
+function compactLine(
+  data: z.output<typeof dashboard.output> | undefined,
+  failed: boolean,
+  offline: boolean,
+): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) {
+    return failed
+      ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+      : { value: '--' }
+  }
+  if (data.error !== null) {
+    // The bridge was never read: most often it isn't set up yet. Read before, it stopped answering.
+    return data.updatedAt === null
+      ? { value: '--', state: COMPACT_STATE_TEXT.needsSetup, tone: COMPACT_STATE_TONE.needsSetup }
+      : { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+  }
+  const on = data.rooms.filter((r) => r.anyOn)
+  const value = `${String(on.length)} of ${String(data.rooms.length)}`
+  let brightest: Room | undefined
+  for (const r of on) {
+    if (brightest === undefined || (r.bri ?? 0) > (brightest.bri ?? 0)) brightest = r
+  }
+  if (brightest === undefined) return { value, state: 'All off', tone: 'neutral' }
+  const pct = Math.round(((brightest.bri ?? 0) / 254) * 100)
+  return { value, state: `${brightest.name} · ${String(pct)}%`, tone: 'info' }
+}
+
 interface Target {
   kind: 'room' | 'light'
   id: string
@@ -97,6 +140,7 @@ export default function Widget() {
       family="glass"
       title="Hue"
       width={340}
+      compact={compactLine(data, query.error !== null, offline)}
       subtitle={
         data === undefined
           ? 'Connecting…'

@@ -6,6 +6,7 @@ import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { dashboard, image, liveEnd, liveStart, type Dashboard } from '../contract.ts'
@@ -116,6 +117,29 @@ class FakePeer {
 }
 
 describe('the Ring widget', () => {
+  it('folds to the battery and the latest event, with no picture or chart', async () => {
+    const mock = new MockCore().handle(dashboard, () => {
+      const folded = data()
+      const camera = folded.cameras[0]
+      if (camera !== undefined) camera.name = 'Example Door'
+      return folded
+    })
+    mock.owner = { ...mock.owner, timeZone: 'Asia/Tokyo' }
+    client = mock.client({ plugin: 'ring' })
+    const { container } = render(
+      <CoreProvider client={client}>
+        <WidgetCompactContext.Provider
+          value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+        >
+          <Widget />
+        </WidgetCompactContext.Provider>
+      </CoreProvider>,
+    )
+    await screen.findByText('87%')
+    expect(screen.getByText('Doorbell ring · Mar 10, 3:00 PM')).toBeTruthy()
+    expect(container.querySelector('svg, img, video')).toBeNull()
+  })
+
   it('shows the snapshot caption and the recent events in the owner’s time zone', async () => {
     show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('Snapshot 2:55 PM · 🔋 87%')
