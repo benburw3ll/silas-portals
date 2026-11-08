@@ -192,7 +192,7 @@ describe('the Ring widget', () => {
     })
   })
 
-  it('puts the down note in the still’s place and turns Live view off', async () => {
+  it('puts the down note in the still’s place, turns Live view off, no width over 340 px', async () => {
     const down = data({
       connection: { status: 'down', since: ago(3), message: 'Example outage.' },
     })
@@ -205,7 +205,7 @@ describe('the Ring widget', () => {
     expect(widest(container)).toBeLessThanOrEqual(340)
   })
 
-  it('puts the sign-in card in the still’s place, within 340 px', async () => {
+  it('puts the sign-in card in the still’s place, with no fixed width over 340 px', async () => {
     const out = data({
       connection: { status: 'reauth_needed', since: ago(3), message: null },
     })

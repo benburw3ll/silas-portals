@@ -359,7 +359,7 @@ export default function Widget() {
           onPlay={play}
         />
       )}
-      {camera !== undefined && (
+      {data !== undefined && (
         // One primary action per view: while live view runs, its Stop is the primary.
         <div style={{ ...row, marginTop: 10 }}>
           {!liveOn && (
@@ -368,9 +368,9 @@ export default function Widget() {
             </Button>
           )}
           <Button
-            disabled={snapshot.isPending}
+            disabled={camera === undefined || snapshot.isPending}
             onClick={() => {
-              snapshot.mutate({ cameraId: camera.id })
+              if (camera !== undefined) snapshot.mutate({ cameraId: camera.id })
             }}
             style={grow}
           >
