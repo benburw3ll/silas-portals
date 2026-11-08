@@ -449,6 +449,10 @@ importers:
   packages/tsconfig: {}
 
   packages/ui:
+    dependencies:
+      '@silas/sdk':
+        specifier: workspace:*
+        version: link:../sdk
     devDependencies:
       '@silas/tsconfig':
         specifier: workspace:*

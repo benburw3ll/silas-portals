@@ -1,4 +1,5 @@
 import { isNamedEvent } from './event.ts'
+import { sceneProblems, type SceneDeclaration } from './glance.ts'
 import type { PortalMaster } from './master.ts'
 import { MAX_NAME_LENGTH, ownerOf, PLUGIN_ID, QUALIFIED_NAME } from './names.ts'
 
@@ -62,6 +63,13 @@ export interface PluginManifest {
    * plugin declares.
    */
   uses?: readonly string[]
+  /**
+   * Its face in the desktop scene (#388, ADR-0030): the orb's glyph and the glance views it
+   * offers, each with a `glance` hook in definePlugin(). Left out: the `generic` glyph, and a
+   * portal with a widget still gets the free `line` view. `pnpm check` refuses an unknown glyph or
+   * shape and a view id used twice.
+   */
+  scene?: SceneDeclaration
 }
 
 /** Prefixes no `uses` may name: core's own actions and Silas's (ADR-0026). */
@@ -115,6 +123,7 @@ export function defineManifest(manifest: PluginManifest): PluginManifest {
   const problems = [
     ...listensProblems(manifest.id, manifest.listens ?? []),
     ...usesProblems(manifest.id, manifest.uses ?? []),
+    ...sceneProblems(manifest.scene),
   ]
   if (problems.length > 0) throw new Error(`Plugin "${manifest.id}": ${problems.join('; ')}`)
   return manifest

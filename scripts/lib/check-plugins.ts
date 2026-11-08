@@ -6,6 +6,7 @@ import { access, readdir, readFile } from 'node:fs/promises'
 import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
+import { sceneProblems } from '../../packages/sdk/src/glance.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
@@ -306,9 +307,11 @@ export interface LoadedPlugin {
     devOnly?: unknown
     master?: unknown
     noNamedEvents?: unknown
+    scene?: unknown
   }
   knows?: { dailyLine?: unknown } | null
   status?: unknown
+  glance?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
@@ -468,6 +471,29 @@ export function namedEventPresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * Problems with the manifest's `scene` field (#388): a known glyph, views of the four shapes with
+ * unique ids, and a `glance` hook exactly when it declares views.
+ */
+export function scenePresenceProblems(def: LoadedPlugin): string[] {
+  const scene = def.manifest?.scene
+  const problems = sceneProblems(scene)
+  const views = (scene as { glance?: unknown } | undefined)?.glance
+  const declares = Array.isArray(views) && views.length > 0
+  const hook = typeof def.glance === 'function'
+  if (declares && !hook) {
+    problems.push(
+      `the manifest's "scene.glance" declares views, but definePlugin() has no \`glance\` hook`,
+    )
+  }
+  if (!declares && hook) {
+    problems.push(
+      `definePlugin() has a \`glance\` hook, but the manifest's "scene.glance" declares no view`,
+    )
+  }
+  return problems
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -491,6 +517,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...masterPresenceProblems(def))
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))
+  problems.push(...scenePresenceProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

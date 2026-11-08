@@ -13,6 +13,7 @@ import {
   MIN_TOOL_DESCRIPTION_WORDS,
   namedEventPresenceProblems,
   placeholderDescription,
+  scenePresenceProblems,
   snapshotChainProblems,
   syncDbCalls,
   toolProblems,
@@ -262,6 +263,42 @@ describe('namedEventPresenceProblems', () => {
     expect(namedEventPresenceProblems(def(['notes.updated'], 'no'))).toHaveLength(1)
     expect(namedEventPresenceProblems(def(['notes.added'], 'None.'))).toEqual([
       `the manifest's "noNamedEvents" says it has none, but it declares named events`,
+    ])
+  })
+})
+
+describe('scenePresenceProblems', () => {
+  const hook = () => null
+  const def = (scene: unknown, glance?: unknown) => ({
+    manifest: { id: 'zorbulon', scene },
+    ...(glance === undefined ? {} : { glance }),
+  })
+
+  it('passes no field, a glyph alone, and declared views with their hook', () => {
+    expect(scenePresenceProblems(def(undefined))).toEqual([])
+    expect(scenePresenceProblems(def({ glyph: 'jar' }))).toEqual([])
+    const views = [
+      { id: 'today', label: 'Today', shape: 'line' },
+      { id: 'latest', label: 'Latest still', shape: 'still' },
+    ]
+    expect(scenePresenceProblems(def({ glyph: 'door', glance: views }, hook))).toEqual([])
+  })
+
+  it('refuses an unknown glyph or shape, a video shape, a duplicate id and a missing hook', () => {
+    expect(scenePresenceProblems(def({ glyph: 'spaceship' }))).toEqual([
+      expect.stringMatching(/^"scene.glyph" is "spaceship"/),
+    ])
+    const views = [
+      { id: 'clip', label: 'Clip', shape: 'video' },
+      { id: 'clip', label: 'Again', shape: 'graph' },
+    ]
+    expect(scenePresenceProblems(def({ glyph: 'door', glance: views }))).toEqual([
+      expect.stringMatching(/view "clip" has the shape "video"/),
+      '"scene.glance" has the view id "clip" twice',
+      expect.stringMatching(/declares views, but definePlugin\(\) has no `glance` hook/),
+    ])
+    expect(scenePresenceProblems(def({ glyph: 'door' }, hook))).toEqual([
+      expect.stringMatching(/has a `glance` hook, but .* declares no view/),
     ])
   })
 })

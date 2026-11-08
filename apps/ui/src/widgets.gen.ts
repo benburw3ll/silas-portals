@@ -14,3 +14,19 @@ export const WIDGETS: Readonly<Record<string, () => Promise<{ default: Component
   'weight': () => import('../../../plugins/weight/ui/index.tsx'),
   'whoop': () => import('../../../plugins/whoop/ui/index.tsx'),
 }
+
+/** Each widget's orb glyph and glance views (#388), from its manifest's `scene` field. */
+export const SCENES: Readonly<
+  Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
+> = {
+  'example': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'gratitude': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'hue': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'meal': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'physique': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'quit-that': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'ring': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'usage': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'weight': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'whoop': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+}

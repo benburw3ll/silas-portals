@@ -12,6 +12,13 @@ describe('renderWidgetsModule', () => {
     )
     expect(out.indexOf("'example'")).toBeLessThan(out.indexOf("'hue-lights'"))
   })
+
+  it("carries each widget's scene declaration (#388)", () => {
+    const scene = { glyph: 'jar', glance: [{ id: 'line', label: 'At a glance', shape: 'line' }] }
+    expect(renderWidgetsModule(['example'], { example: scene })).toContain(
+      `  'example': ${JSON.stringify(scene)},`,
+    )
+  })
 })
 
 describe('findWidgets', () => {
