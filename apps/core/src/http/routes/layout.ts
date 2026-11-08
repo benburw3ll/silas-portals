@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { ADMIN } from '../../auth/scopes.ts'
+import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
 import {
   Cluster,
   CompactValue,
@@ -30,6 +30,26 @@ const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).op
  */
 export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
+
+  // The one read a widget makes here (#295): its own compact setting, so a change in the hub
+  // applies on its next hover. Registered before the admin gate, which would refuse it; it
+  // answers only for the token's own plugin (or admin). Every write below stays admin only.
+  r.get('/:widget/compact', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    if (!widget.success) {
+      return c.json({ error: 'invalid_request', issues: widget.error.issues }, 400)
+    }
+    const scope = pluginScope(widget.data)
+    if (!hasScope(c.get('auth').scopes, scope)) return c.json({ error: 'forbidden', scope }, 403)
+    const compact = await store.compact()
+    return c.json({
+      setting: Object.hasOwn(compact.widgets, widget.data)
+        ? (compact.widgets[widget.data] ?? null)
+        : null,
+      default: compact.default,
+    })
+  })
+
   r.use(requireScope(ADMIN))
 
   r.get('/', async (c) =>
