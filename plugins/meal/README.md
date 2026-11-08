@@ -5,7 +5,7 @@ The coach's meal plan as a checklist for the meal day in progress: meals with th
 ## The widget
 
 - **Header:** "Meals", the day in progress as its status line ("Wednesday", with "· everything checked" once the day is complete), and the streak of perfect days as a chip.
-- **A check row per meal** due on the day: a circle, the meal's name and "2 of 3" (items done of due). The circle ticks every item of the meal still open (on a finished meal it unticks them all); the name opens the meal's items, one meal at a time, each with its own tick and amount, and a food dragged onto another meal moves there. The pins are one more row at the end, "Supplements".
+- **A check row per meal** due on the day: a circle, the meal's name and "2 of 3" (items done of due; optional items left out, unless the meal has nothing else). The circle ticks every item of the meal still open (on a finished meal it unticks them all); the name opens the meal's items, one meal at a time, each with its own tick and amount, and a food dragged onto another meal moves there. The pins are one more row at the end, "Supplements".
 - **The day's bar** under the rows: "3 of 4 meals" and the share of items done of due (optional items left out, as the streak counts them).
 - **Compact line:** the meals done today ("3 of 4"), the day and the streak.
 - **Folded at the bottom:** This week (the week strip, where a tap shows or fixes another day; the training split; the last four weeks from `meal.recent`), Ask or change the plan (the AI box), and More (End day, the coach's PDF, Clear this week).

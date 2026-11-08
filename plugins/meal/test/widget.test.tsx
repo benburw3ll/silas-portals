@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -197,8 +197,15 @@ describe('the meal widget', () => {
 
   it('ticks every open item of a meal from its circle, and unticks a finished one', async () => {
     const mock = show()
+    const ticks = (n: number) =>
+      waitFor(() => {
+        expect(inputs(mock, 'meal.toggle')).toHaveLength(n)
+      })
+    // One cell at a time: Meal 1's two open items go one after the other.
     fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Meal 1 on Wed' }))
+    await ticks(2)
     fireEvent.click(screen.getByRole('button', { name: 'Untick all of Meal 2 on Wed' }))
+    await ticks(3)
     fireEvent.click(screen.getByRole('button', { name: 'Tick all of Supplements on Wed' }))
     await waitFor(() => {
       expect(inputs(mock, 'meal.toggle')).toEqual([
@@ -261,20 +268,64 @@ describe('the meal widget', () => {
     expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
   })
 
-  it('keeps every element within 340 px with eight meals and the pins', async () => {
+  it('sets no width over 340 px and clips no unwrapped text, eight meals and every fold', async () => {
     show(eight)
     expect(await screen.findAllByRole('region', { name: /^Meal \d/ })).toHaveLength(8)
     fireEvent.click(screen.getByRole('button', { name: /^Meal 8/ }))
     expect(screen.getByRole('region', { name: 'Supplements' })).toBeTruthy()
-    // jsdom has no layout, so the check is that nothing sets a width or min-width over 340 px
-    // and the text that can be long wraps or ellipsizes.
-    for (const el of document.querySelectorAll<HTMLElement>('[style]')) {
-      for (const prop of ['width', 'minWidth'] as const) {
-        const px = /^(\d+)px$/.exec(el.style[prop])
-        if (px?.[1] !== undefined) expect(Number(px[1])).toBeLessThanOrEqual(340)
+    // jsdom has no layout, so the check is on the styles: nothing sets a width or min-width over
+    // 340 px, and text kept on one line ellipsizes. Measured in a browser for the PR as well.
+    const fits = () => {
+      for (const el of document.querySelectorAll<HTMLElement>('[style]')) {
+        for (const prop of ['width', 'minWidth'] as const) {
+          const px = /^(\d+)px$/.exec(el.style[prop])
+          if (px?.[1] !== undefined) expect(Number(px[1])).toBeLessThanOrEqual(340)
+        }
+        expect(el.style.whiteSpace === 'nowrap' && el.style.overflow !== 'hidden').toBe(false)
       }
-      expect(el.style.whiteSpace === 'nowrap' && el.style.overflow !== 'hidden').toBe(false)
     }
+    fits()
+    fold('This week')
+    expect(await screen.findByLabelText('Lately')).toBeTruthy()
+    fits()
+    fold('Ask or change the plan')
+    fits()
+    fold('More')
+    fits()
+  })
+
+  it('leaves optional items out of a meal’s count, as the bar and the streak do', async () => {
+    show(() => {
+      const d = threeDone()
+      d.groups = d.groups.filter((g) => g.name !== 'Meal 4' && !g.pins)
+      const first = d.groups[0]
+      if (first !== undefined) {
+        first.rows.push({ ...item('a9', 'Extra wobble (1)'), optional: true })
+      }
+      return d
+    })
+    expect(await screen.findByText('Wednesday · everything checked')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Meal 1' })).getByText('1 of 1')).toBeTruthy()
+    expect(screen.getByRole('meter', { name: '3 of 3 meals' })).toBeTruthy()
+  })
+
+  it('says so when a tick from a meal’s circle fails, and stops there', async () => {
+    let calls = 0
+    const mock = new MockCore()
+      .handle(dashboard, () => data())
+      .handle(toggle, () => {
+        calls++
+        throw new MockActionError('refused', 'Zorbulon refused the tick')
+      })
+    client = mock.client({ plugin: 'meal' })
+    render(
+      <CoreProvider client={client}>
+        <Widget />
+      </CoreProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Tick all of Meal 1 on Wed' }))
+    expect(await screen.findByText(/Zorbulon refused the tick/)).toBeTruthy()
+    expect(calls).toBe(1)
   })
 
   it('has no colour values in its source, only the family’s tokens', () => {

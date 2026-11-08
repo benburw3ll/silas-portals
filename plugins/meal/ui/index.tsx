@@ -113,10 +113,14 @@ function countOn(data: Dashboard, day: Day) {
 
 type Row = Dashboard['groups'][number]['rows'][number]
 interface Meal {
+  /** Unique among the rows: a group named "Supplements" never meets the pins row. */
+  key: string
   name: string
   pins: boolean
   items: { row: Row; done: boolean }[]
+  /** Done of due, optional items left out as countOn and the streak leave them out. */
   done: number
+  due: number
   complete: boolean
 }
 
@@ -128,14 +132,20 @@ function mealsOn(data: Dashboard, day: Day): Meal[] {
       return c?.due === true ? [{ row: r, done: c.done }] : []
     })
     if (items.length === 0) return []
-    const done = items.filter((i) => i.done).length
+    // A meal of only optional items counts them all, so it still reads "1 of 2".
+    const counted = items.some((i) => !i.row.optional)
+      ? items.filter((i) => !i.row.optional)
+      : items
+    const done = counted.filter((i) => i.done).length
     return [
       {
+        key: `${g.pins ? 'pins' : 'meal'}:${g.name}`,
         name: g.pins ? 'Supplements' : g.name,
         pins: g.pins,
         items,
         done,
-        complete: done === items.length,
+        due: counted.length,
+        complete: done === counted.length,
       },
     ]
   })
@@ -215,7 +225,8 @@ function Body({ data }: { data: Dashboard }) {
   const [fold, setFold] = useState<Fold | null>(null)
   const tick = useAction(toggle, { invalidates: [dashboard] })
   const moving = useAction(move, { invalidates: [dashboard] })
-  const error = tick.error ?? moving.error
+  const [mealError, setMealError] = useState<Error | null>(null)
+  const error = mealError ?? tick.error ?? moving.error
   const meals = mealsOn(data, day)
   const food = meals.filter((m) => !m.pins)
   const mealsDone = food.filter((m) => m.complete).length
@@ -225,9 +236,20 @@ function Body({ data }: { data: Dashboard }) {
     tick.mutate({ day, id, done: !was })
   }
   // The circle ticks every item of the meal still open; on a finished meal it unticks them all.
-  const tickMeal = (m: Meal) => {
+  // One cell at a time, so no two writes race; a failure stops there and says so, and the row
+  // shows what did land (each tick is its own saved cell, so a retry finishes the rest).
+  const tickMeal = async (m: Meal) => {
     const to = !m.complete
-    for (const i of m.items) if (i.done !== to) tick.mutate({ day, id: i.row.id, done: to })
+    setMealError(null)
+    for (const i of m.items) {
+      if (i.done === to) continue
+      try {
+        await tick.mutateAsync({ day, id: i.row.id, done: to })
+      } catch (err) {
+        setMealError(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
+    }
   }
   return (
     <>
@@ -239,16 +261,16 @@ function Body({ data }: { data: Dashboard }) {
         <div style={{ ...card, padding: '4px 12px' }}>
           {meals.map((m, i) => (
             <MealRow
-              key={m.name}
+              key={m.key}
               meal={m}
               day={day}
               first={i === 0}
-              open={open === m.name}
+              open={open === m.key}
               onOpen={() => {
-                setOpen(open === m.name ? null : m.name)
+                setOpen(open === m.key ? null : m.key)
               }}
               onTickMeal={() => {
-                tickMeal(m)
+                void tickMeal(m)
               }}
               onTick={flip}
               onDrop={
@@ -387,7 +409,7 @@ function MealRow(props: {
             {meal.name}
           </span>
           <span style={{ ...muted, fontSize: 12, flex: 'none' }}>
-            {meal.done} of {meal.items.length}
+            {meal.done} of {meal.due}
           </span>
         </button>
       </div>
