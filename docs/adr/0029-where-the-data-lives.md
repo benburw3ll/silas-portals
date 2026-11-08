@@ -1,6 +1,6 @@
 # 0029. Where the data lives
 
-- Status: Proposed (the owner accepts "encrypted at rest on the hub" for v1, or chooses the hosted path; a Needs Benny item on the Project asks)
+- Status: Accepted (the owner's call, 2026-11-07: encrypted at rest on the hub for v1; the hosted path stays a later path behind its prerequisites)
 - Date: 2026-11-07
 - Deciders: Benny (owner), drafted by Claude
 - Amends: [ADR-0013](0013-database-is-the-only-copy.md) and the disk-encryption paragraph of [ADR-0021](0021-encrypted-backups-recovery-key.md); supersedes nothing
@@ -58,7 +58,7 @@ What exists today:
   - [ ] **The owner's acceptance** that a provider holds the data.
 - **(3) is rejected** by ADR-0020 rule 11.
 - **ADR-0013 stands, amended:** the database is still the only copy, and this ADR says where it lives. The disk-encryption paragraph of ADR-0021 goes from "recommended" to required for v1. Nothing is superseded.
-- **If the owner chooses the hosted path** in the Needs Benny item, this ADR is amended to say so, and the prerequisites become issues.
+- **If the owner later chooses the hosted path**, this ADR is amended to say so, and the prerequisites become issues.
 
 ### What could go wrong, and the answer
 

@@ -1,6 +1,6 @@
 # 0021. Encrypted backups and a recovery key
 
-- Status: Accepted; disk encryption on the hub made required for v1 by [0029](0029-where-the-data-lives.md) (proposed)
+- Status: Accepted; disk encryption on the hub made required for v1 by [0029](0029-where-the-data-lives.md)
 - Date: 2026-11-05
 - Deciders: Benny, drafted by Claude
 - Supersedes: the backups part of [ADR-0003](0003-storage-sqlite-drizzle.md)
