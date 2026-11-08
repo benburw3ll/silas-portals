@@ -116,4 +116,23 @@ describe('/v1/layout compact', () => {
     })
     expect(res.status).toBe(403)
   })
+
+  it('lets a widget read only its own setting', async () => {
+    const t = await testApp()
+    await t.call('PUT', '/v1/layout/example/compact', { token: t.admin, body: { compact: 'off' } })
+    const widget = t.tokens.createEphemeral('window:example', ['plugin:example'])
+    const own = await t.call('GET', '/v1/layout/example/compact', { token: widget.token })
+    expect(own.status).toBe(200)
+    expect(await own.json()).toEqual({ setting: 'off', default: 'on' })
+    const other = await t.call('GET', '/v1/layout/weight/compact', { token: widget.token })
+    expect(other.status).toBe(403)
+    // Only that read: a write, or another path, still meets the admin gate.
+    const patch = await t.call('PATCH', '/v1/layout/example/compact', {
+      token: widget.token,
+      body: { compact: 'on' },
+    })
+    expect(patch.status).toBe(403)
+    const slash = await t.call('GET', '/v1/layout/example/compact/', { token: widget.token })
+    expect(slash.status).toBe(403)
+  })
 })

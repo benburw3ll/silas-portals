@@ -80,7 +80,7 @@ A shell on any home other than the real one has its own app identifier, so it do
 | `src-tauri/src/ui.rs`          | The app's own protocol: pages from core, or the fallback page                                                                                                   |
 | `src-tauri/fallback/`          | The fallback page, the only page in the exe                                                                                                                     |
 | `src-tauri/src/core_api.rs`    | Loopback HTTP to core: health, plugins, window tokens, layout, the UI's signed files                                                                            |
-| `src-tauri/src/windows.rs`     | Widget and hub windows: tokens, fitting, placing, dragging, edit mode, show/hide, renderer crashes                                                              |
+| `src-tauri/src/windows.rs`     | Widget and hub windows: tokens, fitting (grows away from the dock, raised above the other widgets), placing, dragging, edit mode, show/hide, renderer crashes   |
 | `src-tauri/src/layout.rs`      | Where widgets go: setups, which saved place applies, pulling widgets on-screen                                                                                  |
 | `src-tauri/src/tray.rs`        | The tray icon and menu                                                                                                                                          |
 | `src-tauri/src/shortcuts.rs`   | The global hotkey                                                                                                                                               |
