@@ -76,7 +76,8 @@ describe('the Gratitude widget', () => {
     expect(within(first).getByText('Zorbulon fixed the kettle')).toBeTruthy()
     expect(within(first).queryByRole('textbox')).toBeNull()
     expect(screen.getAllByRole('textbox')).toHaveLength(2)
-    expect(screen.getByLabelText<HTMLInputElement>('Entry 2').placeholder).toBe('Prompt two…')
+    expect(screen.getByLabelText<HTMLInputElement>('Entry 2').placeholder).toBe('Your answer')
+    expect(screen.getByText('Prompt two…')).toBeTruthy()
     expect(screen.getByText('Prompt three…')).toBeTruthy()
     expect(screen.getByText('Friday · 1 of 3 today')).toBeTruthy()
 

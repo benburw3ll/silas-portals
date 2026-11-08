@@ -195,7 +195,7 @@ function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt:
         <form onSubmit={submit} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <input
             aria-label={`Entry ${String(n)}`}
-            placeholder={prompt}
+            placeholder="Your answer"
             value={text}
             disabled={save.isPending}
             style={input}
