@@ -239,8 +239,8 @@ describe("Hue's defaults (#160)", () => {
     const s = await setup()
     await s.turnOn('hue.allOffLate')
     await s.turnOn('hue.roomOnAtSunset', { room: ROOM })
-    const allOff = (on: boolean) => {
-      for (const l of Object.values(s.bridge.state.lights)) l.state.on = !on
+    const everyLightOff = () => {
+      for (const l of Object.values(s.bridge.state.lights)) l.state.on = false
     }
 
     // A reading at 23:20 is too old by 23:30.
@@ -263,7 +263,7 @@ describe("Hue's defaults (#160)", () => {
       }) as unknown,
     ])
     // Every light already off: nothing to do.
-    allOff(true)
+    everyLightOff()
     await s.huePoll()
     late = await dryRun(s.t, 'hue.allOffLate')
     expect(late.conditions[0]).toMatchObject({ holds: false, value: 0 })
@@ -274,8 +274,7 @@ describe("Hue's defaults (#160)", () => {
     clock = new Date(sunset - 20 * 60_000)
     await s.huePoll()
     let dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
-    const next = Date.parse(dusk.trigger.next ?? '')
-    expect(Math.abs(next - (sunset - 15 * 60_000))).toBeLessThanOrEqual(60_000)
+    expect(dusk.trigger.next).toBe(new Date(sunset - 15 * 60_000).toISOString())
     expect(dusk.verdict).toMatchObject({ fires: true })
     expect(dusk.actions).toEqual([
       expect.objectContaining({
