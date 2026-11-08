@@ -107,3 +107,80 @@ export const Compact = z.strictObject({
 export type Compact = z.infer<typeof Compact>
 
 export const DEFAULT_COMPACT: Compact = { default: 'on', widgets: {} }
+
+/**
+ * The desktop scene (#387, ADR-0030): the mode, the gate, the belt, the glance slots and how a
+ * focus view opens. One `settings` row each, like the dock's. Ids, numbers and enums only: the
+ * monitor is the shell's hashed key or "primary", never a name.
+ */
+export const SceneMode = z.enum(['windows', 'scene'])
+export type SceneMode = z.infer<typeof SceneMode>
+
+export const MAX_BELT = 12
+export const MAX_SLOTS = 6
+
+export const Gate = z.strictObject({
+  monitor: z.union([z.literal('primary'), Key]),
+  corner: z.literal('bottom-left'),
+  /** Logical pixels. */
+  idleSize: z.number().int().min(400).max(900),
+  /** How much the gate grows when entered, about its bottom-left anchor. */
+  entryScale: z.number().min(1).max(1.5),
+})
+export type Gate = z.infer<typeof Gate>
+
+/** The order the owner saved, or null while it derives from the clusters and the last tidy. */
+export const BeltOrder = z
+  .array(WidgetId)
+  .max(MAX_WIDGETS)
+  .refine((ids) => new Set(ids).size === ids.length, 'a portal is in the belt once')
+
+export const BeltRow = z.strictObject({
+  limit: z.number().int().min(1).max(MAX_BELT),
+  order: BeltOrder.nullable(),
+})
+export type BeltRow = z.infer<typeof BeltRow>
+
+/** A view id as the portal declares it (#388): a short id, never text. */
+export const ViewId = Key
+
+export const SlotView = z.strictObject({ portal: WidgetId, view: ViewId })
+export type SlotView = z.infer<typeof SlotView>
+
+export const Slots = z.strictObject({
+  count: z.number().int().min(0).max(MAX_SLOTS),
+  views: z.array(SlotView.nullable()).max(MAX_SLOTS),
+})
+export type Slots = z.infer<typeof Slots>
+
+export const FocusOpen = z.enum(['hover', 'click'])
+export const Focus = z.strictObject({ open: FocusOpen })
+export type Focus = z.infer<typeof Focus>
+
+/** What a reader gets: the belt's order derived, filtered to the portals on, and cut to the limit. */
+export interface Scene {
+  mode: SceneMode
+  gate: Gate
+  belt: { limit: number; order: string[] }
+  slots: Slots
+  focus: Focus
+}
+
+// Proposed by #385, confirmed in the design page (docs/design/desktop-scene.md, sections 4 and 13).
+export const DEFAULT_SCENE = {
+  mode: 'windows',
+  gate: { monitor: 'primary', corner: 'bottom-left', idleSize: 620, entryScale: 1.11 },
+  belt: { limit: 6, order: null },
+  slots: { count: 3, views: [null, null, null] },
+  focus: { open: 'click' },
+} as const satisfies {
+  mode: SceneMode
+  gate: Gate
+  belt: BeltRow
+  slots: Slots
+  focus: Focus
+}
+
+/** The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. */
+export const ScenePart = z.enum(['mode', 'gate', 'belt', 'slots', 'focus'])
+export type ScenePart = z.infer<typeof ScenePart>

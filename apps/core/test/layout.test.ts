@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
-import { LayoutStore } from '../src/layout/store.ts'
+import { settings } from '../src/db/schema/core.ts'
+import { DEFAULT_SCENE } from '../src/layout/settings.ts'
+import { LayoutError, LayoutStore, setScenePart } from '../src/layout/store.ts'
 import { testApp } from './helpers.ts'
 
 async function freshStore(): Promise<{ db: Db; store: LayoutStore }> {
@@ -131,5 +133,192 @@ describe('/v1/layout', () => {
     const res = await t.call('PUT', path, { token: t.admin, body })
     expect(res.status).toBe(400)
     expect(await t.layout.list()).toEqual([])
+  })
+})
+
+// --- The desktop scene (#387, ADR-0030).
+
+const SYNTHETIC_REPORT = {
+  setup: 'setup-a1',
+  monitors: [{ key: 'mon-a1', primary: true, work: { w: 1000, h: 800 }, scale: 1 }],
+}
+
+async function writeRow(db: Db, key: string, value: unknown): Promise<void> {
+  const updatedAt = '2026-11-08T00:00:00.000Z'
+  await db.orm
+    .insert(settings)
+    .values({ owner: 'layout', key, value, updatedAt })
+    .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
+}
+
+describe('LayoutStore scene', () => {
+  it('reads the recorded defaults on a home that has never seen the scene', async () => {
+    const { store } = await freshStore()
+    expect(await store.scene([])).toEqual({
+      mode: 'windows',
+      gate: DEFAULT_SCENE.gate,
+      belt: { limit: 6, order: [] },
+      slots: { count: 3, views: [null, null, null] },
+      focus: { open: 'click' },
+    })
+  })
+
+  it.each([
+    ['gate', { idleSize: 399 }],
+    ['gate', { idleSize: 901 }],
+    ['gate', { idleSize: 620.5 }],
+    ['gate', { entryScale: 0.99 }],
+    ['gate', { entryScale: 1.51 }],
+    ['gate', { corner: 'top-right' }],
+    ['gate', { monitor: 'Zorbulon Display 1' }],
+    ['gate', { monitor: 'mon-zz' }],
+    ['gate', { idleSize: 640, extra: 1 }],
+    ['belt', { limit: 0 }],
+    ['belt', { limit: 13 }],
+    ['belt', { order: ['example', 'example'] }],
+    ['belt', { order: ['Not_A_Portal'] }],
+    ['slots', { count: -1 }],
+    ['slots', { count: 7 }],
+    ['slots', { views: [null] }],
+    ['slots', { count: 1, views: [{ portal: 'example', view: 'a view with spaces' }] }],
+    ['focus', { open: 'double-click' }],
+    ['mode', { mode: 'tiles' }],
+  ] as const)('refuses %s %j and saves nothing', async (part, body) => {
+    const { store } = await freshStore()
+    await store.setMonitors(SYNTHETIC_REPORT)
+    const before = await store.scene(['example'])
+    await expect(setScenePart(store, part, body)).rejects.toBeInstanceOf(LayoutError)
+    expect(await store.scene(['example'])).toEqual(before)
+  })
+
+  it('accepts every bound, and a monitor key from the last report', async () => {
+    const { store } = await freshStore()
+    await store.setMonitors(SYNTHETIC_REPORT)
+    expect(await store.setGate({ idleSize: 400, entryScale: 1 })).toMatchObject({ idleSize: 400 })
+    expect(await store.setGate({ idleSize: 900, entryScale: 1.5, monitor: 'mon-a1' })).toEqual({
+      monitor: 'mon-a1',
+      corner: 'bottom-left',
+      idleSize: 900,
+      entryScale: 1.5,
+    })
+    expect(await store.setBelt({ limit: 1 })).toEqual({ limit: 1, order: null })
+    expect(await store.setBelt({ limit: 12 })).toEqual({ limit: 12, order: null })
+    expect(await store.setSlots({ count: 0 })).toEqual({ count: 0, views: [] })
+    expect((await store.setSlots({ count: 6 })).views).toHaveLength(6)
+    expect(await store.setFocus({ open: 'hover' })).toEqual({ open: 'hover' })
+    expect(await store.setMode('scene')).toBe('scene')
+  })
+
+  it('derives the belt from the clusters, then the last tidy, then by name, cut to the limit', async () => {
+    const { store } = await freshStore()
+    const portals = ['usage', 'zorbulon', 'hue', 'example', 'weight']
+    // Clusters: hue home; example, weight, zorbulon body (the default); usage mind.
+    expect((await store.scene(portals)).belt.order).toEqual([
+      'hue',
+      'example',
+      'weight',
+      'zorbulon',
+      'usage',
+    ])
+    // A tidy that puts zorbulon first makes it lead the body cluster.
+    await store.setMonitors(SYNTHETIC_REPORT)
+    await store.setSize('zorbulon', { w: 100, h: 100 })
+    await store.setSize('weight', { w: 100, h: 100 })
+    await store.setCluster('weight', 'mind')
+    await store.tidy(['zorbulon', 'weight'])
+    await store.setCluster('weight', 'body')
+    expect(await store.order()).toEqual(['zorbulon', 'weight'])
+    expect((await store.scene(portals)).belt.order).toEqual([
+      'hue',
+      'zorbulon',
+      'weight',
+      'example',
+      'usage',
+    ])
+    await store.setBelt({ limit: 2 })
+    expect((await store.scene(portals)).belt).toEqual({ limit: 2, order: ['hue', 'zorbulon'] })
+  })
+
+  it('keeps a saved order whole, shows only the portals on, and brings orbs back with the limit', async () => {
+    const { store } = await freshStore()
+    await store.setBelt({ limit: 2, order: ['usage', 'zorbulon', 'hue', 'weight'] })
+    // zorbulon is off here: it is skipped, never dropped from the saved row.
+    expect((await store.scene(['usage', 'hue', 'weight'])).belt.order).toEqual(['usage', 'hue'])
+    await store.setBelt({ limit: 12 })
+    expect((await store.scene(['usage', 'hue', 'weight'])).belt.order).toEqual([
+      'usage',
+      'hue',
+      'weight',
+    ])
+    expect((await store.scene(['usage', 'zorbulon', 'hue', 'weight'])).belt.order).toHaveLength(4)
+    expect(await store.setBelt({ order: null })).toEqual({ limit: 12, order: null })
+  })
+
+  it('pads or cuts the slots with the count, and keeps a view whose portal is off', async () => {
+    const { store } = await freshStore()
+    const view = { portal: 'zorbulon', view: 'glow' }
+    expect(await store.setSlots({ views: [view, null, null] })).toEqual({
+      count: 3,
+      views: [view, null, null],
+    })
+    expect(await store.setSlots({ count: 5 })).toEqual({
+      count: 5,
+      views: [view, null, null, null, null],
+    })
+    expect(await store.setSlots({ count: 1 })).toEqual({ count: 1, views: [view] })
+    expect((await store.scene([])).slots).toEqual({ count: 1, views: [view] })
+  })
+
+  it('reads a junk row from an older build as its default, field by field', async () => {
+    const { db, store } = await freshStore()
+    await writeRow(db, 'scene.mode', { mode: 'scene' })
+    await writeRow(db, 'scene.gate', { monitor: 42, idleSize: 640, entryScale: 'big' })
+    await writeRow(db, 'scene.belt', 'junk')
+    await writeRow(db, 'scene.slots', {
+      count: 2,
+      views: [{ portal: 'Bad Id' }, { portal: 'example', view: 'v1' }, null],
+    })
+    await writeRow(db, 'scene.focus', [1, 2])
+    expect(await store.scene(['example'])).toEqual({
+      mode: 'windows',
+      gate: { ...DEFAULT_SCENE.gate, idleSize: 640 },
+      belt: { limit: 6, order: ['example'] },
+      slots: { count: 2, views: [null, { portal: 'example', view: 'v1' }] },
+      focus: { open: 'click' },
+    })
+  })
+
+  it('leaves places, locks, dock, clusters, compact and tidy as they are, in both modes', async () => {
+    for (const mode of ['windows', 'scene'] as const) {
+      const { store } = await freshStore()
+      await store.setMode(mode)
+      await store.savePosition(
+        'usage',
+        { setup: 's1', monitor: 'm1', x: 1, y: 2 },
+        at('2026-11-03T10:00:00Z'),
+      )
+      await store.setLocked('usage', false)
+      await store.setDock({ monitor: 'primary', edge: 'left', gap: 4 })
+      await store.setCluster('usage', 'home')
+      await store.setCompact('usage', 'off')
+      await store.setMonitors(SYNTHETIC_REPORT)
+      await store.setSize('usage', { w: 100, h: 50 })
+      await store.setGate({ idleSize: 700 })
+      await store.setBelt({ limit: 3, order: ['usage'] })
+      expect(await store.list()).toEqual([
+        {
+          widget: 'usage',
+          locked: false,
+          cluster: 'home',
+          positions: [
+            { setup: 's1', monitor: 'm1', x: 1, y: 2, updatedAt: '2026-11-03T10:00:00.000Z' },
+          ],
+        },
+      ])
+      expect(await store.dock()).toEqual({ monitor: 'primary', edge: 'left', gap: 4 })
+      expect(await store.compact()).toEqual({ default: 'on', widgets: { usage: 'off' } })
+      expect((await store.tidy()).places).toEqual([{ widget: 'usage', x: 8, y: 8 }])
+      expect((await store.scene(['usage'])).mode).toBe(mode)
+    }
   })
 })
