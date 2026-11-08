@@ -31,4 +31,4 @@ Summons produced: none yet. The nothing-in-v1 rule holds: none of these is a req
 - Through the gate lies the Watchtower itself: every room the hub has today (the widgets, usage, the contraptions, Silas, settings, the design gallery). How the rooms stay usable behind a modest gate is for the Patron to see and choose before the stones are laid.
 - The mood: blackened iron, aged brass, violet energy, ember-red branching circuits, relays and truth tables, and Silas small and busy at his AND/OR/IF-THEN bench inside the gate. Wicked, clever and playful; never horror, and never dark about the Patron's body, money or habits.
 
-Summons produced: the O12 milestone and #385 to #395. The plain spec is [docs/design/desktop-scene.md](../design/desktop-scene.md); this entry is its lore line.
+Summons produced: the O12 milestone, #385 to #395 and #398. The plain spec is [docs/design/desktop-scene.md](../design/desktop-scene.md); this entry is its lore line.
