@@ -91,3 +91,19 @@ export type Sizes = z.infer<typeof Sizes>
 
 /** The last tidy's order, so the next keeps it. */
 export const Order = z.array(WidgetId).max(MAX_WIDGETS)
+
+/**
+ * Compact widgets (#295): one line until the mouse is over them. Core keeps two values, the
+ * default and each widget's override; the UI decides which widgets declare a compact view.
+ */
+export const CompactValue = z.enum(['on', 'off'])
+export type CompactValue = z.infer<typeof CompactValue>
+
+export const Compact = z.strictObject({
+  default: CompactValue,
+  /** A widget missing here follows the default. */
+  widgets: z.record(WidgetId, CompactValue),
+})
+export type Compact = z.infer<typeof Compact>
+
+export const DEFAULT_COMPACT: Compact = { default: 'on', widgets: {} }

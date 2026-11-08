@@ -8,6 +8,8 @@ import {
   type Cluster,
   CLUSTERS,
   ClusterSaved,
+  CompactSaved,
+  type CompactValue,
   coreKey,
   type Dock,
   DockSaved,
@@ -48,6 +50,7 @@ export function WidgetsPage() {
         <ClustersCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
         <DockCard />
       </div>
+      <CompactCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
       <div className={styles.grid}>
         <Card title="Plugins" accent="info">
           {actions.isPending && <p className={styles.muted}>Loading…</p>}
@@ -227,6 +230,99 @@ function ClustersCard({ names }: { names: Map<string, string> }) {
       {save.error !== null && (
         <p className={styles.error} role="alert">
           Not saved: {save.error.message}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+/** Each widget's choice: follow the default (null), or on or off whatever the default is. */
+const COMPACT_CHOICES: readonly { value: CompactValue | null; label: string }[] = [
+  { value: null, label: 'Default' },
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
+]
+
+/**
+ * Compact widgets (#295): the default and each widget's override, kept in core's layout store.
+ * A widget follows the default until it's set here; Default clears its override again.
+ */
+function CompactCard({ names }: { names: Map<string, string> }) {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const layout = useCoreGet(LAYOUT, Layout)
+  const plugins = useCoreGet('/v1/plugins', Plugins)
+  const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
+  const saveDefault = useMutation<CompactSaved, CoreError, CompactValue>({
+    mutationFn: (value) =>
+      client.request('PATCH', `${LAYOUT}/compact`, CompactSaved, { body: { default: value } }),
+    onSuccess: done,
+  })
+  const save = useMutation<
+    CompactSaved,
+    CoreError,
+    { widget: string; compact: CompactValue | null }
+  >({
+    mutationFn: ({ widget, compact }) =>
+      client.request('PATCH', `${LAYOUT}/${encodeURIComponent(widget)}/compact`, CompactSaved, {
+        body: { compact },
+      }),
+    onSuccess: done,
+  })
+  const compact = layout.data?.compact
+  const widgets = (plugins.data?.plugins ?? []).filter((p) => p.widget).map((p) => p.id)
+  const saving = save.isPending || saveDefault.isPending
+  const error = save.error ?? saveDefault.error
+  return (
+    <Card title="Compact widgets" accent="info">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      <p className={styles.muted}>A compact widget is one line until the mouse is over it.</p>
+      {compact !== undefined && (
+        <>
+          <label className={styles.line}>
+            <Toggle
+              checked={compact.default === 'on'}
+              label="Compact by default"
+              disabled={saving}
+              onChange={(on) => {
+                saveDefault.mutate(on ? 'on' : 'off')
+              }}
+            />
+            Compact by default
+          </label>
+          <ul className={styles.list}>
+            {widgets.map((id) => {
+              const name = names.get(id) ?? id
+              const current = compact.widgets[id] ?? null
+              return (
+                <li key={id}>
+                  <span>{name}</span>
+                  <span role="group" aria-label={`Compact for ${name}`} className={own.choices}>
+                    {COMPACT_CHOICES.map((choice) => (
+                      <Button
+                        key={choice.label}
+                        variant={current === choice.value ? 'primary' : 'default'}
+                        aria-pressed={current === choice.value}
+                        disabled={saving}
+                        onClick={() => {
+                          if (current !== choice.value) {
+                            save.mutate({ widget: id, compact: choice.value })
+                          }
+                        }}
+                      >
+                        {choice.label}
+                      </Button>
+                    ))}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+      {error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {error.message}
         </p>
       )}
     </Card>

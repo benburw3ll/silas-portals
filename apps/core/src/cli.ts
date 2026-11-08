@@ -41,7 +41,7 @@ import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { NoMonitorsError } from './layout/tidy.ts'
-import { listLayout, tidyLayout } from './ops/layout.ts'
+import { listCompact, listLayout, tidyLayout } from './ops/layout.ts'
 import {
   adoptLegacyHome,
   adoptLegacyHomeForCli,
@@ -89,7 +89,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   plugins enable | disable <id>...     Switch portals on or off for this home. Their data stays.
                                        A running core restarts by itself a few seconds later to
                                        apply it; core's own (assistant, telegram) stay on.
-  layout list                          Each widget's lock, cluster and saved places.
+  layout list                          Each widget's lock, cluster and saved places, and the
+                                       compact default with the widgets that override it.
   layout tidy                          Stack the widgets down the dock edge, as the tray's Tidy
                                        does, on the monitors the shell last reported. Locks stay.
                                        A running shell shows it when it or core next starts.
@@ -271,6 +272,12 @@ async function run(args: readonly string[]): Promise<number> {
         console.log(`  ${p.setup}  ${p.monitor}  ${String(p.x)}, ${String(p.y)}  (${p.updatedAt})`)
       }
     }
+    const compact = await listCompact(config)
+    const overrides = Object.entries(compact.widgets).map(([w, v]) => `${w} ${v}`)
+    console.log(
+      `Compact: ${compact.default} by default` +
+        (overrides.length > 0 ? `; ${overrides.join(', ')}` : '; no widget overrides it'),
+    )
     return 0
   }
 

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ADMIN } from '../../auth/scopes.ts'
 import {
   Cluster,
+  CompactValue,
   DEFAULT_CLUSTERS,
   Dock,
   MAX_WIDGETS,
@@ -16,6 +17,9 @@ import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 const Lock = z.strictObject({ locked: z.boolean() })
 const ClusterBody = z.strictObject({ cluster: Cluster })
+const CompactDefaultBody = z.strictObject({ default: CompactValue })
+/** null clears the widget's override, so it follows the default again. */
+const CompactBody = z.strictObject({ compact: CompactValue.nullable() })
 const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).optional() })
 
 /**
@@ -35,8 +39,16 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
       monitors: await store.monitors(),
       // For a widget with nothing saved yet: its cluster is this, else body.
       defaultClusters: DEFAULT_CLUSTERS,
+      // #295: the default and each widget's override; a widget missing from `widgets` follows it.
+      compact: await store.compact(),
     }),
   )
+
+  r.on(['PUT', 'PATCH'], '/compact', async (c) => {
+    const body = CompactDefaultBody.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
+    return c.json({ compact: await store.setCompactDefault(body.data.default) })
+  })
 
   // PATCH too: the hub's client sends PATCH, not PUT (@silas/sdk/client).
   r.on(['PUT', 'PATCH'], '/dock', async (c) => {
@@ -113,6 +125,22 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
     }
     try {
       return c.json({ cluster: await store.setCluster(widget.data, body.data.cluster) })
+    } catch (err) {
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
+
+  r.on(['PUT', 'PATCH'], '/:widget/compact', async (c) => {
+    const widget = WidgetId.safeParse(c.req.param('widget'))
+    const body = CompactBody.safeParse(await c.req.json().catch(() => null))
+    if (!widget.success || !body.success) {
+      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+    }
+    try {
+      return c.json({ compact: await store.setCompact(widget.data, body.data.compact) })
     } catch (err) {
       if (err instanceof LayoutError) {
         return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
