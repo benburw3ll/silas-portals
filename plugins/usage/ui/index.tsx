@@ -1,13 +1,22 @@
-// The Usage widget: v0.1's three sections (Codex, Claude, Claude API), fed by usage.status
-// and kept live by usage.updated every minute.
+// The Usage widget: a block per account (Codex, Claude) with its two bars, and the AI budget
+// block, fed by usage.status and kept live by usage.updated every minute.
 import { useConnection, useLatest, useOwner, useQuery } from '@silas/sdk/react'
-import { Card, ProgressBar, StaleBadge, WidgetFrame } from '@silas/ui'
-import { useEffect, useState } from 'react'
+import {
+  Card,
+  Chip,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  levelTone,
+  ProgressBar,
+  StaleBadge,
+  WidgetFrame,
+  type CompactLine,
+  type Tone,
+} from '@silas/ui'
+import { useEffect, useState, type ReactNode } from 'react'
 import { status, updated, type PlanWindow, type UsageStatus } from '../contract.ts'
 import { formatCountdown, formatWhen, usd } from './format.ts'
 
-/** v0.1's section colours: Codex's green, Claude's clay, the API's orange. */
-const ACCENT = { codex: '#10a37f', claude: '#cc785c', api: '#d97757' } as const
 /** A status older than this means updates have stopped. */
 const STALE_AFTER_MS = 3 * 60_000
 
@@ -28,6 +37,36 @@ function useNow(ms: number): Date {
 const newer = (a: UsageStatus | undefined, b: UsageStatus | undefined) =>
   a === undefined ? b : b === undefined ? a : Date.parse(b.at) >= Date.parse(a.at) ? b : a
 
+/** A block's dot: the tone of the lower of its windows, neutral with no data. */
+function blockTone(windows: readonly (PlanWindow | null)[]): Tone {
+  const left = windows.filter((w) => w !== null).map((w) => w.leftPct)
+  return left.length === 0 ? 'neutral' : levelTone(Math.min(...left))
+}
+
+/** The compact line: Claude's 5-hour window left and when it resets. */
+function compactLine(
+  data: UsageStatus | undefined,
+  offline: boolean,
+  now: Date,
+  tz?: string,
+): CompactLine {
+  const w = data?.claude.fiveHour ?? null
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (w === null) {
+    return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+  }
+  const reset = new Date(w.resetsAt)
+  const state =
+    w.leftPct >= 1
+      ? `Resets ${formatWhen(reset, now, tz)}`
+      : reset > now
+        ? `Unlocks in ${formatCountdown(reset.getTime() - now.getTime())}`
+        : 'Unlocked'
+  return { value: `${String(w.leftPct)}%`, state, tone: levelTone(w.leftPct) }
+}
+
 export default function UsageWidget() {
   const fetched = useQuery(status, {})
   const live = useLatest(updated)
@@ -36,6 +75,8 @@ export default function UsageWidget() {
   const now = useNow(1000)
   const data = newer(fetched.data, live?.payload)
   const tz = owner?.timeZone
+  const codex = [data?.codex.fiveHour ?? null, data?.codex.weekly ?? null] as const
+  const claude = [data?.claude.fiveHour ?? null, data?.claude.weekly ?? null] as const
   return (
     <WidgetFrame
       family="glass"
@@ -44,6 +85,7 @@ export default function UsageWidget() {
       subtitle={
         data === undefined ? 'Loading…' : `Updated ${formatWhen(new Date(data.at), now, tz)}`
       }
+      compact={compactLine(data, offline, now, tz)}
       actions={
         <StaleBadge
           updatedAt={data === undefined ? null : new Date(data.at)}
@@ -53,29 +95,21 @@ export default function UsageWidget() {
         />
       }
     >
-      <Card title="Codex" accent={ACCENT.codex}>
-        <Limit label="5-hour window" window={data?.codex.fiveHour ?? null} now={now} tz={tz} />
-        <Limit label="Weekly" window={data?.codex.weekly ?? null} now={now} tz={tz} />
+      <Card title="Codex" accent={blockTone(codex)}>
+        <Limit label="5-hour window" window={codex[0]} now={now} tz={tz} />
+        <Limit label="Weekly" window={codex[1]} now={now} tz={tz} />
       </Card>
-      <Card title="Claude" accent={ACCENT.claude}>
-        <Limit
-          label="5-hour window"
-          window={data?.claude.fiveHour ?? null}
-          now={now}
-          tz={tz}
-          stale={data?.claude.stale ?? false}
-        />
-        <Limit
-          label="Weekly"
-          window={data?.claude.weekly ?? null}
-          now={now}
-          tz={tz}
-          stale={data?.claude.stale ?? false}
-        />
+      <Card
+        title="Claude"
+        accent={blockTone(claude)}
+        {...(data?.claude.stale === true ? { aside: <Chip tone="warn">Stale</Chip> } : {})}
+      >
+        <Limit label="5-hour window" window={claude[0]} now={now} tz={tz} />
+        <Limit label="Weekly" window={claude[1]} now={now} tz={tz} />
       </Card>
-      <Card title="Claude API" accent={ACCENT.api}>
+      <Card title="AI budget" accent={data === undefined ? 'neutral' : levelTone(data.api.leftPct)}>
         {data === undefined ? (
-          <ProgressBar label="AI budget (daily / monthly caps)" value={null} valueText="n/a" />
+          <ProgressBar label="Daily / monthly caps" value={null} valueText="n/a" />
         ) : (
           <ApiBudget api={data.api} />
         )}
@@ -84,22 +118,28 @@ export default function UsageWidget() {
   )
 }
 
-function Limit(props: {
-  label: string
-  window: PlanWindow | null
-  now: Date
-  tz: string | undefined
-  stale?: boolean
-}) {
-  const { label, window: w, now, tz, stale = false } = props
+/** "Resets at 11:30 PM" today, "Resets Mon 9:00 AM" on another day. */
+function resetsLine(reset: Date, now: Date, tz: string | undefined): string {
+  const when = formatWhen(reset, now, tz)
+  return /^\d/.test(when) ? `Resets at ${when}` : `Resets ${when}`
+}
+
+function Limit(props: { label: string; window: PlanWindow | null; now: Date; tz?: string }) {
+  const { label, window: w, now, tz } = props
   if (w === null) {
     return <ProgressBar label={label} value={null} valueText="n/a" meta="No data yet" />
   }
   const reset = new Date(w.resetsAt)
-  let meta: string
-  if (w.leftPct >= 1) meta = `Resets ${formatWhen(reset, now, tz)}${stale ? ' · stale' : ''}`
-  else if (reset > now) meta = `🔒 Unlocks in ${formatCountdown(reset.getTime() - now.getTime())}`
-  else meta = 'Unlocked ✓'
+  let meta: ReactNode
+  if (w.leftPct >= 1) meta = resetsLine(reset, now, tz)
+  else if (reset > now) {
+    meta = (
+      <>
+        <span aria-hidden>🔒 </span>
+        {`Locked, unlocks in ${formatCountdown(reset.getTime() - now.getTime())}`}
+      </>
+    )
+  } else meta = 'Unlocked'
   return (
     <ProgressBar
       label={label}
@@ -126,11 +166,7 @@ function ApiBudget({ api }: { api: UsageStatus['api'] }) {
         : spend
   return (
     <ProgressBar
-      label={
-        api.caps.totalUsd === null
-          ? 'AI budget (daily / monthly caps)'
-          : 'AI budget (daily / monthly / total caps)'
-      }
+      label={api.caps.totalUsd === null ? 'Daily / monthly caps' : 'Daily / monthly / total caps'}
       value={api.leftPct}
       valueText={`${String(api.leftPct)}% left`}
       meta={meta}
