@@ -1,9 +1,18 @@
-// Meal's widget: one pane with two tabs. Today is the day's checklist: a strip of the week (tap a
-// day to see or fix it), the training split, a card per meal (drag a food onto another meal to
-// move it) and the pins due. History is the last four weeks from meal.recent. The ⋯ menu holds
-// End day, the coach's PDF and Clear this week; the box at the bottom asks or changes the plan.
+// Meal's widget (#358): a check row per meal due on the day, the Supplements row, and the day's
+// bar. The circle ticks a whole meal; the name opens its items (tick each, drag a food onto
+// another meal to move it), one meal at a time. Everything else waits behind three folded lines
+// at the bottom: This week (the week strip, the training split and History), Ask or change the
+// plan (the AI box) and More (End day, the coach's PDF, Clear this week).
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
-import { StaleBadge, WidgetFrame } from '@silas/ui'
+import {
+  Chip,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  ProgressBar,
+  StaleBadge,
+  WidgetFrame,
+  type CompactLine,
+} from '@silas/ui'
 import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
   ask,
@@ -24,23 +33,26 @@ import {
 } from '../contract.ts'
 
 const WIDTH = 340
-const GOOD = 'var(--wb-tone-good-to)'
-const WARN = 'var(--wb-tone-warn-to)'
-const BAD = 'var(--wb-tone-bad-to)'
+// Colours come from the family's tokens only (#358): no colour values in this file.
+const GOOD = 'var(--wb-tone-good)'
+const WARN = 'var(--wb-tone-warn)'
+const BAD = 'var(--wb-tone-bad)'
 const PRIMARY = 'var(--wb-control-primary)'
-const FAINT = 'rgb(255 255 255 / 0.12)'
+const TRACK = 'var(--wb-track)'
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)' }
 const label: CSSProperties = { ...muted, fontSize: 11, letterSpacing: 0.3 }
 const card: CSSProperties = {
-  background: 'rgb(255 255 255 / 0.07)',
+  background: 'var(--wb-card-bg)',
+  border: '1px solid var(--wb-card-border)',
   borderRadius: 14,
   padding: '10px 12px',
   marginTop: 8,
   fontSize: 13,
+  boxSizing: 'border-box',
 }
 const plain: CSSProperties = { all: 'unset', cursor: 'pointer', boxSizing: 'border-box' }
-const pill = (bg: string, color = 'var(--wb-text)'): CSSProperties => ({
+const pill = (bg = 'var(--wb-control-bg)', color = 'var(--wb-text)'): CSSProperties => ({
   ...plain,
   display: 'inline-flex',
   alignItems: 'center',
@@ -48,6 +60,7 @@ const pill = (bg: string, color = 'var(--wb-text)'): CSSProperties => ({
   padding: '4px 10px',
   borderRadius: 999,
   fontSize: 12,
+  border: '1px solid var(--wb-control-border)',
   background: bg,
   color,
 })
@@ -57,20 +70,23 @@ const input: CSSProperties = {
   padding: '7px 10px',
   borderRadius: 10,
   border: '1px solid var(--wb-control-border)',
-  background: 'var(--wb-track)',
+  background: TRACK,
   color: 'var(--wb-text)',
   font: 'inherit',
   fontSize: 12,
 }
 
-/** "Friday, Nov 6" for a YYYY-MM-DD date (counted in UTC, as the server counts days). */
-const longDate = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  })
+const WEEKDAY: Record<Day, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+}
+
+const days = (n: number) => `${String(n)} ${n === 1 ? 'day' : 'days'}`
 
 /** "Oats (1 cup)" → name and amount; an item with no amount in brackets is all name. */
 function splitItem(text: string): { name: string; amount: string | null } {
@@ -95,29 +111,90 @@ function countOn(data: Dashboard, day: Day) {
   return { due, done }
 }
 
+type Row = Dashboard['groups'][number]['rows'][number]
+interface Meal {
+  /** Unique among the rows: a group named "Supplements" never meets the pins row. */
+  key: string
+  name: string
+  pins: boolean
+  items: { row: Row; done: boolean }[]
+  /** Done of due, optional items left out as countOn and the streak leave them out. */
+  done: number
+  due: number
+  complete: boolean
+}
+
+/** The meals with anything due on a day (the pins last, as "Supplements"), each with its count. */
+function mealsOn(data: Dashboard, day: Day): Meal[] {
+  const meals = data.groups.flatMap((g) => {
+    const items = g.rows.flatMap((r) => {
+      const c = r.cells.find((x) => x.day === day)
+      return c?.due === true ? [{ row: r, done: c.done }] : []
+    })
+    if (items.length === 0) return []
+    // A meal of only optional items counts them all, so it still reads "1 of 2".
+    const counted = items.some((i) => !i.row.optional)
+      ? items.filter((i) => !i.row.optional)
+      : items
+    const done = counted.filter((i) => i.done).length
+    return [
+      {
+        key: `${g.pins ? 'pins' : 'meal'}:${g.name}`,
+        name: g.pins ? 'Supplements' : g.name,
+        pins: g.pins,
+        items,
+        done,
+        due: counted.length,
+        complete: done === counted.length,
+      },
+    ]
+  })
+  return [...meals.filter((m) => !m.pins), ...meals.filter((m) => m.pins)]
+}
+
+/** The compact line (#295): the meals done today, the day in progress and the streak. */
+function compactLine(data: Dashboard | undefined, offline: boolean, failing: boolean): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (failing && data === undefined) {
+    return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+  }
+  const meals = data === undefined ? [] : mealsOn(data, data.cur).filter((m) => !m.pins)
+  if (data === undefined || meals.length === 0) {
+    return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+  }
+  const done = meals.filter((m) => m.complete).length
+  return {
+    value: `${String(done)} of ${String(meals.length)}`,
+    state: `${WEEKDAY[data.cur]} · ${days(data.streak)}`,
+    tone: done === meals.length ? 'good' : 'neutral',
+  }
+}
+
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
-  const [tab, setTab] = useState<'today' | 'history'>('today')
-  const [menu, setMenu] = useState(false)
   const data = query.data
+  const today = data === undefined ? null : countOn(data, data.cur)
+  const subtitle =
+    data === undefined
+      ? undefined
+      : today !== null && today.due > 0 && today.done === today.due
+        ? `${WEEKDAY[data.cur]} · everything checked`
+        : WEEKDAY[data.cur]
   return (
     <WidgetFrame
       family="glass"
       title="Meals"
-      subtitle={data === undefined ? undefined : longDate(data.date)}
+      subtitle={subtitle}
+      compact={compactLine(data, offline, query.error !== null)}
       width={WIDTH}
       actions={
         <>
           {data !== undefined && (
-            <span
-              title="Perfect days in a row (everything checked, optional items skipped)"
-              style={pill(
-                data.streak > 0 ? 'rgb(255 159 10 / 0.22)' : 'rgb(255 255 255 / 0.09)',
-                data.streak > 0 ? WARN : 'var(--wb-text)',
-              )}
-            >
-              🔥 {data.streak} {data.streak === 1 ? 'day' : 'days'}
+            <span title="Perfect days in a row (everything checked, optional items skipped)">
+              <Chip tone={data.streak > 0 ? 'good' : 'neutral'}>{days(data.streak)}</Chip>
             </span>
           )}
           <StaleBadge
@@ -125,79 +202,407 @@ export default function Widget() {
             staleAfterMs={30 * 60_000}
             offline={offline}
           />
-          {data !== undefined && (
-            <button
-              type="button"
-              aria-label="More"
-              aria-expanded={menu}
-              onClick={() => {
-                setMenu(!menu)
-              }}
-              style={{ ...plain, padding: '0 4px', fontSize: 18, lineHeight: 1, ...muted }}
-            >
-              ⋯
-            </button>
-          )}
         </>
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {data !== undefined && (
-        <>
-          {menu && <Menu data={data} />}
-          <div
-            role="tablist"
-            aria-label="Meal views"
-            style={{
-              display: 'flex',
-              gap: 2,
-              padding: 3,
-              borderRadius: 12,
-              background: 'rgb(0 0 0 / 0.3)',
-            }}
-          >
-            {(['today', 'history'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                onClick={() => {
-                  setTab(t)
-                }}
-                style={{
-                  ...plain,
-                  flex: 1,
-                  textAlign: 'center',
-                  padding: '6px 0',
-                  borderRadius: 9,
-                  fontSize: 12,
-                  background: tab === t ? 'rgb(255 255 255 / 0.16)' : 'transparent',
-                  color: tab === t ? 'var(--wb-text)' : 'var(--wb-text-muted)',
-                }}
-              >
-                {t === 'today' ? 'Today' : 'History'}
-              </button>
-            ))}
-          </div>
-          {/* Keyed by the day in progress, so a new day starts on itself. */}
-          {tab === 'today' ? <Today key={data.cur} data={data} /> : <History />}
-          <AiBox data={data} />
-        </>
-      )}
+      {/* Keyed by the day in progress, so a new day starts on itself. */}
+      {data !== undefined && <Body key={data.cur} data={data} />}
     </WidgetFrame>
   )
 }
 
+type Fold = 'week' | 'ai' | 'more'
+const FOLDS: { id: Fold; text: string }[] = [
+  { id: 'week', text: 'This week' },
+  { id: 'ai', text: 'Ask or change the plan' },
+  { id: 'more', text: 'More' },
+]
+
+function Body({ data }: { data: Dashboard }) {
+  const [day, setDay] = useState<Day>(data.cur)
+  const [open, setOpen] = useState<string | null>(null)
+  const [fold, setFold] = useState<Fold | null>(null)
+  const tick = useAction(toggle, { invalidates: [dashboard] })
+  const moving = useAction(move, { invalidates: [dashboard] })
+  const [mealError, setMealError] = useState<Error | null>(null)
+  const error = mealError ?? tick.error ?? moving.error
+  const meals = mealsOn(data, day)
+  const food = meals.filter((m) => !m.pins)
+  const mealsDone = food.filter((m) => m.complete).length
+  const { due, done } = countOn(data, day)
+  const pct = due === 0 ? null : Math.round((done / due) * 100)
+  const flip = (id: string, was: boolean) => {
+    tick.mutate({ day, id, done: !was })
+  }
+  // The circle ticks every item of the meal still open; on a finished meal it unticks them all.
+  // One cell at a time, so no two writes race; a failure stops there and says so, and the row
+  // shows what did land (each tick is its own saved cell, so a retry finishes the rest).
+  const tickMeal = async (m: Meal) => {
+    const to = !m.complete
+    setMealError(null)
+    for (const i of m.items) {
+      if (i.done === to) continue
+      try {
+        await tick.mutateAsync({ day, id: i.row.id, done: to })
+      } catch (err) {
+        setMealError(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
+    }
+  }
+  return (
+    <>
+      {meals.length === 0 ? (
+        <p style={{ ...muted, fontSize: 12, margin: '4px 2px 0' }}>
+          Nothing due {day === data.cur ? 'today' : `on ${day}`}. Load a plan under More.
+        </p>
+      ) : (
+        <div style={{ ...card, padding: '4px 12px' }}>
+          {meals.map((m, i) => (
+            <MealRow
+              key={m.key}
+              meal={m}
+              day={day}
+              first={i === 0}
+              open={open === m.key}
+              onOpen={() => {
+                setOpen(open === m.key ? null : m.key)
+              }}
+              onTickMeal={() => {
+                void tickMeal(m)
+              }}
+              onTick={flip}
+              onDrop={
+                m.pins
+                  ? undefined
+                  : (id) => {
+                      moving.mutate({ id, to: m.name })
+                    }
+              }
+            />
+          ))}
+        </div>
+      )}
+
+      <div style={{ marginTop: 12 }}>
+        <ProgressBar
+          value={pct}
+          label={`${String(mealsDone)} of ${String(food.length)} meals${day === data.cur ? '' : ` on ${day}`}`}
+          valueText={pct === null ? '--' : `${String(pct)}%`}
+          tone="good"
+        />
+      </div>
+      {day !== data.cur && (
+        <button
+          type="button"
+          onClick={() => {
+            setDay(data.cur)
+          }}
+          style={{ ...plain, fontSize: 11, color: PRIMARY, marginTop: 6 }}
+        >
+          Back to today
+        </button>
+      )}
+
+      {error !== null && (
+        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
+          {error.message}
+        </p>
+      )}
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+        {FOLDS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            aria-expanded={fold === f.id}
+            onClick={() => {
+              setFold(fold === f.id ? null : f.id)
+            }}
+            style={{ ...plain, fontSize: 12, ...muted, padding: '2px 4px' }}
+          >
+            {f.text} <span aria-hidden="true">{fold === f.id ? '▴' : '▾'}</span>
+          </button>
+        ))}
+      </div>
+      {fold === 'week' && <Week data={data} day={day} onDay={setDay} />}
+      {fold === 'ai' && <AiBox data={data} />}
+      {fold === 'more' && <Menu data={data} />}
+    </>
+  )
+}
+
+function MealRow(props: {
+  meal: Meal
+  day: Day
+  first: boolean
+  open: boolean
+  onOpen: () => void
+  onTickMeal: () => void
+  onTick: (id: string, was: boolean) => void
+  onDrop: ((id: string) => void) | undefined
+}) {
+  const { meal, day } = props
+  const [over, setOver] = useState(false)
+  const drop = (e: DragEvent<HTMLElement>) => {
+    e.preventDefault()
+    setOver(false)
+    const id = e.dataTransfer.getData('text/plain')
+    if (id !== '') props.onDrop?.(id)
+  }
+  const target =
+    props.onDrop === undefined
+      ? {}
+      : {
+          onDragOver: (e: DragEvent<HTMLElement>) => {
+            e.preventDefault()
+            setOver(true)
+          },
+          onDragLeave: () => {
+            setOver(false)
+          },
+          onDrop: drop,
+        }
+  return (
+    <section
+      aria-label={meal.name}
+      {...target}
+      style={{
+        padding: '6px 0',
+        borderTop: props.first ? 'none' : '1px solid var(--wb-card-border)',
+        outline: over ? `1px solid ${PRIMARY}` : 'none',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <button
+          type="button"
+          aria-label={`${meal.complete ? 'Untick' : 'Tick'} all of ${meal.name} on ${day}`}
+          aria-pressed={meal.complete}
+          onClick={props.onTickMeal}
+          style={{ ...plain, display: 'flex' }}
+        >
+          <Circle on={meal.complete} />
+        </button>
+        <button
+          type="button"
+          aria-expanded={props.open}
+          onClick={props.onOpen}
+          style={{
+            ...plain,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          <span
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {meal.name}
+          </span>
+          <span style={{ ...muted, fontSize: 12, flex: 'none' }}>
+            {meal.done} of {meal.due}
+          </span>
+        </button>
+      </div>
+      {props.open && (
+        <div style={{ padding: '4px 0 0 28px' }}>
+          {meal.items.map(({ row, done: on }) => {
+            const { name, amount } = splitItem(row.text)
+            return (
+              <div
+                key={row.id}
+                draggable={props.onDrop !== undefined}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/plain', row.id)
+                }}
+                title={props.onDrop === undefined ? undefined : 'Drag to another meal'}
+              >
+                <button
+                  type="button"
+                  aria-label={`${row.text} on ${day}`}
+                  aria-pressed={on}
+                  onClick={() => {
+                    props.onTick(row.id, on)
+                  }}
+                  style={{
+                    ...plain,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    width: '100%',
+                    padding: '4px 0',
+                  }}
+                >
+                  <Circle on={on} small />
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflowWrap: 'anywhere',
+                      color: on ? 'var(--wb-text-muted)' : 'var(--wb-text)',
+                      textDecoration: on ? 'line-through' : 'none',
+                    }}
+                  >
+                    {name}
+                  </span>
+                  {amount !== null && (
+                    <span style={{ ...muted, fontSize: 12, flex: 'none' }}>{amount}</span>
+                  )}
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Circle({ on = false, small = false }: { on?: boolean; small?: boolean }) {
+  const size = small ? 16 : 18
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        flex: 'none',
+        borderRadius: '50%',
+        boxSizing: 'border-box',
+        border: `1.5px solid ${on ? GOOD : 'var(--wb-text-faint)'}`,
+        background: on ? GOOD : 'transparent',
+        color: 'var(--wb-control-primary-text)',
+        fontSize: small ? 10 : 11,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {on ? '✓' : ''}
+    </span>
+  )
+}
+
+/** "This week": the strip of seven days (tap one to see or fix it), the split and History. */
+function Week({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day) => void }) {
+  const chip = useAction(split, { invalidates: [dashboard] })
+  const curAt = DAYS.indexOf(data.cur)
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div
+        role="group"
+        aria-label="This week"
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}
+      >
+        {DAYS.map((d, i) => {
+          const n = countOn(data, d)
+          const fill =
+            n.due > 0 && n.done === n.due
+              ? GOOD
+              : n.done > 0
+                ? WARN
+                : i > curAt
+                  ? 'transparent'
+                  : TRACK
+          return (
+            <button
+              key={d}
+              type="button"
+              aria-label={`${d}: ${String(n.done)} of ${String(n.due)}`}
+              aria-pressed={d === day}
+              onClick={() => {
+                onDay(d)
+              }}
+              style={{ ...plain, textAlign: 'center', padding: '2px 0' }}
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  color: d === day ? PRIMARY : 'var(--wb-text-muted)',
+                  fontWeight: d === day ? 600 : 400,
+                }}
+              >
+                {d.slice(0, 1)}
+              </div>
+              <div
+                style={{
+                  height: 4,
+                  borderRadius: 2,
+                  marginTop: 4,
+                  background: TRACK,
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    height: '100%',
+                    width: n.due === 0 ? 0 : `${String(Math.round((n.done / n.due) * 100))}%`,
+                    background: d === data.cur && n.done < n.due ? PRIMARY : fill,
+                  }}
+                />
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {data.split.length > 0 && (
+        <div
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 10 }}
+        >
+          <span style={{ ...label, marginRight: 2 }}>Training</span>
+          {data.split.map((s) => (
+            <button
+              key={s.name}
+              type="button"
+              aria-pressed={s.on}
+              onClick={() => {
+                chip.mutate({ name: s.name })
+              }}
+              style={s.on ? pill(PRIMARY, 'var(--wb-control-primary-text)') : pill()}
+            >
+              {s.name}
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Reset the split"
+            onClick={() => {
+              chip.mutate({ reset: true })
+            }}
+            style={{ ...plain, fontSize: 11, ...muted, marginLeft: 2 }}
+          >
+            reset
+          </button>
+        </div>
+      )}
+      {chip.error !== null && (
+        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
+          {chip.error.message}
+        </p>
+      )}
+      <History />
+    </div>
+  )
+}
+
+/** End day, the coach's PDF and Clear this week, behind "More". */
 function Menu({ data }: { data: Dashboard }) {
   const end = useAction(endDay, { invalidates: [dashboard, recent] })
   const clear = useAction(clearWeek, { invalidates: [dashboard, recent] })
   const [armed, setArmed] = useState(false)
   const error = end.error ?? clear.error
   return (
-    <div
-      style={{ ...card, marginTop: 0, marginBottom: 10, display: 'flex', flexWrap: 'wrap', gap: 6 }}
-    >
+    <div style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
       <button
         type="button"
         title="Log today now and move on to tomorrow"
@@ -205,7 +610,7 @@ function Menu({ data }: { data: Dashboard }) {
         onClick={() => {
           end.mutate({})
         }}
-        style={pill('rgb(255 255 255 / 0.1)')}
+        style={pill()}
       >
         End {data.cur}
       </button>
@@ -224,7 +629,7 @@ function Menu({ data }: { data: Dashboard }) {
           setArmed(false)
           clear.mutate({})
         }}
-        style={pill('rgb(255 69 58 / 0.14)', BAD)}
+        style={pill(undefined, BAD)}
       >
         {armed ? 'Tap again to clear' : 'Clear this week'}
       </button>
@@ -237,316 +642,13 @@ function Menu({ data }: { data: Dashboard }) {
   )
 }
 
-function Today({ data }: { data: Dashboard }) {
-  const [day, setDay] = useState<Day>(data.cur)
-  const tick = useAction(toggle, { invalidates: [dashboard] })
-  const chip = useAction(split, { invalidates: [dashboard] })
-  const moving = useAction(move, { invalidates: [dashboard] })
-  const error = tick.error ?? chip.error ?? moving.error
-  const curAt = DAYS.indexOf(data.cur)
-  const { due, done } = countOn(data, day)
-  const flip = (id: string, was: boolean) => {
-    tick.mutate({ day, id, done: !was })
-  }
-  const pins = data.groups.find((g) => g.pins)
-  const duePins = (pins?.rows ?? []).flatMap((r) => {
-    const c = r.cells.find((x) => x.day === day)
-    return c?.due === true ? [{ row: r, done: c.done }] : []
-  })
-  return (
-    <>
-      <div
-        role="group"
-        aria-label="This week"
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, marginTop: 12 }}
-      >
-        {DAYS.map((d, i) => {
-          const n = countOn(data, d)
-          const fill =
-            n.due > 0 && n.done === n.due
-              ? GOOD
-              : n.done > 0
-                ? WARN
-                : i > curAt
-                  ? 'transparent'
-                  : FAINT
-          return (
-            <button
-              key={d}
-              type="button"
-              aria-label={`${d}: ${String(n.done)} of ${String(n.due)}`}
-              aria-pressed={d === day}
-              onClick={() => {
-                setDay(d)
-              }}
-              style={{ ...plain, textAlign: 'center', padding: '2px 0' }}
-            >
-              <div
-                style={{
-                  fontSize: 11,
-                  color: d === day ? PRIMARY : 'var(--wb-text-muted)',
-                  fontWeight: d === day ? 600 : 400,
-                }}
-              >
-                {d.slice(0, 1)}
-              </div>
-              <div
-                style={{
-                  height: 4,
-                  borderRadius: 2,
-                  marginTop: 4,
-                  background: FAINT,
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    height: '100%',
-                    width: n.due === 0 ? 0 : `${String(Math.round((n.done / n.due) * 100))}%`,
-                    background: d === data.cur && n.done < n.due ? PRIMARY : fill,
-                  }}
-                />
-              </div>
-            </button>
-          )
-        })}
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 12 }}>
-        <span style={{ fontSize: 22, fontWeight: 600 }}>{done}</span>
-        <span style={muted}>
-          of {due} {day === data.cur ? 'today' : `on ${day}`}
-        </span>
-        {day !== data.cur && (
-          <button
-            type="button"
-            onClick={() => {
-              setDay(data.cur)
-            }}
-            style={{ ...plain, marginLeft: 'auto', fontSize: 11, color: PRIMARY }}
-          >
-            Back to today
-          </button>
-        )}
-      </div>
-
-      {data.split.length > 0 && (
-        <div
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 8 }}
-        >
-          <span style={{ ...label, marginRight: 2 }}>Training</span>
-          {data.split.map((s) => (
-            <button
-              key={s.name}
-              type="button"
-              aria-pressed={s.on}
-              onClick={() => {
-                chip.mutate({ name: s.name })
-              }}
-              style={pill(
-                s.on ? 'rgb(255 255 255 / 0.85)' : 'rgb(255 255 255 / 0.1)',
-                s.on ? '#1a1a1e' : 'var(--wb-text)',
-              )}
-            >
-              {s.name}
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-label="Reset the split"
-            onClick={() => {
-              chip.mutate({ reset: true })
-            }}
-            style={{ ...plain, fontSize: 11, ...muted, marginLeft: 2 }}
-          >
-            reset
-          </button>
-        </div>
-      )}
-
-      {data.groups
-        .filter((g) => !g.pins)
-        .map((g) => (
-          <MealCard
-            key={g.name}
-            name={g.name}
-            day={day}
-            rows={g.rows}
-            onTick={flip}
-            onDrop={(id) => {
-              moving.mutate({ id, to: g.name })
-            }}
-          />
-        ))}
-
-      {duePins.length > 0 && (
-        <section aria-label="Pins" style={{ marginTop: 12 }}>
-          <div style={{ ...label, marginBottom: 6 }}>Supplements</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {duePins.map(({ row, done: on }) => (
-              <button
-                key={row.id}
-                type="button"
-                aria-label={`${row.text} on ${day}`}
-                aria-pressed={on}
-                onClick={() => {
-                  flip(row.id, on)
-                }}
-                style={pill(
-                  on ? 'rgb(123 224 138 / 0.2)' : 'rgb(255 255 255 / 0.1)',
-                  on ? GOOD : 'var(--wb-text)',
-                )}
-              >
-                {on && '✓'} {splitItem(row.text).name}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {error !== null && (
-        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
-          {error.message}
-        </p>
-      )}
-    </>
-  )
-}
-
-function MealCard(props: {
-  name: string
-  day: Day
-  rows: Dashboard['groups'][number]['rows']
-  onTick: (id: string, was: boolean) => void
-  onDrop: (id: string) => void
-}) {
-  const [open, setOpen] = useState<boolean | null>(null)
-  const [over, setOver] = useState(false)
-  const items = props.rows.flatMap((r) => {
-    const c = r.cells.find((x) => x.day === props.day)
-    return c?.due === true ? [{ row: r, done: c.done }] : []
-  })
-  const done = items.filter((i) => i.done).length
-  const complete = items.length > 0 && done === items.length
-  // Open unless every item is done, until the owner folds or opens it.
-  const shown = open ?? !complete
-  const drop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault()
-    setOver(false)
-    const id = e.dataTransfer.getData('text/plain')
-    if (id !== '') props.onDrop(id)
-  }
-  return (
-    <section
-      aria-label={props.name}
-      onDragOver={(e) => {
-        e.preventDefault()
-        setOver(true)
-      }}
-      onDragLeave={() => {
-        setOver(false)
-      }}
-      onDrop={drop}
-      style={{
-        ...card,
-        outline: over ? `1px solid ${PRIMARY}` : 'none',
-      }}
-    >
-      <button
-        type="button"
-        aria-expanded={shown}
-        onClick={() => {
-          setOpen(!shown)
-        }}
-        style={{ ...plain, display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}
-      >
-        {complete && !shown && <Circle on />}
-        <span style={{ flex: 1, fontWeight: 600 }}>{props.name}</span>
-        <span style={muted}>
-          {done}/{items.length}
-        </span>
-        <span aria-hidden="true" style={{ ...muted, fontSize: 10 }}>
-          {shown ? '▴' : '▾'}
-        </span>
-      </button>
-      {shown &&
-        items.map(({ row, done: on }) => {
-          const { name, amount } = splitItem(row.text)
-          return (
-            <div
-              key={row.id}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData('text/plain', row.id)
-              }}
-              title="Drag to another meal"
-            >
-              <button
-                type="button"
-                aria-label={`${row.text} on ${props.day}`}
-                aria-pressed={on}
-                onClick={() => {
-                  props.onTick(row.id, on)
-                }}
-                style={{
-                  ...plain,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  width: '100%',
-                  padding: '5px 0',
-                }}
-              >
-                <Circle on={on} />
-                <span
-                  style={{
-                    flex: 1,
-                    color: on ? 'var(--wb-text-muted)' : 'var(--wb-text)',
-                    textDecoration: on ? 'line-through' : 'none',
-                  }}
-                >
-                  {name}
-                </span>
-                {amount !== null && <span style={{ ...muted, fontSize: 12 }}>{amount}</span>}
-              </button>
-            </div>
-          )
-        })}
-    </section>
-  )
-}
-
-function Circle({ on = false }: { on?: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        width: 18,
-        height: 18,
-        flex: 'none',
-        borderRadius: '50%',
-        boxSizing: 'border-box',
-        border: `1.5px solid ${on ? GOOD : 'rgb(255 255 255 / 0.35)'}`,
-        background: on ? GOOD : 'transparent',
-        color: '#123d1c',
-        fontSize: 11,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      {on ? '✓' : ''}
-    </span>
-  )
-}
-
 const CELL: Record<Recent['days'][number]['state'], CSSProperties> = {
-  perfect: { background: 'var(--wb-tone-good)' },
-  partial: { background: 'rgb(255 159 10 / 0.55)' },
-  missed: { background: 'rgb(255 69 58 / 0.45)' },
-  untracked: { border: '1px dashed rgb(255 255 255 / 0.22)' },
+  perfect: { background: GOOD },
+  partial: { background: WARN, opacity: 0.6 },
+  missed: { background: BAD, opacity: 0.5 },
+  untracked: { border: '1px dashed var(--wb-text-faint)' },
   today: { border: `2px solid ${PRIMARY}` },
-  future: { background: 'rgb(255 255 255 / 0.05)' },
+  future: { background: TRACK },
 }
 
 const STATE_WORDS: Record<Recent['days'][number]['state'], string> = {
@@ -558,6 +660,7 @@ const STATE_WORDS: Record<Recent['days'][number]['state'], string> = {
   future: 'to come',
 }
 
+/** The last four weeks from meal.recent, and a few stats. */
 function History() {
   const query = useQuery(recent, {}, { refreshOn: [updated] })
   const r = query.data
@@ -565,13 +668,13 @@ function History() {
   if (r === undefined) return <p style={{ ...muted, marginTop: 12 }}>Loading…</p>
   const logged = r.days.some((d) => d.done !== null && d.state !== 'today')
   return (
-    <div role="tabpanel" aria-label="History">
+    <section aria-label="History" style={{ marginTop: 12 }}>
+      <div style={{ ...label, marginBottom: 6 }}>Last four weeks</div>
       <div
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(7, 1fr)',
           gap: 5,
-          marginTop: 12,
           textAlign: 'center',
         }}
       >
@@ -619,11 +722,9 @@ function History() {
             <div style={card}>
               <div style={{ ...label, marginBottom: 4 }}>Most missed</div>
               {r.missedMost.map((m) => (
-                <div key={m.item} style={{ display: 'flex', padding: '3px 0' }}>
-                  <span style={{ flex: 1 }}>{m.item}</span>
-                  <span style={muted}>
-                    {m.missed} {m.missed === 1 ? 'day' : 'days'}
-                  </span>
+                <div key={m.item} style={{ display: 'flex', gap: 8, padding: '3px 0' }}>
+                  <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{m.item}</span>
+                  <span style={{ ...muted, flex: 'none' }}>{days(m.missed)}</span>
                 </div>
               ))}
             </div>
@@ -653,7 +754,7 @@ function History() {
           </div>
         </>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -716,7 +817,7 @@ function AiBox({ data }: { data: Dashboard }) {
     }
   }
   return (
-    <div style={{ marginTop: 14 }}>
+    <div style={{ marginTop: 8 }}>
       <form
         style={{ display: 'flex', gap: 6 }}
         onSubmit={(e) => {
@@ -742,7 +843,7 @@ function AiBox({ data }: { data: Dashboard }) {
               onClick={() => {
                 go('ask')
               }}
-              style={pill('rgb(255 255 255 / 0.12)')}
+              style={pill()}
             >
               Ask
             </button>
@@ -810,7 +911,7 @@ function ImportPdf() {
         type="button"
         disabled={run.isPending}
         onClick={() => file.current?.click()}
-        style={pill('rgb(255 255 255 / 0.1)')}
+        style={pill()}
       >
         {text}
       </button>
