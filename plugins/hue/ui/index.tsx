@@ -16,14 +16,7 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import type { z } from 'zod'
 import { ctRgb, hsRgb } from '../colour.ts'
 import { apply, dashboard, mood, updated, type Light, type Room } from '../contract.ts'
