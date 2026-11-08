@@ -137,6 +137,7 @@ describe('the Ring widget', () => {
     )
     await screen.findByText('87%')
     expect(screen.getByText('Doorbell ring · Mar 10, 3:00 PM')).toBeTruthy()
+    expect(container.querySelector('[data-wb-body]')).toBeNull()
     expect(container.querySelector('svg, img, video')).toBeNull()
   })
 

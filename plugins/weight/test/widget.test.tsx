@@ -81,6 +81,7 @@ describe('the Weight widget', () => {
     )
     await screen.findByText('123.4 lb')
     expect(screen.getByText('−0.8 lb in 7 days')).toBeTruthy()
+    expect(container.querySelector('[data-wb-body]')).toBeNull()
     expect(container.querySelector('svg')).toBeNull()
   })
 

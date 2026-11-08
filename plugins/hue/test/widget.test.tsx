@@ -158,7 +158,11 @@ describe('the Hue widget', () => {
   it('folds to rooms on and the brightest room, with no chart', async () => {
     const folded = data()
     const room = folded.rooms[0]
-    if (room !== undefined) room.name = 'Example Room'
+    if (room !== undefined) {
+      room.name = 'Example Room'
+      // A brighter zone over the same lights: not counted, and not the brightest.
+      folded.rooms.push({ ...room, id: '9', name: 'Example Zone', type: 'Zone', bri: 254 })
+    }
     client = new MockCore().handle(dashboard, () => folded).client({ plugin: 'hue' })
     const { container } = render(
       <CoreProvider client={client}>
@@ -171,6 +175,7 @@ describe('the Hue widget', () => {
     )
     await screen.findByText('1 of 2')
     expect(screen.getByText('Example Room · 80%')).toBeTruthy()
+    expect(container.querySelector('[data-wb-body]')).toBeNull()
     expect(container.querySelector('svg')).toBeNull()
   })
 

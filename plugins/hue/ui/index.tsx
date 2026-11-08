@@ -100,20 +100,22 @@ function compactLine(
       ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
       : { value: '--' }
   }
+  // The dashboard carries the bridge's failure as words, not a code, so "not set up" and "not
+  // answering" look the same here; both say "Not responding", the safer of the two.
   if (data.error !== null) {
-    // The bridge was never read: most often it isn't set up yet. Read before, it stopped answering.
-    return data.updatedAt === null
-      ? { value: '--', state: COMPACT_STATE_TEXT.needsSetup, tone: COMPACT_STATE_TONE.needsSetup }
-      : { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+    return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
   }
-  const on = data.rooms.filter((r) => r.anyOn)
-  const value = `${String(on.length)} of ${String(data.rooms.length)}`
+  // Rooms only, as the header counts: a zone shares its lights with rooms.
+  const rooms = data.rooms.filter((r) => r.type === 'Room')
+  const on = rooms.filter((r) => r.anyOn)
+  const value = `${String(on.length)} of ${String(rooms.length)}`
   let brightest: Room | undefined
   for (const r of on) {
     if (brightest === undefined || (r.bri ?? 0) > (brightest.bri ?? 0)) brightest = r
   }
   if (brightest === undefined) return { value, state: 'All off', tone: 'neutral' }
-  const pct = Math.round(((brightest.bri ?? 0) / 254) * 100)
+  if (brightest.bri === null) return { value, state: brightest.name, tone: 'info' }
+  const pct = Math.max(1, Math.round((brightest.bri / 254) * 100))
   return { value, state: `${brightest.name} · ${String(pct)}%`, tone: 'info' }
 }
 
