@@ -191,6 +191,11 @@ pub fn core_ready(app: &AppHandle, core: Core) {
             .as_ref()
             .map_or(0, |ps| ps.iter().filter(|p| p.widget).count());
     }
+    // The #386 spike opens its candidate's windows instead (spike.rs, never merged).
+    if crate::spike::active() {
+        crate::spike::open(app, &core);
+        return;
+    }
     match result {
         Ok(plugins) => {
             for plugin in plugins.iter().filter(|p| p.widget) {
@@ -213,7 +218,7 @@ pub fn core_ready(app: &AppHandle, core: Core) {
 
 /// Closes windows and waits until they're gone: destroy() returns first, and a window's label
 /// stays taken until then, so a new window with it would fail. Not on the main thread.
-fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
+pub(crate) fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
     let labels: Vec<String> = windows.iter().map(|w| w.label().to_string()).collect();
     for w in windows {
         let _ = w.destroy();
@@ -242,30 +247,39 @@ pub fn core(app: &AppHandle) -> Option<Core> {
 /// A window with the settings every window shares: its token (none for a hub opened while core
 /// is down, which shows the fallback page), the WebView2 profile in the data home, and the
 /// browser switches (which must be the same for every window).
-fn builder<'a>(
+pub(crate) fn builder<'a>(
     app: &'a AppHandle,
     label: &str,
     url: WebviewUrl,
     core: Option<(&Core, &str)>,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let config = app.state::<Config>();
-    let args = if config.shared_renderer {
-        format!("{BROWSER_ARGS} {SHARED_RENDERER_ARG}")
-    } else {
-        BROWSER_ARGS.to_string()
-    };
     let mut b = WebviewWindowBuilder::new(app, label, url)
         .data_directory(config.webview_dir())
-        .additional_browser_args(&args);
+        .additional_browser_args(&browser_args(app));
     if let Some((core, token)) = core {
-        let boot = json!({ "coreUrl": core.url(), "token": token, "apiVersion": core.api_version });
-        b = b.initialization_script(format!("window.__WB__ = Object.freeze({boot});"));
+        b = b.initialization_script(boot_script(core, token));
     }
     b
 }
 
+/// The browser switches every window gets (they must be the same for every window).
+pub(crate) fn browser_args(app: &AppHandle) -> String {
+    if app.state::<Config>().shared_renderer {
+        format!("{BROWSER_ARGS} {SHARED_RENDERER_ARG}")
+    } else {
+        BROWSER_ARGS.to_string()
+    }
+}
+
+/// The init script that hands a window its token (window.__WB__).
+pub(crate) fn boot_script(core: &Core, token: &str) -> String {
+    let boot = json!({ "coreUrl": core.url(), "token": token, "apiVersion": core.api_version });
+    format!("window.__WB__ = Object.freeze({boot});")
+}
+
 /// When the window closes, its token goes too.
-fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
+pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
     let core = core.clone();
     let label = w.label().to_string();
     let app = w.app_handle().clone();
@@ -985,7 +999,7 @@ fn bring_forward(app: &AppHandle, w: &WebviewWindow) {
 
 /// With one renderer process for every window, a renderer crash blanks several at once. Each
 /// window reloads itself; if the whole browser process went, the window is opened again.
-fn reload_on_crash(w: &WebviewWindow) {
+pub(crate) fn reload_on_crash(w: &WebviewWindow) {
     let app = w.app_handle().clone();
     let label = w.label().to_string();
     let result = w.with_webview(move |webview| {

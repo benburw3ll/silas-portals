@@ -5,6 +5,11 @@ description = "The Silas Portals desktop shell: tray, hotkey, widget and hub win
 edition = "2024"
 publish = false
 
+[features]
+# The #386 spike's candidate D (several webviews in one window) needs Tauri's unstable
+# multi-webview API. Off by default; `cargo build --features spike-d` tries it (spike/scene-windows).
+spike-d = ["tauri/unstable"]
+
 [build-dependencies]
 tauri-build = { version = "=2.7.4", features = [] }
 

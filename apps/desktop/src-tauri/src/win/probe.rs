@@ -141,6 +141,11 @@ fn exe_of(hwnd: HWND) -> String {
     path.rsplit('\\').next().unwrap_or(&path).to_string()
 }
 
+/// A window as "exe:class" (never its title), for the #386 spike's hit tests.
+pub fn describe(hwnd: Hwnd) -> String {
+    format!("{}:{}", exe_of(h(hwnd)), class_of(h(hwnd)))
+}
+
 /// The visible, on-screen windows below this one in the z-order, as "exe:class" (never titles,
 /// which can hold anything). Windows in `skip` (the other widgets) are left out.
 pub fn visible_below(hwnd: Hwnd, skip: &[Hwnd]) -> Vec<String> {

@@ -426,7 +426,7 @@ fn rect_of(h: Hwnd) -> Option<Rect> {
 }
 
 /// The windows below this one in the z-order.
-fn below(h: Hwnd) -> Vec<Hwnd> {
+pub(crate) fn below(h: Hwnd) -> Vec<Hwnd> {
     let mut out = Vec::new();
     // SAFETY: walking the z-order reads handles only.
     let mut cur = unsafe { GetWindow(h as HWND, GW_HWNDNEXT) };
@@ -514,7 +514,7 @@ fn compact_fit(app: &AppHandle) -> Value {
 }
 
 /// Windows that may sit below a widget: the desktop itself and the shell's own hidden windows.
-fn allowed_below(desc: &str, own_exe: &str) -> bool {
+pub(crate) fn allowed_below(desc: &str, own_exe: &str) -> bool {
     let desc = desc.to_lowercase();
     desc == "explorer.exe:progman"
         || desc == "explorer.exe:workerw"

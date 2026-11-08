@@ -22,6 +22,7 @@ mod legacy_home;
 mod log;
 mod selftest;
 mod shortcuts;
+mod spike;
 mod tray;
 mod ui;
 mod win;
@@ -43,6 +44,15 @@ fn main() {
     // no home and open no log.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let quit = config::hands_over(&args);
+    // The #386 spike (spike.rs, never merged): --spike <a|a1|c|d> --pages <n> --report <json>.
+    match spike::parse(args.iter().cloned()) {
+        Ok(Some(spike_args)) => spike::init(spike_args),
+        Ok(None) => {}
+        Err(e) => {
+            win::error_box("Silas Portals can't start", &e);
+            std::process::exit(1);
+        }
+    }
     let config = match Config::from_env() {
         Ok(config) => config,
         Err(e) => {
@@ -108,6 +118,9 @@ fn main() {
             core_proc::start(app.handle());
             if let Some(report) = selftest {
                 selftest::run(app.handle().clone(), report, user_app, started);
+            }
+            if spike::active() {
+                spike::run(app.handle().clone(), user_app, started);
             }
             Ok(())
         })

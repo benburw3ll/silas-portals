@@ -26,6 +26,8 @@ foreach ($r in $roots) { $queue.Enqueue([int]$r) }
 while ($queue.Count -gt 0) {
   $id = $queue.Dequeue()
   if ($seen.ContainsKey($id)) { continue }
+  # Never this script itself, when a process in the tree runs it (the #386 spike does).
+  if ($id -eq $PID) { continue }
   $seen[$id] = $true
   if ($children.ContainsKey($id)) { foreach ($c in $children[$id]) { $queue.Enqueue($c) } }
 }

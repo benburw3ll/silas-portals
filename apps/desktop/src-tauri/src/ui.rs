@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
+use std::time::Duration;
 
 use tauri::http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use tauri::{AppHandle, UriSchemeContext, UriSchemeResponder, Wry};
@@ -58,6 +59,13 @@ pub fn set_offline(on: bool) {
     OFFLINE.store(on, Ordering::SeqCst);
 }
 
+/// For the #386 spike: one window's pages answer this much later, as a slow core would.
+static SLOW: Mutex<Option<(String, Duration)>> = Mutex::new(None);
+
+pub fn set_slow(label: Option<&str>, by: Duration) {
+    *SLOW.lock().unwrap_or_else(|e| e.into_inner()) = label.map(|l| (l.to_string(), by));
+}
+
 /// The protocol handler (main.rs). WebView2 asks on the main thread, and a file from core is a
 /// loopback round trip, so each answer is made on a thread of its own.
 pub fn protocol(
@@ -76,6 +84,13 @@ fn answer(app: &AppHandle, label: &str, request: &Request<Vec<u8>>) -> Response<
     }
     let path = request.uri().path();
     let page = path.ends_with(".html");
+    let slow = SLOW.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some((slow_label, by)) = slow
+        && page
+        && slow_label == label
+    {
+        thread::sleep(by);
+    }
     // None while core is down: then there is nothing to ask.
     let core = windows::core(app).filter(|_| !OFFLINE.load(Ordering::SeqCst));
     let from_core = core.map(|core| core.ui_file(path));
