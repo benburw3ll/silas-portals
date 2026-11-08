@@ -51,6 +51,8 @@ describe('GET /v1/plugins', () => {
           version: expect.any(String) as string,
           description: expect.any(String) as string,
           widget: true,
+          // Its orb and glance views (#388).
+          scene: expect.objectContaining({ glyph: 'generic' }) as unknown,
         },
       ],
     })

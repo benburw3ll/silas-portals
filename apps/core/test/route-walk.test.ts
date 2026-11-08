@@ -81,6 +81,16 @@ describe('the /v1 route walk', () => {
     expect(wrong, `walked:\n${walked.map((r) => r.key).join('\n')}`).toEqual([])
   })
 
+  it("mounts the glance routes outside /v1/portals' admin gate (#388, ADR-0030)", async () => {
+    const widget = (await t.tokens.create('example', ['plugin:example'])).token
+    const scene = (await t.tokens.create('scene', ['scene'])).token
+    for (const tok of [widget, scene]) {
+      expect(await send('GET', '/v1/portals/example/glance', tok)).toBe(200)
+      expect(await send('GET', '/v1/portals/example/glance/today', tok)).toBe(200)
+      expect(await send('GET', '/v1/portals/status', tok)).toBe(403)
+    }
+  })
+
   it('answers 403 to a token without the scope, except the token-only routes', async () => {
     const wrong: string[] = []
     for (const { method, path, key } of walked) {
