@@ -105,7 +105,13 @@ switch (command) {
       setMode(env, mode)
       const out = mode === 'windows' ? report : report.replace(/(\.json)?$/, '.scene.json')
       const args = shellArgs.map((a, i) => (i === at + 1 ? out : a))
-      const status = cargoStatus(['run', '--', ...args], env)
+      let status = cargoStatus(['run', '--', ...args], env)
+      // A home whose mode didn't take would run the other mode's stages under this name.
+      const ran = await readFile(out, 'utf8').then(
+        (text) => (JSON.parse(text) as { mode?: string }).mode,
+        () => undefined,
+      )
+      if (status === 0 && ran !== mode) status = 1
       console.log(`Self-test in ${mode} mode: ${status === 0 ? 'passed' : 'FAILED'} (${out})`)
       if (status !== 0) failed = status
     }

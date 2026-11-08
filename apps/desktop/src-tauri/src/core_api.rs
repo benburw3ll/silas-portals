@@ -560,9 +560,7 @@ mod tests {
     #[test]
     fn reads_the_scene_and_keeps_it_in_bounds() {
         let answer = concat!(
-            "HTTP/1.1 200 OK
-
-",
+            "HTTP/1.1 200 OK\r\n\r\n",
             r#"{"widgets":[],"scene":{"mode":"scene","gate":{"monitor":"zorbulon","#,
             r#""corner":"bottom-left","idleSize":9000,"entryScale":1.2},"#,
             r#""belt":{"limit":2,"order":["example","usage"]},"slots":{"count":2,"views":[]}}}"#

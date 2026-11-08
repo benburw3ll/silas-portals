@@ -56,6 +56,8 @@ struct State {
     fell_back: bool,
     /// The self-test's stand-in for an unplugged monitor: the monitors to place on.
     monitors: Option<Vec<Monitor>>,
+    /// The self-test's gate monitor (Some(None): the primary); None: the setting's.
+    gate: Option<Option<String>>,
     /// Where the scene was placed last, and on which monitor.
     placed: Option<(Monitor, ScenePlan)>,
     /// The plugin whose focus view is open.
@@ -73,6 +75,13 @@ struct State {
 
 /// Opening and closing the focus view and the in-gate hub, one request at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// Opening, reopening, falling back and core going: one at a time, so two never race for the
+/// `scene` label. Taken by the public entry points only, never twice on one thread.
+static LIFE: Mutex<()> = Mutex::new(());
+
+fn life() -> MutexGuard<'static, ()> {
+    LIFE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn state(app: &AppHandle) -> MutexGuard<'_, State> {
     app.state::<Scene>()
@@ -125,13 +134,19 @@ pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
 
 /// The focus rect in physical pixels, when `label` is the open focus view's window.
 pub fn focus_rect(app: &AppHandle, label: &str) -> Option<Rect> {
+    focus_place(app, label).map(|(r, _)| r)
+}
+
+/// The focus rect and its monitor's scale, so the view is capped in that monitor's pixels
+/// whichever monitor the window was made on.
+pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
     let s = state(app);
     let plugin = label.strip_prefix(WIDGET_PREFIX)?;
     if s.focus.as_deref() != Some(plugin) {
         return None;
     }
     let (m, plan) = s.placed.as_ref()?;
-    Some(geo::scene_physical(m, &plan.focus))
+    Some((geo::scene_physical(m, &plan.focus), m.scale))
 }
 
 /// The monitors to place on: the real ones, or the self-test's.
@@ -187,7 +202,11 @@ fn rects(s: &State) -> Value {
 pub fn apply(app: &AppHandle) {
     let (settings, entered, focus) = {
         let s = state(app);
-        (s.settings.clone(), s.in_gate, s.focus.clone())
+        let mut settings = s.settings.clone();
+        if let Some(gate) = &s.gate {
+            settings.gate_monitor = gate.clone();
+        }
+        (settings, s.in_gate, s.focus.clone())
     };
     let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
         warn!("no monitor to place the scene on");
@@ -216,8 +235,17 @@ pub fn apply(app: &AppHandle) {
         "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
     ));
     if let Some(f) = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}"))) {
+        // Moved first, then capped in the new monitor's pixels: a move across a scale change
+        // resizes the window by itself.
         let r = geo::scene_physical(&m, &plan.focus);
         let _ = f.set_position(PhysicalPosition::new(r.x, r.y));
+        if let Ok(size) = f.outer_size() {
+            let (w, h) = (
+                (size.width as i32).min(r.width),
+                (size.height as i32).min(r.height),
+            );
+            let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
+        }
     }
     if let (Some(fallback), Some(hub)) = (entered, app.get_webview_window(HUB)) {
         place_hub(app, &hub, &m, &plan, fallback);
@@ -239,6 +267,13 @@ fn fallback_form(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePl
 
 /// Opens the scene window against this core (core_ready). Runs on the core thread.
 pub fn open(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(), String> {
+    let _life = life();
+    open_now(app, core, settings)
+}
+
+fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(), String> {
+    // A scene window still closing would keep the label taken.
+    windows::close_and_wait(app, app.get_webview_window(SCENE).into_iter().collect());
     let instance = {
         let mut s = state(app);
         s.settings = settings;
@@ -327,28 +362,42 @@ fn close_all(app: &AppHandle) {
 /// The scene window again, with a new `scene` token (a crashed browser process, a page that never
 /// said it was ready). Not on the main thread.
 pub fn reopen(app: &AppHandle) {
+    let _life = life();
+    if !on(app) {
+        return; // fallen back, or core_ready is opening it anyway
+    }
     close_all(app);
     let Some(core) = windows::core(app) else {
         return; // it comes back with core (core_ready)
     };
     let settings = state(app).settings.clone();
-    if let Err(e) = open(app, &core, settings) {
-        fall_back(
+    if let Err(e) = open_now(app, &core, settings) {
+        fall_back_now(
             app,
             &format!("the scene window could not be opened again: {e}"),
         );
     }
 }
 
-/// The focus view's window again, owned by the scene window (windows.rs, reopen).
-pub fn reopen_focus(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String> {
-    let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
-    windows::open_widget(app, core, plugin, Some(&owner))
+/// The focus view's window after its browser process went (windows.rs, reopen): it closes, and
+/// the owner opens it again from its orb; the scene window reopens itself meanwhile.
+pub fn close_focus_view(app: &AppHandle) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    close_focus(app);
+    apply(app);
 }
 
 /// The scene cannot run this time: its windows close and the widgets open, the tray says so, and
 /// the saved mode stays as it is (ADR-0030, decision 9). Not on the main thread.
 pub fn fall_back(app: &AppHandle, reason: &str) {
+    let _life = life();
+    fall_back_now(app, reason);
+}
+
+fn fall_back_now(app: &AppHandle, reason: &str) {
+    if fell_back(app) {
+        return;
+    }
     error!("the scene is unavailable ({reason}); showing the widgets for this run");
     close_all(app);
     {
@@ -384,6 +433,7 @@ pub fn renderer_failed(app: &AppHandle) -> bool {
 /// Core is down (windows.rs, core_gone, on the core thread): the focus view and the in-gate hub
 /// close, and the scene window shows the fallback page in the gate's rect.
 pub fn core_gone(app: &AppHandle) {
+    let _life = life();
     if !on(app) {
         return;
     }
@@ -558,10 +608,6 @@ pub fn scene_mode(app: &AppHandle) -> bool {
     state(app).settings.scene_mode
 }
 
-pub fn gate_monitor(app: &AppHandle) -> Option<String> {
-    state(app).settings.gate_monitor.clone()
-}
-
 pub fn instance(app: &AppHandle) -> u64 {
     state(app).instance
 }
@@ -579,14 +625,13 @@ pub fn belt(app: &AppHandle) -> Vec<String> {
 }
 
 /// Places the scene as if only these monitors were connected (None: the real ones), with the
-/// gate on `gate` (None: the setting's). Nothing is saved.
+/// gate on `gate` (Some(None): the primary; None: the setting's). Nothing is saved, and core's
+/// settings read meanwhile (scene_rects) don't undo it.
 pub fn place_on(app: &AppHandle, monitors: Option<Vec<Monitor>>, gate: Option<Option<String>>) {
     {
         let mut s = state(app);
         s.monitors = monitors;
-        if let Some(gate) = gate {
-            s.settings.gate_monitor = gate;
-        }
+        s.gate = gate;
     }
     apply(app);
 }

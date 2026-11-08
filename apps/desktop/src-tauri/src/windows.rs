@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -432,14 +432,21 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
     );
     // The scene's focus view: capped to the focus rect and kept at its top-left; its size is not
     // the widget's own, so core's tidy never hears it.
-    if let Some(rect) = scene::focus_rect(app, label) {
-        let scale = window.scale_factor().unwrap_or(1.0);
-        let capped = LogicalSize::new(
-            size.width.min(f64::from(rect.width) / scale),
-            size.height.min(f64::from(rect.height) / scale),
-        );
-        window.set_size(capped).map_err(|e| e.to_string())?;
-        state(app).sizes.insert(label.to_string(), capped);
+    // In the focus monitor's pixels, after the move: a window made on another monitor would
+    // otherwise be rescaled by the move.
+    if let Some((rect, scale)) = scene::focus_place(app, label) {
+        let w = ((size.width * scale).round() as i32).min(rect.width).max(1);
+        let h = ((size.height * scale).round() as i32)
+            .min(rect.height)
+            .max(1);
+        window
+            .set_position(PhysicalPosition::new(rect.x, rect.y))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_size(PhysicalSize::new(w as u32, h as u32))
+            .map_err(|e| e.to_string())?;
+        let logical = LogicalSize::new(f64::from(w) / scale, f64::from(h) / scale);
+        state(app).sizes.insert(label.to_string(), logical);
         if !state(app).fitted.contains(label) {
             place(app, window);
         }
@@ -747,6 +754,10 @@ fn save_drag(app: &AppHandle, h: Hwnd) {
         return;
     };
     let label = w.label().to_string();
+    // The focus view's place is the scene's, never a widget's saved place.
+    if scene::focus_rect(app, &label).is_some() {
+        return;
+    }
     let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
     let (Ok(position), Ok(outer)) = (w.outer_position(), w.outer_size()) else {
         return;
@@ -1135,8 +1146,8 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
 }
 
 /// Closes a window and opens it again against the same core, as the same kind: a widget as a
-/// widget (a focus view as the focus view), the scene as the scene with a new `scene` token, the
-/// plain hub as the hub. An in-gate hub just closes; the owner enters again (ADR-0030).
+/// widget, the scene as the scene with a new `scene` token, the plain hub as the hub. A focus view
+/// and an in-gate hub just close; the owner opens them again from the scene (ADR-0030).
 fn reopen(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
@@ -1148,11 +1159,13 @@ fn reopen(app: &AppHandle, label: &str) {
             scene::leave(&app);
             return;
         }
-        let focus = scene::focus_rect(&app, &label).is_some();
+        if scene::focus_rect(&app, &label).is_some() {
+            scene::close_focus_view(&app);
+            return;
+        }
         close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
         let core = state(&app).core.clone();
         let result = match (label.strip_prefix(WIDGET_PREFIX), &core) {
-            (Some(plugin), Some(core)) if focus => scene::reopen_focus(&app, core, plugin),
             (Some(plugin), Some(core)) => open_widget(&app, core, plugin, None),
             // A widget comes back with core (core_ready); the hub shows the fallback meanwhile.
             (Some(_), None) => return,

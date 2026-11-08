@@ -568,14 +568,19 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
 
     // A focus view, as a click on an orb asks for it: owned by the scene and above it, and the
     // same portal again changes nothing, and a portal core doesn't run is refused.
-    let portal = scene::belt(app).first().cloned().or_else(|| {
-        windows::core(app)?
-            .plugins()
-            .ok()?
-            .into_iter()
-            .find(|p| p.widget)
-            .map(|p| p.id)
-    });
+    let widgets: Vec<String> = windows::core(app)
+        .and_then(|c| c.plugins().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.widget)
+        .map(|p| p.id)
+        .collect();
+    let belt = scene::belt(app);
+    let portal = belt
+        .iter()
+        .find(|id| widgets.contains(id))
+        .or(widgets.first())
+        .cloned();
     let focus = portal.as_deref().map_or_else(
         || json!({ "ok": false, "error": "no portal" }),
         |p| focus_check(app, p),
@@ -788,7 +793,6 @@ fn unplug_check(app: &AppHandle) -> Value {
     ) else {
         return json!({ "ok": true, "skipped": "one monitor: nothing to unplug" });
     };
-    let setting = scene::gate_monitor(app);
     let on = |m: &Monitor| {
         sleep(Duration::from_millis(600));
         let placed = scene::placed(app).is_some_and(|(p, _)| p.key == m.key);
@@ -804,11 +808,11 @@ fn unplug_check(app: &AppHandle) -> Value {
         .filter(|(i, _)| *i != other)
         .map(|(_, m)| m.clone())
         .collect();
-    scene::place_on(app, Some(without), None);
+    scene::place_on(app, Some(without), Some(Some(all[other].key.clone())));
     let on_primary = on(&all[primary]);
-    scene::place_on(app, None, None);
+    scene::place_on(app, None, Some(Some(all[other].key.clone())));
     let back = on(&all[other]);
-    scene::place_on(app, None, Some(setting));
+    scene::place_on(app, None, None);
     sleep(Duration::from_millis(600));
     json!({
         "ok": on_gate && on_primary && back,
