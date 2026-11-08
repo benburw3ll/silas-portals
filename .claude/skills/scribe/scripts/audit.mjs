@@ -1,5 +1,6 @@
-// audit.mjs [--fix] [--json]: checks that the planning is up to date, in one read of GitHub and
-// the docs, and prints what to do, grouped by who does it:
+// audit.mjs [--fix] [--json] [--brief] [--fresh]: checks that the planning is up to date, in one
+// read of GitHub and the docs (cached for a few minutes; --fresh reads anew), and prints what to
+// do, grouped by who does it (--brief: counts and the first three lines of each group):
 //   Fix now   mechanical Project edits; `--fix` applies them (the Version follows the milestone
 //             title and the labels: lib.mjs versionOf)
 //   Decide    the owner's calls (never made for them)
@@ -9,7 +10,7 @@
 // Read-only without --fix. Progress goes to stderr, the report to stdout.
 import { join } from 'node:path'
 import {
-  addItem, docsRoot, fetchFields, fetchIssues, fetchMilestones, fetchProject, fetchPulls, findLore,
+  addItem, codexOwned, docsRoot, fetchFields, fetchIssues, fetchMilestones, fetchProject, fetchPulls, findLore,
   findPersonal, isDeferred, localGit, log, loreTerms, milestoneCode, milestoneVersion, ownerNameWords,
   parseArgs, readBody, readFile, repoRoot, roadmap, setField, versionOf,
 } from './lib.mjs'
@@ -118,7 +119,7 @@ for (const issue of issues) {
   }
   if (!isBug && issue.milestone) {
     const missing = ['why', 'exists', 'scope', 'done'].filter((k) => !b.sections[k])
-    if (missing.length) missingSections.push(`#${issue.number} (${missing.map(sectionName).join(', ')})`)
+    if (missing.length) missingSections.push({ text: `#${issue.number} (${missing.map(sectionName).join(', ')})`, version: versionOf(issue) ?? 'v1' })
     else if (b.boxesOpen + b.boxesTicked === 0) write.push(`${ref(issue)}: "Done when" has no boxes.`)
   }
   if (isBug) {
@@ -128,11 +129,15 @@ for (const issue of issues) {
   if (b.boxesOpen === 0 && b.boxesTicked > 0) write.push(`${ref(issue)}: every box is ticked. Close it, or add what is left.`)
   const myOrder = orderOf(issue)
   const later = []
+  const codexDeps = []
   for (const d of b.depends) {
     const dep = byNumber.get(d)
     if (!dep) write.push(`${ref(issue)}: depends on #${d}, which doesn't exist.`)
     else if (dep.state === 'OPEN' && myOrder !== null && orderOf(dep) !== null && orderOf(dep) > myOrder) later.push(`#${d} (${orderOf(dep)})`)
+    // A Claude issue behind a Codex one waits on the owner: Claude sessions never take a codex issue.
+    if (dep && dep.state === 'OPEN' && codexOwned(dep) && !codexOwned(issue)) codexDeps.push(`#${d}`)
   }
+  if (codexDeps.length) decide.push(`${ref(issue)}: waits on ${codexDeps.join(', ')}, which Codex owns (the codex label). The Claude worker can't start it until Codex finishes or you move the label.`)
   if (later.length) decide.push(`${ref(issue)} (build order ${myOrder}) depends on ${later.join(', ')}, which come later. Move one side.`)
   for (const d of b.blocked) {
     const dep = byNumber.get(d)
@@ -144,7 +149,11 @@ for (const issue of issues) {
   }
   if (issue.labels.includes('lore') && !b.lore) write.push(`${ref(issue)}: labelled \`lore\` with no **Lore:** line saying which entry it comes from.`)
 }
-if (missingSections.length) write.push(`${missingSections.length} open issues lack sections of the feature template, so a builder would have to guess (rewrite each before it is built; references/issue-shape.md): ${missingSections.join(', ')}.`)
+// A brief is rewritten when its outcome is next, not before: the code it describes moves until then.
+const missingNow = missingSections.filter((m) => m.version === 'v1')
+const missingLater = missingSections.length - missingNow.length
+if (missingNow.length) write.push(`${missingNow.length} open v1 issues lack sections of the feature template, so a builder would have to guess (rewrite each before it is built; references/issue-shape.md): ${missingNow.map((m) => m.text).join(', ')}.`)
+if (missingLater) ok.push(`${missingLater} v1.1 and Later issues lack sections; rewrite each when its outcome is next (audit.mjs --json lists them)`)
 if (closedOpenBoxes.length) write.push(`${closedOpenBoxes.length} closed issues still have open "Done when" boxes (tick what is met, or comment what was left out and where it went): ${closedOpenBoxes.join(', ')}.`)
 if (loreLines) ok.push(`${loreLines} issue${loreLines > 1 ? 's carry' : ' carries'} a Lore line`)
 const closedOffBoard = issues.filter((i) => i.state === 'CLOSED' && !itemByNumber.has(i.number)).length
@@ -234,9 +243,10 @@ const head = `# Planning audit, ${new Date().toISOString().slice(0, 16).replace(
 const summary = `Project ${project.items.length} items (${itemByNumber.size} issues, ${drafts.length} drafts). Issues ${issues.length} (${openIssues} open). Milestones ${milestones.length} (${milestones.filter((m) => m.state === 'OPEN').length} open). Open PRs ${openPulls.length}.${names.length ? '' : ' (No owner name in profile.local.json or git config, so the owner-name check was skipped.)'}`
 
 if (flags.json) {
-  console.log(JSON.stringify({ summary, fix: fix.map((f) => f.text), decide, write, lore, tidy, ok }, null, 2))
+  console.log(JSON.stringify({ summary, fix: fix.map((f) => f.text), decide, write, lore, tidy, ok, laterRewrites: missingSections.filter((m) => m.version !== 'v1').map((m) => m.text) }, null, 2))
 } else {
-  const section = (title, list, note = '') => (list.length ? `\n## ${title} (${list.length})${note}\n\n${list.map((l) => `- ${l}`).join('\n')}\n` : '')
+  const shown = (list) => (flags.brief && list.length > 3 ? [...list.slice(0, 3), `… and ${list.length - 3} more (without --brief)`] : list)
+  const section = (title, list, note = '') => (list.length ? `\n## ${title} (${list.length})${note}\n\n${shown(list).map((l) => `- ${l}`).join('\n')}\n` : '')
   console.log(head + '\n\n' + summary + '\n' +
     section('Fix now', fix.map((f) => f.text), flags.fix ? '' : ' — `audit.mjs --fix` applies these') +
     section('Decide (the owner)', decide) +

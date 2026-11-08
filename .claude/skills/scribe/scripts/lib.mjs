@@ -2,7 +2,8 @@
 // goes through `gh`, so the same login and scopes apply as in a terminal. Works from the main
 // checkout or any of its worktrees.
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -25,6 +26,48 @@ export function sh(cmd, args, opts = {}) {
 }
 export const gh = (args, opts) => sh('gh', args, opts)
 export const ghJson = (args, opts) => JSON.parse(gh(args, opts) || 'null')
+
+// ---------------------------------------------------------------- the read cache
+//
+// audit, board, pulse and file each read the same Project, issues, milestones and PRs, and a
+// planning session runs several of them in a row. Every read below is cached on disk for a few
+// minutes (SCRIBE_CACHE_SECONDS, default 240; 0 turns it off; --fresh on any script reads anew),
+// and every write through this file clears it, so a script never reads what it has just changed
+// as stale. A full fetch is about six gh calls and a few seconds; a cached one is none.
+
+const CACHE_DIR = join(tmpdir(), 'silas-scribe-cache')
+const CACHE_SECONDS = Number(process.env.SCRIBE_CACHE_SECONDS ?? 240)
+let fresh = process.argv.includes('--fresh') || process.env.SCRIBE_FRESH === '1'
+
+/** Reads the key from the cache when it is younger than the TTL, else calls load and stores it. */
+export function cached(key, load) {
+  const file = join(CACHE_DIR, key + '.json')
+  if (!fresh && CACHE_SECONDS > 0) {
+    try {
+      if ((Date.now() - statSync(file).mtimeMs) / 1000 < CACHE_SECONDS) return JSON.parse(readFileSync(file, 'utf8'))
+    } catch {
+      // no cache, or an unreadable one: load
+    }
+  }
+  const value = load()
+  try {
+    mkdirSync(CACHE_DIR, { recursive: true })
+    writeFileSync(file, JSON.stringify(value))
+  } catch {
+    // a cache that can't be written costs nothing
+  }
+  return value
+}
+
+/** Forgets every cached read; every write below calls it. */
+export function clearCache() {
+  try {
+    rmSync(CACHE_DIR, { recursive: true, force: true })
+  } catch {
+    // nothing cached
+  }
+  fresh = true
+}
 
 /** The main checkout's root, even when run inside a worktree: where worktrees, branches and profile.local.json are. */
 export function repoRoot() {
@@ -64,7 +107,8 @@ const ITEMS_QUERY = `query($login: String!, $number: Int!, $after: String) {
         } } } } } }`
 
 /** Every item of the Project, with its fields and what it points at. */
-export function fetchProject() {
+export const fetchProject = () => cached('project', fetchProjectLive)
+function fetchProjectLive() {
   const items = []
   let after = null
   let projectId = null
@@ -108,7 +152,8 @@ export function fetchProject() {
 }
 
 /** The Project's fields: name → { id, options: { name → option id } | null }. */
-export function fetchFields() {
+export const fetchFields = () => cached('fields', fetchFieldsLive)
+function fetchFieldsLive() {
   const data = ghJson(['project', 'field-list', String(PROJECT_NUMBER), '--owner', OWNER, '--format', 'json'])
   const fields = {}
   for (const f of data.fields) {
@@ -126,6 +171,7 @@ export function optionName(field, value) {
 }
 
 export function setField(projectId, itemId, field, value) {
+  clearCache()
   const base = ['project', 'item-edit', '--project-id', projectId, '--id', itemId, '--field-id', field.id]
   if (field.options) {
     const name = optionName(field, value)
@@ -138,17 +184,20 @@ export function setField(projectId, itemId, field, value) {
 }
 
 export function addItem(url) {
+  clearCache()
   return gh(['project', 'item-add', String(PROJECT_NUMBER), '--owner', OWNER, '--url', url, '--format', 'json', '--jq', '.id'])
 }
 
 export function createDraft(title, body) {
+  clearCache()
   return gh(['project', 'item-create', String(PROJECT_NUMBER), '--owner', OWNER, '--title', title, '--body', body, '--format', 'json', '--jq', '.id'])
 }
 
 // ---------------------------------------------------------------- the repo on GitHub
 
 /** Every issue (not PRs), open and closed. */
-export function fetchIssues() {
+export const fetchIssues = () => cached('issues', fetchIssuesLive)
+function fetchIssuesLive() {
   const pages = ghJson(['api', `repos/${REPO}/issues?state=all&per_page=100`, '--paginate', '--slurp'])
   return pages
     .flat()
@@ -165,7 +214,8 @@ export function fetchIssues() {
     }))
 }
 
-export function fetchMilestones() {
+export const fetchMilestones = () => cached('milestones', fetchMilestonesLive)
+function fetchMilestonesLive() {
   return ghJson(['api', `repos/${REPO}/milestones?state=all&per_page=100`]).map((m) => ({
     number: m.number,
     title: m.title,
@@ -178,14 +228,16 @@ export function fetchMilestones() {
   }))
 }
 
-export function fetchPulls(state, limit = 200) {
+export const fetchPulls = (state, limit = 200) => cached('pulls-' + state + '-' + String(limit), () => fetchPullsLive(state, limit))
+function fetchPullsLive(state, limit) {
   return ghJson(['pr', 'list', '--repo', REPO, '--state', state, '--limit', String(limit), '--json', 'number,title,headRefName,isDraft,closingIssuesReferences,url,state,createdAt,mergedAt']).map((p) => ({
     ...p,
     closes: (p.closingIssuesReferences ?? []).map((r) => r.number),
   }))
 }
 
-export function fetchLabels() {
+export const fetchLabels = () => cached('labels', fetchLabelsLive)
+function fetchLabelsLive() {
   return ghJson(['label', 'list', '--repo', REPO, '--limit', '200', '--json', 'name']).map((l) => l.name)
 }
 
@@ -218,6 +270,8 @@ export function versionOf(issue) {
 }
 /** A `later` or `parked` issue: in its outcome, but not part of its "done when". */
 export const isDeferred = (issue) => (issue.labels ?? []).some((l) => l === 'later' || l === 'parked')
+/** Codex owns the issue (AGENTS.md, "Codex one-offs"): only these two labels say so; codex-safe is advisory. */
+export const codexOwned = (issue) => (issue.labels ?? []).some((l) => l === 'codex' || l === 'codex: claimed')
 
 // ---------------------------------------------------------------- the repo on disk
 
@@ -355,7 +409,32 @@ export function readBody(body) {
   }
 }
 
-/** Command-line flags: `--name value` and `--flag`; the rest are positional. */
+/** A draft file: front matter (key: value lines between ---), then the body. Quotes around a value are dropped. */
+export function parseDraft(src) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(src)
+  if (!m) return { meta: {}, body: src }
+  const meta = {}
+  for (const line of m[1].split('\n')) {
+    const kv = /^([\w ]+):\s*(.*)$/.exec(line)
+    if (kv) meta[kv[1].trim().toLowerCase()] = kv[2].trim().replace(/^(["'])(.*)\1$/, '$2')
+  }
+  return { meta, body: m[2] }
+}
+
+/** The text of one bold section of an issue body ("What exists today"), up to the next bold heading. */
+export function sectionText(body, name) {
+  const lines = (body ?? '').split('\n')
+  const start = lines.findIndex((l) => new RegExp('^\\*\\*' + name).test(l))
+  if (start < 0) return ''
+  const out = []
+  for (const l of lines.slice(start + 1)) {
+    if (/^\*\*[A-Z][^\n]*\*\*\s*$/.test(l)) break
+    out.push(l)
+  }
+  return out.join('\n')
+}
+
+/** Command-line flags: --name value and --flag; the rest are positional. --fresh belongs to the cache. */
 export function parseArgs(argv, flagsWithValues) {
   const flags = {}
   const rest = []
@@ -366,6 +445,7 @@ export function parseArgs(argv, flagsWithValues) {
       continue
     }
     const name = a.slice(2)
+    if (name === 'fresh') continue
     if (flagsWithValues.includes(name)) flags[name] = argv[++i]
     else flags[name] = true
   }
