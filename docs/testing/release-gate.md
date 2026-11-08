@@ -70,5 +70,6 @@ v1 is the candidate the owner tests hands-on for about a week, then the fixes th
 - [ ] O2: a first real backup verified, the recovery key checked, one reboot survived.
 - [ ] O4: the doorbell-after-dark automation seen to run on the real doorbell.
 - [ ] O3's built part: Silas on the small model within the daily cap; the owner has said whether the remaining O3 pieces start.
+- [ ] O12: the desktop as one scene, used for a few days: the gate bottom left, the chosen glance slots, one focused portal at a time, every hub page reached through the gate.
 
 **Release:** the staged build of the release commit, its install line, the rollback note, and the list of S3 bugs moved to v1.1, all in the release report.

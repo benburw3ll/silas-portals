@@ -22,3 +22,13 @@ Summons produced: none yet. Open questions are in [README.md](README.md), sectio
 - The README goblin art stays until there is a new art issue.
 
 Summons produced: none yet. The nothing-in-v1 rule holds: none of these is a requirement of the plan.
+
+## 2026-11-08: The Watchtower shows its face on the desktop
+
+- The Patron's call, confirmed the same day: the brain hub is the **Overlord Watchtower**. It replaces "Overlord Tower" (2026-11-07). Story name only; "hub" stays the system term, and the entered hub's heading carries the name.
+- The desktop is one scene, not a stack of widget windows: the gate stands at the foot of the tower, bottom left, modest and ornate, and never grows into a dashboard. The rings hang around it as orbs; the ones the Patron equips are in reach, the rest wait in the tower's collection, and a tenth or a twentieth ring joins the collection without crowding the desk.
+- The **watchposts** are the few lookouts above the gate, and the Patron chooses what each one watches. Nothing claims a watchpost on its own.
+- Through the gate lies the Watchtower itself: every room the hub has today (the widgets, usage, the contraptions, Silas, settings, the design gallery). How the rooms stay usable behind a modest gate is for the Patron to see and choose before the stones are laid.
+- The mood: blackened iron, aged brass, violet energy, ember-red branching circuits, relays and truth tables, and Silas small and busy at his AND/OR/IF-THEN bench inside the gate. Wicked, clever and playful; never horror, and never dark about the Patron's body, money or habits.
+
+Summons produced: the O12 milestone and #385 to #395. The plain spec is [docs/design/desktop-scene.md](../design/desktop-scene.md); this entry is its lore line.
