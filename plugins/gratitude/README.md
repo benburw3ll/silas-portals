@@ -7,6 +7,16 @@ A daily gratitude journal, ported from v0.1's gratitude widget:
 - a random day from the past, and the countdown to the next day;
 - "Reflect on my journey": Claude reflects on the journal. It runs once a day after the third entry, or when asked.
 
+## The widget
+
+The look is `docs/design/v1-screens.md`, section 2 (#363). It reads the same all day:
+
+- **Header:** the title is always "Gratitude"; the status line is the weekday and the day's count ("Wednesday · 1 of 3 today"); a chip on the right holds the streak ("23 days", good when above zero).
+- **Body:** three prompt blocks, each with a thin rule on its left (good once answered, info while open), the prompt in one line and, under it, the saved entry as text (a click rewrites it, which saves a correction) or a box with a ✓ to answer it. The blocks stay the same once the day is done.
+- **Reflect:** "Reflect on my journey", the view's one primary button, with "Reflecting…" and "Your reflection is ready"; the reflection opens under it.
+- **More:** a folded line at the bottom with the tracker's counts (lists, things, full days), "A day from the past" and the countdown to the next day.
+- **Compact line:** today's entries ("1 of 3") and the streak ("23-day streak", or "Start today's three"); "--" and "No data yet" before the first entry.
+
 It uses the Glass family. The entries are deeply personal: they reach the widget, the assistant and, bounded, the reflection, never the logs.
 
 ## Data and exports
