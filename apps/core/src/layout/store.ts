@@ -8,6 +8,8 @@ import { z } from 'zod'
 import type { Db } from '../db/client.ts'
 import { layoutLocks, layoutPositions, settings } from '../db/schema/core.ts'
 import {
+  BeltOrder,
+  BeltRow,
   Cluster,
   type Clusters,
   clusterOf,
@@ -16,17 +18,26 @@ import {
   Coordinate,
   DEFAULT_COMPACT,
   DEFAULT_DOCK,
+  DEFAULT_SCENE,
   Dock,
+  Focus,
+  FocusOpen,
+  Gate,
   Key,
   MAX_WIDGETS,
   Monitors,
   MonitorsReport,
   Order,
+  type Scene,
+  type ScenePart,
+  SceneMode,
   Size,
   type Sizes,
+  SlotView,
+  Slots,
   WidgetId,
 } from './settings.ts'
-import { tidy, type TidyResult } from './tidy.ts'
+import { tidy, tidyOrder, type TidyResult } from './tidy.ts'
 
 export { WidgetId } from './settings.ts'
 
@@ -50,7 +61,23 @@ export interface WidgetLayout {
 export const LOCKED_BY_DEFAULT = true
 
 const OWNER = 'layout'
-type SettingKey = 'dock' | 'clusters' | 'monitors' | 'sizes' | 'order' | 'compact'
+type SettingKey =
+  | 'dock'
+  | 'clusters'
+  | 'monitors'
+  | 'sizes'
+  | 'order'
+  | 'compact'
+  | 'scene.mode'
+  | 'scene.gate'
+  | 'scene.belt'
+  | 'scene.slots'
+  | 'scene.focus'
+
+/** A PATCH of a scene part: the fields given replace the saved ones, the rest stay. */
+export const GatePatch = Gate.partial()
+export const BeltPatch = BeltRow.partial()
+export const SlotsPatch = Slots.partial()
 
 /** A value that doesn't fit the store: the message says why. */
 export class LayoutError extends Error {
@@ -124,6 +151,57 @@ const readOrder = (raw: unknown): string[] => {
   const parsed = Order.safeParse(raw)
   return parsed.success ? parsed.data : []
 }
+
+// --- The scene's rows (#387), each read field by field: a field that doesn't fit (a row from an
+// older build, junk) reads as its default and never takes the others with it.
+
+const fields = (raw: unknown): Record<string, unknown> =>
+  typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {}
+
+function field<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
+  const parsed = schema.safeParse(value)
+  return parsed.success ? parsed.data : fallback
+}
+
+const readMode = (raw: unknown): SceneMode => field(SceneMode, raw, DEFAULT_SCENE.mode)
+
+const readGate = (raw: unknown): Gate => {
+  const row = fields(raw)
+  const d = DEFAULT_SCENE.gate
+  return {
+    monitor: field(Gate.shape.monitor, row.monitor, d.monitor),
+    corner: d.corner,
+    idleSize: field(Gate.shape.idleSize, row.idleSize, d.idleSize),
+    entryScale: field(Gate.shape.entryScale, row.entryScale, d.entryScale),
+  }
+}
+
+const readBelt = (raw: unknown): BeltRow => {
+  const row = fields(raw)
+  return {
+    limit: field(BeltRow.shape.limit, row.limit, DEFAULT_SCENE.belt.limit),
+    order: field(BeltOrder.nullable(), row.order, null),
+  }
+}
+
+/** Exactly `count` entries: the saved ones in place, padded with empty slots or cut. */
+const fitViews = (views: readonly (SlotView | null)[], count: number): (SlotView | null)[] =>
+  Array.from({ length: count }, (_, i) => views[i] ?? null)
+
+const readSlots = (raw: unknown): Slots => {
+  const row = fields(raw)
+  const count = field(Slots.shape.count, row.count, DEFAULT_SCENE.slots.count)
+  const saved = Array.isArray(row.views) ? row.views : []
+  // An entry that doesn't fit reads as an empty slot; the others keep their place.
+  const views = saved.slice(0, count).map((v) => field(SlotView.nullable(), v, null))
+  return { count, views: fitViews(views, count) }
+}
+
+const readFocus = (raw: unknown): Focus => ({
+  open: field(FocusOpen, fields(raw).open, DEFAULT_SCENE.focus.open),
+})
 
 export class LayoutStore {
   readonly #db: Db
@@ -323,6 +401,102 @@ export class LayoutStore {
     return this.#run((tx) => readOrder(readSync(tx, 'order')))
   }
 
+  // --- The desktop scene (#387, ADR-0030). None of it touches the places, locks, dock, clusters,
+  // compact or tidy rows, so `windows` mode reads and writes exactly as before in either mode.
+
+  /**
+   * The scene as a reader gets it. `portals` are the portals on in this core that have a widget:
+   * only they appear in the belt, in the saved order, else the order tidy uses (cluster, the last
+   * tidy, name), cut to the limit. The saved order itself is kept whole, so raising the limit
+   * brings orbs back.
+   */
+  scene(portals: readonly string[]): Promise<Scene> {
+    return this.#run((tx) => {
+      const belt = readBelt(readSync(tx, 'scene.belt'))
+      const on = new Set(portals)
+      const order =
+        belt.order ??
+        tidyOrder(
+          portals,
+          readMap(Cluster, readSync(tx, 'clusters')),
+          readOrder(readSync(tx, 'order')),
+        )
+      return {
+        mode: readMode(readSync(tx, 'scene.mode')),
+        gate: readGate(readSync(tx, 'scene.gate')),
+        belt: { limit: belt.limit, order: order.filter((w) => on.has(w)).slice(0, belt.limit) },
+        slots: readSlots(readSync(tx, 'scene.slots')),
+        focus: readFocus(readSync(tx, 'scene.focus')),
+      }
+    })
+  }
+
+  /** `windows` or `scene`; a running core restarts to apply it (layout/scene.ts). */
+  setMode(mode: unknown, at = new Date()): Promise<SceneMode> {
+    return this.#run((tx) => {
+      const value = check(SceneMode, mode)
+      writeSync(tx, 'scene.mode', value, at.toISOString())
+      return value
+    })
+  }
+
+  /**
+   * Merges the fields given into the saved gate. A monitor is "primary" or a key from the shell's
+   * last report (never a name); any other key is refused, writing nothing.
+   */
+  setGate(patch: unknown, at = new Date()): Promise<Gate> {
+    return this.#run((tx) => {
+      const p = check(GatePatch, patch)
+      if (p.monitor !== undefined && p.monitor !== 'primary') {
+        const keys = readMonitors(readSync(tx, 'monitors'))?.monitors.map((m) => m.key) ?? []
+        if (!keys.includes(p.monitor)) {
+          throw new LayoutError('Layout setting: not a monitor the shell last reported.')
+        }
+      }
+      const value = check(Gate, { ...readGate(readSync(tx, 'scene.gate')), ...p })
+      writeSync(tx, 'scene.gate', value, at.toISOString())
+      return value
+    })
+  }
+
+  /** Merges the limit or the order given; an order of null goes back to the derived one. */
+  setBelt(patch: unknown, at = new Date()): Promise<BeltRow> {
+    return this.#run((tx) => {
+      const value = check(BeltRow, {
+        ...readBelt(readSync(tx, 'scene.belt')),
+        ...check(BeltPatch, patch),
+      })
+      writeSync(tx, 'scene.belt', value, at.toISOString())
+      return value
+    })
+  }
+
+  /**
+   * A new count alone pads the saved views with empty slots or cuts them; views given must be
+   * exactly the count. A view whose portal is off is kept (the scene shows it as off).
+   */
+  setSlots(patch: unknown, at = new Date()): Promise<Slots> {
+    return this.#run((tx) => {
+      const p = check(SlotsPatch, patch)
+      const current = readSlots(readSync(tx, 'scene.slots'))
+      const count = p.count ?? current.count
+      if (p.views !== undefined && p.views.length !== count) {
+        throw new LayoutError(`Layout setting: ${String(count)} slots need ${String(count)} views.`)
+      }
+      const value = check(Slots, { count, views: p.views ?? fitViews(current.views, count) })
+      writeSync(tx, 'scene.slots', value, at.toISOString())
+      return value
+    })
+  }
+
+  setFocus(focus: unknown, at = new Date()): Promise<Focus> {
+    return this.#run((tx) => {
+      const value = check(Focus, focus)
+      writeSync(tx, 'scene.focus', value, at.toISOString())
+      return value
+    })
+  }
+
   /**
    * Tidies the given widgets (default: every widget with a reported size) for the setup the shell
    * last reported, and saves every place and the order. It reads and writes in one transaction, so
@@ -363,5 +537,32 @@ export class LayoutStore {
       writeSync(tx, 'order', order.slice(0, MAX_WIDGETS), updatedAt)
       return result
     })
+  }
+}
+
+const ModeBody = z.strictObject({ mode: SceneMode })
+
+/**
+ * One scene part from a PATCH body or `cli layout scene set <part> <json>`: the same schemas
+ * either way, so neither can save what the other refuses. The mode's body is `{ mode }`.
+ * Rejects with a LayoutError, writing nothing, on a value that doesn't fit.
+ */
+export function setScenePart(
+  store: LayoutStore,
+  part: ScenePart,
+  body: unknown,
+  at = new Date(),
+): Promise<unknown> {
+  switch (part) {
+    case 'mode':
+      return Promise.resolve().then(() => store.setMode(check(ModeBody, body).mode, at))
+    case 'gate':
+      return store.setGate(body, at)
+    case 'belt':
+      return store.setBelt(body, at)
+    case 'slots':
+      return store.setSlots(body, at)
+    case 'focus':
+      return store.setFocus(body, at)
   }
 }
