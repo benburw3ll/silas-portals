@@ -1,15 +1,18 @@
-// WHOOP's widget, laid out as v0.1's: a status line, the recovery, strain and sleep dials, a line
-// of HRV, resting heart rate, SpO2 and skin temperature, and the last 7 days (recovery bars by
-// zone, with the strain line). Without a WHOOP sign-in it shows Connect instead.
-import { useAction, useConnection, useQuery } from '@silas/sdk/react'
+// WHOOP's widget in the glass family (#360, docs/design/v1-screens.md section 2): the status line,
+// the recovery, strain and sleep dials with one sub each, the recovery bars of the last 7 days,
+// and a folded "More" line with resting heart rate, SpO2, skin temperature and Refresh now. The
+// compact line is the recovery, with strain and sleep. Without a WHOOP sign-in it shows Connect.
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
-  ComboChart,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
   Dial,
   formatAge,
   StaleBadge,
   WidgetFrame,
+  type CompactLine,
   type Tone,
 } from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
@@ -20,6 +23,9 @@ type View = z.output<typeof Dashboard>
 type Snap = NonNullable<View['snapshot']>
 type Good = Extract<Snap, { status: 'ok' }>
 
+/** The widget's content width: the column's, as most widgets. */
+export const WIDTH = 340
+
 /** v0.1's recovery zones: green from 67, yellow from 34, red below. */
 export function recoveryTone(score: number | null): Tone {
   if (score === null) return 'neutral'
@@ -27,40 +33,59 @@ export function recoveryTone(score: number | null): Tone {
   if (score >= 34) return 'warn'
   return 'bad'
 }
-const zoneWord = (score: number | null) =>
-  score === null ? 'no data' : score >= 67 ? 'green' : score >= 34 ? 'yellow' : 'red'
 
 const n = (v: number | null, digits: number) => (v === null ? '--' : v.toFixed(digits))
+const pct = (v: number | null) => (v === null ? '--' : `${v.toFixed(0)}%`)
 
-/** 7.12 h as "7:07 h", as v0.1 shows hours slept. */
+/** 7.7 h as "7h 42m", as the design shows hours slept. */
 export function hoursText(hours: number | null): string {
-  if (hours === null) return ''
+  if (hours === null) return '--'
   let h = Math.floor(hours)
   let m = Math.round((hours - h) * 60)
   if (m === 60) {
     h += 1
     m = 0
   }
-  return `${String(h)}:${String(m).padStart(2, '0')} h`
+  return `${String(h)}h ${String(m).padStart(2, '0')}m`
 }
 
 /** The data to draw: the snapshot, or the last good one while WHOOP can't be reached. */
 const shown = (s: Snap | null): Good | null =>
   s === null ? null : s.status === 'ok' ? s : 'last_good' in s ? (s.last_good ?? null) : null
 
-const statusLine = (view: View, now: number): { text: string; tone: Tone } => {
-  const s = view.snapshot
-  if (s === null) {
-    return { text: 'Loading…', tone: 'neutral' }
+const needsSignIn = (view: View) =>
+  view.snapshot === null || !view.connected || view.snapshot.status === 'not_connected'
+
+/** "7:05 AM" in the owner's time zone, with the weekday when it wasn't today. */
+function syncedText(at: string, now: number, timeZone: string | undefined): string {
+  try {
+    return syncedIn(at, now, timeZone === undefined ? {} : { timeZone })
+  } catch {
+    // A time zone the browser doesn't know: the machine's own, rather than no widget.
+    return syncedIn(at, now, {})
   }
-  if (s.status === 'reauth_needed') return { text: '● Login expired: reconnect', tone: 'warn' }
-  if (!view.connected || s.status === 'not_connected') {
+}
+
+function syncedIn(at: string, now: number, zone: { timeZone?: string }): string {
+  const t = new Date(at)
+  const time = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...zone })
+  const day = (d: Date) => d.toLocaleDateString('en-CA', zone)
+  if (day(t) === day(new Date(now))) return `Synced at ${time}`
+  return `Synced ${t.toLocaleDateString('en-US', { weekday: 'short', ...zone })} at ${time}`
+}
+
+const statusLine = (
+  view: View,
+  now: number,
+  timeZone: string | undefined,
+): { text: string; tone: Tone | null } => {
+  const s = view.snapshot
+  if (s?.status === 'reauth_needed') return { text: '● Login expired: reconnect', tone: 'warn' }
+  if (!view.connected || s?.status === 'not_connected') {
     return { text: '● Connect WHOOP to see your data', tone: 'warn' }
   }
-  if (s.status === 'ok') {
-    const age = formatAge(now - Date.parse(s.updated_at))
-    return { text: `✓ Updated ${age === 'just now' ? age : `${age} ago`}`, tone: 'good' }
-  }
+  if (s === null) return { text: 'Loading…', tone: null }
+  if (s.status === 'ok') return { text: syncedText(s.updated_at, now, timeZone), tone: null }
   const good = shown(s)
   if (good === null) return { text: "● Can't reach WHOOP: retrying", tone: 'neutral' }
   return {
@@ -69,7 +94,33 @@ const statusLine = (view: View, now: number): { text: string; tone: Tone } => {
   }
 }
 
+/** The one line (#295): the recovery, then strain and sleep, or the state when there is none. */
+function compactLine(view: View | undefined, offline: boolean): CompactLine {
+  const state = (key: keyof typeof COMPACT_STATE_TEXT): CompactLine => ({
+    value: '--',
+    state: COMPACT_STATE_TEXT[key],
+    tone: COMPACT_STATE_TONE[key],
+  })
+  if (offline) return state('offline')
+  if (view === undefined) return state('empty')
+  if (needsSignIn(view) || view.snapshot?.status === 'reauth_needed') return state('needsSetup')
+  const data = shown(view.snapshot)
+  if (data === null) return state('failing')
+  const r = data.recovery.score
+  return {
+    value: pct(r),
+    state: `${n(data.strain.day_strain, 1)} · ${hoursText(data.sleep.hours_slept)}`,
+    tone: recoveryTone(r),
+  }
+}
+
 const row: CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)' }
+const heading: CSSProperties = {
+  margin: '10px 2px 4px',
+  fontSize: 11,
+  fontWeight: 700,
+  color: 'var(--wb-text-secondary)',
+}
 const info: CSSProperties = {
   margin: '6px 2px 0',
   fontFamily: 'var(--wb-font-number)',
@@ -78,7 +129,7 @@ const info: CSSProperties = {
 }
 const note: CSSProperties = { margin: '6px 2px 0', fontSize: 11, color: 'var(--wb-text-muted)' }
 
-/** The time, ticking every 30 seconds, for "Updated N min ago". */
+/** The time, ticking every 30 seconds, for the status line. */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -95,21 +146,23 @@ function useNow(): number {
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
+  const owner = useOwner()
   const view = query.data
   const now = useNow()
-  const status = view === undefined ? null : statusLine(view, now)
+  const status = view === undefined ? null : statusLine(view, now, owner?.timeZone)
   const data = view === undefined ? null : shown(view.snapshot)
-  const signIn =
-    view !== undefined &&
-    (view.snapshot === null || !view.connected || view.snapshot.status === 'not_connected')
+  const signIn = view !== undefined && needsSignIn(view)
   return (
     <WidgetFrame
-      family="panel"
+      family="glass"
       title="WHOOP"
-      width={300}
+      width={WIDTH}
+      compact={compactLine(view, offline)}
       subtitle={
         status === null ? (
           'Loading…'
+        ) : status.tone === null ? (
+          status.text
         ) : (
           <span style={{ color: `var(--wb-tone-${status.tone}-to)` }}>{status.text}</span>
         )
@@ -125,7 +178,7 @@ export default function Widget() {
       {query.error !== null && <p role="alert">{query.error.message}</p>}
       {signIn && <ConnectCard />}
       {data !== null && !signIn && <Body data={data} />}
-      {view !== undefined && !signIn && <Footer />}
+      {view !== undefined && !signIn && <More data={data} />}
     </WidgetFrame>
   )
 }
@@ -134,56 +187,142 @@ function Body({ data }: { data: Good }) {
   const r = data.recovery.score
   const strain = data.strain.day_strain
   const sleep = data.sleep.performance_pct
-  const { recovery: rec } = data
   return (
     <>
-      <Card>
-        <div style={row}>
-          <Dial
-            label="Recovery"
-            fraction={r === null ? null : r / 100}
-            display={r === null ? '--' : `${r.toFixed(0)}%`}
-            tone={recoveryTone(r)}
-            sub={zoneWord(r)}
-          />
-          <Dial
-            label="Strain"
-            fraction={strain === null ? null : strain / 21}
-            display={n(strain, 1)}
-            tone="info"
-            sub="of 21"
-          />
-          <Dial
-            label="Sleep"
-            fraction={sleep === null ? null : sleep / 100}
-            display={sleep === null ? '--' : `${sleep.toFixed(0)}%`}
-            tone="info"
-            sub={hoursText(data.sleep.hours_slept)}
-          />
-        </div>
-      </Card>
-      <p style={info}>
-        {`HRV ${n(rec.hrv_ms, 0)} ms · RHR ${n(rec.resting_hr, 0)} bpm · SpO2 ${n(rec.spo2, 0)}% · Skin ${n(rec.skin_temp_c, 1)}°C`}
-      </p>
-      <Card title="Last 7 days">
-        <ComboChart
-          days={data.history.map((d) => ({
-            label: d.weekday,
-            bar: d.recovery,
-            tone: recoveryTone(d.recovery),
-            line: d.strain,
-            title: `${d.weekday} ${d.date}: recovery ${n(d.recovery, 0)}%, strain ${n(d.strain, 1)}`,
-          }))}
-          slots={7}
-          label="Recovery and strain over the last 7 days"
-          emptyText="No history yet"
-          barMax={100}
-          barTicks={[0, 50, 100]}
-          lineMax={21}
-          lineTicks={[0, 7, 14, 21]}
+      <div style={row}>
+        <Dial
+          label="Recovery"
+          fraction={r === null ? null : r / 100}
+          display={pct(r)}
+          tone={recoveryTone(r)}
+          sub={`HRV ${n(data.recovery.hrv_ms, 0)} ms`}
         />
-      </Card>
+        <Dial
+          label="Strain"
+          fraction={strain === null ? null : strain / 21}
+          display={n(strain, 1)}
+          tone="info"
+          sub="of 21"
+        />
+        <Dial
+          label="Sleep"
+          fraction={sleep === null ? null : sleep / 100}
+          display={pct(sleep)}
+          tone="info"
+          sub={hoursText(data.sleep.hours_slept)}
+        />
+      </div>
+      <p style={heading}>Recovery, last 7 days</p>
+      <RecoveryBars days={data.history} />
     </>
+  )
+}
+
+const SLOTS = 7
+const BARS_H = 86
+const VALUE_H = 12
+const LETTER_H = 13
+
+/**
+ * Each day's recovery as a bar in its zone's tone, the value above it and the weekday's first
+ * letter below; a day with no cycle is an empty slot. `BarChart` from @silas/ui draws one colour
+ * with an axis, so the widget draws these few bars itself, from the tone tokens.
+ */
+function RecoveryBars({ days }: { days: Good['history'] }) {
+  const shownDays = days.slice(-SLOTS)
+  const offset = SLOTS - shownDays.length
+  const slot = WIDTH / SLOTS
+  const barW = Math.min(22, slot - 12)
+  const ph = BARS_H - VALUE_H - LETTER_H
+  return (
+    <svg
+      width={WIDTH}
+      height={BARS_H}
+      viewBox={`0 0 ${String(WIDTH)} ${String(BARS_H)}`}
+      role="img"
+      aria-label="Recovery over the last 7 days"
+      style={{ display: 'block' }}
+    >
+      {shownDays.map((d, i) => {
+        const cx = slot * (i + offset) + slot / 2
+        const v = d.recovery
+        const h = v === null ? 0 : Math.max(2, (ph * Math.min(100, Math.max(0, v))) / 100)
+        const top = VALUE_H + ph - h
+        return (
+          <g key={d.date}>
+            {v !== null && (
+              <>
+                <text
+                  x={cx}
+                  y={top - 3}
+                  textAnchor="middle"
+                  style={{
+                    fill: 'var(--wb-text-secondary)',
+                    fontFamily: 'var(--wb-font-number)',
+                    fontSize: 9,
+                  }}
+                >
+                  {v.toFixed(0)}
+                </text>
+                <rect
+                  x={cx - barW / 2}
+                  y={top}
+                  width={barW}
+                  height={h}
+                  rx={2}
+                  data-tone={recoveryTone(v)}
+                  style={{ fill: `var(--wb-tone-${recoveryTone(v)})` }}
+                >
+                  <title>{`${d.weekday} ${d.date}: recovery ${v.toFixed(0)}%`}</title>
+                </rect>
+              </>
+            )}
+            <text
+              x={cx}
+              y={BARS_H - 2}
+              textAnchor="middle"
+              style={{
+                fill: 'var(--wb-text-muted)',
+                fontFamily: 'var(--wb-font-number)',
+                fontSize: 9,
+              }}
+            >
+              {d.weekday.slice(0, 1)}
+            </text>
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+/** The folded line: the rest of the night's numbers and Refresh now. */
+function More({ data }: { data: Good | null }) {
+  const now = useAction(refresh, { invalidates: [dashboard] })
+  const rec = data?.recovery
+  return (
+    <details style={{ marginTop: 8 }}>
+      <summary
+        style={{ cursor: 'pointer', fontSize: 11, fontWeight: 700, color: 'var(--wb-text-muted)' }}
+      >
+        More
+      </summary>
+      {rec !== undefined && (
+        <p style={info}>
+          {`RHR ${n(rec.resting_hr, 0)} bpm · SpO2 ${n(rec.spo2, 0)}% · Skin ${n(rec.skin_temp_c, 1)}°C`}
+        </p>
+      )}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+        <Button
+          disabled={now.isPending}
+          onClick={() => {
+            now.mutate({})
+          }}
+        >
+          {now.isPending ? 'Refreshing…' : 'Refresh now'}
+        </Button>
+      </div>
+    </details>
   )
 }
 
@@ -219,21 +358,5 @@ function ConnectCard() {
           : message}
       </p>
     </Card>
-  )
-}
-
-function Footer() {
-  const now = useAction(refresh, { invalidates: [dashboard] })
-  return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-      <Button
-        disabled={now.isPending}
-        onClick={() => {
-          now.mutate({})
-        }}
-      >
-        {now.isPending ? 'Refreshing…' : 'Refresh now'}
-      </Button>
-    </div>
   )
 }
