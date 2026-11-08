@@ -12,6 +12,16 @@ Habits the owner wants to quit or cut down on. The rule it supports: before each
 
 It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 
+## The widget
+
+- **The header:** "Quit That", the habits' names joined with " · ", and a chip with the longest streak ("28 days").
+- **A row per habit:** a glyph, the name and its limit ("≤ 2 a day", "Measuring, day 3 of 7"), the last 14 days as small bars on one scale (good at or under the day's limit, bad over it, today in info, empty before the first entry and the plan), today's count and its change ("1 under", "2 over", "at the limit", a tick at a goal of 0; nothing while measuring). The bars come from `quit-that.history`.
+- **A click on a row** opens today's card under it, one at a time: the verdict, the progress bar, the plan, the last use, **I want one** (the check-in) and ⚙ (the settings).
+- **The last row,** "Add a habit", opens the new habit form.
+- **The compact line:** the longest streak, and the first habit's count today ("Habit A · 3 today").
+
+**The streak** (`status.streakDays` in `quit-that.dashboard`) is the number of ended days in a row, up to today, at or under each day's limit. It is 0 while measuring, stops at a day over its limit, and doesn't count days before the plan started, so a new plan starts a new streak. Today counts once it ends.
+
 ## The step-down plan
 
 Each habit has a plan, worked out from the plan and the history alone (`server/plan.ts`):
@@ -68,7 +78,7 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.draftBenefits { habit }`                                 | Has Claude draft the benefits. Not a tool.                                                                                                                                                                                                                       |
 | `quit-that.freshTake { habit }`                                     | A fresh AI take, or a note. Not a tool.                                                                                                                                                                                                                          |
 | `quit-that.undo { entryId }`                                        | Removes an entry logged in the last 30 minutes. Not a tool.                                                                                                                                                                                                      |
-| `quit-that.dashboard {}`                                            | Everything the widget shows, with 14 days of counts per habit. Not a tool.                                                                                                                                                                                       |
+| `quit-that.dashboard {}`                                            | Everything the widget shows: 14 days of counts and `streakDays` per habit. Not a tool.                                                                                                                                                                           |
 | `quit-that.updated`                                                 | Sent on every change, with the habit's id and no names.                                                                                                                                                                                                          |
 | `quit-that.logged`                                                  | Named event (ADR-0026), not retained: a decision was logged (not again for a repeated check-in). `{ habitId, entryId, kind, day, at }`: the habit's id (never its name), the entry's id, `had` or `waited`, the owner's day it counts for, and when it happened. |
 

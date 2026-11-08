@@ -301,7 +301,13 @@ export const dashboard = defineAction({
     habits: z.array(
       z.object({
         habit: Habit,
-        status: Status,
+        status: Status.extend({
+          /**
+           * Ended days in a row, up to today, at or under each day's limit; 0 while measuring.
+           * Days before the plan started don't count, so a new plan starts a new streak.
+           */
+          streakDays: Count,
+        }),
         /** Uses on each of the last 14 days, oldest first, today last. */
         last14: z.array(Count),
       }),

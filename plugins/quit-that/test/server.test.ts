@@ -202,6 +202,34 @@ describe('history and the dashboard', () => {
     expect(d.habits[0]?.last14).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1])
     expect(d.habits[0]?.status.count).toBe(1)
   })
+
+  it('counts the streak: 0 while measuring, the ended days at or under the limit, 0 after one over', async () => {
+    const { call, make } = setup()
+    const at = (iso: string) => make(new Date(iso)).ctx
+    const streak = async (iso: string, name: string) =>
+      (await call(dashboard, {}, at(iso))).habits.find((h) => h.habit.name === name)?.status
+        .streakDays
+    await call(addHabit, { name: 'Habit A' })
+    await call(addHabit, { name: 'Habit B', plan: { startLimit: 3 } })
+    // Habit A measures its first week, however little it's used.
+    expect(await streak('2026-03-06T17:00:00Z', 'Habit A')).toBe(0)
+    // Habit B: no ended day yet on its first day.
+    expect(await streak('2026-03-03T17:00:00Z', 'Habit B')).toBe(0)
+    for (const iso of ['2026-03-03T15:00:00Z', '2026-03-03T16:00:00Z']) {
+      await call(log, { habit: 'Habit B' }, at(iso))
+    }
+    for (const iso of ['2026-03-04T15:00:00Z', '2026-03-04T16:00:00Z', '2026-03-04T17:00:00Z']) {
+      await call(log, { habit: 'Habit B' }, at(iso))
+    }
+    // Mar 3 under, Mar 4 at the limit, Mar 5 nothing: three days.
+    expect(await streak('2026-03-06T17:00:00Z', 'Habit B')).toBe(3)
+    for (const minute of ['00', '10', '20', '30']) {
+      await call(log, { habit: 'Habit B' }, at(`2026-03-06T15:${minute}:00Z`))
+    }
+    // Today being over doesn't end the streak until the day ends; then it starts again from 0.
+    expect(await streak('2026-03-06T18:00:00Z', 'Habit B')).toBe(3)
+    expect(await streak('2026-03-07T17:00:00Z', 'Habit B')).toBe(0)
+  })
 })
 
 describe('AI', () => {

@@ -1,18 +1,25 @@
-// Quit That's widget: one card per habit with today's count against the step-down limit, the last
-// use (ticking), a verdict and 14 days of history. "I want one" opens the check-in: where things
-// stand, the benefits of waiting (or a fresh AI take), then "Having one" or "I'll wait", with an
-// undo for a while. The gear edits a habit: name, Telegram aliases, plan, benefits, the fresh AI
-// switch, and archiving. + adds a habit, and has Claude draft its benefits.
+// Quit That's widget: a row per habit with its name and limit, the last 14 days as small bars,
+// today's count and its change against today's limit. A click on a row opens today's card under
+// it: the verdict, the progress bar, the plan, the last use (ticking), "I want one" and the gear.
+// "I want one" opens the check-in: where things stand, the benefits of waiting (or a fresh AI
+// take), then "Having one" or "I'll wait", with an undo for a while. The gear edits a habit: name,
+// Telegram aliases, plan, benefits, the fresh AI switch, and archiving. The last row adds a habit,
+// and has Claude draft its benefits. The header's chip and the compact line show the longest
+// streak of days at or under the limit.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
+  Chip,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
   ProgressBar,
   Sparkline,
   StaleBadge,
   Toggle,
   WidgetFrame,
+  type CompactLine,
   type Tone,
 } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react'
@@ -24,6 +31,7 @@ import {
   dashboard,
   draftBenefits,
   freshTake,
+  history,
   log,
   MAX_ALIASES,
   MAX_BENEFITS,
@@ -99,35 +107,191 @@ const splitAliases = (text: string) =>
     .map((a) => a.trim())
     .filter((a) => a !== '')
 
+/** "1 day", "28 days". */
+const daysText = (n: number) => (n === 1 ? '1 day' : `${String(n)} days`)
+
+/** The row's line under the name: "≤ 2 a day", "Measuring, day 3 of 7". */
+function rowLimit(s: StatusData): string {
+  if (s.plan.phase === 'measuring' || s.plan.limit === null) {
+    return `Measuring, day ${String(s.plan.measuringDay ?? 1)} of 7`
+  }
+  return `≤ ${String(s.plan.limit)} a day`
+}
+
+/** Today's count against today's limit: "1 under", "2 over", "at the limit", a tick; none while measuring. */
+function change(s: StatusData): { text: string; label: string; tone: Tone } | null {
+  const limit = s.plan.limit
+  if (s.plan.phase === 'measuring' || limit === null) return null
+  if (limit === 0 && s.count === 0) return { text: '✓', label: 'none today', tone: 'good' }
+  if (s.count < limit) {
+    const text = `${String(limit - s.count)} under`
+    return { text, label: text, tone: 'good' }
+  }
+  if (s.count > limit) {
+    const text = `${String(s.count - limit)} over`
+    return { text, label: text, tone: 'bad' }
+  }
+  return { text: 'at the limit', label: 'at the limit', tone: 'neutral' }
+}
+
+type HistoryDay = z.output<(typeof history)['output']>['habits'][number]['days'][number]
+
+const BARS = 14
+const BAR_H = 22
+const bars: CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-end',
+  gap: 2,
+  height: BAR_H,
+  flex: 'none',
+}
+
+/**
+ * The last 14 days as small bars on one scale: under or at the limit good, over it bad, today
+ * info, a day without a limit neutral. Days before the habit's first entry and its plan are empty.
+ */
+function DayBars({
+  name,
+  days,
+  planStart,
+}: {
+  name: string
+  days: readonly HistoryDay[]
+  planStart: string
+}) {
+  const last = days.slice(-BARS)
+  const firstEntry = last.find((d) => d.had > 0 || d.waited > 0)?.day
+  const firstDay = firstEntry !== undefined && firstEntry < planStart ? firstEntry : planStart
+  const scale = Math.max(1, ...last.map((d) => Math.max(d.had, d.limit ?? 0)))
+  const slots: (HistoryDay | null)[] = [
+    ...Array.from({ length: BARS - last.length }, () => null),
+    ...last.map((d) => (d.day < firstDay ? null : d)),
+  ]
+  return (
+    <span role="img" aria-label={`${name}: the last 14 days`} style={bars}>
+      {slots.map((d, i) => {
+        const today = i === BARS - 1
+        const tone: Tone | null =
+          d === null
+            ? null
+            : today
+              ? 'info'
+              : d.limit === null
+                ? 'neutral'
+                : d.had > d.limit
+                  ? 'bad'
+                  : 'good'
+        const height = d === null ? 2 : Math.max(2, Math.round((d.had / scale) * BAR_H))
+        return (
+          <span
+            key={i}
+            data-bar={tone ?? 'empty'}
+            title={
+              d === null
+                ? undefined
+                : `${shortDay(d.day)}: ${String(d.had)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
+            }
+            style={{
+              width: 4,
+              height,
+              borderRadius: 1,
+              background: tone === null ? 'var(--wb-track)' : `var(--wb-tone-${tone})`,
+            }}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
+const list: CSSProperties = {
+  listStyle: 'none',
+  margin: 0,
+  padding: 0,
+  background: 'var(--wb-card-bg)',
+  border: '1px solid var(--wb-card-border)',
+  borderRadius: 'var(--wb-card-radius)',
+  overflow: 'hidden',
+}
+const rowButton: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  width: '100%',
+  padding: '8px 10px',
+  border: 'none',
+  background: 'none',
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer',
+  minWidth: 0,
+}
+const tile: CSSProperties = {
+  flex: 'none',
+  width: 26,
+  height: 26,
+  borderRadius: '50%',
+  display: 'grid',
+  placeItems: 'center',
+  background: 'var(--wb-track)',
+  border: '1px solid var(--wb-track-border)',
+  fontWeight: 600,
+  fontSize: 12,
+}
+const nameCol: CSSProperties = { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }
+const ellipsis: CSSProperties = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+const countCol: CSSProperties = {
+  flex: 'none',
+  minWidth: 52,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-end',
+}
+
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const days = useQuery(history, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
   const data = query.data
-  const total = data?.habits.reduce((n, h) => n + h.status.count, 0) ?? 0
-  const waited = data?.habits.reduce((n, h) => n + h.status.waited, 0) ?? 0
+  const rows = data?.habits ?? []
+  const streak = Math.max(0, ...rows.map((r) => r.status.streakDays))
+  const first = rows[0]
+  // The compact line (#295): the longest streak, and the first habit's count today.
+  const compact: CompactLine = offline
+    ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+    : first === undefined
+      ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+      : {
+          value: daysText(streak),
+          state: `${first.habit.name} · ${String(first.status.count)} today`,
+          tone: streak > 0 ? 'good' : 'neutral',
+        }
+  const daysOf = (id: string) => days.data?.habits.find((h) => h.habitId === id)?.days ?? []
   return (
     <WidgetFrame
       family="glass"
       title="Quit That"
       width={340}
+      compact={compact}
       subtitle={
         data === undefined
           ? 'Loading…'
-          : data.habits.length === 0
+          : rows.length === 0
             ? 'Nothing tracked yet'
-            : `${String(total)} today · ${String(waited)} waited out`
+            : rows.map((r) => r.habit.name).join(' · ')
       }
       actions={
         <>
-          <Button
-            aria-label={adding ? 'Close the new habit form' : 'Add a habit'}
-            onClick={() => {
-              setAdding((a) => !a)
-            }}
-          >
-            {adding ? '×' : '+'}
-          </Button>
+          {rows.length > 0 && (
+            <Chip tone={streak > 0 ? 'good' : 'neutral'}>{daysText(streak)}</Chip>
+          )}
           <StaleBadge
             updatedAt={data === undefined ? null : new Date(data.updatedAt)}
             staleAfterMs={30 * 60_000}
@@ -137,25 +301,122 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {adding && (
-        <AddHabit
-          onDone={() => {
-            setAdding(false)
-          }}
-        />
-      )}
       {data?.habits.length === 0 && !adding && (
         <Card>
           <p style={{ margin: 0 }}>
-            Add something you want to quit or cut down on with <b>+</b>. Then check in here, or send
-            its name to the bot, before each one.
+            Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
+            here, or send its name to the bot, before each one.
           </p>
         </Card>
       )}
-      {data?.habits.map((r) => (
-        <HabitCard key={r.habit.id} data={r} />
-      ))}
+      {data !== undefined && (
+        <ul aria-label="Habits" style={list}>
+          {rows.map((r, i) => (
+            <li
+              key={r.habit.id}
+              style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
+            >
+              <HabitRow
+                data={r}
+                days={daysOf(r.habit.id)}
+                open={open === r.habit.id}
+                onToggle={() => {
+                  setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                }}
+              />
+              {open === r.habit.id && (
+                <div style={{ padding: '0 6px 6px' }}>
+                  <HabitCard data={r} />
+                </div>
+              )}
+            </li>
+          ))}
+          <li
+            style={rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
+          >
+            <button
+              type="button"
+              aria-expanded={adding}
+              style={rowButton}
+              onClick={() => {
+                setAdding((a) => !a)
+              }}
+            >
+              <span style={tile} aria-hidden>
+                {adding ? '×' : '+'}
+              </span>
+              <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
+            </button>
+            {adding && (
+              <div style={{ padding: '0 6px 6px' }}>
+                <AddHabit
+                  onDone={() => {
+                    setAdding(false)
+                  }}
+                />
+              </div>
+            )}
+          </li>
+        </ul>
+      )}
     </WidgetFrame>
+  )
+}
+
+/** One habit's row: its glyph, name and limit, 14 days of bars, today's count and its change. */
+function HabitRow({
+  data,
+  days,
+  open,
+  onToggle,
+}: {
+  data: Row
+  days: readonly HistoryDay[]
+  open: boolean
+  onToggle: () => void
+}) {
+  const { habit, status: s } = data
+  const diff = change(s)
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`${habit.name}: ${String(s.count)} today${diff === null ? '' : `, ${diff.label}`}`}
+      style={rowButton}
+      onClick={onToggle}
+    >
+      <span style={tile} aria-hidden>
+        {[...habit.name][0]?.toUpperCase() ?? '?'}
+      </span>
+      <span style={nameCol}>
+        <span style={{ ...ellipsis, fontWeight: 600 }}>{habit.name}</span>
+        <span style={{ ...ellipsis, ...muted, margin: 0 }}>{rowLimit(s)}</span>
+      </span>
+      <DayBars name={habit.name} days={days} planStart={habit.planStart} />
+      <span style={countCol}>
+        <span
+          style={{
+            fontFamily: 'var(--wb-font-number)',
+            fontVariantNumeric: 'tabular-nums',
+            fontSize: 15,
+            fontWeight: 600,
+          }}
+        >
+          {s.count}
+        </span>
+        {diff !== null && (
+          <span
+            data-tone={diff.tone}
+            style={{ fontSize: 11, whiteSpace: 'nowrap', color: `var(--wb-tone-${diff.tone})` }}
+          >
+            {diff.text}
+          </span>
+        )}
+      </span>
+      <span aria-hidden style={{ flex: 'none', color: 'var(--wb-text-muted)' }}>
+        {open ? '⌄' : '›'}
+      </span>
+    </button>
   )
 }
 
