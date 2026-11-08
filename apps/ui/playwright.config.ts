@@ -6,8 +6,13 @@ import { defineConfig } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
-/** Core's port: the pages come from core, so they share its origin. */
-const PORT = 5199
+/** Core's port: the pages come from core, so they share its origin. Each of the owner's CI
+ * runners sets its own (SILAS_E2E_PORT), since several share one machine. */
+const PORT = Number(process.env.SILAS_E2E_PORT ?? 5199)
+
+/** The browser: the installed Edge locally, and on runners that ask for it (SILAS_E2E_CHANNEL),
+ * since Edge is signed and Smart App Control lets it run; otherwise the Chromium CI installs. */
+const CHANNEL = process.env.CI === undefined ? 'msedge' : process.env.SILAS_E2E_CHANNEL
 
 // Core's admin token for this run, as the shell's bootstrap token. Set once here, so the workers
 // (which load this file again) inherit the same one; never written down.
@@ -20,7 +25,7 @@ export default defineConfig({
   reporter: process.env.CI === undefined ? 'list' : [['list'], ['github']],
   use: {
     baseURL: `http://127.0.0.1:${String(PORT)}`,
-    ...(process.env.CI === undefined ? { channel: 'msedge' } : {}),
+    ...(CHANNEL === undefined ? {} : { channel: CHANNEL }),
   },
   webServer: {
     command: 'node ../../scripts/dev.ts',

@@ -13,13 +13,23 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Where the jobs run. With the repo variable CI_RUNNER unset they run on GitHub's runners. Set
+# to `silas` they run on the owner's own Windows runners (`silas-pc-1`…`4`), which cost no
+# Actions minutes: a private repo on the free plan has 2,000 a month, gone in about a day. Those
+# runners carry gitleaks and cargo-deny on their PATH and set SILAS_E2E_PORT (one per runner)
+# and SILAS_E2E_CHANNEL=msedge for the UI smoke. Unset CI_RUNNER before the repo goes public:
+# a public repo's PRs must never run on the owner's machine.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The gate (`pnpm check` locally) runs here as four jobs side by side, so a PR waits for its
   # longest part, not for the sum of them (#273). The `pnpm check` job below gathers them under
   # the name the ruleset requires.
   static:
     name: static checks and format
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +39,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:static
 
@@ -41,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,13 +61,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint --part ${{ matrix.part }}/4
 
   typecheck:
     name: typecheck
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,13 +77,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
   test:
     name: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +93,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
@@ -95,7 +105,7 @@ jobs:
     name: pnpm check
     needs: [static, lint, typecheck, test, rust-advisories]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Every part of the gate succeeded
@@ -122,7 +132,7 @@ jobs:
   # the installed Edge; here Chromium is installed for them.
   ui-smoke:
     name: UI smoke (Playwright)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,9 +142,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @silas/app exec playwright install --with-deps chromium
+      - if: ${{ !vars.CI_RUNNER }}
+        run: pnpm --filter @silas/app exec playwright install --with-deps chromium
       - run: pnpm --filter @silas/app e2e
 
   # A first start on a brand-new data home (apps/core/test/empty-home.test.ts): core boots, every
@@ -147,7 +158,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # On the owner's runners there is only Windows; on GitHub's, both.
+        os: ${{ fromJSON(vars.CI_RUNNER && format('["{0}"]', vars.CI_RUNNER) || '["ubuntu-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -158,27 +170,31 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm vitest run apps/core/test/empty-home.test.ts apps/core/test/home-lock.test.ts apps/core/test/restore.test.ts
 
   secrets:
     name: gitleaks (full history)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Scan every commit for secrets (the runner's gitleaks 8.30.1)
+        if: ${{ vars.CI_RUNNER }}
+        run: gitleaks git "$GITHUB_WORKSPACE" --redact --no-banner --verbose
       - name: Scan every commit for secrets
+        if: ${{ !vars.CI_RUNNER }}
         run: >-
           docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
           git /repo --redact --no-banner --verbose
 
   changes:
     name: Changed areas
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -209,7 +225,7 @@ jobs:
     name: desktop shell (Rust)
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER || 'windows-latest' }}
     timeout-minutes: 30
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}\apps\desktop\src-tauri\target
@@ -221,7 +237,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          cache: ${{ !vars.CI_RUNNER && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - name: Install the pinned Rust toolchain
         working-directory: apps/desktop/src-tauri
@@ -241,7 +257,7 @@ jobs:
     name: cargo deny advisories
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -251,7 +267,11 @@ jobs:
           persist-credentials: false
       # Runs `cargo-deny --log-level warn --manifest-path apps/desktop/src-tauri/Cargo.toml
       # --all-features check advisories`.
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      # The action is a Linux container, so the owner's Windows runners use their own cargo-deny.
+      - if: ${{ vars.CI_RUNNER }}
+        run: cargo-deny --log-level warn --manifest-path apps/desktop/src-tauri/Cargo.toml --all-features check advisories
+      - if: ${{ !vars.CI_RUNNER }}
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
           command: check
