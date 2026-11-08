@@ -1,11 +1,13 @@
 // Every widget window loads widget.html#/<plugin>; this picks the plugin's UI from the
-// generated list and loads only that one. The window takes the size of whatever renders.
+// generated list and loads only that one. The window takes the size of whatever renders: a
+// compact widget's one line, and its whole body while the mouse is over it (#295).
 import '@silas/ui/styles.css'
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
 import { fitWindowTo } from '../shell.ts'
 import { WIDGETS } from '../widgets.gen.ts'
+import { CompactChrome } from './CompactChrome.tsx'
 import { ShellChrome } from './ShellChrome.tsx'
 import styles from '../Booted.module.css'
 
@@ -28,9 +30,11 @@ if (load === undefined) {
     <StrictMode>
       <Booted plugin={plugin}>
         <ShellChrome>
-          <Suspense fallback={null}>
-            <Widget />
-          </Suspense>
+          <CompactChrome plugin={plugin} root={root}>
+            <Suspense fallback={null}>
+              <Widget />
+            </Suspense>
+          </CompactChrome>
         </ShellChrome>
       </Booted>
     </StrictMode>,

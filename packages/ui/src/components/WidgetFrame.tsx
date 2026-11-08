@@ -1,9 +1,38 @@
 import { useContext, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
-import type { Family } from '../tokens.ts'
+import type { Family, Tone } from '../tokens.ts'
 import { LockPin } from './LockPin.tsx'
-import { WidgetChromeContext } from './WidgetChrome.tsx'
+import { WidgetChromeContext, WidgetCompactContext } from './WidgetChrome.tsx'
 import styles from './WidgetFrame.module.css'
+
+/**
+ * A widget's one-line view (#295, docs/design/v1-screens.md "The compact line"): the frame adds
+ * the tone dot and the title; the widget gives one value and a short state text.
+ */
+export interface CompactLine {
+  /** One value in the number font, such as "82%"; "--" when there is no data. */
+  value?: ReactNode
+  /** A short state text in muted type, such as "Quiet". */
+  state?: ReactNode
+  /** The dot's tone for the portal's state; neutral when left out. */
+  tone?: Tone
+}
+
+/** The words every portal's compact line uses for these states, so they never disagree. */
+export const COMPACT_STATE_TEXT = {
+  needsSetup: 'Set up in the hub',
+  failing: 'Not responding',
+  offline: 'Offline',
+  empty: 'No data yet',
+} as const
+
+/** The dot's tone for each of COMPACT_STATE_TEXT's states. */
+export const COMPACT_STATE_TONE: Record<keyof typeof COMPACT_STATE_TEXT, Tone> = {
+  needsSetup: 'warn',
+  failing: 'bad',
+  offline: 'neutral',
+  empty: 'neutral',
+}
 
 export interface WidgetFrameProps {
   family: Family
@@ -14,6 +43,8 @@ export interface WidgetFrameProps {
   actions?: ReactNode
   /** Shows the pin. Widgets leave it out: in the app, the window's lock fills it in. */
   lock?: { locked: boolean; onToggle: () => void }
+  /** The widget's one-line view; declaring it makes the widget compact by default (#295). */
+  compact?: CompactLine
   /** Content width in pixels; the frame adds its padding and shadow room. */
   width?: number
   className?: string
@@ -26,7 +57,9 @@ const INTERACTIVE = 'button, a, input, select, textarea, [role="button"], [role=
 /**
  * A widget's window: the family's surface, a header with title and status, and the pin. Every
  * component inside picks up the family's tokens from here. In the app, an unlocked widget drags
- * by its header, and in edit mode a widget drags from anywhere and its content rests.
+ * by its header, and in edit mode a widget drags from anywhere and its content rests. A compact
+ * widget's header is its one line, the same element whether the body shows or not, so nothing
+ * under the mouse moves when it expands.
  */
 export function WidgetFrame({
   family,
@@ -34,11 +67,13 @@ export function WidgetFrame({
   subtitle,
   actions,
   lock,
+  compact,
   width,
   className,
   children,
 }: WidgetFrameProps) {
   const chrome = useContext(WidgetChromeContext)
+  const fold = useContext(WidgetCompactContext)
   const editing = chrome?.editing === true
   const movable = chrome !== null && (editing || !chrome.locked)
   const pin =
@@ -52,23 +87,73 @@ export function WidgetFrame({
     e.preventDefault()
     chrome.onDragStart()
   }
+  // A saved per-widget choice wins; else the default, only for a widget with a compact line.
+  const enabled =
+    fold !== null &&
+    (fold.setting === null ? compact !== undefined && fold.defaultOn : fold.setting === 'on')
+  // Without a compact line, the status line is the line's state text, so the body skips it.
+  const state = compact === undefined ? subtitle : compact.state
+  const status = compact === undefined ? undefined : subtitle
   return (
     <div data-wb-family={family} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
         {/* The width is the content's, as in v0.1, so padding never squeezes the layout. */}
         <div style={width === undefined ? undefined : { width }}>
-          <header
-            className={cx(styles.header, movable && styles.movable)}
-            data-wb-drag-handle=""
-            onMouseDown={movable ? drag : undefined}
-          >
-            <div className={styles.titles}>
-              <h1 className={styles.title}>{title}</h1>
-              {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
-            </div>
-            {actions !== undefined && <div className={styles.actions}>{actions}</div>}
-          </header>
-          {children}
+          {enabled ? (
+            <>
+              <header
+                className={cx(
+                  styles.line,
+                  movable && styles.movable,
+                  pin !== undefined && styles.pinned,
+                )}
+                data-wb-drag-handle=""
+                data-wb-compact=""
+                onMouseDown={movable ? drag : undefined}
+              >
+                <span
+                  className={styles.dot}
+                  style={{ background: `var(--wb-tone-${compact?.tone ?? 'neutral'})` }}
+                  aria-hidden
+                />
+                <h1 className={styles.lineTitle}>{title}</h1>
+                {compact?.value !== undefined && (
+                  <span className={styles.lineValue}>{compact.value}</span>
+                )}
+                {state !== undefined && <span className={styles.lineState}>{state}</span>}
+              </header>
+              {fold.expanded && (
+                <div
+                  className={cx(!fold.reducedMotion && styles.fade)}
+                  data-wb-body=""
+                  data-wb-fade={fold.reducedMotion ? undefined : ''}
+                >
+                  {(status !== undefined || actions !== undefined) && (
+                    <div className={styles.status}>
+                      {status !== undefined && <p className={styles.subtitle}>{status}</p>}
+                      {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+                    </div>
+                  )}
+                  {children}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <header
+                className={cx(styles.header, movable && styles.movable)}
+                data-wb-drag-handle=""
+                onMouseDown={movable ? drag : undefined}
+              >
+                <div className={styles.titles}>
+                  <h1 className={styles.title}>{title}</h1>
+                  {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
+                </div>
+                {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+              </header>
+              {children}
+            </>
+          )}
         </div>
       </section>
       {editing && (

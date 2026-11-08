@@ -2,7 +2,16 @@
 // the whole path a real widget takes: an action through useAction, an event through useLatest,
 // and the connection through a StaleBadge.
 import { useAction, useConnection, useLatest } from '@silas/sdk/react'
-import { Button, Card, Stat, StaleBadge, WidgetFrame } from '@silas/ui'
+import {
+  Button,
+  Card,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  Stat,
+  StaleBadge,
+  WidgetFrame,
+  type CompactLine,
+} from '@silas/ui'
 import { useState } from 'react'
 import { echo, echoed } from '../contract.ts'
 
@@ -11,11 +20,18 @@ export default function ExampleWidget() {
   const send = useAction(echo)
   const last = useLatest(echoed)
   const offline = useConnection() === 'offline'
+  // The compact line (#295): the last echo's length, from what the widget already has.
+  const compact: CompactLine = offline
+    ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+    : last === null
+      ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+      : { value: String(last.payload.length), state: 'Last echo', tone: 'good' }
   return (
     <WidgetFrame
       family="glass"
       title="Example"
       subtitle="Echoes text through core"
+      compact={compact}
       width={300}
       actions={
         <StaleBadge

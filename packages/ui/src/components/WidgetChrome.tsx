@@ -16,3 +16,21 @@ export interface WidgetChrome {
 }
 
 export const WidgetChromeContext = createContext<WidgetChrome | null>(null)
+
+/**
+ * The compact line's state for a widget's window (#295). The app sets it around each widget
+ * (apps/ui/src/widget/CompactChrome.tsx), outside the shell too, so a browser shows the same
+ * swap; without it (the gallery's other samples, tests) a frame is always full size.
+ */
+export interface WidgetCompact {
+  /** The owner's per-widget choice; null: none saved, so the default applies. */
+  setting: 'on' | 'off' | null
+  /** The home's default, applied only to a widget that declares a compact line. */
+  defaultOn: boolean
+  /** The mouse is over the window (or the widgets are being arranged): show the body. */
+  expanded: boolean
+  /** prefers-reduced-motion: the body appears with no transition. */
+  reducedMotion: boolean
+}
+
+export const WidgetCompactContext = createContext<WidgetCompact | null>(null)

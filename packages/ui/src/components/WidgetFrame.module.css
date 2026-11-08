@@ -76,3 +76,82 @@
   background: rgb(255 210 122 / 0.08);
   cursor: move;
 }
+
+/* The compact line (#295): 40 px, the same element compact and expanded, so it never moves. */
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+/* Room for the pin on the window's corner. */
+.pinned {
+  padding-right: 18px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.lineTitle {
+  margin: 0;
+  font-family: var(--wb-font-ui);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--wb-text);
+}
+
+.lineValue {
+  font-family: var(--wb-font-number);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-text);
+}
+
+.lineState {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}
+
+/* Expanded: the status line and the actions as one row under the line. */
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px 2px;
+}
+
+.status .subtitle {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+/* The body fades in, opacity only; the window's size is the shell's, never animated. */
+.fade {
+  animation: wb-fade-in 120ms ease-out;
+}
+
+@keyframes wb-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fade {
+    animation: none;
+  }
+}
