@@ -46,7 +46,7 @@ function data(overrides: Partial<z.input<typeof Dashboard>> = {}): z.input<typeo
 
 function show(mock: MockCore) {
   client = mock.client({ plugin: 'weight' })
-  render(
+  return render(
     <CoreProvider client={client}>
       <Widget />
     </CoreProvider>,
@@ -54,15 +54,71 @@ function show(mock: MockCore) {
 }
 
 describe('the Weight widget', () => {
-  it("shows v0.1's tiles", async () => {
-    show(new MockCore().handle(dashboard, () => data()))
-    await screen.findByText('● Log today - no weigh-in yet')
+  it('draws four stats over one sparkline in glass at the column width', async () => {
+    const { container } = show(new MockCore().handle(dashboard, () => data()))
+    await screen.findByText('No weigh-in today')
+    expect(container.querySelector('[data-wb-family="glass"]')).not.toBeNull()
+    expect(container.querySelector('[style*="width: 340px"]')).not.toBeNull()
+    const regions = ['Current', 'Change 7d', 'Change 30d', 'Since start']
+    for (const name of regions) expect(screen.getByRole('region', { name })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Current' }).textContent).toContain('179.2')
-    expect(screen.getByRole('region', { name: 'Change 7d' }).textContent).toContain('−0.8')
+    // A change below zero is good news: the value is in the good tone.
+    const down = screen.getByText('−0.8')
+    expect(down.getAttribute('style')).toContain('--wb-tone-good-to')
     expect(screen.getByRole('region', { name: 'Change 30d' }).textContent).toContain(
       'need 30+ days',
     )
-    expect(screen.getByRole('img', { name: 'Daily weight over 90d' })).toBeTruthy()
+    expect(screen.getAllByRole('img', { name: /^Weight, last 30 days/ })).toHaveLength(1)
+    // The low and high values and the first and last days frame the line.
+    expect(screen.getByText('181.0')).toBeTruthy()
+    expect(screen.getByText('179.2', { selector: 'figure span' })).toBeTruthy()
+    // The old panel's charts are folded under "More", closed by default.
+    const more = container.querySelector('details')
+    expect(more?.open).toBe(false)
+    expect(more?.querySelector('summary')?.textContent).toBe('More')
+    expect(screen.getByRole('img', { name: 'Daily weight over 90d', hidden: true })).toBeTruthy()
+  })
+
+  it('shows "--" with the reasons and an empty line when there are no weigh-ins', async () => {
+    const empty = data({
+      series: [],
+      current: null,
+      change7: null,
+      change30: null,
+      sinceStart: null,
+      streak: 0,
+      logged: { days: 0, of: 81 },
+    })
+    const { container } = show(new MockCore().handle(dashboard, () => empty))
+    await screen.findByText('No weigh-in today')
+    for (const name of ['Current', 'Change 7d', 'Change 30d', 'Since start']) {
+      const tile = screen.getByRole('region', { name }).textContent
+      expect(tile).toContain('--')
+      expect(tile).toContain('no data yet')
+    }
+    const spark = screen.getByRole('img', { name: /^Weight, last 30 days: not enough/ })
+    expect(spark.querySelector('line')).not.toBeNull()
+    expect(spark.querySelector('polyline')).toBeNull()
+    expect(container.querySelector('figcaption')?.textContent).toBe('2/43/5')
+  })
+
+  it('says when today was weighed', async () => {
+    const today = { weight: 123.4, loggedAt: '2026-03-05T13:10:00.000Z' }
+    show(new MockCore().handle(dashboard, () => data({ todayEntry: today })))
+    await screen.findByText(/^Weighed today at /)
+  })
+
+  it('sets no width wider than the column', async () => {
+    const { container } = show(new MockCore().handle(dashboard, () => data()))
+    await screen.findByText('No weigh-in today')
+    // jsdom has no layout, so the check is on the widths the widget sets itself.
+    const widths = [...container.querySelectorAll<HTMLElement | SVGElement>('*')].flatMap((el) => {
+      const own = el.getAttribute('width')
+      const styled = /(?:^|;)\s*width:\s*(\d+)px/.exec(el.getAttribute('style') ?? '')?.[1]
+      return [own, styled].filter((w): w is string => w !== null && w !== undefined).map(Number)
+    })
+    expect(widths.length).toBeGreaterThan(0)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(340)
   })
 
   it("folds to today's weight and the 7-day change, with no chart", async () => {

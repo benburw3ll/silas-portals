@@ -1,6 +1,7 @@
-// Weight's widget, laid out as v0.1's: today's status and the weigh-in box, four stat tiles, the
-// daily chart with its 7-day average and range buttons, then weekly averages and the logging
-// heatmap with the streak.
+// Weight's widget in the glass family at the column's width (#359, docs/design/v1-screens.md):
+// four stats in two rows of two over a 30-day sparkline, then the weigh-in box. The daily chart
+// with its range buttons, the weekly averages, the logging heatmap and the streak are folded
+// under "More", closed by default.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
@@ -15,6 +16,7 @@ import {
   Legend,
   RangePicker,
   shortDate,
+  Sparkline,
   StaleBadge,
   Stat,
   TimeSeries,
@@ -35,14 +37,26 @@ const RANGE_DAYS: Record<Exclude<Range, 'All'>, number> = { '30d': 30, '90d': 90
 /** v0.1's limits, in lbs; kg owners get the same limits in kg. */
 const LIMITS = { lb: [50, 700], kg: [22.7, 317.5] } as const
 
+/** The column's width, as most glass widgets use. */
+const WIDTH = 340
+/** A full-width card's inside: the glass card's 14 px padding and 1 px border on each side. */
+const INNER_W = WIDTH - 30
+const TREND_DAYS = 30
+/** The high and low values' column, left of the sparkline, and the gap after it. */
+const AXIS_W = 36
+const AXIS_GAP = 4
+const SPARK_W = WIDTH - AXIS_W - AXIS_GAP
+
 const f1 = (v: number) => v.toFixed(1)
-const tiles = (n: number): CSSProperties => ({
+/** Two rows of two. Each tile sits in its own cell, so the cards' stacking margin never applies. */
+const TILES: CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: `repeat(${String(n)}, 1fr)`,
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   gap: 8,
   margin: '8px 0',
-})
+}
 const tone = (t: Tone): CSSProperties => ({ color: `var(--wb-tone-${t}-to)` })
+const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
 const unitWord = (unit: Data['unit']) => (unit === 'lb' ? 'lbs' : 'kg')
 
 export default function Widget() {
@@ -51,9 +65,9 @@ export default function Widget() {
   const data = query.data
   return (
     <WidgetFrame
-      family="panel"
+      family="glass"
       title="Weight"
-      width={560}
+      width={WIDTH}
       compact={compactLine(data, query.error !== null, offline)}
       subtitle={data === undefined ? 'Loading…' : <TodayLine data={data} />}
       actions={
@@ -104,22 +118,124 @@ function compactLine(data: Data | undefined, failed: boolean, offline: boolean):
   }
 }
 
-/** v0.1's status line: today's weigh-in, or a nudge to log one. */
+/** The status line: when today's weigh-in was logged, or a nudge to log one. */
 function TodayLine({ data }: { data: Data }) {
   const entry = data.todayEntry
-  if (entry === null) return <span style={tone('warn')}>● Log today - no weigh-in yet</span>
-  const at =
-    entry.loggedAt === null
-      ? ''
-      : ` at ${new Date(entry.loggedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+  if (entry === null) return <span style={tone('warn')}>No weigh-in today</span>
+  if (entry.loggedAt === null) return <span>Weighed today</span>
+  const at = new Date(entry.loggedAt).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+  return <span>Weighed today at {at}</span>
+}
+
+/** The resting body: four stats in two rows of two, the 30-day sparkline, the weigh-in box. */
+function Body({ data }: { data: Data }) {
+  const unit = unitWord(data.unit)
+  const none = data.current === null
   return (
-    <span style={tone('good')}>
-      ✓ Today: {f1(entry.weight)} {unitWord(data.unit)} logged{at}
-    </span>
+    <>
+      <div style={TILES}>
+        <div>
+          <Card title="Current">
+            {data.current === null ? (
+              <Stat value="--" sub="no data yet" />
+            ) : (
+              <Stat
+                value={f1(data.current.weight)}
+                unit={unit}
+                sub={`as of ${dayLabel(data.current.date)}`}
+              />
+            )}
+          </Card>
+        </div>
+        <DeltaTile
+          title="Change 7d"
+          delta={data.change7}
+          unit={unit}
+          empty={none ? 'no data yet' : 'need 7+ days'}
+        />
+        <DeltaTile
+          title="Change 30d"
+          delta={data.change30}
+          unit={unit}
+          empty={none ? 'no data yet' : 'need 30+ days'}
+        />
+        <DeltaTile
+          title="Since start"
+          delta={data.sinceStart}
+          unit={unit}
+          empty={none ? 'no data yet' : 'need 2+ entries'}
+        />
+      </div>
+      <Trend data={data} />
+      <LogBox data={data} />
+      <More data={data} />
+    </>
   )
 }
 
-function Body({ data }: { data: Data }) {
+/** The last 30 days as one sparkline: the high and low at its left, the first and last days under it. */
+function Trend({ data }: { data: Data }) {
+  const from = addDays(data.today, -(TREND_DAYS - 1))
+  const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
+  const values = shown.map((p) => p.weight)
+  const lo = values.length === 0 ? null : Math.min(...values)
+  const hi = values.length === 0 ? null : Math.max(...values)
+  const firstDay = shown[0]?.date ?? from
+  const lastDay = shown.at(-1)?.date ?? data.today
+  const start = values[0]
+  const end = values.at(-1)
+  return (
+    <figure style={{ margin: '8px 0' }}>
+      <div style={{ display: 'flex', gap: AXIS_GAP, alignItems: 'stretch' }}>
+        <div
+          style={{
+            ...muted,
+            width: AXIS_W,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            textAlign: 'right',
+            fontFamily: 'var(--wb-font-number)',
+          }}
+        >
+          <span>{hi === null ? '' : f1(hi)}</span>
+          <span>{lo === null ? '' : f1(lo)}</span>
+        </div>
+        <Sparkline
+          values={values}
+          label={
+            values.length < 2 || start === undefined || end === undefined
+              ? 'Weight, last 30 days: not enough weigh-ins for a line yet'
+              : `Weight, last 30 days, from ${f1(start)} to ${f1(end)} ${unitWord(data.unit)}`
+          }
+          area
+          width={SPARK_W}
+          height={56}
+        />
+      </div>
+      <figcaption
+        style={{
+          ...muted,
+          marginLeft: AXIS_W + AXIS_GAP,
+          display: 'flex',
+          justifyContent: 'space-between',
+        }}
+      >
+        <span>{shortDate(firstDay)}</span>
+        <span>{shortDate(lastDay)}</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+/**
+ * Everything the old panel showed that the resting body doesn't, under one closed line: the daily
+ * chart with its range picker, the twelve weekly averages, the heatmap and the streak.
+ */
+function More({ data }: { data: Data }) {
   const [range, setRange] = useState<Range>('90d')
   const unit = unitWord(data.unit)
   const first = data.series[0]?.date ?? data.today
@@ -127,66 +243,30 @@ function Body({ data }: { data: Data }) {
   const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
   const lastWeek = data.weeks.filter((w) => w.avg !== null).at(-1)
   return (
-    <>
-      <LogBox data={data} />
-      <div style={tiles(4)}>
-        <Card title="Current">
-          {data.current === null ? (
-            <Stat value="--" sub="no data yet" />
-          ) : (
-            <Stat
-              value={f1(data.current.weight)}
-              unit={unit}
-              tone="info"
-              sub={`as of ${dayLabel(data.current.date)}`}
-            />
-          )}
+    <details style={{ marginTop: 8 }}>
+      <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
+      <div style={{ marginTop: 6 }}>
+        <Card
+          title="Daily weight"
+          aside={<RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />}
+        >
+          <Legend items={['daily', '7d avg']} />
+          <TimeSeries
+            points={shown.map((p) => ({ day: p.date, value: p.weight }))}
+            average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
+            from={from}
+            to={data.today}
+            label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
+            emptyText={
+              data.series.length > 0
+                ? `No weigh-ins in the last ${range}.`
+                : 'No weigh-ins yet. Log your first one above and your trend starts here.'
+            }
+            singleText="One weigh-in so far - the trend line appears after a few more days."
+            width={INNER_W}
+            height={120}
+          />
         </Card>
-        <DeltaTile
-          title="Change 7d"
-          delta={data.change7}
-          unit={unit}
-          empty={data.current === null ? 'no data yet' : 'need 7+ days'}
-        />
-        <DeltaTile
-          title="Change 30d"
-          delta={data.change30}
-          unit={unit}
-          empty={data.current === null ? 'no data yet' : 'need 30+ days'}
-        />
-        <DeltaTile
-          title="Since start"
-          delta={data.sinceStart}
-          unit={unit}
-          empty={data.current === null ? 'no data yet' : 'need 2+ entries'}
-        />
-      </div>
-      <Card
-        title="Daily weight"
-        aside={
-          <span style={{ display: 'inline-flex', gap: 10, alignItems: 'center' }}>
-            <Legend items={['daily', '7d avg']} />
-            <RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />
-          </span>
-        }
-      >
-        <TimeSeries
-          points={shown.map((p) => ({ day: p.date, value: p.weight }))}
-          average={shown.map((p) => ({ day: p.date, value: p.avg7 }))}
-          from={from}
-          to={data.today}
-          label={`Daily weight over ${range === 'All' ? 'the whole log' : range}`}
-          emptyText={
-            data.series.length > 0
-              ? `No weigh-ins in the last ${range}.`
-              : 'No weigh-ins yet. Log your first one above and your trend starts here.'
-          }
-          singleText="One weigh-in so far - the trend line appears after a few more days."
-          width={538}
-          height={136}
-        />
-      </Card>
-      <div style={{ ...tiles(2), marginBottom: 0 }}>
         <Card title="Weekly average (12 wks)">
           <BarChart
             bars={data.weeks.map((w) => ({
@@ -201,7 +281,7 @@ function Body({ data }: { data: Data }) {
             label="Weekly averages over 12 weeks"
             emptyText="Weekly averages appear once you start logging."
             {...(lastWeek?.avg == null ? {} : { valueText: f1(lastWeek.avg) })}
-            width={250}
+            width={INNER_W}
             height={104}
           />
         </Card>
@@ -228,11 +308,11 @@ function Body({ data }: { data: Data }) {
           </div>
         </Card>
       </div>
-    </>
+    </details>
   )
 }
 
-/** v0.1's change tiles: green when down, orange when up, plain when flat. */
+/** A change tile: `good` when down, `warn` when up, plain when flat, "--" with the reason when none. */
 function DeltaTile({
   title,
   delta,
@@ -246,23 +326,27 @@ function DeltaTile({
 }) {
   if (delta === null) {
     return (
-      <Card title={title}>
-        <Stat value="--" sub={empty} />
-      </Card>
+      <div>
+        <Card title={title}>
+          <Stat value="--" sub={empty} />
+        </Card>
+      </div>
     )
   }
   const d = delta.delta
   const sign = d > 0.05 ? '+' : d < -0.05 ? '−' : ''
   const t: Tone | undefined = d < -0.05 ? 'good' : d > 0.05 ? 'warn' : undefined
   return (
-    <Card title={title}>
-      <Stat
-        value={`${sign}${f1(Math.abs(d))}`}
-        unit={unit}
-        {...(t === undefined ? {} : { tone: t })}
-        sub={`vs ${f1(delta.from.weight)} on ${shortDate(delta.from.date)}`}
-      />
-    </Card>
+    <div>
+      <Card title={title}>
+        <Stat
+          value={`${sign}${f1(Math.abs(d))}`}
+          unit={unit}
+          {...(t === undefined ? {} : { tone: t })}
+          sub={`vs ${f1(delta.from.weight)} on ${shortDate(delta.from.date)}`}
+        />
+      </Card>
+    </div>
   )
 }
 
@@ -312,7 +396,7 @@ function LogBox({ data }: { data: Data }) {
   const box: CSSProperties = {
     width: 72,
     padding: '3px 6px',
-    background: '#0b0c0e',
+    background: 'var(--wb-control-bg)',
     color: 'var(--wb-text-secondary)',
     border: '1px solid var(--wb-card-border)',
     borderRadius: 'var(--wb-control-radius)',
