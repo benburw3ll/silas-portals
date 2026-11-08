@@ -124,6 +124,16 @@ pub fn pin_to_desktop(hwnd: Hwnd) -> bool {
     }
 }
 
+/// Sends a widget to the bottom once the messages already queued on its thread have run: the
+/// re-bottom step above, asked for by the shell. windows.rs sends every other widget there after
+/// one grew, so the grown one ends up above them, while all of them stay below every other app.
+/// Every request goes to HWND_BOTTOM, so WM_WINDOWPOSCHANGING above has nothing to undo.
+pub fn rebottom_later(hwnd: Hwnd) {
+    unsafe {
+        PostMessageW(h(hwnd), WM_REBOTTOM, 0, 0);
+    }
+}
+
 /// Shows a widget without taking the focus from the app the user is in. Tauri's show() activates
 /// the window, so widgets are never shown with it (ADR-0010).
 pub fn show_no_activate(hwnd: Hwnd) {

@@ -15,13 +15,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWindowRect};
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
-use crate::layout::Rect;
+use crate::layout::{self, Edge, Rect};
 use crate::log::{error, info};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, focus, monitors, probe};
+use crate::win::{Hwnd, focus, monitors, probe, subclass};
 use crate::windows::{self, HUB, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
@@ -178,6 +180,15 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["tidyError"] = json!(tidied.err());
     snaps.push(s);
 
+    // A compact widget grows (#295): the one lowest in the dock column grows past the work
+    // area's bottom, as a hover does, then goes back to its size. Run after the tidy, so the core
+    // swap below checks that it went back to its tidied place.
+    let compact = compact_fit(app);
+    let compact_ok = compact["ok"] == true;
+    let mut s = snapshot("after a widget grew and shrank back", app);
+    s["compactFit"] = compact;
+    snaps.push(s);
+
     // A core-only install (#198), the shell's side of it.
     let swap = core_swap(app);
     let places_tidy_kept = places_tidy && swap["placesKept"] == true;
@@ -207,8 +218,9 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .collect();
     json!({
         "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
-            && served_from_core && fallback_ok && places_tidy && places_tidy_kept,
+            && served_from_core && fallback_ok && places_tidy && places_tidy_kept && compact_ok,
         "placesTidy": places_tidy,
+        "compactFit": compact_ok,
         "placesTidyKept": places_tidy_kept,
         "windowsOk": windows_ok,
         "servedFromCore": served_from_core,
@@ -393,6 +405,111 @@ fn tidy_check(app: &AppHandle) -> Value {
         "widgets": rects.len(),
         "outsideWorkArea": outside,
         "overlapping": overlapping,
+    })
+}
+
+/// A widget's outer rect, in physical pixels.
+fn rect_of(h: Hwnd) -> Option<Rect> {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: a plain read of a window's rect into a local.
+    (unsafe { GetWindowRect(h as HWND, &mut r) } != 0).then_some(Rect {
+        x: r.left,
+        y: r.top,
+        width: r.right - r.left,
+        height: r.bottom - r.top,
+    })
+}
+
+/// The windows below this one in the z-order.
+fn below(h: Hwnd) -> Vec<Hwnd> {
+    let mut out = Vec::new();
+    // SAFETY: walking the z-order reads handles only.
+    let mut cur = unsafe { GetWindow(h as HWND, GW_HWNDNEXT) };
+    while !cur.is_null() {
+        out.push(cur as Hwnd);
+        cur = unsafe { GetWindow(cur, GW_HWNDNEXT) };
+    }
+    out
+}
+
+/// The widget nearest its work area's bottom grows through the shell's own fit (as a hover does),
+/// enough to cross that bottom, so the refit must pull it up: it must stay inside the work area,
+/// keep the edge facing the dock, end up above every other widget and still below every other
+/// app; then it goes back to its size and its place.
+fn compact_fit(app: &AppHandle) -> Value {
+    let ws = widget_windows(app);
+    let Some((w, h, before)) = ws
+        .iter()
+        .filter_map(|w| Some((w, hwnd(w), rect_of(hwnd(w))?)))
+        .max_by_key(|(_, _, r)| r.y + r.height)
+    else {
+        return json!({ "ok": false, "error": "no widget" });
+    };
+    let label = w.label().to_string();
+    let Some((width, height)) = windows::fitted_size(app, &label) else {
+        return json!({ "ok": false, "error": "the widget has no fitted size" });
+    };
+    let monitors = monitors::all();
+    let Some(work) = layout::nearest(
+        &monitors,
+        before.x + before.width / 2,
+        before.y + before.height / 2,
+    )
+    .map(|m| monitors[m].work) else {
+        return json!({ "ok": false, "error": "no monitor" });
+    };
+    // 300 px, or enough to cross the work area's bottom by 100 px.
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let room = f64::from(work.y + work.height - (before.y + before.height)) / scale;
+    let grow_by = (room + 100.0).max(300.0);
+    let neighbours: Vec<Hwnd> = ws.iter().map(hwnd).filter(|&n| n != h).collect();
+    // It starts below every other widget, so being above them after is the raise's doing.
+    subclass::rebottom_later(h);
+    sleep(Duration::from_millis(300));
+    let lower = below(h);
+    let started_lowest = !neighbours.iter().any(|n| lower.contains(n));
+    let grew = windows::refit(app, &label, width, height + grow_by);
+    // The raise is posted: let the main thread run it.
+    sleep(Duration::from_millis(500));
+    let after = rect_of(h);
+    let at_bottom = snapshot("while a widget is grown", app)["allAtBottom"] == true;
+    let inside = after.is_some_and(|r| {
+        r.x >= work.x
+            && r.y >= work.y
+            && r.x + r.width <= work.x + work.width
+            && r.y + r.height <= work.y + work.height
+    });
+    let lower = below(h);
+    let above = !neighbours.is_empty() && neighbours.iter().all(|n| lower.contains(n));
+    let anchored = after.is_some_and(|r| match windows::dock_edge(app) {
+        Edge::Left => r.x == before.x,
+        Edge::Right => r.x + r.width == before.x + before.width,
+    });
+    let taller = after.is_some_and(|r| r.height > before.height);
+    let pulled = after.is_some_and(|r| r.y < before.y);
+    let shrank = windows::refit(app, &label, width, height);
+    sleep(Duration::from_millis(500));
+    let restored = rect_of(h) == Some(before);
+    json!({
+        "ok": grew.is_ok() && shrank.is_ok() && started_lowest && taller && pulled && inside
+            && above && at_bottom && anchored && restored,
+        "widget": label,
+        "startedBelowNeighbours": started_lowest,
+        "grew": taller,
+        "pulledUp": pulled,
+        "insideWorkArea": inside,
+        "aboveNeighbours": above,
+        "belowOtherAppsWhileGrown": at_bottom,
+        "anchoredEdgeHeld": anchored,
+        "backInPlace": restored,
+        "before": [before.x, before.y, before.width, before.height],
+        "grown": after.map(|r| [r.x, r.y, r.width, r.height]),
+        "error": grew.err().or(shrank.err()),
     })
 }
 
