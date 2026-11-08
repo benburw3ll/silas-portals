@@ -478,7 +478,10 @@ export class AutomationEngine {
     return within(list, now, HOUR_MS)
   }
 
-  /** Subscribes to exactly the topics the runnable automations trigger on and read. */
+  /**
+   * Subscribes to exactly the topics the runnable automations trigger on and read. A trigger's
+   * topic is kept as latest too, so the dry run sees the last event of a topic that isn't retained.
+   */
   #follow(): void {
     const delivery = this.#delivery
     if (delivery === null || this.#stop.signal.aborted) return
@@ -492,6 +495,7 @@ export class AutomationEngine {
         if ('latest' in c) reads.add(this.#registry.resolveTopic(c.latest))
       }
     }
+    for (const topic of triggers) reads.add(topic)
     for (const [topic, stop] of this.#triggerSubs) {
       if (triggers.has(topic)) continue
       stop()
