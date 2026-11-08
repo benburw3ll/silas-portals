@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
+import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { apply, dashboard, mood, updated } from '../contract.ts'
@@ -152,6 +153,30 @@ describe('the Hue widget', () => {
     expect(mock.calls.find((c) => c.action === 'hue.mood')?.input).toEqual({
       description: 'cozy evening',
     })
+  })
+
+  it('folds to rooms on and the brightest room, with no chart', async () => {
+    const folded = data()
+    const room = folded.rooms[0]
+    if (room !== undefined) {
+      room.name = 'Example Room'
+      // A brighter zone over the same lights: not counted, and not the brightest.
+      folded.rooms.push({ ...room, id: '9', name: 'Example Zone', type: 'Zone', bri: 254 })
+    }
+    client = new MockCore().handle(dashboard, () => folded).client({ plugin: 'hue' })
+    const { container } = render(
+      <CoreProvider client={client}>
+        <WidgetCompactContext.Provider
+          value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+        >
+          <Widget />
+        </WidgetCompactContext.Provider>
+      </CoreProvider>,
+    )
+    await screen.findByText('1 of 2')
+    expect(screen.getByText('Example Room · 80%')).toBeTruthy()
+    expect(container.querySelector('[data-wb-body]')).toBeNull()
+    expect(container.querySelector('svg')).toBeNull()
   })
 
   it('follows live updates', async () => {
