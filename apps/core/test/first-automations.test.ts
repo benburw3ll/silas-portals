@@ -109,6 +109,13 @@ const noAi = (t: TestApp) => {
   expect(t.fakeAi.requests).toEqual([])
 }
 
+/** The dry run (#158) of a saved automation, now. */
+const dryRun = async (t: TestApp, id: string) => {
+  const dry = await t.automations?.dryRun({ id })
+  if (dry === undefined) throw new Error('no automations engine')
+  return dry
+}
+
 describe('the doorbell after dark (#160)', () => {
   it('turns the chosen room on for a ring after sunset, and the poll turns it off after the set minutes, with no AI call', async () => {
     at('2026-03-20T20:00:00.000Z')
@@ -129,19 +136,48 @@ describe('the doorbell after dark (#160)', () => {
     noAi(s.t)
   })
 
-  it('changes nothing for the same ring before sunset, or for a ring 10 minutes old', async () => {
+  it('changes nothing for the same ring before sunset, or for a ring 10 minutes old, and the dry run says why', async () => {
+    // A ring 10 minutes old after dark (found after a restart): no event, so no light.
+    at('2026-03-20T20:00:00.000Z')
+    const stale = await setup()
+    await stale.turnOn(DOORBELL, { room: ROOM })
+    await stale.ringPoll()
+    await stale.ring(ding(10))
+    expect(stale.room()).toEqual([false, false])
+    const none = await dryRun(stale.t, DOORBELL)
+    expect(none.trigger.payload).toEqual({ from: 'none', matches: false })
+    expect(none.verdict).toMatchObject({
+      fires: false,
+      reason: 'no "ring.ding" event since core started: send a sample payload',
+    })
+    expect(none.conditions).toEqual([{ at: 'conditions.0', holds: true, value: 'down' }])
+
+    // The same ring while the sun is up: the event comes, the sun condition stops it.
     at('2026-03-20T12:00:00.000Z')
     const s = await setup()
     await s.turnOn(DOORBELL, { room: ROOM })
+    await s.ringPoll()
     await s.ring(ding(0.5))
     expect(s.room()).toEqual([false, false])
+    const day = await dryRun(s.t, DOORBELL)
+    expect(day.trigger.payload).toMatchObject({ from: 'latest', matches: true })
+    expect(day.conditions).toEqual([{ at: 'conditions.0', holds: false, value: 'up' }])
+    expect(day.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+    expect(day.actions).toEqual([
+      expect.objectContaining({
+        call: 'hue.lightFor',
+        input: { roomId: ROOM, minutes: 5 },
+        fits: true,
+      }) as unknown,
+    ])
 
-    // After dark, but the ring is 10 minutes old (found after a restart): no event, no light.
+    // After dark the same latest ring would fire: only the sun was in the way.
     at('2026-03-20T20:00:00.000Z')
-    await s.ring(ding(10))
-    expect(s.room()).toEqual([false, false])
-    expect(s.bridge.calls.filter((c) => c.method === 'PUT')).toEqual([])
-    noAi(s.t)
+    expect((await dryRun(s.t, DOORBELL)).verdict).toMatchObject({ fires: true })
+    for (const x of [stale, s]) {
+      expect(x.bridge.calls.filter((c) => c.method === 'PUT')).toEqual([])
+      noAi(x.t)
+    }
   })
 
   it('leaves a room that was already on as it was when the hold ends, and one someone changed', async () => {
@@ -195,6 +231,66 @@ describe("Hue's defaults (#160)", () => {
     }
     expect(fired[0]).toBeGreaterThanOrEqual(-16)
     expect(fired[0]).toBeLessThanOrEqual(-14)
+    noAi(s.t)
+  })
+
+  it('the dry run says each would fire at its time under a fake clock, and why not when the clock or the latest reading is off', async () => {
+    at('2026-03-20T23:20:00.000Z')
+    const s = await setup()
+    await s.turnOn('hue.allOffLate')
+    await s.turnOn('hue.roomOnAtSunset', { room: ROOM })
+    const everyLightOff = () => {
+      for (const l of Object.values(s.bridge.state.lights)) l.state.on = false
+    }
+
+    // A reading at 23:20 is too old by 23:30.
+    await s.huePoll()
+    let late = await dryRun(s.t, 'hue.allOffLate')
+    expect(late.trigger.next).toBe('2026-03-20T23:30:00.000Z')
+    expect(late.conditions[0]).toMatchObject({ holds: false, ageSeconds: 600, why: 'too old' })
+    expect(late.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false (too old)' })
+    // A fresh reading with a light on: it would fire at 23:30.
+    at('2026-03-20T23:28:00.000Z')
+    await s.huePoll()
+    late = await dryRun(s.t, 'hue.allOffLate')
+    expect(late.trigger.next).toBe('2026-03-20T23:30:00.000Z')
+    expect(late.verdict).toMatchObject({ fires: true })
+    expect(late.actions).toEqual([
+      expect.objectContaining({
+        call: 'hue.set',
+        input: { target: 'all', power: 'off' },
+        fits: true,
+      }) as unknown,
+    ])
+    // Every light already off: nothing to do.
+    everyLightOff()
+    await s.huePoll()
+    late = await dryRun(s.t, 'hue.allOffLate')
+    expect(late.conditions[0]).toMatchObject({ holds: false, value: 0 })
+    expect(late.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+
+    // Twenty minutes before sunset with every light off: it would fire 15 minutes before.
+    const sunset = sunTimes('2026-03-21', { lat: 0, lon: 0 }).sunset?.getTime() ?? 0
+    clock = new Date(sunset - 20 * 60_000)
+    await s.huePoll()
+    let dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
+    expect(dusk.trigger.next).toBe(new Date(sunset - 15 * 60_000).toISOString())
+    expect(dusk.verdict).toMatchObject({ fires: true })
+    expect(dusk.actions).toEqual([
+      expect.objectContaining({
+        call: 'hue.apply',
+        input: { kind: 'room', id: ROOM, on: true },
+        fits: true,
+      }) as unknown,
+    ])
+    // A light on: it would not.
+    s.bridge.light('6').state.on = true
+    await s.huePoll()
+    dusk = await dryRun(s.t, 'hue.roomOnAtSunset')
+    expect(dusk.conditions[0]).toMatchObject({ holds: false, value: 1 })
+    expect(dusk.verdict).toMatchObject({ fires: false, reason: 'conditions.0 is false' })
+
+    expect(s.bridge.calls.filter((c) => c.method === 'PUT')).toEqual([])
     noAi(s.t)
   })
 

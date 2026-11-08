@@ -8,8 +8,8 @@
 // - One run per automation at a time: a trigger during a run is skipped and counted.
 // - Calls go through PluginHost.call() with caller `automation` and the event's cause, so the
 //   target's ctx.ai refuses and every write is audited. The engine itself never calls AI.
-// - Latest values live in memory, for the topics the running automations' conditions read,
-//   seeded from the bus's retained events.
+// - Latest values live in memory, for the topics the running automations' conditions read and
+//   trigger on (the dry run's latest event), seeded from the bus's retained events.
 //
 // Rows are read again on every tick and after every change through the API, so `cli
 // automations` reaches a running core within a minute. Each is checked again before it runs.
@@ -478,7 +478,10 @@ export class AutomationEngine {
     return within(list, now, HOUR_MS)
   }
 
-  /** Subscribes to exactly the topics the runnable automations trigger on and read. */
+  /**
+   * Subscribes to exactly the topics the runnable automations trigger on and read. A trigger's
+   * topic is kept as latest too, so the dry run sees the last event of a topic that isn't retained.
+   */
   #follow(): void {
     const delivery = this.#delivery
     if (delivery === null || this.#stop.signal.aborted) return
@@ -492,6 +495,7 @@ export class AutomationEngine {
         if ('latest' in c) reads.add(this.#registry.resolveTopic(c.latest))
       }
     }
+    for (const topic of triggers) reads.add(topic)
     for (const [topic, stop] of this.#triggerSubs) {
       if (triggers.has(topic)) continue
       stop()
