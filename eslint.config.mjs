@@ -12,6 +12,8 @@ export default defineConfig(
     'archive/',
     '.claude/',
     '.dev-home/',
+    // The #386 spike's throwaway home (spike/scene-windows only).
+    '.dev-home-386/',
     '**/dist/',
     '**/coverage/',
     '**/target/',
