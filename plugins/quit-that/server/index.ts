@@ -75,6 +75,34 @@ async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: strin
   }))
 }
 
+/** How far back a streak is counted. */
+const MAX_STREAK_DAYS = 366
+
+/**
+ * The ended days in a row, up to today, at or under each day's limit: 0 while measuring, and it
+ * stops at a day over its limit, a day without one (measuring) or the plan's start.
+ */
+async function streakOf(
+  ctx: PluginContext,
+  row: HabitRow,
+  today: string,
+  measuring: boolean,
+): Promise<number> {
+  if (measuring) return 0
+  const yesterday = addDays(today, -1)
+  const window = addDays(today, -MAX_STREAK_DAYS)
+  const from = row.planStart > window ? row.planStart : window
+  if (from > yesterday) return 0
+  const days = await daysOf(ctx, row, from, yesterday)
+  let n = 0
+  for (let i = days.length - 1; i >= 0; i--) {
+    const d = days[i]
+    if (d === undefined || d.limit === null || d.had > d.limit) break
+    n++
+  }
+  return n
+}
+
 export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   const freshTimeoutMs = opts.freshTimeoutMs ?? FRESH_TIMEOUT_MS
   return definePlugin({
@@ -223,11 +251,15 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         return {
           today,
           habits: await Promise.all(
-            (await active(ctx)).map(async (row) => ({
-              habit: toHabit(row),
-              status: await statusOf(ctx, row),
-              last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
-            })),
+            (await active(ctx)).map(async (row) => {
+              const status = await statusOf(ctx, row)
+              const measuring = status.plan.phase === 'measuring'
+              return {
+                habit: toHabit(row),
+                status: { ...status, streakDays: await streakOf(ctx, row, today, measuring) },
+                last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
+              }
+            }),
           ),
           updatedAt: ctx.now().toISOString(),
         }

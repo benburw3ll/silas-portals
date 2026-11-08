@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The Quit That widget against a mock core, with synthetic habits.
 import { cleanup, render, screen, within } from '@testing-library/react'
+import { WidgetCompactContext } from '@silas/ui'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -13,6 +14,7 @@ import {
   dashboard,
   draftBenefits,
   freshTake,
+  history,
   log,
   updateHabit,
   type Habit,
@@ -70,30 +72,173 @@ function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof
   }
 }
 
-const board = (habit = HABIT, s = status()) => ({
+const LAST14 = [4, 4, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 2]
+
+const board = (habit = HABIT, s = status(), streakDays = 28) => ({
   today: '2026-03-03',
-  habits: [{ habit, status: s, last14: [4, 4, 3, 3, 3, 3, 3, 3, 3, 2, 3, 2, 3, 2] }],
+  habits: [{ habit, status: { ...s, streakDays }, last14: LAST14 }],
   updatedAt: new Date().toISOString(),
 })
 
-function show(mock: MockCore) {
+/** Habits B, C… after Habit A, each with an invented id. */
+const more = (n: number, overrides: Partial<z.input<typeof Status>> = {}) =>
+  Array.from({ length: n }, (_, i) => {
+    const id = `bbbb000${String(i + 2)}`
+    const name = `Habit ${String.fromCharCode(66 + i)}`
+    return {
+      habit: { ...HABIT, id, name, aliases: [] },
+      status: { ...status({ habitId: id, name, ...overrides }), streakDays: 3 },
+      last14: LAST14,
+    }
+  })
+
+/** 14 days per habit, Feb 18 to Mar 3: the first use Feb 25, no limit before Mar 1, then 5; 7 on Mar 2. */
+const days = (ids: string[]) => ({
+  from: '2026-02-18',
+  to: '2026-03-03',
+  habits: ids.map((habitId) => ({
+    habitId,
+    name: 'Habit',
+    had: 0,
+    waited: 0,
+    days: LAST14.map((had, i) => {
+      const day =
+        i < 11 ? `2026-02-${String(18 + i)}` : `2026-03-${String(i - 10).padStart(2, '0')}`
+      return {
+        day,
+        had: i < 7 ? 0 : i === 12 ? 7 : had,
+        waited: 0,
+        limit: day < '2026-03-01' ? null : 5,
+      }
+    }),
+  })),
+})
+
+function show(mock: MockCore, compact = false) {
   client = mock.client({ plugin: 'quit-that' })
-  render(
+  const widget = (
     <CoreProvider client={client}>
       <Widget />
-    </CoreProvider>,
+    </CoreProvider>
+  )
+  render(
+    compact ? (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {widget}
+      </WidgetCompactContext.Provider>
+    ) : (
+      widget
+    ),
   )
 }
 
+/** Opens a habit's row, as a click does. */
+const openRow = async (name: string) => {
+  await userEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}: `) }))
+}
+
 describe('the Quit That widget', () => {
-  it('shows each habit: today against the limit, the plan, the last use and the verdict', async () => {
-    show(new MockCore().handle(dashboard, () => board()))
-    await screen.findByText('Habit A')
-    expect(screen.getByText('2 today · 1 waited out')).toBeTruthy()
+  it('renders a row per habit: 14 bar slots, today’s count and its change in its tone', async () => {
+    const two = board()
+    two.habits.push(...more(1, { count: 6 }))
+    show(
+      new MockCore()
+        .handle(dashboard, () => two)
+        .handle(history, () => days([HABIT.id, 'bbbb0002'])),
+    )
+    const rows = within(await screen.findByRole('list', { name: 'Habits' }))
+    expect(screen.getByText('Habit A · Habit B')).toBeTruthy()
+    expect(screen.getByText('28 days')).toBeTruthy()
+    const a = rows.getByRole('button', { name: 'Habit A: 2 today, 3 under; ≤ 5 a day' })
+    const b = rows.getByRole('button', { name: 'Habit B: 6 today, 1 over; ≤ 5 a day' })
+    expect(within(a).getByText('≤ 5 a day')).toBeTruthy()
+    expect(within(a).getByText('3 under').dataset.tone).toBe('good')
+    expect(within(b).getByText('1 over').dataset.tone).toBe('bad')
+    expect(within(b).getByText('6')).toBeTruthy()
+    for (const row of [a, b]) {
+      await within(row).findByTitle('Tue, Mar 3: 2 of 5')
+      const slots = [...row.querySelectorAll('[data-bar]')].map((e) => e.getAttribute('data-bar'))
+      expect(slots).toHaveLength(14)
+      // Days before the first entry and the plan are empty; then no limit; Mar 2 over; today info.
+      expect(slots.slice(0, 7)).toEqual(Array<string>(7).fill('empty'))
+      expect(slots.slice(7)).toEqual([...Array<string>(4).fill('neutral'), 'good', 'bad', 'info'])
+    }
+    // The last row adds a habit.
+    expect(rows.getByRole('button', { name: 'Add a habit' })).toBeTruthy()
+  })
+
+  it('says "at the limit", a tick at a goal of 0, and nothing while measuring', async () => {
+    const d = board()
+    d.habits = [
+      ...more(1, { count: 5 }),
+      ...more(2, { count: 0, plan: { ...status().plan, limit: 0, phase: 'goal' } }).slice(1),
+      ...more(3, {
+        verdict: 'measuring',
+        plan: { ...status().plan, phase: 'measuring', limit: null, measuringDay: 3 },
+      }).slice(2),
+    ]
+    show(new MockCore().handle(dashboard, () => d))
+    await screen.findByRole('button', { name: 'Habit B: 5 today, at the limit; ≤ 5 a day' })
+    expect(screen.getByText('at the limit').dataset.tone).toBe('neutral')
+    expect(
+      screen.getByRole('button', { name: 'Habit C: 0 today, none today; ≤ 0 a day' }),
+    ).toBeTruthy()
+    expect(screen.getByText('✓').dataset.tone).toBe('good')
+    expect(
+      screen.getByRole('button', { name: 'Habit D: 2 today; Measuring, day 3 of 7' }),
+    ).toBeTruthy()
+    expect(screen.getByText('Measuring, day 3 of 7')).toBeTruthy()
+  })
+
+  it('shows the compact line: the longest streak and the first habit’s count today', async () => {
+    const d = board()
+    d.habits.push(...more(1))
+    show(
+      new MockCore().handle(dashboard, () => d),
+      true,
+    )
+    expect(await screen.findByText('28 days')).toBeTruthy()
+    expect(screen.getByText('Habit A · 2 today')).toBeTruthy()
+  })
+
+  it('shows "--" and "No data yet" in the compact line with no habits', async () => {
+    show(
+      new MockCore().handle(dashboard, () => ({ ...board(), habits: [] })),
+      true,
+    )
+    expect(await screen.findByText('No data yet')).toBeTruthy()
+    expect(screen.getByText('--')).toBeTruthy()
+  })
+
+  it('sets no width wider than the 340 px frame with five habits (jsdom cannot measure overflow)', async () => {
+    const d = board()
+    d.habits.push(...more(4))
+    show(new MockCore().handle(dashboard, () => d).handle(history, () => days([HABIT.id])))
+    await screen.findByRole('button', { name: /^Habit E: / })
+    // jsdom lays nothing out, so this checks the widths the widget sets instead of measuring.
+    const set = [...document.querySelectorAll<HTMLElement>('[style]')].flatMap((e) =>
+      [e.style.width, e.style.minWidth].filter((w) => w.endsWith('px')).map((w) => parseFloat(w)),
+    )
+    expect(Math.max(...set)).toBeLessThanOrEqual(340)
+  })
+
+  it('opens today’s card under a row: the verdict, the plan, "I want one" and ⚙, one at a time', async () => {
+    const two = board()
+    two.habits.push(...more(1))
+    show(new MockCore().handle(dashboard, () => two))
+    await openRow('Habit A')
     expect(screen.getByText('2 of 5')).toBeTruthy()
     expect(screen.getByText('Drops to 4 on Sun, Mar 8')).toBeTruthy()
     expect(screen.getByText(/^Last: .+ \(1h 30m ago\) · usually 2h 05m apart$/)).toBeTruthy()
     expect(screen.getByText('📉 Cutting down')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'I want one' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Settings for Habit A' })).toBeTruthy()
+    await openRow('Habit B')
+    expect(screen.getAllByRole('button', { name: 'I want one' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Settings for Habit B' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Settings for Habit A' })).toBeNull()
   })
 
   it('says what to do when nothing is tracked yet', async () => {
@@ -118,6 +263,7 @@ describe('the Quit That widget', () => {
         verdict: 'cutting-down' as const,
       }))
     show(mock)
+    await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
     const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
     await within(panel).findByText(/your daily average is down to 3/)
@@ -138,6 +284,7 @@ describe('the Quit That widget', () => {
       .handle(checkIn, () => ({ ...status(), checkInId: 'ci-2', freshAi: true }))
       .handle(freshTake, () => ({ text: 'Hold on a little longer.', note: null }))
     show(mock)
+    await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
     await screen.findByText('✨ Hold on a little longer.')
     expect(screen.queryByText('In 2h 30m: Steadier.')).toBeNull()
@@ -148,6 +295,7 @@ describe('the Quit That widget', () => {
       .handle(dashboard, () => board())
       .handle(updateHabit, () => ({ ...HABIT, freshAi: true }))
     show(mock)
+    await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
     await userEvent.click(screen.getByRole('switch', { name: 'Fresh AI take on every check-in' }))
     expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
