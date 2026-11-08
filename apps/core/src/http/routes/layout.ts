@@ -137,7 +137,8 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
     const widget = WidgetId.safeParse(c.req.param('widget'))
     const body = CompactBody.safeParse(await c.req.json().catch(() => null))
     if (!widget.success || !body.success) {
-      return c.json({ error: 'invalid_request', issues: body.error?.issues ?? [] }, 400)
+      const issues = [...(widget.error?.issues ?? []), ...(body.error?.issues ?? [])]
+      return c.json({ error: 'invalid_request', issues }, 400)
     }
     try {
       return c.json({ compact: await store.setCompact(widget.data, body.data.compact) })

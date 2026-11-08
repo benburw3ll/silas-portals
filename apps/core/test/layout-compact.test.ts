@@ -27,8 +27,14 @@ describe('LayoutStore compact', () => {
     const first = await open()
     expect(await first.store.compact()).toEqual({ default: 'on', widgets: {} })
     await first.store.setCompact('zorbulon', 'off')
-    await first.store.setCompact('example', 'on')
-    await first.store.setCompactDefault('off')
+    expect(await first.store.setCompact('example', 'on')).toEqual({
+      default: 'on',
+      widgets: { zorbulon: 'off', example: 'on' },
+    })
+    expect(await first.store.setCompactDefault('off')).toEqual({
+      default: 'off',
+      widgets: { zorbulon: 'off', example: 'on' },
+    })
     expect(await first.store.setCompact('zorbulon', null)).toEqual({
       default: 'off',
       widgets: { example: 'on' },
@@ -47,6 +53,21 @@ describe('LayoutStore compact', () => {
     await expect(store.setCompact('Not_A_Plugin', 'on')).rejects.toBeInstanceOf(LayoutError)
     await expect(store.setCompactDefault('yes')).rejects.toBeInstanceOf(LayoutError)
     expect(await store.compact()).toEqual({ default: 'on', widgets: { example: 'off' } })
+    db.close()
+  })
+
+  it('reads a row that doesn’t fit field by field: a bad default is on, a bad entry drops alone', async () => {
+    const { db, store } = await open()
+    const value = JSON.stringify({
+      default: 7,
+      widgets: { example: 'on', Bad_Id: 'on', zorbulon: 'maybe' },
+    })
+    db.sqlite
+      .prepare(
+        "INSERT INTO settings (owner, key, value, updated_at) VALUES ('layout', 'compact', ?, ?)",
+      )
+      .run(value, '2026-01-01T00:00:00.000Z')
+    expect(await store.compact()).toEqual({ default: 'on', widgets: { example: 'on' } })
     db.close()
   })
 })
