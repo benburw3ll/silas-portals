@@ -13,11 +13,16 @@ use crate::{core_proc, shortcuts, win, windows};
 
 pub struct Tray {
     status: MenuItem<Wry>,
+    mode: MenuItem<Wry>,
+    arrange: CheckMenuItem<Wry>,
+    tidy: MenuItem<Wry>,
 }
 
 pub fn create(app: &App) -> tauri::Result<()> {
     let default_home = app.state::<Config>().default_home;
     let status = MenuItem::with_id(app, "status", "Core: starting", false, None::<&str>)?;
+    // The layout mode (ADR-0030): the widgets, or the desktop scene; set once core is up.
+    let mode = MenuItem::with_id(app, "mode", "Mode: widgets", false, None::<&str>)?;
     let hub = MenuItem::with_id(app, "hub", "Open hub", true, None::<&str>)?;
     // The keys go in the label's accelerator column (after the tab): a Windows menu accelerator
     // can't hold the Windows key, and the hotkey is global anyway (shortcuts.rs).
@@ -50,6 +55,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         app,
         &[
             &status,
+            &mode,
             &PredefinedMenuItem::separator(app)?,
             &hub,
             &toggle,
@@ -61,6 +67,12 @@ pub fn create(app: &App) -> tauri::Result<()> {
             &exit,
         ],
     )?;
+    let kept = Tray {
+        status,
+        mode,
+        arrange: arrange.clone(),
+        tidy: tidy.clone(),
+    };
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("Silas Portals")
         .menu(&menu)
@@ -103,7 +115,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         tray = tray.icon(icon);
     }
     tray.build(app)?;
-    app.manage(Tray { status });
+    app.manage(kept);
     Ok(())
 }
 
@@ -112,6 +124,23 @@ pub fn set_status(app: &AppHandle, text: &str) {
     if let Some(tray) = app.try_state::<Tray>() {
         let _ = tray.status.set_text(text);
     }
+}
+
+/// The mode line, and "Arrange widgets" and "Tidy widgets" greyed while the scene shows (they move
+/// widget windows, which scene mode doesn't have). `note` replaces the line, such as the scene's
+/// fall back (scene.rs).
+pub fn set_mode(app: &AppHandle, scene: bool, note: Option<&str>) {
+    let Some(tray) = app.try_state::<Tray>() else {
+        return;
+    };
+    let line = note.unwrap_or(if scene {
+        "Mode: scene"
+    } else {
+        "Mode: widgets"
+    });
+    let _ = tray.mode.set_text(line);
+    let _ = tray.arrange.set_enabled(!scene);
+    let _ = tray.tidy.set_enabled(!scene);
 }
 
 fn set_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {

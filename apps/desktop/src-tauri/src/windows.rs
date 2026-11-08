@@ -1,4 +1,6 @@
-// The windows (ADR-0001, ADR-0010): one widget window per plugin with a widget, and the hub.
+// The windows (ADR-0001, ADR-0010): one widget window per plugin with a widget, and the hub. In
+// the layout's scene mode (ADR-0030) core_ready opens the scene's windows instead (scene.rs): the
+// scene window, a focus window (a widget window owned by it) and the in-gate hub.
 // - Their pages come from core, through the app's own protocol (ui.rs, #204), or are the fallback
 //   page while core is down.
 // - Each window gets a token of its own from core, scoped to what it shows, in an init script
@@ -36,6 +38,8 @@ use crate::config::Config;
 use crate::core_api::{Core, WidgetLayout};
 use crate::layout::{self, Edge, Placement, Rect};
 use crate::log::{error, info, warn};
+use crate::scene;
+use crate::tray;
 use crate::win::subclass::Event;
 use crate::win::{self, Hwnd};
 
@@ -153,10 +157,13 @@ pub fn generation(app: &AppHandle) -> (u64, usize) {
 /// Core is up (first start or a restart): open a window for each widget, against this core.
 /// Runs on the core thread.
 pub fn core_ready(app: &AppHandle, core: Core) {
-    let hub_was_open = app.get_webview_window(HUB).is_some();
+    // The plain hub comes back with core; an in-gate one closes with the scene (ADR-0030).
+    let hub_was_open = app.get_webview_window(HUB).is_some() && !scene::hub_in_gate(app);
+    scene::forget_windows(app);
     close_and_wait(app, app.webview_windows().into_values().collect());
     report_monitors(&core);
     let layout = core.layout();
+    let scene_settings = layout.as_ref().map(|l| l.scene.clone()).unwrap_or_default();
     {
         let mut s = state(app);
         s.core = Some(core.clone());
@@ -182,24 +189,26 @@ pub fn core_ready(app: &AppHandle, core: Core) {
             Err(e) => error!("could not read the widget layout: {e}"),
         }
     }
-    let result = core.plugins();
-    {
-        // Counted before the windows open, so a waiter knows how many this core gets.
-        let mut s = state(app);
-        s.generation += 1;
-        s.expected = result
-            .as_ref()
-            .map_or(0, |ps| ps.iter().filter(|p| p.widget).count());
-    }
-    match result {
-        Ok(plugins) => {
-            for plugin in plugins.iter().filter(|p| p.widget) {
-                if let Err(e) = open_widget(app, &core, &plugin.id) {
-                    error!("could not open the {} widget: {e}", plugin.id);
-                }
-            }
+    // Known before the generation goes up, so a waiter can tell which mode's windows come.
+    scene::set_settings(app, scene_settings.clone());
+    if scene::wanted(app, &scene_settings) {
+        {
+            // The scene window is this mode's one window until a focus view opens.
+            let mut s = state(app);
+            s.generation += 1;
+            s.expected = 1;
         }
-        Err(e) => error!("could not list core's plugins: {e}"),
+        tray::set_mode(app, true, None);
+        if let Err(e) = scene::open(app, &core, scene_settings) {
+            scene::fall_back(app, &format!("the scene window could not be created: {e}"));
+        }
+    } else {
+        tray::set_mode(
+            app,
+            false,
+            scene::fell_back(app).then_some(scene::FELL_BACK_LINE),
+        );
+        open_widgets(app, &core, true);
     }
     if hub_was_open && let Err(e) = open_hub_window(app, Some(&core), false) {
         error!("could not reopen the hub: {e}");
@@ -211,9 +220,35 @@ pub fn core_ready(app: &AppHandle, core: Core) {
     }
 }
 
+/// Opens a window for each widget against this core (windows mode, and the scene's fall back).
+/// With `bump`, this is a new core's set: the generation goes up with the count, in one step.
+pub(crate) fn open_widgets(app: &AppHandle, core: &Core, bump: bool) {
+    let result = core.plugins();
+    {
+        // Counted before the windows open, so a waiter knows how many this core gets.
+        let mut s = state(app);
+        if bump {
+            s.generation += 1;
+        }
+        s.expected = result
+            .as_ref()
+            .map_or(0, |ps| ps.iter().filter(|p| p.widget).count());
+    }
+    match result {
+        Ok(plugins) => {
+            for plugin in plugins.iter().filter(|p| p.widget) {
+                if let Err(e) = open_widget(app, core, &plugin.id, None) {
+                    error!("could not open the {} widget: {e}", plugin.id);
+                }
+            }
+        }
+        Err(e) => error!("could not list core's plugins: {e}"),
+    }
+}
+
 /// Closes windows and waits until they're gone: destroy() returns first, and a window's label
 /// stays taken until then, so a new window with it would fail. Not on the main thread.
-fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
+pub(crate) fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
     let labels: Vec<String> = windows.iter().map(|w| w.label().to_string()).collect();
     for w in windows {
         let _ = w.destroy();
@@ -232,6 +267,13 @@ fn close_and_wait(app: &AppHandle, windows: Vec<WebviewWindow>) {
 /// loads meanwhile gets the fallback page (ui.rs).
 pub fn core_gone(app: &AppHandle) {
     state(app).core = None;
+    // The scene shows the fallback page in the gate's rect, and its focus view closes.
+    scene::core_gone(app);
+}
+
+/// Whether every widget (and the scene) is hidden: the hotkey or the tray.
+pub fn hidden(app: &AppHandle) -> bool {
+    state(app).hidden
 }
 
 /// The core the windows talk to, while it runs: the only one ui.rs takes pages from.
@@ -242,7 +284,7 @@ pub fn core(app: &AppHandle) -> Option<Core> {
 /// A window with the settings every window shares: its token (none for a hub opened while core
 /// is down, which shows the fallback page), the WebView2 profile in the data home, and the
 /// browser switches (which must be the same for every window).
-fn builder<'a>(
+pub(crate) fn builder<'a>(
     app: &'a AppHandle,
     label: &str,
     url: WebviewUrl,
@@ -265,7 +307,7 @@ fn builder<'a>(
 }
 
 /// When the window closes, its token goes too.
-fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
+pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
     let core = core.clone();
     let label = w.label().to_string();
     let app = w.app_handle().clone();
@@ -281,11 +323,23 @@ fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) {
     });
 }
 
-fn open_widget(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String> {
+/// A widget window for a plugin. With an `owner` it is the scene's focus window (ADR-0030,
+/// decision 2): the same window, token and capability, owned by the scene window so Win32 keeps
+/// it above the scene, and placed at the focus rect (scene.rs) instead of a saved place.
+pub(crate) fn open_widget(
+    app: &AppHandle,
+    core: &Core,
+    plugin: &str,
+    owner: Option<&WebviewWindow>,
+) -> Result<(), String> {
     let label = format!("{WIDGET_PREFIX}{plugin}");
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     let url = WebviewUrl::App(format!("widget.html#/{plugin}").into());
-    let w = builder(app, &label, url, Some((core, &minted.token)))
+    let mut b = builder(app, &label, url, Some((core, &minted.token)));
+    if let Some(owner) = owner {
+        b = b.parent(owner).map_err(|e| e.to_string())?;
+    }
+    let w = b
         .title(format!("Silas Portals: {plugin}"))
         .inner_size(320.0, 200.0)
         .decorations(false)
@@ -376,6 +430,21 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         width.clamp(MIN_SIDE, MAX_SIDE),
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
+    // The scene's focus view: capped to the focus rect and kept at its top-left; its size is not
+    // the widget's own, so core's tidy never hears it.
+    if let Some(rect) = scene::focus_rect(app, label) {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let capped = LogicalSize::new(
+            size.width.min(f64::from(rect.width) / scale),
+            size.height.min(f64::from(rect.height) / scale),
+        );
+        window.set_size(capped).map_err(|e| e.to_string())?;
+        state(app).sizes.insert(label.to_string(), capped);
+        if !state(app).fitted.contains(label) {
+            place(app, window);
+        }
+        return Ok(());
+    }
     let (changed, placed, core, edge) = {
         let s = state(app);
         (
@@ -541,6 +610,9 @@ pub fn widget_lock(app: AppHandle, window: WebviewWindow, locked: bool) -> Resul
 #[tauri::command]
 pub fn widget_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     let label = widget_label(&window)?;
+    if scene::focus_rect(&app, label).is_some() {
+        return Err("the focus view stays where the scene puts it".into());
+    }
     {
         let s = state(&app);
         if !s.editing && s.locked(label) {
@@ -619,10 +691,18 @@ fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
     }
 }
 
-/// Puts a widget in its place and shows it, unless widgets are hidden.
+/// Puts a widget in its place (a focus view at the focus rect) and shows it, unless widgets are
+/// hidden.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     state(app).fitted.insert(w.label().to_string());
-    move_to_place(app, w);
+    match scene::focus_rect(app, w.label()) {
+        Some(rect) => {
+            if let Err(e) = w.set_position(PhysicalPosition::new(rect.x, rect.y)) {
+                warn!("{}: could not move it to the focus rect: {e}", w.label());
+            }
+        }
+        None => move_to_place(app, w),
+    }
     if !state(app).hidden {
         win::subclass::show_no_activate(hwnd(w));
     }
@@ -881,8 +961,17 @@ pub fn wait_for_sizes_to_settle(app: &AppHandle, limit: Duration) -> bool {
     false
 }
 
-/// The monitors changed: every widget goes to its place for the setup there is now.
+/// The monitors changed: every widget goes to its place for the setup there is now, or the scene
+/// is placed again on the gate monitor (else the primary).
 fn relayout(app: &AppHandle) {
+    if scene::on(app) {
+        info!(
+            "monitors changed: {}; placing the scene again",
+            describe_monitors()
+        );
+        scene::apply(app);
+        return;
+    }
     {
         let mut s = state(app);
         s.defaults.clear();
@@ -918,6 +1007,14 @@ pub fn toggle_widgets(app: &AppHandle) {
             let _ = w.eval(format!("dispatchEvent(new Event('{SHOWN_EVENT}'))"));
         }
     }
+    // The scene window and the in-gate hub (scene.rs), never activated.
+    for w in scene::windows(app) {
+        if hidden {
+            let _ = w.hide();
+        } else {
+            win::subclass::show_no_activate(hwnd(&w));
+        }
+    }
     info!("widgets {}", if hidden { "hidden" } else { "shown" });
 }
 
@@ -932,6 +1029,10 @@ pub fn open_hub_focused(app: &AppHandle, focus: bool) {
     let app = app.clone();
     // Not on the main thread: Tauri can deadlock building a window from there (WebView2).
     thread::spawn(move || {
+        // The tray's hub is the plain window: an in-gate one closes first (ADR-0030).
+        if scene::hub_in_gate(&app) {
+            scene::leave(&app);
+        }
         if let Some(w) = app.get_webview_window(HUB) {
             if focus {
                 bring_forward(&app, &w);
@@ -985,7 +1086,7 @@ fn bring_forward(app: &AppHandle, w: &WebviewWindow) {
 
 /// With one renderer process for every window, a renderer crash blanks several at once. Each
 /// window reloads itself; if the whole browser process went, the window is opened again.
-fn reload_on_crash(w: &WebviewWindow) {
+pub(crate) fn reload_on_crash(w: &WebviewWindow) {
     let app = w.app_handle().clone();
     let label = w.label().to_string();
     let result = w.with_webview(move |webview| {
@@ -1009,6 +1110,10 @@ fn reload_on_crash(w: &WebviewWindow) {
                         "{label}: its renderer process failed ({}); reloading",
                         kind.0
                     );
+                    // A scene that fails twice in a minute falls back to the widgets instead.
+                    if label == scene::SCENE && scene::renderer_failed(&app) {
+                        return Ok(());
+                    }
                     if let Some(webview) = sender {
                         webview.Reload()?;
                     }
@@ -1029,14 +1134,26 @@ fn reload_on_crash(w: &WebviewWindow) {
     }
 }
 
-/// Closes a window and opens it again against the same core.
+/// Closes a window and opens it again against the same core, as the same kind: a widget as a
+/// widget (a focus view as the focus view), the scene as the scene with a new `scene` token, the
+/// plain hub as the hub. An in-gate hub just closes; the owner enters again (ADR-0030).
 fn reopen(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
+        if label == scene::SCENE {
+            scene::reopen(&app);
+            return;
+        }
+        if label == HUB && scene::hub_in_gate(&app) {
+            scene::leave(&app);
+            return;
+        }
+        let focus = scene::focus_rect(&app, &label).is_some();
         close_and_wait(&app, app.get_webview_window(&label).into_iter().collect());
         let core = state(&app).core.clone();
         let result = match (label.strip_prefix(WIDGET_PREFIX), &core) {
-            (Some(plugin), Some(core)) => open_widget(&app, core, plugin),
+            (Some(plugin), Some(core)) if focus => scene::reopen_focus(&app, core, plugin),
+            (Some(plugin), Some(core)) => open_widget(&app, core, plugin, None),
             // A widget comes back with core (core_ready); the hub shows the fallback meanwhile.
             (Some(_), None) => return,
             (None, core) => open_hub_window(&app, core.as_ref(), false),

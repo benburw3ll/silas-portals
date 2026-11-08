@@ -65,6 +65,12 @@ fn ex_style(hwnd: Hwnd) -> u32 {
     unsafe { GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 }
 }
 
+/// The window that owns this one (0: none), as the scene owns its focus window and in-gate hub.
+pub fn owner(hwnd: Hwnd) -> Hwnd {
+    // SAFETY: reads a handle only.
+    unsafe { GetWindow(h(hwnd), GW_OWNER) as Hwnd }
+}
+
 pub fn is_tool_window(hwnd: Hwnd) -> bool {
     ex_style(hwnd) & WS_EX_TOOLWINDOW != 0
 }

@@ -1,0 +1,724 @@
+// The desktop scene's windows (#389, ADR-0030). In the layout's scene mode core_ready opens these
+// instead of one window per widget (windows.rs):
+// - the scene window (label `scene`): its monitor's whole work area, transparent, a tool window
+//   pinned below everything (win/subclass.rs), shown without activation, loading scene.html under
+//   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
+//   on these windows a transparent pixel never passes a click through to the desktop;
+// - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
+//   by the scene window so Win32 keeps it above the scene, placed at the focus rect;
+// - the in-gate hub: the hub's page and an `admin` token in a window owned by the scene window,
+//   shaped to the ring's inside, closed when the owner leaves.
+// The scene page asks for them through the commands at the bottom (capabilities/scene.json),
+// each checked against the calling window's label. The geometry is layout::scene's; this module
+// applies it. The scene lives on the gate monitor, else the primary (an unplugged gate monitor),
+// and is placed again on every display change, on the settings core holds.
+// Never hold the state lock while calling into Tauri (see windows.rs).
+use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tauri::webview::PageLoadEvent;
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WindowEvent,
+};
+
+use crate::core_api::{Core, SceneSettings};
+use crate::layout::scene::{self as geo, LRect, SceneInput, ScenePlan};
+use crate::layout::{self, Monitor, Rect};
+use crate::log::{error, info, warn};
+use crate::tray;
+use crate::win::{self, region};
+use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main};
+
+pub const SCENE: &str = "scene";
+/// The tray's line when the scene could not run (ADR-0030, decision 9): the saved mode stays.
+pub const FELL_BACK_LINE: &str = "Scene unavailable: showing widgets";
+/// A scene page that hasn't called scene_ready by then, twice in a row, falls back.
+const READY_WITHIN: Duration = Duration::from_secs(10);
+/// Two renderer failures within this fall back.
+const CRASHES_WITHIN: Duration = Duration::from_secs(60);
+/// The in-gate hub shows once its page has loaded, or after this anyway.
+const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
+/// Dispatched on the scene page with its rects whenever the shell places the scene again.
+const RECTS_EVENT: &str = "wb:scene";
+
+#[derive(Default)]
+pub struct Scene(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    /// The scene's settings from core's GET /v1/layout (#387).
+    settings: SceneSettings,
+    /// The scene's windows are this run's (scene mode, and it has not fallen back).
+    on: bool,
+    /// The scene failed this run: the widgets show until the shell starts again.
+    fell_back: bool,
+    /// The self-test's stand-in for an unplugged monitor: the monitors to place on.
+    monitors: Option<Vec<Monitor>>,
+    /// Where the scene was placed last, and on which monitor.
+    placed: Option<(Monitor, ScenePlan)>,
+    /// The plugin whose focus view is open.
+    focus: Option<String>,
+    /// The in-gate hub is open; true in its fallback form (the whole work area).
+    in_gate: Option<bool>,
+    /// Which scene window is the current one (one more per open), and the last one ready.
+    instance: u64,
+    ready: u64,
+    /// Scene windows in a row that never said they were ready.
+    misses: u32,
+    /// When the scene's renderer failed lately.
+    crashes: Vec<Instant>,
+}
+
+/// Opening and closing the focus view and the in-gate hub, one request at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn state(app: &AppHandle) -> MutexGuard<'_, State> {
+    app.state::<Scene>()
+        .inner()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether core_ready opens the scene: the mode is scene, and it has not failed this run.
+pub fn wanted(app: &AppHandle, settings: &SceneSettings) -> bool {
+    settings.scene_mode && !state(app).fell_back
+}
+
+pub fn set_settings(app: &AppHandle, settings: SceneSettings) {
+    state(app).settings = settings;
+}
+
+pub fn fell_back(app: &AppHandle) -> bool {
+    state(app).fell_back
+}
+
+/// The scene's windows are this run's.
+pub fn on(app: &AppHandle) -> bool {
+    state(app).on
+}
+
+pub fn hub_in_gate(app: &AppHandle) -> bool {
+    state(app).in_gate.is_some()
+}
+
+/// core_ready closes every window: none of the scene's is open any more.
+pub fn forget_windows(app: &AppHandle) {
+    let mut s = state(app);
+    s.on = false;
+    s.focus = None;
+    s.in_gate = None;
+}
+
+/// The scene window and the in-gate hub (the hotkey shows and hides them with the widgets; the
+/// focus view is a widget window, so it is among those).
+pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
+    let in_gate = hub_in_gate(app);
+    let mut ws: Vec<WebviewWindow> = app.get_webview_window(SCENE).into_iter().collect();
+    if in_gate {
+        ws.extend(app.get_webview_window(HUB));
+    }
+    ws
+}
+
+/// The focus rect in physical pixels, when `label` is the open focus view's window.
+pub fn focus_rect(app: &AppHandle, label: &str) -> Option<Rect> {
+    let s = state(app);
+    let plugin = label.strip_prefix(WIDGET_PREFIX)?;
+    if s.focus.as_deref() != Some(plugin) {
+        return None;
+    }
+    let (m, plan) = s.placed.as_ref()?;
+    Some(geo::scene_physical(m, &plan.focus))
+}
+
+/// The monitors to place on: the real ones, or the self-test's.
+fn monitors(app: &AppHandle) -> Vec<Monitor> {
+    state(app)
+        .monitors
+        .clone()
+        .unwrap_or_else(win::monitors::all)
+}
+
+/// The scene for these settings on these monitors: on the gate monitor, else the primary.
+pub fn plan_for(settings: &SceneSettings, monitors: &[Monitor]) -> Option<(Monitor, ScenePlan)> {
+    let m =
+        monitors[layout::monitor_or_primary(settings.gate_monitor.as_deref(), monitors)?].clone();
+    let plan = geo::place_scene(&SceneInput {
+        work: geo::scene_work(&m),
+        gate: settings.idle_size,
+        cap: settings.entry_scale,
+        slots: settings.slots,
+        orbs: settings.belt.len(),
+    });
+    Some((m, plan))
+}
+
+fn rect(r: &LRect) -> Value {
+    json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })
+}
+
+/// What scene_rects answers and RECTS_EVENT carries: logical pixels from the scene window's
+/// top-left (its monitor's work area), the page's own CSS pixels.
+fn rects(s: &State) -> Value {
+    let Some((_, p)) = &s.placed else {
+        return Value::Null;
+    };
+    json!({
+        "gate": rect(&p.gate),
+        "entered": rect(&p.entered),
+        "interior": rect(&p.interior),
+        "zone": rect(&p.zone),
+        "orbs": p.orbs.iter().map(rect).collect::<Vec<_>>(),
+        "slots": p.slots.iter().map(rect).collect::<Vec<_>>(),
+        "switched": p.switched,
+        "focus": rect(&p.focus),
+        "focusSide": if p.focus_right { "right" } else { "above" },
+        "focusOpen": s.focus,
+        "inGate": s.in_gate.is_some(),
+    })
+}
+
+/// Places the scene's windows from the settings and the monitors there are now: the scene window
+/// over the work area with its region, the focus view at the focus rect, the in-gate hub on the
+/// ring's inside, and tells the page. Not on the main thread.
+pub fn apply(app: &AppHandle) {
+    let (settings, entered, focus) = {
+        let s = state(app);
+        (s.settings.clone(), s.in_gate, s.focus.clone())
+    };
+    let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
+        warn!("no monitor to place the scene on");
+        return;
+    };
+    state(app).placed = Some((m.clone(), plan.clone()));
+    let Some(w) = app.get_webview_window(SCENE) else {
+        return;
+    };
+    if windows::core(app).is_none() {
+        fallback_form(app, &w, &m, &plan);
+        return;
+    }
+    let _ = w.set_position(PhysicalPosition::new(m.work.x, m.work.y));
+    let _ = w.set_size(PhysicalSize::new(
+        m.work.width.max(1) as u32,
+        m.work.height.max(1) as u32,
+    ));
+    let shapes = geo::scene_region(&m, &plan, entered.is_some(), focus.is_some());
+    let h = hwnd(&w);
+    if on_main(app, move || region::set(h, &shapes)) != Some(true) {
+        warn!("scene: could not set its window region");
+    }
+    let detail = rects(&state(app));
+    let _ = w.eval(format!(
+        "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
+    ));
+    if let Some(f) = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}"))) {
+        let r = geo::scene_physical(&m, &plan.focus);
+        let _ = f.set_position(PhysicalPosition::new(r.x, r.y));
+    }
+    if let (Some(fallback), Some(hub)) = (entered, app.get_webview_window(HUB)) {
+        place_hub(app, &hub, &m, &plan, fallback);
+    }
+}
+
+/// While core is down the scene window is the fallback page in the gate's rect (ADR-0030,
+/// decision 7): no region, so the whole page shows and takes clicks.
+fn fallback_form(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) {
+    let r = geo::scene_physical(m, &plan.gate);
+    let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = w.set_size(PhysicalSize::new(
+        r.width.max(1) as u32,
+        r.height.max(1) as u32,
+    ));
+    let h = hwnd(w);
+    let _ = on_main(app, move || region::clear(h));
+}
+
+/// Opens the scene window against this core (core_ready). Runs on the core thread.
+pub fn open(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(), String> {
+    let instance = {
+        let mut s = state(app);
+        s.settings = settings;
+        s.on = true;
+        s.focus = None;
+        s.in_gate = None;
+        s.instance += 1;
+        s.instance
+    };
+    // Its own scope only: GET /v1/layout/scene, the glance reads and two retained events (#387).
+    let minted = core.mint("window:scene", &["scene"])?;
+    let url = WebviewUrl::App("scene.html".into());
+    let w = windows::builder(app, SCENE, url, Some((core, &minted.token)))
+        .title("Silas Portals: scene")
+        .inner_size(400.0, 300.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_bottom(true)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    windows::revoke_on_close(&w, core, minted.id);
+    let h = hwnd(&w);
+    if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
+        warn!("scene: could not pin it to the desktop");
+    }
+    windows::reload_on_crash(&w);
+    apply(app);
+    if !windows::hidden(app) {
+        win::subclass::show_no_activate(h);
+    }
+    if let Some((m, _)) = &state(app).placed {
+        info!("scene window open on monitor {}", m.key);
+    }
+    watch_ready(app, instance);
+    Ok(())
+}
+
+/// A scene page that never says it is ready is opened once more, then falls back.
+fn watch_ready(app: &AppHandle, instance: u64) {
+    let app = app.clone();
+    thread::spawn(move || {
+        thread::sleep(READY_WITHIN);
+        // Replaced meanwhile, or core is down (the fallback page never says it's ready).
+        if windows::core(&app).is_none() {
+            return;
+        }
+        let misses = {
+            let mut s = state(&app);
+            if !s.on || s.instance != instance || s.ready == instance {
+                return;
+            }
+            s.misses += 1;
+            s.misses
+        };
+        if misses >= 2 {
+            fall_back(&app, "the scene page did not say it was ready, twice");
+        } else {
+            warn!("the scene page did not say it was ready; opening it again");
+            reopen(&app);
+        }
+    });
+}
+
+/// Closes every scene window: the focus view, the in-gate hub, then the scene window.
+fn close_all(app: &AppHandle) {
+    let (focus, in_gate) = {
+        let mut s = state(app);
+        (s.focus.take(), s.in_gate.take())
+    };
+    let mut ws: Vec<WebviewWindow> = focus
+        .and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")))
+        .into_iter()
+        .collect();
+    if in_gate.is_some() {
+        ws.extend(app.get_webview_window(HUB));
+    }
+    ws.extend(app.get_webview_window(SCENE));
+    windows::close_and_wait(app, ws);
+}
+
+/// The scene window again, with a new `scene` token (a crashed browser process, a page that never
+/// said it was ready). Not on the main thread.
+pub fn reopen(app: &AppHandle) {
+    close_all(app);
+    let Some(core) = windows::core(app) else {
+        return; // it comes back with core (core_ready)
+    };
+    let settings = state(app).settings.clone();
+    if let Err(e) = open(app, &core, settings) {
+        fall_back(
+            app,
+            &format!("the scene window could not be opened again: {e}"),
+        );
+    }
+}
+
+/// The focus view's window again, owned by the scene window (windows.rs, reopen).
+pub fn reopen_focus(app: &AppHandle, core: &Core, plugin: &str) -> Result<(), String> {
+    let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
+    windows::open_widget(app, core, plugin, Some(&owner))
+}
+
+/// The scene cannot run this time: its windows close and the widgets open, the tray says so, and
+/// the saved mode stays as it is (ADR-0030, decision 9). Not on the main thread.
+pub fn fall_back(app: &AppHandle, reason: &str) {
+    error!("the scene is unavailable ({reason}); showing the widgets for this run");
+    close_all(app);
+    {
+        let mut s = state(app);
+        s.fell_back = true;
+        s.on = false;
+        s.placed = None;
+    }
+    tray::set_mode(app, false, Some(FELL_BACK_LINE));
+    if let Some(core) = windows::core(app) {
+        windows::open_widgets(app, &core, false);
+    }
+}
+
+/// The scene's renderer failed (windows.rs, reload_on_crash, on the main thread): twice within a
+/// minute falls back. Whether it did, so the window isn't reloaded.
+pub fn renderer_failed(app: &AppHandle) -> bool {
+    let now = Instant::now();
+    let twice = {
+        let mut s = state(app);
+        s.crashes
+            .retain(|t| now.duration_since(*t) < CRASHES_WITHIN);
+        s.crashes.push(now);
+        s.crashes.len() >= 2
+    };
+    if twice {
+        let app = app.clone();
+        thread::spawn(move || fall_back(&app, "its renderer failed twice within a minute"));
+    }
+    twice
+}
+
+/// Core is down (windows.rs, core_gone, on the core thread): the focus view and the in-gate hub
+/// close, and the scene window shows the fallback page in the gate's rect.
+pub fn core_gone(app: &AppHandle) {
+    if !on(app) {
+        return;
+    }
+    close_focus(app);
+    leave(app);
+    let placed = state(app).placed.clone();
+    if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
+        fallback_form(app, &w, &m, &plan);
+        let _ = w.reload();
+    }
+}
+
+fn close_focus(app: &AppHandle) {
+    let label = state(app)
+        .focus
+        .take()
+        .map(|p| format!("{WIDGET_PREFIX}{p}"));
+    if let Some(label) = label {
+        windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
+    }
+}
+
+/// Opens the focus view for a portal, or closes it (None). One focus slot: another portal closes
+/// the open one first, the same one is a no-op. The shell picks the rect; a portal core doesn't
+/// run with a widget is refused. Not on the main thread.
+pub fn request_focus(app: &AppHandle, plugin: Option<&str>) -> Result<(), String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !on(app) {
+        return Err("the scene is not open".into());
+    }
+    if state(app).focus.as_deref() == plugin {
+        return Ok(());
+    }
+    let core = windows::core(app).ok_or("core is down")?;
+    let next = match plugin {
+        Some(p) if core.plugins()?.iter().any(|q| q.widget && q.id == p) => Some(p.to_string()),
+        Some(_) => return Err("no such portal".into()),
+        None => None,
+    };
+    close_focus(app);
+    if let Some(plugin) = next {
+        let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
+        state(app).focus = Some(plugin.clone());
+        if let Err(e) = windows::open_widget(app, &core, &plugin, Some(&owner)) {
+            state(app).focus = None;
+            return Err(e);
+        }
+        info!("scene: focus view {plugin}");
+    }
+    apply(app);
+    Ok(())
+}
+
+/// Opens the in-gate hub on a hub page, inside the ring (or over the work area for a page in its
+/// fallback form), or leaves (None). Not on the main thread.
+pub fn enter(app: &AppHandle, page: Option<&str>, fallback: bool) -> Result<(), String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(page) = page else {
+        leave(app);
+        return Ok(());
+    };
+    if page.is_empty() || page.len() > 32 || !page.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Err("no such hub page".into());
+    }
+    if !on(app) {
+        return Err("the scene is not open".into());
+    }
+    if app.get_webview_window(HUB).is_some() && !hub_in_gate(app) {
+        return Err("the hub is open in its own window".into());
+    }
+    leave(app);
+    let core = windows::core(app).ok_or("core is down")?;
+    let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
+    let minted = core.mint("window:hub", &["admin"])?;
+    let url = WebviewUrl::App(format!("hub.html#/{page}").into());
+    let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
+        .title("Silas Portals")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .on_page_load(|w, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                show_hub(w.app_handle(), &w);
+            }
+        })
+        .parent(&owner)
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?;
+    state(app).in_gate = Some(fallback);
+    windows::revoke_on_close(&w, &core, minted.id);
+    let h = hwnd(&w);
+    if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
+        warn!("in-gate hub: could not pin it to the desktop");
+    }
+    windows::reload_on_crash(&w);
+    // Clicking the desktop (or any other app) leaves, once the owner has clicked into it.
+    let a = app.clone();
+    w.on_window_event(move |e| {
+        if let WindowEvent::Focused(false) = e
+            && hub_in_gate(&a)
+        {
+            let a = a.clone();
+            thread::spawn(move || leave(&a));
+        }
+    });
+    apply(app);
+    let a = app.clone();
+    thread::spawn(move || {
+        thread::sleep(HUB_SHOW_AFTER);
+        if let Some(w) = a.get_webview_window(HUB) {
+            show_hub(&a, &w);
+        }
+    });
+    info!("scene: entered the gate on {page}");
+    Ok(())
+}
+
+fn show_hub(app: &AppHandle, w: &WebviewWindow) {
+    if hub_in_gate(app) && !windows::hidden(app) {
+        win::subclass::show_no_activate(hwnd(w));
+    }
+}
+
+fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, fallback: bool) {
+    let r = if fallback {
+        m.work
+    } else {
+        geo::scene_physical(m, &plan.interior)
+    };
+    let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
+    let _ = w.set_size(PhysicalSize::new(
+        r.width.max(1) as u32,
+        r.height.max(1) as u32,
+    ));
+    let h = hwnd(w);
+    let ok = on_main(app, move || {
+        if fallback {
+            region::clear(h)
+        } else {
+            region::set(h, &[geo::hub_region((r.width, r.height))])
+        }
+    });
+    if ok != Some(true) {
+        warn!("in-gate hub: could not set its region");
+    }
+}
+
+/// Closes the in-gate hub (its token goes with it) and puts the ring back. Not on the main thread.
+pub fn leave(app: &AppHandle) {
+    if state(app).in_gate.take().is_none() {
+        return;
+    }
+    windows::close_and_wait(app, app.get_webview_window(HUB).into_iter().collect());
+    apply(app);
+}
+
+// For the self-test (selftest.rs).
+
+/// The current scene window has said it is ready.
+pub fn ready(app: &AppHandle) -> bool {
+    let s = state(app);
+    s.on && s.instance > 0 && s.ready == s.instance
+}
+
+/// This run is in scene mode, as core said at its last start.
+pub fn scene_mode(app: &AppHandle) -> bool {
+    state(app).settings.scene_mode
+}
+
+pub fn gate_monitor(app: &AppHandle) -> Option<String> {
+    state(app).settings.gate_monitor.clone()
+}
+
+pub fn instance(app: &AppHandle) -> u64 {
+    state(app).instance
+}
+
+pub fn placed(app: &AppHandle) -> Option<(Monitor, ScenePlan)> {
+    state(app).placed.clone()
+}
+
+pub fn focus_plugin(app: &AppHandle) -> Option<String> {
+    state(app).focus.clone()
+}
+
+pub fn belt(app: &AppHandle) -> Vec<String> {
+    state(app).settings.belt.clone()
+}
+
+/// Places the scene as if only these monitors were connected (None: the real ones), with the
+/// gate on `gate` (None: the setting's). Nothing is saved.
+pub fn place_on(app: &AppHandle, monitors: Option<Vec<Monitor>>, gate: Option<Option<String>>) {
+    {
+        let mut s = state(app);
+        s.monitors = monitors;
+        if let Some(gate) = gate {
+            s.settings.gate_monitor = gate;
+        }
+    }
+    apply(app);
+}
+
+// The scene page's commands (capabilities/scene.json) and the hub's one (capabilities/hub.json).
+
+/// Only the scene window may call the scene_* commands; each acts on the scene only.
+fn scene_label(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == SCENE {
+        Ok(())
+    } else {
+        Err("only the scene window can do that".into())
+    }
+}
+
+/// The scene's rects. Asked after core.sceneChanged too, so the settings are read again first.
+#[tauri::command]
+pub async fn scene_rects(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
+    scene_label(&window)?;
+    if let Some(core) = windows::core(&app)
+        && let Ok(read) = core.layout()
+    {
+        // The mode stays this run's: a new one restarts core, which opens the new mode's windows.
+        let mut s = state(&app);
+        let mode = s.settings.scene_mode;
+        s.settings = SceneSettings {
+            scene_mode: mode,
+            ..read.scene
+        };
+    }
+    apply(&app);
+    Ok(rects(&state(&app)))
+}
+
+/// The page is mounted: the scene works (the fallback rule counts pages that never say so).
+#[tauri::command]
+pub fn scene_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    scene_label(&window)?;
+    let mut s = state(&app);
+    s.ready = s.instance;
+    s.misses = 0;
+    Ok(())
+}
+
+/// Opens the focus view for a portal, or closes it (`plugin: null`).
+#[tauri::command]
+pub async fn scene_focus(
+    app: AppHandle,
+    window: WebviewWindow,
+    plugin: Option<String>,
+) -> Result<(), String> {
+    scene_label(&window)?;
+    request_focus(&app, plugin.as_deref())
+}
+
+/// Enters the gate on a hub page, or leaves (`page: null`).
+#[tauri::command]
+pub async fn scene_enter(
+    app: AppHandle,
+    window: WebviewWindow,
+    page: Option<String>,
+    fallback: bool,
+) -> Result<(), String> {
+    scene_label(&window)?;
+    enter(&app, page.as_deref(), fallback)
+}
+
+/// The hub page's Escape and close control: leaves the gate when this is the in-gate hub, and
+/// does nothing in the plain hub window.
+#[tauri::command]
+pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() != HUB {
+        return Err("only the hub can do that".into());
+    }
+    if hub_in_gate(&app) {
+        // Off the main thread, which this command runs on: closing waits for the window.
+        thread::spawn(move || leave(&app));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(key: &str, primary: bool, x: i32) -> Monitor {
+        let r = Rect {
+            x,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        Monitor {
+            key: key.into(),
+            primary,
+            bounds: r,
+            work: Rect { height: 1392, ..r },
+            scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn the_scene_follows_its_gate_monitor_and_falls_back_to_the_primary() {
+        let settings = SceneSettings {
+            gate_monitor: Some("zorbulon".into()),
+            belt: vec!["example".into(), "usage".into()],
+            ..SceneSettings::default()
+        };
+        let both = [monitor("main", true, 0), monitor("zorbulon", false, 2560)];
+        let (m, plan) = plan_for(&settings, &both).unwrap();
+        assert_eq!(m.key, "zorbulon");
+        assert_eq!(plan.orbs.len(), 2);
+        let (m, _) = plan_for(&settings, &both[..1]).unwrap();
+        assert_eq!(m.key, "main");
+        assert!(plan_for(&settings, &[]).is_none());
+    }
+
+    #[test]
+    fn the_rects_are_the_plan_in_the_pages_pixels() {
+        let settings = SceneSettings::default();
+        let placed = plan_for(&settings, &[monitor("main", true, 0)]);
+        let s = State {
+            placed,
+            focus: Some("example".into()),
+            ..State::default()
+        };
+        let v = rects(&s);
+        assert_eq!(v["gate"]["width"], 620.0);
+        assert_eq!(v["focusSide"], "right");
+        assert_eq!(v["focusOpen"], "example");
+        assert_eq!(v["inGate"], false);
+        assert_eq!(v["slots"].as_array().map(Vec::len), Some(3));
+        assert_eq!(rects(&State::default()), Value::Null);
+    }
+}
