@@ -84,4 +84,4 @@ Every value comes from what the widget already fetches: no new endpoints. When a
 | #148        | the Inbox section with its three columns; the words and states; "Decline" over `rejected`; the expiry chip; History; the empty line; the Telegram message; the tab count                |
 | #293        | the owner's drafts in Waiting with Confirm and Cancel, through a small endpoint on the confirm module; the draft message as the proposal layout                                         |
 | #290        | the rule-change preview message as the proposal layout with Confirm and Cancel                                                                                                          |
-| each portal | its full body brought in step with section 2, one PR each, after #295: #356 to #364 (N6)                                                                                               |
+| each portal | its full body brought in step with section 2, one PR each, after #295: #356 to #364 (N6)                                                                                                |
