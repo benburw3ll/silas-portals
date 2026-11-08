@@ -7,7 +7,10 @@ export const ADMIN = 'admin'
 /** Read-only: GET /v1/catalog and nothing else (#291). */
 export const CATALOG = 'catalog'
 
-/** The desktop scene window's, read-only (ADR-0030): GET /v1/layout/scene and core.sceneChanged. */
+/**
+ * The desktop scene window's, read-only (ADR-0030): GET /v1/layout/scene and core.sceneChanged
+ * (#387); every portal's /v1/plugins entry, its glance views and core.glanceChanged (#388).
+ */
 export const SCENE = 'scene'
 
 export const Scope = z

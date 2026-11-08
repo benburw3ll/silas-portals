@@ -10,6 +10,7 @@ import type { Scheduler } from '../jobs/scheduler.ts'
 import type { TelegramService } from '../telegram/service.ts'
 import type { LayoutStore } from '../layout/store.ts'
 import { errFields, type Logger } from '../log.ts'
+import { GlanceService } from '../plugins/glance.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { PortalSwitches } from '../plugins/switches.ts'
 import type { ProfileStore } from '../profile/store.ts'
@@ -142,7 +143,14 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
-  v1.route('/portals', portalRoutes(deps.assistant.portals))
+  const glance = new GlanceService({
+    host: deps.host,
+    statuses: deps.assistant.portals,
+    widgets: deps.widgets,
+    bus: deps.bus,
+    log: deps.log,
+  })
+  v1.route('/portals', portalRoutes(deps.assistant.portals, glance))
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
   if (deps.audit !== undefined) v1.route('/audit', auditRoutes(deps.audit))
   if (deps.automations !== undefined) v1.route('/automations', automationRoutes(deps.automations))
