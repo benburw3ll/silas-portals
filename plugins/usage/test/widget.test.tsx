@@ -75,6 +75,8 @@ function show(mock: MockCore, compact = false) {
 }
 
 const bars = (block: HTMLElement) => block.querySelectorAll('[role="meter"]').length
+const dot = (block: HTMLElement) =>
+  block.querySelector<HTMLElement>('span[aria-hidden]')?.style.background ?? ''
 const compactLine = () => document.querySelector('[data-wb-compact]')?.textContent ?? ''
 
 describe('the Usage widget', () => {
@@ -86,12 +88,15 @@ describe('the Usage widget', () => {
       expect(codex.textContent).toContain('64% left')
     })
     expect(bars(codex)).toBe(2)
+    // The dot takes the lower window's tone: Codex's weekly is used up, Claude's lowest is 40%.
+    expect(dot(codex)).toContain('--wb-tone-bad')
     expect(codex.textContent).toContain('Resets at 2:30 PM')
     // Used up and not yet reset: a countdown instead of the reset time.
     expect(codex.textContent).toContain('Locked, unlocks in 1h 05m 03s')
 
     const claude = screen.getByRole('region', { name: 'Claude' })
     expect(bars(claude)).toBe(2)
+    expect(dot(claude)).toContain('--wb-tone-warn')
     expect(claude.textContent).toContain('Resets at 4:00 PM')
     expect(claude.textContent).toContain('Resets Fri 9:00 AM')
 
@@ -201,10 +206,11 @@ describe('the Usage widget’s blocks and compact line (#364)', () => {
     expect(compactLine()).toContain('--')
   })
 
-  it('keeps no hex colour and no fixed width past the frame’s 340 px', () => {
+  it('has no hex colour string and no fixed width past the frame’s 340 px in its source', () => {
     // jsdom measures no layout, so the width check reads the source: nothing wider than the frame.
     const src = readFileSync(join(HERE, '../ui/index.tsx'), 'utf8')
-    expect(src).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+    // A colour sits in a string; an issue number such as #295 in a comment does not.
+    expect(src).not.toMatch(/['"`]#[0-9a-f]{3,8}\b/i)
     const widths = [...src.matchAll(/width[=:]\s*\{?\s*(\d+)/g)].map((m) => Number(m[1]))
     expect(widths).toContain(340)
     expect(Math.max(...widths)).toBe(340)

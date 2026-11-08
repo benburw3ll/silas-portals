@@ -48,7 +48,7 @@ function compactLine(
   data: UsageStatus | undefined,
   offline: boolean,
   now: Date,
-  tz?: string,
+  tz: string | undefined,
 ): CompactLine {
   const w = data?.claude.fiveHour ?? null
   if (offline) {
@@ -124,7 +124,12 @@ function resetsLine(reset: Date, now: Date, tz: string | undefined): string {
   return /^\d/.test(when) ? `Resets at ${when}` : `Resets ${when}`
 }
 
-function Limit(props: { label: string; window: PlanWindow | null; now: Date; tz?: string }) {
+function Limit(props: {
+  label: string
+  window: PlanWindow | null
+  now: Date
+  tz: string | undefined
+}) {
   const { label, window: w, now, tz } = props
   if (w === null) {
     return <ProgressBar label={label} value={null} valueText="n/a" meta="No data yet" />
