@@ -126,6 +126,15 @@ export const Dock = z.object({
 })
 export type Dock = z.infer<typeof Dock>
 
+/** Compact widgets (#295): the default, and each widget's override (missing: the default). */
+export const CompactValue = z.enum(['on', 'off'])
+export type CompactValue = z.infer<typeof CompactValue>
+export const Compact = z.object({
+  default: CompactValue,
+  widgets: z.record(z.string(), CompactValue),
+})
+export type Compact = z.infer<typeof Compact>
+
 /** GET /v1/layout, the parts the hub shows: clusters, the dock and the shell's monitors. */
 export const Layout = z.object({
   widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
@@ -142,6 +151,8 @@ export const Layout = z.object({
     })
     .nullable(),
   defaultClusters: z.record(z.string(), Cluster),
+  /** #295; optional so a core from before it still parses. */
+  compact: Compact.optional(),
 })
 export type Layout = z.infer<typeof Layout>
 
@@ -149,6 +160,8 @@ export const DockSaved = z.object({ dock: Dock })
 export type DockSaved = z.infer<typeof DockSaved>
 export const ClusterSaved = z.object({ cluster: Cluster })
 export type ClusterSaved = z.infer<typeof ClusterSaved>
+export const CompactSaved = z.object({ compact: Compact })
+export type CompactSaved = z.infer<typeof CompactSaved>
 
 export const coreKey = (path: string) => ['wb-core', path] as const
 

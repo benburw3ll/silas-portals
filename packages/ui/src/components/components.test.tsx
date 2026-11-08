@@ -12,7 +12,12 @@ import { Sparkline, sparkPoints } from './Sparkline.tsx'
 import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
 import { Toggle } from './Toggle.tsx'
-import { WidgetChromeContext, type WidgetChrome } from './WidgetChrome.tsx'
+import {
+  WidgetChromeContext,
+  WidgetCompactContext,
+  type WidgetChrome,
+  type WidgetCompact,
+} from './WidgetChrome.tsx'
 import { WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
@@ -98,6 +103,70 @@ describe('WidgetFrame in a window (WidgetChrome)', () => {
     )
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByTestId('arranging')).toBeNull()
+  })
+})
+
+describe('WidgetFrame compact (#295)', () => {
+  const fold = (over: Partial<WidgetCompact> = {}): WidgetCompact => ({
+    setting: null,
+    defaultOn: true,
+    expanded: false,
+    reducedMotion: false,
+    ...over,
+  })
+  const tree = (value: WidgetCompact | null, slot = true) => (
+    <WidgetCompactContext.Provider value={value}>
+      <WidgetFrame
+        family="glass"
+        title="Zorbulon"
+        subtitle="Echoes through core"
+        {...(slot ? { compact: { value: '42', state: 'Quiet', tone: 'good' as const } } : {})}
+      >
+        <p>The body</p>
+      </WidgetFrame>
+    </WidgetCompactContext.Provider>
+  )
+  const markup = (value: WidgetCompact | null, slot = true) => {
+    const html = render(tree(value, slot)).container.innerHTML
+    cleanup()
+    return html
+  }
+  const line = () => document.querySelector('[data-wb-compact]')
+
+  it('renders today’s markup with no compact state, with the setting off, or the default off', () => {
+    const today = markup(null)
+    expect(today).toContain('The body')
+    expect(today).not.toContain('data-wb-compact')
+    expect(markup(fold({ setting: 'off' }))).toBe(today)
+    expect(markup(fold({ defaultOn: false }))).toBe(today)
+  })
+
+  it('applies the default only to a widget with a compact line; a saved on applies to any', () => {
+    expect(markup(fold(), false)).toBe(markup(null, false))
+    render(tree(fold({ setting: 'on', expanded: true }), false))
+    expect(line()?.textContent).toBe('ZorbulonEchoes through core')
+    // The status line is the line's state text, so the body doesn't repeat it.
+    expect(screen.getAllByText('Echoes through core')).toHaveLength(1)
+    expect(screen.getByText('The body')).toBeTruthy()
+  })
+
+  it('shows only the line until expanded, then the body under the same header', () => {
+    const { rerender } = render(tree(fold()))
+    const header = line()
+    expect(header?.textContent).toBe('Zorbulon42Quiet')
+    expect(screen.queryByText('The body')).toBeNull()
+    expect(screen.queryByText('Echoes through core')).toBeNull()
+    rerender(tree(fold({ expanded: true })))
+    expect(line()).toBe(header)
+    expect(screen.getByText('The body')).toBeTruthy()
+    expect(screen.getByText('Echoes through core')).toBeTruthy()
+    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(true)
+  })
+
+  it('shows the body with no transition under reduced motion', () => {
+    render(tree(fold({ expanded: true, reducedMotion: true })))
+    expect(screen.getByText('The body')).toBeTruthy()
+    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(false)
   })
 })
 

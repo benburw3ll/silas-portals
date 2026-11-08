@@ -14,6 +14,7 @@ The Silas Portals Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It own
   - Each window gets its own token from core, `plugin:<id>`, which lives in core's memory only. An init script injects it as `window.__WB__`.
   - The Win32 subclass (`win/subclass.rs`) keeps them out of the taskbar, Alt+Tab and Task View and below every other window. They're shown with `SW_SHOWNOACTIVATE`, never Tauri's `show()`, which takes the user's focus.
   - Each is sized to its widget: the page reports its size with the `widget_fit` command (`apps/ui/src/shell.ts`).
+  - A compact widget shows one line (`WidgetFrame`'s `compact` slot, #295) and grows to its full body while the mouse is over it, then folds back; the window follows through `widget_fit`.
   - Widget windows may call four commands, each only for their own window (`capabilities/widget.json`): `widget_fit`, `widget_layout` (edit mode and the lock), `widget_lock` and `widget_drag`. The hub may call none.
 - **Layout** (`layout.rs`; core keeps it, `apps/core/src/layout/`):
   - A widget's place is saved per setup (the set of monitors connected), in logical pixels from the top-left of a monitor's work area. Docked and undocked each keep their own arrangement, and a place survives scale changes.

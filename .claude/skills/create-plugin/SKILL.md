@@ -94,6 +94,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
 
 ## 5. Widget (`ui/index.tsx`)
 - **Default export:** one component, inside `<WidgetFrame family="…" title="…">`. Use the design system (`@silas/ui`: `Card`, `Stat`, `ProgressBar`, `Dial`, `Sparkline`, `Toggle`, `Slider`, `Button`, `StaleBadge`, `LockPin`, and the charts `BarChart`, `ComboChart`, `Heatmap` and `TimeSeries` with `Legend` and `RangePicker`; the full list is `packages/ui/src/index.ts`), not hand-made styles. `WidgetFrame`'s `width` is the content width in pixels; the frame adds its padding and shadow room.
+- **Compact line:** pass `compact={{ value, state, tone }}` to `WidgetFrame`, from what the widget already fetches: the one value and state text in `docs/design/v1-screens.md` ("The compact line"), "--" with no data, and `COMPACT_STATE_TEXT` / `COMPACT_STATE_TONE` for setup, failing, offline and empty. A widget with one shows that line and grows to its body on hover.
 - **Data:**
   - `useQuery(action, input, { refreshOn: [event] })` to load;
   - `useLatest(event)` for live values;
