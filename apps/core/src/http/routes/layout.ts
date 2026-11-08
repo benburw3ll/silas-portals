@@ -25,7 +25,8 @@ const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).op
 /**
  * /v1/layout (admin only: the shell and the hub): where each widget sits, whether it's locked,
  * the dock and each widget's cluster, and what the shell reports about monitors and sizes.
- * Widgets never call these; they ask the shell, which checks and saves (apps/desktop windows.rs).
+ * Widgets ask the shell, which checks and saves (apps/desktop windows.rs); their one call here
+ * is GET /<widget>/compact, for their own setting only.
  * Nothing here moves a window: the shell moves them on the owner's command (its tray's Tidy).
  */
 export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariables }> {

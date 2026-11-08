@@ -126,5 +126,13 @@ describe('/v1/layout compact', () => {
     expect(await own.json()).toEqual({ setting: 'off', default: 'on' })
     const other = await t.call('GET', '/v1/layout/weight/compact', { token: widget.token })
     expect(other.status).toBe(403)
+    // Only that read: a write, or another path, still meets the admin gate.
+    const patch = await t.call('PATCH', '/v1/layout/example/compact', {
+      token: widget.token,
+      body: { compact: 'on' },
+    })
+    expect(patch.status).toBe(403)
+    const slash = await t.call('GET', '/v1/layout/example/compact/', { token: widget.token })
+    expect(slash.status).toBe(403)
   })
 })
