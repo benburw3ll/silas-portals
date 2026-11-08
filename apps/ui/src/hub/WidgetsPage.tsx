@@ -17,6 +17,8 @@ import {
   Layout,
   Plugins,
   PortalSwitches,
+  type SceneMode,
+  SceneSaved,
   useCoreGet,
 } from './api.ts'
 import styles from './Hub.module.css'
@@ -45,6 +47,7 @@ export function WidgetsPage() {
       <p className={styles.lead}>
         The plugins core has loaded. Each one with a widget gets its own window on the desktop.
       </p>
+      <DesktopCard />
       <PortalsCard />
       <div className={styles.grid}>
         <ClustersCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
@@ -326,6 +329,133 @@ function CompactCard({ names }: { names: Map<string, string> }) {
         </p>
       )}
     </Card>
+  )
+}
+
+const MODE_CHOICES: readonly { value: SceneMode; label: string }[] = [
+  { value: 'windows', label: 'Widget windows' },
+  { value: 'scene', label: 'Scene' },
+]
+
+/**
+ * The desktop (#387, ADR-0030): today's widget windows or the scene, and the gate's monitor. A
+ * new mode restarts core, and the shell opens the new mode's windows when it is back.
+ */
+function DesktopCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const layout = useCoreGet(LAYOUT, Layout)
+  const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
+  const saveMode = useMutation<SceneSaved, CoreError, SceneMode>({
+    mutationFn: (mode) =>
+      client.request('PATCH', `${LAYOUT}/scene/mode`, SceneSaved, { body: { mode } }),
+    onSuccess: done,
+  })
+  const saveGate = useMutation<SceneSaved, CoreError, string>({
+    mutationFn: (monitor) =>
+      client.request('PATCH', `${LAYOUT}/scene/gate`, SceneSaved, { body: { monitor } }),
+    onSuccess: done,
+  })
+  const scene = layout.data?.scene
+  const error = saveMode.error ?? saveGate.error
+  return (
+    <Card title="Desktop" accent="gold">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      {layout.isPending && <p className={styles.muted}>Loading…</p>}
+      {scene !== undefined && (
+        <>
+          <span role="group" aria-label="Desktop mode" className={own.choices}>
+            {MODE_CHOICES.map((choice) => (
+              <Button
+                key={choice.value}
+                aria-pressed={scene.mode === choice.value}
+                disabled={saveMode.isPending}
+                onClick={() => {
+                  if (scene.mode !== choice.value) saveMode.mutate(choice.value)
+                }}
+              >
+                {choice.label}
+              </Button>
+            ))}
+          </span>
+          <p className={styles.muted}>
+            Switching restarts core; the widgets come back in the new mode in a few seconds. The
+            hotkey and the tray&apos;s Open hub keep working in both modes.
+          </p>
+          <GateForm
+            key={scene.gate.monitor}
+            monitor={scene.gate.monitor}
+            monitors={layout.data?.monitors?.monitors ?? []}
+            saving={saveGate.isPending}
+            onSave={(monitor) => {
+              saveGate.mutate(monitor)
+            }}
+          />
+        </>
+      )}
+      {(saveMode.isSuccess || saveGate.isSuccess) && error === null && (
+        <p className={styles.ok} role="status">
+          Saved
+        </p>
+      )}
+      {error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {error.message}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+function GateForm({
+  monitor: saved,
+  monitors,
+  saving,
+  onSave,
+}: {
+  monitor: string
+  monitors: ReportedMonitor[]
+  saving: boolean
+  onSave: (monitor: string) => void
+}) {
+  const [monitor, setMonitor] = useState(saved)
+  // A gate monitor that isn't connected now still shows, so the choice isn't lost unseen.
+  const known = saved === 'primary' || monitors.some((m) => m.key === saved)
+  return (
+    <form
+      className={styles.form}
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSave(monitor)
+      }}
+    >
+      <label className={styles.field}>
+        The gate&apos;s monitor
+        <select
+          value={monitor}
+          onChange={(e) => {
+            setMonitor(e.currentTarget.value)
+          }}
+        >
+          <option value="primary">Primary</option>
+          {monitors.map((m, i) => (
+            <option key={m.key} value={m.key}>
+              Monitor {i + 1} · {Math.round(m.work.w)}×{Math.round(m.work.h)}
+              {m.primary ? ' (primary)' : ''}
+            </option>
+          ))}
+          {!known && <option value={saved}>A monitor not connected now</option>}
+        </select>
+      </label>
+      {monitors.length === 0 && (
+        <p className={styles.muted}>The shell reports monitors when it runs.</p>
+      )}
+      <div>
+        <Button type="submit" variant="primary" disabled={saving || monitor === saved}>
+          Save gate
+        </Button>
+      </div>
+    </form>
   )
 }
 

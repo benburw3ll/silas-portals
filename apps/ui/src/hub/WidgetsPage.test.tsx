@@ -11,6 +11,20 @@ function fakeCore() {
     default: 'on',
     widgets: {},
   }
+  const scene = {
+    mode: 'windows',
+    gate: { monitor: 'primary', corner: 'bottom-left', idleSize: 620, entryScale: 1.11 },
+    belt: { limit: 6, order: ['zorbulon'] },
+    slots: { count: 3, views: [null, null, null] },
+    focus: { open: 'click' },
+  }
+  const monitors = {
+    setup: 'setup-a1',
+    monitors: [
+      { key: 'mon-a1', primary: true, work: { w: 1000, h: 800 }, scale: 1 },
+      { key: 'mon-b2', primary: false, work: { w: 800, h: 600 }, scale: 1.5 },
+    ],
+  }
   const calls: { method: string; path: string; body: unknown }[] = []
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -33,11 +47,20 @@ function fakeCore() {
         json({
           widgets: [],
           dock: { monitor: 'primary', edge: 'right', gap: 0 },
-          monitors: null,
+          monitors,
           defaultClusters: {},
           compact,
+          scene,
         }),
       )
+    }
+    if (path === '/v1/layout/scene/mode' && method === 'PATCH') {
+      scene.mode = (body as { mode: string }).mode
+      return Promise.resolve(json({ mode: scene.mode }))
+    }
+    if (path === '/v1/layout/scene/gate' && method === 'PATCH') {
+      scene.gate = { ...scene.gate, ...(body as { monitor: string }) }
+      return Promise.resolve(json({ gate: scene.gate }))
     }
     if (path === '/v1/layout/compact' && method === 'PATCH') {
       compact.default = (body as { default: 'on' | 'off' }).default
@@ -92,6 +115,34 @@ describe('the Widgets page, compact widgets', () => {
         ['/v1/layout/zorbulon/compact', { compact: 'off' }],
         ['/v1/layout/compact', { default: 'off' }],
         ['/v1/layout/zorbulon/compact', { compact: null }],
+      ])
+    })
+  })
+})
+
+describe('the Widgets page, the desktop (#387)', () => {
+  it('shows and saves the mode and the gate monitor', async () => {
+    const core = fakeCore()
+    render(
+      <CoreProvider client={core.client}>
+        <WidgetsPage />
+      </CoreProvider>,
+    )
+    const group = await screen.findByRole('group', { name: 'Desktop mode' })
+    const pressed = (name: string) =>
+      within(group).getByRole('button', { name }).getAttribute('aria-pressed')
+    expect(pressed('Widget windows')).toBe('true')
+    fireEvent.click(within(group).getByRole('button', { name: 'Scene' }))
+    await waitFor(() => {
+      expect(pressed('Scene')).toBe('true')
+    })
+    const select = screen.getByRole('combobox', { name: /gate.s monitor/ })
+    fireEvent.change(select, { target: { value: 'mon-b2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save gate' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => [c.path, c.body])).toEqual([
+        ['/v1/layout/scene/mode', { mode: 'scene' }],
+        ['/v1/layout/scene/gate', { monitor: 'mon-b2' }],
       ])
     })
   })
