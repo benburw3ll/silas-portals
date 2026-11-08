@@ -25,8 +25,8 @@ export const SCENES: Readonly<
   'meal': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'physique': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'ring': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'ring': {"glyph":"door","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"still","label":"Latest still","shape":"still"}]},
   'usage': {"glyph":"hourglass","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'weight': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'weight': {"glyph":"scale","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"trend","label":"30-day trend","shape":"graph"}]},
   'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
 }

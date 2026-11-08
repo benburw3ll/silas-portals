@@ -38,6 +38,7 @@ import {
   updated,
   type Dashboard,
 } from '../contract.ts'
+import { latestStill, RING_STILL_VIEW } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
@@ -743,6 +744,11 @@ export function ringPlugin(opts: RingOptions = {}) {
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The latest still (#388), from what is stored only, as the widget captions it.
+    glance: async (viewId, ctx) =>
+      viewId === RING_STILL_VIEW
+        ? latestStill(await view(ctx), ctx.now(), ctx.owner().timeZone)
+        : null,
     // From the stored connection and token, never Ring itself (#206): the poll reads Ring every
     // minute. A home with no token needs the sign-in, whatever the last poll saw.
     status: async (ctx) => {
