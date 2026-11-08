@@ -1,13 +1,16 @@
 # Weight
 
-Daily scale weigh-ins, ported from v0.1's weight widget. It has the same four panels:
+Daily scale weigh-ins, ported from v0.1's weight widget. No AI.
 
-- the current weight and its changes over 7 days, 30 days and since the start;
-- the daily series with a trailing 7-day average, over 30d, 90d, 1y or All;
-- weekly averages over 12 weeks;
-- a 12-week logging heatmap with the streak.
+## The widget
 
-It uses the Panel family. No AI.
+The widget is in the Glass family at the dock column's width (340 px), as section 2 of the v1 screens design (`docs/design/v1-screens.md`) draws it:
+
+- **Header:** the title, the status line ("Weighed today at 7:12 AM", or "No weigh-in today" in the warn tone) and the pin. Folded, it is the compact line: today's weight and the 7-day change, or "No weigh-in today".
+- **Four stats in two rows of two:** Current (with the day it is from), Change 7d, Change 30d and Since start. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
+- **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.
+- **The weigh-in box:** the field, the unit and the Log button. It asks before replacing today's weigh-in.
+- **More** (closed by default): the daily chart with its 7-day average over 30d, 90d, 1y or All; the weekly averages over 12 weeks; and the 12-week logging heatmap with the streak.
 
 ## Data and exports
 
