@@ -18,6 +18,7 @@ import {
 } from '@silas/ui'
 import {
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
@@ -181,6 +182,8 @@ function compactLine(
 /** The status line: "Hue · 3 of 4 rooms on" or "Hue · All off" (rooms only, as the line). */
 function statusLine(data: z.output<typeof dashboard.output> | undefined): string {
   if (data === undefined) return 'Hue · Connecting…'
+  // No rooms come with a failing bridge, so "All off" would be wrong: say what the line says.
+  if (data.error !== null) return `Hue · ${COMPACT_STATE_TEXT.failing}`
   const rooms = data.rooms.filter((r) => r.type === 'Room')
   const on = rooms.filter((r) => r.anyOn).length
   if (on === 0) return 'Hue · All off'
@@ -257,7 +260,7 @@ export default function Widget() {
                 setMoodOpen(!moodOpen)
               }}
             >
-              {moodOpen ? '▾' : '▸'} Describe a mood
+              <span aria-hidden>{moodOpen ? '▾' : '▸'}</span> Describe a mood
             </button>
             <StaleBadge
               updatedAt={data.updatedAt == null ? null : new Date(data.updatedAt)}
@@ -308,6 +311,7 @@ function RoomRow(props: {
           <button
             type="button"
             aria-expanded={open}
+            aria-label={r.type === 'Zone' ? `${r.name} (zone)` : r.name}
             title={open ? `Fold ${r.name}` : `Open ${r.name}`}
             onClick={props.onOpen}
             style={{
@@ -446,9 +450,19 @@ function RoomRow(props: {
 
 const STEP = 13
 
+/** What a key does to the bar's level, or null for a key it leaves alone. */
+function keyStep(key: string, value: number): number | null {
+  if (key === 'ArrowRight' || key === 'ArrowUp') return value + STEP
+  if (key === 'ArrowLeft' || key === 'ArrowDown') return value - STEP
+  if (key === 'Home') return 1
+  if (key === 'End') return 254
+  return null
+}
+
 /**
  * The row's thin brightness bar, which is the control: a click or drag sets the level (1 to
- * 254) and sends it once, when the pointer lets go, as the Slider did; arrows, Home and End too.
+ * 254) and sends it once, when the pointer lets go, as the Slider did; arrows, Home and End too,
+ * sent when the key comes up. A level the room already has is not sent.
  */
 function BrightnessBar(props: {
   label: string
@@ -458,6 +472,8 @@ function BrightnessBar(props: {
 }) {
   // While it moves, its own value; otherwise the room's.
   const [moving, setMoving] = useState<number | null>(null)
+  // A ref, not state: pointer-up and a lost capture can come in one frame.
+  const dragging = useRef(false)
   const value = moving ?? props.value
   const at = (e: PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -466,22 +482,12 @@ function BrightnessBar(props: {
   }
   const done = (v: number) => {
     setMoving(null)
-    props.onCommit(v)
+    if (v !== props.value || !props.on) props.onCommit(v)
   }
-  const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const next =
-      e.key === 'ArrowRight' || e.key === 'ArrowUp'
-        ? value + STEP
-        : e.key === 'ArrowLeft' || e.key === 'ArrowDown'
-          ? value - STEP
-          : e.key === 'Home'
-            ? 1
-            : e.key === 'End'
-              ? 254
-              : null
-    if (next === null) return
-    e.preventDefault()
-    setMoving(Math.max(1, Math.min(254, next)))
+  const cancel = () => {
+    if (!dragging.current) return
+    dragging.current = false
+    setMoving(null)
   }
   const pct = Math.max(1, Math.round((value / 254) * 100))
   return (
@@ -494,6 +500,8 @@ function BrightnessBar(props: {
       aria-valuetext={`${String(pct)}%`}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
+        dragging.current = true
         try {
           e.currentTarget.setPointerCapture(e.pointerId)
         } catch {
@@ -502,17 +510,23 @@ function BrightnessBar(props: {
         setMoving(at(e))
       }}
       onPointerMove={(e) => {
-        if (moving !== null) setMoving(at(e))
+        if (dragging.current) setMoving(at(e))
       }}
       onPointerUp={(e) => {
-        if (moving !== null) done(at(e))
+        if (!dragging.current) return
+        dragging.current = false
+        done(at(e))
       }}
-      onPointerCancel={() => {
-        setMoving(null)
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
+      onKeyDown={(e) => {
+        const next = keyStep(e.key, value)
+        if (next === null) return
+        e.preventDefault()
+        setMoving(Math.max(1, Math.min(254, next)))
       }}
-      onKeyDown={key}
-      onKeyUp={() => {
-        if (moving !== null) done(moving)
+      onKeyUp={(e) => {
+        if (moving !== null && keyStep(e.key, value) !== null) done(moving)
       }}
       style={{ padding: '6px 0 2px', cursor: 'pointer', touchAction: 'none' }}
     >

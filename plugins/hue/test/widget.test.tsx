@@ -137,16 +137,41 @@ describe('the Lights widget', () => {
     })
   })
 
-  it('sets the brightness from the bar once it lets go', async () => {
+  it('sets the brightness from the bar with the keys, once the arrow comes up', async () => {
     const { mock } = show()
     const bar = await screen.findByRole('slider', { name: 'Studio brightness' })
     fireEvent.keyDown(bar, { key: 'ArrowRight' })
     fireEvent.keyDown(bar, { key: 'ArrowRight' })
+    // A modifier coming up sends nothing.
+    fireEvent.keyUp(bar, { key: 'Shift' })
     expect(applied(mock)).toEqual([])
     fireEvent.keyUp(bar, { key: 'ArrowRight' })
     await waitFor(() => {
       expect(applied(mock)).toEqual([{ kind: 'room', id: '2', on: true, bri: 154 }])
     })
+  })
+
+  it('sets the brightness from a click or drag on the bar, once it lets go, and ignores a right click', async () => {
+    const { mock } = show()
+    const bar = await screen.findByRole('slider', { name: 'Studio brightness' })
+    // jsdom's box is 0 wide, read as 1 px: x 0 is the bottom, x 1 the top.
+    fireEvent.pointerDown(bar, { button: 2, clientX: 1 })
+    fireEvent.pointerUp(bar, { button: 2, clientX: 1 })
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0 })
+    fireEvent.pointerMove(bar, { clientX: 1 })
+    expect(bar.getAttribute('aria-valuenow')).toBe('254')
+    expect(applied(mock)).toEqual([])
+    fireEvent.pointerUp(bar, { button: 0, clientX: 1 })
+    fireEvent.pointerUp(bar, { button: 0, clientX: 1 })
+    await waitFor(() => {
+      expect(applied(mock)).toEqual([{ kind: 'room', id: '2', on: true, bri: 254 }])
+    })
+  })
+
+  it('says the bridge is not responding in the status line, not "All off"', async () => {
+    show(() => ({ ...data(), rooms: [], error: 'The bridge did not answer.' }))
+    await screen.findByText('The bridge did not answer.')
+    expect(screen.getByText('Hue · Not responding')).toBeTruthy()
   })
 
   it('opens a room under its row on a click of the name, one at a time, and folds it again', async () => {
