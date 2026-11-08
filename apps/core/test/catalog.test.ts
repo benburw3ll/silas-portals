@@ -172,7 +172,7 @@ describe('the catalog (#291)', () => {
       ['zorbulon.level', 'The synthetic level now.'],
     ])
     expect(z1.events[0]?.payload).toMatchObject({ properties: { level: { type: 'number' } } })
-    expect(c.coreEvents.map((e) => e.topic)).toEqual(['core.alertAnswered'])
+    expect(c.coreEvents.map((e) => e.topic)).toEqual(['core.alertAnswered', 'core.sceneChanged'])
     expect(z1.actions.map((a) => [a.name, a.automatable, a.may])).toEqual([
       ['zorbulon.glow', true, 'ask'],
       ['zorbulon.lamps', true, null],

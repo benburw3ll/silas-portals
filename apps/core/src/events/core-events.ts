@@ -3,6 +3,7 @@
 // is a named event (ids, numbers, switches, enums and times only), like a portal's.
 import { defineEvent, EventId, type EventContract } from '@silas/sdk'
 import { z } from 'zod'
+import { BeltOrder, Focus, Gate, MAX_BELT, SceneMode, Slots } from '../layout/settings.ts'
 
 /**
  * A button on an alert was pressed and answered (#109): which alert and which button, never the
@@ -15,8 +16,30 @@ export const ALERT_ANSWERED = defineEvent({
   retain: false,
 })
 
+/**
+ * The desktop scene's settings changed (#387, ADR-0030): the whole scene as a reader gets it, so
+ * the scene window follows a change made in the hub without a restart. Ids, numbers, enums and
+ * the time only (the monitor is the shell's hashed key, a view its id): no name, no portal data.
+ * Nested, unlike a portal's named event, because the ADR sends the scene whole. Retained, so a
+ * scene window that subscribes late gets the current state; the `scene` scope may subscribe to
+ * it (listenedTopics in http/routes/events.ts).
+ */
+export const SCENE_CHANGED = defineEvent({
+  topic: 'core.sceneChanged',
+  description: "The desktop scene's settings changed: the mode, gate, belt, slots and focus.",
+  payload: z.strictObject({
+    mode: SceneMode,
+    gate: Gate,
+    belt: z.strictObject({ limit: z.number().int().min(1).max(MAX_BELT), order: BeltOrder }),
+    slots: Slots,
+    focus: Focus,
+    at: z.iso.datetime(),
+  }),
+  retain: true,
+})
+
 /** Every event core publishes. */
-export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [ALERT_ANSWERED]
+export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [ALERT_ANSWERED, SCENE_CHANGED]
 
 /** Core's event by its topic. */
 export const coreEvent = (topic: string): EventContract | undefined =>

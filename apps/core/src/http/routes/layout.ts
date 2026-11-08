@@ -1,6 +1,8 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import { ADMIN, hasScope, pluginScope, SCENE } from '../../auth/scopes.ts'
+import type { EventBus } from '../../events/bus.ts'
+import { publishScene } from '../../layout/scene.ts'
 import {
   Cluster,
   CompactValue,
@@ -8,10 +10,11 @@ import {
   Dock,
   MAX_WIDGETS,
   MonitorsReport,
+  ScenePart,
   Size,
   WidgetId,
 } from '../../layout/settings.ts'
-import { LayoutError, Position, type LayoutStore } from '../../layout/store.ts'
+import { LayoutError, Position, setScenePart, type LayoutStore } from '../../layout/store.ts'
 import { NoMonitorsError } from '../../layout/tidy.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
@@ -26,10 +29,14 @@ const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).op
  * /v1/layout (admin only: the shell and the hub): where each widget sits, whether it's locked,
  * the dock and each widget's cluster, and what the shell reports about monitors and sizes.
  * Widgets ask the shell, which checks and saves (apps/desktop windows.rs); their one call here
- * is GET /<widget>/compact, for their own setting only.
+ * is GET /<widget>/compact, for their own setting only. The scene window's (ADR-0030) is GET
+ * /scene, under its own `scene` scope.
  * Nothing here moves a window: the shell moves them on the owner's command (its tray's Tidy).
  */
-export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariables }> {
+export function layoutRoutes(
+  store: LayoutStore,
+  { bus, portals }: { bus: EventBus; portals: () => readonly string[] },
+): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
   // The one read a widget makes here (#295): its own compact setting, so a change in the hub
@@ -51,7 +58,29 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
     })
   })
 
+  // The scene window's one read (#387, ADR-0030): its own scope or admin, before the admin gate.
+  r.get('/scene', requireScope(SCENE), async (c) => c.json({ scene: await store.scene(portals()) }))
+
   r.use(requireScope(ADMIN))
+
+  // Every scene write is admin only, and each publishes the retained core.sceneChanged; a new
+  // mode also makes a running core restart (layout/scene.ts). Before /:widget/..., so "scene" is
+  // never read as a widget id.
+  r.patch('/scene/:part', async (c) => {
+    const part = ScenePart.safeParse(c.req.param('part'))
+    if (!part.success) return c.json({ error: 'not_found' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    try {
+      const saved = await setScenePart(store, part.data, body)
+      publishScene(bus, await store.scene(portals()), new Date())
+      return c.json({ [part.data]: saved })
+    } catch (err) {
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
 
   r.get('/', async (c) =>
     c.json({
@@ -62,6 +91,8 @@ export function layoutRoutes(store: LayoutStore): Hono<{ Variables: AuthVariable
       defaultClusters: DEFAULT_CLUSTERS,
       // #295: the default and each widget's override; a widget missing from `widgets` follows it.
       compact: await store.compact(),
+      // #387: the desktop scene, as GET /scene answers it.
+      scene: await store.scene(portals()),
     }),
   )
 

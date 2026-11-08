@@ -45,6 +45,7 @@ import { createApp } from './http/app.ts'
 import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
+import { scenePortals, watchScene } from './layout/scene.ts'
 import { LayoutStore } from './layout/store.ts'
 import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
 import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
@@ -421,6 +422,9 @@ async function startLocked(
 
   let port = 0
   const startedAt = Date.now()
+  const layout = new LayoutStore(db)
+  // Read before core listens, so a switch made in between still restarts it.
+  const startMode = (await layout.scene([])).mode
   const app = createApp({
     log,
     tokens,
@@ -431,7 +435,7 @@ async function startLocked(
     budget: ai.budget,
     caps: new CapsStore(db),
     profile,
-    layout: new LayoutStore(db),
+    layout,
     assistant,
     telegram,
     alerts,
@@ -523,12 +527,28 @@ async function startLocked(
       opts.onRestart?.('portals switched')
     },
   })
+  // The desktop scene (#387, ADR-0030): its settings go out as retained state, and a new mode
+  // (the hub, the CLI) restarts core like a portal switch, so the shell opens the new mode.
+  const unwatchScene = watchScene({
+    store: layout,
+    bus,
+    portals: () => scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS),
+    mode: startMode,
+    everyMs: opts.switchWatch?.everyMs ?? 1_000,
+    now: () => new Date(),
+    log,
+    onModeChange: () => {
+      log.info({}, 'the desktop mode switched: core restarts to apply it')
+      opts.onRestart?.('desktop mode switched')
+    },
+  })
 
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
       log.info({ reason }, 'core stopping')
       unwatch()
+      unwatchScene()
       automations.stop()
       delivery.stop()
       backStop.abort()

@@ -14,7 +14,8 @@ import { ownerOf } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
-import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import { ADMIN, hasScope, pluginScope, SCENE } from '../../auth/scopes.ts'
+import { SCENE_CHANGED } from '../../events/core-events.ts'
 import { matches, TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
 import type { Logger } from '../../log.ts'
 import type { PluginRegistry } from '../../plugins/registry.ts'
@@ -44,6 +45,8 @@ export function listenedTopics(scopes: readonly string[], registry: PluginRegist
     if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
     for (const topic of registry.listensOf(scope.slice(prefix.length))) topics.add(topic)
   }
+  // The scene window (ADR-0030): its settings' event only, never a portal's `<id>.updated`.
+  if (scopes.includes(SCENE)) topics.add(SCENE_CHANGED.topic)
   return topics
 }
 

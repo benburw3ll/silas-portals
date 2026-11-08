@@ -41,7 +41,8 @@ import { backfillDaily, parseBackfillArgs } from './ops/daily.ts'
 import { doctor, type CheckLevel } from './ops/doctor.ts'
 import { installCommand } from './ops/install-run.ts'
 import { NoMonitorsError } from './layout/tidy.ts'
-import { listCompact, listLayout, tidyLayout } from './ops/layout.ts'
+import { listCompact, listLayout, setScene, showScene, tidyLayout } from './ops/layout.ts'
+import { SceneMode, ScenePart } from './layout/settings.ts'
 import {
   adoptLegacyHome,
   adoptLegacyHomeForCli,
@@ -94,6 +95,12 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   layout tidy                          Stack the widgets down the dock edge, as the tray's Tidy
                                        does, on the monitors the shell last reported. Locks stay.
                                        A running shell shows it when it or core next starts.
+  layout scene show                    The desktop scene's settings: the mode, gate, belt,
+                                       slots and focus.
+  layout scene set <part> <json>       Change one part, such as gate '{"idleSize":640}'; a
+                                       value out of bounds is refused and nothing is saved.
+  layout mode windows | scene          Switch the desktop between today's widget windows and the
+                                       scene. A running core restarts by itself to apply it.
   alerts list                          Each alert: on or off, its options, and how many are active.
   alerts on|off <name>                 Switch an alert on or off; it applies at once.
   alerts set <name> <option>=<value>...
@@ -295,6 +302,41 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(`${p.widget}  ${result.monitor}  ${String(p.x)}, ${String(p.y)}`)
     }
     if (result.skipped.length > 0) console.log(`Left where they are: ${result.skipped.join(', ')}`)
+    return 0
+  }
+
+  if (command === 'layout' && sub === 'scene' && rest[0] === 'show' && rest.length === 1) {
+    console.log(JSON.stringify(await showScene(config), null, 2))
+    return 0
+  }
+  if (command === 'layout' && sub === 'scene' && rest[0] === 'set' && rest.length === 3) {
+    const part = ScenePart.safeParse(rest[1])
+    if (!part.success) {
+      console.error(`Not a scene part: use one of ${ScenePart.options.join(', ')}.`)
+      return 1
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(rest[2] ?? '')
+    } catch {
+      console.error('The value is not JSON, such as \'{"idleSize":640}\'.')
+      return 1
+    }
+    const saved = await setScene(config, part.data, body)
+    console.log(JSON.stringify({ [part.data]: saved }, null, 2))
+    return 0
+  }
+  if (command === 'layout' && sub === 'mode' && rest.length === 1) {
+    const mode = SceneMode.safeParse(rest[0])
+    if (!mode.success) {
+      console.error('Use "layout mode windows" or "layout mode scene".')
+      return 1
+    }
+    await setScene(config, 'mode', { mode: mode.data })
+    console.log(
+      `Desktop mode: ${mode.data}. A running core restarts by itself in a few seconds, and the ` +
+        'widgets come back in the new mode. A stopped one applies it when it next starts.',
+    )
     return 0
   }
 
