@@ -8,6 +8,16 @@ export const manifest = defineManifest({
   description: 'A fixture plugin that exercises the SDK. Loaded only in dev and tests.',
   apiVersion: SDK_API_VERSION,
   devOnly: true,
+  // One glance view of each shape (#388), for the tests; their payloads are in server/glance.ts.
+  scene: {
+    glyph: 'generic',
+    glance: [
+      { id: 'today', label: 'Notes today', shape: 'line' },
+      { id: 'picture', label: 'An invented picture', shape: 'still' },
+      { id: 'week', label: 'Notes this week', shape: 'graph' },
+      { id: 'next', label: 'Next chore', shape: 'due' },
+    ],
+  },
   // The SDK's showcase of a portal master (ADR-0025): every section, everything shipped off or
   // "no goal". The owner's values live in the home's settings, never here.
   master: defineMaster({

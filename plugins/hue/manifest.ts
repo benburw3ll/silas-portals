@@ -7,6 +7,7 @@ export const manifest = defineManifest({
   description:
     'Smart lights: rooms, lamps, brightness, scenes, colours and AI moods, with how long each room has been on.',
   apiVersion: SDK_API_VERSION,
+  scene: { glyph: 'lamp' },
   keywords: [
     'light',
     'lamp',

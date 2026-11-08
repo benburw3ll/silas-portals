@@ -19,14 +19,14 @@ export const WIDGETS: Readonly<Record<string, () => Promise<{ default: Component
 export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
-  'example': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'gratitude': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'hue': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"}]},
+  'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'meal': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'physique': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'quit-that': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'physique': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'ring': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'usage': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'usage': {"glyph":"hourglass","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'weight': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'whoop': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'whoop': {"glyph":"band","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
 }
