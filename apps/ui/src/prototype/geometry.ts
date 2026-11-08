@@ -114,6 +114,7 @@ export function placeScene({ workArea: wa, gate, cap, slots: slotCount, orbs }: 
   const side = INSIDE * big
   const interior = { x: cx - side / 2, y: cy - side / 2, width: side, height: side }
   const f = wa.width >= wa.height ? SHAPES.landscape.focus : SHAPES.portrait.focus
+  // Right of the zone it ends 80 px above the taskbar (the designer's 68 to 80, section 4).
   const fitsRight = right(wa) >= right(zone) + 40 + f.w + PAD
   const focus = fitsRight
     ? { x: right(zone) + 40, y: bottom(wa) - 80 - f.h, width: f.w, height: f.h }

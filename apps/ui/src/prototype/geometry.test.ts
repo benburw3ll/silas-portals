@@ -31,6 +31,13 @@ describe('the scene placement rule', () => {
     expect(p.zone.y - (p.focus.y + p.focus.height)).toBeGreaterThanOrEqual(24)
   })
 
+  it('puts the focus view right exactly when zone right + 40 + its width + 24 fits', () => {
+    const at = (width: number) => placeScene({ ...DEFAULTS, workArea: { ...landscape, width } })
+    const edge = at(2560).zone.x + at(2560).zone.width + 40 + 720 + 24
+    expect(at(Math.ceil(edge)).focusSide).toBe('right')
+    expect(at(Math.ceil(edge) - 1).focusSide).toBe('above')
+  })
+
   it('keeps the gate at its drawn size, bottom left, with the orbs outside the grown ring', () => {
     const s = placeScene({ ...DEFAULTS, workArea: landscape })
     expect(s.gate.width).toBe(620)
@@ -52,6 +59,9 @@ describe('the scene placement rule', () => {
             const s = placeScene({ ...DEFAULTS, slots, workArea: wa })
             const all = [s.zone, s.focus, ...s.slots]
             for (const r of all) expect(inside(r, wa)).toBe(true)
+            if (s.focusSide === 'above') {
+              expect(s.zone.y - (s.focus.y + s.focus.height)).toBeGreaterThanOrEqual(24)
+            }
             all.forEach((a, i) => {
               all.slice(i + 1).forEach((b) => {
                 expect(intersects(a, b)).toBe(false)
