@@ -8,6 +8,8 @@ import {
   BarChart,
   Button,
   Card,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
   dayLabel,
   Heatmap,
   Legend,
@@ -17,6 +19,7 @@ import {
   Stat,
   TimeSeries,
   WidgetFrame,
+  type CompactLine,
   type Tone,
 } from '@silas/ui'
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
@@ -51,6 +54,7 @@ export default function Widget() {
       family="panel"
       title="Weight"
       width={560}
+      compact={compactLine(data, query.error !== null, offline)}
       subtitle={data === undefined ? 'Loading…' : <TodayLine data={data} />}
       actions={
         <StaleBadge
@@ -68,6 +72,36 @@ export default function Widget() {
       {data !== undefined && <Body data={data} />}
     </WidgetFrame>
   )
+}
+
+/**
+ * The compact line (#295, docs/design/v1-screens.md): today's weight, and the 7-day change or a
+ * nudge to weigh in, coloured as the change tile is.
+ */
+function compactLine(data: Data | undefined, failed: boolean, offline: boolean): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) {
+    return failed
+      ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+      : { value: '--' }
+  }
+  if (data.current === null) {
+    return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+  }
+  const entry = data.todayEntry
+  if (entry === null) return { value: '--', state: 'No weigh-in today', tone: 'warn' }
+  const value = `${f1(entry.weight)} ${data.unit}`
+  const change = data.change7
+  if (change === null) return { value, state: 'Need 7+ days for a change', tone: 'neutral' }
+  const d = change.delta
+  const sign = d > 0.05 ? '+' : d < -0.05 ? '−' : ''
+  return {
+    value,
+    state: `${sign}${f1(Math.abs(d))} ${data.unit} in 7 days`,
+    tone: d < -0.05 ? 'good' : d > 0.05 ? 'warn' : 'neutral',
+  }
 }
 
 /** v0.1's status line: today's weigh-in, or a nudge to log one. */

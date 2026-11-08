@@ -6,7 +6,16 @@
 // refuses the token, a sign-in card takes Ring's email, password and 2FA code.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
-import { Button, Card, StaleBadge, WidgetFrame, type Tone } from '@silas/ui'
+import {
+  Button,
+  Card,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  StaleBadge,
+  WidgetFrame,
+  type CompactLine,
+  type Tone,
+} from '@silas/ui'
 import {
   useEffect,
   useRef,
@@ -160,6 +169,48 @@ function statusLine(data: Dashboard | undefined, timeZone?: string): { text: str
   }
 }
 
+/**
+ * The compact line (#295, docs/design/v1-screens.md): the first camera's battery, and the latest
+ * event or "Quiet". Never a picture.
+ */
+function compactLine(
+  data: Dashboard | undefined,
+  failed: boolean,
+  offline: boolean,
+  timeZone?: string,
+): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) {
+    return failed
+      ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+      : { value: '--' }
+  }
+  switch (data.connection.status) {
+    case 'down':
+      return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+    case 'reauth_needed':
+    case 'signed_out':
+      return {
+        value: '--',
+        state: COMPACT_STATE_TEXT.needsSetup,
+        tone: COMPACT_STATE_TONE.needsSetup,
+      }
+    case 'ok':
+      break
+  }
+  const battery = data.cameras[0]?.battery
+  const value = battery == null ? '--' : `${String(Math.round(battery))}%`
+  const latest = data.events[0]
+  if (latest === undefined) return { value, state: 'Quiet', tone: 'good' }
+  return {
+    value,
+    state: `${eventLabel(latest)} · ${eventTime(latest.at, timeZone)}`,
+    tone: 'good',
+  }
+}
+
 /** The time now, again every 30 seconds, for "today" and the stale badge. */
 function useNow(): Date {
   const [now, setNow] = useState(() => new Date())
@@ -231,6 +282,7 @@ export default function Widget() {
         family="glass"
         title="Ring"
         width={width}
+        compact={compactLine(data, query.error !== null, offline, timeZone)}
         subtitle={<span style={toneText(line.tone)}>{line.text}</span>}
         actions={
           <>
