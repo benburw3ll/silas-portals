@@ -1,6 +1,6 @@
 # 0010. Shell spike results: Tauri 2 widget windows on Windows
 
-- Status: Accepted
+- Status: Accepted; narrowed by [0030](0030-the-desktop-scene.md): one window per widget is the `windows` layout mode, and the `scene` mode has its own windows
 - Date: 2026-11-02 (accepted 2026-11-03)
 - Deciders: Benny, drafted by Claude
 

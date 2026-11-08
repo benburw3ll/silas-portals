@@ -195,7 +195,7 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
 
 `scripts/check-plugins.ts` verifies the wiring, and `pnpm new:plugin <id>` scaffolds a new plugin (the `create-plugin` skill).
 
-## Shell and windows (ADR-0001, ADR-0010)
+## Shell and windows (ADR-0001, ADR-0010, ADR-0030)
 
 - **Core's lifetime:** the shell starts core with its data home, a fresh admin token and a stdin lifeline, inside a Job Object that kills core if the shell dies. If core exits, the shell restarts it with a growing backoff and reopens every window against the new core.
 - **Widget windows:** one per plugin that has a widget (`GET /v1/plugins`).
@@ -217,6 +217,7 @@ A plugin is the product unit: the widget(s), data, integrations and assistant to
   - The CSP allows `connect-src` to core's loopback address only.
   - Each window gets its own token from core, kept in core's memory only (`plugin:<id>` for a widget, admin for the hub). An init script injects it, never a URL or the HTML.
 - **Hotkey:** Win+Shift+W toggles all widgets.
+- **Layout modes (ADR-0030):** a per-home setting, `windows` (the default: everything above) or `scene`. In `scene` mode the shell opens one transparent scene window per monitor that has the scene (the gate, the belt, the collection, the glance slots; no portal code, a read-only `scene` token), at most one focus window (`widget.html#/<plugin>` under `plugin:<id>`, the one place a portal's code runs on the desktop), and places the hub window inside the gate when the owner enters it (shaped to the ring, directly above the scene window, still `admin`). The owner switches modes in the hub's Widgets page or with `cli layout mode`, which restarts core so no window kind is swapped live; places, locks, dock and clusters keep working in `windows` mode; a scene that cannot open falls back to `windows` for the run and says so in the tray. The design: [design/desktop-scene.md](design/desktop-scene.md).
 - **Checks:** a self-test (`--selftest`) checks the window behaviour from Win32 and core's restart; [testing/desktop-checklist.md](testing/desktop-checklist.md) is the full checklist.
 
 ## Design system (`packages/ui`)
