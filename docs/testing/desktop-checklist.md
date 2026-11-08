@@ -52,6 +52,7 @@ apps\desktop\dist\SilasPortals.exe                                              
     - Arrange a little, then plug the monitor back in: the widgets go back to where they were with both monitors.
     - Moving the taskbar, or changing a resolution, keeps every widget on-screen.
 14. **Tidy widgets** (the tray): every widget goes into one column down the dock edge (the hub's Widgets page sets the monitor, edge and gap; by default the primary's right edge), Home first, then Body, then Mind & tools, with a second column inward if the first is full. No two overlap, and each widget's lock is as it was. After Quit and a fresh start, they're where the tidy put them.
+15. **Compact widgets:** hover a compact widget: it grows under the same header and folds back when the mouse leaves.
 
 ## Results
 

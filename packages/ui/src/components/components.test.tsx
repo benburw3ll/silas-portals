@@ -12,7 +12,12 @@ import { Sparkline, sparkPoints } from './Sparkline.tsx'
 import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
 import { Toggle } from './Toggle.tsx'
-import { WidgetChromeContext, type WidgetChrome } from './WidgetChrome.tsx'
+import {
+  WidgetChromeContext,
+  WidgetCompactContext,
+  type WidgetChrome,
+  type WidgetCompact,
+} from './WidgetChrome.tsx'
 import { WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
@@ -98,6 +103,77 @@ describe('WidgetFrame in a window (WidgetChrome)', () => {
     )
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByTestId('arranging')).toBeNull()
+  })
+})
+
+describe('WidgetFrame compact (#295)', () => {
+  const fold = (over: Partial<WidgetCompact> = {}): WidgetCompact => ({
+    setting: null,
+    defaultOn: true,
+    expanded: false,
+    reducedMotion: false,
+    ...over,
+  })
+  const frame = (value: WidgetCompact | null, slot = true) =>
+    render(
+      <WidgetCompactContext.Provider value={value}>
+        <WidgetFrame
+          family="glass"
+          title="Zorbulon"
+          subtitle="Echoes through core"
+          compact={slot ? { value: '42', state: 'Quiet', tone: 'good' } : undefined}
+        >
+          <p>The body</p>
+        </WidgetFrame>
+      </WidgetCompactContext.Provider>,
+    )
+  const line = () => document.querySelector('[data-wb-compact]')
+
+  it('renders as today with no compact state, or with the setting off', () => {
+    frame(null)
+    expect(line()).toBeNull()
+    expect(screen.getByText('The body')).toBeTruthy()
+    cleanup()
+    frame(fold({ setting: 'off' }))
+    expect(line()).toBeNull()
+    expect(screen.getByText('Echoes through core')).toBeTruthy()
+    expect(screen.getByText('The body')).toBeTruthy()
+  })
+
+  it('applies the default only to a widget with a compact line', () => {
+    frame(fold(), false)
+    expect(line()).toBeNull()
+    expect(screen.getByText('The body')).toBeTruthy()
+  })
+
+  it('shows only the line until expanded, then the body under the same header', () => {
+    const { rerender } = frame(fold())
+    const header = line()
+    expect(header?.textContent).toBe('Zorbulon42Quiet')
+    expect(screen.queryByText('The body')).toBeNull()
+    expect(screen.queryByText('Echoes through core')).toBeNull()
+    rerender(
+      <WidgetCompactContext.Provider value={fold({ expanded: true })}>
+        <WidgetFrame
+          family="glass"
+          title="Zorbulon"
+          subtitle="Echoes through core"
+          compact={{ value: '42', state: 'Quiet', tone: 'good' }}
+        >
+          <p>The body</p>
+        </WidgetFrame>
+      </WidgetCompactContext.Provider>,
+    )
+    expect(line()).toBe(header)
+    expect(screen.getByText('The body')).toBeTruthy()
+    expect(screen.getByText('Echoes through core')).toBeTruthy()
+    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(true)
+  })
+
+  it('shows the body with no transition under reduced motion', () => {
+    frame(fold({ expanded: true, reducedMotion: true }))
+    expect(screen.getByText('The body')).toBeTruthy()
+    expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(false)
   })
 })
 

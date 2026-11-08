@@ -36,8 +36,19 @@ export { Sparkline, sparkPoints, type SparklineProps } from './components/Sparkl
 export { formatAge, StaleBadge, type StaleBadgeProps } from './components/StaleBadge.tsx'
 export { Stat, type StatProps } from './components/Stat.tsx'
 export { Toggle, type ToggleProps } from './components/Toggle.tsx'
-export { WidgetChromeContext, type WidgetChrome } from './components/WidgetChrome.tsx'
-export { WidgetFrame, type WidgetFrameProps } from './components/WidgetFrame.tsx'
+export {
+  WidgetChromeContext,
+  WidgetCompactContext,
+  type WidgetChrome,
+  type WidgetCompact,
+} from './components/WidgetChrome.tsx'
+export {
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  WidgetFrame,
+  type CompactLine,
+  type WidgetFrameProps,
+} from './components/WidgetFrame.tsx'
 export {
   ACCENTS,
   cssVariables,

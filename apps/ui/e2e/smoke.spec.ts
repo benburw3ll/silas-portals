@@ -75,10 +75,36 @@ test('settings save the owner profile in core', async ({ page }) => {
 test('a widget window runs its plugin’s UI: an action, then its live event', async ({ page }) => {
   await page.goto('/widget.html#/example')
   const widget = page.getByRole('region', { name: 'Example' })
+  // The example is compact (#295), so its body shows while the mouse is over it.
+  await widget.hover()
   await widget.getByLabel('Text to echo').fill('smoke')
   await widget.getByRole('button', { name: 'Echo' }).click()
   await expect(widget).toContainText('smoke smoke')
   await expect(widget.getByRole('region', { name: 'Last echo' })).toContainText('11')
+})
+
+test('a compact widget grows on hover under the same line and folds back on leave', async ({
+  page,
+}) => {
+  await page.goto('/widget.html#/example')
+  const widget = page.getByRole('region', { name: 'Example' })
+  const line = widget.locator('[data-wb-compact]')
+  const body = widget.getByLabel('Text to echo')
+  await expect(line).toContainText('Example')
+  await expect(body).toBeHidden()
+  const shots = process.env.SILAS_E2E_SHOTS
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/295-a1-compact.png` })
+  const before = await line.boundingBox()
+
+  await widget.hover()
+  await expect(body).toBeVisible({ timeout: 1000 })
+  // The line is the same element, where it was: nothing under the mouse moves.
+  expect(await line.boundingBox()).toEqual(before)
+  if (shots !== undefined) await page.screenshot({ path: `${shots}/295-a1-expanded.png` })
+
+  // Away from #root, which is only as big as the widget at the page's top left.
+  await page.mouse.move(1000, 600)
+  await expect(body).toBeHidden({ timeout: 1500 })
 })
 
 test('an unknown widget says so', async ({ page }) => {
