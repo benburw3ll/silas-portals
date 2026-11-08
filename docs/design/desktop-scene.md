@@ -7,7 +7,7 @@ What the desktop looks like once it is one scene instead of nine windows (O12): 
 - **Today** (N5 and N6, built 2026-11-08, waiting for the owner's use): one transparent window per widget (ADR-0010), a dock that tidies them into a column (#294), a one-line compact view that grows on hover (#295), and each body brought in step with the approved look (#356 to #364, `v1-screens.md` section 2). The nine bodies and the hub's pages are kept whole by this page.
 - **The finding:** a column of rectangles is still a column of rectangles. An expanded body is a large card; two can overlap; every new portal adds one more window; nothing reads as one place. The dock was the smallest fix for the testing week, not the end state.
 - **What this page supersedes,** once O12 lands and the owner switches the layout mode to `scene`: `v1-screens.md` section 2's column as the desktop's composition, and the per-widget window as the thing the owner arranges. **What it keeps:** the glass family, the tones, the compact line (it becomes every portal's free glance view), the nine bodies (they are the focus view), sections 3 and 4 of `v1-screens.md` unchanged in function, and the window mode itself as the fallback and the way back.
-- **What it is not:** nothing here ships in v1. O12 is v1.1, starts after the testing week, and its first two issues (the entry-model pick, the ADR) decide before any shell code is written.
+- **Where it sits:** O12 is part of v1, after O4 (the owner's call, 2026-11-08). The testing week starts on N6's desktop; the first two issues (the entry-model pick, the ADR) run beside the week and decide before any shell code is written; the v1 release waits for the owner to have used the scene (`../testing/release-gate.md`, gate 2).
 
 ## 2. Terms
 
@@ -74,7 +74,7 @@ The hub's Settings, Automations and Assistant pages need more room than a modest
 2. **An aperture unfolds.** The gate swells to its cap and a panel unfolds from it, anchored to the gate and bounded (proposed at most 60% of the work area), with the pages inside, scrolling. Keeps everything attached to the gate; harder on small monitors.
 3. **Zoom and pan inside the ring.** The pages render inside the gate with zoom and pan. Included so the owner can see it rejected or kept; forms at that size are the risk.
 
-Whatever the pick: the gate's growth is capped by a setting; Escape, a close control and clicking the desktop leave; leaving restores the same composition and slots; the tray's "Open hub" keeps opening the plain hub window, which is the recovery route when the scene is down.
+Whatever the pick: the entered hub's heading reads "Overlord Watchtower", the owner's name for the place (the concepts show it over the navigation), while "hub" stays the word in settings copy, errors, commands and docs; the gate's growth is capped by a setting; Escape, a close control and clicking the desktop leave; leaving restores the same composition and slots; the tray's "Open hub" keeps opening the plain hub window, which is the recovery route when the scene is down.
 
 ## 8. States
 
