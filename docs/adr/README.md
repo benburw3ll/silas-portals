@@ -34,4 +34,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0026](0026-portals-talk-through-core.md)        | Portals talk through core: declared events and actions                    | Accepted                                                             |
 | [0027](0027-the-shell-loads-its-ui-from-core.md) | The shell loads its UI from core                                          | Accepted                                                             |
 | [0028](0028-voice-notes-become-text.md)          | Voice notes become text: a transcriber in the AI service, off by default  | Accepted                                                             |
-| [0029](0029-where-the-data-lives.md)             | Where the data lives: encrypted at rest on the hub, hosted later          | Proposed                                                             |
+| [0029](0029-where-the-data-lives.md)             | Where the data lives: encrypted at rest on the hub, hosted later          | Accepted                                                             |

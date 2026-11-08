@@ -1,6 +1,6 @@
 # 0013. The database is the only copy
 
-- Status: Accepted; where the live database lives amended by [0029](0029-where-the-data-lives.md) (proposed)
+- Status: Accepted; where the live database lives amended by [0029](0029-where-the-data-lives.md)
 - Date: 2026-11-04
 - Deciders: Benny, drafted by Claude
 - Supersedes: the export defaults in [ADR-0012](0012-plugin-data-modes-exports.md)
