@@ -189,9 +189,13 @@ pub struct Dock {
 
 /// The dock's monitor: the one whose key matches, else the primary, else the first.
 pub fn dock_monitor(dock: &Dock, monitors: &[Monitor]) -> Option<usize> {
-    dock.monitor
-        .as_ref()
-        .and_then(|k| monitors.iter().position(|m| &m.key == k))
+    monitor_or_primary(dock.monitor.as_deref(), monitors)
+}
+
+/// The monitor whose key matches, else the primary, else the first: the dock's rule, and the
+/// gate's (a gate monitor that is unplugged brings the scene to the primary, and back on replug).
+pub fn monitor_or_primary(key: Option<&str>, monitors: &[Monitor]) -> Option<usize> {
+    key.and_then(|k| monitors.iter().position(|m| m.key == k))
         .or_else(|| monitors.iter().position(|m| m.primary))
         .or(if monitors.is_empty() { None } else { Some(0) })
 }
@@ -250,8 +254,356 @@ impl Placement {
     }
 }
 
+// The desktop scene (#389, ADR-0030): where the gate, the orbs, the glance slots and the focus
+// view go on the gate monitor's work area. The rule is the design page's (docs/design/
+// desktop-scene.md, sections 4 and 10) as the prototype has it (apps/ui/src/prototype/
+// geometry.ts, #385), ported line for line so its test vectors hold here too. Logical pixels in
+// the work area's own space; scene_physical turns a rect into physical pixels on a monitor.
+
+// Unused until the scene windows (part 2 of #389) call it.
+#[allow(dead_code)]
+pub mod scene {
+    use super::{Monitor, Rect};
+
+    /// An area in logical pixels.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct LRect {
+        pub x: f64,
+        pub y: f64,
+        pub width: f64,
+        pub height: f64,
+    }
+
+    impl LRect {
+        pub fn right(&self) -> f64 {
+            self.x + self.width
+        }
+        pub fn bottom(&self) -> f64 {
+            self.y + self.height
+        }
+        pub fn intersects(&self, o: &LRect) -> bool {
+            self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
+        }
+        pub fn inside(&self, area: &LRect) -> bool {
+            self.x >= area.x
+                && self.y >= area.y
+                && self.right() <= area.right()
+                && self.bottom() <= area.bottom()
+        }
+    }
+
+    /// Space between the scene and the work area's edges, and the focus view's clearance above.
+    pub const SCENE_PAD: f64 = 24.0;
+    const SLOT_GAP: f64 = 16.0;
+    pub const ORB: f64 = 72.0;
+    const ORB_GAP: f64 = 12.0;
+    /// The focus view sits this far right of the orb zone.
+    const FOCUS_GAP: f64 = 40.0;
+    /// Right of the zone the focus view ends this far above the work area's bottom (the designer's
+    /// 68 to 80, section 4).
+    const FOCUS_LIFT: f64 = 80.0;
+    /// The usable inside of the ring, as a share of its diameter (the wall is thick).
+    pub const INSIDE: f64 = 0.72;
+
+    /// The designer's slot (w, h, left, top) and focus (w, h) shapes, section 4.
+    struct Shapes {
+        slot: (f64, f64, f64, f64),
+        focus: (f64, f64),
+    }
+    const LANDSCAPE: Shapes = Shapes {
+        slot: (356.0, 120.0, 48.0, 40.0),
+        focus: (720.0, 644.0),
+    };
+    const PORTRAIT: Shapes = Shapes {
+        slot: (432.0, 124.0, 24.0, 24.0),
+        focus: (800.0, 672.0),
+    };
+    fn shapes(work: &LRect) -> &'static Shapes {
+        if work.width >= work.height {
+            &LANDSCAPE
+        } else {
+            &PORTRAIT
+        }
+    }
+
+    /// What the scene is placed from: the work area and the scene's settings (GET /v1/layout).
+    #[derive(Clone, Copy, Debug)]
+    pub struct SceneInput {
+        pub work: LRect,
+        /// The gate's idle diameter (the setting's idleSize).
+        pub gate: f64,
+        /// How much it grows on entry (entryScale).
+        pub cap: f64,
+        pub slots: usize,
+        pub orbs: usize,
+    }
+
+    /// Where everything goes, in the same space as the input's work area.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ScenePlan {
+        pub gate: LRect,
+        pub entered: LRect,
+        /// The square inside the entered ring that the in-gate hub takes.
+        pub interior: LRect,
+        pub orbs: Vec<LRect>,
+        /// The entered ring and its orbs.
+        pub zone: LRect,
+        pub slots: Vec<LRect>,
+        /// How many slots share the row's last place through a switcher (0: none).
+        pub switched: usize,
+        pub focus: LRect,
+        /// The focus view is right of the zone (else above it).
+        pub focus_right: bool,
+    }
+
+    /// The slot rail along the top. Slots that don't fit side by side never wrap into the focus view
+    /// or the gate: the last place in the row becomes a switcher over the rest (section 10).
+    pub fn slot_rects(work: &LRect, n: usize) -> (Vec<LRect>, usize) {
+        let (w, h, left, top) = shapes(work).slot;
+        let per_row = ((work.width - left - SCENE_PAD + SLOT_GAP) / (w + SLOT_GAP))
+            .floor()
+            .max(1.0) as usize;
+        let slots = (0..n.min(per_row))
+            .map(|i| LRect {
+                x: work.x + left + i as f64 * (w + SLOT_GAP),
+                y: work.y + top,
+                width: w,
+                height: h,
+            })
+            .collect();
+        (slots, if n > per_row { n - per_row + 1 } else { 0 })
+    }
+
+    /// The idle gate's diameter: the drawn size, shrunk only when the entered ring and an orb row
+    /// above it would reach the slot rail.
+    pub fn gate_size(work: &LRect, gate: f64, cap: f64, rail_bottom: f64) -> f64 {
+        let room = work.bottom() - SCENE_PAD - (rail_bottom + SCENE_PAD) - ORB - ORB_GAP;
+        gate.min((room / cap).floor()).max(0.0)
+    }
+
+    /// The orb arc around a ring of `diameter`, as offsets of each centre from the ring's: from
+    /// about 8 o'clock over the top to about 1 o'clock, outside the ring.
+    fn orb_centres(diameter: f64, n: usize) -> Vec<(f64, f64)> {
+        let r = diameter / 2.0 + ORB_GAP + ORB / 2.0;
+        let (from, to) = (210f64.to_radians(), 60f64.to_radians());
+        (0..n)
+            .map(|i| {
+                let a = if n == 1 {
+                    std::f64::consts::FRAC_PI_2
+                } else {
+                    from + (to - from) * i as f64 / (n - 1) as f64
+                };
+                (r * a.cos(), -r * a.sin())
+            })
+            .collect()
+    }
+
+    /// The entered ring at the bottom left and its orbs: the zone, not the ring, sits on the left
+    /// padding, since the 8 o'clock orb hangs left of the ring.
+    pub fn ring_and_orbs(work: &LRect, entered_size: f64, n: usize) -> (LRect, Vec<LRect>) {
+        let centres = orb_centres(entered_size, n);
+        let overhang = centres
+            .iter()
+            .map(|c| -(c.0 + entered_size / 2.0) + ORB / 2.0)
+            .fold(0.0, f64::max);
+        let gb = work.bottom() - SCENE_PAD;
+        let entered = LRect {
+            x: work.x + SCENE_PAD + overhang,
+            y: gb - entered_size,
+            width: entered_size,
+            height: entered_size,
+        };
+        let (cx, cy) = (entered.x + entered_size / 2.0, gb - entered_size / 2.0);
+        let orbs = centres
+            .iter()
+            .map(|c| LRect {
+                x: cx + c.0 - ORB / 2.0,
+                y: cy + c.1 - ORB / 2.0,
+                width: ORB,
+                height: ORB,
+            })
+            .collect();
+        (entered, orbs)
+    }
+
+    /// The smallest rect holding them all.
+    fn bounding(rects: &[LRect]) -> LRect {
+        let x = rects.iter().map(|r| r.x).fold(f64::INFINITY, f64::min);
+        let y = rects.iter().map(|r| r.y).fold(f64::INFINITY, f64::min);
+        let right = rects
+            .iter()
+            .map(LRect::right)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let bottom = rects
+            .iter()
+            .map(LRect::bottom)
+            .fold(f64::NEG_INFINITY, f64::max);
+        LRect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        }
+    }
+
+    /// The focus view: 40 px right of the zone when the work area has room for it and the padding,
+    /// else above the zone with 24 px of clearance. Either way it stays inside the work area and
+    /// below the slot rail, shrinking only on a work area too small for its shape (a short
+    /// landscape one, such as 1920 by 1080 at 150%: the prototype has no such case).
+    pub fn focus_rect(work: &LRect, zone: &LRect, rail_bottom: f64) -> (LRect, bool) {
+        let (w, h) = shapes(work).focus;
+        let top = rail_bottom.max(work.y) + SCENE_PAD;
+        let right = {
+            let x = zone.right() + FOCUS_GAP;
+            let bottom = work.bottom() - FOCUS_LIFT;
+            let height = h.min(bottom - top).max(0.0);
+            let width = w.min(work.right() - SCENE_PAD - x).max(0.0);
+            LRect {
+                x,
+                y: bottom - height,
+                width,
+                height,
+            }
+        };
+        if right.width == w {
+            return (right, true);
+        }
+        let width = w.min(work.width - 2.0 * SCENE_PAD).max(0.0);
+        let height = h.min(zone.y - SCENE_PAD - top).max(0.0);
+        let above = LRect {
+            x: zone.x.min(work.right() - SCENE_PAD - width).max(work.x),
+            y: zone.y - SCENE_PAD - height,
+            width,
+            height,
+        };
+        // Room for neither at full size: the side with more of it.
+        let area = |r: &LRect| r.width * r.height;
+        if above.height < h && area(&right) > area(&above) {
+            return (right, true);
+        }
+        (above, false)
+    }
+
+    /// The whole placement rule.
+    pub fn place_scene(input: &SceneInput) -> ScenePlan {
+        let work = &input.work;
+        let (slots, switched) = slot_rects(work, input.slots);
+        let rail_bottom = slots.iter().map(LRect::bottom).fold(work.y, f64::max);
+        let cap = input.cap.clamp(1.0, 1.5);
+        let d = gate_size(work, input.gate, cap, rail_bottom);
+        let big = d * cap;
+        let (entered, orbs) = ring_and_orbs(work, big, input.orbs);
+        let mut all = vec![entered];
+        all.extend(orbs.iter().copied());
+        let zone = bounding(&all);
+        let side = INSIDE * big;
+        let (cx, cy) = (entered.x + big / 2.0, entered.y + big / 2.0);
+        let interior = LRect {
+            x: cx - side / 2.0,
+            y: cy - side / 2.0,
+            width: side,
+            height: side,
+        };
+        let (focus, focus_right) = focus_rect(work, &zone, rail_bottom);
+        ScenePlan {
+            gate: LRect {
+                x: entered.x,
+                y: entered.bottom() - d,
+                width: d,
+                height: d,
+            },
+            entered,
+            interior,
+            orbs,
+            zone,
+            slots,
+            switched,
+            focus,
+            focus_right,
+        }
+    }
+
+    /// A monitor's work area in logical pixels, in its own space (the top-left is 0, 0).
+    pub fn scene_work(m: &Monitor) -> LRect {
+        LRect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(m.work.width) / m.scale,
+            height: f64::from(m.work.height) / m.scale,
+        }
+    }
+
+    /// A rect of scene_work's space in physical pixels on the virtual screen. Both edges are rounded,
+    /// not the size, so rects that touch in logical pixels still touch, and none leaves the work area.
+    pub fn scene_physical(m: &Monitor, r: &LRect) -> Rect {
+        let px = |v: f64| (v * m.scale).round() as i32;
+        let (x0, y0) = (
+            px(r.x).clamp(0, m.work.width),
+            px(r.y).clamp(0, m.work.height),
+        );
+        let (x1, y1) = (
+            px(r.right()).clamp(x0, m.work.width),
+            px(r.bottom()).clamp(y0, m.work.height),
+        );
+        Rect {
+            x: m.work.x + x0,
+            y: m.work.y + y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }
+    }
+
+    /// One part of a window region, in physical pixels from the window's top-left.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Shape {
+        Ellipse(Rect),
+        Rect(Rect),
+    }
+
+    /// The scene window's region (ADR-0030, decision 1): the ring (the entered one while the owner is
+    /// inside), each orb, each slot and the focus frame while a focus view is open, for a scene window
+    /// that covers its monitor's work area. Everything else lets the desktop keep its clicks.
+    pub fn scene_region(
+        m: &Monitor,
+        plan: &ScenePlan,
+        entered: bool,
+        focus_open: bool,
+    ) -> Vec<Shape> {
+        let local = |r: &LRect| {
+            let p = scene_physical(m, r);
+            Rect {
+                x: p.x - m.work.x,
+                y: p.y - m.work.y,
+                ..p
+            }
+        };
+        let ring = if entered { &plan.entered } else { &plan.gate };
+        let mut shapes = vec![Shape::Ellipse(local(ring))];
+        shapes.extend(plan.orbs.iter().map(|o| Shape::Ellipse(local(o))));
+        shapes.extend(plan.slots.iter().map(|s| Shape::Rect(local(s))));
+        if focus_open {
+            shapes.push(Shape::Rect(local(&plan.focus)));
+        }
+        // An empty part (a focus view squeezed to nothing) adds nothing to a region.
+        shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
+        shapes
+    }
+
+    /// The in-gate hub's region (ADR-0030, decision 3): the ellipse filling its window, which sits on
+    /// the ring's interior.
+    pub fn hub_region(window: (i32, i32)) -> Shape {
+        Shape::Ellipse(Rect {
+            x: 0,
+            y: 0,
+            width: window.0,
+            height: window.1,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::scene::*;
     use super::*;
 
     const AREA: Rect = Rect {
@@ -518,5 +870,336 @@ mod tests {
         let mut p = Placement::default();
         assert_eq!(p.next(AREA, 1.0, (100, 900)), (892, 8));
         assert_eq!(p.next(AREA, 1.0, (100, 900)), (792, 8));
+    }
+
+    // The scene (#389): the prototype's vectors (apps/ui/src/prototype/geometry.test.ts) first.
+
+    #[derive(Clone, Copy)]
+    enum Bar {
+        Bottom,
+        Top,
+        Left,
+        Right,
+    }
+
+    /// A monitor's work area in logical px at a scale, with a 48 px taskbar on one side.
+    fn work_area(px: (f64, f64), scale: f64, bar: Bar) -> LRect {
+        let (w, h, t) = ((px.0 / scale).round(), (px.1 / scale).round(), 48.0);
+        let r = |x, y, width, height| LRect {
+            x,
+            y,
+            width,
+            height,
+        };
+        match bar {
+            Bar::Bottom => r(0.0, 0.0, w, h - t),
+            Bar::Top => r(0.0, t, w, h - t),
+            Bar::Left => r(t, 0.0, w - t, h),
+            Bar::Right => r(0.0, 0.0, w - t, h),
+        }
+    }
+
+    /// The two monitors of ADR-0010, in physical px with their scale.
+    const LANDSCAPE_PX: (f64, f64, f64) = (2560.0, 1440.0, 1.0);
+    const PORTRAIT_PX: (f64, f64, f64) = (2160.0, 3840.0, 1.5);
+    /// A short landscape monitor: 1920 by 1080, whose work area at 150% is 1280 by 672.
+    const SHORT_PX: (f64, f64, f64) = (1920.0, 1080.0, 1.0);
+
+    fn scene(work: LRect, slots: usize) -> ScenePlan {
+        place_scene(&SceneInput {
+            work,
+            gate: 620.0,
+            cap: 1.11,
+            slots,
+            orbs: 6,
+        })
+    }
+
+    fn landscape() -> LRect {
+        work_area((LANDSCAPE_PX.0, LANDSCAPE_PX.1), 1.0, Bar::Bottom)
+    }
+
+    fn portrait() -> LRect {
+        work_area((PORTRAIT_PX.0, PORTRAIT_PX.1), 1.5, Bar::Bottom)
+    }
+
+    fn xywh(r: &LRect) -> [f64; 4] {
+        [r.x, r.y, r.width, r.height]
+    }
+
+    #[test]
+    fn the_scene_draws_the_designers_slot_rail_on_both_monitors() {
+        let l: Vec<_> = scene(landscape(), 3).slots.iter().map(xywh).collect();
+        assert_eq!(
+            l,
+            [
+                [48.0, 40.0, 356.0, 120.0],
+                [420.0, 40.0, 356.0, 120.0],
+                [792.0, 40.0, 356.0, 120.0]
+            ]
+        );
+        let p: Vec<_> = scene(portrait(), 3).slots.iter().map(xywh).collect();
+        assert_eq!(
+            p,
+            [
+                [24.0, 24.0, 432.0, 124.0],
+                [472.0, 24.0, 432.0, 124.0],
+                [920.0, 24.0, 432.0, 124.0]
+            ]
+        );
+    }
+
+    #[test]
+    fn the_focus_view_goes_right_of_the_zone_on_landscape_and_above_it_on_portrait() {
+        let l = scene(landscape(), 3);
+        assert!(l.focus_right);
+        assert_eq!(l.focus.x, l.zone.right() + 40.0);
+        assert_eq!(
+            [l.focus.width, l.focus.height, l.focus.bottom()],
+            [720.0, 644.0, 1312.0]
+        );
+        let p = scene(portrait(), 3);
+        assert!(!p.focus_right);
+        assert_eq!([p.focus.width, p.focus.height], [800.0, 672.0]);
+        assert!(p.zone.y - p.focus.bottom() >= 24.0);
+    }
+
+    #[test]
+    fn the_focus_view_goes_right_exactly_when_it_and_the_padding_fit() {
+        let at = |width: f64| {
+            scene(
+                LRect {
+                    width,
+                    ..landscape()
+                },
+                3,
+            )
+        };
+        let edge = (at(2560.0).zone.right() + 40.0 + 720.0 + 24.0).ceil();
+        let wide = at(edge);
+        assert!(wide.focus_right);
+        assert_eq!(wide.focus.width, 720.0);
+        // One pixel short: the prototype puts it above, where a landscape work area has no room
+        // for 644 px under the rail (its rect would leave the area). Here it keeps the side with
+        // more room, 1 px narrower, inside the area and clear of the rail.
+        let narrow = at(edge - 1.0);
+        let area = LRect {
+            width: edge - 1.0,
+            ..landscape()
+        };
+        assert!(narrow.focus.inside(&area));
+        assert!(narrow.slots.iter().all(|s| !s.intersects(&narrow.focus)));
+        assert!(narrow.focus_right && (719.0..720.0).contains(&narrow.focus.width));
+    }
+
+    #[test]
+    fn a_work_area_too_narrow_beside_the_gate_puts_the_focus_view_above_with_24_px() {
+        for wa in [
+            portrait(),
+            LRect {
+                width: 1100.0,
+                height: 2000.0,
+                ..portrait()
+            },
+        ] {
+            let s = scene(wa, 3);
+            assert!(!s.focus_right);
+            assert_eq!([s.focus.width, s.focus.height], [800.0, 672.0]);
+            assert!(s.zone.y - s.focus.bottom() >= 24.0);
+            assert!(s.focus.inside(&wa));
+            assert!(s.slots.iter().all(|r| !r.intersects(&s.focus)));
+        }
+    }
+
+    #[test]
+    fn the_gate_keeps_its_drawn_size_bottom_left_with_the_orbs_outside_the_grown_ring() {
+        let s = scene(landscape(), 3);
+        assert_eq!(s.gate.width, 620.0);
+        assert_eq!(s.gate.bottom(), landscape().height - 24.0);
+        assert_eq!(s.gate.x, s.entered.x);
+        assert_eq!(s.gate.bottom(), s.entered.bottom());
+        assert_eq!(s.zone.x, 24.0);
+        let r = s.entered.width / 2.0;
+        for orb in &s.orbs {
+            let gap = (orb.x + 36.0 - (s.entered.x + r)).hypot(orb.y + 36.0 - (s.entered.y + r));
+            assert!(gap >= r + 36.0);
+        }
+        assert!((s.interior.width - 0.72 * s.entered.width).abs() < 1e-9);
+        assert!(s.interior.inside(&s.entered));
+    }
+
+    #[test]
+    fn the_gate_shrinks_to_558_on_landscape_at_150_percent() {
+        let s = scene(
+            work_area((LANDSCAPE_PX.0, LANDSCAPE_PX.1), 1.5, Bar::Bottom),
+            3,
+        );
+        assert_eq!(s.gate.width, 558.0);
+    }
+
+    #[test]
+    fn slots_that_do_not_fit_share_a_switcher() {
+        let s = scene(
+            LRect {
+                width: 1000.0,
+                height: 700.0,
+                ..landscape()
+            },
+            3,
+        );
+        // 48 + 2 slots of 356 + 16 + 24 fits 1000 px; a third would need 1372.
+        assert_eq!((s.slots.len(), s.switched), (2, 2));
+        assert_eq!(scene(landscape(), 3).switched, 0);
+    }
+
+    #[test]
+    fn every_scene_rect_fits_at_each_scale_with_the_taskbar_on_any_side() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    for slots in [0, 3, 5] {
+                        let s = scene(wa, slots);
+                        let mut all = vec![s.zone, s.focus];
+                        all.extend(s.slots.iter().copied());
+                        for r in &all {
+                            assert!(r.inside(&wa), "{r:?} leaves {wa:?}");
+                        }
+                        if !s.focus_right {
+                            assert!(s.zone.y - s.focus.bottom() >= 24.0);
+                        }
+                        for (i, a) in all.iter().enumerate() {
+                            for b in &all[i + 1..] {
+                                assert!(!a.intersects(b), "{a:?} and {b:?} overlap");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A monitor of `px` at `scale` whose work area loses a 48 logical px taskbar on one side.
+    fn monitor(
+        key: &str,
+        primary: bool,
+        origin: i32,
+        px: (i32, i32),
+        scale: f64,
+        bar: Bar,
+    ) -> Monitor {
+        let t = (48.0 * scale).round() as i32;
+        let bounds = Rect {
+            x: origin,
+            y: 0,
+            width: px.0,
+            height: px.1,
+        };
+        let work = match bar {
+            Bar::Bottom => Rect {
+                height: px.1 - t,
+                ..bounds
+            },
+            Bar::Top => Rect {
+                y: t,
+                height: px.1 - t,
+                ..bounds
+            },
+            Bar::Left => Rect {
+                x: origin + t,
+                width: px.0 - t,
+                ..bounds
+            },
+            Bar::Right => Rect {
+                width: px.0 - t,
+                ..bounds
+            },
+        };
+        Monitor {
+            key: key.into(),
+            primary,
+            bounds,
+            work,
+            scale,
+        }
+    }
+
+    #[test]
+    fn the_region_and_every_rect_stay_inside_the_work_area_in_physical_pixels() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let m = monitor("zorbulon", true, -1920, (w as i32, h as i32), scale, bar);
+                    let s = scene(scene_work(&m), 3);
+                    for r in [s.zone, s.focus, s.interior].iter().chain(&s.slots) {
+                        let p = scene_physical(&m, r);
+                        assert!(
+                            p.x >= m.work.x
+                                && p.y >= m.work.y
+                                && p.x + p.width <= m.work.x + m.work.width
+                                && p.y + p.height <= m.work.y + m.work.height,
+                            "{p:?} leaves {:?}",
+                            m.work
+                        );
+                    }
+                    let region = scene_region(&m, &s, true, true);
+                    assert_eq!(
+                        region.len(),
+                        1 + 6 + s.slots.len() + 1,
+                        "{w}x{h} at {scale}: focus {:?}",
+                        s.focus
+                    );
+                    for shape in region {
+                        let (Shape::Ellipse(r) | Shape::Rect(r)) = shape;
+                        assert!(r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0);
+                        assert!(r.x + r.width <= m.work.width && r.y + r.height <= m.work.height);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_region_holds_the_focus_frame_only_while_it_is_open() {
+        let m = monitor("zorbulon", true, 0, (2560, 1440), 1.0, Bar::Bottom);
+        let s = scene(scene_work(&m), 3);
+        let shut = scene_region(&m, &s, false, false);
+        assert_eq!(shut.len(), 1 + 6 + 3);
+        let Shape::Ellipse(ring) = shut[0] else {
+            panic!("the ring is not an ellipse");
+        };
+        assert_eq!(ring, scene_physical(&m, &s.gate));
+        assert_eq!((ring.width, ring.height), (620, 620));
+        assert!(matches!(
+            scene_region(&m, &s, false, true).last(),
+            Some(Shape::Rect(_))
+        ));
+        assert_eq!(
+            hub_region((400, 400)),
+            Shape::Ellipse(Rect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 400
+            })
+        );
+    }
+
+    #[test]
+    fn an_unplugged_gate_monitor_brings_the_scene_to_the_primary_whole_and_back() {
+        let main = monitor("main", true, 0, (2560, 1440), 1.0, Bar::Bottom);
+        let side = monitor("side", false, 2560, (2160, 3840), 1.5, Bar::Bottom);
+        let both = vec![main.clone(), side.clone()];
+        assert_eq!(monitor_or_primary(Some("side"), &both), Some(1));
+        let unplugged = vec![main.clone()];
+        let m = &unplugged[monitor_or_primary(Some("side"), &unplugged).unwrap()];
+        assert_eq!(m.key, "main");
+        let s = scene(scene_work(m), 3);
+        for r in [s.zone, s.focus].iter().chain(&s.slots) {
+            let p = scene_physical(m, r);
+            assert!(p.x >= 0 && p.y >= 0 && p.x + p.width <= 2560 && p.y + p.height <= 1392);
+        }
+        assert_eq!(monitor_or_primary(Some("side"), &both), Some(1));
+        assert_eq!(monitor_or_primary(None, &both), Some(0));
     }
 }
