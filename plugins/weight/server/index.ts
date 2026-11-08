@@ -11,6 +11,7 @@ import {
 } from '@silas/sdk'
 import { asc } from 'drizzle-orm'
 import { dashboard, history, log, logged, updated } from '../contract.ts'
+import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
@@ -67,9 +68,23 @@ export function weightPlugin() {
     log({ results: results.map((r) => `${String(r.folder)}:${r.status}`) }, 'exported weight log')
   }
 
+  async function dashboardOf(ctx: PluginContext) {
+    return {
+      ...stats.dashboard(await readRows(ctx), {
+        today: ctx.dayOf(),
+        unit: unitOf(ctx),
+        loggedAtUtc: await loggedAtUtc(ctx),
+      }),
+      updatedAt: ctx.now().toISOString(),
+    }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
+    // The 30-day trend (#388), as the widget's sparkline draws it.
+    glance: async (viewId, ctx) =>
+      viewId === WEIGHT_TREND_VIEW ? weightTrend(await dashboardOf(ctx)) : null,
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
@@ -117,14 +132,7 @@ export function weightPlugin() {
         }
       }),
 
-      implement(dashboard, async (_input, ctx) => ({
-        ...stats.dashboard(await readRows(ctx), {
-          today: ctx.dayOf(),
-          unit: unitOf(ctx),
-          loggedAtUtc: await loggedAtUtc(ctx),
-        }),
-        updatedAt: ctx.now().toISOString(),
-      })),
+      implement(dashboard, async (_input, ctx) => await dashboardOf(ctx)),
     ],
     events: [updated, logged],
     jobs: [

@@ -27,6 +27,7 @@ import {
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { dashboard, log, updated, type Dashboard } from '../contract.ts'
+import { TREND_DAYS, weightTrend } from '../glance.ts'
 
 type Data = z.output<typeof Dashboard>
 type Delta = Data['change7']
@@ -41,7 +42,6 @@ const LIMITS = { lb: [50, 700], kg: [22.7, 317.5] } as const
 const WIDTH = 340
 /** A full-width card's inside: the glass card's 14 px padding and 1 px border on each side. */
 const INNER_W = WIDTH - 30
-const TREND_DAYS = 30
 /** The high and low values' column, left of the sparkline, and the gap after it. */
 const AXIS_W = 36
 const AXIS_GAP = 4
@@ -178,13 +178,14 @@ function Body({ data }: { data: Data }) {
 
 /** The last 30 days as one sparkline: the high and low at its left, the first and last days under it. */
 function Trend({ data }: { data: Data }) {
+  // The points the scene's trend view shows too (#388).
   const from = addDays(data.today, -(TREND_DAYS - 1))
-  const shown = data.series.filter((p) => p.date >= from && p.date <= data.today)
-  const values = shown.map((p) => p.weight)
+  const shown = weightTrend(data).points
+  const values = shown.map((p) => p.value)
   const lo = values.length === 0 ? null : Math.min(...values)
   const hi = values.length === 0 ? null : Math.max(...values)
-  const firstDay = shown[0]?.date ?? from
-  const lastDay = shown.at(-1)?.date ?? data.today
+  const firstDay = shown[0]?.at ?? from
+  const lastDay = shown.at(-1)?.at ?? data.today
   const start = values[0]
   const end = values.at(-1)
   return (
