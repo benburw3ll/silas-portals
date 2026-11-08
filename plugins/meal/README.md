@@ -1,6 +1,15 @@
 # Meal
 
-The coach's meal plan as a checklist for the meal day in progress: meals with their foods and amounts, supplement and medication pins on their own schedules, the training split as chips, a strip of the week, and the streak of perfect days. A History tab shows the last four weeks. The meal day follows the calendar: it turns at 04:00, and the day before is logged then. Claude can read a new plan from the coach's PDF, change the plan from a plain-language request, and answer questions about adherence. It ports v0.1's meal widget and its hub tools.
+The coach's meal plan as a checklist for the meal day in progress: meals with their foods and amounts, supplement and medication pins on their own schedules, the training split as chips, a strip of the week, and the streak of perfect days. The meal day follows the calendar: it turns at 04:00, and the day before is logged then. Claude can read a new plan from the coach's PDF, change the plan from a plain-language request, and answer questions about adherence. It ports v0.1's meal widget and its hub tools.
+
+## The widget
+
+- **Header:** "Meals", the day in progress as its status line ("Wednesday", with "· everything checked" once the day is complete), and the streak of perfect days as a chip.
+- **A check row per meal** due on the day: a circle, the meal's name and "2 of 3" (items done of due). The circle ticks every item of the meal still open (on a finished meal it unticks them all); the name opens the meal's items, one meal at a time, each with its own tick and amount, and a food dragged onto another meal moves there. The pins are one more row at the end, "Supplements".
+- **The day's bar** under the rows: "3 of 4 meals" and the share of items done of due (optional items left out, as the streak counts them).
+- **Compact line:** the meals done today ("3 of 4"), the day and the streak.
+- **Folded at the bottom:** This week (the week strip, where a tap shows or fixes another day; the training split; the last four weeks from `meal.recent`), Ask or change the plan (the AI box), and More (End day, the coach's PDF, Clear this week).
+- **No kilocalories.** The v1 mockup shows kilocalories per meal and for the day; the plan has none (items are text with an amount in brackets), so the rows and the bar count items. If the plan carries them later, the row's right side and the bar take them.
 
 ## Data
 
@@ -24,9 +33,9 @@ All in core's database (ADR-0013):
 | `meal.edit_plan`   | no   | v0.1's `meal_edit_plan`: Claude changes the plan from a request, one edit at a time (widget, `/plan`).    |
 | `meal.end_day`     | yes  | v0.1's `meal_end_day`: logs the day (perfect or not), moves on, and rolls the week over after Sunday.     |
 | `meal.ask`         | no   | v0.1's `meal_ask`: Claude answers over the plan, the last 120 ended days and the week (Ask panel).        |
-| `meal.clear_week`  | yes  | Unticks the whole week in progress; history isn't touched (the widget's ⋯ menu, with a second tap).       |
+| `meal.clear_week`  | yes  | Unticks the whole week in progress; history isn't touched (the widget's More, with a second tap).         |
 | `meal.dashboard`   | no   | What the widget shows.                                                                                    |
-| `meal.recent`      | no   | The History tab: four weeks day by day (perfect, partial, missed, not tracked) and a few stats.           |
+| `meal.recent`      | no   | History: four weeks day by day (perfect, partial, missed, not tracked) and a few stats.                   |
 | `meal.toggle`      | no   | Ticks or unticks one cell of the week.                                                                    |
 | `meal.split`       | no   | Switches a split chip, or clears them ("reset"). When every chip is on, they start over, as in v0.1.      |
 | `meal.move`        | no   | Moves a food to another meal (drag and drop); its ticks go with it.                                       |
