@@ -23,7 +23,7 @@ use crate::core_proc::{self, CoreProc};
 use crate::layout::{self, Edge, Rect};
 use crate::log::{error, info};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, focus, monitors, probe};
+use crate::win::{Hwnd, focus, monitors, probe, subclass};
 use crate::windows::{self, HUB, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
@@ -454,6 +454,11 @@ fn compact_fit(app: &AppHandle) -> Value {
         return json!({ "ok": false, "error": "the widget has no fitted size" });
     };
     let neighbours: Vec<Hwnd> = ws.iter().map(hwnd).filter(|&n| n != h).collect();
+    // It starts below every other widget, so being above them after is the raise's doing.
+    subclass::rebottom_later(h);
+    sleep(Duration::from_millis(300));
+    let lower = below(h);
+    let started_lowest = !neighbours.iter().any(|n| lower.contains(n));
     let grew = windows::refit(app, &label, width, height + 300.0);
     // The raise is posted: let the main thread run it.
     sleep(Duration::from_millis(500));
@@ -482,8 +487,10 @@ fn compact_fit(app: &AppHandle) -> Value {
     sleep(Duration::from_millis(500));
     let restored = rect_of(h) == Some(before);
     json!({
-        "ok": grew.is_ok() && shrank.is_ok() && taller && inside && above && anchored && restored,
+        "ok": grew.is_ok() && shrank.is_ok() && started_lowest && taller && inside && above
+            && anchored && restored,
         "widget": label,
+        "startedBelowNeighbours": started_lowest,
         "grew": taller,
         "insideWorkArea": inside,
         "aboveNeighbours": above,
