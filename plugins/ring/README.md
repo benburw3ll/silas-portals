@@ -4,7 +4,13 @@ Ring doorbell: the latest snapshot, recent events and their clips, live view ove
 
 ## What it shows
 
-The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest snapshot with the time it was taken and the battery, the 15 latest events (each opens its clip), Go live, Refresh, and the connection. When Ring refuses the stored sign-in, it offers a new one.
+The widget (`ui/index.tsx`) shows the first camera, as v0.1's did (#357, `docs/design/v1-screens.md` section 2). Its status line is the camera's name and battery ("Front door · Battery 82%"), or what is wrong with the connection, with a "Live" chip while live view runs. The body is the latest snapshot with the camera's name and the time it was taken, then the three latest events (a ready recording plays on a click; "View all" shows the rest of the 15 and "Show less" folds them back), then three buttons:
+
+- **Live view** starts live view in the snapshot's place. It is off while there is no camera or Ring is not connected, and hidden while live view runs, when Stop is the main button.
+- **Snapshot** wakes the camera for a new snapshot now (`ring.takeSnapshot`), saying "Waking the camera for a new snapshot…" meanwhile.
+- **History** shows all the events, the same as "View all".
+
+When Ring is down its note, and when Ring refuses the stored sign-in (or none is stored) the sign-in card, takes the snapshot's place. Folded, the widget is its compact line: the battery and the latest event, or "Quiet".
 
 ## Actions
 
@@ -14,7 +20,7 @@ The widget (`ui/index.tsx`) shows the first camera, as v0.1's did: its latest sn
 | `ring.snapshot`     | yes  | v0.1's `ring_snapshot`: a fresh snapshot (or, with `fresh: false`, the latest), as `chatPhoto`, which the assistant sends to the chat.                                                                                   |
 | `ring.dashboard`    | no   | The widget's data: cameras with their latest snapshots, the 15 latest events, the connection. It takes a fresh snapshot only when one is due (below), never forced, and waits at most 8 s for it.                        |
 | `ring.image`        | no   | A snapshot blob, as base64.                                                                                                                                                                                              |
-| `ring.takeSnapshot` | no   | The widget's Refresh: a forced fresh snapshot.                                                                                                                                                                           |
+| `ring.takeSnapshot` | no   | The widget's Snapshot button: a forced fresh snapshot.                                                                                                                                                                   |
 | `ring.clip`         | no   | An event's recorded clip as base64 MP4, fetched from Ring once and kept as a blob. 404 "Clip not available. Recorded clips need a Ring Protect subscription." when Ring has none.                                        |
 | `ring.liveStart`    | no   | Live view: takes the widget's WebRTC offer (ICE gathered, no trickle) and answers `{ session, answer }` with Ring's SDP.                                                                                                 |
 | `ring.liveEnd`      | no   | Ends a live session. Sessions left open are ended after 15 minutes.                                                                                                                                                      |
@@ -55,7 +61,7 @@ Core's own `ring-client-api` client, made once per core run from `ring.token`, w
 
 ## Snapshots and the battery
 
-v0.1's rule: a battery camera wakes up for every fresh snapshot, so it gets one at most once an hour, counted from the last try (failures back off too); a wired one every 25 s. Only a forced snapshot skips the wait: Refresh, `/ring snap new`, `ring.snapshot`, and one per alert.
+v0.1's rule: a battery camera wakes up for every fresh snapshot, so it gets one at most once an hour, counted from the last try (failures back off too); a wired one every 25 s. Only a forced snapshot skips the wait: the widget's Snapshot button, `/ring snap new`, `ring.snapshot`, and one per alert.
 
 ## Differences from v0.1
 

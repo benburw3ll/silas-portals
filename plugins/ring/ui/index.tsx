@@ -1,14 +1,16 @@
-// Ring's widget, laid out as v0.1's (its ring-widget.ps1): a header with Go live, the
-// first camera's latest snapshot with its name, time and battery, and the recent activity, whose
-// clips play on a click. Live view (WebRTC, ./live.ts) and clips play inside the widget, in the
-// snapshot's place, and the widget widens while one plays (the shell fits its window to it). The
-// menu (⋯, or a right-click) has Refresh, which wakes the camera for a new snapshot. When Ring
-// refuses the token, a sign-in card takes Ring's email, password and 2FA code.
+// Ring's widget (#357, docs/design/v1-screens.md section 2): the header's status line is the first
+// camera's name and battery, with a "Live" chip while live view runs; the body is the camera's
+// latest still, the three latest events (the rest of the fifteen behind "View all"), and three
+// buttons: Live view, Snapshot (wakes the camera for a new one) and History. Live view (WebRTC,
+// ./live.ts) and clips play inside the widget, in the still's place, and the widget widens while
+// one plays (the shell fits its window to it). When Ring is down or wants a sign-in, its note or
+// the sign-in card (Ring's email, password and 2FA code) takes the still's place.
 import { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
+  Chip,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
   StaleBadge,
@@ -16,14 +18,7 @@ import {
   type CompactLine,
   type Tone,
 } from '@silas/ui'
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type MouseEvent,
-  type ReactNode,
-} from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   clip,
   dashboard,
@@ -42,6 +37,10 @@ type Camera = Dashboard['cameras'][number]
 const WIDTH = 340
 /** The width while live view or a clip plays, if the owner keeps it large. */
 const WIDE = 640
+/** Events shown before "View all". */
+const SHOWN = 3
+/** Events the widget lists at most (the dashboard's fifteen). */
+const MOST = 15
 /** Live view and clips are 16:9 (Ring's live view comes at 848x480). */
 const videoHeight = (width: number) => Math.round((width * 9) / 16)
 
@@ -78,6 +77,8 @@ const field: CSSProperties = {
   font: 'inherit',
 }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }
+/** The three buttons share the row evenly. */
+const grow: CSSProperties = { flex: 1, minWidth: 0, justifyContent: 'center' }
 
 // ---------------------------------------------------------------------------------------------
 // Words and times, as v0.1 shows them
@@ -110,16 +111,17 @@ export function eventTime(iso: string, timeZone?: string): string {
 const dayOf = (d: Date, timeZone: string | undefined) =>
   d.toLocaleDateString('en-CA', inZone(timeZone))
 
-/** v0.1's caption: "Snapshot 3:05 PM · 🔋 87%", with the date when the snapshot isn't today's. */
+/** "3:05 PM" when `iso` is today in the owner's zone, else "Nov 4, 3:05 PM". */
+export function shortTime(iso: string, now: Date, timeZone?: string): string {
+  const today = dayOf(new Date(iso), timeZone) === dayOf(now, timeZone)
+  return today ? clockTime(iso, timeZone) : eventTime(iso, timeZone)
+}
+
+/** The still's caption: "Snapshot 3:05 PM", with the date when the snapshot isn't today's. */
 export function snapshotCaption(camera: Camera, now: Date, timeZone?: string): string {
-  const parts: string[] = []
-  if (camera.snapshot !== null) {
-    const at = camera.snapshot.takenAt
-    const today = dayOf(new Date(at), timeZone) === dayOf(now, timeZone)
-    parts.push(`Snapshot ${today ? clockTime(at, timeZone) : eventTime(at, timeZone)}`)
-  }
-  if (camera.battery !== null) parts.push(`🔋 ${Math.round(camera.battery)}%`)
-  return parts.join(' · ')
+  return camera.snapshot === null
+    ? ''
+    : `Snapshot ${shortTime(camera.snapshot.takenAt, now, timeZone)}`
 }
 
 const isPerson = (detection: string) => detection === 'human' || detection === 'person'
@@ -151,14 +153,22 @@ export function failureText(err: unknown, fallback: string): string {
   return expected && err.code !== 'invalid_input' ? err.message : fallback
 }
 
-/** The header's status line, as v0.1's: "Updated 3:05 PM", "Connecting…" or what's wrong. */
-function statusLine(data: Dashboard | undefined, timeZone?: string): { text: string; tone: Tone } {
+/**
+ * The header's status line: the first camera's name and battery ("Front door · Battery 82%"),
+ * "Connecting…", or what's wrong with the connection.
+ */
+export function statusLine(data: Dashboard | undefined): { text: string; tone: Tone } {
   if (data === undefined) return { text: 'Connecting…', tone: 'neutral' }
   switch (data.connection.status) {
-    case 'ok':
-      return data.updatedAt === null
-        ? { text: 'Connecting…', tone: 'neutral' }
-        : { text: `Updated ${clockTime(data.updatedAt, timeZone)}`, tone: 'neutral' }
+    case 'ok': {
+      const camera = data.cameras[0]
+      if (camera === undefined) {
+        return { text: data.updatedAt === null ? 'Connecting…' : 'No cameras', tone: 'neutral' }
+      }
+      const battery =
+        camera.battery === null ? '' : ` · Battery ${String(Math.round(camera.battery))}%`
+      return { text: `${camera.name}${battery}`, tone: 'neutral' }
+    }
     case 'down':
       return { text: 'Ring offline · retrying', tone: 'warn' }
     case 'reauth_needed':
@@ -235,10 +245,10 @@ export default function Widget() {
   const timeZone = useOwner()?.timeZone
   const now = useNow()
   const live = useLive()
-  const refresh = useAction(takeSnapshot, { invalidates: [dashboard] })
+  const snapshot = useAction(takeSnapshot, { invalidates: [dashboard] })
   const [clipOf, setClipOf] = useState<RingEvent | null>(null)
   const [large, setLarge] = useState(true)
-  const [menu, setMenu] = useState(false)
+  const [all, setAll] = useState(false)
 
   const data = query.data
   const camera = data?.cameras[0]
@@ -247,7 +257,10 @@ export default function Widget() {
   const canLive = data !== undefined && camera !== undefined && status === 'ok' && !liveOn
   const playing = live.state.status !== 'off' || clipOf !== null
   const width = playing && large ? WIDE : WIDTH
-  const line = statusLine(data, timeZone)
+  const line = statusLine(data)
+  // Ring down or signed out: its note or the sign-in card takes the still's place.
+  const troubled = status === 'down' || status === 'reauth_needed' || status === 'signed_out'
+  const moreEvents = (data?.events.length ?? 0) > SHOWN
 
   const goLive = () => {
     if (!canLive) return
@@ -270,107 +283,112 @@ export default function Widget() {
   )
 
   return (
-    // A right-click opens the menu, as v0.1's did (instead of the browser's own).
-    <div
-      style={{ display: 'contents' }}
-      onContextMenu={(e: MouseEvent) => {
-        e.preventDefault()
-        setMenu(true)
-      }}
+    <WidgetFrame
+      family="glass"
+      title="Ring"
+      width={width}
+      compact={compactLine(data, query.error !== null, offline, timeZone)}
+      subtitle={<span style={toneText(line.tone)}>{line.text}</span>}
+      actions={
+        <>
+          <StaleBadge
+            updatedAt={data?.updatedAt == null ? null : new Date(data.updatedAt)}
+            staleAfterMs={5 * 60_000}
+            offline={offline}
+            now={now}
+          />
+          {live.state.status === 'on' && <Chip tone="info">Live</Chip>}
+        </>
+      }
     >
-      <WidgetFrame
-        family="glass"
-        title="Ring"
-        width={width}
-        compact={compactLine(data, query.error !== null, offline, timeZone)}
-        subtitle={<span style={toneText(line.tone)}>{line.text}</span>}
-        actions={
-          <>
-            <StaleBadge
-              updatedAt={data?.updatedAt == null ? null : new Date(data.updatedAt)}
-              staleAfterMs={5 * 60_000}
-              offline={offline}
-              now={now}
-            />
-            <Button disabled={!canLive} onClick={goLive}>
-              <span
-                aria-hidden
-                style={{ width: 8, height: 8, borderRadius: 4, background: '#ff4d4d' }}
-              />
-              Go live
+      {query.error !== null && (
+        <p role="alert" style={{ ...muted, ...toneText('warn') }}>
+          {query.error.message}
+        </p>
+      )}
+      {live.state.status !== 'off' ? (
+        <LiveView
+          state={live.state}
+          name={camera?.name ?? 'Camera'}
+          width={width}
+          size={size}
+          onStop={live.stop}
+        />
+      ) : clipOf !== null ? (
+        <ClipView
+          key={clipOf.id}
+          event={clipOf}
+          timeZone={timeZone}
+          width={width}
+          size={size}
+          onClose={() => {
+            setClipOf(null)
+          }}
+        />
+      ) : data !== undefined && troubled ? (
+        <ConnectionNote data={data} />
+      ) : camera !== undefined ? (
+        <CameraCard
+          camera={camera}
+          caption={snapshotCaption(camera, now, timeZone)}
+          ok={status === 'ok'}
+          onClick={canLive ? goLive : undefined}
+        />
+      ) : (
+        data !== undefined &&
+        status === 'ok' && <p style={muted}>No Ring cameras on this account.</p>
+      )}
+      {snapshot.isPending && (
+        <p role="status" style={muted}>
+          Waking the camera for a new snapshot…
+        </p>
+      )}
+      {snapshot.error !== null && (
+        <p role="alert" style={{ ...muted, ...toneText('warn') }}>
+          {failureText(snapshot.error, 'The camera could not take a snapshot.')}
+        </p>
+      )}
+      {data !== undefined && (data.events.length > 0 || status === 'ok') && (
+        <RecentEvents
+          events={data.events}
+          all={all}
+          onAll={setAll}
+          timeZone={timeZone}
+          now={now}
+          playing={clipOf?.id ?? null}
+          onPlay={play}
+        />
+      )}
+      {data !== undefined && (
+        // One primary action per view: while live view runs, its Stop is the primary.
+        <div style={{ ...row, marginTop: 10 }}>
+          {!liveOn && (
+            <Button variant="primary" disabled={!canLive} onClick={goLive} style={grow}>
+              Live view
             </Button>
-            <Menu
-              open={menu}
-              onOpen={setMenu}
-              items={[
-                {
-                  label: 'Refresh',
-                  disabled: camera === undefined || refresh.isPending,
-                  run: () => {
-                    if (camera !== undefined) refresh.mutate({ cameraId: camera.id })
-                  },
-                },
-              ]}
-            />
-          </>
-        }
-      >
-        {query.error !== null && (
-          <p role="alert" style={{ ...muted, ...toneText('warn') }}>
-            {query.error.message}
-          </p>
-        )}
-        {data !== undefined && <ConnectionNote data={data} />}
-        {live.state.status !== 'off' ? (
-          <LiveView
-            state={live.state}
-            name={camera?.name ?? 'Camera'}
-            width={width}
-            size={size}
-            onStop={live.stop}
-          />
-        ) : clipOf !== null ? (
-          <ClipView
-            key={clipOf.id}
-            event={clipOf}
-            timeZone={timeZone}
-            width={width}
-            size={size}
-            onClose={() => {
-              setClipOf(null)
+          )}
+          <Button
+            disabled={camera === undefined || snapshot.isPending}
+            onClick={() => {
+              if (camera !== undefined) snapshot.mutate({ cameraId: camera.id })
             }}
-          />
-        ) : camera !== undefined ? (
-          <CameraCard
-            camera={camera}
-            caption={snapshotCaption(camera, now, timeZone)}
-            ok={status === 'ok'}
-            onClick={canLive ? goLive : undefined}
-          />
-        ) : (
-          data !== undefined &&
-          status === 'ok' && <p style={muted}>No Ring cameras on this account.</p>
-        )}
-        {refresh.isPending && (
-          <p role="status" style={muted}>
-            Waking the camera for a new snapshot…
-          </p>
-        )}
-        {refresh.error !== null && (
-          <p role="alert" style={{ ...muted, ...toneText('warn') }}>
-            {failureText(refresh.error, 'The camera could not take a snapshot.')}
-          </p>
-        )}
-        {data !== undefined && (
-          <Activity
-            events={data.events}
-            timeZone={timeZone}
-            playing={clipOf?.id ?? null}
-            onPlay={play}
-          />
-        )}
-      </WidgetFrame>
-    </div>
+            style={grow}
+          >
+            Snapshot
+          </Button>
+          <Button
+            aria-expanded={all}
+            disabled={!moreEvents}
+            onClick={() => {
+              setAll(!all)
+            }}
+            style={grow}
+          >
+            History
+          </Button>
+        </div>
+      )}
+    </WidgetFrame>
   )
 }
 
@@ -387,106 +405,6 @@ function ConnectionNote({ data }: { data: Dashboard }) {
   if (status !== 'reauth_needed' && status !== 'signed_out') return null
   // No sign-in stored asks calmly for the connection; a refused one is trouble (#236).
   return <SignInCard connect={status === 'signed_out'} />
-}
-
-// ---------------------------------------------------------------------------------------------
-// The menu
-
-interface MenuItem {
-  label: string
-  disabled?: boolean
-  run: () => void
-}
-
-/** The ⋯ button and its menu, which a right-click on the widget opens too. */
-function Menu(props: { open: boolean; onOpen: (open: boolean) => void; items: MenuItem[] }) {
-  const { open, onOpen } = props
-  // Mouse downs in here must not reach the header, which would start dragging the window.
-  const keep = (e: MouseEvent) => {
-    e.stopPropagation()
-  }
-  return (
-    <span style={{ position: 'relative', display: 'inline-flex' }}>
-      <Button
-        aria-label="Menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => {
-          onOpen(!open)
-        }}
-      >
-        ⋯
-      </Button>
-      {open && (
-        <>
-          <div
-            aria-hidden
-            style={{ position: 'fixed', inset: 0, zIndex: 2 }}
-            onMouseDown={(e) => {
-              keep(e)
-              onOpen(false)
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              onOpen(false)
-            }}
-          />
-          <div
-            role="menu"
-            aria-label="Ring"
-            onMouseDown={keep}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') onOpen(false)
-            }}
-            style={{
-              position: 'absolute',
-              top: '100%',
-              right: 0,
-              zIndex: 3,
-              minWidth: 150,
-              marginTop: 4,
-              padding: 4,
-              borderRadius: 12,
-              border: '1px solid var(--wb-window-border)',
-              background: 'rgb(30 30 36 / 0.97)',
-              boxShadow: 'var(--wb-window-shadow)',
-            }}
-          >
-            {props.items.map((item, i) => (
-              <button
-                key={item.label}
-                type="button"
-                role="menuitem"
-                disabled={item.disabled}
-                autoFocus={i === 0}
-                onClick={() => {
-                  onOpen(false)
-                  item.run()
-                }}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  padding: '6px 10px',
-                  border: 0,
-                  borderRadius: 8,
-                  background: 'transparent',
-                  color: 'var(--wb-text)',
-                  font: 'inherit',
-                  fontSize: 13,
-                  textAlign: 'left',
-                  cursor: item.disabled === true ? 'default' : 'pointer',
-                  opacity: item.disabled === true ? 0.4 : 1,
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </span>
-  )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -527,13 +445,13 @@ function CameraCard(props: {
   return (
     <div
       onClick={props.onClick}
-      title={props.onClick === undefined ? undefined : 'Go live'}
+      title={props.onClick === undefined ? undefined : 'Live view'}
       style={{
         position: 'relative',
         height: 200,
         overflow: 'hidden',
         borderRadius: 16,
-        background: '#2a2a30',
+        background: 'var(--wb-track)',
         cursor: props.onClick === undefined ? 'default' : 'pointer',
       }}
     >
@@ -547,11 +465,35 @@ function CameraCard(props: {
           background: 'linear-gradient(to bottom, rgb(0 0 0 / 0) 50%, rgb(0 0 0 / 0.78))',
         }}
       />
-      <div style={{ position: 'absolute', left: 14, right: 14, bottom: 12 }}>
-        <div style={{ fontSize: 16, fontWeight: 700, textShadow: '0 1px 3px rgb(0 0 0 / 0.5)' }}>
+      {/* The camera's name in one corner, the snapshot's time in the other. */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          bottom: 10,
+          display: 'flex',
+          alignItems: 'baseline',
+          gap: 8,
+          textShadow: '0 1px 3px rgb(0 0 0 / 0.5)',
+        }}
+      >
+        <span
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 13,
+            fontWeight: 700,
+          }}
+        >
           {camera.name}
-        </div>
-        <div style={{ fontSize: 11, color: 'rgb(255 255 255 / 0.87)' }}>{props.caption}</div>
+        </span>
+        <span style={{ flex: 'none', fontSize: 11, color: 'var(--wb-text-secondary)' }}>
+          {props.caption}
+        </span>
       </div>
     </div>
   )
@@ -787,59 +729,79 @@ function ClipView(props: {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Recent activity
+// Recent events
 
-const tile: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  width: '100%',
-  boxSizing: 'border-box',
-  padding: '8px 12px',
-  textAlign: 'left',
+const link: CSSProperties = {
+  padding: 0,
+  border: 0,
+  background: 'transparent',
+  color: 'var(--wb-tone-info-to)',
+  font: 'inherit',
+  fontSize: 11,
+  fontWeight: 600,
+  cursor: 'pointer',
 }
 
-function Activity(props: {
+function RecentEvents(props: {
   events: readonly RingEvent[]
+  all: boolean
+  onAll: (all: boolean) => void
   timeZone: string | undefined
+  now: Date
   playing: string | null
   onPlay: (e: RingEvent) => void
 }) {
+  const { events, all } = props
+  const shown = events.slice(0, all ? MOST : SHOWN)
   return (
     <>
-      <h2
-        style={{
-          margin: '14px 0 6px 4px',
-          fontSize: 10,
-          fontWeight: 600,
-          letterSpacing: 0.4,
-          textTransform: 'uppercase',
-          color: 'rgb(255 255 255 / 0.67)',
-        }}
-      >
-        Recent activity
-      </h2>
-      {props.events.length === 0 ? (
-        <p style={muted}>No recent activity</p>
+      <div style={{ ...row, margin: '12px 4px 4px' }}>
+        <h2
+          style={{
+            flex: 1,
+            margin: 0,
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--wb-text-secondary)',
+          }}
+        >
+          Recent events
+        </h2>
+        {events.length > SHOWN && (
+          <button
+            type="button"
+            aria-expanded={all}
+            style={link}
+            onClick={() => {
+              props.onAll(!all)
+            }}
+          >
+            {all ? 'Show less' : 'View all →'}
+          </button>
+        )}
+      </div>
+      {events.length === 0 ? (
+        <p style={muted}>No recent events</p>
       ) : (
         <ul
-          aria-label="Recent activity"
+          aria-label="Recent events"
           style={{
             listStyle: 'none',
             margin: 0,
             padding: 0,
-            maxHeight: 300,
-            overflowY: 'auto',
+            maxHeight: all ? 300 : undefined,
+            overflowY: all ? 'auto' : undefined,
             // WebView2 draws a bright white scrollbar on the dark card otherwise.
             scrollbarWidth: 'thin',
-            scrollbarColor: 'rgba(255, 255, 255, 0.25) transparent',
+            scrollbarColor: 'var(--wb-control-border) transparent',
           }}
         >
-          {props.events.slice(0, 15).map((e) => (
-            <li key={e.id} style={{ marginBottom: 6 }}>
+          {shown.map((e) => (
+            <li key={e.id} style={{ borderTop: '1px solid var(--wb-card-border)' }}>
               <EventRow
                 event={e}
                 timeZone={props.timeZone}
+                now={props.now}
                 playing={props.playing === e.id}
                 onPlay={props.onPlay}
               />
@@ -851,9 +813,26 @@ function Activity(props: {
   )
 }
 
+const eventRow: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: '5px 4px',
+  border: 0,
+  background: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
+  fontSize: 13,
+  textAlign: 'left',
+}
+
+/** Glyph, label and time on the right; a ready recording plays on a click. */
 function EventRow(props: {
   event: RingEvent
   timeZone: string | undefined
+  now: Date
   playing: boolean
   onPlay: (e: RingEvent) => void
 }) {
@@ -863,61 +842,44 @@ function EventRow(props: {
     <>
       <span
         aria-hidden
-        style={{
-          display: 'inline-flex',
-          flex: 'none',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: 30,
-          height: 30,
-          borderRadius: 15,
-          background: e.kind === 'ding' ? 'rgb(57 160 255 / 0.33)' : 'rgb(255 255 255 / 0.21)',
-          fontFamily: "'Segoe UI Emoji', sans-serif",
-          fontSize: 14,
-        }}
+        style={{ flex: 'none', width: 20, fontFamily: "'Segoe UI Emoji', sans-serif" }}
       >
         {eventIcon(e)}
       </span>
-      <span style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ display: 'block', fontSize: 13, fontWeight: 600 }}>{eventLabel(e)}</span>
-        <span
-          style={{ display: 'block', fontSize: 11, fontWeight: 400, color: 'var(--wb-text-muted)' }}
-        >
-          {eventTime(e.at, props.timeZone)}
-        </span>
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {eventLabel(e)}
+      </span>
+      <span style={{ flex: 'none', fontSize: 11, color: 'var(--wb-text-muted)' }}>
+        {shortTime(e.at, props.now, props.timeZone)}
       </span>
       {ready && (
-        <span aria-hidden style={{ fontSize: 11, color: 'rgb(255 255 255 / 0.67)' }}>
+        <span aria-hidden style={{ flex: 'none', fontSize: 10, color: 'var(--wb-text-muted)' }}>
           ▶
         </span>
       )}
     </>
   )
-  if (!ready) {
-    return (
-      <div
-        style={{
-          ...tile,
-          border: '1px solid var(--wb-control-border)',
-          borderRadius: 'var(--wb-control-radius)',
-          background: 'var(--wb-control-bg)',
-        }}
-      >
-        {content}
-      </div>
-    )
-  }
+  if (!ready) return <div style={eventRow}>{content}</div>
   return (
-    <Button
+    <button
+      type="button"
       title="Play the clip"
       aria-current={props.playing ? 'true' : undefined}
-      style={{ ...tile, justifyContent: 'flex-start' }}
+      style={{ ...eventRow, cursor: 'pointer' }}
       onClick={() => {
         props.onPlay(e)
       }}
     >
       {content}
-    </Button>
+    </button>
   )
 }
 
