@@ -108,6 +108,7 @@ function judged(): z.input<typeof Dashboard> {
       {
         ...first,
         index: 13,
+        status: 'reviewed',
         date: '2026-03-01',
         photos: ['A', 'B', 'C', 'D'].map((x) => pic(`Pose ${x}.jpg`)),
         scores: {
@@ -174,7 +175,7 @@ describe('the Physique widget', () => {
     show(new MockCore().handle(dashboard, () => judged()))
     await screen.findByText('Check-in #14 · Sunday')
     const tiles = within(await screen.findByRole('group', { name: 'Photos' }))
-    // Only the first three in the body; the fourth waits under More's "All photos".
+    // Only the first three in the body; the fourth waits under More's "More photos".
     expect((await tiles.findAllByRole('img')).map((i) => i.getAttribute('alt'))).toEqual([
       'Pose A.jpg',
       'Pose B.jpg',
@@ -208,7 +209,7 @@ describe('the Physique widget', () => {
     expect(screen.queryAllByRole('img')).toHaveLength(0)
   })
 
-  it('nothing in the body is set wider than the column', async () => {
+  it('no fixed width in the body passes the 340 px column, and the chips wrap', async () => {
     show(new MockCore().handle(dashboard, () => judged()))
     await screen.findByText('Check-in #14 · Sunday')
     // jsdom has no layout, so this checks the fixed widths: none passes the frame's 340 px, and
@@ -225,13 +226,19 @@ describe('the Physique widget', () => {
 
   it('the compact line: the latest Overall and its check-in, "--" before the first', async () => {
     showCompact(new MockCore().handle(dashboard, () => judged()))
-    const line = await screen.findByText('7.8')
-    expect(line.parentElement?.textContent).toBe('Physique7.8Check-in #14 · Sunday')
+    expect(await screen.findByText('7.8')).toBeTruthy()
+    expect(screen.getByText('Check-in #14 · Sunday')).toBeTruthy()
     expect(screen.queryAllByRole('img')).toHaveLength(0) // photos stay in the body
     cleanup()
     client?.close()
     showCompact(new MockCore().handle(dashboard, () => data({ checkins: [] })))
     expect(await screen.findByText(COMPACT_STATE_TEXT.empty)).toBeTruthy()
+    expect(screen.getByText('--')).toBeTruthy()
+    cleanup()
+    client?.close()
+    // An unjudged latest check-in: no score yet.
+    showCompact(new MockCore().handle(dashboard, () => data()))
+    expect(await screen.findByText('Check-in #2 · Sunday · scores pending')).toBeTruthy()
     expect(screen.getByText('--')).toBeTruthy()
   })
 

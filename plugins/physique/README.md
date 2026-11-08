@@ -10,7 +10,7 @@ It uses the Glass family, at the dock column's width (340 px).
 - **Photos:** the check-in's first three photos as tall tiles, each named under it; a click enlarges one in place. A check-in without photos shows one "No photos" tile.
 - **The score:** Overall big, out of 10, in its tone (green from 8, blue from 6, orange from 5, red below), and the other categories (shoulders/arms, chest, back width, midsection, grooming) as chips in theirs; "pending" chips while the check-in is unjudged.
 - **Buttons:** + Add check-in, Judge me, + Add inspiration, and the Compare to inspiration switch.
-- **More** (closed by default): the check-in's date, weight and status; the top 3 focus; the last 5 weights; all its photos when it has more than three; the advice; the history (click a row to show that check-in); the inspiration board; the judge prompt; and the consent with its Withdraw button.
+- **More** (closed by default): the check-in's date, weight and status; the top 3 focus; the last 5 weights; its fourth to sixth photos, when it has them; the advice; the history (click a row to show that check-in); the inspiration board; the judge prompt; and the consent with its Withdraw button.
 - **Compact line:** the latest Overall score, as "7.8", and "Check-in #14 · Sunday" ("--" and "· scores pending" while it waits to be judged); "--" and "No data yet" before the first check-in. It never shows a photo.
 
 ## Data and exports

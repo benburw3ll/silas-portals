@@ -248,7 +248,7 @@ function Main(props: {
   const weights = data.checkins.filter((c) => c.weight !== null).slice(-5)
   return (
     <>
-      <Photos checkin={current} />
+      <Photos key={current?.index ?? -1} checkin={current} />
       {current !== undefined && current.note !== '' && (
         <p style={{ ...muted, fontStyle: 'italic' }}>{`“${current.note}”`}</p>
       )}
@@ -326,8 +326,10 @@ function Main(props: {
           </Card>
         )}
         {current !== undefined && current.photos.length > SHOWN_PHOTOS && (
-          <Fold title={`All photos  (${String(current.photos.length)})`}>
-            <Thumbs photos={current.photos.slice(0, 6)} />
+          <Fold
+            title={`More photos  (${String(Math.min(6, current.photos.length) - SHOWN_PHOTOS)})`}
+          >
+            <Thumbs photos={current.photos.slice(SHOWN_PHOTOS, 6)} />
           </Fold>
         )}
         {current?.advice !== null && current?.advice !== undefined && (
