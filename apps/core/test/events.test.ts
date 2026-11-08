@@ -168,6 +168,29 @@ describe('/v1/events', () => {
     expect(await c.next()).toEqual({ type: 'subscribed', topics: ['example.*'] })
   })
 
+  it('lets the scene token hear core.sceneChanged, retained, and nothing else (#387)', async () => {
+    const { token } = await core.tokens.create('scene', ['scene'])
+    const c = await connect(token)
+    c.send({ type: 'subscribe', topics: ['example.*', 'example.updated', 'core.*'] })
+    expect(await c.next()).toMatchObject({ type: 'error', error: 'forbidden' })
+    c.send({ type: 'subscribe', topics: ['core.sceneChanged'] })
+    expect(await c.next()).toEqual({ type: 'subscribed', topics: ['core.sceneChanged'] })
+    expect(await c.next()).toMatchObject({
+      type: 'event',
+      topic: 'core.sceneChanged',
+      payload: { mode: 'windows', gate: { idleSize: 620 } },
+      retained: true,
+    })
+    const widget = await core.tokens.create('widget:example', ['plugin:example'])
+    const w = await connect(widget.token)
+    w.send({ type: 'subscribe', topics: ['core.sceneChanged'] })
+    expect(await w.next()).toEqual({
+      type: 'error',
+      error: 'forbidden',
+      topics: ['core.sceneChanged'],
+    })
+  })
+
   it('answers malformed messages', async () => {
     const c = await connect(admin)
     for (const bad of ['nope', { type: 'subscribe', topics: ['Bad Topic'] }, { type: 'x' }]) {

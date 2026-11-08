@@ -37,6 +37,7 @@ import { dailyRoutes } from './routes/daily.ts'
 import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
+import { scenePortals } from '../layout/scene.ts'
 import { pluginRoutes } from './routes/plugins.ts'
 import { portalRoutes } from './routes/portals.ts'
 import { profileRoutes } from './routes/profile.ts'
@@ -131,7 +132,13 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))
-  v1.route('/layout', layoutRoutes(deps.layout))
+  v1.route(
+    '/layout',
+    layoutRoutes(deps.layout, {
+      bus: deps.bus,
+      portals: () => scenePortals(deps.host.registry.plugins, deps.widgets),
+    }),
+  )
   v1.route('/assistant', assistantRoutes(deps.assistant))
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))

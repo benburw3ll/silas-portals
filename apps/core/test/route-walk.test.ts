@@ -92,3 +92,19 @@ describe('the /v1 route walk', () => {
     expect(wrong, `walked:\n${walked.map((r) => r.key).join('\n')}`).toEqual([])
   })
 })
+
+describe('the scene token (#387, ADR-0030)', () => {
+  it('reads GET /v1/layout/scene and is refused everywhere else under /v1/layout', async () => {
+    const scene = (await t.tokens.create('scene', ['scene'])).token
+    const wrong: string[] = []
+    for (const { method, path, key } of walked) {
+      if (!path.startsWith('/v1/layout')) continue
+      const status = await send(method, path, scene)
+      const expected = key === 'GET /v1/layout/scene' ? 200 : 403
+      if (status !== expected) wrong.push(`${key} -> ${String(status)}, not ${String(expected)}`)
+    }
+    expect(wrong).toEqual([])
+    expect(walked.map((r) => r.key)).toContain('PATCH /v1/layout/scene/:part')
+    expect(await send('PATCH', '/v1/layout/scene/gate', t.admin)).toBe(200)
+  })
+})

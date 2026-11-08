@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase, type Db } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { SCENE } from '../src/auth/scopes.ts'
+import { startCore } from '../src/core.ts'
 import { settings } from '../src/db/schema/core.ts'
+import { SCENE_CHANGED } from '../src/events/core-events.ts'
 import { DEFAULT_SCENE } from '../src/layout/settings.ts'
 import { LayoutError, LayoutStore, setScenePart } from '../src/layout/store.ts'
-import { testApp } from './helpers.ts'
+import { setScene, showScene } from '../src/ops/layout.ts'
+import { tempHome, testApp, testConfig } from './helpers.ts'
 
 async function freshStore(): Promise<{ db: Db; store: LayoutStore }> {
   const db = openDatabase(':memory:')
@@ -106,6 +110,7 @@ describe('/v1/layout', () => {
       monitors: null,
       defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
       compact: { default: 'on', widgets: {} },
+      scene: expect.objectContaining({ mode: 'windows' }) as object,
     })
   })
 
@@ -319,6 +324,92 @@ describe('LayoutStore scene', () => {
       expect(await store.compact()).toEqual({ default: 'on', widgets: { usage: 'off' } })
       expect((await store.tidy()).places).toEqual([{ widget: 'usage', x: 8, y: 8 }])
       expect((await store.scene(['usage'])).mode).toBe(mode)
+    }
+  })
+})
+
+describe('/v1/layout/scene', () => {
+  it('lets the scene token read it, and only that', async () => {
+    const t = await testApp()
+    const scene = t.tokens.createEphemeral('window:scene', [SCENE])
+    const widget = t.tokens.createEphemeral('window:example', ['plugin:example'])
+    const read = await t.call('GET', '/v1/layout/scene', { token: scene.token })
+    expect(read.status).toBe(200)
+    expect(await read.json()).toEqual({
+      scene: expect.objectContaining({ mode: 'windows' }) as object,
+    })
+    expect((await t.call('GET', '/v1/layout/scene', { token: widget.token })).status).toBe(403)
+    expect((await t.call('GET', '/v1/layout/scene')).status).toBe(401)
+    // The scene's token writes nothing and reads nothing else here.
+    expect((await t.call('GET', '/v1/layout', { token: scene.token })).status).toBe(403)
+    const compact = await t.call('GET', '/v1/layout/example/compact', { token: scene.token })
+    expect(compact.status).toBe(403)
+    const write = await t.call('PATCH', '/v1/layout/scene/gate', {
+      token: scene.token,
+      body: { idleSize: 640 },
+    })
+    expect(write.status).toBe(403)
+    expect((await t.layout.scene([])).gate.idleSize).toBe(620)
+  })
+
+  it('saves a part for admin, publishes the retained event, and refuses a bad value', async () => {
+    const t = await testApp()
+    const seen: unknown[] = []
+    t.bus.subscribe([SCENE_CHANGED.topic], (e) => seen.push(e.payload))
+    const patch = (part: string, body: unknown) =>
+      t.call('PATCH', `/v1/layout/scene/${part}`, { token: t.admin, body })
+    const res = await patch('gate', { idleSize: 640 })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ gate: { ...DEFAULT_SCENE.gate, idleSize: 640 } })
+    expect(seen).toEqual([
+      expect.objectContaining({
+        mode: 'windows',
+        gate: expect.objectContaining({ idleSize: 640 }) as object,
+        at: expect.any(String) as string,
+      }),
+    ])
+    expect(t.bus.retainedFor([SCENE_CHANGED.topic])).toHaveLength(1)
+    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
+    expect(seen).toHaveLength(2)
+    expect((await patch('belt', { limit: 99 })).status).toBe(400)
+    expect((await patch('zorbulon', {})).status).toBe(404)
+    expect(seen).toHaveLength(2)
+    const all = await t.call('GET', '/v1/layout', { token: t.admin })
+    expect(await all.json()).toMatchObject({
+      scene: { mode: 'scene', belt: { order: ['example'] } },
+    })
+  })
+})
+
+describe('the scene on a dev home', () => {
+  it('switches the mode from the CLI, restarts a running core, and survives a restart', async () => {
+    const home = await tempHome()
+    try {
+      const config = testConfig(home.home, { devPlugins: true })
+      const restarts: string[] = []
+      const core = await startCore(config, {
+        stdout: false,
+        onRestart: (reason) => restarts.push(reason),
+        switchWatch: { everyMs: 20, settleMs: 10_000 },
+      })
+      expect((await showScene(config)).mode).toBe('windows')
+      await setScene(config, 'mode', { mode: 'scene' })
+      await expect.poll(() => restarts, { timeout: 2_000 }).toEqual(['desktop mode switched'])
+      await core.stop('test')
+      // The core that starts next starts in scene mode, and does not restart again.
+      const again = await startCore(config, {
+        stdout: false,
+        onRestart: (reason) => restarts.push(reason),
+        switchWatch: { everyMs: 20, settleMs: 10_000 },
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await again.stop('test')
+      expect(restarts).toEqual(['desktop mode switched'])
+      expect((await showScene(config)).mode).toBe('scene')
+      await expect(setScene(config, 'gate', { idleSize: 2000 })).rejects.toThrow('Layout setting')
+      expect((await showScene(config)).gate.idleSize).toBe(620)
+    } finally {
+      await home.cleanup()
     }
   })
 })
