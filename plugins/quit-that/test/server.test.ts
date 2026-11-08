@@ -223,6 +223,18 @@ describe('history and the dashboard', () => {
     }
     // Mar 3 under, Mar 4 at the limit, Mar 5 nothing: three days.
     expect(await streak('2026-03-06T17:00:00Z', 'Habit B')).toBe(3)
+    // A new plan starts a new streak: days before it don't count.
+    const replanned = setup()
+    await replanned.call(addHabit, { name: 'Habit C', plan: { startLimit: 3 } })
+    await replanned.call(
+      updateHabit,
+      { habit: 'Habit C', plan: { goal: 1 } },
+      replanned.make(new Date('2026-03-05T17:00:00Z')).ctx,
+    )
+    expect(
+      (await replanned.call(dashboard, {}, replanned.make(new Date('2026-03-06T17:00:00Z')).ctx))
+        .habits[0]?.status.streakDays,
+    ).toBe(1)
     for (const minute of ['00', '10', '20', '30']) {
       await call(log, { habit: 'Habit B' }, at(`2026-03-06T15:${minute}:00Z`))
     }

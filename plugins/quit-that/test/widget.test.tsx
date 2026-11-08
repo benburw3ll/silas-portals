@@ -151,8 +151,8 @@ describe('the Quit That widget', () => {
     const rows = within(await screen.findByRole('list', { name: 'Habits' }))
     expect(screen.getByText('Habit A · Habit B')).toBeTruthy()
     expect(screen.getByText('28 days')).toBeTruthy()
-    const a = rows.getByRole('button', { name: 'Habit A: 2 today, 3 under' })
-    const b = rows.getByRole('button', { name: 'Habit B: 6 today, 1 over' })
+    const a = rows.getByRole('button', { name: 'Habit A: 2 today, 3 under; ≤ 5 a day' })
+    const b = rows.getByRole('button', { name: 'Habit B: 6 today, 1 over; ≤ 5 a day' })
     expect(within(a).getByText('≤ 5 a day')).toBeTruthy()
     expect(within(a).getByText('3 under').dataset.tone).toBe('good')
     expect(within(b).getByText('1 over').dataset.tone).toBe('bad')
@@ -180,11 +180,15 @@ describe('the Quit That widget', () => {
       }).slice(2),
     ]
     show(new MockCore().handle(dashboard, () => d))
-    await screen.findByRole('button', { name: 'Habit B: 5 today, at the limit' })
+    await screen.findByRole('button', { name: 'Habit B: 5 today, at the limit; ≤ 5 a day' })
     expect(screen.getByText('at the limit').dataset.tone).toBe('neutral')
-    expect(screen.getByRole('button', { name: 'Habit C: 0 today, none today' })).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Habit C: 0 today, none today; ≤ 0 a day' }),
+    ).toBeTruthy()
     expect(screen.getByText('✓').dataset.tone).toBe('good')
-    expect(screen.getByRole('button', { name: 'Habit D: 2 today' })).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: 'Habit D: 2 today; Measuring, day 3 of 7' }),
+    ).toBeTruthy()
     expect(screen.getByText('Measuring, day 3 of 7')).toBeTruthy()
   })
 
@@ -208,7 +212,7 @@ describe('the Quit That widget', () => {
     expect(screen.getByText('--')).toBeTruthy()
   })
 
-  it('fits 340 px with five habits: no element is set wider than the frame', async () => {
+  it('sets no width wider than the 340 px frame with five habits (jsdom cannot measure overflow)', async () => {
     const d = board()
     d.habits.push(...more(4))
     show(new MockCore().handle(dashboard, () => d).handle(history, () => days([HABIT.id])))

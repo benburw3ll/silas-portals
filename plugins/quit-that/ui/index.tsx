@@ -259,6 +259,7 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const data = query.data
   const rows = data?.habits ?? []
   const streak = Math.max(0, ...rows.map((r) => r.status.streakDays))
@@ -309,7 +310,7 @@ export default function Widget() {
           </p>
         </Card>
       )}
-      {data !== undefined && (
+      {(data !== undefined || query.error !== null) && (
         <ul aria-label="Habits" style={list}>
           {rows.map((r, i) => (
             <li
@@ -322,10 +323,13 @@ export default function Widget() {
                 open={open === r.habit.id}
                 onToggle={() => {
                   setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                  setOpened((ids) => new Set([...ids, r.habit.id]))
                 }}
               />
-              {open === r.habit.id && (
-                <div style={{ padding: '0 6px 6px' }}>
+              {/* A card stays mounted once opened, so a check-in, its undo or unsaved
+                  settings survive opening another row; only the open one shows. */}
+              {opened.has(r.habit.id) && (
+                <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
                   <HabitCard data={r} />
                 </div>
               )}
@@ -381,7 +385,7 @@ function HabitRow({
     <button
       type="button"
       aria-expanded={open}
-      aria-label={`${habit.name}: ${String(s.count)} today${diff === null ? '' : `, ${diff.label}`}`}
+      aria-label={`${habit.name}: ${String(s.count)} today${diff === null ? '' : `, ${diff.label}`}; ${rowLimit(s)}`}
       style={rowButton}
       onClick={onToggle}
     >
