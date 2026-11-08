@@ -4,6 +4,7 @@
 // one error anywhere and nothing is filed. A draft file is front matter, then the body:
 //
 //   ---
+//   id: nudges             (optional; lets a later draft of the same run depend on this one as @nudges)
 //   title: Nudges with a ladder, quiet hours and a budget
 //   milestone: O5 · Silas the coach
 //   labels: area: core, area: plugins
@@ -21,6 +22,11 @@
 // owns (the Claude worker can't take the issue until the owner moves it). --dry-run runs every
 // check and posts nothing; --show prints the body it would post. Progress goes to stderr; the
 // filed URLs go to stdout.
+//
+// A set of issues is one run: give each draft an `id:` and write `**Depends on:** @that-id` (or
+// `@id` anywhere in the body). Drafts are filed in the order given, and every @id of a draft filed
+// earlier in the run becomes its #number before the next is posted. A @id in the Depends on line
+// that names no earlier draft is an error, so a chain can't point forward.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -65,15 +71,28 @@ function issueOf(n) {
 
 const checked = []
 let failed = 0
-for (const path of rest) {
-  const text = readFile(path)
+// The ids of this run, in filing order, so a draft may depend on an earlier one as @id.
+const ids = new Map()
+const drafts = rest.map((path) => ({ path, text: readFile(path) }))
+for (const [at, d] of drafts.entries()) {
+  if (d.text === null) continue
+  d.parsed = parseDraft(d.text)
+  const id = d.parsed.meta.id?.trim()
+  if (!id) continue
+  if (!/^[a-z][a-z0-9-]*$/.test(id)) d.idError = `id "${id}" must be lowercase letters, digits and dashes`
+  else if (ids.has(id)) d.idError = `id "${id}" is also ${drafts[ids.get(id)].path}'s`
+  else ids.set(id, at)
+}
+for (const [at, { path, text, parsed, idError }] of drafts.entries()) {
   if (text === null) {
     log(`cannot read ${path}`)
     failed++
     continue
   }
-  const c = check(parseDraft(text))
+  const c = check(parsed, at)
+  if (idError) c.errors.push(idError)
   c.path = path
+  c.id = parsed.meta.id?.trim() || null
   checked.push(c)
   const show = (name, list) => list.length && log(`${name}:\n${list.map((l) => `  - ${l}`).join('\n')}`)
   log(`\n${path}`)
@@ -96,17 +115,23 @@ if (failed) {
 // ---------------------------------------------------------------- file them, in the order given
 
 const projectId = gh(['project', 'view', '1', '--owner', 'benburw3ll', '--format', 'json', '--jq', '.id'])
+/** The numbers this run has filed, by id, so later drafts' @ids become #numbers. */
+const filedNumbers = new Map()
+const resolveRefs = (body) => body.replace(/@([a-z][a-z0-9-]*)\b/g, (m, id) => (filedNumbers.has(id) ? `#${String(filedNumbers.get(id))}` : m))
 for (const c of checked) {
   let itemId
   let url = null
+  const body = resolveRefs(c.body)
   if (asDraft) {
-    itemId = createDraft(c.title, c.body)
+    itemId = createDraft(c.title, body)
   } else {
     const args = ['issue', 'create', '--repo', REPO, '--title', c.title, '--body-file', '-']
     if (c.milestone) args.push('--milestone', c.milestone.title)
     for (const l of c.labels) args.push('--label', l)
-    url = sh('gh', args, { input: c.body })
+    url = sh('gh', args, { input: body })
     itemId = addItem(url)
+    const n = Number(/\/(\d+)$/.exec(url)?.[1])
+    if (c.id && Number.isInteger(n)) filedNumbers.set(c.id, n)
   }
   const set = (name, value) => value != null && setField(projectId, itemId, fields[name], value)
   set('Status', c.status)
@@ -122,9 +147,18 @@ for (const t of newMilestones) log(`next: ${t} has no Roadmap row yet: outcome.m
 
 // ---------------------------------------------------------------- one draft's checks
 
-function check({ meta, body }) {
+function check({ meta, body }, at = 0) {
   const errors = []
   const warnings = []
+
+  // @ids in the Depends on line must name a draft filed earlier in this run (ids, by position).
+  const depLine = (body ?? '').split('\n').find((l) => /^\*\*Depends on:?\*\*/i.test(l)) ?? ''
+  const refs = [...depLine.matchAll(/@([a-z][a-z0-9-]*)\b/g)].map((m) => m[1])
+  for (const id of refs) {
+    if (!ids.has(id)) errors.push(`depends on @${id}, which no draft of this run declares as its id`)
+    else if (ids.get(id) >= at) errors.push(`depends on @${id}, which is filed after this draft: put it earlier in the run`)
+  }
+  if (refs.length && asDraft) warnings.push(`@ids (${refs.join(', ')}) are not resolved for draft items; they stay as written`)
 
   const title = (meta.title ?? '').trim()
   if (!title) errors.push('no title')
@@ -205,6 +239,6 @@ function check({ meta, body }) {
   const finalBody = [...parts, '', cleaned].join('\n').trim() + '\n'
   const plan = asDraft
     ? `draft item "${title}" · Area ${area ?? '-'} · Version ${version} · Status ${status}`
-    : `issue "${title}" · ${milestone?.title ?? 'no milestone'} · labels [${wantLabels.join(', ')}] · Area ${area} · Version ${version} · Agent ${agent} · Status ${status} · Build order ${order ?? '-'}`
+    : `issue "${title}" · ${milestone?.title ?? 'no milestone'} · labels [${wantLabels.join(', ')}] · Area ${area} · Version ${version} · Agent ${agent} · Status ${status} · Build order ${order ?? '-'}${refs.length ? ` · depends on ${refs.map((r) => '@' + r).join(', ')}` : ''}`
   return { title, milestone, labels: wantLabels, area, version, agent, status, order, body: finalBody, plan, errors, warnings }
 }

@@ -1,8 +1,10 @@
-// pulse.mjs [--json] [--days N]: the numbers the assayer judges from, in one read of GitHub and the
-// repo. Velocity (PRs merged, issues closed) over 7 and N days (default 14); each outcome's open and
-// closed counts in build order with a projection at the current rate; the buildable frontier (open,
-// Todo, every dependency closed, not later or parked); what waits on the owner; what merged since
-// the last staged release build; the open PRs with their age. Read-only. Progress goes to stderr.
+// pulse.mjs [--json] [--days N] [--brief]: the numbers the assayer judges from, in one read of
+// GitHub and the repo. Velocity (PRs merged, issues closed) over 7 and N days (default 14); each
+// outcome's open and closed counts in build order with a projection at the current rate; the
+// buildable frontier (open, Todo, every dependency closed, not later or parked); what waits on the
+// owner; what merged since the last staged release build; the open PRs with their age. --brief
+// keeps the velocity, the first five buildable issues, what waits on the owner and the build line:
+// enough to start a session on. Read-only. Progress goes to stderr.
 import {
   fetchIssues, fetchMilestones, fetchProject, fetchPulls, localGit, log, milestoneCode, parseArgs,
   docsRoot, readBody, repoRoot, roadmap, sh,
@@ -138,26 +140,37 @@ if (flags.json) {
   lines.push('## Velocity', '')
   lines.push(`- PRs merged: ${v.merged7} in 7 days, ${v.mergedN} in ${span} days (${v.mergedByOutcome || 'none'})`)
   lines.push(`- Issues closed: ${v.closed7} in 7 days, ${v.closedN} in ${span} days, about ${v.closeRatePerDay} a day (${v.closedByOutcome || 'none'})`)
-  lines.push('', '## Outcomes, in build order', '')
-  lines.push('| # | Outcome | Open | Closed | Closed lately | Needs owner | Later | Days at this rate | Roadmap |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
-  for (const o of outcomes) lines.push(`| ${o.order} | ${o.title}${o.state === 'CLOSED' ? ' (closed)' : ''} | ${o.open} | ${o.closed} | ${o.closedLately} | ${o.waiting} | ${o.later} | ${o.daysAtRate ?? '-'} | ${o.roadmap} |`)
-  lines.push('', `"Days at this rate" divides the open issues (minus later and parked) by the ${span}-day close rate; it says nothing about use.`)
+  const brief = Boolean(flags.brief)
+  const shown = brief ? 5 : 12
+  if (!brief) {
+    lines.push('', '## Outcomes, in build order', '')
+    lines.push('| # | Outcome | Open | Closed | Closed lately | Needs owner | Later | Days at this rate | Roadmap |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+    for (const o of outcomes) lines.push(`| ${o.order} | ${o.title}${o.state === 'CLOSED' ? ' (closed)' : ''} | ${o.open} | ${o.closed} | ${o.closedLately} | ${o.waiting} | ${o.later} | ${o.daysAtRate ?? '-'} | ${o.roadmap} |`)
+    lines.push('', `"Days at this rate" divides the open issues (minus later and parked) by the ${span}-day close rate; it says nothing about use.`)
+  }
   lines.push('', `## Buildable now (${frontier.length}: open, Todo, every dependency closed, not later or parked)`, '')
-  for (const f of frontier.slice(0, 12)) lines.push(`- #${f.number} (${f.code}, ${f.area}) ${f.title}`)
-  if (frontier.length > 12) lines.push(`- … and ${frontier.length - 12} more, later in the order`)
-  lines.push('', `## Blocked by open dependencies (${blocked.length})`, '')
-  for (const b of blocked.slice(0, 8)) lines.push(`- #${b.number} (${b.code}) ${b.title}: waits on ${b.openDeps.map((d) => `#${d}`).join(', ')}`)
-  if (blocked.length > 8) lines.push(`- … and ${blocked.length - 8} more`)
-  lines.push('', `## In progress (${inProgress.length})`, '')
-  for (const i of inProgress) lines.push(`- #${i.number} ${i.title}`)
+  for (const f of frontier.slice(0, shown)) lines.push(`- #${f.number} (${f.code}, ${f.area}) ${f.title}`)
+  if (frontier.length > shown) lines.push(`- … and ${frontier.length - shown} more, later in the order`)
+  if (!brief) {
+    lines.push('', `## Blocked by open dependencies (${blocked.length})`, '')
+    for (const b of blocked.slice(0, 8)) lines.push(`- #${b.number} (${b.code}) ${b.title}: waits on ${b.openDeps.map((d) => `#${d}`).join(', ')}`)
+    if (blocked.length > 8) lines.push(`- … and ${blocked.length - 8} more`)
+    lines.push('', `## In progress (${inProgress.length})`, '')
+    for (const i of inProgress) lines.push(`- #${i.number} ${i.title}`)
+  }
   lines.push('', `## Waiting on the owner (${needsOwner.length} Needs Benny, ${drafts.length} drafts)`, '')
-  for (const i of needsOwner) lines.push(`- ${i.kind === 'draft' ? 'draft' : `#${i.number}`} ${i.title}`)
+  for (const i of brief ? needsOwner.filter((i) => i.kind !== 'draft') : needsOwner) lines.push(`- ${i.kind === 'draft' ? 'draft' : `#${i.number}`} ${i.title}`)
+  if (brief) lines.push(`- … and the drafts (board.mjs --drafts)`)
   lines.push('', '## Merged since the last staged build', '')
   if (staged && sinceStaged) {
     lines.push(`- Newest staged build: release-${staged.sha}, from a commit of ${staged.date.slice(0, 10)}, ${sinceStaged.days} days ago. Whether it is installed is the owner's to say.`)
     lines.push(`- Since then: ${sinceStaged.commits ?? '?'} commits on main, ${sinceStaged.prs} PRs merged (${sinceStaged.prsByOutcome || 'none'}).`)
   } else lines.push('- No release-<sha> worktree found here, so nothing to compare against.')
-  lines.push('', `## Open PRs (${open.length})`, '')
-  for (const p of data.openPulls) lines.push(`- #${p.number} ${p.title} (${p.days} days${p.draft ? ', draft' : ''})`)
+  if (brief) {
+    lines.push('', `${blocked.length} blocked, ${inProgress.length} in progress, ${open.length} open PRs (the full pulse lists them).`)
+  } else {
+    lines.push('', `## Open PRs (${open.length})`, '')
+    for (const p of data.openPulls) lines.push(`- #${p.number} ${p.title} (${p.days} days${p.draft ? ', draft' : ''})`)
+  }
   console.log(lines.join('\n'))
 }

@@ -61,7 +61,7 @@ The bug template: **What happened**, **What should have happened**, **Steps**, *
 
 ## Filing it
 
-1. Write the draft as a markdown file (front matter, then the body) in the scratchpad.
-2. `node .claude/skills/scribe/scripts/file.mjs <draft.md> --dry-run` and fix every error.
-3. `node .claude/skills/scribe/scripts/file.mjs <draft.md>` files it, puts it in the Project with Area, Version, Agent, Status and Build order set, and prints the URL.
+1. Write the draft as a markdown file (front matter, then the body) in the scratchpad. A set of drafts that depend on each other: give each an `id:` and write `**Depends on:** @that-id`; one run files them in the order given and fills the numbers in.
+2. `node .claude/skills/scribe/scripts/file.mjs <draft.md>... --dry-run` and fix every error.
+3. `node .claude/skills/scribe/scripts/file.mjs <draft.md>...` files them, puts each in the Project with Area, Version, Agent, Status and Build order set, and prints the URLs.
 4. If the issue changes what another issue says (its scope, its dependencies), comment there in one line.

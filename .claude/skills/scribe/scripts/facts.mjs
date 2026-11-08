@@ -3,8 +3,10 @@
 // first line of its description and the top-level keys of its output, the widget's frame (family,
 // title, width), what it imports from @silas/ui and @silas/sdk, its size, how many inline style
 // objects it has, its exported and top-level functions, and its test files. For a path: the file's
-// size, imports, exports and top-level functions. Text parsing only, no TypeScript compile, so it
-// is a map of the file, not a proof: open the file for the lines the scope depends on.
+// size, imports, exports and top-level functions (a Rust file: its pub and private items and the
+// crates it uses); for a folder: each file with its line count and first comment line. Text
+// parsing only, no TypeScript compile, so it is a map of the file, not a proof: open the file for
+// the lines the scope depends on.
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { docsRoot, log, parseArgs, readFile } from './lib.mjs'
@@ -67,14 +69,61 @@ function plugin(id, dir) {
   if (existsSync(server)) console.log(`- server/: ${readdirSync(server).join(', ')}`)
 }
 
+/** Files worth a line count and a first comment (the loop above runs before any const here). */
+function isText(name) {
+  return /\.(?:ts|tsx|mjs|js|rs|css|md|json|toml|yml|yaml|ps1|cmd|sh)$/.test(name)
+}
+/** The first comment line of a file, as a one-line summary. */
+function firstComment(src) {
+  const line = src.split('\n').find((l) => /^\s*(\/\/|\/\*\*?|#)(?!!)/.test(l) && !/eslint|@ts-|prettier/.test(l))
+  return line?.replace(/^\s*(\/\/|\/\*\*?|#)\s?/, '').replace(/\*\/\s*$/, '').trim() ?? ''
+}
+
+/** A folder: each file with its line count and first comment line, each subfolder with its count. */
+function dir(path, full) {
+  const entries = readdirSync(full, { withFileTypes: true }).sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+  console.log(`\n## ${path.replace(/\/$/, '')}/`)
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      console.log(`- ${e.name}/: ${readdirSync(join(full, e.name)).length} entries`)
+      continue
+    }
+    if (!isText(e.name)) {
+      console.log(`- ${e.name}`)
+      continue
+    }
+    const src = readFile(join(full, e.name)) ?? ''
+    const first = firstComment(src)
+    console.log(`- ${e.name}: ${src.split('\n').length} lines${first ? `: ${first.slice(0, 140)}` : ''}`)
+  }
+}
+
+/** A Rust file: its pub and private items by kind, and the crates and modules it uses. */
+function rust(src) {
+  const items = [...src.matchAll(/^\s*(pub(?:\([^)]*\))? )?(?:async )?(?:unsafe )?(fn|struct|enum|trait|const|static|type|mod) (\w+)/gm)]
+  const list = (own) => items.filter((m) => Boolean(m[1]) === own).map((m) => `${m[2]} ${m[3]}`)
+  const pub = list(true)
+  const priv = list(false)
+  if (pub.length) console.log(`- pub: ${pub.join(', ')}`)
+  if (priv.length) console.log(`- private: ${priv.join(', ')}`)
+  const uses = [...new Set([...src.matchAll(/^use ((?:crate|super|self)(?:::\w+)?|\w+)/gm)].map((m) => m[1]))]
+  if (uses.length) console.log(`- uses: ${uses.join(', ')}`)
+  const head = src.split('\n').filter((l) => l.startsWith('//')).slice(0, 8).map((l) => l.replace(/^\/\/[/!]?\s?/, '')).join(' ')
+  if (head) console.log(`- the file says: ${head.slice(0, 600)}`)
+}
+
 function file(path) {
   const full = join(root, path)
   if (statSync(full).isDirectory()) {
-    console.log(`\n## ${path}/: ${readdirSync(full).join(', ')}`)
+    dir(path, full)
     return
   }
   const src = readFile(full) ?? ''
   console.log(`\n## ${relative(root, full).replace(/\\/g, '/')}: ${src.split('\n').length} lines`)
+  if (/\.rs$/.test(path)) {
+    rust(src)
+    return
+  }
   const imports = [...src.matchAll(/import (?:type )?\{([^}]+)\} from '([^']+)'/g)].map((m) => `${m[2]} { ${m[1].replace(/\s+/g, ' ').trim()} }`)
   if (imports.length) console.log(`- imports: ${imports.join('; ')}`)
   const exports = [...src.matchAll(/^export (?:default )?(?:async )?(?:function|const|class|interface|type) (\w+)/gm)].map((m) => m[1])

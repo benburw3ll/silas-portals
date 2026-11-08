@@ -9,7 +9,7 @@ The board can be in perfect order and still wrong about reality: forty features 
 
 ## Inputs, in this order
 
-1. **The numbers:** `node .claude/skills/assayer/scripts/pulse.mjs` (`--json` for the raw figures). Velocity over 7 and 14 days, each outcome's open and closed counts with a projection at the current rate, what is buildable now (every dependency closed), what waits on the owner, what merged since the last staged build, and the open PRs.
+1. **The numbers:** `node .claude/skills/assayer/scripts/pulse.mjs` (`--json` for the raw figures; `--brief` at the start of a session: the velocity, the first five buildable issues, what waits on the owner and the build line, a third of the lines). Velocity over 7 and 14 days, each outcome's open and closed counts with a projection at the current rate, what is buildable now (every dependency closed), what waits on the owner, what merged since the last staged build, and the open PRs. It shares the scribe's four-minute cache, so running it after `audit.mjs` costs no second read.
 2. **Consistency:** `node .claude/skills/scribe/scripts/audit.mjs --json`. Count its Decide and Write items; don't repeat them, say how many and how long they have waited.
 3. **The aim:** `AGENTS.md` ("What's next") and `docs/ARCHITECTURE.md` ("Roadmap"): Silas becomes a coach for focus, routines and habits; the lane, then O2 → O3 → O4 → O5 → O6, O7 beside, then O8, O9, O10.
 4. **The owner's facts**, which no script knows: which build is installed, what has been used, what broke. Take them from the owner's words or the session's memory notes; never assume them. Say what you assumed.

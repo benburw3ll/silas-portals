@@ -26,9 +26,10 @@ Read `AGENTS.md` ("Terms", "Workflow") first. Memory notes from earlier sessions
 | Script                                                                                      | Use                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audit.mjs [--fix] [--brief] [--json] [--fresh]`                                            | Everything out of step, grouped by who acts: Fix now (mechanical; `--fix` applies), Decide (owner), Write (agent), Lore, Tidy. `--brief` at the start of a session: counts and three lines each |
-| `board.mjs [--all] [--milestone O5] [--area Silas]`                                         | The board in build order, one line per issue, drafts at the end                                                                                                                         |
-| `facts.mjs <plugin-id \| path>...`                                                          | The facts "What exists today" is written from: a plugin's actions, events and output keys, its widget's frame, imports, size and tests; a file's imports, exports and functions. Read this, not the file |
-| `file.mjs <draft.md>... [--dry-run] [--show] [--draft]`                                     | Files issues from draft files, several in one run, and places each in the Project with every field set; `--draft` makes Project draft items instead. `--show` prints the bodies         |
+| `board.mjs [--all] [--milestone O5,N6] [--area Silas] [--drafts]`                           | The board in build order, one line per issue, drafts at the end; `--drafts` only the drafts. Several milestones in one call                                                             |
+| `show.mjs <n>... [--section why,exists,scope,done,depends,refs]`                            | An issue's title, state, labels, milestone and body (or only the named sections) from the shared cache: no REST call per issue                                                          |
+| `facts.mjs <plugin-id \| path>...`                                                          | The facts "What exists today" is written from: a plugin's actions, events and output keys, its widget's frame, imports, size and tests; a file's imports, exports and functions; a Rust file's items; a folder's files with their line counts and first comment. Read this, not the file |
+| `file.mjs <draft.md>... [--dry-run] [--show] [--draft]`                                     | Files issues from draft files, several in one run, and places each in the Project with every field set; `--draft` makes Project draft items instead. `--show` prints the bodies. A draft with `id: x` can be depended on by a later draft of the run as `@x`, so a whole chain is one run |
 | `outcome.mjs new "<code> · <Name>" --after <code> --outcome "<line>" --description <file>` | A new outcome in one step: the milestone, its Roadmap row after the given one, the Build order line in `AGENTS.md`; `--dry-run` shows the row and the line                             |
 | `place.mjs <n>... [--area X] [--status X] …`                                                | Sets Project fields on existing issues (adds them first if needed)                                                                                                                      |
 
@@ -42,7 +43,10 @@ The board is read many times a day by agents that pay for every line, so the scr
 - `facts.mjs` before any `ui/index.tsx` or `contract.ts`: it gives the frame, the components, the output keys and the test files in twenty lines. Open the file only for the lines a scope depends on.
 - One `file.mjs` run for a batch of drafts, not one per draft: one read of GitHub, one set of checks, nothing filed if any draft fails.
 - `file.mjs --dry-run` prints checks and a one-line plan per draft; the body only with `--show`.
-- Issue bodies are read with `gh api repos/benburw3ll/silas-portals/issues/<n> --jq .body`, never `gh issue view` (GraphQL, and the secondary rate limit).
+- Issue bodies come from `show.mjs <n>... --section exists,scope` (the shared cache, no REST call); `gh api repos/benburw3ll/silas-portals/issues/<n> --jq .body` only for an issue newer than the cache, never `gh issue view` (GraphQL, and the secondary rate limit).
+- A folder's shape is `facts.mjs <folder>` (files, line counts, first comments), not `ls` plus `wc` plus a `sed` of each header; a Rust file's items are `facts.mjs <file.rs>`.
+- A chain of issues is one `file.mjs` run with `id:` and `@id` (below), not one run per level of the chain.
+- Scripts read the Roadmap from the checkout they run in: run them from the worktree whose docs are newest, never from a stale main checkout.
 
 ## 1. "Is the board up to date?"
 
@@ -64,7 +68,7 @@ The owner asks for something, a run turns up a direct request, a review finds a 
 2. Pick the milestone from the Roadmap (`board.mjs` shows where things stand), the labels (`area: *`, `adr`, `security`, `later`, `bug`), and the Area (Silas, Portals, Doors, Screens, Design, Operations, AI cost, Security, CI and tooling, Docs and decisions).
 3. Write the draft file with front matter (title, milestone, labels, area, version, agent, status, lore) and the body. Titles plain, no quotes needed; the Lore line optional; the spec in the system's terms. A screen issue carries a **Design:** line under the milestone line pointing at the design page's section and the mockup's file name, and says how exact the mockup is.
 4. `file.mjs <drafts…> --dry-run`, fix every error, then `file.mjs <drafts…>`. It refuses story words in a spec, personal values, missing sections, and milestones or options that don't exist; it warns about a missing path and about a dependency Codex owns (a Claude issue behind a `codex` issue waits on the owner: say so in the report).
-5. A set of issues: file them in build order, put the numbers in each "Depends on", then `audit.mjs` once.
+5. A set of issues: give each draft an `id:` in its front matter, write `**Depends on:** @that-id` in the ones that follow, and file them all in one run in build order; `file.mjs` fills in the numbers as it goes and refuses a `@id` that points forward. Then `audit.mjs` once.
 
 Bugs from real use go in with the bug template and the `bug` label, no milestone needed. They are also the only honest Codex backlog; marking one `codex` is the owner's.
 
