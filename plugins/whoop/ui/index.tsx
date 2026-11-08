@@ -58,7 +58,15 @@ const needsSignIn = (view: View) =>
 
 /** "7:05 AM" in the owner's time zone, with the weekday when it wasn't today. */
 function syncedText(at: string, now: number, timeZone: string | undefined): string {
-  const zone = timeZone === undefined ? {} : { timeZone }
+  try {
+    return syncedIn(at, now, timeZone === undefined ? {} : { timeZone })
+  } catch {
+    // A time zone the browser doesn't know: the machine's own, rather than no widget.
+    return syncedIn(at, now, {})
+  }
+}
+
+function syncedIn(at: string, now: number, zone: { timeZone?: string }): string {
   const t = new Date(at)
   const time = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...zone })
   const day = (d: Date) => d.toLocaleDateString('en-CA', zone)

@@ -201,7 +201,7 @@ describe('the WHOOP widget', () => {
   it('asks for a new sign-in when the login expired', async () => {
     const snapshot = {
       status: 'reauth_needed' as const,
-      error: 'WHOOP refused the sign-in (400)',
+      error: 'WHOOP refused the token request (400, invalid_grant)',
       error_at: NOW.toISOString(),
       last_good: typical(),
     }
