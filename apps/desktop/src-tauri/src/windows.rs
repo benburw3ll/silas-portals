@@ -34,7 +34,7 @@ use webview2_com::ProcessFailedEventHandler;
 
 use crate::config::Config;
 use crate::core_api::{Core, WidgetLayout};
-use crate::layout::{self, Placement};
+use crate::layout::{self, Edge, Placement, Rect};
 use crate::log::{error, info, warn};
 use crate::win::subclass::Event;
 use crate::win::{self, Hwnd};
@@ -77,6 +77,9 @@ struct State {
     layout: HashMap<String, WidgetLayout>,
     /// Each widget window's size in logical pixels, from widget_fit.
     sizes: HashMap<String, LogicalSize<f64>>,
+    /// How far a refit last pulled each widget to keep it on-screen, and where it left it
+    /// (physical pixels), so the next refit starts from where it was before the pull.
+    pulled: HashMap<String, Pulled>,
     /// Where widgets without a saved place went, so they stay put across core restarts.
     defaults: HashMap<String, PhysicalPosition<i32>>,
     placement: Placement,
@@ -87,6 +90,9 @@ struct State {
     /// The hub was opened while core was down, so it has no token and shows the fallback page.
     hub_on_fallback: bool,
 }
+
+/// Where a refit left a widget (its top-left) and how far it pulled it there, physical pixels.
+type Pulled = ((i32, i32), (i32, i32));
 
 impl State {
     fn locked(&self, label: &str) -> bool {
@@ -332,7 +338,37 @@ pub fn widget_fit(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let label = widget_label(&window)?;
+    widget_label(&window)?;
+    fit(&app, &window, width, height)
+}
+
+/// widget_fit from another thread (the self-test): the same steps, on the main thread.
+pub fn refit(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<(), String> {
+    let window = app
+        .get_webview_window(label)
+        .ok_or_else(|| format!("no window {label}"))?;
+    let a = app.clone();
+    on_main(app, move || fit(&a, &window, width, height))
+        .unwrap_or_else(|| Err("the main thread did not answer".into()))
+}
+
+/// The size widget_fit last gave a widget's window, in logical pixels.
+pub fn fitted_size(app: &AppHandle, label: &str) -> Option<(f64, f64)> {
+    state(app).sizes.get(label).map(|s| (s.width, s.height))
+}
+
+/// The edge widgets stack down (the dock, #294), which refits grow away from.
+pub fn dock_edge(app: &AppHandle) -> Edge {
+    state(app).placement.dock().edge
+}
+
+/// Sizes a widget's window to its page. Runs on the main thread. A page swaps between its compact
+/// line and its full body many times a session (#295), so once the widget has its place, every
+/// refit that changes the size keeps the window's side that faces the dock edge, grows away from
+/// it and down, pulls the window fully onto its work area, and, when it grew taller, raises it
+/// above the other widgets (never above other apps). A refit to the same size moves nothing.
+fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    let label = window.label();
     if !width.is_finite() || !height.is_finite() {
         return Err("the size must be a number of pixels".into());
     }
@@ -340,14 +376,28 @@ pub fn widget_fit(
         width.clamp(MIN_SIDE, MAX_SIDE),
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
-    window.set_size(size).map_err(|e| e.to_string())?;
-    let (changed, core) = {
-        let mut s = state(&app);
-        let changed = s.sizes.insert(label.to_string(), size) != Some(size);
-        (changed, s.core.clone())
+    let (changed, placed, core, edge) = {
+        let s = state(app);
+        (
+            s.sizes.get(label) != Some(&size),
+            s.fitted.contains(label),
+            s.core.clone(),
+            s.placement.dock().edge,
+        )
     };
-    // Core keeps the size for its tidy. Off the main thread, which this command runs on; a
-    // failed report is logged and changes nothing here.
+    // Measured before the resize: the rect the refit keeps an edge of.
+    let before = if changed && placed {
+        outer_rect(window)
+    } else {
+        None
+    };
+    window.set_size(size).map_err(|e| e.to_string())?;
+    state(app).sizes.insert(label.to_string(), size);
+    if let Some(before) = before {
+        settle(app, window, before, edge);
+    }
+    // Core keeps the size for its tidy. Off the main thread, which this runs on; a failed report
+    // is logged and changes nothing here.
     if changed && let Some(core) = core {
         let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
         thread::spawn(move || {
@@ -356,10 +406,94 @@ pub fn widget_fit(
             }
         });
     }
-    if !is_fitted(&app, label) {
-        place(&app, &window);
+    if !placed {
+        place(app, window);
     }
     Ok(())
+}
+
+/// A window's outer rect, in physical pixels.
+fn outer_rect(w: &WebviewWindow) -> Option<Rect> {
+    let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+    Some(Rect {
+        x: p.x,
+        y: p.y,
+        width: s.width as i32,
+        height: s.height as i32,
+    })
+}
+
+/// After a resize: moves the window where refit_rect says, and raises it among the widgets when
+/// it grew taller.
+fn settle(app: &AppHandle, w: &WebviewWindow, before: Rect, edge: Edge) {
+    let Ok(outer) = w.outer_size() else {
+        return;
+    };
+    let monitors = win::monitors::all();
+    let centre = (before.x + before.width / 2, before.y + before.height / 2);
+    let Some(m) = layout::nearest(&monitors, centre.0, centre.1) else {
+        return;
+    };
+    let label = w.label().to_string();
+    // The last pull counts only while the window is still where that refit left it: a drag or a
+    // tidy since then gave it a new place.
+    let pull = state(app)
+        .pulled
+        .get(&label)
+        .filter(|(left_at, _)| *left_at == (before.x, before.y))
+        .map_or((0, 0), |(_, pull)| *pull);
+    let size = (outer.width as i32, outer.height as i32);
+    let (after, pull) = refit_rect(before, pull, size, edge, monitors[m].work);
+    state(app)
+        .pulled
+        .insert(label.clone(), ((after.x, after.y), pull));
+    if (after.x, after.y) != (before.x, before.y)
+        && let Err(e) = w.set_position(PhysicalPosition::new(after.x, after.y))
+    {
+        warn!("{label}: could not move it after a refit: {e}");
+    }
+    if after.height > before.height {
+        raise_among_widgets(app, hwnd(w));
+    }
+}
+
+/// Where a widget window goes when a refit makes it `size` (physical pixels): it keeps the side
+/// facing the dock `edge` and its top, as they were before the last refit's `pull`, and is then
+/// pulled the least distance that puts it fully inside `work` (the clamp layout::to_physical
+/// uses). Also returns the new pull, so a widget pulled up as it grew goes back down as it shrinks.
+fn refit_rect(
+    before: Rect,
+    pull: (i32, i32),
+    size: (i32, i32),
+    edge: Edge,
+    work: Rect,
+) -> (Rect, (i32, i32)) {
+    let (x, y) = (before.x - pull.0, before.y - pull.1);
+    let x = match edge {
+        Edge::Left => x,
+        Edge::Right => x + before.width - size.0,
+    };
+    let fit = |v: i32, lo: i32, len: i32, side: i32| v.min(lo + len - side).max(lo);
+    let after = Rect {
+        x: fit(x, work.x, work.width, size.0),
+        y: fit(y, work.y, work.height, size.1),
+        width: size.0,
+        height: size.1,
+    };
+    (after, (after.x - x, after.y - y))
+}
+
+/// Puts a grown widget above the other widgets, never above other apps. The subclass keeps every
+/// widget at HWND_BOTTOM (win/subclass.rs), so each other widget goes to the bottom after this
+/// one, by the subclass's own re-bottom step. It's posted, so it runs after the re-bottom this
+/// window's resize already queued on the same thread; nothing is activated.
+fn raise_among_widgets(app: &AppHandle, grown: Hwnd) {
+    for w in widget_windows(app) {
+        let h = hwnd(&w);
+        if h != grown && h != 0 {
+            win::subclass::rebottom_later(h);
+        }
+    }
 }
 
 /// Whether edit mode is on and this widget is locked (apps/ui/src/shell.ts).
@@ -910,4 +1044,56 @@ fn reopen(app: &AppHandle, label: &str) {
             error!("could not reopen {label}: {e}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 800,
+    };
+
+    fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_widget_on_a_right_dock_grows_left_and_down() {
+        let before = rect(672, 8, 320, 40);
+        let (after, pull) = refit_rect(before, (0, 0), (400, 300), Edge::Right, WORK);
+        assert_eq!(after, rect(592, 8, 400, 300));
+        assert_eq!(pull, (0, 0));
+        // On a left dock the left edge stays.
+        let before = rect(8, 8, 320, 40);
+        let (after, _) = refit_rect(before, (0, 0), (400, 300), Edge::Left, WORK);
+        assert_eq!(after, rect(8, 8, 400, 300));
+    }
+
+    #[test]
+    fn a_widget_at_the_bottom_is_pulled_up_and_goes_back_down_as_it_shrinks() {
+        let home = rect(672, 752, 320, 40);
+        let (grown, pull) = refit_rect(home, (0, 0), (320, 340), Edge::Right, WORK);
+        assert_eq!(grown, rect(672, 460, 320, 340));
+        assert_eq!(pull, (0, -292));
+        let (shrunk, pull) = refit_rect(grown, pull, (320, 40), Edge::Right, WORK);
+        assert_eq!(shrunk, home);
+        assert_eq!(pull, (0, 0));
+    }
+
+    #[test]
+    fn a_widget_that_fits_stays_where_it_is() {
+        let before = rect(500, 200, 320, 200);
+        let (after, pull) = refit_rect(before, (0, 0), (320, 200), Edge::Right, WORK);
+        assert_eq!(after, before);
+        assert_eq!(pull, (0, 0));
+    }
 }
