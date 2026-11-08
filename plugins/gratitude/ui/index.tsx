@@ -1,9 +1,19 @@
-// Gratitude's widget, laid out as v0.1's: the day, the tracker, three slots with today's prompts
-// (a saved one can be rewritten, which saves a correction), the done card, the reflection and
-// a day from the past, and the countdown to the next day.
+// Gratitude's widget (#363, docs/design/v1-screens.md section 2): a still title, the weekday and
+// the day's count, the streak as a chip, then the three prompts with their answers under them (a
+// saved one can be rewritten, which saves a correction) and the primary Reflect button. The
+// tracker's other counts, a day from the past and the countdown fold under "More".
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
-import { Button, Card, StaleBadge, WidgetFrame } from '@silas/ui'
+import {
+  Button,
+  Card,
+  Chip,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  StaleBadge,
+  WidgetFrame,
+  type CompactLine,
+} from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import type { z } from 'zod'
 import { add, pastDay, reflect, today, updated, type SavedReflection } from '../contract.ts'
@@ -13,6 +23,8 @@ type Saved = z.output<typeof SavedReflection>
 
 const DOT = ' · '
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11 }
+// Long answers wrap inside the 340 px column instead of widening it.
+const wrap: CSSProperties = { overflowWrap: 'anywhere', whiteSpace: 'normal' }
 const input: CSSProperties = {
   flex: 1,
   minWidth: 0,
@@ -32,27 +44,62 @@ const longDay = (day: string) =>
     day: 'numeric',
   })
 
+const weekday = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long' })
+
+const filled = (data: Today) => data.slots.filter((s) => s !== null).length
+
+/** The compact line (#295): entries today and the streak; "--" before the first entry ever. */
+function compactLine(data: Today | undefined, failed: boolean, offline: boolean): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) {
+    return failed
+      ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+      : { value: '--' }
+  }
+  const n = filled(data)
+  if (n === 0 && data.tracker.things === 0) {
+    return { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+  }
+  const streak = data.tracker.streak
+  return {
+    value: `${String(n)} of 3`,
+    state: streak > 0 ? `${String(streak)}-day streak` : "Start today's three",
+    tone: streak > 0 ? 'good' : 'info',
+  }
+}
+
 export default function Widget() {
   const query = useQuery(today, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
   const data = query.data
-  const done = data?.slots.every((s) => s !== null) === true
+  const streak = data?.tracker.streak ?? 0
   return (
     <WidgetFrame
       family="glass"
-      title={data === undefined ? 'Gratitude' : done ? 'Done for today 💛' : 'Enter your 3 ✨'}
+      title="Gratitude"
       width={340}
+      compact={compactLine(data, query.error !== null, offline)}
       subtitle={
         data === undefined
           ? 'Loading…'
-          : longDay(data.today) + (data.promptsForToday && !done ? `${DOT}✨ today's prompts` : '')
+          : `${weekday(data.today)}${DOT}${String(filled(data))} of 3 today`
       }
       actions={
-        <StaleBadge
-          updatedAt={data === undefined ? null : new Date(data.updatedAt)}
-          staleAfterMs={30 * 60_000}
-          offline={offline}
-        />
+        <>
+          {data !== undefined && (
+            <Chip tone={streak > 0 ? 'good' : 'neutral'}>
+              {streak === 1 ? '1 day' : `${String(streak)} days`}
+            </Chip>
+          )}
+          <StaleBadge
+            updatedAt={data === undefined ? null : new Date(data.updatedAt)}
+            staleAfterMs={30 * 60_000}
+            offline={offline}
+          />
+        </>
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
@@ -69,58 +116,27 @@ export default function Widget() {
 }
 
 function Body({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
-  const done = data.slots.every((s) => s !== null)
-  const t = data.tracker
   return (
     <>
-      <p style={{ ...muted, margin: '0 0 8px' }}>
-        📝 {t.lists} lists{DOT}
-        {t.things} things{DOT}
-        {t.full} full
-        {t.streak > 0 && `${DOT}🔥 ${String(t.streak)}-day streak`}
-      </p>
-      {done ? (
-        <Card accent="gold">
-          {data.slots.map((s, i) => (
-            <p key={i} style={{ margin: '3px 0' }}>
-              {i + 1}. {s}
-            </p>
-          ))}
-        </Card>
-      ) : (
-        data.slots.map((s, i) => (
-          <Slot key={i} n={i + 1} saved={s} prompt={data.prompts[i] ?? ''} />
-        ))
-      )}
+      {data.slots.map((s, i) => (
+        <Prompt key={i} n={i + 1} saved={s} prompt={data.prompts[i] ?? ''} />
+      ))}
       <ReflectionArea data={data} />
-      <Footer data={data} onNewDay={onNewDay} />
+      <More data={data} onNewDay={onNewDay} />
     </>
   )
 }
 
-/** One slot: a saved entry (click to rewrite it) or the prompt with a box to answer it. */
-function Slot({ n, saved, prompt }: { n: number; saved: string | null; prompt: string }) {
+/**
+ * One prompt block: a thin rule on the left (good once answered, info while open), the prompt
+ * in one line, and under it the saved answer (click to rewrite it) or a box to answer it. The
+ * block looks the same before and after the day is done.
+ */
+function Prompt({ n, saved, prompt }: { n: number; saved: string | null; prompt: string }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
   const save = useAction(add, { invalidates: [today] })
   const [error, setError] = useState<string | null>(null)
-  if (saved !== null && !editing) {
-    return (
-      <Card accent="good">
-        <button
-          type="button"
-          aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
-          onClick={() => {
-            setText(saved)
-            setEditing(true)
-          }}
-          style={{ all: 'unset', cursor: 'text', display: 'block' }}
-        >
-          {n}. {saved}
-        </button>
-      </Card>
-    )
-  }
   const submit = (e: SyntheticEvent) => {
     e.preventDefault()
     if (text.trim() === '') return
@@ -139,33 +155,75 @@ function Slot({ n, saved, prompt }: { n: number; saved: string | null; prompt: s
     )
   }
   return (
-    <Card>
-      <form onSubmit={submit} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <span style={muted}>{n}.</span>
-        <input
-          aria-label={`Entry ${String(n)}`}
-          placeholder={prompt}
-          value={text}
-          disabled={save.isPending}
-          style={input}
-          onChange={(e) => {
-            setText(e.currentTarget.value)
+    <section
+      aria-label={`Prompt ${String(n)}`}
+      data-answered={saved === null ? undefined : ''}
+      style={{
+        borderLeft: `2px solid var(--wb-tone-${saved === null ? 'info' : 'good'})`,
+        padding: '2px 0 2px 10px',
+        margin: '0 0 10px',
+        minWidth: 0,
+      }}
+    >
+      <p
+        title={prompt}
+        style={{
+          ...muted,
+          fontWeight: 600,
+          margin: '0 0 4px',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        <span aria-hidden>✨ </span>
+        {prompt === '' ? `Entry ${String(n)}` : prompt}
+      </p>
+      {saved !== null && !editing ? (
+        <button
+          type="button"
+          aria-label={`Entry ${String(n)}: ${saved}. Rewrite it`}
+          onClick={() => {
+            setText(saved)
+            setEditing(true)
           }}
-        />
-        <Button type="submit" disabled={save.isPending} aria-label={`Save entry ${String(n)}`}>
-          ✓
-        </Button>
-      </form>
+          style={{ all: 'unset', cursor: 'text', display: 'block', ...wrap }}
+        >
+          {saved}
+        </button>
+      ) : (
+        <form onSubmit={submit} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input
+            aria-label={`Entry ${String(n)}`}
+            placeholder="Your answer"
+            // A rewrite starts with the cursor in the box, so typing or Escape works at once.
+            autoFocus={editing}
+            value={text}
+            disabled={save.isPending}
+            style={input}
+            onChange={(e) => {
+              setText(e.currentTarget.value)
+            }}
+            onKeyDown={(e) => {
+              // Escape leaves a rewrite without saving; the saved entry stays as it was.
+              if (e.key === 'Escape' && editing) setEditing(false)
+            }}
+          />
+          <Button type="submit" disabled={save.isPending} aria-label={`Save entry ${String(n)}`}>
+            ✓
+          </Button>
+        </form>
+      )}
       {error !== null && (
-        <p role="alert" style={{ ...muted, color: 'var(--wb-tone-warn-to)' }}>
+        <p role="alert" style={{ ...muted, ...wrap, color: 'var(--wb-tone-warn-to)' }}>
           {error}
         </p>
       )}
-    </Card>
+    </section>
   )
 }
 
-/** v0.1's "Reflect on my journey": shown inside the widget instead of a second window. */
+/** "Reflect on my journey", the view's one primary action: the reflection opens under it. */
 function ReflectionArea({ data }: { data: Today }) {
   const [open, setOpen] = useState(false)
   const run = useAction(reflect, { invalidates: [today] })
@@ -179,16 +237,17 @@ function ReflectionArea({ data }: { data: Today }) {
   }, [done, reflectedToday, run])
 
   const label = run.isPending
-    ? '✨ Reflecting on your entries…'
+    ? 'Reflecting…'
     : run.error !== null
       ? "Couldn't reflect right now, tap to retry"
       : reflectedToday
-        ? '✨ Your reflection is ready'
-        : '✨ Reflect on my journey'
+        ? 'Your reflection is ready'
+        : 'Reflect on my journey'
   const shown = run.data ?? data.reflection
   return (
     <>
       <Button
+        variant="primary"
         disabled={run.isPending}
         onClick={() => {
           if (reflectedToday) setOpen((o) => !o)
@@ -202,7 +261,7 @@ function ReflectionArea({ data }: { data: Today }) {
               },
             )
         }}
-        style={{ width: '100%', marginTop: 10 }}
+        style={{ width: '100%', marginTop: 2 }}
       >
         {label}
       </Button>
@@ -283,22 +342,32 @@ function ReflectionView({
   )
 }
 
-function Footer({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
+/** Folded under "More": the tracker's counts, a day from the past and the countdown. */
+function More({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
   const [past, setPast] = useState<z.output<(typeof pastDay)['output']> | null>(null)
   const pick = useAction(pastDay)
+  const t = data.tracker
   return (
-    <>
+    <details style={{ marginTop: 10 }}>
+      <summary style={{ ...muted, cursor: 'pointer', fontWeight: 700 }}>More</summary>
+      <p style={{ ...muted, margin: '6px 4px 0' }}>
+        📝 {t.lists} lists{DOT}
+        {t.things} things{DOT}
+        {t.full} full
+      </p>
       <div
-        style={{ display: 'flex', justifyContent: 'space-between', margin: '12px 4px 0', ...muted }}
+        style={{
+          ...muted,
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 6,
+          justifyContent: 'space-between',
+          margin: '6px 4px 0',
+        }}
       >
         <button
           type="button"
-          style={{
-            all: 'unset',
-            cursor: 'pointer',
-            color: 'var(--wb-accent-gold, #ffd27a)',
-            fontWeight: 600,
-          }}
+          style={{ all: 'unset', cursor: 'pointer', color: 'var(--wb-text)', fontWeight: 600 }}
           onClick={() => {
             if (past !== null) setPast(null)
             else pick.mutate({}, { onSuccess: setPast })
@@ -318,7 +387,7 @@ function Footer({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
             <>
               <p style={muted}>{longDay(past.day.date)}</p>
               {past.day.items.map((e) => (
-                <p key={e.number} style={{ margin: '3px 0' }}>
+                <p key={e.number} style={{ margin: '3px 0', ...wrap }}>
                   {e.number}. {e.text}
                 </p>
               ))}
@@ -326,7 +395,7 @@ function Footer({ data, onNewDay }: { data: Today; onNewDay: () => void }) {
           )}
         </Card>
       )}
-    </>
+    </details>
   )
 }
 
