@@ -18,21 +18,9 @@ export interface CompactLine {
   tone?: Tone
 }
 
-/** The words every portal's compact line uses for these states, so they never disagree. */
-export const COMPACT_STATE_TEXT = {
-  needsSetup: 'Set up in the hub',
-  failing: 'Not responding',
-  offline: 'Offline',
-  empty: 'No data yet',
-} as const
-
-/** The dot's tone for each of COMPACT_STATE_TEXT's states. */
-export const COMPACT_STATE_TONE: Record<keyof typeof COMPACT_STATE_TEXT, Tone> = {
-  needsSetup: 'warn',
-  failing: 'bad',
-  offline: 'neutral',
-  empty: 'neutral',
-}
+// The words every portal's compact line uses for these states, so they never disagree: one copy in
+// the SDK, which core's free glance line reads too (#388).
+export { COMPACT_STATE_TEXT, COMPACT_STATE_TONE } from '@silas/sdk'
 
 export interface WidgetFrameProps {
   family: Family

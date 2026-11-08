@@ -13,6 +13,9 @@
     "gallery": "vite",
     "typecheck": "tsc -p tsconfig.json"
   },
+  "dependencies": {
+    "@silas/sdk": "workspace:*"
+  },
   "peerDependencies": {
     "react": "catalog:",
     "react-dom": "catalog:"

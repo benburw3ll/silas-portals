@@ -4,6 +4,7 @@ import type { AutomationDef } from './automation.ts'
 import type { CommandDef } from './command.ts'
 import type { PluginContext } from './context.ts'
 import type { EventContract } from './event.ts'
+import type { GlanceHook } from './glance.ts'
 import type { JobDef } from './job.ts'
 import type { ListenerDef } from './listener.ts'
 import type { PluginManifest } from './manifest.ts'
@@ -44,6 +45,11 @@ export interface PluginDef {
    * what it stored (#206). Core reads none as ready; `pnpm check` asks every plugin for one.
    */
   readonly status: PortalStatusHook | null
+  /**
+   * The payload of each glance view its manifest's `scene` declares (#388), in that view's shape,
+   * within GLANCE_TIMEOUT_MS; core cuts its text and serves it as a bounded projection.
+   */
+  readonly glance: GlanceHook | null
 }
 
 /**
@@ -90,6 +96,7 @@ export function definePlugin(def: {
   terms?: PortalTerms
   knows?: PortalKnows
   status?: PortalStatusHook
+  glance?: GlanceHook
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -104,5 +111,6 @@ export function definePlugin(def: {
     terms: def.terms ?? null,
     knows: def.knows ?? null,
     status: def.status ?? null,
+    glance: def.glance ?? null,
   }
 }

@@ -39,9 +39,10 @@ describe('scaffoldPlugin', () => {
     const ui = await readFile(join(dir, 'sleep-log', 'ui', 'index.tsx'), 'utf8')
     expect(ui).toContain('family="panel"')
     expect(ui).toContain('title={manifest.name}')
-    expect(await readFile(join(dir, 'sleep-log', 'manifest.ts'), 'utf8')).toContain(
-      "name: 'Sleep Log'",
-    )
+    const manifest = await readFile(join(dir, 'sleep-log', 'manifest.ts'), 'utf8')
+    expect(manifest).toContain("name: 'Sleep Log'")
+    // The scene field (#388), with the generic glyph and no views.
+    expect(manifest).toContain("scene: { glyph: 'generic' },")
   })
 
   it('adds a command, an alert, a table with its migration, and dev-only, when asked', async () => {
