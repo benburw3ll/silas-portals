@@ -135,6 +135,35 @@ export const Compact = z.object({
 })
 export type Compact = z.infer<typeof Compact>
 
+/**
+ * The desktop scene (#387, ADR-0030; core's apps/core/src/layout/settings.ts): the mode and the
+ * gate here; the belt, the slots and the focus get their controls in their own issues.
+ */
+export const SCENE_MODES = ['windows', 'scene'] as const
+export const SceneMode = z.enum(SCENE_MODES)
+export type SceneMode = z.infer<typeof SceneMode>
+export const Gate = z.object({
+  monitor: z.string(),
+  corner: z.literal('bottom-left'),
+  idleSize: z.number(),
+  entryScale: z.number(),
+})
+export type Gate = z.infer<typeof Gate>
+export const Scene = z.object({
+  mode: SceneMode,
+  gate: Gate,
+  belt: z.object({ limit: z.number(), order: z.array(z.string()) }),
+  slots: z.object({
+    count: z.number(),
+    views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
+  }),
+  focus: z.object({ open: z.enum(['hover', 'click']) }),
+})
+export type Scene = z.infer<typeof Scene>
+/** What PATCH /v1/layout/scene/<part> answers, for the parts the hub saves here. */
+export const SceneSaved = z.union([z.object({ mode: SceneMode }), z.object({ gate: Gate })])
+export type SceneSaved = z.infer<typeof SceneSaved>
+
 /** GET /v1/layout, the parts the hub shows: clusters, the dock and the shell's monitors. */
 export const Layout = z.object({
   widgets: z.array(z.object({ widget: z.string(), cluster: Cluster })),
@@ -153,6 +182,8 @@ export const Layout = z.object({
   defaultClusters: z.record(z.string(), Cluster),
   /** #295; optional so a core from before it still parses. */
   compact: Compact.optional(),
+  /** #387; optional so a core from before it still parses. */
+  scene: Scene.optional(),
 })
 export type Layout = z.infer<typeof Layout>
 
