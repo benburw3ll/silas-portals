@@ -72,7 +72,7 @@ A glance view is what a portal can show in a slot. The rules:
 
 ## 7. Entry: the hub's pages through the gate (open; the first issue decides)
 
-The hub's Settings, Automations and Assistant pages need more room than a modest gate holds. The owner's designer measured three models on 2560 by 1440 boards with a 432 px gate and a representative Settings form at normal control sizes (2026-11-08, kept with the owner's files). #385 builds the recommended model on the real pages; the owner picks, and the pick is recorded here. The designer's recommendation is not yet the owner's decision.
+The hub's Settings, Automations and Assistant pages need more room than a modest gate holds. The owner's designer measured three models on 2560 by 1440 boards with a 432 px gate and a representative Settings form at normal control sizes (2026-11-08, kept with the owner's files). #385 builds the recommended model on the real pages, with the ring zoom as an optional first-step menu, and does not prototype the aperture (the board is enough to set it aside; the scribe's call for the owner, 2026-11-08). The owner confirms the model there, or sends it back with the reason, and the call is recorded here. The designer's recommendation is not yet the owner's decision.
 
 1. **The viewpoint moves in** (the designer's recommendation). The gate swells toward its cap (480 px at most), the view crosses the ring, and the interior replaces the desktop view: the hub's pages at normal size, with their own navigation, styled as the interior. Leaving backs out and restores the same gate, belt and slots. The desktop never shows the interior beside the gate. How the shell does it (the hub window behind the transition, a scene handoff, or another safe model) is the ADR's question, not the owner's; the desktop surface never inherits the hub's admin capability to make the animation easy.
 2. **An aperture unfolds.** Legible, but the attached surface measured about 1,290 by 1,150 px: the large desktop rectangle the owner rejected, and on the portrait monitor it cannot sit beside the gate. Not the lead model; at most a small quick panel later.
@@ -154,7 +154,7 @@ The milestone's "done when", scenario by scenario. The last issue of O12 checks 
 
 **Open,** decided by the issues named in section 14 and recorded here when decided:
 
-1. The entry model (section 7): the designer recommends the viewpoint moving in; the owner picks after #385's prototype on the real pages. With it, the growth cap's default.
+1. The entry model (section 7): the designer recommends the viewpoint moving in, and #385 prototypes only that model (with the ring zoom as an optional menu); the owner confirms it on the real pages or sends it back. With it, the growth cap's default.
 2. The slot count's default (three proposed, shown to fit both monitors), whether a slot may be empty by default, and whether one portal may fill two slots.
 3. The belt limit's default (six proposed), the order rule, and the arrival cue.
 4. Hover-preview or click-open for the focus view. (Where it sits is now the placement rule in section 10, proven in #389.)
