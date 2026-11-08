@@ -1,6 +1,15 @@
 # Hue
 
-Philips Hue lights through the bridge on the home network: rooms and zones with a switch and a brightness slider, each room's lights, scenes with their colours, a colour picker, AI mood lighting, and how long each room has been on. It also asks over Telegram whether to turn off a room that has been on too long. It ports v0.1's Hue widget and the hub's Hue code (`hueTick`, `hueCallback`, `/hue`).
+Philips Hue lights through the bridge on the home network: rooms and zones with a switch and a brightness bar, each room's lights, scenes with their colours, a colour picker, AI mood lighting, and how long each room has been on. It also asks over Telegram whether to turn off a room that has been on too long. It ports v0.1's Hue widget and the hub's Hue code (`hueTick`, `hueCallback`, `/hue`).
+
+## The widget
+
+The **Lights** widget (#356) is one row per room or zone, in the bridge's order, under the status line "Hue · 3 of 4 rooms on" (or "All off"):
+
+- **A row:** a round dot in its lights' own colours (grey when off), the name, its state in muted type ("Warm white · 47% · on 1h 5m", "2 of 3 lights · Blue · 80%", or "Off"), a thin brightness bar and a switch. The bar is the control: a click or drag (or the arrow keys) sets the room's brightness through `hue.apply` when it lets go.
+- **A click on the name** opens, under the row, its lights with their switches and colour dots, its scenes and the room's colour picker; a second click folds it, and only one room is open at a time. An unreachable light says "Not reachable" in warning type.
+- **At the bottom:** the all-lights switch, the stale badge, and the AI mood box folded behind "Describe a mood".
+- **Folded** (#295), the line is the rooms on as "N of M" and the brightest room with its level, or "All off".
 
 ## Where the data comes from
 
@@ -56,5 +65,5 @@ The bridge calls are all in `server/bridge.ts`, so a later move to v2 stays insi
 - **One poller:** core reads the bridge every 10 seconds whether or not the widget is open, and keeps the on-for times from that. v0.1's hub did so every 2 minutes, so on-for times are now a little more precise.
 - **Lights' on-for times** aren't kept: v0.1's hub kept them, but nothing showed them.
 - **A failed "Turn off"** is answered in a message of its own and the alert keeps its buttons, so it can be tried again. v0.1 replaced the alert with the error.
-- **The colour picker** sits inside the room's card; widget windows can't open windows of their own.
+- **The colour picker** opens under the room's row; widget windows can't open windows of their own.
 - **Mood:** the same prompt, but Claude answers through structured output, so a malformed answer is refused instead of half-applied.

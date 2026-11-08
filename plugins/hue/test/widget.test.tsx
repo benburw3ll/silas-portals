@@ -4,6 +4,8 @@ import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { apply, dashboard, mood, updated } from '../contract.ts'
@@ -26,7 +28,9 @@ const light = (id: string, name: string, on: boolean, extra: object = {}) => ({
   ...extra,
 })
 
-function data(): z.input<typeof dashboard.output> {
+type Dash = z.input<typeof dashboard.output>
+
+function data(): Dash {
   return {
     rooms: [
       {
@@ -79,10 +83,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function show() {
+function show(dash: () => Dash = data) {
   const mock = new MockCore()
-    .handle(dashboard, () => data())
-    .handle(apply, () => data())
+    .handle(dashboard, dash)
+    .handle(apply, dash)
     .handle(mood, () => ({
       ok: true,
       result: 'Warm and low.',
@@ -90,69 +94,176 @@ function show() {
       skipped_unreachable: 0,
     }))
   client = mock.client({ plugin: 'hue' })
-  render(
+  const view = render(
     <CoreProvider client={client}>
       <Widget />
     </CoreProvider>,
   )
-  return mock
+  return { mock, ...view }
 }
 
-describe('the Hue widget', () => {
-  it('shows each room as v0.1 did, with how long it has been on', async () => {
+const applied = (mock: MockCore) =>
+  mock.calls.filter((c) => c.action === 'hue.apply').map((c) => c.input)
+
+describe('the Lights widget', () => {
+  it('renders a row per room: dot, name, state, bar and switch, under "Hue · N of M rooms on"', async () => {
     show()
     const den = await screen.findByRole('region', { name: 'Den' })
-    expect(den.textContent).toContain('1 of 2 on  ·  80%  ·  on 1h 5m')
-    expect(within(screen.getByRole('region', { name: 'Studio' })).getByText('Off')).toBeTruthy()
-    expect(screen.getByText(/1 of 3 lights on/)).toBeTruthy()
+    expect(screen.getByText('Hue · 1 of 2 rooms on')).toBeTruthy()
+    expect(den.textContent).toContain('1 of 2 lights · Red · 80% · on 1h 5m')
+    expect(
+      within(den).getByRole('slider', { name: 'Den brightness' }).getAttribute('aria-valuenow'),
+    ).toBe('203')
+    expect(within(den).getByRole('switch', { name: 'Den on' }).getAttribute('aria-checked')).toBe(
+      'true',
+    )
+    const studio = screen.getByRole('region', { name: 'Studio' })
+    expect(within(studio).getByText('Off')).toBeTruthy()
+    // Rows only at rest: no lights, scenes, picker or mood box until asked.
+    expect(screen.queryByRole('switch', { name: 'Desk lamp on' })).toBeNull()
+    expect(screen.queryByLabelText('Describe a mood')).toBeNull()
   })
 
-  it('switches a room and a light, applies a scene, and sets every light', async () => {
-    const mock = show()
+  it('switches a room with hue.apply { kind: room, id, on }, and every light from the bottom', async () => {
+    const { mock } = show()
     const den = await screen.findByRole('region', { name: 'Den' })
     fireEvent.click(within(den).getByRole('switch', { name: 'Den on' }))
-    fireEvent.click(within(den).getByRole('button', { name: /Relax/ }))
-    fireEvent.click(within(den).getByRole('button', { name: /2 lights/ }))
-    fireEvent.click(within(den).getByRole('switch', { name: 'Desk lamp on' }))
-    expect(
-      within(den).getByRole<HTMLButtonElement>('switch', { name: 'Shelf strip on' }).disabled,
-    ).toBe(true)
     fireEvent.click(screen.getByRole('switch', { name: 'All lights' }))
     await waitFor(() => {
-      expect(mock.calls.filter((c) => c.action === 'hue.apply').map((c) => c.input)).toEqual([
+      expect(applied(mock)).toEqual([
         { kind: 'room', id: '1', on: false },
-        { kind: 'room', id: '1', scene: 's1' },
-        { kind: 'light', id: '1', on: false },
         { kind: 'room', id: '0', on: false },
       ])
     })
   })
 
-  it('opens the colour picker for a room and applies brightness from it', async () => {
-    const mock = show()
+  it('sets the brightness from the bar with the keys, once the arrow comes up', async () => {
+    const { mock } = show()
+    const bar = await screen.findByRole('slider', { name: 'Studio brightness' })
+    fireEvent.keyDown(bar, { key: 'ArrowRight' })
+    fireEvent.keyDown(bar, { key: 'ArrowRight' })
+    // A modifier coming up sends nothing.
+    fireEvent.keyUp(bar, { key: 'Shift' })
+    expect(applied(mock)).toEqual([])
+    fireEvent.keyUp(bar, { key: 'ArrowRight' })
+    await waitFor(() => {
+      expect(applied(mock)).toEqual([{ kind: 'room', id: '2', on: true, bri: 154 }])
+    })
+  })
+
+  it('sets the brightness from a click or drag on the bar, once it lets go, and ignores a right click', async () => {
+    const { mock } = show()
+    const bar = await screen.findByRole('slider', { name: 'Studio brightness' })
+    // jsdom's box is 0 wide, read as 1 px: x 0 is the bottom, x 1 the top.
+    fireEvent.pointerDown(bar, { button: 2, clientX: 1 })
+    fireEvent.pointerUp(bar, { button: 2, clientX: 1 })
+    fireEvent.pointerDown(bar, { button: 0, clientX: 0 })
+    fireEvent.pointerMove(bar, { clientX: 1 })
+    expect(bar.getAttribute('aria-valuenow')).toBe('254')
+    expect(applied(mock)).toEqual([])
+    fireEvent.pointerUp(bar, { button: 0, clientX: 1 })
+    fireEvent.pointerUp(bar, { button: 0, clientX: 1 })
+    await waitFor(() => {
+      expect(applied(mock)).toEqual([{ kind: 'room', id: '2', on: true, bri: 254 }])
+    })
+  })
+
+  it('says the bridge is not responding in the status line, not "All off"', async () => {
+    show(() => ({ ...data(), rooms: [], error: 'The bridge did not answer.' }))
+    await screen.findByText('The bridge did not answer.')
+    expect(screen.getByText('Hue · Not responding')).toBeTruthy()
+  })
+
+  it('opens a room under its row on a click of the name, one at a time, and folds it again', async () => {
+    const { mock } = show()
     const den = await screen.findByRole('region', { name: 'Den' })
-    fireEvent.click(within(den).getByTitle('Room colour'))
+    const name = within(den).getByRole('button', { name: /^Den/ })
+    fireEvent.click(name)
+    expect(name.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(within(den).getByRole('button', { name: /Relax/ }))
+    fireEvent.click(within(den).getByRole('switch', { name: 'Desk lamp on' }))
+    expect(
+      within(den).getByRole<HTMLButtonElement>('switch', { name: 'Shelf strip on' }).disabled,
+    ).toBe(true)
+    expect(within(den).getByText('Not reachable')).toBeTruthy()
+    // Opening another room folds this one.
+    const studio = screen.getByRole('region', { name: 'Studio' })
+    fireEvent.click(within(studio).getByRole('button', { name: /^Studio/ }))
+    expect(within(den).queryByRole('switch', { name: 'Desk lamp on' })).toBeNull()
+    expect(within(studio).getByRole('switch', { name: 'Floor light on' })).toBeTruthy()
+    fireEvent.click(within(studio).getByRole('button', { name: /^Studio/ }))
+    expect(within(studio).queryByRole('switch', { name: 'Floor light on' })).toBeNull()
+    await waitFor(() => {
+      expect(applied(mock)).toEqual([
+        { kind: 'room', id: '1', scene: 's1' },
+        { kind: 'light', id: '1', on: false },
+      ])
+    })
+  })
+
+  it('opens the colour picker for a room and applies brightness from it', async () => {
+    const { mock } = show()
+    const den = await screen.findByRole('region', { name: 'Den' })
+    fireEvent.click(within(den).getByRole('button', { name: /^Den/ }))
+    fireEvent.click(within(den).getByRole('button', { name: 'Room colour' }))
     const picker = within(den).getByRole('group', { name: 'Colour for Den' })
     const bri = within(picker).getByLabelText('Brightness')
     fireEvent.change(bri, { target: { value: '100' } })
     fireEvent.keyUp(bri)
     await waitFor(() => {
-      expect(mock.calls.filter((c) => c.action === 'hue.apply').at(-1)).toEqual({
-        action: 'hue.apply',
-        input: { kind: 'room', id: '1', bri: 100, on: true },
-      })
+      expect(applied(mock).at(-1)).toEqual({ kind: 'room', id: '1', bri: 100, on: true })
     })
   })
 
-  it('sets a mood from a description and shows Claude’s summary', async () => {
-    const mock = show()
-    const box = await screen.findByLabelText('Describe a mood')
+  it('keeps the mood box folded until asked, then sends the description and shows the summary', async () => {
+    const { mock } = show()
+    const fold = await screen.findByRole('button', { name: /Describe a mood/ })
+    expect(fold.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(fold)
+    const box = screen.getByLabelText('Describe a mood')
     fireEvent.change(box, { target: { value: 'cozy evening' } })
     fireEvent.click(screen.getByRole('button', { name: 'Set' }))
     await screen.findByText('Warm and low.')
     expect(mock.calls.find((c) => c.action === 'hue.mood')?.input).toEqual({
       description: 'cozy evening',
     })
+  })
+
+  it('fits 340 px with eight rooms: no element is set wider and long names cut off', async () => {
+    const many = (): Dash => {
+      const base = data()
+      const room = base.rooms[0]
+      if (room === undefined) throw new Error('no room')
+      base.rooms = Array.from({ length: 8 }, (_, i) => ({
+        ...room,
+        id: String(i + 1),
+        name: `Example Room ${String(i + 1)} with a very long synthetic name`,
+      }))
+      return base
+    }
+    const { container } = show(many)
+    await screen.findByRole('region', { name: /Example Room 8/ })
+    expect(screen.getAllByRole('switch', { name: /Example Room .* on/ })).toHaveLength(8)
+    // jsdom has no layout, so scrollWidth reads 0: instead no element may set a width over the
+    // frame's, and every row's text column may shrink (min-width 0) with ellipsis on the name.
+    for (const el of container.querySelectorAll<HTMLElement>('*')) {
+      for (const w of [el.style.width, el.style.minWidth]) {
+        if (w.endsWith('px')) expect(Number.parseFloat(w)).toBeLessThanOrEqual(340)
+      }
+    }
+    for (const row of screen.getAllByRole('region', { name: /Example Room/ })) {
+      const name = within(row).getByRole('button', { name: /Example Room/ })
+      expect(name.style.textOverflow).toBe('ellipsis')
+      expect(name.parentElement?.style.minWidth).toBe('0px')
+    }
+  })
+
+  it('holds no inline colour values: colours come from the tokens or the light itself', () => {
+    // The code without its comments, which name issues as "#356".
+    const code = readFileSync(join(import.meta.dirname, '../ui/index.tsx'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '')
+    expect(code.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d|hsla?\(\s*\d/g)).toBeNull()
   })
 
   it('folds to rooms on and the brightest room, with no chart', async () => {
@@ -180,7 +291,7 @@ describe('the Hue widget', () => {
   })
 
   it('follows live updates', async () => {
-    const mock = show()
+    const { mock } = show()
     await screen.findByRole('region', { name: 'Den' })
     const next = data()
     const room = next.rooms[0]
