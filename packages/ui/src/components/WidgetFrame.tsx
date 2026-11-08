@@ -91,7 +91,9 @@ export function WidgetFrame({
   const enabled =
     fold !== null &&
     (fold.setting === null ? compact !== undefined && fold.defaultOn : fold.setting === 'on')
+  // Without a compact line, the status line is the line's state text, so the body skips it.
   const state = compact === undefined ? subtitle : compact.state
+  const status = compact === undefined ? undefined : subtitle
   return (
     <div data-wb-family={family} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
@@ -126,9 +128,9 @@ export function WidgetFrame({
                   data-wb-body=""
                   data-wb-fade={fold.reducedMotion ? undefined : ''}
                 >
-                  {(subtitle !== undefined || actions !== undefined) && (
+                  {(status !== undefined || actions !== undefined) && (
                     <div className={styles.status}>
-                      {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
+                      {status !== undefined && <p className={styles.subtitle}>{status}</p>}
                       {actions !== undefined && <div className={styles.actions}>{actions}</div>}
                     </div>
                   )}

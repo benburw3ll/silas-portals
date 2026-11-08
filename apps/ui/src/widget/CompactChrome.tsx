@@ -17,7 +17,7 @@ const LayoutCompact = z.object({
 const REDUCED = '(prefers-reduced-motion: reduce)'
 
 /** Whether the mouse is over `root`, after the enter and leave delays; timers die with the page. */
-function useHover(root: HTMLElement): boolean {
+export function useHover(root: HTMLElement): boolean {
   const [hover, setHover] = useState(false)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined

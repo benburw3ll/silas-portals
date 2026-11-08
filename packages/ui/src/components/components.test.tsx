@@ -114,56 +114,49 @@ describe('WidgetFrame compact (#295)', () => {
     reducedMotion: false,
     ...over,
   })
-  const frame = (value: WidgetCompact | null, slot = true) =>
-    render(
-      <WidgetCompactContext.Provider value={value}>
-        <WidgetFrame
-          family="glass"
-          title="Zorbulon"
-          subtitle="Echoes through core"
-          compact={slot ? { value: '42', state: 'Quiet', tone: 'good' } : undefined}
-        >
-          <p>The body</p>
-        </WidgetFrame>
-      </WidgetCompactContext.Provider>,
-    )
+  const tree = (value: WidgetCompact | null, slot = true) => (
+    <WidgetCompactContext.Provider value={value}>
+      <WidgetFrame
+        family="glass"
+        title="Zorbulon"
+        subtitle="Echoes through core"
+        {...(slot ? { compact: { value: '42', state: 'Quiet', tone: 'good' as const } } : {})}
+      >
+        <p>The body</p>
+      </WidgetFrame>
+    </WidgetCompactContext.Provider>
+  )
+  const markup = (value: WidgetCompact | null, slot = true) => {
+    const html = render(tree(value, slot)).container.innerHTML
+    cleanup()
+    return html
+  }
   const line = () => document.querySelector('[data-wb-compact]')
 
-  it('renders as today with no compact state, or with the setting off', () => {
-    frame(null)
-    expect(line()).toBeNull()
-    expect(screen.getByText('The body')).toBeTruthy()
-    cleanup()
-    frame(fold({ setting: 'off' }))
-    expect(line()).toBeNull()
-    expect(screen.getByText('Echoes through core')).toBeTruthy()
-    expect(screen.getByText('The body')).toBeTruthy()
+  it('renders today’s markup with no compact state, with the setting off, or the default off', () => {
+    const today = markup(null)
+    expect(today).toContain('The body')
+    expect(today).not.toContain('data-wb-compact')
+    expect(markup(fold({ setting: 'off' }))).toBe(today)
+    expect(markup(fold({ defaultOn: false }))).toBe(today)
   })
 
-  it('applies the default only to a widget with a compact line', () => {
-    frame(fold(), false)
-    expect(line()).toBeNull()
+  it('applies the default only to a widget with a compact line; a saved on applies to any', () => {
+    expect(markup(fold(), false)).toBe(markup(null, false))
+    render(tree(fold({ setting: 'on', expanded: true }), false))
+    expect(line()?.textContent).toBe('ZorbulonEchoes through core')
+    // The status line is the line's state text, so the body doesn't repeat it.
+    expect(screen.getAllByText('Echoes through core')).toHaveLength(1)
     expect(screen.getByText('The body')).toBeTruthy()
   })
 
   it('shows only the line until expanded, then the body under the same header', () => {
-    const { rerender } = frame(fold())
+    const { rerender } = render(tree(fold()))
     const header = line()
     expect(header?.textContent).toBe('Zorbulon42Quiet')
     expect(screen.queryByText('The body')).toBeNull()
     expect(screen.queryByText('Echoes through core')).toBeNull()
-    rerender(
-      <WidgetCompactContext.Provider value={fold({ expanded: true })}>
-        <WidgetFrame
-          family="glass"
-          title="Zorbulon"
-          subtitle="Echoes through core"
-          compact={{ value: '42', state: 'Quiet', tone: 'good' }}
-        >
-          <p>The body</p>
-        </WidgetFrame>
-      </WidgetCompactContext.Provider>,
-    )
+    rerender(tree(fold({ expanded: true })))
     expect(line()).toBe(header)
     expect(screen.getByText('The body')).toBeTruthy()
     expect(screen.getByText('Echoes through core')).toBeTruthy()
@@ -171,7 +164,7 @@ describe('WidgetFrame compact (#295)', () => {
   })
 
   it('shows the body with no transition under reduced motion', () => {
-    frame(fold({ expanded: true, reducedMotion: true }))
+    render(tree(fold({ expanded: true, reducedMotion: true })))
     expect(screen.getByText('The body')).toBeTruthy()
     expect(document.querySelector('[data-wb-body]')?.hasAttribute('data-wb-fade')).toBe(false)
   })
