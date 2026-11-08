@@ -31,6 +31,7 @@ import {
   type Day,
   type Recent,
 } from '../contract.ts'
+import { mealsOn, type Meal } from '../glance.ts'
 
 const WIDTH = 340
 // Colours come from the family's tokens only (#358): no colour values in this file.
@@ -109,47 +110,6 @@ function countOn(data: Dashboard, day: Day) {
     }
   }
   return { due, done }
-}
-
-type Row = Dashboard['groups'][number]['rows'][number]
-interface Meal {
-  /** Unique among the rows: a group named "Supplements" never meets the pins row. */
-  key: string
-  name: string
-  pins: boolean
-  items: { row: Row; done: boolean }[]
-  /** Done of due, optional items left out as countOn and the streak leave them out. */
-  done: number
-  due: number
-  complete: boolean
-}
-
-/** The meals with anything due on a day (the pins last, as "Supplements"), each with its count. */
-function mealsOn(data: Dashboard, day: Day): Meal[] {
-  const meals = data.groups.flatMap((g) => {
-    const items = g.rows.flatMap((r) => {
-      const c = r.cells.find((x) => x.day === day)
-      return c?.due === true ? [{ row: r, done: c.done }] : []
-    })
-    if (items.length === 0) return []
-    // A meal of only optional items counts them all, so it still reads "1 of 2".
-    const counted = items.some((i) => !i.row.optional)
-      ? items.filter((i) => !i.row.optional)
-      : items
-    const done = counted.filter((i) => i.done).length
-    return [
-      {
-        key: `${g.pins ? 'pins' : 'meal'}:${g.name}`,
-        name: g.pins ? 'Supplements' : g.name,
-        pins: g.pins,
-        items,
-        done,
-        due: counted.length,
-        complete: done === counted.length,
-      },
-    ]
-  })
-  return [...meals.filter((m) => !m.pins), ...meals.filter((m) => m.pins)]
 }
 
 /** The compact line (#295): the meals done today, the day in progress and the streak. */

@@ -21,6 +21,7 @@ import {
   split,
   toggle,
 } from '../contract.ts'
+import { nextMeal } from '../glance.ts'
 import Widget from '../ui/index.tsx'
 
 type Data = z.input<typeof dashboard.output>
@@ -182,6 +183,13 @@ describe('the meal widget', () => {
     ] as const) {
       expect(within(screen.getByRole('region', { name: meal })).getByText(count)).toBeTruthy()
     }
+    // The scene's next-check view (#388) names the first meal the widget lists with items left,
+    // with the count its row shows.
+    const next = nextMeal(dashboard.output.parse(data()))
+    expect(next).toEqual({ title: 'Meal 1', at: null, state: '1 of 3' })
+    expect(
+      within(screen.getByRole('region', { name: next.title })).getByText(next.state),
+    ).toBeTruthy()
     // Two meals done of four; the bar fills with the items: 3 of 7 due is 43%.
     expect(screen.getByRole('meter', { name: '2 of 4 meals' }).getAttribute('aria-valuenow')).toBe(
       '43',
