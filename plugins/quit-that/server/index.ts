@@ -229,7 +229,19 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       implement(
         updateHabit,
         async (
-          { habit, name, aliases, plan, freshAi, wakeStart, wakeEnd, amountUnit, presets, limitBy },
+          {
+            habit,
+            name,
+            aliases,
+            plan,
+            freshAi,
+            wakeStart,
+            wakeEnd,
+            amountUnit,
+            presets,
+            limitBy,
+            easingLine,
+          },
           ctx,
         ) =>
           toHabit(
@@ -243,6 +255,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(amountUnit === undefined ? {} : { amountUnit }),
               ...(presets === undefined ? {} : { presets }),
               ...(limitBy === undefined ? {} : { limitBy }),
+              ...(easingLine === undefined ? {} : { easingLine }),
             }),
           ),
       ),

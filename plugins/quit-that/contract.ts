@@ -121,6 +121,8 @@ export const Habit = z.object({
   amountUnit: z.string().nullable(),
   presets: z.array(Preset),
   limitBy: LimitBy,
+  /** One line of the easing summary in every check-in (#445). */
+  easingLine: z.boolean().default(true),
 })
 
 export const PlanState = z.object({
@@ -190,6 +192,41 @@ export const EvidencePick = EvidenceItem.pick(PICKED).extend({
   inMinutes: Count,
 })
 
+/** How many owner's days of history the easing summary needs before it says a state. */
+export const EASING_MIN_DAYS = 10
+
+/**
+ * Whether the habit's pull is easing (#445), from the owner's own data with no AI: this week (the
+ * 7 × 24 h before now) against last week (the 7 × 24 h before that), and where the time since the
+ * last use sits on an approved recovery finding's range.
+ */
+export const Easing = z.object({
+  /** too-early: under 10 days of history; else easing, holding (mixed or flat) or not-yet. */
+  state: z.enum(['too-early', 'easing', 'holding', 'not-yet']),
+  /** The median minutes between uses inside each week; null under 2 gaps. */
+  medianGapThisWeek: Count.nullable(),
+  medianGapLastWeek: Count.nullable(),
+  /** The daily averages the verdict reads (`avg7`, `prevAvg7`). */
+  avgThisWeek: z.number().nullable(),
+  avgLastWeek: z.number().nullable(),
+  /** The longest gap this week, the one still open since the last use included. */
+  longestGapThisWeek: Count.nullable(),
+  /** Owner's days since the habit was added, today included. */
+  historyDays: z.number().int().min(1),
+  /** An approved recovery finding's range, as the item states it, and where the owner is on it. */
+  recovery: z
+    .object({
+      claim: z.string(),
+      fromMinutes: Count,
+      toMinutes: Count,
+      strength: Strength,
+      source: EvidenceSource,
+      /** Where the minutes since the last use sit on the range. */
+      where: z.enum(['before', 'inside', 'past']),
+    })
+    .nullable(),
+})
+
 export const Status = z.object({
   habitId: z.string(),
   name: z.string(),
@@ -225,6 +262,8 @@ export const Status = z.object({
   }),
   /** The approved research for the time since the last use; null shows the benefits instead. */
   evidence: EvidencePick.nullable().default(null),
+  /** Whether the pull is easing (#445); the server always sets it. */
+  easing: Easing.nullable().default(null),
 })
 
 export const CheckIn = Status.extend({
@@ -398,7 +437,7 @@ export const addHabit = defineAction({
 export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
   description:
-    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit and the presets keep the plan.',
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets and the easing line keep the plan.',
   input: z
     .object({
       habit: HabitRef,
@@ -418,6 +457,10 @@ export const updateHabit = defineAction({
       limitBy: LimitBySetting.optional().describe(
         'What the daily limit counts; a change restarts the plan from today.',
       ),
+      easingLine: z
+        .boolean()
+        .optional()
+        .describe('One line on whether the pull is easing in every check-in; keeps the plan.'),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,

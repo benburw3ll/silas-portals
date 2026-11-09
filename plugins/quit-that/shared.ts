@@ -1,7 +1,14 @@
 // Pure helpers shared by the server (Telegram replies) and the widget, so both say the same
 // thing the same way. No Node, no server code: the widget imports this file.
 import type { z } from 'zod'
-import type { Benefit, Pacing, Status, Verdict } from './contract.ts'
+import {
+  EASING_MIN_DAYS,
+  type Benefit,
+  type Easing,
+  type Pacing,
+  type Status,
+  type Verdict,
+} from './contract.ts'
 
 type StatusData = z.output<typeof Status>
 type BenefitData = z.output<typeof Benefit>
@@ -122,3 +129,76 @@ const PACING_EMOJI: Record<z.output<typeof Pacing>['state'], string> = {
 /** The pacing line both doors show: "⏳ Wait 3h to stay on pace: 4 left today across 14h of your day." */
 export const pacingLine = (p: z.output<typeof Pacing>): string =>
   `${PACING_EMOJI[p.state]} ${p.reason}`
+
+type EasingData = z.output<typeof Easing>
+/** The unit as unitOf() gives it (" units"), and the minutes since the last use, when known. */
+export interface EasingWords {
+  unit?: string
+  sinceLast?: number | null
+}
+
+const EASING_LABEL = { easing: 'Easing', holding: 'Holding', 'not-yet': 'Not easing yet' }
+
+/** ", up from 2h 40m" when this week's is above last week's, ", down from …" or ", as last week". */
+const against = (cmp: number, last: string) =>
+  cmp > 0 ? `, up from ${last}` : cmp < 0 ? `, down from ${last}` : ', as last week'
+
+/**
+ * The one line a check-in shows: "Too early to tell: day 3 of 10.", or "Easing: your usual gap is
+ * 3h 10m, up from 2h 40m, and your daily average is down to 3.1 from 3.6." Only the owner's numbers.
+ */
+export function easingLine(e: EasingData, words: EasingWords = {}): string {
+  if (e.state === 'too-early') {
+    return `Too early to tell: day ${String(e.historyDays)} of ${String(EASING_MIN_DAYS)}.`
+  }
+  const unit = words.unit ?? ''
+  const parts: string[] = []
+  const [gap, gapBefore] = [e.medianGapThisWeek, e.medianGapLastWeek]
+  if (gap !== null) {
+    const was = gapBefore === null ? '' : against(gap - gapBefore, duration(gapBefore))
+    parts.push(`your usual gap is ${duration(gap)}${was}`)
+  }
+  const [avg, avgBefore] = [e.avgThisWeek, e.avgLastWeek]
+  if (avg !== null) {
+    const now = `${perDay(avg)}${unit}`
+    const was = avgBefore === null ? '' : perDay(avgBefore)
+    parts.push(
+      avgBefore === null || avg === avgBefore
+        ? `your daily average is ${avgBefore === null ? '' : 'steady at '}${now}`
+        : `your daily average is ${avg < avgBefore ? 'down' : 'up'} to ${now} from ${was}`,
+    )
+  }
+  const said =
+    parts.length === 0 ? 'too few uses in the last two weeks to compare' : parts.join(', and ')
+  return `${EASING_LABEL[e.state]}: ${said}.`
+}
+
+/**
+ * The full summary, a fact a line: the line, both weeks, the longest gap, and an approved recovery
+ * finding's claim, strength, source and range as it states them, with where the owner is on it.
+ * The finding's text is quoted as it is; a door escapes it first if it must.
+ */
+export function easingSummary(e: EasingData, words: EasingWords = {}): string {
+  const gap = (m: number | null) => (m === null ? 'too few uses' : duration(m))
+  const avg = (n: number | null) =>
+    n === null ? 'too few days' : `${perDay(n)}${words.unit ?? ''}`
+  const lines = [
+    easingLine(e, words),
+    `Usual gap: ${gap(e.medianGapThisWeek)} this week, ${gap(e.medianGapLastWeek)} last week.`,
+    `Daily average: ${avg(e.avgThisWeek)} this week, ${avg(e.avgLastWeek)} last week.`,
+    `Longest gap this week: ${e.longestGapThisWeek === null ? 'nothing logged' : duration(e.longestGapThisWeek)}.`,
+  ]
+  const r = e.recovery
+  if (r !== null) {
+    const from = r.fromMinutes === 0 ? 'up' : duration(r.fromMinutes)
+    const at = words.sinceLast == null ? '' : `, ${duration(words.sinceLast)} since your last one`
+    lines.push(
+      '',
+      `From the research: “${r.claim}”`,
+      `${r.strength.charAt(0).toUpperCase()}${r.strength.slice(1)} evidence: ${r.source.title} (${String(r.source.year)})`,
+      r.source.url,
+      `Its range: ${from} to ${duration(r.toMinutes)} after the last use. You are ${r.where} this range${at}.`,
+    )
+  }
+  return lines.join('\n')
+}
