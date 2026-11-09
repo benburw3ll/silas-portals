@@ -41,6 +41,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 - The opening lines of docs.
 - UI text and empty states you're already writing.
 - Theme and art ideas (#89).
+- The desktop scene's art: the gate, the orbs and Silas at his bench, declared as named slots (`gate.background`, `gate.ring`, `gate.wall`, `gate.bench`, `orb.sphere`, `slot.frame`, `focus.frame`) in `packages/ui/src/art/slots.ts` (#394).
 - The voice the owner sets on the hub's Assistant page (a sample is below).
 - Examples.
 

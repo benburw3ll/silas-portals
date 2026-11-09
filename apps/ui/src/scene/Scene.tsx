@@ -1,11 +1,14 @@
 // The desktop scene (#390, ADR-0030; docs/design/desktop-scene.md sections 4, 6 and 8): the gate
 // at the shell's ring rect, the belt of orbs at its orb rects, the glance slots (#391) and the
-// collection behind the gate. Plain glass here; the art issue (#394) dresses it. The page writes
+// collection behind the gate, dressed in the art slots of @silas/ui (#394). The page writes
 // nothing: the belt is arranged in the hub's Widgets page.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCore } from '@silas/sdk/react'
+import { useArtSlots, type ArtSlotProps } from '@silas/ui'
+import { useIsFetching } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { useArrivals } from './arrival.ts'
 import { Collection } from './Collection.tsx'
-import { type Portal, STATE_WORDS, useSceneData } from './data.ts'
+import { GLANCE_CHANGED, type Portal, SCENE_CHANGED, STATE_WORDS, useSceneData } from './data.ts'
 import { type FocusShell, useFocusView } from './focus.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { SlotRail, type Rect } from './slots/SlotRail.tsx'
@@ -71,6 +74,34 @@ export function fallbackRects(width: number, height: number, orbs: number): Rect
   }
 }
 
+/** How long the wall's circuits glow after the scene or a glance changed. */
+export const GLOW_MS = 1500
+
+/** True for a moment after core says the scene or a glance changed: decorative, reads nothing. */
+function useWallGlow(): boolean {
+  const client = useCore()
+  const [glow, setGlow] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ran = () => {
+      setGlow(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        setGlow(false)
+      }, GLOW_MS)
+    }
+    const off = [
+      client.events.subscribe(SCENE_CHANGED, ran),
+      client.events.subscribe(GLANCE_CHANGED, ran),
+    ]
+    return () => {
+      clearTimeout(timer)
+      for (const unsubscribe of off) unsubscribe()
+    }
+  }, [client])
+  return glow
+}
+
 export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => matchMedia(REDUCED).matches)
   useEffect(() => {
@@ -92,6 +123,7 @@ function Orb({
   open,
   forward,
   reduced,
+  Sphere,
   onHover,
   onOpen,
 }: {
@@ -100,6 +132,7 @@ function Orb({
   open: boolean
   forward: boolean
   reduced: boolean
+  Sphere: ComponentType<ArtSlotProps['orb.sphere']>
   onHover: (id: string | null) => void
   onOpen: () => void
 }) {
@@ -134,7 +167,9 @@ function Orb({
         }}
         onClick={onOpen}
       >
-        <GlyphIcon name={portal.glyph} />
+        <Sphere>
+          <GlyphIcon name={portal.glyph} />
+        </Sphere>
       </button>
       <span className={styles.caption} aria-hidden="true">
         {portal.name}
@@ -152,6 +187,17 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     [given, data.limit],
   )
   const reduced = useReducedMotion()
+  const {
+    'gate.background': Background,
+    'gate.ring': Ring,
+    'gate.wall': Wall,
+    'gate.bench': Bench,
+    'orb.sphere': Sphere,
+    'slot.frame': SlotFrame,
+  } = useArtSlots()
+  const glow = useWallGlow()
+  // Silas is busy while any of the scene's reads is in flight.
+  const busy = useIsFetching({ queryKey: ['scene'] }) > 0
   const [hover, setHover] = useState<string | null>(null)
   const [collection, setCollection] = useState(false)
   const allPortals = useRef<HTMLButtonElement>(null)
@@ -196,8 +242,17 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
       : STATE_WORDS.failing
   return (
     <>
-      <section className={styles.gate} style={place(ring)} aria-label="The gate">
-        <div className={styles.socket} />
+      <section
+        className={styles.gate}
+        style={place(ring)}
+        aria-label="The gate"
+        data-entered={rects.inGate}
+      >
+        <Wall glow={glow} />
+        <Background />
+        <Ring />
+        {/* Plain while the gate says offline or failing, and while a hub page is inside it. */}
+        {gateState === null && !rects.inGate && <Bench busy={busy} />}
         {gateState !== null && (
           <span className={styles.gateState} role="status">
             {gateState}
@@ -238,6 +293,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
             open={rects.focusOpen === p.id}
             forward={hover === p.id}
             reduced={reduced}
+            Sphere={Sphere}
             onHover={setHover}
             onOpen={() => {
               open(p.id)
@@ -245,6 +301,12 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
           />
         )
       })}
+      {/* The slots' frames, outside each slot's box: nothing is drawn over a view. */}
+      {rects.slots.slice(0, data.slots.count).map((r, i) => (
+        <div key={i} className={styles.artPlace} style={place(r)} aria-hidden="true">
+          <SlotFrame />
+        </div>
+      ))}
       <SlotRail rects={rects.slots} slots={data.slots} />
       {collection && (
         <Collection

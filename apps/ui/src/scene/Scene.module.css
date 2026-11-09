@@ -1,4 +1,4 @@
-/* The scene in plain glass at the shell's rects (#390); the art issue (#394) dresses it. Motion is
+/* The scene at the shell's rects (#390), dressed by the art slots of @silas/ui (#394). Motion is
    set inline (Scene.tsx), so reduced motion and the hover budget live in one place. */
 .gate,
 .orb,
@@ -12,23 +12,22 @@
 .gate {
   display: grid;
   place-items: center;
-  border: 14px solid var(--wb-window-border);
+  /* The ring art (gate.ring) is drawn over this transparent border. */
+  border: 14px solid transparent;
   border-radius: 50%;
-  background: var(--wb-window-bg);
-  box-shadow: var(--wb-window-shadow);
+  /* The wall's circuits (z-index -1) stay behind the gate's art, not behind the page. */
+  isolation: isolate;
 }
 
-/* The violet energy, a plain tinted disc for now. */
-.socket {
+/* A slot frame's place: the slot's own rect, the frame drawn outside it. */
+.artPlace {
   position: absolute;
-  inset: 12%;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgb(110 80 200 / 0.55), rgb(40 20 80 / 0.35));
   pointer-events: none;
 }
 
 .gateState {
   position: relative;
+  z-index: 1;
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--wb-control-bg);
@@ -38,6 +37,7 @@
 
 .entry {
   position: absolute;
+  z-index: 1;
   bottom: 9%;
   display: flex;
   gap: 8px;
