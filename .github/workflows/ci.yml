@@ -139,17 +139,17 @@ jobs:
           SMOKE: ${{ needs.ui-smoke.result }}
           EMPTY_HOME: ${{ needs.empty-home.result }}
           SECRETS: ${{ needs.secrets.result }}
-          SHELL: ${{ needs.desktop.result }}
+          DESKTOP: ${{ needs.desktop.result }}
           ADVISORIES: ${{ needs.rust-advisories.result }}
         run: |
-          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS shell=$SHELL advisories=$ADVISORIES"
+          echo "static=$STATIC lint=$LINT typecheck=$TYPECHECK test=$TEST smoke=$SMOKE empty-home=$EMPTY_HOME secrets=$SECRETS desktop=$DESKTOP advisories=$ADVISORIES"
           for result in "$STATIC" "$LINT" "$TYPECHECK" "$TEST" "$SMOKE" "$EMPTY_HOME" "$SECRETS"; do
             case "$result" in
               success) ;;
               *) echo "::error::a part of the gate ended '$result'"; exit 1 ;;
             esac
           done
-          for result in "$SHELL" "$ADVISORIES"; do
+          for result in "$DESKTOP" "$ADVISORIES"; do
             case "$result" in
               success | skipped) ;;
               *) echo "::error::a shell check ended '$result'"; exit 1 ;;
