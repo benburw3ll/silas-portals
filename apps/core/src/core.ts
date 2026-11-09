@@ -46,6 +46,7 @@ import { EVENTS_PROTOCOL } from './http/routes/events.ts'
 import { coreJobs } from './jobs/core-jobs.ts'
 import { Scheduler } from './jobs/scheduler.ts'
 import { scenePortals, watchScene } from './layout/scene.ts'
+import { standIns } from './plugins/stand-ins.ts'
 import { LayoutStore } from './layout/store.ts'
 import { createLogger, flushLogger, LogRotation, type Logger } from './log.ts'
 import { adoptLegacyHome, adoptLegacyKey, legacyLines, type Keyring } from './ops/legacy-home.ts'
@@ -425,11 +426,20 @@ async function startLocked(
   const layout = new LayoutStore(db)
   // Read before core listens, so a switch made in between still restarts it.
   const startMode = (await layout.scene([])).mode
+  // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
+  const stands = standIns(
+    config.syntheticPortals,
+    new Set(pluginIds),
+    new Set(compiled.map((p) => p.manifest.id)),
+  )
+  const standInIds = stands.map((s) => s.id)
+  if (stands.length > 0) log.info({ count: stands.length }, 'synthetic stand-in portals listed')
   const app = createApp({
     log,
     tokens,
     host: plugins,
     widgets: opts.widgets ?? WIDGET_IDS,
+    standIns: stands,
     bus,
     scheduler,
     budget: ai.budget,
@@ -532,7 +542,7 @@ async function startLocked(
   const unwatchScene = watchScene({
     store: layout,
     bus,
-    portals: () => scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS),
+    portals: () => [...scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS), ...standInIds],
     mode: startMode,
     everyMs: opts.switchWatch?.everyMs ?? 1_000,
     now: () => new Date(),

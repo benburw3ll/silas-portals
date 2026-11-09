@@ -9,7 +9,12 @@ import { expect, test } from './fixtures.ts'
  * A core of the test's own on its own home (the run's dev core stays up for the other tests), so
  * the test can restart it. The UI it serves is the one the dev server built.
  */
-async function ownCore(home: string, token: string, port: number) {
+async function ownCore(
+  home: string,
+  token: string,
+  port: number,
+  extra: Record<string, string> = {},
+) {
   const url = `http://127.0.0.1:${String(port)}`
   const core = spawn(process.execPath, [join(import.meta.dirname, '../../core/src/main.ts')], {
     env: {
@@ -26,6 +31,7 @@ async function ownCore(home: string, token: string, port: number) {
       SILAS_LIFELINE: 'stdin',
       SILAS_LOG_LEVEL: 'warn',
       SILAS_BOOTSTRAP_TOKEN: token,
+      ...extra,
     },
     stdio: ['pipe', 'inherit', 'inherit'],
   })
@@ -58,71 +64,93 @@ async function ownCore(home: string, token: string, port: number) {
   }
 }
 
-test('a glance slot picked in the hub shows on the scene page and survives a core restart', async ({
-  page,
-}) => {
-  test.setTimeout(120_000)
-  const home = join(tmpdir(), `silas-e2e-slots-${String(process.pid)}`)
-  await rm(home, { recursive: true, force: true })
-  const token = process.env.SILAS_E2E_TOKEN ?? ''
-  // A free port, kept across the restart so the pages' origin stays the same.
-  const port = await new Promise<number>((resolve) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = probe.address() as AddressInfo
-      probe.close(() => {
-        resolve(free)
+// The dev home's portals, then twenty with synthetic stand-ins (#395): the belt stays bounded, the
+// collection lists them all, and a chosen slot survives a restart.
+for (const [synthetic, portal] of [
+  [0, 'example'],
+  [19, 'example-05'],
+] as const) {
+  test(`a glance slot picked in the hub shows on the scene page and survives a core restart (${String(synthetic)} stand-ins)`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000)
+    const home = join(tmpdir(), `silas-e2e-slots-${String(synthetic)}-${String(process.pid)}`)
+    await rm(home, { recursive: true, force: true })
+    const token = process.env.SILAS_E2E_TOKEN ?? ''
+    // A free port, kept across the restart so the pages' origin stays the same.
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = probe.address() as AddressInfo
+        probe.close(() => {
+          resolve(free)
+        })
       })
     })
+    const extra = { SILAS_SYNTHETIC_PORTALS: String(synthetic) }
+    let core = await ownCore(home, token, port, extra)
+    // This page's windows talk to the test's core: its boot replaces the fixture's.
+    const boot = { coreUrl: core.url, token, apiVersion: 1 }
+    await page.addInitScript((b) => {
+      ;(window as { __WB__?: unknown }).__WB__ = Object.freeze(b)
+    }, boot)
+    const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
+    const scene = async () => {
+      await page.goto(`${boot.coreUrl}/scene.html`)
+      const slot = page.locator('[data-slot="1"]')
+      // Outside the app there is no shell: the test hands the page its rects as the shell does,
+      // again until the page is listening.
+      await expect(async () => {
+        await page.evaluate((detail) => {
+          const gate = { x: 0, y: 200, width: 620, height: 620 }
+          const all = {
+            gate,
+            entered: gate,
+            orbs: [],
+            slots: detail,
+            focusOpen: null,
+            inGate: false,
+          }
+          window.dispatchEvent(new CustomEvent('wb:scene', { detail: all }))
+        }, rects)
+        await expect(slot).toBeVisible({ timeout: 500 })
+      }).toPass({ timeout: 15_000 })
+      return slot
+    }
+    try {
+      await page.goto(`${core.url}/hub.html`)
+      const card = page.getByRole('region', { name: 'Glance slots' })
+      const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
+      await slot1.getByRole('button', { name: 'Change' }).click()
+      await card.getByRole('combobox', { name: 'Portal' }).selectOption(portal)
+      await card.getByRole('combobox', { name: 'View' }).selectOption('next')
+      await expect(card.getByRole('region', { name: /: Ready$/ })).toContainText(
+        'Polish the Zorbulon',
+      )
+      await card.getByRole('button', { name: 'Apply' }).click()
+      await expect(slot1).toContainText(/Example( 05)? · Next chore/)
+
+      let first = await scene()
+      await expect(first).toContainText('Polish the Zorbulon')
+      await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
+      // The belt stays within its limit (six by default); the collection lists every portal.
+      expect(await page.locator('button[aria-pressed]').count()).toBeLessThanOrEqual(6)
+      if (synthetic > 0) {
+        await page.keyboard.press('/')
+        const all = page.getByRole('region', { name: 'All portals' })
+        await expect(all.getByRole('button', { name: /^Example/ })).toHaveCount(synthetic + 1)
+      }
+
+      await core.stop()
+      core = await ownCore(home, token, port, extra)
+      first = await scene()
+      await expect(first).toContainText('Polish the Zorbulon')
+    } finally {
+      await core.stop()
+      // A temp folder: one left behind by a core that didn't stop is no reason to fail the test.
+      await rm(home, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined)
+    }
   })
-  let core = await ownCore(home, token, port)
-  // This page's windows talk to the test's core: its boot replaces the fixture's.
-  const boot = { coreUrl: core.url, token, apiVersion: 1 }
-  await page.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = Object.freeze(b)
-  }, boot)
-  const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
-  const scene = async () => {
-    await page.goto(`${boot.coreUrl}/scene.html`)
-    const slot = page.locator('[data-slot="1"]')
-    // Outside the app there is no shell: the test hands the page its rects as the shell does,
-    // again until the page is listening.
-    await expect(async () => {
-      await page.evaluate((detail) => {
-        const gate = { x: 0, y: 200, width: 620, height: 620 }
-        const all = { gate, entered: gate, orbs: [], slots: detail, focusOpen: null, inGate: false }
-        window.dispatchEvent(new CustomEvent('wb:scene', { detail: all }))
-      }, rects)
-      await expect(slot).toBeVisible({ timeout: 500 })
-    }).toPass({ timeout: 15_000 })
-    return slot
-  }
-  try {
-    await page.goto(`${core.url}/hub.html`)
-    const card = page.getByRole('region', { name: 'Glance slots' })
-    const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
-    await slot1.getByRole('button', { name: 'Change' }).click()
-    await card.getByRole('combobox', { name: 'Portal' }).selectOption('example')
-    await card.getByRole('combobox', { name: 'View' }).selectOption('next')
-    await expect(card.getByRole('region', { name: 'Example: Ready' })).toContainText(
-      'Polish the Zorbulon',
-    )
-    await card.getByRole('button', { name: 'Apply' }).click()
-    await expect(slot1).toContainText('Example · Next chore')
-
-    let first = await scene()
-    await expect(first).toContainText('Polish the Zorbulon')
-    await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
-
-    await core.stop()
-    core = await ownCore(home, token, port)
-    first = await scene()
-    await expect(first).toContainText('Polish the Zorbulon')
-  } finally {
-    await core.stop()
-    // A temp folder: one left behind by a core that didn't stop is no reason to fail the test.
-    await rm(home, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined)
-  }
-})
+}
 
 test('the hub shows AI spend against the caps from core', async ({ page }) => {
   await page.goto('/hub.html#/usage')

@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { MAX_STAND_INS } from './plugins/stand-ins.ts'
 
 export const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const
 export type LogLevel = (typeof LOG_LEVELS)[number]
@@ -47,6 +48,8 @@ export interface Config {
   telegramKey: 'live' | 'dev'
   /** How long a portal switch settles before core restarts to apply it (#201). */
   switchSettleMs: number
+  /** Synthetic stand-ins of the example portal for the scene's tests (#395); 0 on the real home. */
+  syntheticPortals: number
 }
 
 export class ConfigError extends Error {
@@ -96,6 +99,7 @@ const Env = z.object({
   SILAS_TELEGRAM_CLIENT: z.enum(['telegram', 'fake']).default('telegram'),
   SILAS_TELEGRAM_KEY: z.enum(['live', 'dev']).default('live'),
   SILAS_SWITCH_SETTLE_MS: z.coerce.number().int().min(0).max(86_400_000).default(3_000),
+  SILAS_SYNTHETIC_PORTALS: z.coerce.number().int().min(0).max(MAX_STAND_INS).default(0),
 })
 
 /** The settings file in the data home. */
@@ -190,6 +194,12 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     ...(e.SILAS_TELEGRAM_CLIENT === 'fake' ? ['SILAS_TELEGRAM_CLIENT'] : []),
   ]
   const realHome = isRealHome(home, fromEnv.LOCALAPPDATA ?? null)
+  // Stricter than the rest: no SILAS_DEV=1 lets stand-ins onto the real home (#395).
+  if (realHome && e.SILAS_SYNTHETIC_PORTALS > 0) {
+    throw new ConfigError(
+      'SILAS_SYNTHETIC_PORTALS: dev-only, refused on the real data home; unset it, or point SILAS_HOME at a dev home',
+    )
+  }
   if (realHome && devOnly.length > 0 && e.SILAS_DEV !== '1') {
     throw new ConfigError(
       `${devOnly.join(', ')}: dev-only, refused on the real data home; unset it, or point SILAS_HOME at a dev home`,
@@ -212,6 +222,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     devOverrides: realHome ? devOnly : [],
     telegramKey: e.SILAS_TELEGRAM_KEY,
     switchSettleMs: e.SILAS_SWITCH_SETTLE_MS,
+    syntheticPortals: e.SILAS_SYNTHETIC_PORTALS,
   }
 }
 

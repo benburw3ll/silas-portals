@@ -55,6 +55,7 @@ import { SecretStore } from '../src/secrets/store.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import type { TelegramService } from '../src/telegram/service.ts'
 import { createTelegram } from '../src/telegram/setup.ts'
+import type { StandIn } from '../src/plugins/stand-ins.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
 
 export { examplePlugin }
@@ -99,6 +100,7 @@ export function testConfig(home: string, overrides: Partial<Config> = {}): Confi
     devOverrides: [],
     telegramKey: 'dev',
     switchSettleMs: 3_000,
+    syntheticPortals: 0,
     ...overrides,
   }
 }
@@ -242,6 +244,8 @@ export async function testApp(
     log?: Logger
     /** The plugins with a widget; the example plugin's alone by default. */
     widgets?: ReadonlySet<string>
+    /** Synthetic stand-ins of the example (#395). */
+    standIns?: readonly StandIn[]
     /** Where plugins keep their blobs (ctx.blobs); without it, a plugin that asks gets an error. */
     blobsDir?: string
   } = {},
@@ -402,6 +406,7 @@ export async function testApp(
     host,
     // The example plugin has a widget.
     widgets: opts.widgets ?? new Set(['example']),
+    ...(opts.standIns === undefined ? {} : { standIns: opts.standIns }),
     bus,
     scheduler,
     budget,

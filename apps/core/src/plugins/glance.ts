@@ -27,6 +27,7 @@ import { GLANCE_CHANGED } from '../events/core-events.ts'
 import type { Logger } from '../log.ts'
 import { cleanLine, hook } from '../masters/masters.ts'
 import type { PluginHost } from './host.ts'
+import { standInAnswer, standInViews, type StandIn } from './stand-ins.ts'
 
 /** A payload older than this is built again, so a state that changed without an event shows. */
 export const GLANCE_FRESH_MS = 60_000
@@ -56,6 +57,8 @@ export interface GlanceDeps {
   bus: EventBus
   log: Logger
   now?: () => Date
+  /** Synthetic stand-ins (#395): answered from values made in memory, never a hook or a context. */
+  standIns?: readonly StandIn[]
 }
 
 export class GlanceService {
@@ -95,14 +98,22 @@ export class GlanceService {
   /** A running portal's glyph and views; null for a portal this core doesn't run. */
   views(id: string): { glyph: Glyph; glance: GlanceView[] } | null {
     const plugin = this.#plugin(id)
-    return plugin === undefined ? null : sceneOf(plugin.manifest.scene, this.#deps.widgets.has(id))
+    if (plugin === undefined) {
+      const stand = this.#standIn(id)
+      return stand === undefined ? null : standInViews(stand)
+    }
+    return sceneOf(plugin.manifest.scene, this.#deps.widgets.has(id))
   }
 
   /** One view's answer; null for an unknown portal or view. */
   async view(id: string, viewId: string): Promise<GlanceAnswer | null> {
     const plugin = this.#plugin(id)
+    if (plugin === undefined) {
+      const stand = this.#standIn(id)
+      return stand === undefined ? null : standInAnswer(stand, viewId, this.#now())
+    }
     const view = this.views(id)?.glance.find((v) => v.id === viewId)
-    if (plugin === undefined || view === undefined) return null
+    if (view === undefined) return null
     const k = key(id, viewId)
     const now = this.#now()
     const gen = this.#gens.get(id) ?? 0
@@ -142,6 +153,10 @@ export class GlanceService {
 
   #plugin(id: string): PluginDef | undefined {
     return this.#deps.host.registry.plugins.find((p) => p.manifest.id === id)
+  }
+
+  #standIn(id: string): StandIn | undefined {
+    return this.#deps.standIns?.find((s) => s.id === id)
   }
 
   async #build(

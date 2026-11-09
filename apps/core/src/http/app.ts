@@ -39,6 +39,7 @@ import { eventRoutes } from './routes/events.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { scenePortals } from '../layout/scene.ts'
+import type { StandIn } from '../plugins/stand-ins.ts'
 import { pluginRoutes } from './routes/plugins.ts'
 import { portalRoutes } from './routes/portals.ts'
 import { profileRoutes } from './routes/profile.ts'
@@ -51,6 +52,8 @@ export interface AppDeps {
   host: PluginHost
   /** Ids of the plugins with a widget UI (WIDGET_IDS in plugins.gen.ts). */
   widgets: ReadonlySet<string>
+  /** Synthetic stand-ins of the example (#395, dev homes only); listings, never plugins. */
+  standIns?: readonly StandIn[]
   bus: EventBus
   scheduler: Scheduler
   budget: Budget
@@ -127,7 +130,10 @@ export function createApp(deps: AppDeps): Hono {
   const v1 = new Hono<{ Variables: AuthVariables }>()
   v1.use(requireToken(deps.tokens))
   v1.route('/auth', authRoutes(deps.tokens))
-  v1.route('/plugins', pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches))
+  v1.route(
+    '/plugins',
+    pluginRoutes(deps.host.registry.plugins, deps.widgets, deps.switches, deps.standIns),
+  )
   v1.route('/actions', actionRoutes(deps.host))
   v1.route('/events', eventRoutes(deps.bus, deps.log, deps.host.registry))
   v1.route('/jobs', jobRoutes(deps.scheduler))
@@ -137,7 +143,10 @@ export function createApp(deps: AppDeps): Hono {
     '/layout',
     layoutRoutes(deps.layout, {
       bus: deps.bus,
-      portals: () => scenePortals(deps.host.registry.plugins, deps.widgets),
+      portals: () => [
+        ...scenePortals(deps.host.registry.plugins, deps.widgets),
+        ...(deps.standIns ?? []).map((s) => s.id),
+      ],
     }),
   )
   v1.route('/assistant', assistantRoutes(deps.assistant))
@@ -149,6 +158,7 @@ export function createApp(deps: AppDeps): Hono {
     widgets: deps.widgets,
     bus: deps.bus,
     log: deps.log,
+    ...(deps.standIns === undefined ? {} : { standIns: deps.standIns }),
   })
   v1.route('/portals', portalRoutes(deps.assistant.portals, glance))
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
