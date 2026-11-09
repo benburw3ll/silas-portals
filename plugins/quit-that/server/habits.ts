@@ -11,6 +11,7 @@ import {
   MAX_ALIASES,
   MAX_BACKDATE_DAYS,
   MAX_HABITS,
+  MAX_PRESETS,
   UNDO_MINUTES,
   logged,
   updated,
@@ -20,7 +21,7 @@ import {
 } from '../contract.ts'
 import { addDays, minuteOfDay } from './days.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
-import { entries, habits, type BenefitRow } from './schema.ts'
+import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
 
 export type HabitRow = typeof habits.$inferSelect
 type Plan = z.output<typeof PlanSettings>
@@ -106,7 +107,32 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     freshAi: row.freshAi,
     wakeStart: row.wakeStart,
     wakeEnd: row.wakeEnd,
+    amountUnit: row.amountUnit,
+    presets: row.presets,
+    limitBy: row.limitBy,
   }
+}
+
+/** A unit label, trimmed; empty is none. */
+const cleanUnit = (unit: string | null): string | null => {
+  const t = unit?.trim().replace(/\s+/g, ' ') ?? ''
+  return t === '' ? null : t
+}
+
+/** Presets with trimmed names, none empty and no two alike (a log names one by its name). */
+function checkPresets(presets: readonly PresetRow[]): PresetRow[] {
+  if (presets.length > MAX_PRESETS) {
+    throw new ActionError('bad_presets', `At most ${String(MAX_PRESETS)} presets.`)
+  }
+  const keys = new Set<string>()
+  return presets.map((p) => {
+    const name = p.name.trim().replace(/\s+/g, ' ')
+    const key = normalize(name)
+    if (key === '') throw new ActionError('bad_presets', 'A preset needs a name.')
+    if (keys.has(key)) throw new ActionError('bad_presets', 'Two presets cannot share a name.')
+    keys.add(key)
+    return { name, amount: p.amount }
+  })
 }
 
 /** The waking window a new habit's pacing uses: 07:00 to 23:00 in the owner's day. */
@@ -170,6 +196,9 @@ export async function create(
     plan?: PlanPatch
     wakeStart?: number
     wakeEnd?: number
+    amountUnit?: string | null
+    presets?: readonly PresetRow[]
+    limitBy?: 'uses' | 'amount'
   },
 ): Promise<HabitRow> {
   const list = await active(ctx)
@@ -179,6 +208,7 @@ export async function create(
   const names = await cleanNames(ctx, input.name, input.aliases ?? [], null)
   const plan = checkPlan(withPlan(DEFAULT_PLAN, input.plan))
   const wake = withWake({ wakeStart: DEFAULT_WAKE.start, wakeEnd: DEFAULT_WAKE.end }, input)
+  const presets = checkPresets(input.presets ?? [])
   const row: HabitRow = {
     id: newId(),
     ...names,
@@ -188,6 +218,9 @@ export async function create(
     benefits: [],
     freshAi: false,
     ...wake,
+    amountUnit: cleanUnit(input.amountUnit ?? null),
+    presets,
+    limitBy: input.limitBy ?? 'uses',
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
@@ -208,6 +241,9 @@ export async function update(
     benefits?: BenefitRow[]
     wakeStart?: number
     wakeEnd?: number
+    amountUnit?: string | null
+    presets?: readonly PresetRow[]
+    limitBy?: 'uses' | 'amount'
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -224,6 +260,15 @@ export async function update(
   // The waking window only paces the day: changing it keeps the plan and its start.
   const wakeChanged = input.wakeStart !== undefined || input.wakeEnd !== undefined
   if (wakeChanged) Object.assign(next, withWake(row, input))
+  // The unit and the presets keep the plan; what the limit counts changes what its numbers mean,
+  // so a change of it restarts the plan from today, as a plan change does.
+  if (input.amountUnit !== undefined) next.amountUnit = cleanUnit(input.amountUnit)
+  if (input.presets !== undefined) next.presets = checkPresets(input.presets)
+  const limitByChanged = input.limitBy !== undefined && input.limitBy !== row.limitBy
+  if (input.limitBy !== undefined && limitByChanged) {
+    next.limitBy = input.limitBy
+    next.planStart = ctx.dayOf()
+  }
   if (input.freshAi !== undefined) next.freshAi = input.freshAi
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...set } = next
@@ -234,6 +279,8 @@ export async function update(
       renamed: next.name !== row.name,
       plan: input.plan !== undefined,
       wake: wakeChanged,
+      limitBy: limitByChanged,
+      presets: next.presets.length,
       freshAi: next.freshAi,
       benefits: next.benefits.length,
     },
@@ -260,7 +307,7 @@ export async function entriesOf(
   toDay?: string,
 ): Promise<EntryRow[]> {
   return await ctx.db
-    .select({ kind: entries.kind, at: entries.at, day: entries.day })
+    .select({ kind: entries.kind, at: entries.at, day: entries.day, amount: entries.amount })
     .from(entries)
     .where(
       and(
@@ -288,6 +335,9 @@ export async function statusOf(
       planStart: row.planStart,
       benefits: row.benefits,
       createdDay: ctx.dayOf(new Date(row.createdAt)),
+      limitBy: row.limitBy,
+      presets: row.presets,
+      amountUnit: row.amountUnit,
     },
     entries: await entriesOf(ctx, row.id, from),
     now,
@@ -304,8 +354,29 @@ export async function statusOf(
 export async function logEntry(
   ctx: PluginContext,
   row: HabitRow,
-  input: { kind: 'had' | 'waited'; at?: string; checkInId?: string },
+  input: {
+    kind: 'had' | 'waited'
+    at?: string
+    checkInId?: string
+    amount?: number
+    method?: string
+  },
 ): Promise<{ entryId: number; at: string; alreadyLogged: boolean; kind: 'had' | 'waited' }> {
+  // A preset, by name, gives its amount; one the habit doesn't have is refused before any write.
+  let amount = input.amount ?? null
+  let method: string | null = null
+  if (input.kind === 'waited' && (input.amount !== undefined || input.method !== undefined)) {
+    throw new ActionError('bad_amount', 'An amount goes with a use, not an urge waited out.')
+  }
+  if (input.method !== undefined) {
+    const key = normalize(input.method)
+    const preset = row.presets.find((p) => normalize(p.name) === key)
+    if (preset === undefined) {
+      throw new ActionError('unknown_preset', 'This habit has no preset by that name.')
+    }
+    method = preset.name
+    amount ??= preset.amount
+  }
   if (input.checkInId !== undefined) {
     const [before] = await ctx.db
       .select({ id: entries.id, at: entries.at, kind: entries.kind })
@@ -334,12 +405,14 @@ export async function logEntry(
       at: at.toISOString(),
       day: ctx.dayOf(at),
       checkInId: input.checkInId ?? null,
+      amount,
+      method,
       createdAt: now.toISOString(),
     })
     .returning({ id: entries.id })
   if (saved === undefined) throw new Error('the insert returned no row')
   ctx.log.info(
-    { habit: row.id, kind: input.kind, backdated: input.at !== undefined },
+    { habit: row.id, kind: input.kind, backdated: input.at !== undefined, preset: method !== null },
     'entry logged',
   )
   changed(ctx, row.id)

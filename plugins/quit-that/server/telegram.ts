@@ -4,6 +4,8 @@
 // - /quit lists the habits as buttons; /quit <name> checks in.
 // - The check-in's buttons log the decision once ("had" or "wait"), ask for a fresh take, and
 //   undo. They carry ids only: "/quit had <habit id> <check-in id>", "/quit undo <entry id>".
+// - A habit with presets gets a second row, one button per preset, which logs a use with it:
+//   "/quit had <habit id> <check-in id> <preset index>" (an index, never the preset's name).
 import { defineCommand, type CommandButton, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { Status } from '../contract.ts'
@@ -15,6 +17,8 @@ import {
   minutesSince,
   ordinal,
   pacingLine,
+  perDay,
+  unitOf,
   VERDICT_EMOJI,
   VERDICT_LABEL,
 } from '../shared.ts'
@@ -32,7 +36,7 @@ import {
 
 type StatusData = z.output<typeof Status>
 
-const DECIDE = /^(had|wait|fresh)\s+([0-9a-f]{8})\s+([\w-]{1,16})$/
+const DECIDE = /^(had|wait|fresh)\s+([0-9a-f]{8})\s+([\w-]{1,16})(?:\s+([0-4]))?$/
 const CHECK_IN = /^c\s+([0-9a-f]{8})$/
 const UNDO = /^undo\s+(\d{1,12})$/
 
@@ -73,6 +77,7 @@ function decisionButtons(
   habitId: string,
   checkInId: string,
   withFresh: boolean,
+  presets: readonly { name: string }[],
 ): CommandButton[][] {
   const rows: CommandButton[][] = [
     [
@@ -80,6 +85,14 @@ function decisionButtons(
       { text: "⏳ I'll wait", command: `/quit wait ${habitId} ${checkInId}` },
     ],
   ]
+  if (presets.length > 0) {
+    rows.push(
+      presets.map((p, i) => ({
+        text: p.name,
+        command: `/quit had ${habitId} ${checkInId} ${String(i)}`,
+      })),
+    )
+  }
   if (withFresh)
     rows.push([{ text: '✨ Fresh take', command: `/quit fresh ${habitId} ${checkInId}` }])
   return rows
@@ -100,6 +113,17 @@ export function loggedText(
     return `⏳ Waited out. That's ${urges} waited out today.${counting}`
   }
   const limit = s.plan.limit
+  if (s.limitBy === 'amount') {
+    // The limit counts the amount: say today's total against it.
+    const unit = unitOf(s)
+    const logged = `✅ Logged: your ${ordinal(s.count)} today, at ${clock(at, timeZone)}`
+    if (s.plan.phase === 'measuring' || limit === null) {
+      return `${logged}, ${perDay(s.total)}${unit} today. Measuring this week, so no limit yet.`
+    }
+    const over =
+      s.total > limit ? ` That's ${perDay(s.total - limit)}${unit} over today's limit.` : ''
+    return `${logged}, ${perDay(s.total)} of ${String(limit)}${unit} today.${over}`
+  }
   const where =
     s.plan.phase === 'measuring' || limit === null
       ? ' Measuring this week, so no limit yet.'
@@ -121,7 +145,7 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
     const fresh = row.freshAi ? await freshTakeFor(ctx, s, timeoutMs) : null
     return {
       text: checkInText(s, tz(ctx), fresh),
-      buttons: decisionButtons(row.id, id, fresh?.text == null),
+      buttons: decisionButtons(row.id, id, fresh?.text == null, row.presets),
     }
   }
 
@@ -137,8 +161,9 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
     },
     run: async (arg, ctx) => {
       const decide = DECIDE.exec(arg)
-      if (decide !== null) {
-        const [, verb = '', habitId = '', checkInId = ''] = decide
+      // A preset index goes with "had" only.
+      if (decide !== null && (decide[4] === undefined || decide[1] === 'had')) {
+        const [, verb = '', habitId = '', checkInId = '', index] = decide
         const row = await find(ctx, habitId)
         if (row === undefined) return GONE
         if (verb === 'fresh') {
@@ -146,11 +171,19 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
           const fresh = await freshTakeFor(ctx, s, timeoutMs)
           return {
             text: checkInText(s, tz(ctx), fresh),
-            buttons: decisionButtons(row.id, checkInId, false),
+            buttons: decisionButtons(row.id, checkInId, false, row.presets),
           }
         }
         const kind = verb === 'had' ? 'had' : 'waited'
-        const saved = await logEntry(ctx, row, { kind, checkInId })
+        const preset = index === undefined ? undefined : row.presets[Number(index)]
+        if (index !== undefined && preset === undefined) {
+          return { text: "That preset isn't there any more." }
+        }
+        const saved = await logEntry(ctx, row, {
+          kind,
+          checkInId,
+          ...(preset === undefined ? {} : { method: preset.name }),
+        })
         if (saved.alreadyLogged) {
           return {
             text: `Already logged from this check-in (${saved.kind === 'had' ? 'had one' : 'waited'}).`,

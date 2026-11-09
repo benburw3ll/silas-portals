@@ -7,7 +7,7 @@
 import { ActionError, type AiRequest, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { MAX_BENEFITS, type Status } from '../contract.ts'
-import { duration, perDay, VERDICT_LABEL } from '../shared.ts'
+import { duration, perDay, unitOf, VERDICT_LABEL } from '../shared.ts'
 import type { BenefitRow } from './schema.ts'
 
 /** How long a fresh take may take before the check-in shows the saved benefits instead. */
@@ -65,13 +65,15 @@ Speak to them as "you". Warm and direct: no guilt, no lecturing, no medical advi
 
 export function freshRequest(s: z.output<typeof Status>): AiRequest {
   const { plan } = s
+  // In amount mode the numbers are the day's total, in the habit's unit.
+  const unit = unitOf(s)
   const limit =
     plan.phase === 'measuring'
       ? 'none yet (measuring their usual amount this week)'
-      : String(plan.limit ?? 0)
+      : `${String(plan.limit ?? 0)}${unit}`
   const lines = [
     `Habit: ${s.name}`,
-    `Today so far: ${String(s.count)}; today's limit: ${limit}`,
+    `Today so far: ${perDay(s.total)}${unit}; today's limit: ${limit}`,
     `Verdict: ${VERDICT_LABEL[s.verdict]} (${s.reason})`,
     `Since the last one: ${s.minutesSinceLast === null ? 'nothing logged yet' : duration(s.minutesSinceLast)}`,
     ...(s.usualGapMinutes === null ? [] : [`Usual gap: ${duration(s.usualGapMinutes)}`]),

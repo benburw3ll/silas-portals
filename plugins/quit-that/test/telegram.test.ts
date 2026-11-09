@@ -123,6 +123,38 @@ describe('/quit', () => {
     expect(commands(reply).some((c) => c.startsWith('/quit fresh'))).toBe(false)
   })
 
+  it('offers a row of presets only for a habit that has them, each logging once', async () => {
+    const { act, run } = setup()
+    const a = await act('quit-that.addHabit', { name: 'Habit A', plan: { startLimit: 3 } })
+    expect(commands(await run(`c ${a.id}`)).filter((c) => / \d$/.test(c))).toEqual([])
+    const b = await act('quit-that.addHabit', {
+      name: 'Habit B',
+      plan: { startLimit: 5 },
+      presets: [
+        { name: 'Zorb', amount: 1 },
+        { name: 'Grand Zorb', amount: 2.5 },
+      ],
+      limitBy: 'amount',
+      amountUnit: 'zu',
+    })
+    const reply = await run(`c ${b.id}`)
+    expect(reply.buttons?.[1]?.map((button) => button.text)).toEqual(['Zorb', 'Grand Zorb'])
+    const [had = '', , zorb = '', grand = ''] = commands(reply)
+    expect([zorb, grand]).toEqual([`${had} 0`, `${had} 1`])
+    expect((await run(grand.replace('/quit ', ''))).text).toBe(
+      '✅ Logged: your 1st today, at 3:00 PM, 2.5 of 5 zu today.',
+    )
+    expect((await run(zorb.replace('/quit ', ''))).text).toBe(
+      'Already logged from this check-in (had one).',
+    )
+    // An index with no preset behind it logs nothing.
+    const next = commands(await run(`c ${b.id}`))[0] ?? ''
+    expect((await run(`${next.replace('/quit ', '')} 4`)).text).toBe(
+      "That preset isn't there any more.",
+    )
+    expect((await run(`c ${b.id}`)).text).toContain('2.5 of 5 zu today')
+  })
+
   it('lists the habits as buttons, by name too', async () => {
     const { act, run } = setup()
     expect((await run('')).text).toBe('No habits yet. Add one in the Quit That widget.')

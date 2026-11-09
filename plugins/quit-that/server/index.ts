@@ -34,6 +34,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
+import { totalsByDay } from './amount.ts'
 import { addDays, dayRange, daysBetween } from './days.ts'
 import {
   active,
@@ -57,7 +58,7 @@ import { quitCommand } from './telegram.ts'
 const HISTORY_DAYS = 14
 const MAX_HISTORY_DAYS = 366
 
-/** Uses per day over a range, and each day's limit under the habit's plan. */
+/** Uses and the total per day over a range, and each day's limit under the habit's plan. */
 async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
   const start = row.planStart < from ? row.planStart : from
   const list = await entriesOf(ctx, row.id, start, to)
@@ -67,12 +68,18 @@ async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: strin
     const m = e.kind === 'had' ? had : waited
     m.set(e.day, (m.get(e.day) ?? 0) + 1)
   }
-  const hadOn = (day: string) => had.get(day) ?? 0
+  // The plan reads each day's total, as the check-in does (amount.ts).
+  const totals = totalsByDay(
+    list.filter((e) => e.kind === 'had'),
+    row,
+  )
+  const hadOn = (day: string) => totals.get(day) ?? 0
   const plan = toHabit(row).plan
   return dayRange(from, to).map((day) => ({
     day,
-    had: hadOn(day),
+    had: had.get(day) ?? 0,
     waited: waited.get(day) ?? 0,
+    total: hadOn(day),
     limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
   }))
 }
@@ -99,7 +106,7 @@ async function streakOf(
   let n = 0
   for (let i = days.length - 1; i >= 0; i--) {
     const d = days[i]
-    if (d === undefined || d.limit === null || d.had > d.limit) break
+    if (d === undefined || d.limit === null || d.total > d.limit) break
     n++
   }
   return n
@@ -129,12 +136,14 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         return { ...(await statusOf(ctx, row)), checkInId: newCheckInId(), freshAi: row.freshAi }
       }),
 
-      implement(log, async ({ habit, kind, at, checkInId }, ctx) => {
+      implement(log, async ({ habit, kind, at, checkInId, amount, method }, ctx) => {
         const row = await resolve(ctx, habit)
         const saved = await logEntry(ctx, row, {
           kind,
           ...(at === undefined ? {} : { at }),
           ...(checkInId === undefined ? {} : { checkInId }),
+          ...(amount === undefined ? {} : { amount }),
+          ...(method === undefined ? {} : { method }),
         })
         const s = await statusOf(ctx, row)
         return {
@@ -147,6 +156,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           waited: s.waited,
           limit: s.plan.limit,
           verdict: s.verdict,
+          total: s.total,
         }
       }),
 
@@ -195,21 +205,29 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         })
       }),
 
-      implement(addHabit, async ({ name, aliases, plan, wakeStart, wakeEnd }, ctx) =>
-        toHabit(
-          await create(ctx, {
-            name,
-            ...(aliases === undefined ? {} : { aliases }),
-            ...(plan === undefined ? {} : { plan }),
-            ...(wakeStart === undefined ? {} : { wakeStart }),
-            ...(wakeEnd === undefined ? {} : { wakeEnd }),
-          }),
-        ),
+      implement(
+        addHabit,
+        async ({ name, aliases, plan, wakeStart, wakeEnd, amountUnit, presets, limitBy }, ctx) =>
+          toHabit(
+            await create(ctx, {
+              name,
+              ...(aliases === undefined ? {} : { aliases }),
+              ...(plan === undefined ? {} : { plan }),
+              ...(wakeStart === undefined ? {} : { wakeStart }),
+              ...(wakeEnd === undefined ? {} : { wakeEnd }),
+              ...(amountUnit === undefined ? {} : { amountUnit }),
+              ...(presets === undefined ? {} : { presets }),
+              ...(limitBy === undefined ? {} : { limitBy }),
+            }),
+          ),
       ),
 
       implement(
         updateHabit,
-        async ({ habit, name, aliases, plan, freshAi, wakeStart, wakeEnd }, ctx) =>
+        async (
+          { habit, name, aliases, plan, freshAi, wakeStart, wakeEnd, amountUnit, presets, limitBy },
+          ctx,
+        ) =>
           toHabit(
             await update(ctx, await resolve(ctx, habit), {
               ...(name === undefined ? {} : { name }),
@@ -218,6 +236,9 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(freshAi === undefined ? {} : { freshAi }),
               ...(wakeStart === undefined ? {} : { wakeStart }),
               ...(wakeEnd === undefined ? {} : { wakeEnd }),
+              ...(amountUnit === undefined ? {} : { amountUnit }),
+              ...(presets === undefined ? {} : { presets }),
+              ...(limitBy === undefined ? {} : { limitBy }),
             }),
           ),
       ),

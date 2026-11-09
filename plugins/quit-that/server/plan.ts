@@ -12,14 +12,15 @@ import {
   type PlanSettings,
   type PlanState,
 } from '../contract.ts'
+import { tidy } from './amount.ts'
 import { addDays, dayRange, daysBetween } from './days.ts'
 
 type Settings = z.output<typeof PlanSettings>
 type State = z.output<typeof PlanState>
 
 /**
- * The plan as of `today`. `hadOn(day)` is the number of uses on a day; `start` is the day the plan
- * started.
+ * The plan as of `today`. `hadOn(day)` is a day's total: its uses, or its amount when the limit
+ * counts the amount (amount.ts); `start` is the day the plan started.
  */
 export function planFor(
   today: string,
@@ -44,7 +45,8 @@ export function planFor(
     }
     const week = dayRange(start, addDays(start, BASELINE_DAYS - 1))
     const total = week.reduce((sum, day) => sum + hadOn(day), 0)
-    limit = Math.max(plan.goal, Math.ceil(total / BASELINE_DAYS))
+    // Tidied first, so float noise in a sum of amounts never rounds the limit up a whole step.
+    limit = Math.max(plan.goal, Math.ceil(tidy(total / BASELINE_DAYS)))
     periodStart = stepsFrom
   } else {
     limit = Math.max(plan.goal, plan.startLimit)

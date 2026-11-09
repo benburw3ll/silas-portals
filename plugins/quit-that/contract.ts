@@ -11,6 +11,7 @@ import { z } from 'zod'
 export const MAX_HABITS = 20
 export const MAX_ALIASES = 5
 export const MAX_BENEFITS = 30
+export const MAX_PRESETS = 5
 /** How long after logging an entry it can still be undone. */
 export const UNDO_MINUTES = 30
 /** How far back an entry may be logged after the fact. */
@@ -82,6 +83,29 @@ const windowInOrder = (w: { wakeStart?: number | undefined; wakeEnd?: number | u
   w.wakeStart === undefined || w.wakeEnd === undefined || w.wakeStart < w.wakeEnd
 const WINDOW_ORDER = { message: 'The day must start before it ends.', path: ['wakeEnd'] }
 
+/** A named amount, logged with one tap. */
+export const Preset = z.object({
+  name: z.string().min(1).max(30),
+  amount: z.number().gt(0).max(100_000),
+})
+/** What the daily limit counts: uses, or the amount logged. */
+export const LimitBy = z.enum(['uses', 'amount'])
+const Amount = z.number().gt(0).max(100_000)
+const PresetName = z.string().min(1).max(30)
+const AmountUnit = z
+  .string()
+  .min(1)
+  .max(20)
+  .nullable()
+  .describe('The label amounts are counted in, such as "units"; null for none.')
+const Presets = z
+  .array(Preset)
+  .max(MAX_PRESETS)
+  .describe('Named amounts logged with one tap, names unique; the first is the size of "one more".')
+const LimitBySetting = LimitBy.describe(
+  'What the daily limit counts: "uses" (the default) or "amount" (the total of the amounts).',
+)
+
 export const Habit = z.object({
   id: z.string(),
   name: z.string(),
@@ -94,6 +118,9 @@ export const Habit = z.object({
   /** The waking window pacing spreads uses across, in minutes after midnight in the owner's day. */
   wakeStart: MinuteOfDay,
   wakeEnd: MinuteOfDay,
+  amountUnit: z.string().nullable(),
+  presets: z.array(Preset),
+  limitBy: LimitBy,
 })
 
 export const PlanState = z.object({
@@ -152,6 +179,10 @@ export const Status = z.object({
   reason: z.string(),
   /** How long to wait to stay on pace today; null while measuring. */
   pacing: Pacing.nullable(),
+  /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
+  total: z.number().min(0),
+  limitBy: LimitBy,
+  amountUnit: z.string().nullable(),
   benefits: z.object({
     /** Already earned since the last use: the latest ones. */
     earned: z.array(Benefit),
@@ -196,6 +227,8 @@ export const LogResult = z.object({
   waited: Count,
   limit: Count.nullable(),
   verdict: Verdict,
+  /** Today's total in the habit's unit; equal to `count` when the limit counts uses. */
+  total: z.number().min(0),
 })
 
 export const log = defineAction({
@@ -214,6 +247,10 @@ export const log = defineAction({
       .max(32)
       .optional()
       .describe('The check-in this answers, so the same decision is never logged twice.'),
+    amount: Amount.optional().describe("How much, in the habit's unit (a use only)."),
+    method: PresetName.optional().describe(
+      "One of the habit's presets, by name; without an amount it logs the preset's amount.",
+    ),
   }),
   output: LogResult,
   mutates: true,
@@ -237,7 +274,16 @@ export const history = defineAction({
         name: z.string(),
         had: Count,
         waited: Count,
-        days: z.array(z.object({ day: Day, had: Count, waited: Count, limit: Count.nullable() })),
+        days: z.array(
+          z.object({
+            day: Day,
+            had: Count,
+            waited: Count,
+            limit: Count.nullable(),
+            /** The day's total in the habit's unit; equal to `had` when the limit counts uses. */
+            total: z.number().min(0),
+          }),
+        ),
       }),
     ),
   }),
@@ -300,6 +346,9 @@ export const addHabit = defineAction({
         .describe('Any part of the plan; the rest is default.'),
       wakeStart: WakeStart.optional(),
       wakeEnd: WakeEnd.optional(),
+      amountUnit: AmountUnit.optional(),
+      presets: Presets.optional(),
+      limitBy: LimitBySetting.optional(),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
@@ -309,7 +358,7 @@ export const addHabit = defineAction({
 export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
   description:
-    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, change its plan, or change the waking day its pacing spreads uses across. A plan change restarts the plan from today; the history stays. A waking day change keeps the plan.',
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit and the presets keep the plan.',
   input: z
     .object({
       habit: HabitRef,
@@ -324,6 +373,11 @@ export const updateHabit = defineAction({
         .describe('A fresh AI take on every check-in (costs a little AI).'),
       wakeStart: WakeStart.optional(),
       wakeEnd: WakeEnd.optional(),
+      amountUnit: AmountUnit.optional(),
+      presets: Presets.optional(),
+      limitBy: LimitBySetting.optional().describe(
+        'What the daily limit counts; a change restarts the plan from today.',
+      ),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
