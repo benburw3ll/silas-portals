@@ -5,6 +5,7 @@ import { useCore } from '@silas/sdk/react'
 import { Button, Card, Toggle } from '@silas/ui'
 import {
   Actions,
+  type BeltPatch,
   type Cluster,
   CLUSTERS,
   ClusterSaved,
@@ -356,8 +357,14 @@ function DesktopCard() {
       client.request('PATCH', `${LAYOUT}/scene/gate`, SceneSaved, { body: { monitor } }),
     onSuccess: done,
   })
+  const switches = useCoreGet(SWITCHES, PortalSwitches)
+  const saveBelt = useMutation<SceneSaved, CoreError, BeltPatch>({
+    mutationFn: (belt) =>
+      client.request('PATCH', `${LAYOUT}/scene/belt`, SceneSaved, { body: belt }),
+    onSuccess: done,
+  })
   const scene = layout.data?.scene
-  const error = saveMode.error ?? saveGate.error
+  const error = saveMode.error ?? saveGate.error ?? saveBelt.error
   return (
     <Card title="Desktop" accent="gold">
       {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
@@ -391,9 +398,18 @@ function DesktopCard() {
               saveGate.mutate(monitor)
             }}
           />
+          <BeltForm
+            key={scene.belt.limit}
+            belt={scene.belt}
+            portals={(switches.data?.plugins ?? []).filter((p) => p.widget)}
+            saving={saveBelt.isPending}
+            onSave={(patch) => {
+              saveBelt.mutate(patch)
+            }}
+          />
         </>
       )}
-      {(saveMode.isSuccess || saveGate.isSuccess) && error === null && (
+      {(saveMode.isSuccess || saveGate.isSuccess || saveBelt.isSuccess) && error === null && (
         <p className={styles.ok} role="status">
           Saved
         </p>
@@ -404,6 +420,125 @@ function DesktopCard() {
         </p>
       )}
     </Card>
+  )
+}
+
+/**
+ * The scene's belt (#390): how many orbs, and which portals in which order, the same list the
+ * scene's collection marks "Equipped". Each change saves at once; a portal that is off can't be
+ * equipped. The scene page itself writes nothing (ADR-0030), so this is where the belt changes.
+ */
+function BeltForm({
+  belt,
+  portals,
+  saving,
+  onSave,
+}: {
+  belt: { limit: number; order: string[] }
+  portals: { id: string; name: string; on: boolean }[]
+  saving: boolean
+  onSave: (patch: BeltPatch) => void
+}) {
+  const [limit, setLimit] = useState(belt.limit)
+  const names = new Map(portals.map((p) => [p.id, p.name]))
+  const order = belt.order
+  const rest = portals.filter((p) => !order.includes(p.id))
+  const full = order.length >= belt.limit
+  const swap = (i: number, j: number) => {
+    onSave({ order: order.map((id, k) => (k === i ? order[j] : k === j ? order[i] : id) ?? id) })
+  }
+  return (
+    <div className={styles.form}>
+      <h3>The belt</h3>
+      <form
+        className={styles.form}
+        onSubmit={(e) => {
+          e.preventDefault()
+          onSave({ limit })
+        }}
+      >
+        <label className={styles.field}>
+          Orbs on the belt
+          <input
+            type="number"
+            min={1}
+            max={12}
+            value={limit}
+            onChange={(e) => {
+              setLimit(Number(e.currentTarget.value))
+            }}
+          />
+        </label>
+        <div>
+          <Button type="submit" disabled={saving || limit === belt.limit || !(limit >= 1)}>
+            Save limit
+          </Button>
+        </div>
+      </form>
+      <ol aria-label="On the belt" className={styles.list}>
+        {order.map((id, i) => {
+          const name = names.get(id) ?? id
+          return (
+            <li key={id}>
+              <span>{name}</span>
+              <span className={own.choices}>
+                <Button
+                  aria-label={`Move ${name} up`}
+                  disabled={saving || i === 0}
+                  onClick={() => {
+                    swap(i, i - 1)
+                  }}
+                >
+                  Up
+                </Button>
+                <Button
+                  aria-label={`Move ${name} down`}
+                  disabled={saving || i === order.length - 1}
+                  onClick={() => {
+                    swap(i, i + 1)
+                  }}
+                >
+                  Down
+                </Button>
+                <Button
+                  aria-label={`Unequip ${name}`}
+                  disabled={saving}
+                  onClick={() => {
+                    onSave({ order: order.filter((o) => o !== id) })
+                  }}
+                >
+                  Unequip
+                </Button>
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      {order.length === 0 && <p className={styles.muted}>No orbs: equip a portal below.</p>}
+      <ul aria-label="In the collection only" className={styles.list}>
+        {rest.map((p) => (
+          <li key={p.id}>
+            <span>{p.name}</span>
+            {p.on ? (
+              <Button
+                aria-label={`Equip ${p.name}`}
+                disabled={saving || full}
+                onClick={() => {
+                  onSave({ order: [...order, p.id] })
+                }}
+              >
+                Equip
+              </Button>
+            ) : (
+              <span className={styles.muted}>Off</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {full && rest.some((p) => p.on) && (
+        <p className={styles.muted}>The belt is full: raise the limit or unequip one first.</p>
+      )}
+    </div>
   )
 }
 

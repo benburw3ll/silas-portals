@@ -29,6 +29,16 @@ export { Button, type ButtonProps } from './components/Button.tsx'
 export { Card, type CardProps } from './components/Card.tsx'
 export { Chip, type ChipProps } from './components/Chip.tsx'
 export { Dial, type DialProps } from './components/Dial.tsx'
+export {
+  Glance,
+  GlanceDue,
+  GlanceGraph,
+  GlanceLine,
+  GlanceStill,
+  type GlanceProps,
+  type GlanceRect,
+} from './components/glance/Glance.tsx'
+export { GLANCE_STATE_WORD, glanceStateOf, type GlanceState } from './components/glance/state.ts'
 export { LockPin, type LockPinProps } from './components/LockPin.tsx'
 export { ProgressBar, type ProgressBarProps } from './components/ProgressBar.tsx'
 export { Slider, type SliderProps } from './components/Slider.tsx'
