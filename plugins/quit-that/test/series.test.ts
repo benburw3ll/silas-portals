@@ -40,7 +40,7 @@ function setup() {
 }
 
 describe('a habit whose limit counts the amount', () => {
-  it('averages the day totals, so the trend runs toward the goal in its unit', () => {
+  it('charts and averages the day totals, so the bars and the trend are in its unit', () => {
     const rows: DayRow[] = ['2026-03-01', '2026-03-02', '2026-03-03'].map((day) => ({
       day,
       had: 1,
@@ -48,10 +48,10 @@ describe('a habit whose limit counts the amount', () => {
       limit: 5,
       total: 2.5,
     }))
-    expect(seriesDays(rows, '2026-03-01', 3).map((d) => [d.had, d.avg7])).toEqual([
-      [1, null],
-      [1, null],
-      [1, 2.5],
+    expect(seriesDays(rows, '2026-03-01', 3).map((d) => [d.had, d.total, d.avg7])).toEqual([
+      [1, 2.5, null],
+      [1, 2.5, null],
+      [1, 2.5, 2.5],
     ])
   })
 })

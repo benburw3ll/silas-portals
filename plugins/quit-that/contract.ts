@@ -302,7 +302,9 @@ export const Series = z.object({
       had: Count.nullable(),
       waited: Count.nullable(),
       limit: Count.nullable(),
-      /** The mean of `had` over this day and the 6 before it; null with under 3 such days. */
+      /** The day's total: the amount when the limit counts it (#443), else the uses; null when empty. */
+      total: z.number().min(0).nullable(),
+      /** The mean of `total` over this day and the 6 before it; null with under 3 such days. */
       avg7: z.number().nullable(),
     }),
   ),

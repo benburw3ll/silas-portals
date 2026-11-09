@@ -1,5 +1,5 @@
 // Quit That's Graphs view for one habit, opened from its card (quit-that.series): 30 or 90 days of
-// uses a day as bars, with the plan's limit as steps and the 7-day average as a line; the trend to
+// uses a day (the amount, when the limit counts it) as bars, with the plan's limit as steps and the 7-day average as a line; the trend to
 // the goal in one line; the hours of the owner's day uses and waits come at; and "Compare habits"
 // (off by default, never saved): every habit's 7-day average on one scale, each named. Inline SVG
 // at 100% width, so the 340 px frame sets the width; colours are the design system's tokens.
@@ -148,20 +148,20 @@ function summary(s: SeriesData): string {
   if (shown.length === 0) return 'Nothing logged in this range yet.'
   const had = shown.reduce((n, d) => n + (d.had ?? 0), 0)
   const waited = shown.reduce((n, d) => n + (d.waited ?? 0), 0)
-  const over = shown.filter((d) => d.limit !== null && (d.had ?? 0) > d.limit).length
+  const over = shown.filter((d) => d.limit !== null && (d.total ?? 0) > d.limit).length
   const tracked = counted(shown.length, 'day')
   return `${tracked} tracked: ${counted(had, 'use')}, ${counted(waited, 'urge')} waited out, over the limit on ${counted(over, 'day')}.`
 }
 
-/** A day's bar tone, as the row's 14 bars have it. */
+/** A day's bar tone, as the row's 14 bars have it: its total against the limit. */
 const toneOf = (d: SeriesDay, today: boolean) =>
-  today ? 'info' : d.limit === null ? 'neutral' : (d.had ?? 0) > d.limit ? 'bad' : 'good'
+  today ? 'info' : d.limit === null ? 'neutral' : (d.total ?? 0) > d.limit ? 'bad' : 'good'
 
 function DayChart({ name, data }: { name: string; data: SeriesData }) {
   const { days } = data
   const n = days.length
   const top = Math.ceil(
-    Math.max(1, ...days.map((d) => Math.max(d.had ?? 0, d.limit ?? 0, d.avg7 ?? 0))),
+    Math.max(1, ...days.map((d) => Math.max(d.total ?? 0, d.limit ?? 0, d.avg7 ?? 0))),
   )
   const slot = PLOT_W / Math.max(1, n)
   const barW = Math.max(1, slot * 0.7)
@@ -194,8 +194,8 @@ function DayChart({ name, data }: { name: string; data: SeriesData }) {
         </Label>
         <g data-testid="graph-bars">
           {days.map((d, i) => {
-            const h = d.had === null ? 1 : Math.max(1, (d.had / top) * PLOT_H)
-            const tone = d.had === null ? null : toneOf(d, i === n - 1)
+            const h = d.total === null ? 1 : Math.max(1, (d.total / top) * PLOT_H)
+            const tone = d.total === null ? null : toneOf(d, i === n - 1)
             const of = d.limit === null ? '' : ` of ${String(d.limit)}`
             return (
               <rect
@@ -207,7 +207,7 @@ function DayChart({ name, data }: { name: string; data: SeriesData }) {
                 height={h}
                 fill={tone === null ? 'var(--wb-chart-empty)' : `var(--wb-tone-${tone})`}
               >
-                <title>{`${shortDay(d.day)}: ${d.had === null ? 'not tracked yet' : String(d.had)}${of}`}</title>
+                <title>{`${shortDay(d.day)}: ${d.total === null ? 'not tracked yet' : perDay(d.total)}${of}`}</title>
               </rect>
             )
           })}

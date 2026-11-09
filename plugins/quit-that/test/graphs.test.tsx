@@ -53,9 +53,9 @@ const board = () => ({
 function makeSeries(habitId: string, n: number, falling = true): z.input<typeof Series> {
   const days = Array.from({ length: n }, (_, i) => {
     const day = addDays(TODAY, i - (n - 1))
-    if (i < 5) return { day, had: null, waited: null, limit: null, avg7: null }
+    if (i < 5) return { day, had: null, waited: null, limit: null, total: null, avg7: null }
     const had = falling ? Math.max(0, 6 - Math.floor((i - 5) / 5)) : 3
-    return { day, had, waited: i % 2, limit: 4, avg7: i < 7 ? null : had + 0.5 }
+    return { day, had, waited: i % 2, limit: 4, total: had, avg7: i < 7 ? null : had + 0.5 }
   })
   const hadHours = Array.from({ length: 24 }, (_, h) => (h === 21 ? 5 : h === 9 ? 2 : 0))
   const waitedHours = Array.from({ length: 24 }, (_, h) => (h === 8 ? 3 : 0))

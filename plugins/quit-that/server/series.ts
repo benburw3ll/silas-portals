@@ -48,7 +48,7 @@ export function seriesDays(
 ): SeriesDay[] {
   const days = rows.map((r, i): SeriesDay => {
     if (r.day < createdDay) {
-      return { day: r.day, had: null, waited: null, limit: r.limit, avg7: null }
+      return { day: r.day, had: null, waited: null, limit: r.limit, total: null, avg7: null }
     }
     const week = rows
       .slice(Math.max(0, i - (AVG_DAYS - 1)), i + 1)
@@ -57,7 +57,8 @@ export function seriesDays(
       week.length < MIN_DAYS_FOR_AVERAGE
         ? null
         : week.reduce((sum, w) => sum + (w.total ?? w.had), 0) / week.length
-    return { day: r.day, had: r.had, waited: r.waited, limit: r.limit, avg7 }
+    const total = r.total ?? r.had
+    return { day: r.day, had: r.had, waited: r.waited, limit: r.limit, total, avg7 }
   })
   return days.slice(-count)
 }
