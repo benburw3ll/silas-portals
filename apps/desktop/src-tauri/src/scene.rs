@@ -67,6 +67,11 @@ struct State {
     focus_keys: bool,
     /// The in-gate hub is open; true in its fallback form (the whole work area).
     in_gate: Option<bool>,
+    /// The in-gate hub was entered from the keyboard while the scene had it, so it takes the
+    /// keyboard when shown (#393), and gives it back to the scene when it leaves with it.
+    hub_keys: bool,
+    /// The in-gate hub took the keyboard when shown.
+    hub_keys_held: bool,
     /// Which scene window is the current one (one more per open), and the last one ready.
     instance: u64,
     ready: u64,
@@ -543,7 +548,12 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
 
 /// Opens the in-gate hub on a hub page, inside the ring (or over the work area for a page in its
 /// fallback form), or leaves (None). Not on the main thread.
-pub fn enter(app: &AppHandle, page: Option<&str>, fallback: bool) -> Result<(), String> {
+pub fn enter(
+    app: &AppHandle,
+    page: Option<&str>,
+    fallback: bool,
+    keyboard: bool,
+) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let Some(page) = page else {
         leave(app);
@@ -559,10 +569,12 @@ pub fn enter(app: &AppHandle, page: Option<&str>, fallback: bool) -> Result<(), 
         return Err("the hub is open in its own window".into());
     }
     leave(app);
+    let keys = keyboard && has_foreground(app.get_webview_window(SCENE));
     let core = windows::core(app).ok_or("core is down")?;
     let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
     let minted = core.mint("window:hub", &["admin"])?;
-    let url = WebviewUrl::App(format!("hub.html#/{page}").into());
+    // The interior mode (#393): the same pages, one column inside the ring.
+    let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
         .title("Silas Portals")
         .decorations(false)
@@ -581,7 +593,12 @@ pub fn enter(app: &AppHandle, page: Option<&str>, fallback: bool) -> Result<(), 
         .map_err(|e| e.to_string())?
         .build()
         .map_err(|e| e.to_string())?;
-    state(app).in_gate = Some(fallback);
+    {
+        let mut s = state(app);
+        s.in_gate = Some(fallback);
+        s.hub_keys = keys;
+        s.hub_keys_held = false;
+    }
     windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
@@ -611,9 +628,29 @@ pub fn enter(app: &AppHandle, page: Option<&str>, fallback: bool) -> Result<(), 
 }
 
 fn show_hub(app: &AppHandle, w: &WebviewWindow) {
-    if hub_in_gate(app) && !windows::hidden(app) {
-        win::subclass::show_no_activate(hwnd(w));
+    if windows::hidden(app) {
+        return;
     }
+    let keys = {
+        let mut s = state(app);
+        if s.in_gate.is_none() {
+            return;
+        }
+        std::mem::take(&mut s.hub_keys)
+    };
+    let h = hwnd(w);
+    // Entered from the keyboard: the hub takes it, and its page puts it on the navigation; but
+    // only while the scene still has it, so it is never taken from another app meanwhile.
+    if keys && has_foreground(app.get_webview_window(SCENE)) {
+        let mut s = state(app);
+        s.hub_keys_held = s.in_gate.is_some();
+        drop(s);
+        if on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
+            return;
+        }
+        warn!("in-gate hub: could not take the keyboard");
+    }
+    win::subclass::show_no_activate(h);
 }
 
 fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, fallback: bool) {
@@ -642,11 +679,26 @@ fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, 
 
 /// Closes the in-gate hub (its token goes with it) and puts the ring back. Not on the main thread.
 pub fn leave(app: &AppHandle) {
-    if state(app).in_gate.take().is_none() {
-        return;
-    }
-    windows::close_and_wait(app, app.get_webview_window(HUB).into_iter().collect());
+    let held = {
+        let mut s = state(app);
+        if s.in_gate.take().is_none() {
+            return;
+        }
+        s.hub_keys = false;
+        std::mem::take(&mut s.hub_keys_held)
+    };
+    let hub = app.get_webview_window(HUB);
+    // Left with the keyboard (Escape, the close control): it goes back to the scene, whose page
+    // puts it on the gate's control; left by clicking another app, the keyboard stays there.
+    let back = held && has_foreground(hub.clone());
+    windows::close_and_wait(app, hub.into_iter().collect());
     apply(app);
+    if back && let Some(scene) = app.get_webview_window(SCENE) {
+        let h = hwnd(&scene);
+        if on_main(app, move || win::focus::force_foreground(h)) != Some(true) {
+            warn!("scene: could not give the keyboard back to the scene");
+        }
+    }
 }
 
 // For the self-test (selftest.rs).
@@ -655,6 +707,11 @@ pub fn leave(app: &AppHandle) {
 pub fn ready(app: &AppHandle) -> bool {
     let s = state(app);
     s.on && s.instance > 0 && s.ready == s.instance
+}
+
+/// How much the gate grows on entry, as core's settings say (clamped to 1.5 when read).
+pub fn entry_scale(app: &AppHandle) -> f64 {
+    state(app).settings.entry_scale
 }
 
 /// This run is in scene mode, as core said at its last start.
@@ -769,9 +826,10 @@ pub async fn scene_enter(
     window: WebviewWindow,
     page: Option<String>,
     fallback: bool,
+    keyboard: Option<bool>,
 ) -> Result<(), String> {
     scene_label(&window)?;
-    enter(&app, page.as_deref(), fallback)
+    enter(&app, page.as_deref(), fallback, keyboard.unwrap_or(false))
 }
 
 /// The hub page's Escape and close control: leaves the gate when this is the in-gate hub, and

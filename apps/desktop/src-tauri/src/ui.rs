@@ -42,6 +42,14 @@ fn pages() -> &'static Mutex<HashMap<String, Served>> {
 }
 
 /// The page a window was given last: core's, or the fallback (the self-test checks it).
+/// Forgets which page a window was given, so the self-test can wait for the next one.
+pub fn forget(label: &str) {
+    pages()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
+}
+
 pub fn served(label: &str) -> Option<Served> {
     pages()
         .lock()

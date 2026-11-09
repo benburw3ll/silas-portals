@@ -315,6 +315,46 @@ test('an orb opens its focus view, whose body works and Escape closes (#392)', a
   expect(focus.isClosed()).toBe(true)
 })
 
+test('the gate opens the hub inside it, every page works, and Escape leaves to the same belt (#393)', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/scene.html')
+  const orbs = page.locator('button[aria-pressed]')
+  await expect(orbs.first()).toBeVisible()
+  const before = await orbs.count()
+  // The in-gate hub's window gets the same boot the fixture gave this one.
+  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
+  await context.addInitScript((b) => {
+    ;(window as { __WB__?: unknown }).__WB__ = b
+  }, boot)
+  // Outside the app the scene opens the in-gate hub's page in a window of its own.
+  await page.keyboard.press('Tab')
+  const [hub] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')])
+  expect(new URL(hub.url()).hash).toBe('#/widgets?scene=1')
+  await expect(hub.getByRole('heading', { name: 'Overlord Watchtower' })).toBeVisible()
+  const nav = hub.getByRole('navigation', { name: 'Hub pages' })
+  // The keyboard lands on the hub's navigation.
+  await expect(nav.getByRole('link', { name: 'Widgets' })).toBeFocused()
+  for (const label of ['Usage', 'Automations', /^Assistant/, 'Design', 'Settings', 'Widgets']) {
+    const link = nav.getByRole('link', { name: label })
+    await link.click()
+    await expect(link).toHaveAttribute('aria-current', 'page')
+    expect(new URL(hub.url()).hash).toMatch(/\?scene=1$/)
+  }
+  await nav.getByRole('link', { name: 'Settings' }).click()
+  await hub.getByLabel('Time zone').fill('Etc/UTC')
+  await hub.getByRole('button', { name: 'Save' }).click()
+  await expect(hub.getByText('Saved.')).toBeVisible()
+  // Escape leaves: the hub's window closes, and the scene's belt is as it was.
+  await nav.getByRole('link', { name: 'Settings' }).focus()
+  const closed = hub.waitForEvent('close')
+  await hub.keyboard.press('Escape').catch(() => undefined)
+  await closed
+  await expect(orbs).toHaveCount(before)
+  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
+})
+
 test('an unknown widget says so', async ({ page }) => {
   await page.goto('/widget.html#/nope')
   await expect(page.getByRole('alert')).toContainText('No widget called')

@@ -1,7 +1,8 @@
 // The hub window: one page per hash route, so the shell opens hub.html and links work without
 // a server-side router.
 import { Gallery } from '@silas/ui/gallery'
-import { useEffect, useState } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { useEffect, useRef, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
@@ -73,12 +74,31 @@ export function TelegramNotice() {
 }
 
 const pageFromHash = (): PageId => {
-  const id = location.hash.replace(/^#\/?/, '')
+  const id = location.hash.replace(/^#\/?/, '').replace(/\?.*$/, '')
   return Object.hasOwn(PAGES, id) ? (id as PageId) : 'widgets'
 }
 
-export function Hub() {
+/** The in-gate hub's name for the place (#393); the word "hub" stays everywhere else. */
+export const SCENE_HEADING = 'Overlord Watchtower'
+
+/** `hub.html#/<page>?scene=1`: the hub opened inside the scene's gate (ADR-0030, #393). */
+export const sceneFromHash = (hash: string): boolean =>
+  new URLSearchParams(hash.replace(/^[^?]*\??/, '')).get('scene') === '1'
+
+/** Leaves the gate: the shell closes the in-gate hub; outside the app, the scene page's window. */
+function leave() {
+  if (!isTauri()) {
+    if (window.opener !== null) window.close()
+    return
+  }
+  invoke('hub_leave').catch((err: unknown) => {
+    console.error('The shell refused hub_leave', err)
+  })
+}
+
+export function Hub({ scene = false }: { scene?: boolean }) {
   const [page, setPage] = useState<PageId>(pageFromHash)
+  const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     const onHash = () => {
       setPage(pageFromHash())
@@ -88,14 +108,44 @@ export function Hub() {
       window.removeEventListener('hashchange', onHash)
     }
   }, [])
+  // Inside the gate: the focus starts on the navigation, and Escape anywhere leaves.
+  useEffect(() => {
+    if (!scene) return
+    nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      // Not from a field, where Escape may mean "undo my typing": its value must not be lost.
+      const t = e.target
+      const field =
+        t instanceof HTMLElement &&
+        (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+      if (e.key === 'Escape' && !e.defaultPrevented && !field) leave()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [scene])
   const { Page } = PAGES[page]
   return (
-    <div className={styles.hub}>
+    <div className={styles.hub} data-scene={scene ? '' : undefined}>
       <header className={styles.top}>
-        <span className={styles.brand}>Silas Portals</span>
-        <nav className={styles.nav} aria-label="Hub pages">
+        {scene ? (
+          <h1 className={styles.brand}>{SCENE_HEADING}</h1>
+        ) : (
+          <span className={styles.brand}>Silas Portals</span>
+        )}
+        {scene && (
+          <button type="button" className={styles.leave} onClick={leave} aria-label="Leave the hub">
+            ×
+          </button>
+        )}
+        <nav ref={nav} className={styles.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
-            <a key={id} href={`#/${id}`} aria-current={id === page ? 'page' : undefined}>
+            <a
+              key={id}
+              href={scene ? `#/${id}?scene=1` : `#/${id}`}
+              aria-current={id === page ? 'page' : undefined}
+            >
               {label}
               {id === 'assistant' && <WaitingCount />}
             </a>
@@ -104,7 +154,10 @@ export function Hub() {
         <Build />
       </header>
       <TelegramNotice />
-      <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
+      <main
+        className={page === 'gallery' && !scene ? undefined : styles.main}
+        data-wb-family="glass"
+      >
         <Page />
       </main>
     </div>

@@ -3,6 +3,7 @@ import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KNOWN_KEY } from './arrival.ts'
+import { SWELL_MS } from './entry.ts'
 import { fallbackRects, HOVER_MS, Scene } from './Scene.tsx'
 import { IDS, sceneCore } from './testing.ts'
 
@@ -60,7 +61,7 @@ describe('the scene (#390)', () => {
     })
     // The entry control is a real, named button.
     fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
-    expect(shell.enter).toHaveBeenCalledWith('widgets')
+    expect(shell.enter).toHaveBeenCalledWith('widgets', false)
     // An orb asks the shell for its focus view.
     fireEvent.click(nth(orbs(), 1))
     expect(shell.focus).toHaveBeenCalledWith('portal-b')
@@ -212,5 +213,34 @@ describe('the scene dressed (#394)', () => {
     })
     expect(art('gate.ring')).not.toBe(null)
     expect(art('gate.bench')).toBe(null)
+  })
+
+  it('swells to the cap, enters from the keyboard and gives the focus back on leaving (#393)', async () => {
+    stubMotion(false)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { client } = sceneCore()
+    const idle = fallbackRects(1000, 800, 6)
+    const big = { ...idle.gate, width: idle.gate.width * 3, height: idle.gate.height * 3 }
+    const shell = { focus: vi.fn(), enter: vi.fn() }
+    const view = (inGate: boolean) => (
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        <Scene rects={{ ...idle, entered: big, inGate }} shell={shell} />
+      </CoreProvider>
+    )
+    const { rerender } = render(view(false))
+    const control = screen.getByRole('button', { name: 'Open the hub' })
+    fireEvent.keyDown(control, { key: 'Enter' })
+    fireEvent.click(control)
+    // An entered size over the hard maximum still swells only 1.5 times.
+    const gate = screen.getByRole('region', { name: 'The gate' })
+    expect(gate.style.transform).toBe('scale(1.5)')
+    expect(shell.enter).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(SWELL_MS)
+    expect(shell.enter).toHaveBeenCalledWith('widgets', true)
+    rerender(view(true))
+    control.blur()
+    rerender(view(false))
+    expect(document.activeElement).toBe(control)
+    vi.useRealTimers()
   })
 })
