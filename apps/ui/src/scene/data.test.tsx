@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+import { CoreProvider, createQueryClient } from '@silas/sdk/react'
+import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { STATE_WORDS, stateOf, useSceneData } from './data.ts'
+import { IDS, sceneCore } from './testing.ts'
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('the scene’s reads (#390)', () => {
+  it('lists every portal, keeps the belt to its limit, and reads nothing else', async () => {
+    const { client, calls } = sceneCore()
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        {children}
+      </CoreProvider>
+    )
+    const { result } = renderHook(() => useSceneData(), { wrapper })
+    await waitFor(() => {
+      expect(result.current.portals.map((p) => p.state.word)).toContain(STATE_WORDS.needsSetup)
+    })
+    expect(result.current.portals).toHaveLength(20)
+    expect(result.current.limit).toBe(6)
+    expect(result.current.belt.map((p) => p.id)).toEqual(IDS.slice(0, 6))
+    expect(result.current.portals.find((p) => p.id === 'portal-a')?.glyph).toBe('lamp')
+    expect(result.current.portals.find((p) => p.id === 'portal-c')?.state).toEqual({
+      word: 'Set up in the hub',
+      tone: 'warn',
+      off: false,
+    })
+    expect(new Set(calls.map((c) => c.replace(/portals\/[^/]+\//, 'portals/<id>/')))).toEqual(
+      new Set(['GET /v1/plugins', 'GET /v1/layout/scene', 'GET /v1/portals/<id>/glance/line']),
+    )
+  })
+
+  it('says Offline for every portal while core is down, and Not responding when failing', () => {
+    const line = { state: 'failing', payload: null }
+    expect(stateOf(line, false).word).toBe('Offline')
+    expect(stateOf(line, true)).toEqual({ word: 'Not responding', tone: 'bad', off: false })
+  })
+})
