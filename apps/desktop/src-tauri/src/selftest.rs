@@ -957,6 +957,7 @@ fn scene_fallback(app: &AppHandle) -> Value {
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     let page_back = back.is_some() && ui::served(SCENE) == Some(Served::Core);
     // Core is back: the hub follows, with core's page.
+    ui::forget(HUB);
     let hub_follows = page_back
         && scene::enter(app, Some("widgets"), false, false).is_ok()
         && wait_served(HUB, Served::Core);
@@ -988,6 +989,7 @@ fn within(a: Rect, b: Rect) -> bool {
 /// idle and stays in the work area; the in-gate hub is inside the entered ring with its region;
 /// leaving closes it; the tray's "Open hub" opens the plain hub window, never an in-gate one.
 fn entry_cap_check(app: &AppHandle) -> Value {
+    ui::forget(HUB);
     let entered_ok = scene::enter(app, Some("widgets"), false, false).is_ok();
     let shown = entered_ok && wait_served(HUB, Served::Core);
     sleep(Duration::from_millis(500));
@@ -1008,13 +1010,16 @@ fn entry_cap_check(app: &AppHandle) -> Value {
     let closed = app.get_webview_window(HUB).is_none() && !scene::hub_in_gate(app);
     // The way back: the tray's hub is the plain window, closing an in-gate one first.
     let _ = scene::enter(app, Some("widgets"), false, false);
+    let _ = wait_served(HUB, Served::Core);
+    ui::forget(HUB);
     windows::open_hub_focused(app, false);
-    let t = Instant::now();
-    while scene::hub_in_gate(app) && t.elapsed() < Duration::from_secs(10) {
-        sleep(Duration::from_millis(50));
-    }
-    sleep(Duration::from_millis(1500));
-    let plain = !scene::hub_in_gate(app) && wait_served(HUB, Served::Core);
+    // A new page load, in a window that is not the in-gate one (no scene=1 in its address).
+    let plain = wait_served(HUB, Served::Core)
+        && !scene::hub_in_gate(app)
+        && app
+            .get_webview_window(HUB)
+            .and_then(|w| w.url().ok())
+            .is_some_and(|u| !u.as_str().contains("scene=1"));
     if let Some(w) = app.get_webview_window(HUB) {
         let _ = w.destroy();
     }

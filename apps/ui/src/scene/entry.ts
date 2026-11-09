@@ -54,6 +54,13 @@ export function useEntry(
   const byKeys = useRef(false)
   const wasIn = useRef(rects.inGate)
   const [swelling, setSwelling] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current)
+    },
+    [],
+  )
 
   // Back from the hub: the keyboard's focus is on the control that entered.
   useEffect(() => {
@@ -68,6 +75,8 @@ export function useEntry(
   const onClick = () => {
     const keyboard = keys.current
     keys.current = false
+    // One entry at a time: a second click during the swell does nothing.
+    if (swelling) return
     if (rects.inGate) {
       enter(null, keyboard)
       return
@@ -78,7 +87,7 @@ export function useEntry(
       return
     }
     setSwelling(true)
-    setTimeout(() => {
+    timer.current = setTimeout(() => {
       void Promise.resolve(enter(page, keyboard)).finally(() => {
         setSwelling(false)
       })

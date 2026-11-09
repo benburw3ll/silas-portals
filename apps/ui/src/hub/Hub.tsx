@@ -113,7 +113,12 @@ export function Hub({ scene = false }: { scene?: boolean }) {
     if (!scene) return
     nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) leave()
+      // Not from a field, where Escape may mean "undo my typing": its value must not be lost.
+      const t = e.target
+      const field =
+        t instanceof HTMLElement &&
+        (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+      if (e.key === 'Escape' && !e.defaultPrevented && !field) leave()
     }
     window.addEventListener('keydown', onKey)
     return () => {

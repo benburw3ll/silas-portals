@@ -315,7 +315,7 @@ test('an orb opens its focus view, whose body works and Escape closes (#392)', a
   expect(focus.isClosed()).toBe(true)
 })
 
-test('the gate opens the hub inside it, every page works, and Escape leaves (#393)', async ({
+test('the gate opens the hub inside it, every page works, and Escape leaves to the same belt (#393)', async ({
   page,
   context,
 }) => {

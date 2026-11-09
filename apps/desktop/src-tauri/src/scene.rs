@@ -597,6 +597,7 @@ pub fn enter(
         let mut s = state(app);
         s.in_gate = Some(fallback);
         s.hub_keys = keys;
+        s.hub_keys_held = false;
     }
     windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
@@ -627,13 +628,23 @@ pub fn enter(
 }
 
 fn show_hub(app: &AppHandle, w: &WebviewWindow) {
-    if !hub_in_gate(app) || windows::hidden(app) {
+    if windows::hidden(app) {
         return;
     }
+    let keys = {
+        let mut s = state(app);
+        if s.in_gate.is_none() {
+            return;
+        }
+        std::mem::take(&mut s.hub_keys)
+    };
     let h = hwnd(w);
-    // Entered from the keyboard: the hub takes it, and its page puts it on the navigation.
-    if std::mem::take(&mut state(app).hub_keys) {
-        state(app).hub_keys_held = true;
+    // Entered from the keyboard: the hub takes it, and its page puts it on the navigation; but
+    // only while the scene still has it, so it is never taken from another app meanwhile.
+    if keys && has_foreground(app.get_webview_window(SCENE)) {
+        let mut s = state(app);
+        s.hub_keys_held = s.in_gate.is_some();
+        drop(s);
         if on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
             return;
         }
