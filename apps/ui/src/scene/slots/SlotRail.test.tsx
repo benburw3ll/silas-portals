@@ -32,9 +32,9 @@ function fakeCore() {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const res = await mock.fetch(input, init) // offline when the mock is down
     const path = new URL(input instanceof Request ? input.url : input).pathname
     reads.push(path)
+    const res = await mock.fetch(input, init) // offline when the mock is down
     if (path === '/v1/plugins') return json({ plugins })
     if (path === '/v1/portals/zorbulon/glance/next') {
       const updatedAt = '2026-01-01T12:00:00.000Z'
@@ -78,14 +78,22 @@ describe('SlotRail', () => {
   })
 
   it('fetches a view again on its core.glanceChanged, and a new portal fills no slot', async () => {
-    const { mock, core, plugins, due } = fakeCore()
+    const { mock, core, plugins, due, reads } = fakeCore()
     const views = [{ portal: 'zorbulon', view: 'next' }, null, null]
-    render(<SlotRail rects={RECTS} slots={{ count: 3, views }} core={core} />)
+    const { unmount } = render(<SlotRail rects={RECTS} slots={{ count: 3, views }} core={core} />)
     await screen.findByText('Polish the Zorbulon')
+    // The page opens again with a portal added to the list core runs: it reads it, fills nothing.
+    unmount()
     plugins.push({
       id: 'quibble',
       name: 'Invented Portal',
       scene: { glance: [{ id: 'next', shape: 'due' }] },
+    })
+    const listed = reads.filter((p) => p === '/v1/plugins').length
+    render(<SlotRail rects={RECTS} slots={{ count: 3, views }} core={core} />)
+    await screen.findByText('Polish the Zorbulon')
+    await waitFor(() => {
+      expect(reads.filter((p) => p === '/v1/plugins').length).toBe(listed + 1)
     })
     due.title = 'Wax the Zorbulon'
     act(() => {
@@ -111,6 +119,7 @@ describe('SlotRail', () => {
     expect(slot(1)?.textContent).toBe('1Choose in the hub')
     expect(slot(2)?.textContent).toContain('Polish the Zorbulon')
     // The same view in another slot: nothing fetched again.
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(reads.length).toBe(before)
     rerender(<SlotRail rects={RECTS} slots={{ count: 3, views: [null, null, null] }} core={core} />)
     expect(document.body.textContent).not.toContain('Zorbulon')

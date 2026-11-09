@@ -98,7 +98,8 @@ export function useSlotViews(
         live.current.delete(key)
       }
     }
-    const put = (key: string, entry: Entry) => {
+    const latest = new Map<string, number>()
+    const putEntry = (key: string, entry: Entry) => {
       if (stopped) {
         revoke(entry.src)
         return
@@ -111,6 +112,13 @@ export function useSlotViews(
     const fetchOne = async (key: string) => {
       const slash = key.indexOf('/')
       const v = { portal: key.slice(0, slash), view: key.slice(slash + 1) }
+      // Only the latest read of a view lands: an older answer arriving late is dropped.
+      const seq = (latest.get(key) ?? 0) + 1
+      latest.set(key, seq)
+      const put = (k: string, entry: Entry) => {
+        if (latest.get(k) === seq) putEntry(k, entry)
+        else revoke(entry.src)
+      }
       try {
         const answer = await core.client.request('GET', glancePath(v), Answer)
         let src: string | null = null
@@ -150,10 +158,17 @@ export function useSlotViews(
       const key = keyOf(changed.data)
       if (chosen.includes(key)) void fetchOne(key)
     })
+    // Core restarted (a portal switch restarts it): read everything again once it's back.
+    let opened = core.client.events.status === 'open'
+    const unwatch = core.client.events.onStatus((status) => {
+      if (status === 'open' && opened) all()
+      if (status === 'open') opened = true
+    })
     const poll = setInterval(all, SLOT_POLL_MS)
     return () => {
       stopped = true
       unsubscribe()
+      unwatch()
       clearInterval(poll)
     }
   }, [core, wanted])
@@ -172,8 +187,12 @@ export function useSlotViews(
     const plugin = plugins?.find((p) => p.id === v.portal)
     const name = plugin?.name ?? v.portal
     const entry = entries.get(keyOf(v))
-    // Off: core doesn't run it (missing from /v1/plugins, or the glance route says not found).
-    if (entry?.missing === true || (plugins !== null && plugin === undefined && !entry?.offline)) {
+    // Off: the glance route says core doesn't run it, or it's missing from /v1/plugins and has no
+    // answer yet. An answer from the glance route wins over an older plugin list.
+    if (
+      entry?.missing === true ||
+      (plugins !== null && plugin === undefined && entry === undefined)
+    ) {
       return { kind: 'off', name }
     }
     if (entry === undefined) return { kind: 'loading', name }
