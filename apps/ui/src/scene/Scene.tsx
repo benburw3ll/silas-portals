@@ -256,11 +256,15 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         aria-label="The gate"
         data-entered={rects.inGate}
       >
-        <Wall glow={glow} />
+        {/* The scene's window is the work area, so its left and bottom are the wall's anchor. */}
+        <Wall glow={glow} anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }} />
         <Background />
         <Ring />
-        {/* Plain while the gate says offline or failing, and while a hub page is inside it. */}
-        {gateState === null && !rects.inGate && <Bench busy={busy} />}
+        {/* Plain while the gate says offline or failing; hidden while a hub page or a body is
+            inside the ring. */}
+        {gateState === null && (
+          <Bench busy={busy} inside={rects.inGate || rects.focusOpen !== null} />
+        )}
         {gateState !== null && (
           <span className={styles.gateState} role="status">
             {gateState}

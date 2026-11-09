@@ -199,20 +199,44 @@ describe('the scene dressed (#394)', () => {
     },
   )
 
-  it('draws no bench while a hub page is inside the gate', async () => {
+  it.each([
+    ['a hub page', { inGate: true }],
+    ['a body', { focusOpen: IDS[0] ?? 'zorbulon' }],
+  ])('hides the idle figure while %s is inside the ring, and shows it after', async (_, inside) => {
     stubMotion(false)
     const { client } = sceneCore()
-    const rects = { ...fallbackRects(1000, 800, 6), inGate: true }
-    render(
+    const idle = fallbackRects(1000, 800, 6)
+    const shell = { focus: vi.fn(), enter: vi.fn() }
+    const view = (rects: typeof idle) => (
       <CoreProvider client={client} queryClient={createQueryClient()}>
-        <Scene rects={rects} shell={{ focus: vi.fn(), enter: vi.fn() }} />
-      </CoreProvider>,
+        <Scene rects={rects} shell={shell} />
+      </CoreProvider>
     )
+    const { rerender } = render(view({ ...idle, ...inside }))
     await waitFor(() => {
       expect(orbs().length).toBeGreaterThan(0)
     })
     expect(art('gate.ring')).not.toBe(null)
     expect(art('gate.bench')).toBe(null)
+    rerender(view(idle))
+    expect(art('gate.bench')).not.toBe(null)
+  })
+
+  it('anchors the wall to the work area: the gate box from its left and bottom', async () => {
+    stubMotion(false)
+    const { client } = sceneCore()
+    const rects = fallbackRects(1000, innerHeight, 6)
+    render(
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        <Scene rects={rects} shell={{ focus: vi.fn(), enter: vi.fn() }} />
+      </CoreProvider>,
+    )
+    const wall = art('gate.wall')
+    if (!(wall instanceof HTMLElement)) throw new Error('no wall')
+    // From the gate's padding box, inside its 14 px border.
+    expect(wall.style.left).toBe(`${String(-rects.gate.x - 14)}px`)
+    // fallbackRects puts the gate 24 px above the window's bottom.
+    expect(wall.style.bottom).toBe('-38px')
   })
 
   it('swells to the cap, enters from the keyboard and gives the focus back on leaving (#393)', async () => {

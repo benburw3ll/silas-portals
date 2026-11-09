@@ -1,13 +1,18 @@
 /* The scene's art (#394). Its colours live here as the art tokens, on top of the glass tokens, so
    O8's themes (#91, #94) can replace them; nothing outside packages/ui/src/art draws with them.
-   Motion is a transform only, at 30 fps (steps), and only on the field. */
+   Motion is a transform or an opacity only, at 30 fps (steps), and only on the field. */
 .background,
 .ring,
 .wall,
 .bench,
 .sphere,
 .frame,
-.frameLarge {
+.frameLarge,
+.layer,
+.wallImage,
+.figureImage,
+.sphereImage,
+.nine {
   --wb-art-iron: #18141d;
   --wb-art-iron-edge: #2d2533;
   --wb-art-brass: #a8834a;
@@ -263,9 +268,123 @@
   border-width: 0 2px 2px 0;
 }
 
+/* The image layers (#435), cut from the owner's renders (layers.ts). */
+.layer,
+.wallImage,
+.figureImage,
+.sphereImage,
+.nine {
+  user-select: none;
+}
+
+/* The ring and the field fill the ring's box: the gate's rect and its 14 px border. */
+.layer {
+  position: absolute;
+  inset: -14px;
+  width: calc(100% + 28px);
+  height: calc(100% + 28px);
+}
+
+/* An opaque disc under the pulsing field, within the ring's inner edge (0.8 of its radius), so
+   the desktop never shows through the ring at the pulse's low end. */
+.fieldBack {
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--wb-art-iron) 0 84%, transparent 85%);
+}
+
+.pulse,
+.pulseStill {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The one animated layer: a slow opacity pulse, 6 s each way in 180 steps (30 a second, #163). */
+.pulse {
+  animation: pulse 6s steps(180) infinite alternate;
+}
+
+[data-entered='true'] .pulse {
+  scale: 1.04;
+  transition: scale 600ms ease-out;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 0.78;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Behind the ring (WALL_HEIGHT of the gate's box), from the work area's left and bottom when
+   the page gives them (inline), else just left of the gate. */
+.wallImage {
+  position: absolute;
+  z-index: -1;
+  right: 55%;
+  bottom: -14px;
+  width: auto;
+  height: 130%;
+}
+
+.wallImage[data-glow='true'] {
+  filter: brightness(1.3) saturate(1.15);
+}
+
+/* Centred in the ring's inside, FIGURE_WIDTH of the gate's box. */
+.figureImage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 60%;
+  translate: -50% -50%;
+  overflow: visible;
+}
+
+.figureImage[data-busy='true'] {
+  filter: brightness(1.15) saturate(1.1);
+}
+
+.figureWord {
+  fill: var(--wb-art-brass-light);
+  font-family: var(--wb-font-ui);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.sphereImage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.sphereGlass {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.nine {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.probe {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .field,
-  [data-entered='true'] .field {
+  [data-entered='true'] .field,
+  .pulse,
+  [data-entered='true'] .pulse {
     animation: none;
     transition: none;
   }

@@ -1,25 +1,30 @@
 // The scene's art slots (#394), the one place art is declared: each named slot has a default
-// component (this issue's art) and a still for when nothing may move. O8's themes (#91) and the
-// portals' art (#94) replace them through ArtSlotsContext. Only the scene page and its slot frames
-// read them; widget bodies, stills, graphs, fields, confirmations and state words get no art.
+// component (the image layers cut from the owner's renders, #435) and a still for when nothing may
+// move; each image part draws its vector part as a still if its image cannot load. O8's themes
+// (#91) and the portals' art (#94) replace them through ArtSlotsContext. Only the scene page and
+// its slot frames read them; widget bodies, stills, graphs, fields, confirmations and state words
+// get no art.
 import { createContext, createElement, useContext, type ComponentType, type ReactNode } from 'react'
 import { useArtMotion } from './motion.ts'
 import {
-  Bench,
-  FocusFrame,
-  GateBackground,
-  GateRing,
-  GateWall,
-  OrbSphere,
-  SlotFrame,
+  FigureImage,
+  FocusFrameImage,
+  GateFieldImage,
+  GateRingImage,
+  GateWallImage,
+  OrbSphereImage,
+  SlotFrameImage,
   type StillProps,
+  type WallAnchor,
 } from './parts.tsx'
 
 export interface ArtSlotProps {
   'gate.background': object
   'gate.ring': object
-  'gate.wall': { glow?: boolean }
-  'gate.bench': { busy?: boolean }
+  /** `anchor`: the gate's box from the work area's left and bottom edges, in logical px. */
+  'gate.wall': { glow?: boolean; anchor?: WallAnchor }
+  /** `inside`: a body or the hub is inside the ring, so the idle figure is not drawn. */
+  'gate.bench': { busy?: boolean; inside?: boolean }
   'orb.sphere': { children?: ReactNode }
   'slot.frame': object
   'focus.frame': object
@@ -46,13 +51,13 @@ const slot = <P extends object>(Part: ComponentType<P & StillProps>): ArtSlot<P>
 })
 
 export const ART_SLOTS: ArtSlots = {
-  'gate.background': slot(GateBackground),
-  'gate.ring': slot(GateRing),
-  'gate.wall': slot(GateWall),
-  'gate.bench': slot(Bench),
-  'orb.sphere': slot(OrbSphere),
-  'slot.frame': slot(SlotFrame),
-  'focus.frame': slot(FocusFrame),
+  'gate.background': slot(GateFieldImage),
+  'gate.ring': slot(GateRingImage),
+  'gate.wall': slot(GateWallImage),
+  'gate.bench': slot(FigureImage),
+  'orb.sphere': slot(OrbSphereImage),
+  'slot.frame': slot(SlotFrameImage),
+  'focus.frame': slot(FocusFrameImage),
 }
 
 export const ART_SLOT_NAMES = Object.keys(ART_SLOTS) as ArtSlotName[]
