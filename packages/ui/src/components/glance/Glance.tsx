@@ -1,0 +1,264 @@
+// The four glance renderers (#391, docs/design/desktop-scene.md section 5): one per shape, each
+// filling its slot's rect exactly in every state. They draw what they are given and fetch nothing,
+// so the scene page and the hub's preview draw a view the same way. The one control a slot may
+// carry is the urgent event's link, which calls back to whoever drew it (the scene page asks the
+// shell for the portal's focus view); nothing in a slot calls a portal.
+import type { DueGlance, GlanceShape, GraphGlance, LineGlance, StillGlance } from '@silas/sdk'
+import type { ReactNode } from 'react'
+import { cx } from '../../cx.ts'
+import { Chip } from '../Chip.tsx'
+import { Sparkline } from '../Sparkline.tsx'
+import { StaleBadge } from '../StaleBadge.tsx'
+import styles from './Glance.module.css'
+import {
+  GLANCE_STATE_TONE,
+  GLANCE_STATE_WORD,
+  stateWords,
+  URGENT_HEADLINE,
+  URGENT_LINK,
+  type GlanceState,
+} from './state.ts'
+
+/** A slot's size in logical pixels; the renderer fills it exactly. */
+export interface GlanceRect {
+  width: number
+  height: number
+}
+
+interface GlanceBase {
+  state: GlanceState
+  /** The portal's name, as the hub shows it. */
+  portalName: string
+  rect: GlanceRect
+  /** When the view's data was built; the age an offline slot shows. Null when never loaded. */
+  updatedAt: Date | null
+  /** For tests; the current time otherwise. */
+  now?: Date | undefined
+  className?: string | undefined
+}
+
+export interface GlanceLineProps extends GlanceBase {
+  payload: LineGlance | null
+}
+export interface GlanceStillProps extends GlanceBase {
+  payload: StillGlance | null
+  /** The still's image as a URL the page made (an object URL); null while there is none. */
+  src: string | null
+  /** The urgent event's "Open live view"; left out where the link can't open anything. */
+  onOpenLive?: Live
+}
+export interface GlanceGraphProps extends GlanceBase {
+  payload: GraphGlance | null
+}
+export interface GlanceDueProps extends GlanceBase {
+  payload: DueGlance | null
+  onOpenLive?: (() => void) | undefined
+}
+
+/** "3:05 PM" today, "Nov 4, 3:05 PM" another day, in this machine's zone. */
+export function glanceTime(at: Date, now: Date = new Date()): string {
+  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (at.toDateString() === now.toDateString()) return time
+  return `${at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+}
+
+/** The slot: the portal's name and the state chip on top, the shape's content under it. */
+function Frame({
+  shape,
+  base,
+  children,
+}: {
+  shape: GlanceShape
+  base: GlanceBase
+  children: ReactNode
+}) {
+  const { state, portalName, rect, updatedAt, now, className } = base
+  const word = GLANCE_STATE_WORD[state]
+  return (
+    <section
+      className={cx(styles.slot, state === 'urgent' && styles.urgent, className)}
+      style={{ width: rect.width, height: rect.height }}
+      aria-label={`${portalName}: ${word}`}
+      data-glance-shape={shape}
+      data-glance-state={state}
+    >
+      <header className={styles.top}>
+        <span className={styles.name}>{portalName}</span>
+        {state === 'offline' ? (
+          // The shared word with the age of the last data: never shown as current.
+          <StaleBadge
+            updatedAt={updatedAt}
+            staleAfterMs={0}
+            offline
+            {...(now === undefined ? {} : { now })}
+          />
+        ) : (
+          <Chip tone={GLANCE_STATE_TONE[state]} className={cx(styles.chip)}>
+            <span data-glance-tone={GLANCE_STATE_TONE[state]}>{word}</span>
+          </Chip>
+        )}
+      </header>
+      <div className={styles.body}>{children}</div>
+    </section>
+  )
+}
+
+type Live = (() => void) | undefined
+
+/**
+ * A state that isn't the view: the shape's headline and detail line in plain words, or the
+ * urgent event's plain headline, its time and the one link.
+ */
+function StateCard({
+  shape,
+  base,
+  at = null,
+  onOpenLive,
+}: {
+  shape: GlanceShape
+  base: GlanceBase
+  at?: Date | null
+  onOpenLive?: Live
+}) {
+  if (base.state === 'ready') return null
+  const { headline, detail } =
+    base.state === 'urgent'
+      ? { headline: URGENT_HEADLINE, detail: null }
+      : stateWords(base.state, shape, base.portalName)
+  return (
+    <>
+      <p className={styles.headline}>{headline}</p>
+      <p className={styles.detail}>
+        {detail}
+        {detail === null && at !== null && (
+          <time dateTime={at.toISOString()}>{glanceTime(at, base.now)}</time>
+        )}
+        {detail === null && onOpenLive !== undefined && (
+          <button type="button" className={styles.link} onClick={onOpenLive}>
+            {URGENT_LINK}
+          </button>
+        )}
+      </p>
+    </>
+  )
+}
+
+/** `line`: the compact line's anatomy, a tone dot, one value and a short state text. */
+export function GlanceLine({ payload, ...base }: GlanceLineProps) {
+  return (
+    <Frame shape="line" base={base}>
+      {base.state === 'ready' && payload !== null ? (
+        <p className={styles.line}>
+          <span
+            className={styles.dot}
+            style={{ background: `var(--wb-tone-${payload.tone})` }}
+            aria-hidden
+          />
+          <span className={styles.value}>{payload.value}</span>
+          <span className={styles.detail}>{payload.state}</span>
+        </p>
+      ) : (
+        <StateCard shape="line" base={base} />
+      )}
+    </Frame>
+  )
+}
+
+/** `still`: the image, its caption and its state word; a still that isn't current isn't drawn. */
+export function GlanceStill({ payload, src, onOpenLive, ...base }: GlanceStillProps) {
+  return (
+    <Frame shape="still" base={base}>
+      {base.state === 'ready' && payload !== null ? (
+        <div className={styles.row}>
+          {src === null ? (
+            <span className={styles.thumb} aria-hidden />
+          ) : (
+            <img className={styles.thumb} src={src} alt={payload.caption} />
+          )}
+          <div className={styles.text}>
+            <p className={styles.headline}>{payload.caption}</p>
+            <p className={styles.detail}>{payload.state}</p>
+          </div>
+        </div>
+      ) : (
+        <StateCard shape="still" base={base} at={base.updatedAt} onOpenLive={onOpenLive} />
+      )}
+    </Frame>
+  )
+}
+
+/** `graph`: a sparkline, one value and one change. */
+export function GlanceGraph({ payload, ...base }: GlanceGraphProps) {
+  return (
+    <Frame shape="graph" base={base}>
+      {base.state === 'ready' && payload !== null ? (
+        <div className={styles.row}>
+          <div className={styles.text}>
+            <p className={styles.value}>{payload.value}</p>
+            <p className={styles.detail}>{payload.change}</p>
+          </div>
+          <Sparkline
+            values={payload.points.map((p) => p.value)}
+            label={`${base.portalName}: ${payload.value}, ${payload.change}`}
+            width={Math.max(40, Math.round(base.rect.width * 0.45))}
+            height={40}
+          />
+        </div>
+      ) : (
+        <StateCard shape="graph" base={base} />
+      )}
+    </Frame>
+  )
+}
+
+/** `due`: what is due next, when, and its state word. */
+export function GlanceDue({ payload, onOpenLive, ...base }: GlanceDueProps) {
+  const at = payload?.at == null ? null : new Date(payload.at)
+  return (
+    <Frame shape="due" base={base}>
+      {base.state === 'ready' && payload !== null ? (
+        <>
+          <p className={styles.headline}>{payload.title}</p>
+          <p className={styles.detail}>
+            {at !== null && <time dateTime={at.toISOString()}>{glanceTime(at, base.now)}</time>}
+            {payload.state}
+          </p>
+        </>
+      ) : (
+        <StateCard shape="due" base={base} at={at ?? base.updatedAt} onOpenLive={onOpenLive} />
+      )}
+    </Frame>
+  )
+}
+
+export interface GlanceProps extends GlanceBase {
+  /** The view's own shape: the slot keeps it whatever core's answer is. */
+  shape: GlanceShape
+  /** The answer's payload, in the view's shape when `state` is ready or urgent. */
+  payload: unknown
+  src?: string | null | undefined
+  onOpenLive?: (() => void) | undefined
+}
+
+/** The renderer for a view's shape, for the scene page and the hub's preview alike. */
+export function Glance({ shape, payload, src = null, onOpenLive, ...base }: GlanceProps) {
+  // Only a ready or urgent state reads the payload, and then core sent it in the view's shape.
+  const p = base.state === 'ready' || base.state === 'urgent' ? payload : null
+  switch (shape) {
+    case 'line':
+      return <GlanceLine {...base} payload={p as LineGlance | null} />
+    case 'still':
+      return (
+        <GlanceStill
+          {...base}
+          payload={p as StillGlance | null}
+          src={src}
+          onOpenLive={onOpenLive}
+        />
+      )
+    case 'graph':
+      return <GlanceGraph {...base} payload={p as GraphGlance | null} />
+    case 'due':
+      return <GlanceDue {...base} payload={p as DueGlance | null} onOpenLive={onOpenLive} />
+  }
+}

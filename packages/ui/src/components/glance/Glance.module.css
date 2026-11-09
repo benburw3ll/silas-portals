@@ -1,0 +1,114 @@
+/* A glance slot (#391): one fixed footprint for every state; content clips, the box never grows. */
+.slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 10px 14px;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-window-bg);
+  box-shadow: var(--wb-window-shadow);
+  color: var(--wb-text);
+  font-family: var(--wb-font-ui);
+}
+
+.urgent {
+  border-color: var(--wb-tone-bad);
+}
+
+.top,
+.line,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.row {
+  gap: 12px;
+  height: 100%;
+}
+
+.name,
+.headline,
+.detail,
+.value {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wb-text-secondary);
+}
+
+.chip {
+  flex: none;
+}
+
+.body,
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.headline {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.detail {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--wb-text-muted);
+}
+
+.value {
+  font-family: var(--wb-font-number);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.thumb {
+  flex: none;
+  width: 96px;
+  height: 64px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgb(255 255 255 / 0.06);
+}
+
+/* The one control a slot carries: plain, and it opens the portal's focus view. */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wb-tone-bad-to);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
