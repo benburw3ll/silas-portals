@@ -3,7 +3,7 @@
 // the goal in one line; the hours of the owner's day uses and waits come at; and "Compare habits"
 // (off by default, never saved): every habit's 7-day average on one scale, each named. Inline SVG
 // at 100% width, so the 340 px frame sets the width; colours are the design system's tokens.
-import { useCore, useQuery } from '@silas/sdk/react'
+import { useCore, useLatest, useQuery } from '@silas/sdk/react'
 import { Button, RangePicker, shortDate, Toggle } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
 import type { z } from 'zod'
@@ -54,7 +54,7 @@ export function trendLine(s: SeriesData): string {
   const falling = `Falling about ${rate(trend.perDay)} a day`
   const goal = `the goal of ${String(trend.goal)}`
   if (trend.goalOn === null) return `${falling}; ${goal} is over a year away at this rate.`
-  if (trend.goalOn === today) return `${falling}; the average is at ${goal}.`
+  if (trend.goalOn === today) return `${falling}; the trend is at ${goal} already.`
   return `${falling}; at this rate it reaches ${goal} around ${shortDay(trend.goalOn)}.`
 }
 
@@ -215,9 +215,7 @@ function DayChart({ name, data }: { name: string; data: SeriesData }) {
         {limit !== '' && (
           <path data-testid="graph-limit" d={limit} {...stroke('var(--wb-text-muted)', '3 2')} />
         )}
-        {avg !== '' && (
-          <path data-testid="graph-average" d={avg} {...stroke('var(--wb-chart-series-1)')} />
-        )}
+        {avg !== '' && <path data-testid="graph-average" d={avg} {...stroke('var(--wb-text)')} />}
         {first !== undefined && (
           <Label x={LEFT} y={H - 2}>
             {shortDate(first)}
@@ -234,7 +232,7 @@ function DayChart({ name, data }: { name: string; data: SeriesData }) {
         <Key colour="var(--wb-text-muted)" dash="3 2">
           limit
         </Key>
-        <Key colour="var(--wb-chart-series-1)">7-day average</Key>
+        <Key colour="var(--wb-text)">7-day average</Key>
       </p>
     </>
   )
@@ -329,6 +327,8 @@ function Compare({ days }: { days: 30 | 90 }) {
   const names = new Map((board.data?.habits ?? []).map((r) => [r.habit.id, r.habit.name]))
   const ids = [...names.keys()].join(' ')
   const key = `${ids}|${String(days)}`
+  // Fetched again on every change, as the main chart is; the last lines stay up meanwhile.
+  const changedAt = useLatest(updated)?.at.getTime() ?? 0
   const [state, setState] = useState<Compared | null>(null)
   useEffect(() => {
     if (ids === '') return
@@ -342,16 +342,17 @@ function Compare({ days }: { days: 30 | 90 }) {
         .map((id) => client.call(series, { habit: id, days }, { signal: abort.signal })),
     ).then(
       (list) => {
-        settle({ key: `${ids}|${String(days)}`, list })
+        settle({ key, list })
       },
       (err: unknown) => {
-        settle({ key: `${ids}|${String(days)}`, message: (err as Error).message })
+        settle({ key, message: (err as Error).message })
       },
     )
     return () => {
       abort.abort()
     }
-  }, [client, ids, days])
+  }, [client, ids, days, key, changedAt])
+  if (board.error !== null) return <p role="alert">{board.error.message}</p>
   if (state?.key !== key) return <p style={muted}>Loading every habit…</p>
   if ('message' in state) return <p role="alert">{state.message}</p>
   const list = state.list.map((data) => ({ data, name: names.get(data.habitId) ?? data.habitId }))
