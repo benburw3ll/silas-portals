@@ -39,6 +39,23 @@ function setup() {
   return { make, call, day }
 }
 
+describe('a habit whose limit counts the amount', () => {
+  it('averages the day totals, so the trend runs toward the goal in its unit', () => {
+    const rows: DayRow[] = ['2026-03-01', '2026-03-02', '2026-03-03'].map((day) => ({
+      day,
+      had: 1,
+      waited: 0,
+      limit: 5,
+      total: 2.5,
+    }))
+    expect(seriesDays(rows, '2026-03-01', 3).map((d) => [d.had, d.avg7])).toEqual([
+      [1, null],
+      [1, null],
+      [1, 2.5],
+    ])
+  })
+})
+
 describe('quit-that.series', () => {
   it('gives the last 30 or 90 days, oldest first, ending today, empty before the habit was added', async () => {
     const { make, call, day } = setup()

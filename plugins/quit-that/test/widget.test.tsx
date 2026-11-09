@@ -80,11 +80,12 @@ function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof
       wakingMinutesLeft: 450,
       reason: 'Wait 1h to stay on pace: 3 left today across 7h 30m of your day.',
     },
-    total: 2,
     limitBy: 'uses',
     amountUnit: null,
     benefits: { earned: [], ahead: [] },
     ...overrides,
+    // Counting uses, the total is the count unless a test sets it.
+    total: overrides.total ?? overrides.count ?? 2,
   }
 }
 
@@ -291,6 +292,8 @@ describe('the Quit That widget', () => {
       ),
     ).toBeTruthy()
     expect(within(panel).getByText('✓ Already (30 min): Calmer.')).toBeTruthy()
+    // No presets, no preset row.
+    expect(within(panel).queryByRole('group', { name: 'Having one, with a preset' })).toBeNull()
     expect(within(panel).getByText('In 2h 30m: Steadier.')).toBeTruthy()
     await userEvent.click(within(panel).getByRole('button', { name: 'Having one' }))
     await within(panel).findByText("✅ Logged: your 3rd today. 2 left under today's limit.")
@@ -371,5 +374,77 @@ describe('the Quit That widget', () => {
       },
       { action: 'quit-that.draftBenefits', input: { habit: 'bbbb0002' } },
     ])
+  })
+
+  it('offers a row of presets under "Having one" for a habit that has them, and logs with one', async () => {
+    const presets = [
+      { name: 'Zorb', amount: 1 },
+      { name: 'Grand Zorb', amount: 2.5 },
+    ]
+    const habit = { ...HABIT, presets, limitBy: 'amount' as const, amountUnit: 'zu' }
+    const s = status({ limitBy: 'amount', amountUnit: 'zu', total: 2.5, count: 1 })
+    const mock = new MockCore()
+      .handle(dashboard, () => board(habit, s))
+      .handle(checkIn, () => ({ ...s, checkInId: 'ci-3', freshAi: false }))
+      .handle(log, () => ({
+        entryId: 8,
+        habitId: HABIT.id,
+        kind: 'had' as const,
+        at: new Date().toISOString(),
+        alreadyLogged: false,
+        count: 2,
+        waited: 1,
+        limit: 5,
+        verdict: 'excessive' as const,
+        total: 5,
+      }))
+    show(mock)
+    // The row names the unit, and its change is the total against the limit.
+    await openRow('Habit A')
+    expect(screen.getByRole('button', { name: 'Habit A: 2.5 today, 2.5 under; ≤ 5 zu a day' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
+    const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
+    const row = await within(panel).findByRole('group', { name: 'Having one, with a preset' })
+    expect(
+      within(row)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Zorb', 'Grand Zorb'])
+    await userEvent.click(within(row).getByRole('button', { name: 'Grand Zorb' }))
+    await within(panel).findByText('✅ Logged: your 2nd today, 5 of 5 zu today.')
+    expect(mock.calls.filter((c) => c.action === 'quit-that.log')).toEqual([
+      {
+        action: 'quit-that.log',
+        input: { habit: HABIT.id, kind: 'had', checkInId: 'ci-3', method: 'Grand Zorb' },
+      },
+    ])
+  })
+
+  it('saves the unit, a preset and what the limit counts from the settings', async () => {
+    const mock = new MockCore().handle(dashboard, () => board()).handle(updateHabit, () => HABIT)
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    await userEvent.type(screen.getByLabelText('Unit'), 'zu')
+    await userEvent.click(screen.getByRole('button', { name: '+ Preset' }))
+    await userEvent.type(screen.getByLabelText('Preset 1 name'), 'Zorb')
+    await userEvent.selectOptions(screen.getByLabelText('Limit counts'), 'amount')
+    expect(screen.getByText('Changing what the limit counts restarts the plan from today.'))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
+        {
+          action: 'quit-that.updateHabit',
+          input: {
+            habit: HABIT.id,
+            name: 'Habit A',
+            aliases: ['ha'],
+            amountUnit: 'zu',
+            presets: [{ name: 'Zorb', amount: 1 }],
+            limitBy: 'amount',
+          },
+        },
+      ])
+    })
   })
 })

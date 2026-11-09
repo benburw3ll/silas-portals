@@ -18,6 +18,8 @@ export interface DayRow {
   had: number
   waited: number
   limit: number | null
+  /** The day's total: the amount when the limit counts it (#443), else the uses. */
+  total?: number
 }
 
 /** A 7-day average is this day and the 6 before it. */
@@ -54,7 +56,7 @@ export function seriesDays(
     const avg7 =
       week.length < MIN_DAYS_FOR_AVERAGE
         ? null
-        : week.reduce((sum, w) => sum + w.had, 0) / week.length
+        : week.reduce((sum, w) => sum + (w.total ?? w.had), 0) / week.length
     return { day: r.day, had: r.had, waited: r.waited, limit: r.limit, avg7 }
   })
   return days.slice(-count)
