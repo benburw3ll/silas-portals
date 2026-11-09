@@ -200,6 +200,13 @@ export const EASING_MIN_DAYS = 10
  * 7 × 24 h before now) against last week (the 7 × 24 h before that), and where the time since the
  * last use sits on an approved recovery finding's range.
  */
+const RANGE = {
+  claim: true,
+  fromMinutes: true,
+  toMinutes: true,
+  strength: true,
+  source: true,
+} as const
 export const Easing = z.object({
   /** too-early: under 10 days of history; else easing, holding (mixed or flat) or not-yet. */
   state: z.enum(['too-early', 'easing', 'holding', 'not-yet']),
@@ -214,16 +221,8 @@ export const Easing = z.object({
   /** Owner's days since the habit was added, today included. */
   historyDays: z.number().int().min(1),
   /** An approved recovery finding's range, as the item states it, and where the owner is on it. */
-  recovery: z
-    .object({
-      claim: z.string(),
-      fromMinutes: Count,
-      toMinutes: Count,
-      strength: Strength,
-      source: EvidenceSource,
-      /** Where the minutes since the last use sit on the range. */
-      where: z.enum(['before', 'inside', 'past']),
-    })
+  recovery: EvidenceItem.pick(RANGE)
+    .extend({ where: z.enum(['before', 'inside', 'past']) }) // the minutes since the last use
     .nullable(),
 })
 
@@ -464,7 +463,7 @@ export const updateHabit = defineAction({
       easingLine: z
         .boolean()
         .optional()
-        .describe('One line on whether the pull is easing in every check-in; keeps the plan.'),
+        .describe('The easing line in every check-in; keeps the plan.'),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,

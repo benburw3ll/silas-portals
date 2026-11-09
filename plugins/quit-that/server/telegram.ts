@@ -6,9 +6,8 @@
 //   undo. They carry ids only: "/quit had <habit id> <check-in id>", "/quit undo <entry id>".
 // - A habit with presets gets a second row, one button per preset, which logs a use with it:
 //   "/quit had <habit id> <check-in id> <preset index>" (an index, never the preset's name).
-// - Whether the pull is easing (#445), with no AI: "/quit easing <name>" or "how is <name> going"
-//   sent alone gives the full summary, "/quit easing" every habit's line. "how is it going" is
-//   never claimed: it is a chat with the assistant.
+// - Easing (#445): "/quit easing <name>" or "how is <name> going" sent alone gives the summary,
+//   "/quit easing" every habit's line; "how is it going" is left to the assistant.
 import { defineCommand, type CommandButton, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { Easing, Status } from '../contract.ts'
@@ -63,12 +62,8 @@ const plainLink = (url: string) => url.replace(/\*/g, '%2A').replace(/`/g, '%60'
 /** The easing summary as Telegram Markdown: the finding's text kept plain. */
 function easingText(s: StatusData, e: z.output<typeof Easing>): string {
   const r = e.recovery
-  const source = r && {
-    ...r.source,
-    title: plainText(r.source.title),
-    url: plainLink(r.source.url),
-  }
-  const recovery = r && source && { ...r, claim: plainText(r.claim), source }
+  const p = r && { title: plainText(r.source.title), url: plainLink(r.source.url) }
+  const recovery = r && p && { ...r, claim: plainText(r.claim), source: { ...r.source, ...p } }
   const words = { unit: unitOf(s), sinceLast: s.minutesSinceLast }
   return `**${s.name}**: how it's going\n${easingSummary({ ...e, recovery }, words)}`
 }
