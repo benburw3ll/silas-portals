@@ -69,28 +69,20 @@ async function pass(ms: number) {
 }
 
 describe('the orbs’ focus view (#392)', () => {
-  it('opens on click, closes on the same orb, and swaps on another', async () => {
-    vi.useFakeTimers()
-    const { calls, orb } = setup('click')
-    await pass(0)
-    fireEvent.pointerDown(orb('zorbulon'))
-    fireEvent.click(orb('zorbulon'))
-    fireEvent.click(orb('quaxle'))
-    fireEvent.click(orb('quaxle'))
-    expect(calls).toEqual(['zorbulon', 'quaxle', null])
-  })
-
-  it('under click, the mouse resting on an orb or leaving opens and closes nothing', async () => {
+  it('under click: opens on click, swaps on another orb, and resting or leaving does nothing', async () => {
     vi.useFakeTimers()
     const { calls, orb } = setup('click')
     await pass(0)
     fireEvent.mouseOver(orb('zorbulon'))
     await pass(HOVER_OPEN_MS * 2)
     expect(calls).toEqual([])
+    fireEvent.pointerDown(orb('zorbulon'))
     fireEvent.click(orb('zorbulon'))
     fireEvent.mouseOut(orb('zorbulon'), { relatedTarget: document.body })
     await pass(LEAVE_CLOSE_MS * 3)
-    expect(calls).toEqual(['zorbulon'])
+    fireEvent.click(orb('quaxle'))
+    fireEvent.click(orb('quaxle'))
+    expect(calls).toEqual(['zorbulon', 'quaxle', null])
   })
 
   it('under hover, opens after the rest and closes once the mouse is off the orb and the window', async () => {

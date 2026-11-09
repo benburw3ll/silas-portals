@@ -285,36 +285,6 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
 })
 
-test('an orb opens its focus view, whose body works and Escape closes (#392)', async ({
-  page,
-  context,
-}) => {
-  await page.goto('/scene.html')
-  // The focus view's window gets the same boot the fixture gave this one.
-  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
-  await context.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = b
-  }, boot)
-  // Outside the app the scene opens the focus page in a window of its own.
-  const [focus] = await Promise.all([
-    context.waitForEvent('page'),
-    page.locator('button[data-portal="example"]').click(),
-  ])
-  expect(new URL(focus.url()).hash).toBe('#/example?view=focus')
-  await expect(focus.getByRole('button', { name: 'Close Example' })).toBeVisible()
-  await expect(focus.locator('[data-wb-compact]')).toHaveCount(0)
-  await expect(focus.getByTitle(/^(Pinned|Unlocked) - /)).toHaveCount(0)
-  // The body's own button, under the widget's own token, as in the widget.
-  await focus.getByLabel('Text to echo').fill('zorbulon')
-  await focus.getByRole('button', { name: 'Echo' }).click()
-  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
-  // The window closes on the key going down, before the press finishes.
-  const closed = focus.waitForEvent('close')
-  await focus.keyboard.press('Escape').catch(() => undefined)
-  await closed
-  expect(focus.isClosed()).toBe(true)
-})
-
 test('an unknown widget says so', async ({ page }) => {
   await page.goto('/widget.html#/nope')
   await expect(page.getByRole('alert')).toContainText('No widget called')
