@@ -156,6 +156,40 @@ export const Pacing = z.object({
   reason: z.string(),
 })
 
+/** How much a researched finding can be relied on. */
+export const Strength = z.enum(['strong', 'moderate', 'weak'])
+export const EvidenceStatus = z.enum(['proposed', 'approved', 'rejected'])
+export const EvidenceSource = z.object({
+  title: z.string(),
+  year: z.number().int(),
+  url: z.string(),
+})
+
+/** A researched finding for a habit (#444): a proposal until the owner approves or rejects it. */
+export const EvidenceItem = z.object({
+  id: z.number().int(),
+  habitId: z.string(),
+  claim: z.string(),
+  /** The window it holds for, in minutes after the last use: from inclusive, to exclusive. */
+  fromMinutes: Count,
+  toMinutes: Count,
+  kind: z.enum(['mental', 'physical']),
+  /** A benefit of waiting, or how long cravings or the body's response take to ease. */
+  topic: z.enum(['benefit', 'recovery']),
+  strength: Strength,
+  source: EvidenceSource,
+  status: EvidenceStatus,
+  createdAt: At,
+  reviewedAt: At.nullable(),
+})
+
+/** The approved benefit the check-in shows for the time since the last use. */
+const PICKED = { id: true, claim: true, kind: true, strength: true, source: true } as const
+export const EvidencePick = EvidenceItem.pick(PICKED).extend({
+  /** Minutes until it applies: 0 when it already does. */
+  inMinutes: Count,
+})
+
 export const Status = z.object({
   habitId: z.string(),
   name: z.string(),
@@ -189,6 +223,8 @@ export const Status = z.object({
     /** Next, with the minutes still to wait. */
     ahead: z.array(Benefit.extend({ inMinutes: Count })),
   }),
+  /** The approved research for the time since the last use; null shows the benefits instead. */
+  evidence: EvidencePick.nullable().default(null),
 })
 
 export const CheckIn = Status.extend({
@@ -204,7 +240,9 @@ export const habits = defineAction({
   input: z.object({}),
   output: z.object({
     today: Day,
-    habits: z.array(Status.omit({ benefits: true }).extend({ aliases: z.array(z.string()) })),
+    habits: z.array(
+      Status.omit({ benefits: true, evidence: true }).extend({ aliases: z.array(z.string()) }),
+    ),
   }),
 })
 
@@ -412,6 +450,48 @@ export const draftBenefits = defineAction({
   mutates: true,
   tool: false,
   timeoutMs: 90_000,
+})
+
+/** The most items one research file may hold. */
+export const MAX_EVIDENCE_ITEMS = 100
+
+export const importEvidence = defineAction({
+  name: 'quit-that.importEvidence',
+  description:
+    "Quit That: stores a research file's items for a habit as proposals for the owner to review. Items already there (the same claim and link) are skipped; items without a full https source are refused.",
+  input: z.object({
+    habit: HabitRef,
+    items: z
+      .array(z.unknown())
+      .min(1)
+      .max(MAX_EVIDENCE_ITEMS)
+      .describe('The research file\'s "items", each checked on its own.'),
+  }),
+  output: z.object({
+    added: Count,
+    skipped: Count,
+    /** Each refused item's place in `items` (from 0) and why. */
+    refused: z.array(z.object({ index: Count, reason: z.string() })),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+export const reviewEvidence = defineAction({
+  name: 'quit-that.reviewEvidence',
+  description: 'Quit That: approves or rejects a researched item. Only approved ones are used.',
+  input: z.object({ id: z.number().int().min(1), status: z.enum(['approved', 'rejected']) }),
+  output: EvidenceItem,
+  mutates: true,
+  tool: false,
+})
+
+export const evidence = defineAction({
+  name: 'quit-that.evidence',
+  description: "Quit That: a habit's researched items, newest first, for the widget's review.",
+  input: z.object({ habit: HabitRef, status: EvidenceStatus.optional() }),
+  output: z.object({ habitId: z.string(), items: z.array(EvidenceItem) }),
+  tool: false,
 })
 
 export const FreshTake = z.object({

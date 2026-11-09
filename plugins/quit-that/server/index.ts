@@ -20,11 +20,14 @@ import {
   checkIn,
   dashboard,
   draftBenefits,
+  evidence,
   freshTake,
   habits,
   history,
+  importEvidence,
   log,
   logged,
+  reviewEvidence,
   series,
   setBenefits,
   undo,
@@ -50,6 +53,7 @@ import {
   update,
   type HabitRow,
 } from './habits.ts'
+import { importItems, itemsOf, reviewItem } from './evidence.ts'
 import { planFor } from './plan.ts'
 import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
@@ -254,6 +258,18 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           await update(ctx, await resolve(ctx, habit), { benefits: cleanBenefits(benefits) }),
         ),
       ),
+
+      // The evidence library (#444): research imported as proposals, reviewed, then used.
+      implement(importEvidence, async ({ habit, items }, ctx) =>
+        importItems(ctx, await resolve(ctx, habit), items),
+      ),
+
+      implement(reviewEvidence, async ({ id, status }, ctx) => reviewItem(ctx, id, status)),
+
+      implement(evidence, async ({ habit, status }, ctx) => {
+        const row = await resolve(ctx, habit)
+        return { habitId: row.id, items: await itemsOf(ctx, row.id, status) }
+      }),
 
       implement(draftBenefits, async ({ habit }, ctx) => {
         const row = await resolve(ctx, habit)

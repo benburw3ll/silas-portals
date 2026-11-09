@@ -20,6 +20,7 @@ import {
   type Status,
 } from '../contract.ts'
 import { addDays, minuteOfDay } from './days.ts'
+import { itemsOf, pickEvidence } from './evidence.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
 
@@ -327,7 +328,7 @@ export async function statusOf(
   const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
   const from = row.planStart < window ? row.planStart : window
-  return habitStatus({
+  const status = habitStatus({
     habit: {
       id: row.id,
       name: row.name,
@@ -345,6 +346,9 @@ export async function statusOf(
     minuteOfDay: minuteOfDay(now, ctx.owner().timeZone),
     wake: { start: row.wakeStart, end: row.wakeEnd },
   })
+  // The approved research for the time since the last use (#444); the benefits when none fits.
+  const approved = await itemsOf(ctx, row.id, 'approved')
+  return { ...status, evidence: pickEvidence(approved, status.minutesSinceLast) }
 }
 
 /**

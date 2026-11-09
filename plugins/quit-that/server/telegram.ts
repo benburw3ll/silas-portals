@@ -41,6 +41,14 @@ const CHECK_IN = /^c\s+([0-9a-f]{8})$/
 const UNDO = /^undo\s+(\d{1,12})$/
 
 const GONE = { text: "That habit isn't tracked any more." }
+const ZWSP = String.fromCharCode(0x200b)
+
+/**
+ * Text from a research file, kept plain under core's Markdown (md2html escapes <, > and &, then
+ * reads **bold** and `code`): every * is followed by a zero-width space, so no two touch, and a
+ * backtick becomes '.
+ */
+const plainText = (s: string) => s.replace(/\*/g, `*${ZWSP}`).replace(/`/g, "'")
 
 /** The check-in as Telegram Markdown: where things stand, then a fresh take or the benefits. */
 export function checkInText(
@@ -62,7 +70,19 @@ export function checkInText(
     return lines.join('\n')
   }
   const { earned, ahead } = s.benefits
-  if (earned.length === 0 && ahead.length === 0) {
+  if (s.evidence !== null) {
+    // Approved research for the time since the last use (#444), instead of the benefit list.
+    const e = s.evidence
+    const when = e.inMinutes === 0 ? '✓ Now' : `In ${duration(e.inMinutes)}`
+    const strength = `${e.strength.charAt(0).toUpperCase()}${e.strength.slice(1)} evidence`
+    lines.push(
+      '**If you wait:**',
+      `- ${when}: ${plainText(e.claim)}`,
+      `${strength}: ${plainText(e.source.title)} (${String(e.source.year)})`,
+      // Core's Markdown has no links: a bare https link on its own line, which Telegram shows.
+      e.source.url.replace(/\*/g, '%2A').replace(/`/g, '%60'),
+    )
+  } else if (earned.length === 0 && ahead.length === 0) {
     lines.push('No benefits saved yet. Add them in the Quit That widget.')
   } else {
     lines.push('**If you wait:**')
