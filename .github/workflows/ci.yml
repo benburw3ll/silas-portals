@@ -285,7 +285,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: apps/desktop/src-tauri
         run: rustup toolchain install
+      # Not on the owner's self-hosted runners: the action's post step cleans ~/.cargo/bin of every binary cargo did
+      # not install, which there is the user's real rustup (its launchers vanished twice on 2026-11-08); the
+      # workspace persists on those runners anyway.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !vars.CI_RUNNER }}
         with:
           workspaces: apps/desktop/src-tauri -> target
       - run: pnpm desktop check
