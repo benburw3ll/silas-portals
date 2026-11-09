@@ -32,7 +32,7 @@ describe('the scene assets', () => {
 
   it('include no PNG or JPEG, and no source names one', () => {
     expect(files.filter((f) => /\.(png|jpe?g)$/i.test(f.path))).toEqual([])
-    const text = files.filter((f) => /\.(tsx?|css)$/.test(f.path) && !f.path.endsWith('.test.ts'))
+    const text = files.filter((f) => /\.(tsx?|css)$/.test(f.path) && !/\.test\.tsx?$/.test(f.path))
     for (const f of text) {
       expect(readFileSync(join(repo, f.path), 'utf8'), f.path).not.toMatch(/\.(png|jpe?g)\b/i)
     }

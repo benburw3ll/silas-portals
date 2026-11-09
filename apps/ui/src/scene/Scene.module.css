@@ -15,6 +15,8 @@
   /* The ring art (gate.ring) is drawn over this transparent border. */
   border: 14px solid transparent;
   border-radius: 50%;
+  /* The wall's circuits (z-index -1) stay behind the gate's art, not behind the page. */
+  isolation: isolate;
 }
 
 /* A slot frame's place: the slot's own rect, the frame drawn outside it. */
