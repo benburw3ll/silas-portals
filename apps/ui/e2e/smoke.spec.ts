@@ -328,6 +328,45 @@ test('the gate opens the hub inside it, every page works, and Escape leaves to t
   await context.addInitScript((b) => {
     ;(window as { __WB__?: unknown }).__WB__ = b
   }, boot)
+  // A slot chosen first, so leaving can show the same slots (#395).
+  const setup = await context.newPage()
+  await setup.goto('/hub.html')
+  const card = setup.getByRole('region', { name: 'Glance slots' })
+  await card
+    .getByRole('listitem', { name: 'Slot 1' })
+    .getByRole('button', { name: 'Change' })
+    .click()
+  await card.getByRole('combobox', { name: 'Portal' }).selectOption('example')
+  await card.getByRole('combobox', { name: 'View' }).selectOption('next')
+  await card.getByRole('button', { name: 'Apply' }).click()
+  await expect(card.getByRole('listitem', { name: 'Slot 1' })).toContainText('Example · Next chore')
+  await setup.close()
+  // Outside the app the slot rail draws once rects arrive as the shell sends them.
+  const slots = async () => {
+    await expect(async () => {
+      await page.evaluate((n) => {
+        const box = (x: number, y: number, width: number, height: number) => ({
+          x,
+          y,
+          width,
+          height,
+        })
+        const gate = box(0, 200, 620, 620)
+        const slotRects = [0, 1, 2].map((i) => box(24 + i * 380, 24, 356, 120))
+        // One rect per orb on the belt, so the belt stays as it was.
+        const orbRects = Array.from({ length: n }, (_, i) => box(20 + i * 80, 120, 72, 72))
+        const detail = { gate, entered: gate, orbs: orbRects, slots: slotRects }
+        window.dispatchEvent(
+          new CustomEvent('wb:scene', { detail: { ...detail, focusOpen: null, inGate: false } }),
+        )
+      }, before)
+      await expect(page.locator('[data-slot="1"]')).toContainText('Polish the Zorbulon', {
+        timeout: 500,
+      })
+    }).toPass({ timeout: 15_000 })
+    await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
+  }
+  await slots()
   // Outside the app the scene opens the in-gate hub's page in a window of its own.
   await page.keyboard.press('Tab')
   const [hub] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')])
@@ -353,6 +392,7 @@ test('the gate opens the hub inside it, every page works, and Escape leaves to t
   await closed
   await expect(orbs).toHaveCount(before)
   await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
+  await slots()
 })
 
 test('an unknown widget says so', async ({ page }) => {
