@@ -30,6 +30,8 @@ const status = (entries: EntryRow[], now: string, habit: Partial<HabitInput> = {
     entries: [...entries].sort((a, b) => a.at.localeCompare(b.at)),
     now: new Date(now),
     today: now.slice(0, 10),
+    minuteOfDay: Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16)),
+    wake: { start: 420, end: 1380 },
   })
 
 describe('the verdict', () => {
@@ -42,6 +44,7 @@ describe('the verdict', () => {
       null,
       "Measuring your usual amount: day 3 of 7. Your first daily limit comes from this week's average.",
     ])
+    expect(s.pacing).toBeNull()
   })
 
   it('is excessive when one more would go over the limit', () => {

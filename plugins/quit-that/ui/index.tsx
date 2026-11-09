@@ -1,9 +1,10 @@
 // Quit That's widget: a row per habit with its name and limit, the last 14 days as small bars,
 // today's count and its change against today's limit. A click on a row opens today's card under
 // it: the verdict, the progress bar, the plan, the last use (ticking), "I want one" and the gear.
-// "I want one" opens the check-in: where things stand, the benefits of waiting (or a fresh AI
-// take), then "Having one" or "I'll wait", with an undo for a while. The gear edits a habit: name,
-// Telegram aliases, plan, benefits, the fresh AI switch, and archiving. The last row adds a habit,
+// "I want one" opens the check-in: where things stand, the pacing line, the benefits of waiting (or
+// a fresh AI take), then "Having one" or "I'll wait", with an undo for a while. The gear edits a
+// habit: name, Telegram aliases, plan, the waking day pacing spreads uses across, benefits, the
+// fresh AI switch, and archiving. The last row adds a habit,
 // and has Claude draft its benefits. The header's chip and the compact line show the longest
 // streak of days at or under the limit.
 import type { CoreError } from '@silas/sdk/client'
@@ -52,6 +53,7 @@ import {
   limitLine,
   minutesSince,
   ordinal,
+  pacingLine,
   shortDay,
   VERDICT_EMOJI,
   VERDICT_LABEL,
@@ -86,6 +88,17 @@ const field: CSSProperties = {
 }
 const number: CSSProperties = { ...field, width: 52 }
 const alert: CSSProperties = { ...muted, color: 'var(--wb-tone-warn-to)' }
+
+/** "07:00" for a minute of the day, as a time field takes it (23:59 at most). */
+const timeOfDay = (minute: number): string => {
+  const m = Math.min(1439, Math.max(0, minute))
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+}
+/** The minute of the day a time field holds, or null when it is empty or unreadable. */
+const minuteOf = (value: string): number | null => {
+  const m = /^(\d{2}):(\d{2})/.exec(value)
+  return m === null ? null : Number(m[1]) * 60 + Number(m[2])
+}
 
 /** The time now, again every minute, so "ago" and "in" times move on their own. */
 function useNow(everyMs = 60_000): Date {
@@ -612,6 +625,7 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
         <p style={{ margin: '6px 0 2px' }}>
           <b>{VERDICT_LABEL[s.verdict]}:</b> {s.reason}
         </p>
+        {s.pacing !== null && <p style={{ margin: '2px 0' }}>{pacingLine(s.pacing)}</p>}
         <p style={muted}>{limitLine(s)}</p>
         {s.waited > 0 && <p style={muted}>Urges waited out today: {s.waited}</p>}
         {fresh.data?.text != null ? (
@@ -960,10 +974,13 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
   const [name, setName] = useState(habit.name)
   const [aliases, setAliases] = useState(habit.aliases.join(', '))
   const [plan, setPlan] = useState<Plan>(habit.plan)
+  const [wakeStart, setWakeStart] = useState(habit.wakeStart)
+  const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
+  const windowOk = wakeStart < wakeEnd
   const busy = save.isPending || saveBenefits.isPending || draft.isPending || remove.isPending
   const failed = (err: CoreError) => {
     setError(err.message)
@@ -978,6 +995,9 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
         name,
         aliases: splitAliases(aliases),
         ...(planChanged ? { plan } : {}),
+        // The waking window paces the day; changing it keeps the plan's start.
+        ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
+        ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
       if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
@@ -1017,6 +1037,39 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
       />
       <PlanFields plan={plan} onChange={setPlan} />
       {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
+      <div style={{ ...row, margin: '6px 0' }}>
+        <label style={row}>
+          Day starts
+          <input
+            aria-label="Day starts"
+            type="time"
+            style={field}
+            value={timeOfDay(wakeStart)}
+            onChange={(e) => {
+              const m = minuteOf(e.currentTarget.value)
+              if (m !== null) setWakeStart(m)
+            }}
+          />
+        </label>
+        <label style={row}>
+          Day ends
+          <input
+            aria-label="Day ends"
+            type="time"
+            style={field}
+            value={timeOfDay(wakeEnd)}
+            onChange={(e) => {
+              const m = minuteOf(e.currentTarget.value)
+              if (m !== null) setWakeEnd(m)
+            }}
+          />
+        </label>
+      </div>
+      <p style={windowOk ? muted : alert}>
+        {windowOk
+          ? "Pacing spreads today's uses across these hours. Changing them keeps the plan."
+          : 'The day must start before it ends.'}
+      </p>
       <label style={{ ...row, justifyContent: 'space-between', margin: '6px 0' }}>
         <span>Fresh AI take on every check-in</span>
         <Toggle
@@ -1057,7 +1110,7 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
         </p>
       )}
       <div style={{ ...row, marginTop: 8 }}>
-        <Button type="submit" variant="primary" disabled={busy || name.trim() === ''}>
+        <Button type="submit" variant="primary" disabled={busy || name.trim() === '' || !windowOk}>
           Save
         </Button>
         <Button onClick={onClose}>Cancel</Button>

@@ -96,6 +96,42 @@ describe('habits', () => {
     expect((await call(habits, {})).habits).toEqual([])
     await expect(call(checkIn, { habit: a.id })).rejects.toThrow('There are no habits yet.')
   })
+
+  it('keeps the plan’s start when only the waking window changes', async () => {
+    const { call, make } = setup()
+    const a = await call(addHabit, { name: 'Habit A', plan: { startLimit: 5 } })
+    expect([a.wakeStart, a.wakeEnd]).toEqual([420, 1380])
+    const later = make(new Date('2026-03-10T15:00:00Z')).ctx
+    const moved = await call(updateHabit, { habit: a.id, wakeStart: 360, wakeEnd: 1320 }, later)
+    expect([moved.wakeStart, moved.wakeEnd, moved.plan, moved.planStart]).toEqual([
+      360,
+      1320,
+      a.plan,
+      '2026-03-03',
+    ])
+    await expect(call(updateHabit, { habit: a.id, wakeStart: 1320 }, later)).rejects.toThrow(
+      'The day must start before it ends.',
+    )
+    await expect(call(addHabit, { name: 'Habit B', wakeStart: 600, wakeEnd: 600 })).rejects.toThrow(
+      'The day must start before it ends.',
+    )
+  })
+
+  it('paces a check-in, even with no history, and not while measuring', async () => {
+    const { call } = setup()
+    await call(addHabit, { name: 'Habit A', plan: { startLimit: 5 } })
+    await call(addHabit, { name: 'Habit B' })
+    // 10:00 in the owner's zone: 13 hours of the waking day left for 5.
+    expect((await call(checkIn, { habit: 'Habit A' })).pacing).toEqual({
+      state: 'on-pace',
+      onPaceInMinutes: 0,
+      targetGapMinutes: 156,
+      usesLeft: 5,
+      wakingMinutesLeft: 780,
+      reason: 'On pace: one now keeps today at 1 of 5.',
+    })
+    expect((await call(checkIn, { habit: 'Habit B' })).pacing).toBeNull()
+  })
 })
 
 describe('checking in and logging', () => {

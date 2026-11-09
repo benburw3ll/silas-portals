@@ -15,3 +15,15 @@ export function dayRange(from: string, to: string): string[] {
   const n = daysBetween(from, to)
   return Array.from({ length: Math.max(0, n + 1) }, (_, i) => addDays(from, i))
 }
+
+/** The owner's minute of the day at `now` in their time zone: 0 at midnight, 1439 at 23:59. */
+export function minuteOfDay(now: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: 'numeric',
+    minute: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const part = (type: 'hour' | 'minute') => Number(parts.find((p) => p.type === type)?.value ?? 0)
+  return (part('hour') % 24) * 60 + part('minute')
+}

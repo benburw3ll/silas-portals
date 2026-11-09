@@ -1,7 +1,7 @@
 // Pure helpers shared by the server (Telegram replies) and the widget, so both say the same
 // thing the same way. No Node, no server code: the widget imports this file.
 import type { z } from 'zod'
-import type { Benefit, Status, Verdict } from './contract.ts'
+import type { Benefit, Pacing, Status, Verdict } from './contract.ts'
 
 type StatusData = z.output<typeof Status>
 type BenefitData = z.output<typeof Benefit>
@@ -107,3 +107,13 @@ export function lastLine(s: StatusData, timeZone: string, now?: Date): string {
   const usual = s.usualGapMinutes === null ? '' : ` · usually ${duration(s.usualGapMinutes)} apart`
   return `Last: ${clock(s.lastAt, timeZone)} (${duration(ago)} ago)${usual}`
 }
+
+const PACING_EMOJI: Record<z.output<typeof Pacing>['state'], string> = {
+  ahead: '⏳',
+  'on-pace': '🎯',
+  'past-limit': '📈',
+}
+
+/** The pacing line both doors show: "⏳ Wait 3h to stay on pace: 4 left today across 14h of your day." */
+export const pacingLine = (p: z.output<typeof Pacing>): string =>
+  `${PACING_EMOJI[p.state]} ${p.reason}`

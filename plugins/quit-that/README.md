@@ -6,6 +6,7 @@ Habits the owner wants to quit or cut down on. The rule it supports: before each
   - today's count against today's limit;
   - when the last one was, and the usual gap;
   - a verdict, with the numbers behind it;
+  - the pacing line: how long to wait to stay on the downward trend (below);
   - the urges waited out today;
   - the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
 - **Then a decision:** **Having one** logs a use; **I'll wait** logs an urge waited out. Nothing is logged until one is chosen, and each check-in logs once, however often its button is pressed. An entry can be undone for 30 minutes.
@@ -44,6 +45,17 @@ Each habit has a plan, worked out from the plan and the history alone (`server/p
 
 Averages skip days before the habit was added, and need 3 days of history.
 
+## Pacing
+
+`server/pacing.ts`, with no AI: how to spread today's uses left across the waking time left. `status.pacing` is null while measuring.
+
+- **The waking day:** each habit's `wakeStart` and `wakeEnd`, in minutes after midnight in the owner's day (07:00 to 23:00 by default). The widget's settings call them "Day starts" and "Day ends". Changing them keeps the plan and its start.
+- **The target gap** is the waking time left divided by the uses left under today's limit; while the daily average is falling, never below the usual gap.
+- **The line**, the same in Telegram and the widget, says one of three things:
+  - ⏳ **ahead of pace:** wait this long to be on pace;
+  - 🎯 **on pace:** one now keeps today on the pace; a wait that would run past the end of the day is not given: the rest of today fits instead;
+  - 📈 **past the limit:** one more goes over today's limit, by how many, and above the 7-day average when it does.
+
 ## Telegram (ADR-0014)
 
 Core answers these without the assistant, so they cost no AI unless a fresh take is on or asked for.
@@ -71,8 +83,8 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.checkIn { habit }`                                       | The check-in, with a `checkInId`. Logs nothing. A Claude tool.                                                                                                                                                                                                   |
 | `quit-that.log { habit, kind?, at?, checkInId? }`                   | Logs "had" (the default) or "waited", now or up to 7 days back; once per `checkInId`. Changes data. A Claude tool.                                                                                                                                               |
 | `quit-that.history { habit?, from?, to? }`                          | Each day's uses, waits and limit: 14 days by default, 366 at most. A Claude tool.                                                                                                                                                                                |
-| `quit-that.addHabit { name, aliases?, plan? }`                      | Starts tracking a habit (default plan: measure first, then −1 every 7 days to 0). Changes data. A Claude tool.                                                                                                                                                   |
-| `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan) or switches the fresh take. Changes data. A Claude tool.                                                                                                                                                                 |
+| `quit-that.addHabit { name, aliases?, plan? }`                      | Starts tracking a habit (default plan: measure first, then −1 every 7 days to 0; waking day 07:00 to 23:00, or `wakeStart?` and `wakeEnd?`). Changes data. A Claude tool.                                                                                        |
+| `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan), switches the fresh take, or sets the waking day (`wakeStart?`, `wakeEnd?`; the plan keeps its start). Changes data. A Claude tool.                                                                                      |
 | `quit-that.archiveHabit { habit }`                                  | Stops tracking; the history stays. Not a tool.                                                                                                                                                                                                                   |
 | `quit-that.setBenefits { habit, benefits }`                         | Replaces the benefits (the widget's editor). Not a tool.                                                                                                                                                                                                         |
 | `quit-that.draftBenefits { habit }`                                 | Has Claude draft the benefits. Not a tool.                                                                                                                                                                                                                       |
@@ -88,7 +100,7 @@ A habit is named by its name, an alias or its id. Names and aliases are unique a
 
 In core's database only (ADR-0013); no exports.
 
-- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take switch, and when it was added or archived.
+- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take switch, the waking day, and when it was added or archived.
 - `quit_that_entries`: one row per decision, with `kind` (`had` or `waited`), the time in UTC, the owner's day, the check-in it answers (unique per habit) and when it was logged.
 
 Logs carry habit ids, counts and AI costs, never names or message text.

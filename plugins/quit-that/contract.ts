@@ -69,6 +69,19 @@ export const PlanSettings = z.object({
   stepEveryDays: z.number().int().min(1).max(60).describe('Days between steps.'),
 })
 
+/** Minutes after midnight in the owner's day, for the waking window pacing spreads uses across. */
+const MinuteOfDay = z.number().int().min(0).max(1440)
+const WakeStart = MinuteOfDay.describe(
+  "When the owner's day starts for pacing, in minutes after midnight (420 is 07:00).",
+)
+const WakeEnd = MinuteOfDay.describe(
+  "When the owner's day ends for pacing, in minutes after midnight (1380 is 23:00).",
+)
+/** A waking window that ends before it starts is refused when both ends are given. */
+const windowInOrder = (w: { wakeStart?: number | undefined; wakeEnd?: number | undefined }) =>
+  w.wakeStart === undefined || w.wakeEnd === undefined || w.wakeStart < w.wakeEnd
+const WINDOW_ORDER = { message: 'The day must start before it ends.', path: ['wakeEnd'] }
+
 export const Habit = z.object({
   id: z.string(),
   name: z.string(),
@@ -78,6 +91,9 @@ export const Habit = z.object({
   planStart: Day,
   benefits: z.array(Benefit),
   freshAi: z.boolean(),
+  /** The waking window pacing spreads uses across, in minutes after midnight in the owner's day. */
+  wakeStart: MinuteOfDay,
+  wakeEnd: MinuteOfDay,
 })
 
 export const PlanState = z.object({
@@ -92,6 +108,25 @@ export const PlanState = z.object({
   nextLimit: Count.nullable(),
   /** The last step was held: the limit was passed on too many days. */
   held: z.boolean(),
+})
+
+/**
+ * How to stay on the plan's downward trend today: the waking time left spread over the uses left
+ * under today's limit.
+ */
+export const Pacing = z.object({
+  /** ahead: wait a while to be on pace; on-pace: one now keeps the pace; past-limit: one goes over. */
+  state: z.enum(['ahead', 'on-pace', 'past-limit']),
+  /** Minutes until one now would be on pace: 0 when on pace, null past the limit. */
+  onPaceInMinutes: Count.nullable(),
+  /** The gap that spreads the uses left across the waking time left; null past the limit. */
+  targetGapMinutes: Count.nullable(),
+  /** Uses left under today's limit. */
+  usesLeft: Count,
+  /** Minutes left in today's waking window. */
+  wakingMinutesLeft: Count,
+  /** One line with the numbers behind it. */
+  reason: z.string(),
 })
 
 export const Status = z.object({
@@ -115,6 +150,8 @@ export const Status = z.object({
   verdict: Verdict,
   /** One line with the numbers behind the verdict. */
   reason: z.string(),
+  /** How long to wait to stay on pace today; null while measuring. */
+  pacing: Pacing.nullable(),
   benefits: z.object({
     /** Already earned since the last use: the latest ones. */
     earned: z.array(Benefit),
@@ -210,11 +247,17 @@ export const addHabit = defineAction({
   name: 'quit-that.addHabit',
   description:
     'Quit That: start tracking a habit to quit or cut down on. By default its plan measures a baseline week, then drops the daily limit by 1 every 7 days down to 0. Its benefits list is drafted in the widget.',
-  input: z.object({
-    name: Name.describe("The habit's name, as the owner says it."),
-    aliases: Aliases.optional(),
-    plan: PlanSettings.partial().optional().describe('Any part of the plan; the rest is default.'),
-  }),
+  input: z
+    .object({
+      name: Name.describe("The habit's name, as the owner says it."),
+      aliases: Aliases.optional(),
+      plan: PlanSettings.partial()
+        .optional()
+        .describe('Any part of the plan; the rest is default.'),
+      wakeStart: WakeStart.optional(),
+      wakeEnd: WakeEnd.optional(),
+    })
+    .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
   mutates: true,
 })
@@ -222,19 +265,23 @@ export const addHabit = defineAction({
 export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
   description:
-    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, or change its plan. A plan change restarts the plan from today; the history stays.',
-  input: z.object({
-    habit: HabitRef,
-    name: Name.optional().describe('A new name.'),
-    aliases: Aliases.optional(),
-    plan: PlanSettings.partial()
-      .optional()
-      .describe('The parts of the plan to change; the plan restarts from today.'),
-    freshAi: z
-      .boolean()
-      .optional()
-      .describe('A fresh AI take on every check-in (costs a little AI).'),
-  }),
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take on every check-in, change its plan, or change the waking day its pacing spreads uses across. A plan change restarts the plan from today; the history stays. A waking day change keeps the plan.',
+  input: z
+    .object({
+      habit: HabitRef,
+      name: Name.optional().describe('A new name.'),
+      aliases: Aliases.optional(),
+      plan: PlanSettings.partial()
+        .optional()
+        .describe('The parts of the plan to change; the plan restarts from today.'),
+      freshAi: z
+        .boolean()
+        .optional()
+        .describe('A fresh AI take on every check-in (costs a little AI).'),
+      wakeStart: WakeStart.optional(),
+      wakeEnd: WakeEnd.optional(),
+    })
+    .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
   mutates: true,
 })

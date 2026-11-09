@@ -14,6 +14,7 @@ import {
   limitLine,
   minutesSince,
   ordinal,
+  pacingLine,
   VERDICT_EMOJI,
   VERDICT_LABEL,
 } from '../shared.ts'
@@ -49,6 +50,7 @@ export function checkInText(
     lastLine(s, timeZone),
     `**${VERDICT_LABEL[s.verdict]}:** ${s.reason}`,
   ]
+  if (s.pacing !== null) lines.push(pacingLine(s.pacing))
   if (s.waited > 0) lines.push(`Urges waited out today: ${String(s.waited)}`)
   lines.push('')
   if (fresh?.text != null) {
