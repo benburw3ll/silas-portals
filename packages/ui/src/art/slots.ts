@@ -22,7 +22,7 @@ export interface ArtSlotProps {
   'gate.background': object
   'gate.ring': object
   /** `anchor`: the gate's box from the work area's left and bottom edges, in logical px. */
-  'gate.wall': { glow?: boolean; anchor?: WallAnchor }
+  'gate.wall': { glow?: boolean; anchor?: WallAnchor | undefined }
   /** `inside`: a body or the hub is inside the ring, so the idle figure is not drawn. */
   'gate.bench': { busy?: boolean; inside?: boolean }
   'orb.sphere': { children?: ReactNode }
