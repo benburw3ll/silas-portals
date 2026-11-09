@@ -97,7 +97,8 @@ describe('glance renderers', () => {
       const el = slot(shape, 'urgent', { onOpenLive: open })
       expect(el.textContent).toContain('Live event')
       expect(el.textContent).toContain('Someone at the front door')
-      expect(el.querySelector('[data-glance-tone]')?.getAttribute('data-glance-tone')).toBe('bad')
+      // The chip's dot, in the `bad` tone.
+      expect(el.querySelector('header [style]')?.getAttribute('style')).toContain('--wb-tone-bad)')
       expect(within(el).getAllByRole('button')).toHaveLength(1)
       fireEvent.click(within(el).getByRole('button', { name: 'Open live view' }))
       expect(open).toHaveBeenCalledOnce()

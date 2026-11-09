@@ -25,7 +25,10 @@ export interface GlanceRect {
   height: number
 }
 
+type Live = (() => void) | undefined
+
 interface GlanceBase {
+  /** Never `offline` from core's answer: the caller knows core can't be reached. */
   state: GlanceState
   /** The portal's name, as the hub shows it. */
   portalName: string
@@ -52,7 +55,7 @@ export interface GlanceGraphProps extends GlanceBase {
 }
 export interface GlanceDueProps extends GlanceBase {
   payload: DueGlance | null
-  onOpenLive?: (() => void) | undefined
+  onOpenLive?: Live
 }
 
 /** "3:05 PM" today, "Nov 4, 3:05 PM" another day, in this machine's zone. */
@@ -94,7 +97,7 @@ function Frame({
           />
         ) : (
           <Chip tone={GLANCE_STATE_TONE[state]} className={cx(styles.chip)}>
-            <span data-glance-tone={GLANCE_STATE_TONE[state]}>{word}</span>
+            {word}
           </Chip>
         )}
       </header>
@@ -102,8 +105,6 @@ function Frame({
     </section>
   )
 }
-
-type Live = (() => void) | undefined
 
 /**
  * A state that isn't the view: the shape's headline and detail line in plain words, or the
@@ -198,7 +199,7 @@ export function GlanceGraph({ payload, ...base }: GlanceGraphProps) {
             <p className={styles.detail}>{payload.change}</p>
           </div>
           <Sparkline
-            values={payload.points.map((p) => p.value)}
+            values={Array.isArray(payload.points) ? payload.points.map((p) => p.value) : []}
             label={`${base.portalName}: ${payload.value}, ${payload.change}`}
             width={Math.max(40, Math.round(base.rect.width * 0.45))}
             height={40}
