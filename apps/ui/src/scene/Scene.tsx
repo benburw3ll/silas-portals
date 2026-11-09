@@ -186,15 +186,14 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     [given, data.limit],
   )
   const reduced = useReducedMotion()
-  const art = useArtSlots()
-  const [Background, Ring, Wall, Bench, Sphere, SlotFrame] = [
-    art('gate.background'),
-    art('gate.ring'),
-    art('gate.wall'),
-    art('gate.bench'),
-    art('orb.sphere'),
-    art('slot.frame'),
-  ]
+  const {
+    'gate.background': Background,
+    'gate.ring': Ring,
+    'gate.wall': Wall,
+    'gate.bench': Bench,
+    'orb.sphere': Sphere,
+    'slot.frame': SlotFrame,
+  } = useArtSlots()
   const glow = useWallGlow()
   // Silas is busy while any of the scene's reads is in flight.
   const busy = useIsFetching({ queryKey: ['scene'] }) > 0

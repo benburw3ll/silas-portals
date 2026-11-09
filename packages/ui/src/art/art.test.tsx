@@ -18,7 +18,8 @@ function stubMotion(reduced: boolean) {
 }
 
 function Draw({ name }: { name: ArtSlotName }) {
-  const Part = useArtSlots()(name)
+  const parts = useArtSlots()
+  const Part = parts[name]
   return <Part />
 }
 
