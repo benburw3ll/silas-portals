@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { APP_ORIGINS, CONFIG_FILE, ConfigError, isRealHome, loadConfig } from '../src/config.ts'
 
@@ -208,6 +208,60 @@ describe('dev-only settings on the real data home', () => {
       devOverrides: [],
     })
     expect(c.allowedOrigins).toContain(devSettings.SILAS_DEV_ORIGINS)
+  })
+
+  it('refuses a home reached through a junction to the real home (#433)', () => {
+    mkdirSync(realHome)
+    const alias = join(localAppData, 'alias')
+    symlinkSync(realHome, alias, 'junction')
+    const elsewhere = join(localAppData, 'profile')
+    expect(isRealHome(alias, localAppData, elsewhere)).toBe(true)
+    expect(isRealHome(`${alias}${sep}`, localAppData, elsewhere)).toBe(true)
+    for (const [name, value] of Object.entries(devSettings)) {
+      const env = { LOCALAPPDATA: localAppData, SILAS_HOME: alias, [name]: value }
+      expect(() => loadConfig(env, elsewhere)).toThrow(new RegExp(`${name}: dev-only, refused`))
+    }
+    const synthetic = {
+      LOCALAPPDATA: localAppData,
+      SILAS_HOME: alias,
+      SILAS_SYNTHETIC_PORTALS: '1',
+    }
+    expect(() => loadConfig(synthetic, elsewhere)).toThrow(/SILAS_SYNTHETIC_PORTALS: dev-only/)
+    expect(() => loadConfig({ ...synthetic, SILAS_DEV: '1' }, elsewhere)).toThrow(
+      /SILAS_SYNTHETIC_PORTALS/,
+    )
+    // A home not yet made, under a junction to the real home's folder, is inside it all the same.
+    rmSync(alias)
+    rmSync(realHome, { recursive: true })
+    const aliasLocal = join(mkdtempSync(join(tmpdir(), 'silas-config-alias-')), 'local')
+    symlinkSync(localAppData, aliasLocal, 'junction')
+    try {
+      expect(isRealHome(join(aliasLocal, 'SilasPortals'), localAppData, elsewhere)).toBe(true)
+    } finally {
+      rmSync(dirname(aliasLocal), { recursive: true, force: true })
+    }
+  })
+
+  it('finds the real home under the user profile when LOCALAPPDATA is unset or elsewhere (#433)', () => {
+    const profile = mkdtempSync(join(tmpdir(), 'silas-config-profile-'))
+    try {
+      const userReal = join(profile, 'AppData', 'Local', 'SilasPortals')
+      // Not made yet (a first run): the paths are compared as written.
+      for (const local of [null, localAppData]) {
+        expect(isRealHome(userReal, local, profile)).toBe(true)
+        expect(isRealHome(join(profile, 'dev-home'), local, profile)).toBe(false)
+      }
+      mkdirSync(userReal, { recursive: true })
+      const env = { SILAS_HOME: userReal, SILAS_SYNTHETIC_PORTALS: '1' }
+      expect(() => loadConfig(env, profile)).toThrow(/SILAS_SYNTHETIC_PORTALS: dev-only/)
+      expect(() => loadConfig({ SILAS_HOME: userReal, ...devSettings }, profile)).toThrow(
+        /dev-only, refused on the real data home/,
+      )
+      const devHome = join(profile, 'dev-home')
+      expect(loadConfig({ SILAS_HOME: devHome, ...devSettings }, profile).devOverrides).toEqual([])
+    } finally {
+      rmSync(profile, { recursive: true, force: true })
+    }
   })
 })
 
