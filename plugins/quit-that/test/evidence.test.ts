@@ -74,18 +74,27 @@ describe('quit-that.importEvidence and reviewEvidence', () => {
           item(4, { fromMinutes: 300 }),
           item(5, { claim: '  Example\nclaim   5. ' }),
           'not an item',
+          item(1),
+          item(7, {
+            source: { title: 'Example Study 7', year: 2020, url: 'https://a@example.org' },
+          }),
+          item(8, {
+            source: { title: 'Example Study 8', year: '2020', url: 'https://example.org' },
+          }),
         ],
       },
       f.ctx,
     )
     expect(first).toEqual({
       added: 2,
-      skipped: 0,
+      skipped: 1,
       refused: [
         { index: 1, reason: 'no source' },
         { index: 2, reason: 'not https' },
         { index: 3, reason: 'window ends before it starts' },
         { index: 5, reason: 'not an item' },
+        { index: 7, reason: 'link has a user' },
+        { index: 8, reason: 'bad source year' },
       ],
     })
     expect(f.emitted.map((e) => e.topic)).toEqual(['quit-that.updated'])
@@ -156,13 +165,17 @@ describe('the check-in’s pick', () => {
       approved(6, 900, 950, { topic: 'recovery', strength: 'strong' }),
       approved(7, 700, 800, { status: 'proposed', strength: 'strong' }),
       approved(8, 700, 800, { status: 'rejected', strength: 'strong' }),
+      approved(9, 800, 900, { strength: 'weak' }),
+      approved(10, 30, 90, { strength: 'strong' }),
     ]
-    // At 60 minutes 1, 2 and 3 hold: strong beats weak, and 3's window is the narrower.
+    // At 60, 1, 2, 3 and 10 hold: strong beats weak, the narrower window, then the lower id.
     expect(pickEvidence(items, 60)?.id).toBe(3)
     expect(pickEvidence(items, 100)).toMatchObject({ id: 2, inMinutes: 0 })
     expect(pickEvidence(items, 300)).toMatchObject({ id: 1, inMinutes: 0 })
-    // At 650 nothing holds: the next starts at 1000 (5, stronger); recovery and unapproved never.
-    expect(pickEvidence(items, 650)).toMatchObject({ id: 5, inMinutes: 350 })
+    // Nothing holds at 650: the sooner 9 beats the stronger 5; unapproved and recovery never.
+    expect(pickEvidence(items, 650)).toMatchObject({ id: 9, inMinutes: 150 })
+    // At 950 4 and 5 both start at 1000: the stronger 5.
+    expect(pickEvidence(items, 950)).toMatchObject({ id: 5, inMinutes: 50 })
     expect(pickEvidence(items, 2500)).toBeNull()
     expect(pickEvidence(items, null)).toBeNull()
   })

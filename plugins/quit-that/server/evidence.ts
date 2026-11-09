@@ -22,16 +22,27 @@ const changed = (ctx: PluginContext, habitId: string) => {
   ctx.emit(updated, { at: ctx.now().toISOString(), habitId })
 }
 
+/**
+ * Text from a file on one line: whitespace runs become one space, and control and format
+ * characters (line breaks, bidi overrides, zero-width marks) are dropped.
+ */
+const oneLine = (s: string) =>
+  s
+    .replace(/\s+/g, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .trim()
+const Text = (max: number) => z.string().transform(oneLine).pipe(z.string().min(1).max(max))
+
 /** One research file item, as the README's "Research" section gives its shape. */
 const FileItem = z.strictObject({
-  claim: z.string().trim().min(1).max(300),
+  claim: Text(300),
   fromMinutes: z.number().int().min(0).max(MAX_MINUTES),
   toMinutes: z.number().int().min(1).max(MAX_MINUTES),
   kind: z.enum(['mental', 'physical']),
   topic: z.enum(['benefit', 'recovery']),
   strength: z.enum(['strong', 'moderate', 'weak']),
   source: z.strictObject({
-    title: z.string().trim().min(1).max(200),
+    title: Text(200),
     year: z.number().int().min(1900).max(2100),
     url: z.string().trim().min(1).max(MAX_URL),
   }),
@@ -42,7 +53,7 @@ function issueReason(path: readonly PropertyKey[], missing: boolean): string {
   const at = path.map(String).join('.')
   if (at === 'source') return 'no source'
   if (at === 'source.title') return missing ? 'no source title' : 'bad source title'
-  if (at === 'source.year') return missing ? 'no source year' : 'source year out of range'
+  if (at === 'source.year') return missing ? 'no source year' : 'bad source year'
   if (at === 'source.url') return missing ? 'no source link' : 'bad source link'
   if (at === '') return 'not an item'
   return missing ? `no ${at}` : `bad ${at}`
@@ -51,8 +62,12 @@ function issueReason(path: readonly PropertyKey[], missing: boolean): string {
 /** A new item waits for the owner's review. */
 const PROPOSED = { status: 'proposed', reviewedAt: null } as const
 
-/** Spaces and line breaks in a row become one space, so text from a file stays on one line. */
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+/** The value at a zod issue's path in what was given. */
+const valueAt = (raw: unknown, path: readonly PropertyKey[]): unknown =>
+  path.reduce<unknown>(
+    (v, k) => (typeof v === 'object' && v !== null ? (v as Record<PropertyKey, unknown>)[k] : v),
+    raw,
+  )
 
 /** An item checked and cleaned for storing, or why it is refused. */
 export function checkItem(
@@ -61,9 +76,12 @@ export function checkItem(
   const parsed = FileItem.safeParse(raw)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
-    const missing = issue?.code === 'invalid_type' && issue.input === undefined
     if (issue?.code === 'unrecognized_keys') return { ok: false, reason: 'unknown field' }
-    return { ok: false, reason: issueReason(issue?.path ?? [], missing) }
+    const path = issue?.path ?? []
+    const value = path.length === 0 ? raw : valueAt(raw, path)
+    const missing =
+      value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
+    return { ok: false, reason: issueReason(path, missing) }
   }
   const item = parsed.data
   let url: URL
@@ -73,11 +91,13 @@ export function checkItem(
     return { ok: false, reason: 'bad source link' }
   }
   if (url.protocol !== 'https:') return { ok: false, reason: 'not https' }
+  // "https://name@host" shows a trusted name before the real host: refused.
+  if (url.username !== '' || url.password !== '') return { ok: false, reason: 'link has a user' }
   if (url.href.length > MAX_URL) return { ok: false, reason: 'bad source link' }
-  if (item.toMinutes <= item.fromMinutes)
+  if (item.toMinutes <= item.fromMinutes) {
     return { ok: false, reason: 'window ends before it starts' }
-  const source = { title: oneLine(item.source.title), year: item.source.year, url: url.href }
-  return { ok: true, item: { ...item, claim: oneLine(item.claim), source } }
+  }
+  return { ok: true, item: { ...item, source: { ...item.source, url: url.href } } }
 }
 
 export function toItem(row: EvidenceRow): Item {
