@@ -160,10 +160,11 @@ export function easingLine(e: EasingData, words: EasingWords = {}): string {
   }
   const [avg, avgBefore] = [e.avgThisWeek, e.avgLastWeek]
   if (avg !== null) {
+    // Compared as shown, to a tenth, as easing.ts compares them.
     const now = `${perDay(avg)}${unit}`
     const was = avgBefore === null ? '' : perDay(avgBefore)
     parts.push(
-      avgBefore === null || avg === avgBefore
+      avgBefore === null || perDay(avg) === was
         ? `your daily average is ${avgBefore === null ? '' : 'steady at '}${now}`
         : `your daily average is ${avg < avgBefore ? 'down' : 'up'} to ${now} from ${was}`,
     )

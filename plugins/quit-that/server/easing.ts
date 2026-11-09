@@ -16,7 +16,7 @@ const WEEK_MINUTES = 7 * 1440
 const WEEK_MS = WEEK_MINUTES * 60_000
 
 export interface EasingInput {
-  /** The habit's entries, from at least 14 days before now. */
+  /** The habit's entries, oldest first, from at least 14 days before now. */
   entries: readonly { kind: 'had' | 'waited'; at: string }[]
   now: Date
   /** The owner's day now, and the owner's day the habit was added. */
@@ -39,9 +39,9 @@ function median(gaps: readonly number[]): number | null {
   return Math.round(s.length % 2 === 1 ? (s[mid] ?? 0) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2)
 }
 
-/** The minutes between consecutive uses with `from < at <= to` (times sorted, in ms). */
+/** The minutes between consecutive uses with `from <= at < to` (times sorted, in ms). */
 function gapsIn(times: readonly number[], from: number, to: number): number[] {
-  const inside = times.filter((t) => t > from && t <= to)
+  const inside = times.filter((t) => t >= from && t < to)
   return inside.slice(1).map((t, i) => (t - (inside[i] ?? t)) / 60_000)
 }
 
@@ -74,18 +74,24 @@ export function easingFor(a: EasingInput): EasingData {
     .filter((e) => e.kind === 'had')
     .map((e) => Date.parse(e.at))
     .filter((t) => t <= now)
-  const thisWeek = gapsIn(times, now - WEEK_MS, now)
+  const weekStart = now - WEEK_MS
+  const thisWeek = gapsIn(times, weekStart, Infinity)
   const medianGapThisWeek = median(thisWeek)
-  const medianGapLastWeek = median(gapsIn(times, now - 2 * WEEK_MS, now - WEEK_MS))
-  // The gap still open since the last use counts, up to a week.
+  const medianGapLastWeek = median(gapsIn(times, weekStart - WEEK_MS, weekStart))
+  // The longest also counts the gaps that cross the week's ends: the one still open since the
+  // last use, up to a week, and the part inside this week of one from a use before it.
   const open = a.minutesSinceLast === null ? [] : [Math.min(a.minutesSinceLast, WEEK_MINUTES)]
-  const gaps = [...thisWeek, ...open]
+  const first = times.find((t) => t >= weekStart)
+  const crossing = first !== undefined && times[0] !== first ? [(first - weekStart) / 60_000] : []
+  const gaps = [...thisWeek, ...open, ...crossing]
   const historyDays = Math.max(1, daysBetween(a.createdDay, a.today) + 1)
 
   let state: EasingData['state'] = 'too-early'
   if (historyDays >= EASING_MIN_DAYS) {
-    // Below 0 is better for the average, above 0 for the gap; a missing side counts as neither.
-    const avg = a.avg7 !== null && a.prevAvg7 !== null ? a.avg7 - a.prevAvg7 : 0
+    // Below 0 is better for the average (as the words round it, to a tenth), above 0 for the
+    // gap; a missing side counts as neither.
+    const tenth = (n: number) => Math.round(n * 10)
+    const avg = a.avg7 !== null && a.prevAvg7 !== null ? tenth(a.avg7) - tenth(a.prevAvg7) : 0
     const gap =
       medianGapThisWeek !== null && medianGapLastWeek !== null
         ? medianGapThisWeek - medianGapLastWeek
@@ -101,7 +107,8 @@ export function easingFor(a: EasingInput): EasingData {
     medianGapLastWeek,
     avgThisWeek: a.avg7,
     avgLastWeek: a.prevAvg7,
-    longestGapThisWeek: gaps.length === 0 ? null : Math.round(Math.max(...gaps)),
+    longestGapThisWeek:
+      gaps.length === 0 ? null : Math.round(gaps.reduce((m, g) => Math.max(m, g))),
     historyDays,
     recovery: pickRecovery(a.items, a.minutesSinceLast),
   }

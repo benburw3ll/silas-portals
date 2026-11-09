@@ -275,12 +275,16 @@ export const CheckIn = Status.extend({
 export const habits = defineAction({
   name: 'quit-that.habits',
   description:
-    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, and a verdict (measuring, moderation, cutting down or excessive). Use for questions about these habits.",
+    "Quit That widget (habits the owner is quitting or cutting down on, each with a step-down daily limit): every habit with today's count and limit, the last use, a verdict (measuring, moderation, cutting down or excessive) and whether its pull is easing. Use for questions about these habits.",
   input: z.object({}),
   output: z.object({
     today: Day,
     habits: z.array(
-      Status.omit({ benefits: true, evidence: true }).extend({ aliases: z.array(z.string()) }),
+      Status.omit({ benefits: true, evidence: true }).extend({
+        aliases: z.array(z.string()),
+        // No research text for the assistant: only the doors quote it.
+        easing: Easing.omit({ recovery: true }).nullable().default(null),
+      }),
     ),
   }),
 })

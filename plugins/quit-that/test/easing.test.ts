@@ -8,6 +8,7 @@ import type { z } from 'zod'
 import {
   addHabit,
   evidence,
+  habits,
   importEvidence,
   log,
   reviewEvidence,
@@ -43,19 +44,10 @@ const base = (more: Partial<EasingInput> = {}): EasingInput => ({
 
 describe('easingFor', () => {
   it('is too early under 10 days of history, then easing, not yet or holding', () => {
-    const early = easingFor(
-      base({ createdDay: '2026-02-23', entries: longer, avg7: 2, prevAvg7: 3 }),
-    )
-    expect([early.state, easingLine(early)]).toEqual([
-      'too-early',
-      'Too early to tell: day 9 of 10.',
-    ])
+    const early = easingFor(base({ createdDay: '2026-02-23', avg7: 2, prevAvg7: 3 }))
+    expect(easingLine(early)).toBe('Too early to tell: day 9 of 10.')
     const easing = easingFor(base({ entries: longer, avg7: 3.1, prevAvg7: 3.6 }))
-    expect(easing).toMatchObject({
-      medianGapThisWeek: 180,
-      medianGapLastWeek: 120,
-      historyDays: 12,
-    })
+    expect(easing).toMatchObject({ state: 'easing', medianGapThisWeek: 180, historyDays: 12 })
     expect(easingLine(easing)).toBe(
       'Easing: your usual gap is 3h, up from 2h, and your daily average is down to 3.1 from 3.6.',
     )
@@ -66,17 +58,21 @@ describe('easingFor', () => {
     expect(easingLine(worse)).toBe(
       'Not easing yet: your usual gap is 2h, down from 3h, and your daily average is up to 3.6 from 3.1.',
     )
-    // Mixed (gaps longer, average up) and flat are both holding.
+    // Mixed (gaps longer, average up) and flat, as the words round it, are both holding.
     expect(easingFor(base({ entries: longer, avg7: 4, prevAvg7: 3 })).state).toBe('holding')
-    expect(easingFor(base({ avg7: 3, prevAvg7: 3 })).state).toBe('holding')
+    expect(easingFor(base({ avg7: 4 / 7, prevAvg7: 0.6 })).state).toBe('holding')
   })
 
-  it('counts the gap still open since the last use as this week’s longest, up to a week', () => {
-    const entries = [...three(10, 2), ...three(3, 1)]
+  it('counts the gaps that cross the week’s ends in this week’s longest, up to a week', () => {
+    const entries = three(3, 1)
     expect(easingFor(base({ entries, minutesSinceLast: 600 })).longestGapThisWeek).toBe(600)
     expect(easingFor(base({ entries, minutesSinceLast: 30 })).longestGapThisWeek).toBe(60)
     const quiet = easingFor(base({ entries: three(10, 2), minutesSinceLast: 15_000 }))
     expect([quiet.longestGapThisWeek, quiet.medianGapThisWeek]).toEqual([10_080, null])
+    // A break from 9 days ago to 2 days ago: its 5 days inside this week.
+    const across = [ago(9), ago(2)].map((t) => ({ kind: 'had' as const, at: t.toISOString() }))
+    const crossing = easingFor(base({ entries: across, minutesSinceLast: 2880 }))
+    expect(crossing.longestGapThisWeek).toBe(7200)
   })
 })
 
@@ -107,12 +103,11 @@ describe('pickRecovery', () => {
     expect(pickRecovery(others, 2000)).toBeNull()
     const items = [...others, finding(4), finding(5, { strength: 'strong' })]
     expect(pickRecovery(items, null)).toBeNull()
-    expect(pickRecovery(items, 600)).toMatchObject({ claim: 'Example finding 5.', where: 'before' })
-    expect(pickRecovery(items, 2000)).toMatchObject({
-      claim: 'Example finding 5.',
-      where: 'inside',
-    })
-    expect(pickRecovery(items, 5000)).toMatchObject({ claim: 'Example finding 5.', where: 'past' })
+    // The strong one first; before, inside and past its window of 1 to 3 days.
+    const at = (since: number) => pickRecovery(items, since)
+    expect([600, 2000, 5000].map((m) => `${at(m)?.claim ?? ''} ${at(m)?.where ?? ''}`)).toEqual(
+      ['before', 'inside', 'past'].map((w) => `Example finding 5. ${w}`),
+    )
   })
 })
 
@@ -143,11 +138,7 @@ describe('the easing doors', () => {
       kind: 'mental',
       topic: 'recovery',
       strength: 'moderate',
-      source: {
-        title: `Example Study ${String(n)}`,
-        year: 2020,
-        url: `https://example.org/${String(n)}`,
-      },
+      source: { title: 'Example Study', year: 2020, url: `https://example.org/${String(n)}` },
     })
     await call(importEvidence, { habit: a.id, items: [item(1), item(2)] })
     const [two, one] = (await call(evidence, { habit: a.id })).items
@@ -164,10 +155,10 @@ describe('the easing doors', () => {
       line,
       'Usual gap: 3h this week, 2h last week.',
       'Daily average: 0.4 this week, 0.6 last week.',
-      'Longest gap this week: 2d 18h.',
+      'Longest gap this week: 4 days.',
       '',
       'From the research: “Example finding 1.”',
-      'Moderate evidence: Example Study 1 (2020)',
+      'Moderate evidence: Example Study (2020)',
       'https://example.org/1',
       'Its range: 1 day to 7 days after the last use. You are inside this range, 2d 18h since your last one.',
     ].join('\n')
@@ -177,6 +168,10 @@ describe('the easing doors', () => {
     expect(all.text).toBe(`**Quit That**: is it easing? Tap one for more.\n- Habit A: ${line}`)
     expect(all.buttons).toEqual([[{ text: 'Habit A', command: `/quit easing ${a.id}` }]])
     expect(f.asked).toEqual([])
+    // The assistant's tool gets the numbers, never the research text.
+    const tool = (await call(habits, {})).habits[0]?.easing
+    expect(tool?.state).toBe('easing')
+    expect(tool).not.toHaveProperty('recovery')
   })
 
   it('drops the line from the check-in when the habit’s switch is off, keeping the plan', async () => {
