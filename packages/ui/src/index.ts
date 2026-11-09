@@ -10,6 +10,7 @@ export {
   ArtSlotsContext,
   useArtSlots,
   type ArtSlot,
+  type ArtParts,
   type ArtSlotName,
   type ArtSlotProps,
   type ArtSlots,
