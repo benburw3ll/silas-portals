@@ -334,8 +334,13 @@ pub(crate) fn open_widget(
 ) -> Result<(), String> {
     let label = format!("{WIDGET_PREFIX}{plugin}");
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
-    // The focus view is the same page in its focus view: expanded, a close control, no pin (#392).
-    let view = if owner.is_some() { "?view=focus" } else { "" };
+    // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
+    // laid out for the ring's inside when it opens there (#436).
+    let view = match owner {
+        Some(_) if scene::focus_in_ring(app) => "?view=focus&place=ring",
+        Some(_) => "?view=focus",
+        None => "",
+    };
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
     let mut b = builder(app, &label, url, Some((core, &minted.token)));
     if let Some(owner) = owner {
@@ -432,6 +437,20 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         width.clamp(MIN_SIDE, MAX_SIDE),
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
+    // A body in the ring (#436): the window is the ring's inside, whatever the body measures; one
+    // wider than the ring's box moves to the outside stage (off this thread: it waits on it).
+    if let Some(room) = scene::ring_box(app, label) {
+        if size.width > room + 0.5 {
+            let (a, l) = (app.clone(), label.to_string());
+            thread::spawn(move || scene::to_stage(&a, &l));
+            return Ok(());
+        }
+        state(app).sizes.insert(label.to_string(), size);
+        if !state(app).fitted.contains(label) {
+            place(app, window);
+        }
+        return Ok(());
+    }
     // The scene's focus view: capped to the focus rect and kept at its top-left; its size is not
     // the widget's own, so core's tidy never hears it.
     // In the focus monitor's pixels, after the move: a window made on another monitor would

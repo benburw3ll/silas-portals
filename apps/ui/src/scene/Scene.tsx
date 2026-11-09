@@ -24,6 +24,8 @@ export interface Rects {
   orbs: Rect[]
   slots: Rect[]
   focusOpen: string | null
+  /** The open body is inside the ring (#436), not in the stage beside the gate. */
+  focusInRing?: boolean
   inGate: boolean
 }
 
@@ -229,13 +231,16 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     }
   }, [collection, rects, shell, seen])
 
-  const ring = rects.inGate ? rects.entered : rects.gate
+  // Something is inside the ring: a hub page, or a portal's body (#436). Either swells it.
+  const inside = rects.inGate || rects.focusInRing === true
+  const ring = inside ? rects.entered : rects.gate
+  // A body already swelled the ring: the hub enters it with no second swell.
   const {
     controlRef,
     onClick: onEntry,
     onKeyDown: onEntryKey,
     swell,
-  } = useEntry(rects, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
+  } = useEntry({ ...rects, gate: ring }, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
   const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
@@ -254,15 +259,15 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         className={styles.gate}
         style={{ ...place(ring), ...swell }}
         aria-label="The gate"
-        data-entered={rects.inGate}
+        data-entered={inside}
       >
         <Wall glow={glow} />
         <Background />
         <Ring />
-        {/* Plain while the gate says offline or failing, and while a hub page is inside it. */}
-        {gateState === null && !rects.inGate && <Bench busy={busy} />}
+        {/* Plain while the gate says offline or failing, and while a page or a body is inside. */}
+        {gateState === null && !inside && <Bench busy={busy} />}
         {gateState !== null && (
-          <span className={styles.gateState} role="status">
+          <span className={styles.gateState} role="status" data-inside={inside}>
             {gateState}
           </span>
         )}

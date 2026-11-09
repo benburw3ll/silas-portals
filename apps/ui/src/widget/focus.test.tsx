@@ -5,7 +5,18 @@ import { WidgetFrame } from '@silas/ui'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WIDGETS } from '../widgets.gen.ts'
-import { DESIGNED_FOCUS, FOCUS_SIZE, FocusChrome, FRAME_CHROME_WIDTH, viewOf } from './focus.ts'
+import {
+  DESIGNED_FOCUS,
+  FOCUS_SIZE,
+  FocusChrome,
+  FRAME_CHROME_WIDTH,
+  RING_BODY_WIDTH,
+  RING_BOX,
+  RING_CHROME_WIDTH,
+  RING_INSIDE,
+  STAGE_EVENT,
+  viewOf,
+} from './focus.ts'
 
 /** The ring portal's live view, its widest body (plugins/ring/ui, WIDE). */
 const LIVE_VIEW_WIDTH = 640
@@ -24,9 +35,80 @@ function client() {
 
 describe('the focus view (#392)', () => {
   it('reads the view from the hash', () => {
-    expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false })
-    expect(viewOf('#/zorbulon?view=focus')).toEqual({ plugin: 'zorbulon', focus: true })
-    expect(viewOf('#/zorbulon?view=other')).toEqual({ plugin: 'zorbulon', focus: false })
+    expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false, ring: false })
+    expect(viewOf('#/zorbulon?view=focus')).toEqual({ plugin: 'zorbulon', focus: true, ring: false })
+    expect(viewOf('#/zorbulon?view=focus&place=ring')).toEqual({
+      plugin: 'zorbulon',
+      focus: true,
+      ring: true,
+    })
+    expect(viewOf('#/zorbulon?view=other&place=ring')).toEqual({
+      plugin: 'zorbulon',
+      focus: false,
+      ring: false,
+    })
+  })
+
+  it('sizes the ring’s box round the narrowest body, and leaves the live view to the stage', () => {
+    const box = RING_INSIDE * RING_BOX
+    expect(RING_BODY_WIDTH).toBeLessThanOrEqual(box)
+    expect(LIVE_VIEW_WIDTH + RING_CHROME_WIDTH).toBeGreaterThan(box)
+  })
+
+  it.each(Object.keys(WIDGETS))(
+    'lays %s out inside the ring: no sideways overflow at the inside’s size, and a close control',
+    async (id) => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }))
+      // The window is the ring's inside at the cap.
+      vi.stubGlobal('innerWidth', RING_INSIDE)
+      vi.stubGlobal('innerHeight', RING_INSIDE)
+      const load = WIDGETS[id]
+      if (load === undefined) throw new Error(id)
+      const { default: Widget } = await load()
+      const root = document.createElement('div')
+      document.body.append(root)
+      render(
+        <CoreProvider client={client()} queryClient={createQueryClient()}>
+          <FocusChrome plugin={id} root={root} ring>
+            <Widget />
+          </FocusChrome>
+        </CoreProvider>,
+        { container: root },
+      )
+      expect(await screen.findByRole('button', { name: /^Close / })).toBeTruthy()
+      expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('ring')
+      // Every content width, with the ring's border round it, fits the box: nothing scrolls
+      // sideways (the box hides any overflow, and the shell moves a wider body to the stage).
+      const box = RING_INSIDE * RING_BOX
+      const widths = [...root.querySelectorAll<HTMLElement>('section > div[style]')].map((d) =>
+        Number.parseFloat(d.style.width),
+      )
+      expect(widths.length).toBeGreaterThan(0)
+      for (const w of widths) expect(w + RING_CHROME_WIDTH).toBeLessThanOrEqual(box)
+    },
+  )
+
+  it('moves to the stage layout when the shell says so, keeping the body', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    render(
+      <FocusChrome plugin="zorbulon" root={root} ring>
+        <WidgetFrame family="glass" title="Zorbulon" width={300}>
+          <input aria-label="Draft" defaultValue="kept" />
+        </WidgetFrame>
+      </FocusChrome>,
+      { container: root },
+    )
+    const draft = screen.getByLabelText<HTMLInputElement>('Draft')
+    act(() => {
+      window.dispatchEvent(new Event(STAGE_EVENT))
+    })
+    expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('stage')
+    expect(screen.getByLabelText('Draft')).toBe(draft)
   })
 
   it('sizes the focus rect within the designer’s layouts and round the widest body', () => {

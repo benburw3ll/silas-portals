@@ -484,6 +484,32 @@ pub mod scene {
         (above, false)
     }
 
+    /// The ring's inside at the cap: the square of INSIDE times the entered ring's diameter,
+    /// centred in it. The in-gate hub and a body opened in the ring both take it (#436).
+    pub fn inside_at_cap(entered: &LRect) -> LRect {
+        let side = INSIDE * entered.width;
+        LRect {
+            x: entered.x + (entered.width - side) / 2.0,
+            y: entered.y + (entered.height - side) / 2.0,
+            width: side,
+            height: side,
+        }
+    }
+
+    /// The side of a body's layout box in the ring, as a share of the inside's: a little under the
+    /// square inscribed in its circle (0.707), so the header's close control stays clear of the
+    /// edge (RING_BOX in apps/ui/src/widget/focus.ts, the page's 70vmin).
+    pub const RING_BOX: f64 = 0.70;
+
+    pub fn ring_box(inside: &LRect) -> f64 {
+        inside.width * RING_BOX
+    }
+
+    /// The narrowest body's width in the ring: 340 px of content and the window's border
+    /// (RING_BODY_WIDTH in apps/ui/src/widget/focus.ts). A ring whose box is narrower opens every
+    /// body in the outside stage.
+    pub const RING_BODY: f64 = 342.0;
+
     /// The whole placement rule.
     pub fn place_scene(input: &SceneInput) -> ScenePlan {
         let work = &input.work;
@@ -496,14 +522,7 @@ pub mod scene {
         let mut all = vec![entered];
         all.extend(orbs.iter().copied());
         let zone = bounding(&all);
-        let side = INSIDE * big;
-        let (cx, cy) = (entered.x + big / 2.0, entered.y + big / 2.0);
-        let interior = LRect {
-            x: cx - side / 2.0,
-            y: cy - side / 2.0,
-            width: side,
-            height: side,
-        };
+        let interior = inside_at_cap(&entered);
         let (focus, focus_right) = focus_rect(work, &zone, rail_bottom);
         ScenePlan {
             gate: LRect {
@@ -589,9 +608,9 @@ pub mod scene {
         shapes
     }
 
-    /// The in-gate hub's region (ADR-0030, decision 3): the ellipse filling its window, which sits on
-    /// the ring's interior.
-    pub fn hub_region(window: (i32, i32)) -> Shape {
+    /// The region of a window on the ring's inside (ADR-0030, decision 3: the in-gate hub, and a
+    /// body in the ring, #436): the ellipse filling the window.
+    pub fn ring_region(window: (i32, i32)) -> Shape {
         Shape::Ellipse(Rect {
             x: 0,
             y: 0,
@@ -1175,7 +1194,7 @@ mod tests {
             Some(Shape::Rect(_))
         ));
         assert_eq!(
-            hub_region((400, 400)),
+            ring_region((400, 400)),
             Shape::Ellipse(Rect {
                 x: 0,
                 y: 0,
@@ -1183,6 +1202,28 @@ mod tests {
                 height: 400
             })
         );
+    }
+
+    #[test]
+    fn the_inside_at_the_cap_sits_in_the_entered_ring_at_100_125_and_150_percent() {
+        // The drawn 620 px gate holds a 340 px body at 100% and 125%; at 150% the gate shrinks
+        // to 558 and a body takes the outside stage.
+        for (scale, fits) in [(1.0, true), (1.25, true), (1.5, false)] {
+            let m = monitor("zorbulon", true, 0, (2560, 1440), scale, Bar::Bottom);
+            let s = scene(scene_work(&m), 3);
+            let inside = inside_at_cap(&s.entered);
+            assert_eq!(inside, s.interior);
+            assert!((inside.width - 0.72 * s.entered.width).abs() < 1e-9);
+            assert!(inside.inside(&s.entered) && inside.inside(&scene_work(&m)));
+            let (c, e) = (scene_physical(&m, &inside), scene_physical(&m, &s.entered));
+            assert!(c.x > e.x && c.y > e.y && c.x + c.width < e.x + e.width);
+            assert!(s.slots.iter().all(|r| !r.intersects(&inside)));
+            assert_eq!(ring_box(&inside) >= RING_BODY, fits, "at {scale}");
+        }
+        let s = scene(landscape(), 3);
+        // A 620 px gate at its 1.11 cap: an inside of about 495 px and a box of about 347.
+        assert!((s.interior.width - 495.5).abs() < 0.1);
+        assert!((ring_box(&s.interior) - 346.8).abs() < 0.1);
     }
 
     #[test]
