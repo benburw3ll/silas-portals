@@ -2,7 +2,7 @@
 // All of it comes from the environment and the exe's own folder; nothing user-specific is here.
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 pub struct Config {
     /// Core's data home; the shell's log and WebView2 profile live in it too.
@@ -54,7 +54,7 @@ impl Config {
             env::var_os("LOCALAPPDATA").as_deref(),
             env::var_os("USERPROFILE").as_deref(),
         );
-        let selftest = selftest_arg(env::args_os().skip(1), is_real_home(&home, &real))?;
+        let selftest = selftest_arg(env::args_os().skip(1), selftest_refused(&home, &real))?;
         Ok(Config {
             default_home: default.as_deref().is_some_and(|d| same_path(d, &home)),
             home,
@@ -159,6 +159,25 @@ fn is_real_home(home: &Path, real: &[PathBuf]) -> bool {
         .any(|r| same_path(&home, &r) || same_path(&home_real, &canonical(&r)))
 }
 
+/// Whether `home` is on a network path (`\\server\share`, `\\?\UNC\`, or a drive mapped to one),
+/// as written or resolved. A loopback share like `\\localhost\C$\` can name the real home, and
+/// without file ids the shell can't tell, so it treats every network home as possibly real.
+fn on_network(home: &Path) -> bool {
+    let unc = |p: &Path| {
+        matches!(
+            p.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+        )
+    };
+    unc(home) || unc(&canonical(home))
+}
+
+/// Whether the self-test must not run on `home`: the real home, or a network path that may be it.
+fn selftest_refused(home: &Path, real: &[PathBuf]) -> bool {
+    on_network(home) || is_real_home(home, real)
+}
+
 /// Whether these arguments (without the exe's own path) ask the running shell to quit: `--quit`.
 /// `cli install` sends it before it swaps the app's folder (apps/core/src/ops/install-run.ts).
 pub fn asks_to_quit<A: AsRef<OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
@@ -179,17 +198,19 @@ pub fn hands_over<A: AsRef<OsStr>>(args: &[A]) -> bool {
 }
 
 /// `--selftest <report.json>`. The self-test kills renderers and core and moves widgets, so it is
-/// refused on the real data home before anything starts (#433).
+/// refused on the real data home (and a network home) before anything starts (#433).
 fn selftest_arg(
     mut args: impl Iterator<Item = OsString>,
-    real_home: bool,
+    refused: bool,
 ) -> Result<Option<PathBuf>, String> {
     while let Some(arg) = args.next() {
         if arg == "--selftest" {
-            if real_home {
-                return Err("--selftest is refused on the real data home: \
-                    set SILAS_HOME to a dev or test home to run it."
-                    .into());
+            if refused {
+                return Err(
+                    "--selftest is refused on the real data home and on a network path: \
+                    set SILAS_HOME to a local dev or test home to run it."
+                        .into(),
+                );
             }
             return args
                 .next()
@@ -285,7 +306,10 @@ mod tests {
         let profile = tmp.0.join("Profile");
         let real = real_homes(Some(local.as_os_str()), Some(profile.as_os_str()));
         let refused = |home: &Path| {
-            let got = selftest_arg(args(&["--selftest", "r.json"]), is_real_home(home, &real));
+            let got = selftest_arg(
+                args(&["--selftest", "r.json"]),
+                selftest_refused(home, &real),
+            );
             let message = got.expect_err("the self-test must be refused");
             assert!(message.contains("--selftest"), "{message}");
             assert!(!message.contains(&*tmp.0.to_string_lossy()), "{message}");
@@ -310,9 +334,16 @@ mod tests {
         junction(&alias, &home);
         refused(&alias);
         refused(&tmp.0.join("x").join("..").join("alias"));
+        // Windows drops trailing dots and spaces from a name.
+        refused(Path::new(&format!("{}. .", home.to_string_lossy())));
+        // A network path may be the real home through a loopback share: refused as written.
+        let drive = home.to_string_lossy().chars().next().unwrap();
+        let rest = &home.to_string_lossy()[2..];
+        refused(Path::new(&format!(r"\\localhost\{drive}${rest}")));
+        refused(Path::new(r"\\?\UNC\localhost\share\dev-home"));
         // A dev or test home runs it.
         let dev = tmp.0.join("dev-home");
-        assert!(!is_real_home(&dev, &real));
+        assert!(!selftest_refused(&dev, &real));
         assert_eq!(
             selftest_arg(args(&["--selftest", "r.json"]), is_real_home(&dev, &real)),
             Ok(Some("r.json".into()))

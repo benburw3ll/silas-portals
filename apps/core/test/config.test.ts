@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -240,6 +248,34 @@ describe('dev-only settings on the real data home', () => {
     } finally {
       rmSync(dirname(aliasLocal), { recursive: true, force: true })
     }
+  })
+
+  it('refuses the real home with trailing dots or spaces, made or not (#433)', () => {
+    const elsewhere = join(localAppData, 'profile')
+    for (const made of [false, true]) {
+      if (made) mkdirSync(realHome)
+      for (const home of [`${realHome}.`, `${realHome} `, `${realHome}. .${sep}`]) {
+        expect(isRealHome(home, localAppData, elsewhere)).toBe(true)
+        const env = { LOCALAPPDATA: localAppData, SILAS_HOME: home, SILAS_SYNTHETIC_PORTALS: '1' }
+        expect(() => loadConfig(env, elsewhere)).toThrow(/SILAS_SYNTHETIC_PORTALS: dev-only/)
+      }
+      expect(isRealHome(`${realHome}.dev`, localAppData, elsewhere)).toBe(false)
+    }
+  })
+
+  it('refuses the real home named through the loopback admin share, where it is reachable (#433)', (ctx) => {
+    if (process.platform !== 'win32') return ctx.skip()
+    mkdirSync(realHome)
+    const share = `\\\\localhost\\${realHome[0]}$${realHome.slice(2)}`
+    try {
+      statSync(share)
+    } catch {
+      return ctx.skip()
+    }
+    // Resolved, the share keeps its own form: only the file id shows it is the real home.
+    const resolved = (p: string): string => realpathSync.native(p).toLowerCase()
+    expect(resolved(share)).not.toBe(resolved(realHome))
+    expect(isRealHome(share, localAppData, join(localAppData, 'profile'))).toBe(true)
   })
 
   it('finds the real home under the user profile when LOCALAPPDATA is unset or elsewhere (#433)', () => {

@@ -166,6 +166,17 @@ function parseEnv(env: Readonly<Record<string, string | undefined>>, source: str
   return parsed.data
 }
 
+/**
+ * An absolute path as Windows opens it: unless it starts with \\?\, each name loses its trailing
+ * dots and spaces, so `SilasPortals.` opens `SilasPortals` (a database inside it included).
+ */
+function asOpened(path: string): string {
+  const full = resolve(path)
+  if (full.startsWith('\\\\?\\')) return full
+  const parts = full.split(/([\\/]+)/)
+  return resolve(parts.map((p, i) => (i % 2 === 1 ? p : p.replace(/[. ]+$/, ''))).join(''))
+}
+
 interface Located {
   /** The path with links, junctions and 8.3 short names followed, lowercase. */
   path: string
@@ -179,7 +190,7 @@ interface Located {
  * Lowercase, so Windows' case doesn't matter.
  */
 function locate(path: string): Located {
-  let head = resolve(path)
+  let head = asOpened(path)
   const tail: string[] = []
   for (;;) {
     try {
@@ -193,7 +204,7 @@ function locate(path: string): Located {
       }
     } catch {
       const up = dirname(head)
-      if (up === head) return { path: resolve(path).toLowerCase(), id: null }
+      if (up === head) return { path: asOpened(path).toLowerCase(), id: null }
       tail.unshift(basename(head))
       head = up
     }
@@ -203,9 +214,9 @@ function locate(path: string): Located {
 /**
  * Whether `home` is the default home, however the path names it (#433). The default home is
  * SilasPortals under LOCALAPPDATA and under the user's own AppData\Local, so an unset or
- * altered variable can't hide it. Both are compared as written (case and trailing separators
- * aside) and as the file system resolves them, so a junction, a link, a short name or a
- * \\?\ or \\localhost\C$\ form of it counts, also before the folder is made.
+ * altered variable can't hide it. Both are compared as Windows opens them (case, trailing
+ * separators, dots and spaces aside) and as the file system resolves them, so a junction, a link,
+ * a short name or a \\?\ or \\localhost\C$\ form of it counts, also before the folder is made.
  */
 export function isRealHome(
   home: string,
@@ -216,13 +227,13 @@ export function isRealHome(
     join(userHome, 'AppData', 'Local'),
     ...(localAppData === null ? [] : [localAppData]),
   ]
-  const written = resolve(home).toLowerCase()
+  const written = asOpened(home).toLowerCase()
   const at = locate(home)
   return bases.some((base) => {
     const def = resolve(base, DEFAULT_HOME_DIR)
     const real = locate(def)
     return (
-      written === def.toLowerCase() ||
+      written === asOpened(def).toLowerCase() ||
       at.path === real.path ||
       (at.id !== null && at.id === real.id)
     )
