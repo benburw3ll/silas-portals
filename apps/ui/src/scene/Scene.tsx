@@ -261,11 +261,12 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         aria-label="The gate"
         data-entered={inside}
       >
-        <Wall glow={glow} />
+        {/* The scene's window is the work area, so its left and bottom are the wall's anchor. */}
+        <Wall glow={glow} anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }} />
         <Background />
         <Ring />
-        {/* Plain while the gate says offline or failing, and while a page or a body is inside. */}
-        {gateState === null && !inside && <Bench busy={busy} />}
+        {/* Plain while the gate says offline or failing; hidden while a page or a body is inside. */}
+        {gateState === null && <Bench busy={busy} inside={inside} />}
         {gateState !== null && (
           <span className={styles.gateState} role="status" data-inside={inside}>
             {gateState}

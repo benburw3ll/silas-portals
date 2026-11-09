@@ -1,9 +1,11 @@
-// The scene's default art (#394, docs/design/desktop-scene.md section 11): the gate's field, ring,
-// wall and bench, the orb's glass sphere and the frames, in SVG and CSS on the art tokens
-// (Art.module.css). All decorative (aria-hidden, no pointer events) and never drawn over content:
-// the frames sit outside their box. The field is the one animated layer; each part takes `still`.
-import type { ReactNode } from 'react'
+// The scene's art (docs/design/desktop-scene.md section 11). The defaults (#435) are image layers
+// cut from the owner's renders (layers.ts); the vector parts (#394), in SVG and CSS on the art
+// tokens (Art.module.css), are their still fallbacks when an image cannot load. All decorative
+// (aria-hidden, no pointer events) and never drawn over content: the frames sit outside their box.
+// The field is the one animated layer; each part takes `still`.
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import styles from './Art.module.css'
+import { RING_BORDER, SCENE_FRAMES, SCENE_LAYERS, type FrameLayer } from './layers.ts'
 
 export interface StillProps {
   /** Draw without motion: reduced motion, hidden, covered or on battery. */
@@ -154,4 +156,198 @@ export function SlotFrame({ still }: StillProps) {
 /** The focus view's brass corners, outside its box. */
 export function FocusFrame({ still }: StillProps) {
   return <Corners name="focus.frame" still={still} large />
+}
+
+// The image defaults (#435). Each draws its layer from the owner's renders and, if the image
+// cannot load, its vector part above as a still.
+
+/** Where the gate's box sits in the work area: its distance from the left and bottom edges. */
+export interface WallAnchor {
+  left: number
+  bottom: number
+}
+
+/** True once the layer's image failed to load: the part then draws its vector still. */
+function useFailed(): [boolean, () => void] {
+  const [failed, setFailed] = useState(false)
+  return [
+    failed,
+    () => {
+      setFailed(true)
+    },
+  ]
+}
+
+/** The violet energy disc inside the ring: the one animated layer, a slow opacity pulse. */
+export function GateFieldImage({ still }: StillProps) {
+  const [failed, fail] = useFailed()
+  if (failed) return <GateBackground still />
+  return (
+    <div className={`${styles.layer} ${styles.fieldBack}`} {...art('gate.background', still)}>
+      <img
+        className={still === true ? styles.pulseStill : styles.pulse}
+        src={SCENE_LAYERS.field.src}
+        alt=""
+        draggable={false}
+        onError={fail}
+      />
+    </div>
+  )
+}
+
+/** The iron and brass ring with its studs, scaled to the gate's box. Static. */
+export function GateRingImage({ still }: StillProps) {
+  const [failed, fail] = useFailed()
+  if (failed) return <GateRing still />
+  return (
+    <img
+      className={styles.layer}
+      src={SCENE_LAYERS.ring.src}
+      alt=""
+      draggable={false}
+      onError={fail}
+      {...art('gate.ring', still)}
+    />
+  )
+}
+
+/** The ember circuits and arches up the left edge, behind the ring, from the work area's left
+ * and bottom when the page says where they are; `glow` after something ran. Static. */
+export function GateWallImage({
+  glow = false,
+  anchor,
+  still,
+}: StillProps & { glow?: boolean; anchor?: WallAnchor | undefined }) {
+  const [failed, fail] = useFailed()
+  if (failed) return <GateWall glow={glow} still />
+  // Placed from the gate's padding box, inside its border.
+  const at: CSSProperties | undefined =
+    anchor === undefined
+      ? undefined
+      : {
+          left: -(anchor.left + RING_BORDER),
+          bottom: -(anchor.bottom + RING_BORDER),
+          right: 'auto',
+        }
+  return (
+    <img
+      className={styles.wallImage}
+      style={at}
+      src={SCENE_LAYERS.wall.src}
+      alt=""
+      draggable={false}
+      onError={fail}
+      data-glow={glow}
+      {...art('gate.wall', still)}
+    />
+  )
+}
+
+/** The panel's words, drawn over the figure's blank plates (the image carries no text), in the
+ * image's own px: word, x, y, size. */
+const FIGURE_WORDS: [string, number, number, number][] = [
+  ['AND', 250, 290, 30],
+  ['OR', 250, 402, 30],
+  ['IF-THEN', 285, 511, 27],
+  ['A', 595, 153, 24],
+  ['B', 657, 153, 24],
+  ['OUT', 742, 153, 24],
+]
+
+/** Silas at his AND / OR / IF-THEN panel with the relays and the tubes, in the ring's inside;
+ * idle or `busy`, and gone while a body or the hub is `inside` the ring. */
+export function FigureImage({
+  busy = false,
+  inside = false,
+  still,
+}: StillProps & { busy?: boolean; inside?: boolean }) {
+  const [failed, fail] = useFailed()
+  if (inside) return null
+  if (failed) return <Bench busy={busy} still />
+  const { src, width, height } = SCENE_LAYERS.figure
+  return (
+    <svg
+      className={styles.figureImage}
+      viewBox={`0 0 ${String(width)} ${String(height)}`}
+      data-busy={busy}
+      {...art('gate.bench', still)}
+    >
+      <image href={src} width={width} height={height} onError={fail} />
+      {FIGURE_WORDS.map(([word, x, y, size]) => (
+        <text
+          key={word}
+          className={styles.figureWord}
+          x={x}
+          y={y}
+          fontSize={size}
+          textAnchor="middle"
+          dominantBaseline="central"
+        >
+          {word}
+        </text>
+      ))}
+    </svg>
+  )
+}
+
+/** One glass sphere with its warm interior; the glyph sits over it, the state ring outside. */
+export function OrbSphereImage({ children, still }: StillProps & { children?: ReactNode }) {
+  const [failed, fail] = useFailed()
+  if (failed) return <OrbSphere still>{children}</OrbSphere>
+  return (
+    <span className={styles.sphereImage} data-art="orb.sphere" data-still={still === true}>
+      <img
+        className={styles.sphereGlass}
+        src={SCENE_LAYERS.orb.src}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        onError={fail}
+      />
+      <span className={styles.glyph}>{children}</span>
+    </span>
+  )
+}
+
+/** A nine-slice border all outside the box: the corners never stretch and the edges repeat in
+ * whole tiles, so one image fits every slot size and the focus rect. Its glass middle (`fill`)
+ * lies under the view, filling the view's rounded corners; nothing is drawn over the view. */
+export const nineSlice = ({ src, slice, border }: FrameLayer): CSSProperties => ({
+  top: -border,
+  right: -border,
+  bottom: -border,
+  left: -border,
+  borderStyle: 'solid',
+  borderColor: 'transparent',
+  borderWidth: border,
+  borderImageSource: `url("${src}")`,
+  borderImageSlice: `${String(slice)} fill`,
+  borderImageWidth: `${String(border)}px`,
+  borderImageRepeat: 'round',
+})
+
+function NineSlice({
+  name,
+  frame,
+  still,
+  large,
+}: StillProps & { name: string; frame: FrameLayer; large: boolean }) {
+  const [failed, fail] = useFailed()
+  if (failed) return <Corners name={name} still large={large} />
+  return (
+    <div className={styles.nine} style={nineSlice(frame)} {...art(name, still)}>
+      {/* Never shown: it only tells whether the frame's image loads. */}
+      <img className={styles.probe} src={frame.src} alt="" onError={fail} />
+    </div>
+  )
+}
+
+/** A glance slot's dark glass edge with its corners, outside its box. */
+export function SlotFrameImage({ still }: StillProps) {
+  return <NineSlice name="slot.frame" frame={SCENE_FRAMES.slot} still={still} large={false} />
+}
+
+/** The focus view's frame in the same material, outside its box. */
+export function FocusFrameImage({ still }: StillProps) {
+  return <NineSlice name="focus.frame" frame={SCENE_FRAMES.focus} still={still} large />
 }
