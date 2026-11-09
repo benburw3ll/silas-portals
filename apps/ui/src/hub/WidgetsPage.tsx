@@ -22,6 +22,7 @@ import {
   SceneSaved,
   useCoreGet,
 } from './api.ts'
+import { GlanceSlotsCard } from './GlanceSlotsCard.tsx'
 import styles from './Hub.module.css'
 import own from './WidgetsPage.module.css'
 
@@ -49,6 +50,7 @@ export function WidgetsPage() {
         The plugins core has loaded. Each one with a widget gets its own window on the desktop.
       </p>
       <DesktopCard />
+      <GlanceSlotsCard />
       <PortalsCard />
       <div className={styles.grid}>
         <ClustersCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
