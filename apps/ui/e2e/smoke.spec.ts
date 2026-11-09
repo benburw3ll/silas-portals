@@ -48,7 +48,12 @@ async function ownCore(home: string, token: string, port: number) {
         })
       return { url, stop }
     }
-    if (i > 300) throw new Error('the test core did not start within 30 s')
+    // A core that exited (a port taken in the gap, say) fails now; one that hangs is killed.
+    if (core.exitCode !== null) throw new Error(`the test core exited (${String(core.exitCode)})`)
+    if (i > 300) {
+      core.kill()
+      throw new Error('the test core did not start within 30 s')
+    }
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
 }
@@ -114,7 +119,8 @@ test('a glance slot picked in the hub shows on the scene page and survives a cor
     await expect(first).toContainText('Polish the Zorbulon')
   } finally {
     await core.stop()
-    await rm(home, { recursive: true, force: true })
+    // A temp folder: one left behind by a core that didn't stop is no reason to fail the test.
+    await rm(home, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined)
   }
 })
 
