@@ -280,6 +280,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop/src-tauri -> target
+          # Never cache CARGO_HOME/bin: with it on, the save step deletes every file that was in
+          # that folder when the job started. On self-hosted runners that share the owner's home
+          # it is the owner's rustup and cargo launchers, so each Rust job that saved a cache
+          # wiped them (2026-11-08, twice).
+          cache-bin: 'false'
       - run: pnpm desktop check
 
   # The desktop shell's crates checked against the RustSec advisory database (deny.toml beside
