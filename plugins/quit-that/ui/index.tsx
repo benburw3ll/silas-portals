@@ -58,6 +58,7 @@ import {
   VERDICT_EMOJI,
   VERDICT_LABEL,
 } from '../shared.ts'
+import { Graphs } from './graphs.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
 type Row = Data['habits'][number]
@@ -459,7 +460,7 @@ function planMeta(s: StatusData): string {
 function HabitCard({ data }: { data: Row }) {
   const timeZone = useOwner()?.timeZone ?? 'UTC'
   const now = useNow()
-  const [view, setView] = useState<'card' | 'check-in' | 'settings'>('card')
+  const [view, setView] = useState<'card' | 'check-in' | 'settings' | 'graphs'>('card')
   const { habit, status: s } = data
   const tone = TONE[s.verdict]
   const limit = s.plan.limit
@@ -505,6 +506,7 @@ function HabitCard({ data }: { data: Row }) {
       </div>
       {view === 'check-in' && <CheckInPanel habit={habit} onClose={close} />}
       {view === 'settings' && <Settings habit={habit} onClose={close} />}
+      {view === 'graphs' && <Graphs habit={habit} onClose={close} />}
       {view === 'card' && (
         <div style={row}>
           <Button
@@ -514,6 +516,14 @@ function HabitCard({ data }: { data: Row }) {
             }}
           >
             I want one
+          </Button>
+          <Button
+            aria-label={`Graphs for ${habit.name}`}
+            onClick={() => {
+              setView('graphs')
+            }}
+          >
+            Graphs
           </Button>
           <Button
             aria-label={`Settings for ${habit.name}`}

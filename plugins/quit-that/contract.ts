@@ -289,6 +289,50 @@ export const history = defineAction({
   }),
 })
 
+/** The ranges quit-that.series gives, in days. */
+export const SERIES_RANGES = [30, 90] as const
+
+export const Series = z.object({
+  habitId: z.string(),
+  /** The last 30 or 90 owner's days, oldest first, today last. */
+  days: z.array(
+    z.object({
+      day: Day,
+      /** Uses, urges waited out and the 7-day average: null (empty) before the habit was added. */
+      had: Count.nullable(),
+      waited: Count.nullable(),
+      limit: Count.nullable(),
+      /** The mean of `had` over this day and the 6 before it; null with under 3 such days. */
+      avg7: z.number().nullable(),
+    }),
+  ),
+  /** A least-squares line through the range's 7-day averages, toward the plan's goal. */
+  trend: z.object({
+    falling: z.boolean(),
+    /** The average's change a day, negative when falling; null with under 7 averages. */
+    perDay: z.number().nullable(),
+    goal: Count,
+    /** The day the line reaches the goal at this rate, within a year; null when not falling. */
+    goalOn: Day.nullable(),
+  }),
+  /** Uses and urges waited out per hour of the owner's day (0–23), over the range. */
+  hours: z.object({ had: z.array(Count).length(24), waited: z.array(Count).length(24) }),
+})
+
+export const series = defineAction({
+  name: 'quit-that.series',
+  description:
+    "Quit That: one habit's last 30 or 90 days for the widget's graphs: each day's uses, waits, limit and 7-day average, the trend toward the goal, and uses and waits per hour of the day.",
+  input: z.object({
+    habit: HabitRef,
+    days: z
+      .union([z.literal(SERIES_RANGES[0]), z.literal(SERIES_RANGES[1])])
+      .describe('How many days, ending today: 30 or 90.'),
+  }),
+  output: Series,
+  tool: false,
+})
+
 export const addHabit = defineAction({
   name: 'quit-that.addHabit',
   description:

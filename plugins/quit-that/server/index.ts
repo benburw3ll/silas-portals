@@ -25,6 +25,7 @@ import {
   history,
   log,
   logged,
+  series,
   setBenefits,
   undo,
   updated,
@@ -50,6 +51,7 @@ import {
   type HabitRow,
 } from './habits.ts'
 import { planFor } from './plan.ts'
+import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
 
 /** history's default range and its longest. */
@@ -183,6 +185,24 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             }),
           ),
         }
+      }),
+
+      // The Graphs view: one habit's last 30 or 90 days, built in series.ts; no table of its own.
+      implement(series, async ({ habit, days: count }, ctx) => {
+        const row = await resolve(ctx, habit)
+        const today = ctx.dayOf()
+        const createdDay = ctx.dayOf(new Date(row.createdAt))
+        const first = addDays(today, -(count - 1))
+        return buildSeries({
+          habitId: row.id,
+          rows: await daysOf(ctx, row, seriesFrom(today, count), today),
+          entries: await entriesOf(ctx, row.id, first > createdDay ? first : createdDay, today),
+          createdDay,
+          today,
+          count,
+          goal: row.goal,
+          timeZone: ctx.owner().timeZone,
+        })
       }),
 
       implement(
