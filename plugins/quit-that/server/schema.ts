@@ -80,3 +80,36 @@ export const entries = sqliteTable(
     index('quit_that_entries_habit_day').on(t.habitId, t.day),
   ],
 )
+
+/**
+ * One researched finding for a habit (#444), imported from a research file as a proposal; only
+ * the owner's approval puts it into the check-in. Its text and link live here only (ADR-0013).
+ */
+export const evidence = sqliteTable(
+  'quit_that_evidence',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    claim: text('claim').notNull(),
+    /** The window it holds for, in minutes after the last use: from inclusive, to exclusive. */
+    fromMinutes: integer('from_minutes').notNull(),
+    toMinutes: integer('to_minutes').notNull(),
+    kind: text('kind', { enum: ['mental', 'physical'] }).notNull(),
+    /** A benefit of waiting, or how long cravings or the body's response take to ease. */
+    topic: text('topic', { enum: ['benefit', 'recovery'] }).notNull(),
+    strength: text('strength', { enum: ['strong', 'moderate', 'weak'] }).notNull(),
+    sourceTitle: text('source_title').notNull(),
+    sourceYear: integer('source_year').notNull(),
+    /** An https link, as `new URL()` writes it. */
+    sourceUrl: text('source_url').notNull(),
+    status: text('status', { enum: ['proposed', 'approved', 'rejected'] }).notNull(),
+    createdAt: text('created_at').notNull(),
+    reviewedAt: text('reviewed_at'),
+  },
+  (t) => [
+    index('quit_that_evidence_habit_status').on(t.habitId, t.status),
+    uniqueIndex('quit_that_evidence_claim_source').on(t.habitId, t.claim, t.sourceUrl),
+  ],
+)

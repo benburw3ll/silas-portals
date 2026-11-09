@@ -64,7 +64,7 @@ export function habitStatus(args: {
   minuteOfDay: number
   /** The habit's waking window, in minutes after midnight in the owner's day. */
   wake: { start: number; end: number }
-}): z.output<typeof Status> {
+}): Omit<z.output<typeof Status>, 'evidence'> {
   const { habit, now, today } = args
   const nowIso = now.toISOString()
   const had = args.entries.filter((e) => e.kind === 'had' && e.at <= nowIso)
