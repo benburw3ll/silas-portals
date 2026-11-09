@@ -175,25 +175,31 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         }
       }),
 
-      implement(addHabit, async ({ name, aliases, plan }, ctx) =>
+      implement(addHabit, async ({ name, aliases, plan, wakeStart, wakeEnd }, ctx) =>
         toHabit(
           await create(ctx, {
             name,
             ...(aliases === undefined ? {} : { aliases }),
             ...(plan === undefined ? {} : { plan }),
+            ...(wakeStart === undefined ? {} : { wakeStart }),
+            ...(wakeEnd === undefined ? {} : { wakeEnd }),
           }),
         ),
       ),
 
-      implement(updateHabit, async ({ habit, name, aliases, plan, freshAi }, ctx) =>
-        toHabit(
-          await update(ctx, await resolve(ctx, habit), {
-            ...(name === undefined ? {} : { name }),
-            ...(aliases === undefined ? {} : { aliases }),
-            ...(plan === undefined ? {} : { plan }),
-            ...(freshAi === undefined ? {} : { freshAi }),
-          }),
-        ),
+      implement(
+        updateHabit,
+        async ({ habit, name, aliases, plan, freshAi, wakeStart, wakeEnd }, ctx) =>
+          toHabit(
+            await update(ctx, await resolve(ctx, habit), {
+              ...(name === undefined ? {} : { name }),
+              ...(aliases === undefined ? {} : { aliases }),
+              ...(plan === undefined ? {} : { plan }),
+              ...(freshAi === undefined ? {} : { freshAi }),
+              ...(wakeStart === undefined ? {} : { wakeStart }),
+              ...(wakeEnd === undefined ? {} : { wakeEnd }),
+            }),
+          ),
       ),
 
       implement(archiveHabit, async ({ habit }, ctx) => {

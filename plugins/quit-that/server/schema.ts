@@ -28,6 +28,9 @@ export const habits = sqliteTable('quit_that_habits', {
   benefits: text('benefits', { mode: 'json' }).$type<BenefitRow[]>().notNull(),
   /** A fresh AI take on every check-in, instead of only on request. */
   freshAi: integer('fresh_ai', { mode: 'boolean' }).notNull(),
+  /** The owner's waking day for pacing, in minutes after midnight: 07:00 to 23:00 by default. */
+  wakeStart: integer('wake_start').notNull().default(420),
+  wakeEnd: integer('wake_end').notNull().default(1380),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })

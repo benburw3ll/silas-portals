@@ -8,6 +8,7 @@ import type { z } from 'zod'
 import type { Benefit, PlanSettings, Status } from '../contract.ts'
 import { benefitsFor, perDay } from '../shared.ts'
 import { addDays, dayRange } from './days.ts'
+import { pacingFor } from './pacing.ts'
 import { planFor } from './plan.ts'
 
 export interface EntryRow {
@@ -51,6 +52,10 @@ export function habitStatus(args: {
   entries: readonly EntryRow[]
   now: Date
   today: string
+  /** The owner's minute of the day at `now`: 0 at midnight. */
+  minuteOfDay: number
+  /** The habit's waking window, in minutes after midnight in the owner's day. */
+  wake: { start: number; end: number }
 }): z.output<typeof Status> {
   const { habit, now, today } = args
   const nowIso = now.toISOString()
@@ -106,6 +111,7 @@ export function habitStatus(args: {
     reason = `${String(count)} of ${String(limit)} today${avg}.${flat}`
   }
 
+  const usualGapMinutes = usualGap(had, now)
   return {
     habitId: habit.id,
     name: habit.name,
@@ -115,12 +121,23 @@ export function habitStatus(args: {
     plan,
     lastAt: last?.at ?? null,
     minutesSinceLast,
-    usualGapMinutes: usualGap(had, now),
+    usualGapMinutes,
     sameTimeYesterday,
     avg7,
     prevAvg7,
     verdict,
     reason,
+    pacing: pacingFor({
+      phase: plan.phase,
+      limit,
+      count,
+      avg7,
+      prevAvg7,
+      usualGapMinutes,
+      minutesSinceLast,
+      minuteOfDay: args.minuteOfDay,
+      wake: args.wake,
+    }),
     benefits: benefitsFor(habit.benefits, minutesSinceLast),
   }
 }

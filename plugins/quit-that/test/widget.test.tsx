@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 // The Quit That widget against a mock core, with synthetic habits.
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { WidgetCompactContext } from '@silas/ui'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import {
   addHabit,
@@ -42,6 +42,8 @@ const HABIT: z.input<typeof Habit> = {
     { afterMinutes: 240, kind: 'physical', text: 'Steadier.' },
   ],
   freshAi: false,
+  wakeStart: 420,
+  wakeEnd: 1380,
 }
 
 function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof Status> {
@@ -67,6 +69,14 @@ function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof
     prevAvg7: 4,
     verdict: 'cutting-down',
     reason: '2 of 5 today, and your daily average is down to 3 from 4 the week before.',
+    pacing: {
+      state: 'ahead',
+      onPaceInMinutes: 60,
+      targetGapMinutes: 150,
+      usesLeft: 3,
+      wakingMinutesLeft: 450,
+      reason: 'Wait 1h to stay on pace: 3 left today across 7h 30m of your day.',
+    },
     benefits: { earned: [], ahead: [] },
     ...overrides,
   }
@@ -267,6 +277,11 @@ describe('the Quit That widget', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
     const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
     await within(panel).findByText(/your daily average is down to 3/)
+    expect(
+      within(panel).getByText(
+        '⏳ Wait 1h to stay on pace: 3 left today across 7h 30m of your day.',
+      ),
+    ).toBeTruthy()
     expect(within(panel).getByText('✓ Already (30 min): Calmer.')).toBeTruthy()
     expect(within(panel).getByText('In 2h 30m: Steadier.')).toBeTruthy()
     await userEvent.click(within(panel).getByRole('button', { name: 'Having one' }))
@@ -301,6 +316,26 @@ describe('the Quit That widget', () => {
     expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
       { action: 'quit-that.updateHabit', input: { habit: HABIT.id, freshAi: true } },
     ])
+  })
+
+  it('saves the waking day from the settings, without the plan', async () => {
+    const mock = new MockCore()
+      .handle(dashboard, () => board())
+      .handle(updateHabit, () => ({ ...HABIT, wakeStart: 360 }))
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    expect((screen.getByLabelText('Day ends') as HTMLInputElement).value).toBe('23:00')
+    fireEvent.change(screen.getByLabelText('Day starts'), { target: { value: '06:00' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await vi.waitFor(() => {
+      expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
+        {
+          action: 'quit-that.updateHabit',
+          input: { habit: HABIT.id, name: 'Habit A', aliases: ['ha'], wakeStart: 360 },
+        },
+      ])
+    })
   })
 
   it('adds a habit with its plan, then has its benefits drafted', async () => {

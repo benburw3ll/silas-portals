@@ -18,7 +18,7 @@ import {
   type PlanSettings,
   type Status,
 } from '../contract.ts'
-import { addDays } from './days.ts'
+import { addDays, minuteOfDay } from './days.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
 import { entries, habits, type BenefitRow } from './schema.ts'
 
@@ -104,7 +104,24 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     planStart: row.planStart,
     benefits: row.benefits,
     freshAi: row.freshAi,
+    wakeStart: row.wakeStart,
+    wakeEnd: row.wakeEnd,
   }
+}
+
+/** The waking window a new habit's pacing uses: 07:00 to 23:00 in the owner's day. */
+export const DEFAULT_WAKE = { start: 420, end: 1380 }
+
+/** A waking window, with the ends the patch gives; it must start before it ends. */
+function withWake(
+  base: { wakeStart: number; wakeEnd: number },
+  patch: { wakeStart?: number | undefined; wakeEnd?: number | undefined },
+): { wakeStart: number; wakeEnd: number } {
+  const wakeStart = patch.wakeStart ?? base.wakeStart
+  const wakeEnd = patch.wakeEnd ?? base.wakeEnd
+  if (wakeStart >= wakeEnd)
+    throw new ActionError('bad_window', 'The day must start before it ends.')
+  return { wakeStart, wakeEnd }
 }
 
 /** A name and aliases, cleaned and checked against every other tracked habit's. */
@@ -147,7 +164,13 @@ function checkPlan(plan: Plan): Plan {
 
 export async function create(
   ctx: PluginContext,
-  input: { name: string; aliases?: readonly string[]; plan?: PlanPatch },
+  input: {
+    name: string
+    aliases?: readonly string[]
+    plan?: PlanPatch
+    wakeStart?: number
+    wakeEnd?: number
+  },
 ): Promise<HabitRow> {
   const list = await active(ctx)
   if (list.length >= MAX_HABITS) {
@@ -155,6 +178,7 @@ export async function create(
   }
   const names = await cleanNames(ctx, input.name, input.aliases ?? [], null)
   const plan = checkPlan(withPlan(DEFAULT_PLAN, input.plan))
+  const wake = withWake({ wakeStart: DEFAULT_WAKE.start, wakeEnd: DEFAULT_WAKE.end }, input)
   const row: HabitRow = {
     id: newId(),
     ...names,
@@ -163,6 +187,7 @@ export async function create(
     planStart: ctx.dayOf(),
     benefits: [],
     freshAi: false,
+    ...wake,
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
@@ -181,6 +206,8 @@ export async function update(
     plan?: PlanPatch
     freshAi?: boolean
     benefits?: BenefitRow[]
+    wakeStart?: number
+    wakeEnd?: number
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -194,6 +221,9 @@ export async function update(
     const plan = checkPlan(withPlan(toHabit(row).plan, input.plan))
     Object.assign(next, plan, { planStart: ctx.dayOf() })
   }
+  // The waking window only paces the day: changing it keeps the plan and its start.
+  const wakeChanged = input.wakeStart !== undefined || input.wakeEnd !== undefined
+  if (wakeChanged) Object.assign(next, withWake(row, input))
   if (input.freshAi !== undefined) next.freshAi = input.freshAi
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...set } = next
@@ -203,6 +233,7 @@ export async function update(
       habit: id,
       renamed: next.name !== row.name,
       plan: input.plan !== undefined,
+      wake: wakeChanged,
       freshAi: next.freshAi,
       benefits: next.benefits.length,
     },
@@ -245,7 +276,8 @@ export async function statusOf(
   ctx: PluginContext,
   row: HabitRow,
 ): Promise<z.output<typeof Status>> {
-  const today = ctx.dayOf()
+  const now = ctx.now()
+  const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
   const from = row.planStart < window ? row.planStart : window
   return habitStatus({
@@ -258,8 +290,10 @@ export async function statusOf(
       createdDay: ctx.dayOf(new Date(row.createdAt)),
     },
     entries: await entriesOf(ctx, row.id, from),
-    now: ctx.now(),
+    now,
     today,
+    minuteOfDay: minuteOfDay(now, ctx.owner().timeZone),
+    wake: { start: row.wakeStart, end: row.wakeEnd },
   })
 }
 

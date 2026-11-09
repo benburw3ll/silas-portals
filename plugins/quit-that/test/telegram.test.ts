@@ -68,6 +68,7 @@ describe('/quit', () => {
         '1 of 3 today · drops to 2 on Tue, Mar 10',
         'Last: 2:00 PM (1h ago)',
         '**Moderation:** 1 of 3 today.',
+        '⏳ Wait 3h to stay on pace: 2 left today across 8h of your day.',
         '',
         '**If you wait:**',
         '- ✓ Already (30 min): Calmer.',
@@ -97,7 +98,9 @@ describe('/quit', () => {
     await act('quit-that.log', { habit: a.id, at: '2026-03-03T10:00:00Z' })
     const check = await run(`c ${a.id}`)
     expect(check.text.split('\n')[0]).toBe('🛑 **Habit A** check-in')
-    expect(check.text).toContain("**Excessive:** You're at today's limit of 1: one more goes over.")
+    expect(check.text).toContain(
+      "**Excessive:** You're at today's limit of 1: one more goes over.\n📈 One more makes today 2, 1 over today's limit of 1.",
+    )
     expect(check.text).toContain('No benefits saved yet. Add them in the Quit That widget.')
     const [, wait] = commands(check)
     expect((await run((wait ?? '').replace('/quit ', ''), make().ctx)).text).toBe(
