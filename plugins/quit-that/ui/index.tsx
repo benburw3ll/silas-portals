@@ -52,6 +52,7 @@ import {
 import {
   benefitsFor,
   duration,
+  easingLine,
   lastLine,
   limitLine,
   minutesSince,
@@ -665,6 +666,9 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
           <b>{VERDICT_LABEL[s.verdict]}:</b> {s.reason}
         </p>
         {s.pacing !== null && <p style={{ margin: '2px 0' }}>{pacingLine(s.pacing)}</p>}
+        {habit.easingLine && s.easing !== null && (
+          <p style={{ margin: '2px 0' }}>{easingLine(s.easing, { unit: unitOf(s) })}</p>
+        )}
         <p style={muted}>{limitLine(s)}</p>
         {s.waited > 0 && <p style={muted}>Urges waited out today: {s.waited}</p>}
         {fresh.data?.text != null ? (
@@ -1265,6 +1269,20 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
       </label>
       <p style={muted}>
         Off: ask for one with ✨ when you want it. Either way it costs a small fraction of a cent.
+      </p>
+      <label style={{ ...row, justifyContent: 'space-between', margin: '6px 0' }}>
+        <span>Show easing in check-ins</span>
+        <Toggle
+          label="Show easing in check-ins"
+          checked={habit.easingLine}
+          disabled={busy}
+          onChange={(on) => {
+            save.mutate({ habit: habit.id, easingLine: on }, { onError: failed })
+          }}
+        />
+      </label>
+      <p style={muted}>
+        One line on whether it is getting easier, from your own numbers. No AI. Keeps the plan.
       </p>
       <p style={{ margin: '8px 0 4px', fontWeight: 600 }}>Benefits of waiting</p>
       <BenefitEditor benefits={benefits} onChange={setList} />

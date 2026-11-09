@@ -15,11 +15,13 @@ import {
   UNDO_MINUTES,
   logged,
   updated,
+  type Easing,
   type Habit,
   type PlanSettings,
   type Status,
 } from '../contract.ts'
 import { addDays, minuteOfDay } from './days.ts'
+import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
@@ -111,6 +113,7 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     amountUnit: row.amountUnit,
     presets: row.presets,
     limitBy: row.limitBy,
+    easingLine: row.easingLine,
   }
 }
 
@@ -222,6 +225,7 @@ export async function create(
     amountUnit: cleanUnit(input.amountUnit ?? null),
     presets,
     limitBy: input.limitBy ?? 'uses',
+    easingLine: true,
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
@@ -245,6 +249,7 @@ export async function update(
     amountUnit?: string | null
     presets?: readonly PresetRow[]
     limitBy?: 'uses' | 'amount'
+    easingLine?: boolean
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -271,6 +276,8 @@ export async function update(
     next.planStart = ctx.dayOf()
   }
   if (input.freshAi !== undefined) next.freshAi = input.freshAi
+  // The easing line only changes what a check-in shows: it keeps the plan.
+  if (input.easingLine !== undefined) next.easingLine = input.easingLine
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...set } = next
   await ctx.db.update(habits).set(set).where(eq(habits.id, id))
@@ -283,6 +290,7 @@ export async function update(
       limitBy: limitByChanged,
       presets: next.presets.length,
       freshAi: next.freshAi,
+      easingLine: next.easingLine,
       benefits: next.benefits.length,
     },
     'habit changed',
@@ -323,11 +331,13 @@ export async function entriesOf(
 export async function statusOf(
   ctx: PluginContext,
   row: HabitRow,
-): Promise<z.output<typeof Status>> {
+): Promise<z.output<typeof Status> & { easing: z.output<typeof Easing> }> {
   const now = ctx.now()
   const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
   const from = row.planStart < window ? row.planStart : window
+  const createdDay = ctx.dayOf(new Date(row.createdAt))
+  const list = await entriesOf(ctx, row.id, from)
   const status = habitStatus({
     habit: {
       id: row.id,
@@ -335,12 +345,12 @@ export async function statusOf(
       plan: toHabit(row).plan,
       planStart: row.planStart,
       benefits: row.benefits,
-      createdDay: ctx.dayOf(new Date(row.createdAt)),
+      createdDay,
       limitBy: row.limitBy,
       presets: row.presets,
       amountUnit: row.amountUnit,
     },
-    entries: await entriesOf(ctx, row.id, from),
+    entries: list,
     now,
     today,
     minuteOfDay: minuteOfDay(now, ctx.owner().timeZone),
@@ -348,7 +358,9 @@ export async function statusOf(
   })
   // The approved research for the time since the last use (#444); the benefits when none fits.
   const approved = await itemsOf(ctx, row.id, 'approved')
-  return { ...status, evidence: pickEvidence(approved, status.minutesSinceLast) }
+  // Whether the pull is easing (#445), from the averages above, two weeks' gaps and the research.
+  const easing = easingFor({ ...status, entries: list, now, createdDay, items: approved })
+  return { ...status, evidence: pickEvidence(approved, status.minutesSinceLast), easing }
 }
 
 /**

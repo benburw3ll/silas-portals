@@ -329,6 +329,45 @@ describe('the Quit That widget', () => {
     ])
   })
 
+  it('shows the easing line in the check-in only while the habit’s switch is on', async () => {
+    const easing = {
+      state: 'easing' as const,
+      medianGapThisWeek: 180,
+      medianGapLastWeek: 120,
+      avgThisWeek: 3,
+      avgLastWeek: 4,
+      longestGapThisWeek: 300,
+      historyDays: 12,
+      recovery: null,
+    }
+    const line =
+      'Easing: your usual gap is 3h, up from 2h, and your daily average is down to 3 from 4.'
+    for (const easingLine of [true, false]) {
+      const mock = new MockCore()
+        .handle(dashboard, () => board({ ...HABIT, easingLine }))
+        .handle(checkIn, () => ({ ...status({ easing }), checkInId: 'ci-4', freshAi: false }))
+        .handle(updateHabit, () => ({ ...HABIT, easingLine: !easingLine }))
+      show(mock)
+      await openRow('Habit A')
+      await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
+      const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
+      await within(panel).findByText(/to stay on pace/)
+      expect(within(panel).queryByText(line) !== null).toBe(easingLine)
+      cleanup()
+      client?.close()
+    }
+    const mock = new MockCore()
+      .handle(dashboard, () => board())
+      .handle(updateHabit, () => ({ ...HABIT, easingLine: false }))
+    show(mock)
+    await openRow('Habit A')
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Show easing in check-ins' }))
+    expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
+      { action: 'quit-that.updateHabit', input: { habit: HABIT.id, easingLine: false } },
+    ])
+  })
+
   it('saves the waking day from the settings, without the plan', async () => {
     const mock = new MockCore()
       .handle(dashboard, () => board())

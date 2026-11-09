@@ -69,6 +69,7 @@ describe('/quit', () => {
         'Last: 2:00 PM (1h ago)',
         '**Moderation:** 1 of 3 today.',
         '⏳ Wait 3h to stay on pace: 2 left today across 8h of your day.',
+        'Too early to tell: day 1 of 10.',
         '',
         '**If you wait:**',
         '- ✓ Already (30 min): Calmer.',

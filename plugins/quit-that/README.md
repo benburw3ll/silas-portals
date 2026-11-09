@@ -7,6 +7,7 @@ Habits the owner wants to quit or cut down on. The rule it supports: before each
   - when the last one was, and the usual gap;
   - a verdict, with the numbers behind it;
   - the pacing line: how long to wait to stay on the downward trend (below);
+  - the easing line: whether the pull is easing, from the owner's own numbers (below), unless the habit's "Show easing in check-ins" is off;
   - the urges waited out today;
   - the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
 - **Then a decision:** **Having one** logs a use; **I'll wait** logs an urge waited out; a habit with presets also has a button per preset, which logs a use with its amount. Nothing is logged until one is chosen, and each check-in logs once, however often its button is pressed. An entry can be undone for 30 minutes.
@@ -73,12 +74,22 @@ Optional, per habit, with no AI (`server/amount.ts`):
 - **What the limit counts** (`limitBy`): `uses` by default, or `amount`. With `amount`, the plan, the averages, the verdict, the pacing, the streak, the row's bars and the graphs read each day's total. A use counts its amount, or the first preset's amount when it has none (1 with no presets), and "one more" is that first preset's amount.
 - Changing what the limit counts restarts the plan; the unit and the presets don't. Entries from before amounts keep none.
 
+## Easing
+
+`server/easing.ts`, with no AI: whether the habit's pull is easing, in `status.easing`. Every figure is the owner's own data or an approved finding's own text; there is never a percentage.
+
+- **The weeks:** this week is the 7 × 24 hours before now, last week the 7 × 24 hours before that. Each week's usual gap is the median of the gaps between its uses (2 gaps at least). The longest gap this week counts the one still open since the last use, up to a week. The averages are the verdict's (`avg7`, `prevAvg7`).
+- **The state:** "too early" under 10 days of history ("Too early to tell: day 4 of 10."). Then the average falling and the usual gap growing are each better, the opposite each worse: **easing** when one or both are better and none worse, **not easing yet** when one or both are worse and none better, **holding** otherwise.
+- **Recovery:** with an approved `recovery` finding, the full summary quotes its claim, strength and source, its range as it states it, and whether the time since the last use is before, inside or past it (the windows count from the last use, as the evidence library's do). Proposed, rejected and `benefit` findings never show here.
+- **Where:** one line in every check-in, in Telegram and the widget, switched per habit with "Show easing in check-ins" in the settings (`easingLine`, on by default; switching it keeps the plan). The full summary comes from `/quit easing <name>` or "how is <name> going" in Telegram.
+
 ## Telegram (ADR-0014)
 
 Core answers these without the assistant, so they cost no AI unless a fresh take is on or asked for.
 
 - **A habit's name or alias, sent alone:** the check-in. Case, spacing and end punctuation don't matter. Anything longer still goes to the assistant.
 - **`/quit`:** every habit with today's count, as buttons. **`/quit <name>`:** that habit's check-in.
+- **`/quit easing <name>`**, or **"how is <name> going"** sent alone (a name or an alias; case, spacing and end punctuation don't matter): that habit's full easing summary. **`/quit easing`:** every habit's easing line, with a button each. "how is it going" is not claimed: it goes to the assistant.
 - **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. A habit with presets gets a second row, one button per preset (`/quit had <habit id> <check-in id> <preset index>`). They carry ids and indexes only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
 
 ## Research
@@ -118,7 +129,7 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.history { habit?, from?, to? }`                          | Each day's uses, waits, limit and total (the amount when the limit counts it): 14 days by default, 366 at most. A Claude tool.                                                                                                                                   |
 | `quit-that.series { habit, days }`                                  | One habit's last 30 or 90 days for the Graphs view: each day's uses, waits, limit, total and its 7-day average (empty before the habit was added), the trend to the goal, and uses and waits per hour of the owner's day. Not a tool.                            |
 | `quit-that.addHabit { name, aliases?, plan? }`                      | Starts tracking a habit (default plan: measure first, then −1 every 7 days to 0; waking day 07:00 to 23:00, or `wakeStart?` and `wakeEnd?`; amounts: `amountUnit?`, `presets?`, `limitBy?`). Changes data. A Claude tool.                                        |
-| `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan), switches the fresh take, sets the waking day (`wakeStart?`, `wakeEnd?`) or the amounts (`amountUnit?`, `presets?`, `limitBy?`, which restarts the plan). Changes data. A Claude tool.                                   |
+| `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan), switches the fresh take or easing line (`easingLine?`), sets the waking day (`wakeStart?`, `wakeEnd?`) or the amounts (`amountUnit?`, `presets?`, `limitBy?`, which restarts the plan). Changes data. A Claude tool.    |
 | `quit-that.archiveHabit { habit }`                                  | Stops tracking; the history stays. Not a tool.                                                                                                                                                                                                                   |
 | `quit-that.setBenefits { habit, benefits }`                         | Replaces the benefits (the widget's editor). Not a tool.                                                                                                                                                                                                         |
 | `quit-that.draftBenefits { habit }`                                 | Has Claude draft the benefits. Not a tool.                                                                                                                                                                                                                       |
@@ -137,7 +148,7 @@ A habit is named by its name, an alias or its id. Names and aliases are unique a
 
 In core's database only (ADR-0013); no exports.
 
-- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take switch, the waking day, the amounts (unit, presets, what the limit counts), and when it was added or archived.
+- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take and easing-line switches, the waking day, the amounts (unit, presets, what the limit counts), and when it was added or archived.
 - `quit_that_entries`: one row per decision, with `kind` (`had` or `waited`), the time in UTC, the owner's day, the check-in it answers (unique per habit), the amount and the preset's name when given, and when it was logged.
 - `quit_that_evidence`: the researched findings, each with its window, kind, topic, strength, source and status (`proposed`, `approved` or `rejected`), and when it was imported and reviewed.
 

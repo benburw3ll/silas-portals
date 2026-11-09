@@ -6,12 +6,16 @@
 //   undo. They carry ids only: "/quit had <habit id> <check-in id>", "/quit undo <entry id>".
 // - A habit with presets gets a second row, one button per preset, which logs a use with it:
 //   "/quit had <habit id> <check-in id> <preset index>" (an index, never the preset's name).
+// - Easing (#445): "/quit easing <name>" or "how is <name> going" sent alone gives the summary,
+//   "/quit easing" every habit's line; "how is it going" is left to the assistant.
 import { defineCommand, type CommandButton, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
-import type { Status } from '../contract.ts'
+import type { Easing, Status } from '../contract.ts'
 import {
   clock,
   duration,
+  easingLine,
+  easingSummary,
   lastLine,
   limitLine,
   minutesSince,
@@ -39,6 +43,9 @@ type StatusData = z.output<typeof Status>
 const DECIDE = /^(had|wait|fresh)\s+([0-9a-f]{8})\s+([\w-]{1,16})(?:\s+([0-4]))?$/
 const CHECK_IN = /^c\s+([0-9a-f]{8})$/
 const UNDO = /^undo\s+(\d{1,12})$/
+const EASING = /^easing(?:\s+(.+))?$/i
+/** "how is <name> going", as normalize() leaves it. */
+const HOW_IS = /^how is (.+) going$/
 
 const GONE = { text: "That habit isn't tracked any more." }
 const ZWSP = String.fromCharCode(0x200b)
@@ -49,12 +56,24 @@ const ZWSP = String.fromCharCode(0x200b)
  * backtick becomes '.
  */
 const plainText = (s: string) => s.replace(/\*/g, `*${ZWSP}`).replace(/`/g, "'")
+/** Core's Markdown has no links: a bare https link on its own line, which Telegram shows. */
+const plainLink = (url: string) => url.replace(/\*/g, '%2A').replace(/`/g, '%60')
+
+/** The easing summary as Telegram Markdown: the finding's text kept plain. */
+function easingText(s: StatusData, e: z.output<typeof Easing>): string {
+  const r = e.recovery
+  const p = r && { title: plainText(r.source.title), url: plainLink(r.source.url) }
+  const recovery = r && p && { ...r, claim: plainText(r.claim), source: { ...r.source, ...p } }
+  const words = { unit: unitOf(s), sinceLast: s.minutesSinceLast }
+  return `**${s.name}**: how it's going\n${easingSummary({ ...e, recovery }, words)}`
+}
 
 /** The check-in as Telegram Markdown: where things stand, then a fresh take or the benefits. */
 export function checkInText(
   s: StatusData,
   timeZone: string,
   fresh: { text: string | null; note: string | null } | null = null,
+  showEasing = true,
 ): string {
   const lines = [
     `${VERDICT_EMOJI[s.verdict]} **${s.name}** check-in`,
@@ -63,6 +82,7 @@ export function checkInText(
     `**${VERDICT_LABEL[s.verdict]}:** ${s.reason}`,
   ]
   if (s.pacing !== null) lines.push(pacingLine(s.pacing))
+  if (showEasing && s.easing !== null) lines.push(easingLine(s.easing, { unit: unitOf(s) }))
   if (s.waited > 0) lines.push(`Urges waited out today: ${String(s.waited)}`)
   lines.push('')
   if (fresh?.text != null) {
@@ -79,8 +99,7 @@ export function checkInText(
       '**If you wait:**',
       `- ${when}: ${plainText(e.claim)}`,
       `${strength}: ${plainText(e.source.title)} (${String(e.source.year)})`,
-      // Core's Markdown has no links: a bare https link on its own line, which Telegram shows.
-      e.source.url.replace(/\*/g, '%2A').replace(/`/g, '%60'),
+      plainLink(e.source.url),
     )
   } else if (earned.length === 0 && ahead.length === 0) {
     lines.push('No benefits saved yet. Add them in the Quit That widget.')
@@ -164,8 +183,35 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
     const id = newCheckInId()
     const fresh = row.freshAi ? await freshTakeFor(ctx, s, timeoutMs) : null
     return {
-      text: checkInText(s, tz(ctx), fresh),
+      text: checkInText(s, tz(ctx), fresh, row.easingLine),
       buttons: decisionButtons(row.id, id, fresh?.text == null, row.presets),
+    }
+  }
+
+  /** "/quit easing [name]": one habit's summary, or every habit's line; no AI either way. */
+  async function easing(ctx: PluginContext, ref: string | undefined) {
+    const list = await active(ctx)
+    if (list.length === 0) return { text: 'No habits yet. Add one in the Quit That widget.' }
+    if (ref !== undefined) {
+      const row = await find(ctx, ref)
+      if (row === undefined) {
+        const names = list.map((h) => h.name).join(', ')
+        return { text: `No habit called "${ref.trim()}". Yours: ${names}.` }
+      }
+      const s = await statusOf(ctx, row)
+      ctx.log.info({ habit: row.id }, 'easing asked')
+      return { text: easingText(s, s.easing) }
+    }
+    const lines = await Promise.all(
+      list.map(async (row) => {
+        const s = await statusOf(ctx, row)
+        return `- ${row.name}: ${easingLine(s.easing, { unit: unitOf(s) })}`
+      }),
+    )
+    ctx.log.info({ habits: list.length }, 'easing asked')
+    return {
+      text: ['**Quit That**: is it easing? Tap one for more.', ...lines].join('\n'),
+      buttons: list.map((row) => [{ text: row.name, command: `/quit easing ${row.id}` }]),
     }
   }
 
@@ -174,9 +220,16 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
     description: 'Quit That: check in before having one. Sending a habit’s name alone works too.',
     claim: async (text, ctx) => {
       const key = normalize(text)
-      const row = (await active(ctx)).find((h) =>
-        [h.name, ...h.aliases].some((n) => normalize(n) === key),
-      )
+      const list = await active(ctx)
+      const named = (name: string) =>
+        list.find((h) => [h.name, ...h.aliases].some((n) => normalize(n) === name))
+      // "how is <name> going" gives the easing summary; "how is it going" stays a chat.
+      const how = HOW_IS.exec(key)?.[1]
+      if (how !== undefined && how !== 'it') {
+        const row = named(how)
+        if (row !== undefined) return `easing ${row.id}`
+      }
+      const row = named(key)
       return row === undefined ? null : `c ${row.id}`
     },
     run: async (arg, ctx) => {
@@ -190,7 +243,7 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
           const s = await statusOf(ctx, row)
           const fresh = await freshTakeFor(ctx, s, timeoutMs)
           return {
-            text: checkInText(s, tz(ctx), fresh),
+            text: checkInText(s, tz(ctx), fresh, row.easingLine),
             buttons: decisionButtons(row.id, checkInId, false, row.presets),
           }
         }
@@ -225,6 +278,8 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
         const row = await find(ctx, byId[1] ?? '')
         return row === undefined ? GONE : await checkIn(ctx, row)
       }
+      const asked = EASING.exec(arg.trim())
+      if (asked !== null) return await easing(ctx, asked[1])
       if (arg.trim() !== '') {
         const row = await find(ctx, arg)
         if (row !== undefined) return await checkIn(ctx, row)

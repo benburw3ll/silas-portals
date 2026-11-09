@@ -49,6 +49,8 @@ export const habits = sqliteTable('quit_that_habits', {
   limitBy: text('limit_by', { enum: ['uses', 'amount'] })
     .notNull()
     .default('uses'),
+  /** One line of the easing summary in every check-in (#445); on by default. */
+  easingLine: integer('easing_line', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })

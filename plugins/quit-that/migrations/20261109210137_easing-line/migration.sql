@@ -1,0 +1,1 @@
+ALTER TABLE `quit_that_habits` ADD `easing_line` integer DEFAULT true NOT NULL;
