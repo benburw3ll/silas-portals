@@ -1,0 +1,277 @@
+/* The scene's art (#394). Its colours live here as the art tokens, on top of the glass tokens, so
+   O8's themes (#91, #94) can replace them; nothing outside packages/ui/src/art draws with them.
+   Motion is transform and opacity only, at 30 fps (steps), and only on the field. */
+.background,
+.ring,
+.wall,
+.bench,
+.sphere,
+.frame,
+.frameLarge {
+  --wb-art-iron: #18141d;
+  --wb-art-iron-edge: #2d2533;
+  --wb-art-brass: #a8834a;
+  --wb-art-brass-light: #dcb46a;
+  --wb-art-violet: rgb(150 90 255 / 0.75);
+  --wb-art-violet-deep: #2a1050;
+  --wb-art-ember: #ff5a36;
+  --wb-art-ember-dim: rgb(150 40 24 / 0.7);
+  --wb-art-warm: rgb(255 176 90 / 0.55);
+  --wb-art-glass: rgb(255 255 255 / 0.28);
+
+  pointer-events: none;
+}
+
+.background,
+.ring,
+.bench {
+  position: absolute;
+}
+
+/* On the ring's box, cut to the ring's inner edge (44 of its 50 units). */
+.background {
+  inset: -14px;
+  overflow: hidden;
+  clip-path: circle(44.5%);
+  background: radial-gradient(circle, var(--wb-art-violet-deep), var(--wb-art-iron));
+}
+
+.field,
+.fieldStill {
+  position: absolute;
+  inset: -10%;
+  border-radius: 50%;
+  background:
+    conic-gradient(from 0deg, transparent, var(--wb-art-violet), transparent 30%),
+    conic-gradient(from 180deg, transparent, var(--wb-art-violet), transparent 25%);
+  opacity: 0.7;
+  mask: radial-gradient(circle, transparent 28%, #000 48%, transparent 66%);
+}
+
+/* 24 s a turn in 720 steps: 30 updates a second (#163). */
+.field {
+  animation: swirl 24s steps(720) infinite;
+}
+
+/* The entry approach: the field draws in as the gate opens, under a second. */
+[data-entered='true'] .field {
+  scale: 1.06;
+  transition: scale 600ms ease-out;
+}
+
+@keyframes swirl {
+  0% {
+    opacity: 0.6;
+    transform: rotate(0deg);
+  }
+
+  50% {
+    opacity: 0.85;
+  }
+
+  100% {
+    opacity: 0.6;
+    transform: rotate(360deg);
+  }
+}
+
+.ring {
+  inset: -14px;
+  overflow: visible;
+}
+
+.iron {
+  fill: none;
+  stroke: var(--wb-art-iron);
+}
+
+.brassLine {
+  fill: none;
+  stroke: var(--wb-art-brass);
+}
+
+.brass {
+  fill: var(--wb-art-brass);
+}
+
+.wall {
+  position: absolute;
+  z-index: -1;
+  right: 86%;
+  bottom: 30%;
+  width: 55%;
+  height: 120%;
+}
+
+.circuit {
+  fill: none;
+  stroke: var(--wb-art-ember-dim);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.node {
+  fill: var(--wb-art-ember-dim);
+}
+
+.wall[data-glow='true'] .circuit {
+  stroke: var(--wb-art-ember);
+}
+
+.wall[data-glow='true'] .node {
+  fill: var(--wb-art-ember);
+}
+
+.wall[data-glow='true'] {
+  filter: drop-shadow(0 0 3px var(--wb-art-ember));
+}
+
+.bench {
+  left: 22%;
+  top: 30%;
+  width: 56%;
+  opacity: 0.92;
+}
+
+.panel {
+  fill: var(--wb-art-iron);
+  stroke: var(--wb-art-brass);
+  stroke-width: 1;
+}
+
+.gateBox {
+  fill: var(--wb-art-iron-edge);
+  stroke: var(--wb-art-brass-light);
+  stroke-width: 0.8;
+}
+
+.label {
+  fill: var(--wb-art-brass-light);
+  font: 600 8px var(--wb-font-ui);
+}
+
+.wire {
+  fill: none;
+  stroke: var(--wb-art-ember-dim);
+  stroke-width: 1.2;
+}
+
+.lamp,
+.relay {
+  fill: var(--wb-art-iron-edge);
+}
+
+.lampOn {
+  fill: var(--wb-art-violet);
+}
+
+.bench[data-busy='true'] .relay,
+.bench[data-busy='true'] .wire {
+  fill: var(--wb-art-ember);
+  stroke: var(--wb-art-ember);
+}
+
+.figure {
+  fill: var(--wb-art-iron-edge);
+  stroke: var(--wb-art-brass);
+  stroke-width: 1;
+}
+
+.arm {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.bench[data-busy='true'] .arm {
+  transform: rotate(-14deg);
+  transform-origin: 156px 80px;
+}
+
+.goggle {
+  fill: var(--wb-art-warm);
+  stroke: var(--wb-art-brass);
+  stroke-width: 0.8;
+}
+
+/* The sphere fills the orb's button inside its border (the state ring), under the glyph. */
+.sphere {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 65%, var(--wb-art-warm), transparent 60%),
+    radial-gradient(circle, var(--wb-art-violet-deep), var(--wb-art-iron));
+}
+
+.glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 26%, var(--wb-art-glass), transparent 34%);
+}
+
+.glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+/* The frames' corners sit just outside their box. */
+.frame,
+.frameLarge {
+  position: absolute;
+  inset: -9px;
+}
+
+.frame span,
+.frameLarge span {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 0 solid var(--wb-art-brass);
+}
+
+.frameLarge span {
+  width: 22px;
+  height: 22px;
+}
+
+.frame span:nth-child(1),
+.frameLarge span:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-width: 2px 0 0 2px;
+}
+
+.frame span:nth-child(2),
+.frameLarge span:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-width: 2px 2px 0 0;
+}
+
+.frame span:nth-child(3),
+.frameLarge span:nth-child(3) {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 2px 2px;
+}
+
+.frame span:nth-child(4),
+.frameLarge span:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-width: 0 2px 2px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field,
+  [data-entered='true'] .field {
+    animation: none;
+    transition: none;
+  }
+}
