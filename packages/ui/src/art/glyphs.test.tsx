@@ -6,7 +6,7 @@ import { OrbGlyph } from './glyphs.tsx'
 
 afterEach(cleanup)
 
-const draw = (name: string, size?: number) => {
+const draw = (name: string, size = 48) => {
   const { container } = render(<OrbGlyph name={name} size={size} />)
   const svg = container.querySelector('svg')
   if (svg === null) throw new Error('no svg')
