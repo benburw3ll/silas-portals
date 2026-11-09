@@ -2,8 +2,9 @@
 // nothing user-specific is hard-coded (ADR-0007). The shell passes its environment on when it
 // spawns core, and dev and tests set it explicitly. A shell started from Explorer or at login
 // has no SILAS_* variables, so a data home can keep those few settings itself.
-import { readFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { MAX_STAND_INS } from './plugins/stand-ins.ts'
 
@@ -165,15 +166,85 @@ function parseEnv(env: Readonly<Record<string, string | undefined>>, source: str
   return parsed.data
 }
 
-/** The default home under LOCALAPPDATA, ignoring case and trailing separators. */
-export function isRealHome(home: string, localAppData: string | null): boolean {
-  return (
-    localAppData !== null &&
-    resolve(home).toLowerCase() === resolve(localAppData, DEFAULT_HOME_DIR).toLowerCase()
-  )
+/**
+ * An absolute path as Windows opens it: unless it starts with \\?\, each name loses its trailing
+ * dots and spaces, so `SilasPortals.` opens `SilasPortals` (a database inside it included).
+ */
+function asOpened(path: string): string {
+  const full = resolve(path)
+  if (full.startsWith('\\\\?\\')) return full
+  const parts = full.split(/([\\/]+)/)
+  return resolve(parts.map((p, i) => (i % 2 === 1 ? p : p.replace(/[. ]+$/, ''))).join(''))
 }
 
-export function loadConfig(env: Readonly<Record<string, string | undefined>>): Config {
+interface Located {
+  /** The path with links, junctions and 8.3 short names followed, lowercase. */
+  path: string
+  /** The deepest existing folder's volume and file id, then the rest; null when unknown. */
+  id: string | null
+}
+
+/**
+ * Where a path points: its deepest part that exists, as the file system resolves it and as its
+ * file id (which also sees through forms like \\localhost\C$\), plus the rest as written.
+ * Lowercase, so Windows' case doesn't matter.
+ */
+function locate(path: string): Located {
+  let head = asOpened(path)
+  const tail: string[] = []
+  for (;;) {
+    try {
+      const real = realpathSync.native(head)
+      const { dev, ino } = statSync(real, { bigint: true })
+      const rest = tail.join('\\').toLowerCase()
+      return {
+        path: join(real, ...tail).toLowerCase(),
+        // Some file systems report no file ids (0): then only the path counts.
+        id: ino === 0n ? null : `${dev}:${ino}\\${rest}`,
+      }
+    } catch {
+      const up = dirname(head)
+      if (up === head) return { path: asOpened(path).toLowerCase(), id: null }
+      tail.unshift(basename(head))
+      head = up
+    }
+  }
+}
+
+/**
+ * Whether `home` is the default home, however the path names it (#433). The default home is
+ * SilasPortals under LOCALAPPDATA and under the user's own AppData\Local, so an unset or
+ * altered variable can't hide it. Both are compared as Windows opens them (case, trailing
+ * separators, dots and spaces aside) and as the file system resolves them, so a junction, a link,
+ * a short name or a \\?\ or \\localhost\C$\ form of it counts, also before the folder is made.
+ */
+export function isRealHome(
+  home: string,
+  localAppData: string | null,
+  userHome: string = homedir(),
+): boolean {
+  const bases = [
+    join(userHome, 'AppData', 'Local'),
+    ...(localAppData === null ? [] : [localAppData]),
+  ]
+  const written = asOpened(home).toLowerCase()
+  const at = locate(home)
+  return bases.some((base) => {
+    const def = resolve(base, DEFAULT_HOME_DIR)
+    const real = locate(def)
+    return (
+      written === asOpened(def).toLowerCase() ||
+      at.path === real.path ||
+      (at.id !== null && at.id === real.id)
+    )
+  })
+}
+
+/** `userHome` is the user's profile folder; tests pass a temp one. */
+export function loadConfig(
+  env: Readonly<Record<string, string | undefined>>,
+  userHome: string = homedir(),
+): Config {
   const fromEnv = parseEnv(env, 'environment')
   const home =
     fromEnv.SILAS_HOME ??
@@ -193,7 +264,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): C
     ...(e.SILAS_AI_CLIENT === 'fake' ? ['SILAS_AI_CLIENT'] : []),
     ...(e.SILAS_TELEGRAM_CLIENT === 'fake' ? ['SILAS_TELEGRAM_CLIENT'] : []),
   ]
-  const realHome = isRealHome(home, fromEnv.LOCALAPPDATA ?? null)
+  const realHome = isRealHome(home, fromEnv.LOCALAPPDATA ?? null, userHome)
   // Stricter than the rest: no SILAS_DEV=1 lets stand-ins onto the real home (#395).
   if (realHome && e.SILAS_SYNTHETIC_PORTALS > 0) {
     throw new ConfigError(
