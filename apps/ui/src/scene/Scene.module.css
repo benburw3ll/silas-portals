@@ -1,36 +1,103 @@
-/* Plain glass placeholders at the shell's rects (#389); #390 draws the gate and the belt. */
-.part {
+/* The scene in plain glass at the shell's rects (#390); the art issue (#394) dresses it. Motion is
+   set inline (Scene.tsx), so reduced motion and the hover budget live in one place. */
+.gate,
+.orb {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--wb-window-border);
-  background: var(--wb-window-bg);
-  box-shadow: var(--wb-window-shadow);
   color: var(--wb-text);
   font-family: var(--wb-font-ui);
 }
 
-.ring,
-.orb {
+.gate {
+  display: grid;
+  place-items: center;
+  border: 14px solid var(--wb-window-border);
   border-radius: 50%;
+  background: var(--wb-window-bg);
+  box-shadow: var(--wb-window-shadow);
+}
+
+/* The violet energy, a plain tinted disc for now. */
+.socket {
+  position: absolute;
+  inset: 12%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(110 80 200 / 0.55), rgb(40 20 80 / 0.35));
+  pointer-events: none;
+}
+
+.gateState {
+  position: relative;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--wb-control-bg);
+  color: var(--wb-text-muted);
+  font-size: 14px;
+}
+
+.entry {
+  position: absolute;
+  bottom: 9%;
+  display: flex;
+  gap: 8px;
+}
+
+.entryButton {
+  padding: 6px 12px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+  font: 13px var(--wb-font-ui);
   cursor: pointer;
 }
 
+.entryButton:hover {
+  background: var(--wb-control-hover-bg);
+}
+
+.entryButton:focus-visible,
+.orbButton:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
 .orb {
   display: grid;
   place-items: center;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  opacity: 0.9;
 }
 
-.orb[aria-pressed='true'] {
-  border-color: var(--wb-focus);
-}
-
-.slot {
+/* A 56 px hit target round a 48 px glyph; its border is the state ring. */
+.orbButton {
   display: grid;
   place-items: center;
-  border-radius: var(--wb-card-radius);
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 3px solid var(--wb-tone-neutral);
+  border-radius: 50%;
+  background: var(--wb-window-bg);
+  color: var(--wb-text);
+  cursor: pointer;
+}
+
+.orbButton[aria-pressed='true'] {
+  box-shadow: var(--wb-focus);
+}
+
+.caption {
+  position: absolute;
+  top: 100%;
+  display: grid;
+  justify-items: center;
+  width: max-content;
+  max-width: 120px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.caption small {
   color: var(--wb-text-muted);
-  font-size: 13px;
+  font-size: 11px;
 }
