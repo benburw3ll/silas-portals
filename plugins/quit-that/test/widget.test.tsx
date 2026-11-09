@@ -325,7 +325,7 @@ describe('the Quit That widget', () => {
     show(mock)
     await openRow('Habit A')
     await userEvent.click(await screen.findByRole('button', { name: 'Settings for Habit A' }))
-    expect((screen.getByLabelText('Day ends') as HTMLInputElement).value).toBe('23:00')
+    expect(screen.getByLabelText<HTMLInputElement>('Day ends').value).toBe('23:00')
     fireEvent.change(screen.getByLabelText('Day starts'), { target: { value: '06:00' } })
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await vi.waitFor(() => {

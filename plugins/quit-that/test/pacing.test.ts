@@ -96,8 +96,19 @@ describe('pacing for a limit of 5 across a 16-hour day', () => {
     expect(pace({ ...falling, avg7: 4, prevAvg7: 4 })?.targetGapMinutes).toBe(210)
   })
 
+  it('counts from the start of the day before it starts, and goes over at a limit of 0', () => {
+    const early = pace({ minuteOfDay: 5 * 60, count: 1, minutesSinceLast: 30 })
+    expect([early?.state, early?.wakingMinutesLeft, early?.targetGapMinutes]).toEqual([
+      'ahead',
+      960,
+      240,
+    ])
+    expect(pace({ limit: 0 })?.reason).toBe("One more makes today 1, 1 over today's limit of 0.")
+  })
+
   it('gives no pacing while measuring', () => {
     expect(pace({ phase: 'measuring', limit: null })).toBeNull()
+    expect(pace({ phase: 'measuring' })).toBeNull()
   })
 })
 
