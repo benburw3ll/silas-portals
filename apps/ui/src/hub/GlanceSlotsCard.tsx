@@ -26,7 +26,10 @@ const PREVIEW = { width: 356, height: 120 }
 const MAX_SLOTS = 6
 export const STILL_NOTE = 'A still of the camera will show on the desktop.'
 
-interface View { portal: string; view: string }
+interface View {
+  portal: string
+  view: string
+}
 const glancePath = (portal: string) => `/v1/portals/${encodeURIComponent(portal)}/glance`
 
 /** "Example Portal · Next chore", or the ids while the names load. */
