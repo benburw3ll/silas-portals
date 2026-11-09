@@ -569,3 +569,21 @@ export type AutomationDryRun = z.output<typeof AutomationDryRun>
 export const ChoicesOutput = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
 })
+
+const GlanceShape = z.enum(['line', 'still', 'graph', 'due'])
+/** GET /v1/portals/<id>/glance (#388): a portal's glance views, for the slots' picker (#391). */
+export const GlanceViews = z.object({
+  portal: z.string(),
+  glance: z.array(z.object({ id: z.string(), label: z.string(), shape: GlanceShape })),
+})
+export type GlanceViews = z.infer<typeof GlanceViews>
+/** GET /v1/portals/<id>/glance/<view>: one view's answer, for the picker's preview. */
+export const GlanceAnswer = z.object({
+  shape: GlanceShape,
+  state: z.string(),
+  updatedAt: z.string(),
+  payload: z.unknown(),
+})
+/** What PATCH /v1/layout/scene/slots answers. */
+export const SlotsSaved = z.object({ slots: Scene.shape.slots })
+export type SlotsSaved = z.infer<typeof SlotsSaved>
