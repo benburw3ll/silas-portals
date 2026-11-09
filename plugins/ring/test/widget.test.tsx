@@ -9,7 +9,8 @@ import { MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
-import { dashboard, image, liveEnd, liveStart, takeSnapshot, type Dashboard } from '../contract.ts'
+import { Dashboard, dashboard, image, liveEnd, liveStart, takeSnapshot } from '../contract.ts'
+import { latestStill } from '../glance.ts'
 import Widget from '../ui/index.tsx'
 
 type DashboardIn = z.input<typeof Dashboard>
@@ -144,6 +145,14 @@ describe('the Ring widget', () => {
   it('shows the still, the camera and battery line and the three latest events', async () => {
     show(new MockCore().handle(dashboard, () => data()))
     await screen.findByText('Snapshot 2:55 PM')
+    // The scene's still view (#388) captions it through the same function, with the same blob.
+    const still = latestStill(Dashboard.parse(data()), NOW, 'Asia/Tokyo')
+    expect(still).toEqual({
+      blob: 'a'.repeat(64),
+      caption: 'Snapshot 2:55 PM',
+      state: 'Doorbell ring · Mar 10, 3:00 PM',
+    })
+    expect(screen.getByText(still.caption)).toBeTruthy()
     expect(screen.getByText('Side Gate · Battery 87%')).toBeTruthy()
     expect(screen.getByText('Side Gate')).toBeTruthy()
     expect(screen.queryByText('Live')).toBeNull()

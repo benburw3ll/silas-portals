@@ -10,6 +10,7 @@ The widget is in the Glass family at the dock column's width (340 px), as sectio
 - **Four stats in two rows of two:** Current (with the day it is from), Change 7d, Change 30d and Since start. A change is signed, in the good tone when the weight went down and the warn tone when it went up; with too little data a stat shows "--" and the reason ("no data yet", "need 7+ days" and so on).
 - **The sparkline:** the last 30 days of weigh-ins, with the high and low at its left and the first and last days under it. With fewer than two weigh-ins it is a flat empty line.
 - **The weigh-in box:** the field, the unit and the Log button. It asks before replacing today's weigh-in.
+- **In the desktop scene** (#388): the `scale` glyph and the glance view `trend`, a graph of the sparkline's points with the latest weight and the 30-day change, built by `weightTrend` in `glance.ts`, which the sparkline draws from too.
 - **More** (closed by default): the daily chart with its 7-day average over 30d, 90d, 1y or All; the weekly averages over 12 weeks; and the 12-week logging heatmap with the streak.
 
 ## Data and exports

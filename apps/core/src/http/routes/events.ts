@@ -15,8 +15,8 @@ import { Hono, type Context } from 'hono'
 import type { WSContext } from 'hono/ws'
 import { z } from 'zod'
 import { ADMIN, hasScope, pluginScope, SCENE } from '../../auth/scopes.ts'
-import { SCENE_CHANGED } from '../../events/core-events.ts'
 import { matches, TOPIC_PATTERN, type BusEvent, type EventBus } from '../../events/bus.ts'
+import { GLANCE_CHANGED, SCENE_CHANGED } from '../../events/core-events.ts'
 import type { Logger } from '../../log.ts'
 import type { PluginRegistry } from '../../plugins/registry.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
@@ -41,6 +41,8 @@ export const topicScope = (pattern: string): string =>
 export function listenedTopics(scopes: readonly string[], registry: PluginRegistry): Set<string> {
   const prefix = pluginScope('')
   const topics = new Set<string>()
+  // The scene page (ADR-0030) hears that a glance view changed, never "<id>.updated" itself (#388).
+  if (scopes.includes(SCENE)) topics.add(GLANCE_CHANGED.topic)
   for (const scope of scopes) {
     if (!scope.startsWith(prefix) || scope.endsWith('*')) continue
     for (const topic of registry.listensOf(scope.slice(prefix.length))) topics.add(topic)

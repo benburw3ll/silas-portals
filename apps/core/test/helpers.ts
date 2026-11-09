@@ -46,6 +46,7 @@ import { ProposalStore } from '../src/proposals/store.ts'
 import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { CallAudit } from '../src/plugins/audit.ts'
+import { BlobService } from '../src/plugins/blobs.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
@@ -239,6 +240,10 @@ export async function testApp(
     automations?: boolean
     /** Where core logs; silent by default. */
     log?: Logger
+    /** The plugins with a widget; the example plugin's alone by default. */
+    widgets?: ReadonlySet<string>
+    /** Where plugins keep their blobs (ctx.blobs); without it, a plugin that asks gets an error. */
+    blobsDir?: string
   } = {},
 ): Promise<TestApp> {
   const log = opts.log ?? silentLogger()
@@ -314,6 +319,7 @@ export async function testApp(
     secrets,
     alerts,
     proposals,
+    ...(opts.blobsDir === undefined ? {} : { blobs: new BlobService({ dir: opts.blobsDir, log }) }),
     extraActions: [
       new AssistantActions({
         store: assistantStore,
@@ -395,7 +401,7 @@ export async function testApp(
     tokens,
     host,
     // The example plugin has a widget.
-    widgets: new Set(['example']),
+    widgets: opts.widgets ?? new Set(['example']),
     bus,
     scheduler,
     budget,

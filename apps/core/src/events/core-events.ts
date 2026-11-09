@@ -38,7 +38,21 @@ export const SCENE_CHANGED = defineEvent({
   retain: true,
 })
 
-/** Every event core publishes. */
+/**
+ * A portal's glance view changed (#388, ADR-0030): the portal's "<id>.updated" dropped the view's
+ * cached payload. Ids and a time only, never the payload: the scene page hears it and fetches the
+ * bounded projection. Retained. Only a `scene` token hears it (events.ts `listenedTopics`); it is
+ * left out of CORE_EVENT_CONTRACTS, so no portal, listener or automation can name it and learn when
+ * another portal's widget data changed (ADR-0026).
+ */
+export const GLANCE_CHANGED = defineEvent({
+  topic: 'core.glanceChanged',
+  description: "A portal's glance view changed: the portal, the view and when.",
+  payload: z.object({ portal: EventId, view: EventId, at: z.iso.datetime() }),
+  retain: true,
+})
+
+/** Every event core publishes that portals, listeners and automations may name. */
 export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [ALERT_ANSWERED, SCENE_CHANGED]
 
 /** Core's event by its topic. */

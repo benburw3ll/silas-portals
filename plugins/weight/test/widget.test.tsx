@@ -8,7 +8,8 @@ import { MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { dashboard, log, type Dashboard } from '../contract.ts'
+import { Dashboard, dashboard, log } from '../contract.ts'
+import { weightTrend } from '../glance.ts'
 import Widget from '../ui/index.tsx'
 
 let client: CoreClient | undefined
@@ -76,6 +77,19 @@ describe('the Weight widget', () => {
     expect(axis.map((el) => el.textContent)).toEqual(['181.0', '179.2'])
     const days = [...(container.querySelector('figcaption')?.children ?? [])]
     expect(days.map((el) => el.textContent)).toEqual(['2/20', '3/4'])
+    // The scene's trend view (#388) is the same points the sparkline draws.
+    const trend = weightTrend(Dashboard.parse(data()))
+    expect(trend).toEqual({
+      points: [
+        { at: '2026-02-20', value: 181 },
+        { at: '2026-02-28', value: 180 },
+        { at: '2026-03-04', value: 179.2 },
+      ],
+      value: '179.2 lb',
+      change: '',
+    })
+    const spark = screen.getByRole('img', { name: /^Weight, last 30 days/ })
+    expect(spark.getAttribute('aria-label')).toBe('Weight, last 30 days, from 181.0 to 179.2 lbs')
     // The old panel's charts are folded under "More", closed by default.
     const more = container.querySelector('details')
     expect(more?.open).toBe(false)
