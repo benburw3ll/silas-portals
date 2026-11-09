@@ -20,8 +20,8 @@ export const DESIGNED_FOCUS = [
 /** What the frame adds round a body's content width: its shadow room and the window's padding. */
 export const FRAME_CHROME_WIDTH = 2 * 14 + 2 * 16
 /**
- * The scene page hears the focus page's close here: every window shares one renderer process
- * and the page's origin, so no shell command is needed for it.
+ * The scene page hears the focus page's close here: every window shares one WebView2 profile
+ * (windows.rs, the data directory) and the page's origin, so no shell command is needed for it.
  */
 export const FOCUS_CHANNEL = 'silas-focus'
 
@@ -43,6 +43,10 @@ export function closeFocus(plugin: string): void {
   }
   if (!isTauri()) window.close()
 }
+
+const editing = (t: EventTarget | null) =>
+  t instanceof HTMLElement &&
+  (t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)
 
 /** Always the body: no saved choice is read, so opening and closing changes no setting. */
 const OPEN: WidgetCompact = {
@@ -74,7 +78,8 @@ export function FocusChrome({
   )
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // A body that uses Escape itself (a draft's cancel, a field) keeps it, as in the widget.
+      if (e.key === 'Escape' && !e.defaultPrevented && !editing(e.target)) {
         e.preventDefault()
         close()
       }

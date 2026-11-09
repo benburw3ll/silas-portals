@@ -38,7 +38,7 @@ describe('the focus view (#392)', () => {
   })
 
   it.each(Object.keys(WIDGETS))(
-    'shows %s expanded, with a close control, no compact line, no pin, inside the rect',
+    'shows %s expanded, with a close control, no compact line, no pin, within the focus width',
     async (id) => {
       vi.stubGlobal('matchMedia', () => ({
         matches: false,
@@ -81,12 +81,15 @@ describe('the focus view (#392)', () => {
     render(
       <FocusChrome plugin="zorbulon" root={root}>
         <WidgetFrame family="glass" title="Zorbulon" compact={{ value: '42' }}>
-          <button type="button">Do the thing</button>
+          <input aria-label="Draft" />
         </WidgetFrame>
       </FocusChrome>,
       { container: root },
     )
     expect(document.querySelector('[data-wb-compact]')).toBeNull()
+    // Escape in a field is the body's (a draft's cancel): the view stays.
+    fireEvent.keyDown(screen.getByLabelText('Draft'), { key: 'Escape' })
+    expect(posted).not.toHaveBeenCalled()
     act(() => {
       fireEvent.keyDown(window, { key: 'Escape' })
     })

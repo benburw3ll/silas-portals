@@ -6,7 +6,7 @@
 // its rect, and whether a keyboard-opened view may take the focus. Nothing here writes.
 import { useCore } from '@silas/sdk/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { FOCUS_CHANNEL } from '../widget/focus.ts'
 
@@ -58,11 +58,8 @@ export function useFocusView(open: string | null, shell: FocusShell): (id: strin
   const current = useRef(open)
   const opener = useRef<{ id: string; keyboard: boolean } | null>(null)
   const lastInput = useRef<'keyboard' | 'pointer'>('pointer')
-  const [overOrb, setOverOrb] = useState<string | null>(null)
-  const over = useRef(overOrb)
-  useEffect(() => {
-    over.current = overOrb
-  }, [overOrb])
+  /** The orb the mouse is on (hover mode). */
+  const over = useRef<string | null>(null)
 
   // Closed: the keyboard goes back to the orb that opened it, when the keyboard did.
   useEffect(() => {
@@ -110,7 +107,7 @@ export function useFocusView(open: string | null, shell: FocusShell): (id: strin
     const enter = (e: MouseEvent) => {
       const id = orbOf(e.target)
       if (id === null || id === over.current) return
-      setOverOrb(id)
+      over.current = id
       clearTimeout(timer)
       timer = setTimeout(() => {
         if (current.current === id) return
@@ -121,7 +118,7 @@ export function useFocusView(open: string | null, shell: FocusShell): (id: strin
     const leave = (e: MouseEvent) => {
       const id = orbOf(e.target)
       if (id === null || orbOf(e.relatedTarget) === id) return
-      setOverOrb(null)
+      over.current = null
       clearTimeout(timer)
     }
     document.addEventListener('mouseover', enter)
