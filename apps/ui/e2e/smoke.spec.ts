@@ -265,6 +265,22 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await hub.getByRole('button', { name: 'Equip Example' }).click()
   await expect(orb).toBeVisible()
   await expect(collection.getByRole('button', { name: /^Example/ })).toContainText('Equipped')
+
+  // Rects sent as the shell sends them place the scene, in a browser too: two orb rects, two orbs.
+  await page.evaluate(() => {
+    const box = (x: number, y: number, size: number) => ({ x, y, width: size, height: size })
+    const detail = {
+      gate: box(100, 200, 400),
+      entered: box(100, 200, 440),
+      orbs: [box(20, 120, 72), box(120, 40, 72)],
+      slots: [],
+      focusOpen: null,
+      inGate: false,
+    }
+    window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
+  })
+  // The orbs are the buttons that say whether their focus view is open.
+  await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
 })
 
 test('an unknown widget says so', async ({ page }) => {

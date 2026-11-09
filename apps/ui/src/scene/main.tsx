@@ -47,24 +47,29 @@ const shell: SceneShell = {
 
 /**
  * The shell's rects, read again when it sends new ones or the scene's settings change; null while
- * the first answer is on its way, 'none' outside the app.
+ * the first answer is on its way. Outside the app, 'none' (the page places itself) until a
+ * `wb:scene` event brings rects, as a test in a browser may send.
  */
 function useRects(): Rects | null | 'none' {
   const client = useCore()
   const [rects, setRects] = useState<Rects | null>(null)
   useEffect(() => {
-    if (!isTauri()) return
     const take = (v: unknown) => {
       const parsed = RectsAnswer.safeParse(v)
       if (parsed.success) setRects(parsed.data)
-    }
-    const again = () => {
-      void ask<unknown>('scene_rects').then(take)
     }
     const onRects = (e: Event) => {
       take((e as CustomEvent<unknown>).detail)
     }
     window.addEventListener(RECTS_EVENT, onRects)
+    if (!isTauri()) {
+      return () => {
+        window.removeEventListener(RECTS_EVENT, onRects)
+      }
+    }
+    const again = () => {
+      void ask<unknown>('scene_rects').then(take)
+    }
     // A new belt or gate in the hub: the shell reads the settings again and places the scene.
     const stop = client.events.subscribe(SCENE_CHANGED, again)
     again()
@@ -74,7 +79,7 @@ function useRects(): Rects | null | 'none' {
       stop()
     }
   }, [client])
-  return isTauri() ? rects : 'none'
+  return rects ?? (isTauri() ? null : 'none')
 }
 
 function ScenePage() {
