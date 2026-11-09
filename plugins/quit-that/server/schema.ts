@@ -51,6 +51,11 @@ export const habits = sqliteTable('quit_that_habits', {
     .default('uses'),
   /** One line of the easing summary in every check-in (#445); on by default. */
   easingLine: integer('easing_line', { mode: 'boolean' }).notNull().default(true),
+  /** The inspiring lines check-ins last showed (#446): up to 5 template ids, newest first. */
+  recentLines: text('recent_lines', { mode: 'json' })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })

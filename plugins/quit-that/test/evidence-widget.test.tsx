@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Quit That's research in the widget (#444): the review in the settings and the check-in's
-// finding, against a mock core with synthetic habits and research.
+// finding (with the inspiring line, #446, under it), against a mock core with synthetic data.
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import type { CoreClient } from '@silas/sdk/client'
@@ -135,5 +135,30 @@ describe('research in the widget', () => {
     expect(within(line).getByText(/^Strong evidence:/)).toBeTruthy()
     const link = within(line).getByRole('link', { name: 'Example Study A (2020)' })
     expect(link.getAttribute('href')).toBe('https://example.org/paper-a')
+  })
+
+  it('shows the inspiring line when no finding fits, and the finding over it (#446)', async () => {
+    const pick = { id: 3, claim: 'Example claim 3.', kind: 'mental', strength: 'strong' } as const
+    const inspiration = { id: 'streak', text: '2 days in a row at or under your limit.' }
+    let withFinding = false
+    show(
+      new MockCore().handle(dashboard, board).handle(checkIn, () => ({
+        ...status,
+        evidence: withFinding ? { ...pick, source: SOURCE, inMinutes: 0 } : null,
+        inspiration,
+        checkInId: 'ci-1',
+        freshAi: false,
+      })),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
+    const line = await screen.findByTestId('check-in-inspiration')
+    expect(within(line).getByText(inspiration.text)).toBeTruthy()
+
+    withFinding = true
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
+    expect(await screen.findByTestId('check-in-evidence')).toBeTruthy()
+    expect(screen.queryByTestId('check-in-inspiration')).toBeNull()
   })
 })

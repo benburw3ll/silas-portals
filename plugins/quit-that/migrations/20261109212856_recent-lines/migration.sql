@@ -1,0 +1,1 @@
+ALTER TABLE `quit_that_habits` ADD `recent_lines` text DEFAULT '[]' NOT NULL;
