@@ -93,7 +93,7 @@ Each habit can have a library of researched findings (#444), so a check-in can s
   - `source`: the title (at most 200 characters), the year (1900 to 2100) and an `https` link with no user name. An item without a source is left out of the file.
 - **Import** it with `quit-that.importEvidence { habit, items }`. New items are stored as proposals; one the habit already has (the same claim and link) is skipped, whatever its status, so a re-run never changes a reviewed item. An item that doesn't fit is refused with its place in the list and why ("no source link", "not https", "window ends before it starts").
 - **Review** each proposal in the widget's settings, under "Research": Approve or Reject (`quit-that.reviewEvidence`). A decision can be changed later.
-- **The check-in** shows one approved `benefit` item instead of the benefits list: one that holds now (the strongest, then the narrowest window), else the next to start (the soonest, then the strongest), with its strength, source and link. With none, it shows the benefits as before. `recovery` items are kept for later.
+- **The check-in** shows one approved `benefit` item instead of the benefits list: one that holds now (the strongest, then the narrowest window), else the next to start (the soonest, then the strongest), with its strength, source and link. With none, it shows the benefits as before; a fresh AI take, when asked for, replaces either. `recovery` items are kept for later.
 
 The findings and links live in core's database only (ADR-0013); logs carry habit ids and counts, never a claim or a link.
 

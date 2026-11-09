@@ -64,7 +64,10 @@ const openSettings = async () => {
 
 describe('research in the widget', () => {
   it('reviews: approves and rejects a proposal, shows its source link, and folds the rest', async () => {
-    const items = [finding(1, 'proposed'), finding(2, 'proposed'), finding(3, 'approved')]
+    // A file's text that looks like markup, and a link that isn't https, stay plain text.
+    const odd = { title: '<img src=x onerror=alert(1)>', year: 2021, url: 'javascript:alert(1)' }
+    let items = [finding(1, 'proposed'), finding(2, 'proposed'), finding(3, 'approved')]
+    items.push({ ...finding(4, 'rejected'), source: odd })
     const reviewed: { id: number; status: string }[] = []
     show(
       new MockCore()
@@ -72,7 +75,9 @@ describe('research in the widget', () => {
         .handle(evidence, () => ({ habitId: HABIT.id, items }))
         .handle(reviewEvidence, (input) => {
           reviewed.push(input)
-          return { ...finding(input.id, input.status), reviewedAt: AT }
+          const done = { ...finding(input.id, input.status), reviewedAt: AT }
+          items = items.map((i) => (i.id === input.id ? done : i))
+          return done
         }),
     )
     const research = await openSettings()
@@ -90,12 +95,17 @@ describe('research in the widget', () => {
       { id: 1, status: 'approved' },
       { id: 2, status: 'rejected' },
     ])
-    // The approved one is folded, with the opposite button only.
-    const folded = within(research).getByText('Approved (1)').closest('details')
+    // Both leave "to review" for the folds, each with the opposite button only.
+    const folded = (await within(research).findByText('Approved (2)')).closest('details')
     if (folded === null) throw new Error('no fold')
-    const three = within(folded).getByRole('listitem', { name: 'Example claim 3.' })
+    const three = within(folded).getByRole('listitem', { name: 'Example claim 1.' })
     expect(within(three).queryByRole('button', { name: 'Approve' })).toBeNull()
     expect(within(three).getByRole('button', { name: 'Reject' })).toBeTruthy()
+    expect(within(research).getByText('Rejected (2)')).toBeTruthy()
+    expect(within(research).queryByText(/^To review/)).toBeNull()
+    const four = within(research).getByRole('listitem', { name: 'Example claim 4.' })
+    expect(within(four).getByText(`${odd.title} (2021)`)).toBeTruthy()
+    expect(within(four).queryByRole('link')).toBeNull()
   })
 
   it('says when nothing is imported yet', async () => {

@@ -67,12 +67,11 @@ interface FindingProps {
 /** One finding with its window, kind, topic, strength and source, and its review buttons. */
 function Finding({ item, busy, onReview }: FindingProps) {
   const span = `${duration(item.fromMinutes)} to ${duration(item.toMinutes)} after the last one`
-  const topic = item.topic === 'benefit' ? 'benefit' : 'recovery'
   return (
     <li style={card} aria-label={item.claim}>
       <p style={{ margin: '2px 0' }}>{item.claim}</p>
       <p style={muted}>
-        {span} · {item.kind} {topic} · {strengthText(item.strength).toLowerCase()}
+        {span} · {item.kind} {item.topic} · {strengthText(item.strength).toLowerCase()}
       </p>
       <p style={muted}>
         <SourceLink source={item.source} />
