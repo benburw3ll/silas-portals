@@ -1,0 +1,47 @@
+// @vitest-environment jsdom
+import { GLYPHS } from '@silas/sdk'
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { OrbGlyph } from './glyphs.tsx'
+
+afterEach(cleanup)
+
+const draw = (name: string, size?: number) => {
+  const { container } = render(<OrbGlyph name={name} size={size} />)
+  const svg = container.querySelector('svg')
+  if (svg === null) throw new Error('no svg')
+  return svg
+}
+
+describe('OrbGlyph', () => {
+  it.each(GLYPHS)('draws %s at 48 px in one colour with 3.5 to 5 px marks', (name) => {
+    const svg = draw(name)
+    expect(svg.dataset.glyph).toBe(name)
+    expect(svg.dataset.drawing).toBe('full')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 48 48')
+    const marked = [...svg.querySelectorAll('*')]
+    for (const el of marked) {
+      for (const attr of ['fill', 'stroke']) {
+        const value = el.getAttribute(attr)
+        // One colour: currentColor or nothing, never a status colour.
+        if (value !== null) expect(['currentColor', 'none']).toContain(value)
+      }
+      const width = el.getAttribute('stroke-width')
+      if (width !== null) {
+        expect(Number(width)).toBeGreaterThanOrEqual(3.5)
+        expect(Number(width)).toBeLessThanOrEqual(5)
+      }
+    }
+  })
+
+  it('draws the simplified 24 grid drawing for smaller uses, never a shrink', () => {
+    const svg = draw('chain', 32)
+    expect(svg.dataset.drawing).toBe('small')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24')
+    expect(svg.getAttribute('width')).toBe('32')
+  })
+
+  it('draws generic for a name it does not know', () => {
+    expect(draw('zorbulon').dataset.glyph).toBe('generic')
+  })
+})
