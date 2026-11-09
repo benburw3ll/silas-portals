@@ -28,6 +28,7 @@ describe('loadConfig', () => {
       devOverrides: [],
       telegramKey: 'live',
       switchSettleMs: 3_000,
+      syntheticPortals: 0,
     })
   })
 
@@ -166,6 +167,25 @@ describe('dev-only settings on the real data home', () => {
     }
     expect(isRealHome(realHome, null)).toBe(false)
     expect(isRealHome(join(localAppData, 'other'), localAppData)).toBe(false)
+  })
+
+  it('refuses synthetic portals on the real home even with SILAS_DEV=1, and allows 0 to 30 elsewhere (#395)', () => {
+    for (const env of [
+      { LOCALAPPDATA: localAppData, SILAS_SYNTHETIC_PORTALS: '11' },
+      { LOCALAPPDATA: localAppData, SILAS_HOME: `${realHome}${sep}`, SILAS_SYNTHETIC_PORTALS: '1' },
+      { LOCALAPPDATA: localAppData, SILAS_DEV: '1', SILAS_SYNTHETIC_PORTALS: '11' },
+    ]) {
+      expect(() => loadConfig(env)).toThrow(/SILAS_SYNTHETIC_PORTALS: dev-only, refused/)
+    }
+    expect(loadConfig({ LOCALAPPDATA: localAppData }).syntheticPortals).toBe(0)
+    const devHome = join(localAppData, 'dev-home')
+    for (const n of [0, 11, 30]) {
+      const c = loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: String(n) })
+      expect(c.syntheticPortals).toBe(n)
+    }
+    expect(() => loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: '31' })).toThrow(
+      /SILAS_SYNTHETIC_PORTALS/,
+    )
   })
 
   it('allows the variables with SILAS_DEV=1 and records them for one startup warning', () => {

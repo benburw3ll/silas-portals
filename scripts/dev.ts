@@ -14,6 +14,8 @@
 //                          the app's windows get it (#204). Needs SILAS_PORT, and the page needs
 //                          window.__WB__ from whoever opens it (the e2e tests inject it)
 //   SILAS_BOOTSTRAP_TOKEN  core's admin token for this run (default: a fresh one)
+//   SILAS_SYNTHETIC_PORTALS  <n> stand-ins of the example portal (0 to 30) for the scene's tests
+//                          (#395); core refuses it on the real data home
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
