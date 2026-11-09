@@ -3,7 +3,7 @@ import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KNOWN_KEY } from './arrival.ts'
-import { HOVER_MS, Scene } from './Scene.tsx'
+import { fallbackRects, HOVER_MS, Scene } from './Scene.tsx'
 import { IDS, sceneCore } from './testing.ts'
 
 afterEach(() => {
@@ -193,8 +193,24 @@ describe('the scene dressed (#394)', () => {
       ]) {
         expect(art(name)?.getAttribute('data-still'), name).toBe(still)
       }
-      // The state ring stays the orb button's border, outside the sphere.
+      // Each orb's glyph sits in its sphere, inside the button whose border is the state ring.
       for (const b of orbs()) expect(b.querySelector('[data-art="orb.sphere"] svg')).not.toBe(null)
     },
   )
+
+  it('draws no bench while a hub page is inside the gate', async () => {
+    stubMotion(false)
+    const { client } = sceneCore()
+    const rects = { ...fallbackRects(1000, 800, 6), inGate: true }
+    render(
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        <Scene rects={rects} shell={{ focus: vi.fn(), enter: vi.fn() }} />
+      </CoreProvider>,
+    )
+    await waitFor(() => {
+      expect(orbs().length).toBeGreaterThan(0)
+    })
+    expect(art('gate.ring')).not.toBe(null)
+    expect(art('gate.bench')).toBe(null)
+  })
 })
