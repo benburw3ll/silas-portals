@@ -35,6 +35,12 @@
   font-size: 14px;
 }
 
+/* A page or a body covers the ring's inside (#436): the word sits on the ring above it. */
+.gateState[data-inside='true'] {
+  position: absolute;
+  top: 3%;
+}
+
 .entry {
   position: absolute;
   z-index: 1;

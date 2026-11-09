@@ -24,6 +24,8 @@ export interface Rects {
   orbs: Rect[]
   slots: Rect[]
   focusOpen: string | null
+  /** The open body is inside the ring (#436), not in the stage beside the gate. */
+  focusInRing?: boolean | undefined
   inGate: boolean
 }
 
@@ -229,13 +231,16 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     }
   }, [collection, rects, shell, seen])
 
-  const ring = rects.inGate ? rects.entered : rects.gate
+  // Something is inside the ring: a hub page, or a portal's body (#436). Either swells it.
+  const inside = rects.inGate || rects.focusInRing === true
+  const ring = inside ? rects.entered : rects.gate
+  // A body already swelled the ring: the hub enters it with no second swell.
   const {
     controlRef,
     onClick: onEntry,
     onKeyDown: onEntryKey,
     swell,
-  } = useEntry(rects, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
+  } = useEntry({ ...rects, gate: ring }, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
   const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
@@ -254,19 +259,16 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         className={styles.gate}
         style={{ ...place(ring), ...swell }}
         aria-label="The gate"
-        data-entered={rects.inGate}
+        data-entered={inside}
       >
         {/* The scene's window is the work area, so its left and bottom are the wall's anchor. */}
         <Wall glow={glow} anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }} />
         <Background />
         <Ring />
-        {/* Plain while the gate says offline or failing; hidden while a hub page or a body is
-            inside the ring. */}
-        {gateState === null && (
-          <Bench busy={busy} inside={rects.inGate || rects.focusOpen !== null} />
-        )}
+        {/* Plain while the gate says offline or failing; hidden while a page or a body is inside. */}
+        {gateState === null && <Bench busy={busy} inside={inside} />}
         {gateState !== null && (
-          <span className={styles.gateState} role="status">
+          <span className={styles.gateState} role="status" data-inside={inside}>
             {gateState}
           </span>
         )}

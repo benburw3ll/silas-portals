@@ -201,7 +201,7 @@ describe('the scene dressed (#394)', () => {
 
   it.each([
     ['a hub page', { inGate: true }],
-    ['a body', { focusOpen: IDS[0] ?? 'zorbulon' }],
+    ['a body', { focusOpen: IDS[0] ?? 'zorbulon', focusInRing: true }],
   ])('hides the idle figure while %s is inside the ring, and shows it after', async (_, inside) => {
     stubMotion(false)
     const { client } = sceneCore()

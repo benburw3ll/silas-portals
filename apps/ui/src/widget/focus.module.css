@@ -1,0 +1,52 @@
+/* The focus view's place (#436, focus.ts): in the stage the wrappers lay nothing out; in the ring
+   (a circle) the body sits in a box of 0.7 of its side, one column, the header on top, scrolling. */
+.place[data-place='stage'],
+.place[data-place='stage'] > .box,
+.place[data-place='stage'] .measure {
+  display: contents;
+}
+
+.place[data-place='ring'] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  /* The glass family's window colour (packages/ui tokens.css), here for the whole disc. */
+  background: rgb(22 22 26 / 0.87);
+}
+
+.place[data-place='ring'] > .box {
+  box-sizing: border-box;
+  width: 70vmin;
+  height: 70vmin;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+/* The disc is the window: the frame inside it draws no second one. */
+.place[data-place='ring'] [data-wb-family] > section {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* As wide as the body wants: the shell hears this size and moves a wider body to the stage. */
+.place[data-place='ring'] .measure {
+  width: max-content;
+}
+
+.place[data-place='ring'] [data-wb-family] {
+  display: block;
+  padding: 0;
+}
+
+.place[data-place='ring'] section > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 6px;
+  background: rgb(22 22 26);
+}

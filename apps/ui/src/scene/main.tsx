@@ -24,6 +24,7 @@ const RectsAnswer = z.object({
   orbs: z.array(Box),
   slots: z.array(Box),
   focusOpen: z.string().nullable(),
+  focusInRing: z.boolean().optional(),
   inGate: z.boolean(),
 })
 
@@ -36,7 +37,10 @@ function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> 
   })
 }
 
-/** Outside the app, the focus view's page in a window of its own (dev and the e2e, #392). */
+/**
+ * Outside the app, the focus view's page in a window of its own (dev and the e2e, #392), laid
+ * out for the ring as the shell opens it (#436).
+ */
 let page: Window | null = null
 /** Outside the app, the in-gate hub's page in a window of its own (#393). */
 let hubWindow: Window | null = null
@@ -48,7 +52,10 @@ const shell: SceneShell = {
       page =
         plugin === null
           ? null
-          : window.open(`widget.html#/${encodeURIComponent(plugin)}?view=focus`, 'focus-view')
+          : window.open(
+              `widget.html#/${encodeURIComponent(plugin)}?view=focus&place=ring`,
+              'focus-view',
+            )
       return
     }
     void ask('scene_focus', { plugin, keyboard })
