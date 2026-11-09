@@ -34,11 +34,19 @@ describe('OrbGlyph', () => {
     }
   })
 
-  it('draws the simplified 24 grid drawing for smaller uses, never a shrink', () => {
-    const svg = draw('chain', 32)
+  it.each(GLYPHS)('draws %s smaller than 40 px as its own one-colour 24 grid drawing', (name) => {
+    const full = draw(name, 40)
+    expect(full.dataset.drawing).toBe('full')
+    const svg = draw(name, 39)
     expect(svg.dataset.drawing).toBe('small')
     expect(svg.getAttribute('viewBox')).toBe('0 0 24 24')
-    expect(svg.getAttribute('width')).toBe('32')
+    expect(svg.innerHTML).not.toBe(full.innerHTML)
+    for (const el of svg.querySelectorAll('[fill], [stroke]')) {
+      for (const attr of ['fill', 'stroke']) {
+        const value = el.getAttribute(attr)
+        if (value !== null) expect(['currentColor', 'none']).toContain(value)
+      }
+    }
   })
 
   it('draws generic for a name it does not know', () => {
