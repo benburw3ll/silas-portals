@@ -54,6 +54,28 @@
   gap: 6px;
 }
 
+/* The focus view's close (#392), at the header's end. */
+.close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 50%;
+  background: rgb(28 28 34 / 0.85);
+  color: rgb(255 255 255 / 0.8);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
 /* On the window's corner, like v0.1's pin. */
 .pin {
   position: absolute;

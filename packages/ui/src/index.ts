@@ -68,6 +68,7 @@ export {
 export {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  WidgetCloseContext,
   WidgetFrame,
   type CompactLine,
   type WidgetFrameProps,

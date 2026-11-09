@@ -36,10 +36,22 @@ function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> 
   })
 }
 
+/** Outside the app, the focus view's page in a window of its own (dev and the e2e, #392). */
+let page: Window | null = null
+
 const shell: SceneShell = {
-  focus: (plugin) => {
-    void ask('scene_focus', { plugin })
+  focus: (plugin, keyboard = false) => {
+    if (!isTauri()) {
+      page?.close()
+      page =
+        plugin === null
+          ? null
+          : window.open(`widget.html#/${encodeURIComponent(plugin)}?view=focus`, 'focus-view')
+      return
+    }
+    void ask('scene_focus', { plugin, keyboard })
   },
+  overFocus: () => ask<boolean>('scene_pointer').then((over) => over === true),
   enter: (page) => {
     void ask('scene_enter', { page, fallback: false })
   },
