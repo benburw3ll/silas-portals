@@ -14,7 +14,10 @@
 // the focus rect, clear of the slots, above the scene and below the owner's app; Enter's view takes
 // the keyboard and gives it back), no two scene rects overlapping, each inside its work
 // area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
-// crash) and sceneFallback (the fallback page while core is held, the page back after).
+// crash), entryCap (#393: the entered gate at most entryScale times idle and inside the work area,
+// the in-gate hub inside it with its region, closed on leaving, and the tray's hub the plain window)
+// and sceneFallback, reported as coreSwap too (the fallback page while core is held, the gate
+// opening no hub then, the page back after and the in-gate hub following with core's page).
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -668,6 +671,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["rects"] = kept_rects;
     snaps.push(s);
 
+    let entry_cap = entry_cap_check(app);
+    let entry_ok = entry_cap["ok"] == true;
     let fallback = scene_fallback(app);
     let fallback_ok = fallback["ok"] == true;
     let mut s = scene_snapshot("after the fallback page", app);
@@ -676,10 +681,12 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
 
     json!({
         "mode": "scene",
-        "pass": scene_ok && scene_kept && fallback_ok,
+        "pass": scene_ok && scene_kept && entry_ok && fallback_ok,
         "sceneOk": scene_ok,
         "sceneKept": scene_kept,
+        "entryCap": entry_cap,
         "sceneFallback": fallback_ok,
+        "coreSwap": fallback_ok,
         "windowsOk": windows_ok,
         "userAppKeptFocus": focus_kept,
         "servedFromCore": served_from_core,
@@ -943,11 +950,22 @@ fn scene_fallback(app: &AppHandle) -> Value {
     let at_gate = scene::placed(app)
         .zip(rect_of(h))
         .is_some_and(|((m, plan), w)| near(w, scene_physical(&m, &plan.gate)));
+    // The gate opens no hub without core: the fallback page is what it shows.
+    let no_hub_while_held = scene::enter(app, Some("widgets"), false, false).is_err()
+        && app.get_webview_window(HUB).is_none();
     let _ = std::fs::remove_file(&hold);
     let back = wait_for_scene(app, generation, Duration::from_secs(30));
     let page_back = back.is_some() && ui::served(SCENE) == Some(Served::Core);
+    // Core is back: the hub follows, with core's page.
+    let hub_follows = page_back
+        && scene::enter(app, Some("widgets"), false, false).is_ok()
+        && wait_served(HUB, Served::Core);
+    scene::leave(app);
     json!({
-        "ok": stopped && shown && visible && no_region && at_gate && page_back,
+        "ok": stopped && shown && visible && no_region && at_gate && page_back
+            && no_hub_while_held && hub_follows,
+        "noHubWhileHeld": no_hub_while_held,
+        "hubFollowsCore": hub_follows,
         "coreStopped": stopped,
         "fallbackWhileHeld": shown,
         "visibleWhileHeld": visible,
@@ -955,6 +973,63 @@ fn scene_fallback(app: &AppHandle) -> Value {
         "noRegionWhileHeld": no_region,
         "pageBackWithCore": page_back,
         "msToSceneBack": back.map(|d| d.as_millis()),
+    })
+}
+
+/// a lies inside b (one pixel of rounding either way).
+fn within(a: Rect, b: Rect) -> bool {
+    a.x >= b.x - 1
+        && a.y >= b.y - 1
+        && a.x + a.width <= b.x + b.width + 1
+        && a.y + a.height <= b.y + b.height + 1
+}
+
+/// entryCap (#393): the gate entered on a hub page grows at most entryScale (at most 1.5) times
+/// idle and stays in the work area; the in-gate hub is inside the entered ring with its region;
+/// leaving closes it; the tray's "Open hub" opens the plain hub window, never an in-gate one.
+fn entry_cap_check(app: &AppHandle) -> Value {
+    let entered_ok = scene::enter(app, Some("widgets"), false, false).is_ok();
+    let shown = entered_ok && wait_served(HUB, Served::Core);
+    sleep(Duration::from_millis(500));
+    let Some((m, plan)) = scene::placed(app) else {
+        scene::leave(app);
+        return json!({ "ok": false, "error": "the scene is not placed" });
+    };
+    let cap = scene::entry_scale(app);
+    let scale = plan.entered.width / plan.gate.width;
+    let under_cap = scale <= cap + 1e-6 && scale <= 1.5 + 1e-6;
+    let entered = scene_physical(&m, &plan.entered);
+    let gate_in_work = within(entered, m.work);
+    let hub = app.get_webview_window(HUB).map(|w| hwnd(&w));
+    let hub_rect = hub.and_then(rect_of);
+    let hub_inside = hub_rect.is_some_and(|r| within(r, m.work) && within(r, entered));
+    let hub_region = hub.is_some_and(region::has);
+    scene::leave(app);
+    let closed = app.get_webview_window(HUB).is_none() && !scene::hub_in_gate(app);
+    // The way back: the tray's hub is the plain window, closing an in-gate one first.
+    let _ = scene::enter(app, Some("widgets"), false, false);
+    windows::open_hub_focused(app, false);
+    let t = Instant::now();
+    while scene::hub_in_gate(app) && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(50));
+    }
+    sleep(Duration::from_millis(1500));
+    let plain = !scene::hub_in_gate(app) && wait_served(HUB, Served::Core);
+    if let Some(w) = app.get_webview_window(HUB) {
+        let _ = w.destroy();
+    }
+    sleep(Duration::from_millis(500));
+    json!({
+        "ok": shown && under_cap && gate_in_work && hub_inside && hub_region && closed && plain,
+        "hubShown": shown,
+        "scale": scale,
+        "entryScale": cap,
+        "underCap": under_cap,
+        "gateInWorkArea": gate_in_work,
+        "hubInsideGate": hub_inside,
+        "hubRegionSet": hub_region,
+        "closedOnLeave": closed,
+        "trayOpensPlainHub": plain,
     })
 }
 

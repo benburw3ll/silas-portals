@@ -38,6 +38,8 @@ function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> 
 
 /** Outside the app, the focus view's page in a window of its own (dev and the e2e, #392). */
 let page: Window | null = null
+/** Outside the app, the in-gate hub's page in a window of its own (#393). */
+let hubWindow: Window | null = null
 
 const shell: SceneShell = {
   focus: (plugin, keyboard = false) => {
@@ -52,8 +54,17 @@ const shell: SceneShell = {
     void ask('scene_focus', { plugin, keyboard })
   },
   overFocus: () => ask<boolean>('scene_pointer').then((over) => over === true),
-  enter: (page) => {
-    void ask('scene_enter', { page, fallback: false })
+  enter: (hubPage, keyboard = false) => {
+    // Outside the app, the in-gate hub's page in a window of its own (dev and the e2e, #393).
+    if (!isTauri()) {
+      hubWindow?.close()
+      hubWindow =
+        hubPage === null
+          ? null
+          : window.open(`hub.html#/${encodeURIComponent(hubPage)}?scene=1`, 'hub-gate')
+      return
+    }
+    return ask('scene_enter', { page: hubPage, fallback: false, keyboard })
   },
 }
 

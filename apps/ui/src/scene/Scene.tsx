@@ -10,6 +10,7 @@ import { useArrivals } from './arrival.ts'
 import { Collection } from './Collection.tsx'
 import { GLANCE_CHANGED, type Portal, SCENE_CHANGED, STATE_WORDS, useSceneData } from './data.ts'
 import { type FocusShell, useFocusView } from './focus.ts'
+import { useEntry } from './entry.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { SlotRail, type Rect } from './slots/SlotRail.tsx'
 import styles from './Scene.module.css'
@@ -28,7 +29,8 @@ export interface Rects {
 
 /** The shell's scene commands; no-ops outside the app. */
 export interface SceneShell extends FocusShell {
-  enter(page: string | null): void
+  /** Enters on a hub page or leaves (null); `keyboard`: the hub window takes the keyboard. */
+  enter(page: string | null, keyboard?: boolean): unknown
 }
 
 const REDUCED = '(prefers-reduced-motion: reduce)'
@@ -228,6 +230,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   }, [collection, rects, shell, seen])
 
   const ring = rects.inGate ? rects.entered : rects.gate
+  const entry = useEntry(rects, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
   const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
@@ -244,7 +247,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     <>
       <section
         className={styles.gate}
-        style={place(ring)}
+        style={{ ...place(ring), ...entry.swell }}
         aria-label="The gate"
         data-entered={rects.inGate}
       >
@@ -260,11 +263,11 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         )}
         <div className={styles.entry}>
           <button
+            ref={entry.control}
             type="button"
             className={styles.entryButton}
-            onClick={() => {
-              shell.enter(HUB_PAGE)
-            }}
+            onClick={entry.onClick}
+            onKeyDown={entry.onKeyDown}
           >
             Open the hub
           </button>
