@@ -64,10 +64,18 @@ describe('quit-that.series', () => {
     // The day it was added: 1 use, too few days for an average; two days on, the first average.
     expect(s90.days[50]).toMatchObject({ day: '2026-03-03', had: 1, waited: 0, avg7: null })
     expect(s90.days[52]).toMatchObject({ day: '2026-03-05', had: 3, avg7: 2 })
-    // Every use in the range is in an hour, and every wait.
+    // Every entry is in the owner's hour: 15:00 UTC is 10 AM in New York before its Mar 8 change
+    // (9 uses, 2 waits on Mar 3–7) and 11 AM after it.
     const total = (k: 'had' | 'waited') => s90.days.reduce((n, d) => n + (d[k] ?? 0), 0)
-    expect(s90.hours.had.reduce((a, b) => a + b, 0)).toBe(total('had'))
-    expect(s90.hours.waited.reduce((a, b) => a + b, 0)).toBe(total('waited'))
+    const hours = (counts: number[]) => counts.flatMap((n, h) => (n === 0 ? [] : [[h, n]]))
+    expect(hours(s90.hours.had)).toEqual([
+      [10, 9],
+      [11, total('had') - 9],
+    ])
+    expect(hours(s90.hours.waited)).toEqual([
+      [10, 2],
+      [11, total('waited') - 2],
+    ])
   })
 
   it('lists the same days for two habits added on different days', async () => {
@@ -136,7 +144,7 @@ describe('the trend to the goal', () => {
       0,
     )
     expect([rising.falling, rising.goalOn]).toEqual([false, null])
-    // Added 7 days ago: averages from its 3rd day only, so 5 of them.
+    // Added 6 days ago: averages from its 3rd day only, so 5 of them.
     const young = seriesDays(
       rows(36, (i) => 40 - i),
       '2026-01-30',
