@@ -161,7 +161,13 @@ export const Scene = z.object({
 })
 export type Scene = z.infer<typeof Scene>
 /** What PATCH /v1/layout/scene/<part> answers, for the parts the hub saves here. */
-export const SceneSaved = z.union([z.object({ mode: SceneMode }), z.object({ gate: Gate })])
+export const SceneSaved = z.union([
+  z.object({ mode: SceneMode }),
+  z.object({ gate: Gate }),
+  z.object({ belt: z.object({ limit: z.number(), order: z.array(z.string()).nullable() }) }),
+])
+/** What the hub sends to PATCH /v1/layout/scene/belt (#390): a new limit or a new order. */
+export type BeltPatch = { limit: number } | { order: string[] }
 export type SceneSaved = z.infer<typeof SceneSaved>
 
 /** GET /v1/layout, the parts the hub shows: clusters, the dock and the shell's monitors. */
