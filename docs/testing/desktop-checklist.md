@@ -157,7 +157,7 @@ On the real data home, after installing the staged build:
 - **e2e:** 15 of 15, the slot case with ten and with twenty portals.
 - **Memory, idle in scene mode** (`measure-tree.ps1 -RootPid`, eight processes: the shell, core and six WebView2): ten portals 183.2 MB private working set (536 MB working set, 340 MB private bytes); twenty 175.5 MB (529 MB, 330 MB). Both are under the 372 MB bar. Twenty is not above ten, since the scene draws at most the belt's six orbs and three slots.
 - **CPU and GPU, idle in scene mode, ten minutes (#394's box):** the shell's tree used 4.23% of one core (about 42 ms a second, under #163's 60) and 1.35% GPU (under 5%); core used 0.2%.
-- **CPU and GPU, idle in scene mode, one hour:** TBD-HOUR
+- **CPU and GPU, idle in scene mode, one hour:** the shell's tree used 3.01% of one core with ten portals (61 minutes) and 3.09% with twenty (76 minutes), about 30 ms a second, under #163's 60; core used 0.18% and 0.2%. GPU, sampled once a minute for an hour (04:03 to 05:03Z): 1.0% average and 2.6% peak with ten portals, 0.88% and 2.24% with twenty, under 5%. The shells were stopped at about 05:00, so the last three samples read 0 and the averages are about 5% low. The spike script's own GPU read failed on both hour runs (a counter instance came and went), so GPU came from a sampler that skips a failed read. After 75 minutes idle the private working set was 131.4 MB (ten) and 129.5 MB (twenty).
 - **Stand-ins:** their widget windows (`windows` mode, after `windowsFallback`) show no body and no data, only "No widget called example-NN". Nothing sits behind a stand-in to call.
 
 ### 2026-11-03, M2.7 (the installed release build on the real data home; monitors 2560×1440 at 100% and 2160×3840 at 150%)
