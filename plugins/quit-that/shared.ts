@@ -84,14 +84,19 @@ export function benefitsFor(
   }
 }
 
-/** Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10". */
+/** The unit with a leading space (" units") when the limit counts the amount; none otherwise. */
+export const unitOf = (s: { limitBy: 'uses' | 'amount'; amountUnit: string | null }): string =>
+  s.limitBy === 'amount' && s.amountUnit !== null ? ` ${s.amountUnit}` : ''
+
+/** Today against the plan: "4 of 5 today · drops to 4 on Mon, Nov 10" (the total, in amount mode). */
 export function limitLine(s: StatusData): string {
-  const { plan, count } = s
+  const { plan } = s
+  const unit = unitOf(s)
   if (plan.phase === 'measuring') {
     const starts = plan.nextStepOn === null ? '' : ` · plan starts ${shortDay(plan.nextStepOn)}`
-    return `${String(count)} today · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
+    return `${perDay(s.total)}${unit} today · measuring, day ${String(plan.measuringDay ?? 1)} of 7${starts}`
   }
-  const today = `${String(count)} of ${String(plan.limit ?? 0)} today`
+  const today = `${perDay(s.total)} of ${String(plan.limit ?? 0)}${unit} today`
   if (plan.phase === 'goal') return `${today} · at your goal`
   const next =
     plan.nextStepOn === null || plan.nextLimit === null

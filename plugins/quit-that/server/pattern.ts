@@ -4,9 +4,11 @@
 // - excessive: one more now would go over today's limit;
 // - cutting down: under the limit, and the daily average is below the week before's;
 // - moderation: under the limit, but the average isn't dropping.
+// The limit counts uses, or the amounts logged (amount.ts); `count` is always the uses.
 import type { z } from 'zod'
 import type { Benefit, PlanSettings, Status } from '../contract.ts'
 import { benefitsFor, perDay } from '../shared.ts'
+import { stepOf, tidy, totalsByDay } from './amount.ts'
 import { addDays, dayRange } from './days.ts'
 import { pacingFor } from './pacing.ts'
 import { planFor } from './plan.ts'
@@ -17,6 +19,8 @@ export interface EntryRow {
   at: string
   /** The owner's day. */
   day: string
+  /** How much, in the habit's unit; null or missing when not given. */
+  amount?: number | null
 }
 
 export interface HabitInput {
@@ -27,6 +31,10 @@ export interface HabitInput {
   benefits: z.output<typeof Benefit>[]
   /** The owner's day the habit was added: averages never count days before it. */
   createdDay: string
+  /** What the limit counts (uses when missing), the presets and the unit (#443). */
+  limitBy?: 'uses' | 'amount'
+  presets?: readonly { name: string; amount: number }[]
+  amountUnit?: string | null
 }
 
 /** An average needs at least this many days of history in its window. */
@@ -60,11 +68,16 @@ export function habitStatus(args: {
   const { habit, now, today } = args
   const nowIso = now.toISOString()
   const had = args.entries.filter((e) => e.kind === 'had' && e.at <= nowIso)
-  const perDayCount = new Map<string, number>()
-  for (const e of had) perDayCount.set(e.day, (perDayCount.get(e.day) ?? 0) + 1)
-  const hadOn = (day: string) => perDayCount.get(day) ?? 0
+  // The plan, the averages and the verdict read each day's total: the uses, or the amounts.
+  const amounts = { limitBy: habit.limitBy ?? 'uses', presets: habit.presets ?? [] }
+  const totals = totalsByDay(had, amounts)
+  const hadOn = (day: string) => totals.get(day) ?? 0
+  const step = stepOf(amounts)
+  const unit =
+    amounts.limitBy === 'amount' && habit.amountUnit != null ? ` ${habit.amountUnit}` : ''
 
-  const count = hadOn(today)
+  const count = had.filter((e) => e.day === today).length
+  const total = hadOn(today)
   const waited = args.entries.filter((e) => e.kind === 'waited' && e.day === today).length
   const plan = planFor(today, habit.planStart, habit.plan, hadOn)
   const last = had.at(-1) ?? null
@@ -90,17 +103,20 @@ export function habitStatus(args: {
   if (plan.phase === 'measuring' || limit === null) {
     verdict = 'measuring'
     reason = `Measuring your usual amount: day ${String(plan.measuringDay ?? 1)} of 7. Your first daily limit comes from this week's average.`
-  } else if (count >= limit) {
+  } else if (tidy(total + step) > limit) {
+    // In uses mode this is count >= limit: one more goes over.
     verdict = 'excessive'
     reason =
-      count > limit
-        ? `${String(count - limit)} over today's limit of ${String(limit)}.`
+      total > limit
+        ? `${perDay(total - limit)}${unit} over today's limit of ${String(limit)}${unit}.`
         : limit === 0
           ? "Today's limit is 0, so one now goes over it."
-          : `You're at today's limit of ${String(limit)}: one more goes over.`
+          : total === limit
+            ? `You're at today's limit of ${String(limit)}${unit}: one more goes over.`
+            : `You're at ${perDay(total)} of ${String(limit)}${unit} today: one more goes over.`
   } else if (avg7 !== null && prevAvg7 !== null && avg7 < prevAvg7) {
     verdict = 'cutting-down'
-    reason = `${String(count)} of ${String(limit)} today, and your daily average is down to ${perDay(avg7)} from ${perDay(prevAvg7)} the week before.`
+    reason = `${perDay(total)} of ${String(limit)}${unit} today, and your daily average is down to ${perDay(avg7)} from ${perDay(prevAvg7)} the week before.`
   } else {
     verdict = 'moderation'
     const avg = avg7 === null ? '' : `, averaging ${perDay(avg7)} a day`
@@ -108,7 +124,7 @@ export function habitStatus(args: {
       avg7 !== null && prevAvg7 !== null
         ? ` That's not down from ${perDay(prevAvg7)} the week before.`
         : ''
-    reason = `${String(count)} of ${String(limit)} today${avg}.${flat}`
+    reason = `${perDay(total)} of ${String(limit)}${unit} today${avg}.${flat}`
   }
 
   const usualGapMinutes = usualGap(had, now)
@@ -137,7 +153,13 @@ export function habitStatus(args: {
       minutesSinceLast,
       minuteOfDay: args.minuteOfDay,
       wake: args.wake,
+      total,
+      step,
+      unit,
     }),
+    total,
+    limitBy: amounts.limitBy,
+    amountUnit: habit.amountUnit ?? null,
     benefits: benefitsFor(habit.benefits, minutesSinceLast),
   }
 }

@@ -1,13 +1,20 @@
 // Quit That's tables (ADR-0012, ADR-0013: the database is the only copy). After a change run
 // `pnpm --filter @silas/plugin-quit-that db:generate --name <what-changed>` and commit the
 // new folder under migrations/. Never edit a migration that has been merged.
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 /** A benefit of waiting, from the moment of the last use. */
 export interface BenefitRow {
   afterMinutes: number
   kind: 'mental' | 'physical'
   text: string
+}
+
+/** A named amount the owner logs with one tap. */
+export interface PresetRow {
+  name: string
+  amount: number
 }
 
 /** One habit the owner is quitting or cutting down on, with its step-down plan. */
@@ -31,6 +38,17 @@ export const habits = sqliteTable('quit_that_habits', {
   /** The owner's waking day for pacing, in minutes after midnight: 07:00 to 23:00 by default. */
   wakeStart: integer('wake_start').notNull().default(420),
   wakeEnd: integer('wake_end').notNull().default(1380),
+  /** The label amounts are counted in, such as "units"; null when none is set. */
+  amountUnit: text('amount_unit'),
+  /** Up to 5 named amounts, none by default; the first is the size of "one more". */
+  presets: text('presets', { mode: 'json' })
+    .$type<PresetRow[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  /** What the daily limit counts: uses (the default) or the amount. */
+  limitBy: text('limit_by', { enum: ['uses', 'amount'] })
+    .notNull()
+    .default('uses'),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })
@@ -50,6 +68,10 @@ export const entries = sqliteTable(
     day: text('day').notNull(),
     /** The check-in it answers, so the same decision is never logged twice. */
     checkInId: text('check_in_id'),
+    /** How much, in the habit's unit; null when not given, as for every entry from before. */
+    amount: real('amount'),
+    /** The preset's name at the time, when logged with one. */
+    method: text('method'),
     /** When it was logged, in UTC: undo works for a while after this. */
     createdAt: text('created_at').notNull(),
   },

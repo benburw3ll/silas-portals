@@ -5,9 +5,12 @@
 // - ahead: one now would come sooner than the pace; wait this long to be on it;
 // - on-pace: one now keeps today on the pace (or the rest of today fits under the limit);
 // - past-limit: one now goes over today's limit, and the trend turns up.
+// When the limit counts the amount (#443), "one more" is the habit's step (its first preset) and
+// the day's total stands for the count; a habit counting uses gives the same answers as before.
 import type { z } from 'zod'
 import type { Pacing, PlanState } from '../contract.ts'
 import { duration, perDay } from '../shared.ts'
+import { tidy } from './amount.ts'
 
 export interface PacingInput {
   phase: z.output<typeof PlanState>['phase']
@@ -26,17 +29,28 @@ export interface PacingInput {
   minuteOfDay: number
   /** The habit's waking window, in minutes after midnight. */
   wake: { start: number; end: number }
+  /** Today's total in the habit's unit; the count when missing. */
+  total?: number
+  /** The size of one more; 1 when missing. */
+  step?: number
+  /** The unit with its leading space (" units"); none when missing. */
+  unit?: string
 }
 
 export function pacingFor(a: PacingInput): z.output<typeof Pacing> | null {
   if (a.phase === 'measuring' || a.limit === null) return null
-  const { limit, count } = a
-  const next = count + 1
-  const usesLeft = limit - count
+  const { limit } = a
+  const total = a.total ?? a.count
+  const step = a.step ?? 1
+  const unit = a.unit ?? ''
+  const next = tidy(total + step)
+  const past = next > limit
+  // Uses of one step each that still fit under the limit (in uses mode, limit - count).
+  const usesLeft = past ? 0 : Math.floor(tidy((limit - total) / step))
   const from = Math.max(a.minuteOfDay, a.wake.start)
   const wakingMinutesLeft = Math.max(0, a.wake.end - from)
 
-  if (usesLeft <= 0) {
+  if (past || usesLeft <= 0) {
     const above =
       a.avg7 !== null && next > a.avg7 ? ` and above your 7-day average of ${perDay(a.avg7)}` : ''
     return {
@@ -45,7 +59,7 @@ export function pacingFor(a: PacingInput): z.output<typeof Pacing> | null {
       targetGapMinutes: null,
       usesLeft: 0,
       wakingMinutesLeft,
-      reason: `One more makes today ${String(next)}, ${String(next - limit)} over today's limit of ${String(limit)}${above}.`,
+      reason: `One more makes today ${perDay(next)}${unit}, ${perDay(tidy(next - limit))}${unit} over today's limit of ${String(limit)}${unit}${above}.`,
     }
   }
 
@@ -71,7 +85,7 @@ export function pacingFor(a: PacingInput): z.output<typeof Pacing> | null {
       targetGapMinutes,
       usesLeft,
       wakingMinutesLeft,
-      reason: `On pace: one now keeps today at ${String(next)} of ${String(limit)}${average}${fits}.`,
+      reason: `On pace: one now keeps today at ${perDay(next)} of ${String(limit)}${unit}${average}${fits}.`,
     }
   }
 
@@ -81,6 +95,6 @@ export function pacingFor(a: PacingInput): z.output<typeof Pacing> | null {
     targetGapMinutes,
     usesLeft,
     wakingMinutesLeft,
-    reason: `Wait ${duration(wait)} to stay on pace: ${String(usesLeft)} left today across ${duration(wakingMinutesLeft)} of your day.`,
+    reason: `Wait ${duration(wait)} to stay on pace: ${perDay(tidy(limit - total))}${unit} left today across ${duration(wakingMinutesLeft)} of your day.`,
   }
 }

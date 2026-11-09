@@ -44,6 +44,9 @@ const HABIT: z.input<typeof Habit> = {
   freshAi: false,
   wakeStart: 420,
   wakeEnd: 1380,
+  amountUnit: null,
+  presets: [],
+  limitBy: 'uses',
 }
 
 function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof Status> {
@@ -77,6 +80,9 @@ function status(overrides: Partial<z.input<typeof Status>> = {}): z.input<typeof
       wakingMinutesLeft: 450,
       reason: 'Wait 1h to stay on pace: 3 left today across 7h 30m of your day.',
     },
+    total: 2,
+    limitBy: 'uses',
+    amountUnit: null,
     benefits: { earned: [], ahead: [] },
     ...overrides,
   }
@@ -117,6 +123,7 @@ const days = (ids: string[]) => ({
       return {
         day,
         had: i < 7 ? 0 : i === 12 ? 7 : had,
+        total: i < 7 ? 0 : i === 12 ? 7 : had,
         waited: 0,
         limit: day < '2026-03-01' ? null : 5,
       }
@@ -271,6 +278,7 @@ describe('the Quit That widget', () => {
         waited: 1,
         limit: 5,
         verdict: 'cutting-down' as const,
+        total: 3,
       }))
     show(mock)
     await openRow('Habit A')
