@@ -14,13 +14,18 @@
 // the focus rect, clear of the slots, above the scene and below the owner's app; Enter's view takes
 // the keyboard and gives it back), no two scene rects overlapping, each inside its work
 // area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
-// crash), entryCap (#393: the entered gate at most entryScale times idle and inside the work area,
+// crash), rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused
+// as a bad signature is; each ends in core's page again and the gate opening the hub; an empty
+// belt skips the focus stages), windowsFallback last (the renderer failing twice falls back to
+// the widgets for the run), entryCap (#393: the entered gate at most entryScale times idle and inside the work area,
 // the in-gate hub inside it with its region, closed on leaving, and the tray's hub the plain window)
 // and sceneFallback, reported as coreSwap too (the fallback page while core is held, the gate
 // opening no hub then, the page back after and the in-gate hub following with core's page).
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -586,8 +591,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .find(|id| widgets.contains(id))
         .or(widgets.first())
         .cloned();
+    // Every portal off (#395): an empty belt has no focus view to open.
+    let none = widgets.is_empty();
     let focus = portal.as_deref().map_or_else(
-        || json!({ "ok": false, "error": "no portal" }),
+        || json!({ "ok": none, "skipped": "no portal" }),
         |p| focus_check(app, p),
     );
     let mut s = scene_snapshot("with a focus view open", app);
@@ -595,7 +602,11 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["focus"] = focus.clone();
     s["rects"] = scene_rects_check(app);
     snaps.push(s);
-    let focus_one = focus_one_check(app, &widgets, user_app);
+    let focus_one = if none {
+        json!({ "ok": true, "skipped": "no portal" })
+    } else {
+        focus_one_check(app, &widgets, user_app)
+    };
 
     // The hotkey's command (the installed app holds Win+Shift+W, so the dev shell can't register
     // it): every scene window hides and shows again.
@@ -671,6 +682,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["rects"] = kept_rects;
     snaps.push(s);
 
+    let renderer = renderer_killed(app);
+    let refused = page_refused(app);
+    let recovered = renderer["ok"] == true && refused["ok"] == true;
+
     let entry_cap = entry_cap_check(app);
     let entry_ok = entry_cap["ok"] == true;
     let fallback = scene_fallback(app);
@@ -678,10 +693,17 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let mut s = scene_snapshot("after the fallback page", app);
     s["fallback"] = fallback;
     snaps.push(s);
+    let to_windows = windows_fallback(app, widgets.len());
+    let to_windows_ok = to_windows["ok"] == true;
 
     json!({
         "mode": "scene",
-        "pass": scene_ok && scene_kept && entry_ok && fallback_ok,
+        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && to_windows_ok,
+        "windowsFallback": to_windows,
+        "portals": widgets.len(),
+        "belt": belt.len(),
+        "rendererKilled": renderer,
+        "scenePageRefused": refused,
         "sceneOk": scene_ok,
         "sceneKept": scene_kept,
         "entryCap": entry_cap,
@@ -700,6 +722,132 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
             .map(|m| json!({ "scale": m.scale, "work": [m.work.x, m.work.y, m.work.width, m.work.height], "primary": m.primary }))
             .collect::<Vec<_>>(),
         "snapshots": snaps,
+    })
+}
+
+/// The gate opens the hub with core's page, then leaves again: the way into the hub that every
+/// recovery case must end with (#395).
+fn hub_reachable(app: &AppHandle) -> bool {
+    ui::forget(HUB);
+    let ok =
+        scene::enter(app, Some("widgets"), false, false).is_ok() && wait_served(HUB, Served::Core);
+    scene::leave(app);
+    sleep(Duration::from_millis(500));
+    ok
+}
+
+/// Waits until a window's page is core's again, up to `limit`.
+fn wait_core_page(label: &str, limit: Duration) -> Option<Duration> {
+    let t = Instant::now();
+    while t.elapsed() < limit {
+        if ui::served(label) == Some(Served::Core) {
+            return Some(t.elapsed());
+        }
+        sleep(Duration::from_millis(50));
+    }
+    None
+}
+
+/// Ends the WebView2 renderer processes in this shell's own process tree, as a crash would, and
+/// says how many. Only descendants of this process: never another app's, never the installed one.
+fn kill_renderers() -> usize {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = format!(
+        "$root = {pid}; $kids = @{{}}; \
+         foreach ($p in Get-CimInstance Win32_Process) {{ $k = [int]$p.ParentProcessId; \
+         if (-not $kids.ContainsKey($k)) {{ $kids[$k] = @() }}; $kids[$k] += $p }}; \
+         $q = New-Object System.Collections.Queue; $q.Enqueue($root); $n = 0; \
+         while ($q.Count -gt 0) {{ $id = $q.Dequeue(); if (-not $kids.ContainsKey($id)) {{ continue }}; \
+         foreach ($c in $kids[$id]) {{ $q.Enqueue([int]$c.ProcessId); \
+         if ($c.Name -eq 'msedgewebview2.exe' -and $c.CommandLine -like '*--type=renderer*') {{ \
+         Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }} }} }}; $n",
+        pid = std::process::id()
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// rendererKilled (#395): the renderer ended as a crash ends it; the scene reloads core's page,
+/// stays the scene (one crash is no fallback), and the gate opens the hub again.
+fn renderer_killed(app: &AppHandle) -> Value {
+    ui::forget(SCENE);
+    let ended = kill_renderers();
+    let back = wait_core_page(SCENE, Duration::from_secs(20));
+    sleep(Duration::from_secs(1));
+    let still_scene = !scene::fell_back(app);
+    let visible = probe::is_visible(scene_hwnd(app));
+    let hub = back.is_some() && hub_reachable(app);
+    json!({
+        "ok": ended > 0 && back.is_some() && still_scene && visible && hub,
+        "renderersEnded": ended,
+        "msToPageBack": back.map(|d| d.as_millis()),
+        "stillScene": still_scene,
+        "visible": visible,
+        "hubReachable": hub,
+    })
+}
+
+/// scenePageRefused (#395): core's answers refused as a bad signature refuses them (ui.rs): the
+/// scene shows the fallback page in its window, then core's page by the fallback's own retry once
+/// answers are trusted again, and the gate opens the hub.
+fn page_refused(app: &AppHandle) -> Value {
+    let Some(w) = app.get_webview_window(SCENE) else {
+        return json!({ "ok": false, "error": "no scene window" });
+    };
+    ui::set_refused(true);
+    ui::forget(SCENE);
+    let _ = w.reload();
+    let shown = wait_served(SCENE, Served::Fallback);
+    sleep(Duration::from_millis(500));
+    let visible = probe::is_visible(hwnd(&w));
+    ui::set_refused(false);
+    let back = wait_core_page(SCENE, Duration::from_secs(10));
+    sleep(Duration::from_millis(500));
+    let still_scene = !scene::fell_back(app);
+    let hub = back.is_some() && hub_reachable(app);
+    json!({
+        "ok": shown && visible && back.is_some() && still_scene && hub,
+        "fallbackShown": shown,
+        "visibleWhileRefused": visible,
+        "msToPageBack": back.map(|d| d.as_millis()),
+        "stillScene": still_scene,
+        "hubReachable": hub,
+    })
+}
+
+/// windowsFallback (#395), the last stage since it ends the scene for the run: the renderer
+/// failing twice within a minute falls back to `windows` mode, the scene's windows closed and the
+/// widgets open (when any portal is on), the hub reachable from the tray as in that mode.
+fn windows_fallback(app: &AppHandle, portals: usize) -> Value {
+    let mut ended = kill_renderers();
+    let _ = wait_core_page(SCENE, Duration::from_secs(10));
+    if !scene::fell_back(app) {
+        sleep(Duration::from_millis(500));
+        ended += kill_renderers();
+    }
+    let t = Instant::now();
+    while !scene::fell_back(app) && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(50));
+    }
+    let fell_back = scene::fell_back(app);
+    let t = Instant::now();
+    while portals > 0 && widget_windows(app).is_empty() && t.elapsed() < Duration::from_secs(20) {
+        sleep(Duration::from_millis(100));
+    }
+    sleep(Duration::from_secs(1));
+    let scene_closed = !scene::on(app) && app.get_webview_window(SCENE).is_none();
+    let widgets = widget_windows(app).len();
+    json!({
+        "ok": ended > 0 && fell_back && scene_closed && (portals == 0 || widgets > 0),
+        "renderersEnded": ended,
+        "fellBack": fell_back,
+        "sceneClosed": scene_closed,
+        "widgetWindows": widgets,
     })
 }
 
