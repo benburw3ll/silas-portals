@@ -230,7 +230,12 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   }, [collection, rects, shell, seen])
 
   const ring = rects.inGate ? rects.entered : rects.gate
-  const entry = useEntry(rects, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
+  const {
+    controlRef,
+    onClick: onEntry,
+    onKeyDown: onEntryKey,
+    swell,
+  } = useEntry(rects, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
   const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
@@ -247,7 +252,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     <>
       <section
         className={styles.gate}
-        style={{ ...place(ring), ...entry.swell }}
+        style={{ ...place(ring), ...swell }}
         aria-label="The gate"
         data-entered={rects.inGate}
       >
@@ -263,11 +268,11 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         )}
         <div className={styles.entry}>
           <button
-            ref={entry.control}
+            ref={controlRef}
             type="button"
             className={styles.entryButton}
-            onClick={entry.onClick}
-            onKeyDown={entry.onKeyDown}
+            onClick={onEntry}
+            onKeyDown={onEntryKey}
           >
             Open the hub
           </button>

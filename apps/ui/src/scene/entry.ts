@@ -30,7 +30,7 @@ export function swellScale(gate: Box, entered: Box): number {
 
 export interface Entry {
   /** The gate's entry control, which gets the focus back after a keyboard entry. */
-  control: RefObject<HTMLButtonElement | null>
+  controlRef: RefObject<HTMLButtonElement | null>
   /** The control's click: enters (after the swell), or leaves when a hub page is inside. */
   onClick: () => void
   /** Enter and Space on the control: the next click came from the keyboard. */
@@ -49,7 +49,7 @@ export function useEntry(
   page: string,
   enter: (page: string | null, keyboard: boolean) => unknown,
 ): Entry {
-  const control = useRef<HTMLButtonElement>(null)
+  const controlRef = useRef<HTMLButtonElement>(null)
   const keys = useRef(false)
   const byKeys = useRef(false)
   const wasIn = useRef(rects.inGate)
@@ -66,7 +66,7 @@ export function useEntry(
   useEffect(() => {
     if (wasIn.current && !rects.inGate && byKeys.current) {
       byKeys.current = false
-      control.current?.focus()
+      controlRef.current?.focus()
     }
     wasIn.current = rects.inGate
   }, [rects.inGate])
@@ -103,5 +103,5 @@ export function useEntry(
           transition: `transform ${String(SWELL_MS)}ms ease-out`,
         }
       : undefined
-  return { control, onClick, onKeyDown, swell }
+  return { controlRef, onClick, onKeyDown, swell }
 }
