@@ -17,11 +17,20 @@ It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
 
 - **The header:** "Quit That", the habits' names joined with " · ", and a chip with the longest streak ("28 days").
 - **A row per habit:** a glyph, the name and its limit ("≤ 2 a day", "Measuring, day 3 of 7"), the last 14 days as small bars on one scale (good at or under the day's limit, bad over it, today in info, empty before the first entry and the plan), today's count and its change ("1 under", "2 over", "at the limit", a tick at a goal of 0; nothing while measuring). The bars come from `quit-that.history`.
-- **A click on a row** opens today's card under it, one at a time: the verdict, the progress bar, the plan, the last use, **I want one** (the check-in) and ⚙ (the settings).
+- **A click on a row** opens today's card under it, one at a time: the verdict, the progress bar, the plan, the last use, **I want one** (the check-in), **Graphs** and ⚙ (the settings).
 - **The last row,** "Add a habit", opens the new habit form.
 - **The compact line:** the longest streak, and the first habit's count today ("Habit A · 3 today").
 
 **The streak** (`status.streakDays` in `quit-that.dashboard`) is the number of ended days in a row, up to today, at or under each day's limit. It is 0 while measuring, stops at a day over its limit, and doesn't count days before the plan started, so a new plan starts a new streak. Today counts once it ends.
+
+## Graphs
+
+**Graphs** on a habit's card opens its graphs (`ui/graphs.tsx`), with a 30 or 90 day switch and a way back to the card. They come from `quit-that.series`, which `server/series.ts` builds from the entries; there is no table of its own.
+
+- **The days:** a bar of uses a day (good at or under the limit, bad over it, today in info, empty before the habit was added), the plan's limit as steps and the 7-day average as a line, then the range in words.
+- **The trend:** a least-squares line through the 7-day averages (7 at least): "Falling about 0.2 a day; at this rate it reaches the goal of 0 around Fri, Mar 20", or "Not yet falling".
+- **The hours:** uses and urges waited out per hour of the owner's day, in the owner's time zone, and the busiest hours in words.
+- **Compare habits:** off by default and never saved: every habit's 7-day average on one scale, each named.
 
 ## The step-down plan
 
@@ -91,6 +100,7 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.checkIn { habit }`                                       | The check-in, with a `checkInId`. Logs nothing. A Claude tool.                                                                                                                                                                                                   |
 | `quit-that.log { habit, kind?, at?, checkInId? }`                   | Logs "had" (the default) or "waited", now or up to 7 days back; once per `checkInId`. A use may carry an `amount?` or a preset by name (`method?`), which gives its amount. Changes data. A Claude tool.                                                         |
 | `quit-that.history { habit?, from?, to? }`                          | Each day's uses, waits, limit and total (the amount when the limit counts it): 14 days by default, 366 at most. A Claude tool.                                                                                                                                   |
+| `quit-that.series { habit, days }`                                  | One habit's last 30 or 90 days for the Graphs view: each day's uses, waits, limit and 7-day average (empty before the habit was added), the trend to the goal, and uses and waits per hour of the owner's day. Not a tool.                                       |
 | `quit-that.addHabit { name, aliases?, plan? }`                      | Starts tracking a habit (default plan: measure first, then −1 every 7 days to 0; waking day 07:00 to 23:00, or `wakeStart?` and `wakeEnd?`). Changes data. A Claude tool.                                                                                        |
 | `quit-that.updateHabit { habit, name?, aliases?, plan?, freshAi? }` | Renames, re-plans (restarting the plan), switches the fresh take, or sets the waking day (`wakeStart?`, `wakeEnd?`; the plan keeps its start). Changes data. A Claude tool.                                                                                      |
 | `quit-that.archiveHabit { habit }`                                  | Stops tracking; the history stays. Not a tool.                                                                                                                                                                                                                   |

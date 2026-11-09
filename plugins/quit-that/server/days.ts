@@ -27,3 +27,18 @@ export function minuteOfDay(now: Date, timeZone: string): number {
   const part = (type: 'hour' | 'minute') => Number(parts.find((p) => p.type === type)?.value ?? 0)
   return (part('hour') % 24) * 60 + part('minute')
 }
+
+const hourFormats = new Map<string, Intl.DateTimeFormat>()
+
+/**
+ * The owner's local hour (0–23) of a UTC time, in `timeZone` (from ctx.owner()). Intl applies the
+ * zone's rules, so a daylight-saving change is handled there, never by adding offsets.
+ */
+export function hourOf(iso: string, timeZone: string): number {
+  let format = hourFormats.get(timeZone)
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' })
+    hourFormats.set(timeZone, format)
+  }
+  return Number(format.format(new Date(iso))) % 24
+}
