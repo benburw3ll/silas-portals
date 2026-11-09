@@ -31,6 +31,8 @@ export interface ArtSlot<P> {
   Still: ComponentType<P>
 }
 export type ArtSlots = { [N in ArtSlotName]: ArtSlot<ArtSlotProps[N]> }
+/** Each slot's component as a page draws it now: its default, or its still. */
+export type ArtParts = { [N in ArtSlotName]: ComponentType<ArtSlotProps[N]> }
 
 /** The part drawn with `still` set: the same art with nothing moving. */
 const stilled = <P extends object>(Part: ComponentType<P & StillProps>): ComponentType<P> => {
@@ -59,12 +61,14 @@ export const ART_SLOT_NAMES = Object.keys(ART_SLOTS) as ArtSlotName[]
 export const ArtSlotsContext = createContext<Partial<ArtSlots>>({})
 
 /** The one hook a page reads its art through: each slot's component, the still when nothing may
- * move (reduced motion, hidden, covered or on battery). */
-export function useArtSlots(): <N extends ArtSlotName>(name: N) => ComponentType<ArtSlotProps[N]> {
+ * move (reduced motion, hidden, covered or on battery), by slot name. */
+export function useArtSlots(): ArtParts {
   const given = useContext(ArtSlotsContext)
   const moving = useArtMotion()
-  return <N extends ArtSlotName>(name: N) => {
-    const chosen = (given[name] ?? ART_SLOTS[name]) as ArtSlot<ArtSlotProps[N]>
-    return moving ? chosen.Default : chosen.Still
-  }
+  return Object.fromEntries(
+    ART_SLOT_NAMES.map((name) => {
+      const chosen = given[name] ?? ART_SLOTS[name]
+      return [name, moving ? chosen.Default : chosen.Still]
+    }),
+  ) as ArtParts
 }
