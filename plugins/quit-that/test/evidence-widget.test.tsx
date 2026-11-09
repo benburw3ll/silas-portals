@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+// Quit That's research in the widget (#444): the review in the settings and the check-in's
+// finding, against a mock core with synthetic habits and research.
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import type { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { MockCore } from '@silas/sdk/testing'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import { checkIn, dashboard, evidence, reviewEvidence, type EvidenceItem } from '../contract.ts'
+import Widget from '../ui/index.tsx'
+
+let client: CoreClient | undefined
+afterEach(() => {
+  cleanup()
+  client?.close()
+})
+
+const TODAY = '2026-03-03'
+const AT = '2026-03-03T12:00:00.000Z'
+
+// One habit on the dashboard: only its id and name matter here.
+const PLAN = { startLimit: 6, goal: 0, stepBy: 1, stepEveryDays: 7 }
+const HABIT = { id: 'aaaa0001', name: 'Habit A', aliases: [], plan: PLAN, planStart: TODAY }
+const MORE = { benefits: [], freshAi: false, wakeStart: 420, wakeEnd: 1380, presets: [] }
+const UNITS = { amountUnit: null, limitBy: 'uses' } as const
+const STATE = { phase: 'stepping', limit: 4, nextLimit: 3, measuringDay: null } as const
+const NUMBERS = { today: TODAY, count: 1, waited: 0, sameTimeYesterday: 0, avg7: 3, prevAvg7: 4 }
+const LAST = { lastAt: AT, minutesSinceLast: 90, usualGapMinutes: null, pacing: null, total: 1 }
+const WORDS = { verdict: 'cutting-down', reason: 'Down.', streakDays: 2 } as const
+const status = {
+  ...{ habitId: HABIT.id, name: HABIT.name, ...NUMBERS, ...LAST, ...WORDS, ...UNITS },
+  ...{ plan: { ...STATE, held: false, nextStepOn: TODAY }, benefits: { earned: [], ahead: [] } },
+}
+const board = () => ({
+  today: TODAY,
+  habits: [{ habit: { ...HABIT, ...MORE, ...UNITS }, status, last14: [1, 2, 1] }],
+  updatedAt: new Date().toISOString(),
+})
+
+type Item = z.input<typeof EvidenceItem>
+const SOURCE = { title: 'Example Study A', year: 2020, url: 'https://example.org/paper-a' }
+const finding = (id: number, statusOf: Item['status']): Item => ({
+  ...{ id, habitId: HABIT.id, claim: `Example claim ${String(id)}.`, fromMinutes: 60 },
+  ...{ toMinutes: 240, kind: 'mental', topic: 'benefit', strength: 'moderate', source: SOURCE },
+  ...{ status: statusOf, createdAt: AT, reviewedAt: statusOf === 'proposed' ? null : AT },
+})
+
+function show(mock: MockCore) {
+  client = mock.client({ plugin: 'quit-that' })
+  render(
+    <CoreProvider client={client}>
+      <Widget />
+    </CoreProvider>,
+  )
+}
+
+const openSettings = async () => {
+  await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+  await userEvent.click(screen.getByRole('button', { name: 'Settings for Habit A' }))
+  return await screen.findByRole('region', { name: 'Research' })
+}
+
+describe('research in the widget', () => {
+  it('reviews: approves and rejects a proposal, shows its source link, and folds the rest', async () => {
+    const items = [finding(1, 'proposed'), finding(2, 'proposed'), finding(3, 'approved')]
+    const reviewed: { id: number; status: string }[] = []
+    show(
+      new MockCore()
+        .handle(dashboard, board)
+        .handle(evidence, () => ({ habitId: HABIT.id, items }))
+        .handle(reviewEvidence, (input) => {
+          reviewed.push(input)
+          return { ...finding(input.id, input.status), reviewedAt: AT }
+        }),
+    )
+    const research = await openSettings()
+    const one = await within(research).findByRole('listitem', { name: 'Example claim 1.' })
+    const link = within(one).getByRole('link', { name: 'Example Study A (2020)' })
+    expect(link.getAttribute('href')).toBe('https://example.org/paper-a')
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noreferrer noopener')
+    expect(within(one).getByText(/^1h to 4h after the last one · mental benefit/)).toBeTruthy()
+
+    await userEvent.click(within(one).getByRole('button', { name: 'Approve' }))
+    const two = within(research).getByRole('listitem', { name: 'Example claim 2.' })
+    await userEvent.click(within(two).getByRole('button', { name: 'Reject' }))
+    expect(reviewed).toEqual([
+      { id: 1, status: 'approved' },
+      { id: 2, status: 'rejected' },
+    ])
+    // The approved one is folded, with the opposite button only.
+    const folded = within(research).getByText('Approved (1)').closest('details')
+    if (folded === null) throw new Error('no fold')
+    const three = within(folded).getByRole('listitem', { name: 'Example claim 3.' })
+    expect(within(three).queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(within(three).getByRole('button', { name: 'Reject' })).toBeTruthy()
+  })
+
+  it('says when nothing is imported yet', async () => {
+    show(
+      new MockCore()
+        .handle(dashboard, board)
+        .handle(evidence, () => ({ habitId: HABIT.id, items: [] })),
+    )
+    const research = await openSettings()
+    expect(await within(research).findByText('No research imported yet.')).toBeTruthy()
+  })
+
+  it('shows the approved finding in the check-in, with its strength and source link', async () => {
+    const pick = { id: 3, claim: 'Example claim 3.', kind: 'mental', strength: 'strong' } as const
+    show(
+      new MockCore().handle(dashboard, board).handle(checkIn, () => ({
+        ...status,
+        evidence: { ...pick, source: SOURCE, inMinutes: 30 },
+        checkInId: 'ci-1',
+        freshAi: false,
+      })),
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Habit A: / }))
+    await userEvent.click(screen.getByRole('button', { name: 'I want one' }))
+    const line = await screen.findByTestId('check-in-evidence')
+    expect(within(line).getByText('In 30 min: Example claim 3.')).toBeTruthy()
+    expect(within(line).getByText(/^Strong evidence:/)).toBeTruthy()
+    const link = within(line).getByRole('link', { name: 'Example Study A (2020)' })
+    expect(link.getAttribute('href')).toBe('https://example.org/paper-a')
+  })
+})
