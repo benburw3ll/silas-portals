@@ -21,39 +21,18 @@ const TODAY = '2026-03-03'
 
 // A habit's row on the dashboard: only the names and ids matter to the graphs.
 const PLAN = { startLimit: 6, goal: 0, stepBy: 1, stepEveryDays: 7 }
-const STATE = {
-  phase: 'stepping',
-  limit: 4,
-  nextLimit: 3,
-  measuringDay: null,
-  held: false,
-} as const
+const HABIT = { aliases: [], plan: PLAN, planStart: TODAY, benefits: [], freshAi: false }
+const DAY = { wakeStart: 420, wakeEnd: 1380 }
+const STATE = { phase: 'stepping', limit: 4, nextLimit: 3, measuringDay: null } as const
 const NUMBERS = { today: TODAY, count: 1, waited: 0, sameTimeYesterday: 0, avg7: 3, prevAvg7: 4 }
-const NO_LAST = { lastAt: null, minutesSinceLast: null, usualGapMinutes: null, streakDays: 2 }
-const WORDS = {
-  verdict: 'cutting-down' as const,
-  reason: 'Down.',
-  benefits: { earned: [], ahead: [] },
-}
+const NO_LAST = { lastAt: null, minutesSinceLast: null, usualGapMinutes: null, pacing: null }
+const WORDS = { verdict: 'cutting-down', reason: 'Down.', streakDays: 2 } as const
+const plan = { ...STATE, held: false, nextStepOn: TODAY }
+const benefits = { earned: [], ahead: [] }
 
 const entry = (id: string, name: string) => ({
-  habit: {
-    id,
-    name,
-    aliases: [],
-    plan: PLAN,
-    planStart: '2026-01-01',
-    benefits: [],
-    freshAi: false,
-  },
-  status: {
-    habitId: id,
-    name,
-    ...NUMBERS,
-    ...NO_LAST,
-    ...WORDS,
-    plan: { ...STATE, nextStepOn: TODAY },
-  },
+  habit: { id, name, ...HABIT, ...DAY },
+  status: { habitId: id, name, ...NUMBERS, ...NO_LAST, ...WORDS, plan, benefits },
   last14: Array.from({ length: 14 }, () => 2),
 })
 
