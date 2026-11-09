@@ -202,8 +202,12 @@ describe('checking in and logging', () => {
 
   it('refuses a preset the habit doesn’t have, writing nothing', async () => {
     const { call } = setup()
-    await call(addHabit, { name: 'Habit A', plan: { startLimit: 5 } })
-    await expect(call(log, { habit: 'Habit A', method: 'Zorb' })).rejects.toThrow(
+    await call(addHabit, {
+      name: 'Habit A',
+      plan: { startLimit: 5 },
+      presets: [{ name: 'Zorb', amount: 1 }],
+    })
+    await expect(call(log, { habit: 'Habit A', method: 'Zorbulon' })).rejects.toThrow(
       'This habit has no preset by that name.',
     )
     await expect(call(log, { habit: 'Habit A', kind: 'waited', amount: 1 })).rejects.toThrow(
@@ -230,6 +234,11 @@ describe('checking in and logging', () => {
     ])
     const counted = await call(updateHabit, { habit: a.id, limitBy: 'amount' }, later)
     expect([counted.limitBy, counted.planStart]).toEqual(['amount', '2026-03-10'])
+    // The same value again is no change: the plan keeps its start.
+    const same = make(new Date('2026-03-12T15:00:00Z')).ctx
+    expect((await call(updateHabit, { habit: a.id, limitBy: 'amount' }, same)).planStart).toBe(
+      '2026-03-10',
+    )
     await expect(
       call(updateHabit, {
         habit: a.id,

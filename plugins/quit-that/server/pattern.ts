@@ -7,7 +7,7 @@
 // The limit counts uses, or the amounts logged (amount.ts); `count` is always the uses.
 import type { z } from 'zod'
 import type { Benefit, PlanSettings, Status } from '../contract.ts'
-import { benefitsFor, perDay } from '../shared.ts'
+import { benefitsFor, perDay, unitOf } from '../shared.ts'
 import { stepOf, tidy, totalsByDay } from './amount.ts'
 import { addDays, dayRange } from './days.ts'
 import { pacingFor } from './pacing.ts'
@@ -73,8 +73,7 @@ export function habitStatus(args: {
   const totals = totalsByDay(had, amounts)
   const hadOn = (day: string) => totals.get(day) ?? 0
   const step = stepOf(amounts)
-  const unit =
-    amounts.limitBy === 'amount' && habit.amountUnit != null ? ` ${habit.amountUnit}` : ''
+  const unit = unitOf({ limitBy: amounts.limitBy, amountUnit: habit.amountUnit ?? null })
 
   const count = had.filter((e) => e.day === today).length
   const total = hadOn(today)
@@ -92,7 +91,7 @@ export function habitStatus(args: {
       (d) => d >= habit.createdDay,
     )
     if (days.length < MIN_DAYS_FOR_AVERAGE) return null
-    return days.reduce((sum, d) => sum + hadOn(d), 0) / days.length
+    return tidy(days.reduce((sum, d) => sum + hadOn(d), 0) / days.length)
   }
   const avg7 = average(-7, -1)
   const prevAvg7 = average(-14, -8)

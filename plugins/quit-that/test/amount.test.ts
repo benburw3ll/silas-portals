@@ -107,6 +107,11 @@ describe('a habit whose limit counts the amount', () => {
     const habit = { plan, planStart: '2026-02-20', createdDay: '2026-02-20' }
     expect(status(week, habit).plan.limit).toBe(3)
     expect(status(week, { ...habit, limitBy: 'uses' }).plan.limit).toBe(1)
+    // Totals whose sum carries float noise (14.000000000000002) still start at 2, not 3.
+    const noisy = [4.4, 0.4, 1.1, 4.4, 2, 1.4, 0.3].map((n, i) =>
+      use(`2026-02-${String(20 + i)}T08:00:00Z`, n),
+    )
+    expect(status(noisy, habit).plan.limit).toBe(2)
   })
 })
 
@@ -132,6 +137,8 @@ describe('pacing in amount mode', () => {
       420,
       'Wait 6h 30m to stay on pace: 2 units left today across 14h of your day.',
     ])
+    // 4 left in steps of 2 is 2 uses left.
+    expect(pacingFor({ ...base, total: 1, step: 2 })?.usesLeft).toBe(2)
   })
 
   it('is past the limit when one more step would pass it', () => {
