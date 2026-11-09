@@ -179,9 +179,10 @@ describe('dev-only settings on the real data home', () => {
     }
     expect(loadConfig({ LOCALAPPDATA: localAppData }).syntheticPortals).toBe(0)
     const devHome = join(localAppData, 'dev-home')
-    expect(
-      loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: '11' }).syntheticPortals,
-    ).toBe(11)
+    for (const n of [0, 11, 30]) {
+      const c = loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: String(n) })
+      expect(c.syntheticPortals).toBe(n)
+    }
     expect(() => loadConfig({ SILAS_HOME: devHome, SILAS_SYNTHETIC_PORTALS: '31' })).toThrow(
       /SILAS_SYNTHETIC_PORTALS/,
     )

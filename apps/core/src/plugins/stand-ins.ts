@@ -15,7 +15,10 @@ import {
 
 /** The most stand-ins a dev home may list. */
 export const MAX_STAND_INS = 30
-/** The plugin whose listing the stand-ins copy, and whose widget body their windows show. */
+/**
+ * The plugin whose listing the stand-ins copy. A stand-in's widget window (windows mode) finds no
+ * body of its own and says so: there is nothing behind it to call.
+ */
 export const STAND_IN_OF = 'example'
 
 export interface StandIn {

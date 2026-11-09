@@ -64,11 +64,11 @@ async function ownCore(
   }
 }
 
-// The dev home's portals, then twenty with synthetic stand-ins (#395): the belt stays bounded, the
-// collection lists them all, and a chosen slot survives a restart.
+// The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the belt stays
+// bounded, the collection lists them all, and a chosen slot survives a restart.
 for (const [synthetic, portal] of [
   [0, 'example'],
-  [19, 'example-05'],
+  [10, 'example-05'],
 ] as const) {
   test(`a glance slot picked in the hub shows on the scene page and survives a core restart (${String(synthetic)} stand-ins)`, async ({
     page,
@@ -133,7 +133,7 @@ for (const [synthetic, portal] of [
       await expect(first).toContainText('Polish the Zorbulon')
       await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
       // The belt stays within its limit (six by default); the collection lists every portal.
-      expect(await page.locator('button[aria-pressed]').count()).toBeLessThanOrEqual(6)
+      await expect(page.locator('button[aria-pressed]')).toHaveCount(6)
       if (synthetic > 0) {
         await page.keyboard.press('/')
         const all = page.getByRole('region', { name: 'All portals' })

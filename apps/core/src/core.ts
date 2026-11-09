@@ -434,6 +434,12 @@ async function startLocked(
   )
   const standInIds = stands.map((s) => s.id)
   if (stands.length > 0) log.info({ count: stands.length }, 'synthetic stand-in portals listed')
+  else if (config.syntheticPortals > 0) {
+    log.warn(
+      {},
+      'SILAS_SYNTHETIC_PORTALS needs the example portal on (SILAS_DEV_PLUGINS=1): none listed',
+    )
+  }
   const app = createApp({
     log,
     tokens,
