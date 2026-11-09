@@ -64,6 +64,7 @@ import {
   VERDICT_EMOJI,
   VERDICT_LABEL,
 } from '../shared.ts'
+import { EvidenceLine, Research } from './evidence.tsx'
 import { Graphs } from './graphs.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
@@ -672,6 +673,8 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
         {s.waited > 0 && <p style={muted}>Urges waited out today: {s.waited}</p>}
         {fresh.data?.text != null ? (
           <p style={{ margin: '6px 0', whiteSpace: 'pre-line' }}>✨ {fresh.data.text}</p>
+        ) : s.evidence !== null ? (
+          <EvidenceLine evidence={s.evidence} />
         ) : (
           <BenefitList benefits={habit.benefits} lastAt={s.lastAt} now={now} />
         )}
@@ -1301,6 +1304,7 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
           {draft.isPending ? 'Drafting…' : 'Re-draft with AI'}
         </Button>
       </div>
+      <Research habit={habit} />
       {error !== null && (
         <p role="alert" style={alert}>
           {error}
