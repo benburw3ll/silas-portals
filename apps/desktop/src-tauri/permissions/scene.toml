@@ -27,3 +27,8 @@ commands.allow = ["scene_enter"]
 identifier = "allow-hub-leave"
 description = "Enables the hub_leave command: the in-gate hub leaves the gate."
 commands.allow = ["hub_leave"]
+
+[[permission]]
+identifier = "allow-scene-pointer"
+description = "Enables the scene_pointer command: the scene asks whether the mouse is over its focus view."
+commands.allow = ["scene_pointer"]

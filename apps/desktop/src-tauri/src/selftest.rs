@@ -10,7 +10,9 @@
 // or test data home.
 // In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead: sceneOk (every
 // scene window a tool window at the bottom, the owner's app keeps the focus, the region set, the
-// focus view owned by the scene and above it, no two scene rects overlapping, each inside its work
+// focus view owned by the scene and above it, focusOne (two focus requests leave one window in
+// the focus rect, clear of the slots, above the scene and below the owner's app; Enter's view takes
+// the keyboard and gives it back), no two scene rects overlapping, each inside its work
 // area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
 // crash) and sceneFallback (the fallback page while core is held, the page back after).
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
@@ -590,6 +592,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["focus"] = focus.clone();
     s["rects"] = scene_rects_check(app);
     snaps.push(s);
+    let focus_one = focus_one_check(app, &widgets, user_app);
 
     // The hotkey's command (the installed app holds Win+Shift+W, so the dev shell can't register
     // it): every scene window hides and shows again.
@@ -636,6 +639,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && focus_kept
         && served_from_core
         && focus["ok"] == true
+        && focus_one["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -680,6 +684,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "userAppKeptFocus": focus_kept,
         "servedFromCore": served_from_core,
         "focusView": focus,
+        "focusOne": focus_one,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -691,10 +696,103 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     })
 }
 
+/// Waits until a window's page has fitted it, then a moment more.
+fn wait_fitted(app: &AppHandle, label: &str) -> bool {
+    let t = Instant::now();
+    while !windows::is_fitted(app, label) && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(500));
+    windows::is_fitted(app, label)
+}
+
+/// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
+/// window, inside the focus rect, above the scene window, below the owner's app (the test app)
+/// and clear of every slot rect. Then a view Enter asks for while the scene has the keyboard takes
+/// it, and gives it back to the scene when it closes; the owner's app gets it back after. Leaves
+/// the second view open, as a click opens it.
+fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
+    let Some(first) = widgets.first() else {
+        return json!({ "ok": false, "error": "no portal" });
+    };
+    let second = widgets.get(1).unwrap_or(first);
+    let label = format!("{WIDGET_PREFIX}{second}");
+    // From nothing open, two requests back to back, the second landing before the first view has
+    // fitted. The first claims the keyboard while the owner's app has it: it must not take it.
+    let asked = scene::request_focus(app, None, false)
+        .and_then(|()| scene::request_focus(app, Some(first), true))
+        .and_then(|()| scene::request_focus(app, Some(second), false));
+    let fitted = wait_fitted(app, &label);
+    let app_kept_keys = user_app != 0 && focus::foreground() == user_app;
+    let open: Vec<String> = widget_windows(app)
+        .iter()
+        .map(|w| w.label().to_string())
+        .collect();
+    let one = open == [label.clone()];
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let scene_h = scene_hwnd(app);
+    let got = rect_of(h);
+    let inside = scene::focus_rect(app, &label)
+        .zip(got)
+        .is_some_and(|(r, g)| {
+            g.x >= r.x - 1
+                && g.y >= r.y - 1
+                && g.x + g.width <= r.x + r.width + 1
+                && g.y + g.height <= r.y + r.height + 1
+        });
+    let clear_of_slots = scene::placed(app).zip(got).is_some_and(|((m, plan), g)| {
+        plan.slots.iter().all(|s| {
+            let s = scene_physical(&m, s);
+            let w = (s.x + s.width).min(g.x + g.width) - s.x.max(g.x);
+            let h = (s.y + s.height).min(g.y + g.height) - s.y.max(g.y);
+            w <= 1 || h <= 1
+        })
+    });
+    let above_scene = h != 0 && below(h).contains(&scene_h);
+    let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
+
+    // From the keyboard: the scene has it, Enter on an orb opens a view that takes it, and the
+    // view's close gives it back to the scene.
+    let _ = on_main(app, move || focus::force_foreground(scene_h));
+    sleep(Duration::from_millis(300));
+    let key_label = format!("{WIDGET_PREFIX}{first}");
+    let key_open = scene::request_focus(app, Some(first), true).is_ok();
+    wait_fitted(app, &key_label);
+    let key_h = app.get_webview_window(&key_label).map_or(0, |w| hwnd(&w));
+    let took_keys = key_open && key_h != 0 && focus::foreground() == key_h;
+    let closed = scene::request_focus(app, None, false).is_ok();
+    sleep(Duration::from_millis(300));
+    let gave_back = closed && focus::foreground() == scene_h;
+    if user_app != 0 {
+        let _ = on_main(app, move || focus::force_foreground(user_app));
+        sleep(Duration::from_millis(300));
+    }
+    // A click's view again, for the stages after this one; it must not take the keyboard.
+    let reopened =
+        scene::request_focus(app, Some(second), false).is_ok() && wait_fitted(app, &label);
+    let kept = user_app == 0 || focus::foreground() == user_app;
+    json!({
+        "ok": asked.is_ok() && fitted && one && inside && clear_of_slots && above_scene
+            && below_app && app_kept_keys && took_keys && gave_back && reopened && kept,
+        "portals": [first, second],
+        "asked": asked.err().unwrap_or_else(|| "yes".into()),
+        "fitted": fitted,
+        "focusWindows": open,
+        "insideFocusRect": inside,
+        "clearOfSlots": clear_of_slots,
+        "aboveScene": above_scene,
+        "belowTestApp": below_app,
+        "keyboardClaimLeftAppFocus": app_kept_keys,
+        "keyboardTookFocus": took_keys,
+        "closeGaveFocusBack": gave_back,
+        "clickOpenKeptAppFocus": reopened && kept,
+    })
+}
+
 /// Opens a focus view and checks it (see scene_checks); leaves it open.
 fn focus_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
-    let opened = scene::request_focus(app, Some(portal));
+    let opened = scene::request_focus(app, Some(portal), false);
     let t = Instant::now();
     while !windows::is_fitted(app, &label) && t.elapsed() < Duration::from_secs(10) {
         sleep(Duration::from_millis(20));
@@ -712,9 +810,9 @@ fn focus_check(app: &AppHandle, portal: &str) -> Value {
                 && got.width <= want.width + 1
                 && got.height <= want.height + 1
         });
-    let same = scene::request_focus(app, Some(portal)).is_ok()
+    let same = scene::request_focus(app, Some(portal), false).is_ok()
         && app.get_webview_window(&label).map(|w| hwnd(&w)) == Some(h);
-    let refused = scene::request_focus(app, Some("zorbulon")).is_err()
+    let refused = scene::request_focus(app, Some("zorbulon"), false).is_err()
         && scene::focus_plugin(app).as_deref() == Some(portal);
     json!({
         "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused,

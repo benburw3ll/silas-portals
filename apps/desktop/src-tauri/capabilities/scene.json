@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "scene",
-  "description": "The scene window (ADR-0030) may only ask the shell about its own scene: read its rects, say its page is ready, open or close the focus view for a portal (the shell picks the rect and refuses an unknown portal), and enter or leave the gate. No file, shell, window or plugin APIs.",
+  "description": "The scene window (ADR-0030) may only ask the shell about its own scene: read its rects, say its page is ready, open or close the focus view for a portal (the shell picks the rect and refuses an unknown portal), ask whether the mouse is over it, and enter or leave the gate. No file, shell, window or plugin APIs.",
   "windows": ["scene"],
   "permissions": [
     "allow-scene-rects",
     "allow-scene-ready",
     "allow-scene-focus",
+    "allow-scene-pointer",
     "allow-scene-enter"
   ]
 }
