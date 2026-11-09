@@ -38,7 +38,14 @@ function setup(open: 'hover' | 'click', overWindow = { now: false }) {
     return (
       <>
         {['zorbulon', 'quaxle'].map((id) => (
-          <button key={id} type="button" data-portal={id} onClick={() => { toggle(id); }}>
+          <button
+            key={id}
+            type="button"
+            data-portal={id}
+            onClick={() => {
+              toggle(id)
+            }}
+          >
             {id}
           </button>
         ))}
