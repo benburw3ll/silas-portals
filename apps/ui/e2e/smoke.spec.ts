@@ -237,7 +237,9 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
 }) => {
   await page.goto('/scene.html')
   await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
-  const orb = page.getByRole('button', { name: /^Example\b/, pressed: false })
+  // Exactly the orb's name: once the collection is open, its tile is a button named
+  // "Example, Equipped" that a /^Example/ pattern would match as well.
+  const orb = page.getByRole('button', { name: 'Example', exact: true, pressed: false })
   await expect(orb).toBeVisible()
   // The entry control is the first stop for the keyboard.
   await page.keyboard.press('Tab')
