@@ -1,6 +1,6 @@
 /* The scene's art (#394). Its colours live here as the art tokens, on top of the glass tokens, so
    O8's themes (#91, #94) can replace them; nothing outside packages/ui/src/art draws with them.
-   Motion is transform and opacity only, at 30 fps (steps), and only on the field. */
+   Motion is a transform only, at 30 fps (steps), and only on the field. */
 .background,
 .ring,
 .wall,
@@ -59,18 +59,13 @@
   transition: scale 600ms ease-out;
 }
 
+/* One segment, so the 720 steps are 30 a second over the whole turn. */
 @keyframes swirl {
-  0% {
-    opacity: 0.6;
+  from {
     transform: rotate(0deg);
   }
 
-  50% {
-    opacity: 0.85;
-  }
-
-  100% {
-    opacity: 0.6;
+  to {
     transform: rotate(360deg);
   }
 }
