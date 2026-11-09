@@ -5,14 +5,7 @@
 // - Claude is called only to draft a habit's benefits once, and for a fresh take when asked or
 //   when the habit's switch is on (ai.ts). Check-ins themselves never call it.
 // Logs carry habit ids, counts and costs, never names.
-import {
-  ActionError,
-  definePlugin,
-  implement,
-  READY,
-  type AiJsonReply,
-  type PluginContext,
-} from '@silas/sdk'
+import { ActionError, definePlugin, implement, READY, type AiJsonReply } from '@silas/sdk'
 import type { z } from 'zod'
 import {
   addHabit,
@@ -37,84 +30,29 @@ import {
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
-import { totalsByDay } from './amount.ts'
-import { addDays, dayRange, daysBetween } from './days.ts'
+import { addDays, daysBetween } from './days.ts'
 import {
   active,
   archive,
   create,
+  daysOf,
   entriesOf,
   logEntry,
   newCheckInId,
+  rememberLine,
   resolve,
   statusOf,
   toHabit,
   undoEntry,
   update,
-  type HabitRow,
 } from './habits.ts'
 import { importItems, itemsOf, reviewItem } from './evidence.ts'
-import { planFor } from './plan.ts'
 import { buildSeries, seriesFrom } from './series.ts'
 import { quitCommand } from './telegram.ts'
 
 /** history's default range and its longest. */
 const HISTORY_DAYS = 14
 const MAX_HISTORY_DAYS = 366
-
-/** Uses and the total per day over a range, and each day's limit under the habit's plan. */
-async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
-  const start = row.planStart < from ? row.planStart : from
-  const list = await entriesOf(ctx, row.id, start, to)
-  const had = new Map<string, number>()
-  const waited = new Map<string, number>()
-  for (const e of list) {
-    const m = e.kind === 'had' ? had : waited
-    m.set(e.day, (m.get(e.day) ?? 0) + 1)
-  }
-  // The plan reads each day's total, as the check-in does (amount.ts).
-  const totals = totalsByDay(
-    list.filter((e) => e.kind === 'had'),
-    row,
-  )
-  const hadOn = (day: string) => totals.get(day) ?? 0
-  const plan = toHabit(row).plan
-  return dayRange(from, to).map((day) => ({
-    day,
-    had: had.get(day) ?? 0,
-    waited: waited.get(day) ?? 0,
-    total: hadOn(day),
-    limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
-  }))
-}
-
-/** How far back a streak is counted. */
-const MAX_STREAK_DAYS = 366
-
-/**
- * The ended days in a row, up to today, at or under each day's limit: 0 while measuring, and it
- * stops at a day over its limit, a day without one (measuring) or the plan's start.
- */
-async function streakOf(
-  ctx: PluginContext,
-  row: HabitRow,
-  today: string,
-  measuring: boolean,
-): Promise<number> {
-  if (measuring) return 0
-  const yesterday = addDays(today, -1)
-  const window = addDays(today, -MAX_STREAK_DAYS)
-  const from = row.planStart > window ? row.planStart : window
-  if (from > yesterday) return 0
-  const days = await daysOf(ctx, row, from, yesterday)
-  let n = 0
-  for (let i = days.length - 1; i >= 0; i--) {
-    const d = days[i]
-    if (d === undefined || d.limit === null || d.total > d.limit) break
-    n++
-  }
-  return n
-}
 
 export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   const freshTimeoutMs = opts.freshTimeoutMs ?? FRESH_TIMEOUT_MS
@@ -137,7 +75,11 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
 
       implement(checkIn, async ({ habit }, ctx) => {
         const row = await resolve(ctx, habit)
-        return { ...(await statusOf(ctx, row)), checkInId: newCheckInId(), freshAi: row.freshAi }
+        const s = await statusOf(ctx, row)
+        const checkInId = newCheckInId()
+        // A check-in that shows an inspiring line remembers it, so the next ones vary (#446).
+        if (s.inspiration !== null) await rememberLine(ctx, row, s.inspiration.id)
+        return { ...s, checkInId, freshAi: row.freshAi }
       }),
 
       implement(log, async ({ habit, kind, at, checkInId, amount, method }, ctx) => {
@@ -329,10 +271,10 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
           habits: await Promise.all(
             (await active(ctx)).map(async (row) => {
               const status = await statusOf(ctx, row)
-              const measuring = status.plan.phase === 'measuring'
               return {
                 habit: toHabit(row),
-                status: { ...status, streakDays: await streakOf(ctx, row, today, measuring) },
+                // The status already counted the streak; it is null (0 here) while measuring.
+                status: { ...status, streakDays: status.facts.streakDays ?? 0 },
                 last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
               }
             }),

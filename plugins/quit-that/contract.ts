@@ -226,6 +226,9 @@ export const Easing = z.object({
     .nullable(),
 })
 
+/** A line from the owner's own numbers (#446), with no AI; `id` names its template. */
+export const Inspiration = z.object({ id: z.string(), text: z.string() })
+
 export const Status = z.object({
   habitId: z.string(),
   name: z.string(),
@@ -263,6 +266,8 @@ export const Status = z.object({
   evidence: EvidencePick.nullable().default(null),
   /** Whether the pull is easing (#445); the server always sets it. */
   easing: Easing.nullable().default(null),
+  /** With no research to show, a line from the owner's numbers; null shows the benefits instead. */
+  inspiration: Inspiration.nullable().default(null),
 })
 
 export const CheckIn = Status.extend({
@@ -279,7 +284,7 @@ export const habits = defineAction({
   output: z.object({
     today: Day,
     habits: z.array(
-      Status.omit({ benefits: true, evidence: true }).extend({
+      Status.omit({ benefits: true, evidence: true, inspiration: true }).extend({
         aliases: z.array(z.string()),
         // No research text for the assistant: only the doors quote it.
         easing: Easing.omit({ recovery: true }).nullable().default(null),

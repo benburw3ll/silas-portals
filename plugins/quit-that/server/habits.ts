@@ -20,10 +20,13 @@ import {
   type PlanSettings,
   type Status,
 } from '../contract.ts'
-import { addDays, minuteOfDay } from './days.ts'
+import { totalsByDay } from './amount.ts'
+import { addDays, dayRange, minuteOfDay } from './days.ts'
 import { easingFor } from './easing.ts'
 import { itemsOf, pickEvidence } from './evidence.ts'
+import { factsOf, pickLine, remember, type Facts } from './inspiration.ts'
 import { habitStatus, type EntryRow } from './pattern.ts'
+import { planFor } from './plan.ts'
 import { entries, habits, type BenefitRow, type PresetRow } from './schema.ts'
 
 export type HabitRow = typeof habits.$inferSelect
@@ -226,6 +229,7 @@ export async function create(
     presets,
     limitBy: input.limitBy ?? 'uses',
     easingLine: true,
+    recentLines: [],
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
   }
@@ -279,7 +283,10 @@ export async function update(
   // The easing line only changes what a check-in shows: it keeps the plan.
   if (input.easingLine !== undefined) next.easingLine = input.easingLine
   if (input.benefits !== undefined) next.benefits = input.benefits
-  const { id, ...set } = next
+  const { id, ...rest } = next
+  // The lines check-ins showed are written by rememberLine() alone, never back from this read.
+  const set: Partial<HabitRow> = rest
+  delete set.recentLines
   await ctx.db.update(habits).set(set).where(eq(habits.id, id))
   ctx.log.info(
     {
@@ -328,10 +335,64 @@ export async function entriesOf(
     .orderBy(asc(entries.at), asc(entries.id))
 }
 
+/** Uses and the total per day over a range, and each day's limit under the habit's plan. */
+export async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
+  const start = row.planStart < from ? row.planStart : from
+  const list = await entriesOf(ctx, row.id, start, to)
+  const had = new Map<string, number>()
+  const waited = new Map<string, number>()
+  for (const e of list) {
+    const m = e.kind === 'had' ? had : waited
+    m.set(e.day, (m.get(e.day) ?? 0) + 1)
+  }
+  // The plan reads each day's total, as the check-in does (amount.ts).
+  const totals = totalsByDay(
+    list.filter((e) => e.kind === 'had'),
+    row,
+  )
+  const hadOn = (day: string) => totals.get(day) ?? 0
+  const plan = toHabit(row).plan
+  return dayRange(from, to).map((day) => ({
+    day,
+    had: had.get(day) ?? 0,
+    waited: waited.get(day) ?? 0,
+    total: hadOn(day),
+    limit: day < row.planStart ? null : planFor(day, row.planStart, plan, hadOn).limit,
+  }))
+}
+
+/** How far back a streak is counted. */
+const MAX_STREAK_DAYS = 366
+
+/**
+ * The ended days in a row, up to today, at or under each day's limit: 0 while measuring, and it
+ * stops at a day over its limit, a day without one (measuring) or the plan's start.
+ */
+export async function streakOf(
+  ctx: PluginContext,
+  row: HabitRow,
+  today: string,
+  measuring: boolean,
+): Promise<number> {
+  if (measuring) return 0
+  const yesterday = addDays(today, -1)
+  const window = addDays(today, -MAX_STREAK_DAYS)
+  const from = row.planStart > window ? row.planStart : window
+  if (from > yesterday) return 0
+  const days = await daysOf(ctx, row, from, yesterday)
+  let n = 0
+  for (let i = days.length - 1; i >= 0; i--) {
+    const d = days[i]
+    if (d === undefined || d.limit === null || d.total > d.limit) break
+    n++
+  }
+  return n
+}
+
 export async function statusOf(
   ctx: PluginContext,
   row: HabitRow,
-): Promise<z.output<typeof Status> & { easing: z.output<typeof Easing> }> {
+): Promise<z.output<typeof Status> & { easing: z.output<typeof Easing>; facts: Facts }> {
   const now = ctx.now()
   const today = ctx.dayOf(now)
   const window = addDays(today, -STATUS_DAYS)
@@ -360,7 +421,34 @@ export async function statusOf(
   const approved = await itemsOf(ctx, row.id, 'approved')
   // Whether the pull is easing (#445), from the averages above, two weeks' gaps and the research.
   const easing = easingFor({ ...status, entries: list, now, createdDay, items: approved })
-  return { ...status, evidence: pickEvidence(approved, status.minutesSinceLast), easing }
+  const evidence = pickEvidence(approved, status.minutesSinceLast)
+  // The owner's numbers for the inspiring line and the fresh take (#446); no streak while measuring.
+  const measuring = status.plan.phase === 'measuring'
+  const facts = factsOf({
+    status,
+    longestGapThisWeek: easing.longestGapThisWeek,
+    entries: list,
+    now,
+    streakDays: measuring ? null : await streakOf(ctx, row, today, measuring),
+  })
+  // The check-in's "If you wait": the research, else this line, else the saved benefits.
+  const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null
+  return { ...status, evidence, easing, facts, inspiration }
+}
+
+/**
+ * Remembers the inspiring line a check-in showed (#446). Only a check-in calls it; a failed write
+ * is logged and the check-in goes on, the line then free to show again.
+ */
+export async function rememberLine(ctx: PluginContext, row: HabitRow, id: string): Promise<void> {
+  try {
+    await ctx.db
+      .update(habits)
+      .set({ recentLines: remember(row.recentLines, id) })
+      .where(eq(habits.id, row.id))
+  } catch (err) {
+    ctx.log.warn({ err, habit: row.id }, 'inspiring line not remembered')
+  }
 }
 
 /**

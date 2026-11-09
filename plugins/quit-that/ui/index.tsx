@@ -1,9 +1,9 @@
 // Quit That's widget: a row per habit with its name and limit, the last 14 days as small bars,
 // today's count and its change against today's limit. A click on a row opens today's card under
 // it: the verdict, the progress bar, the plan, the last use (ticking), "I want one" and the gear.
-// "I want one" opens the check-in: where things stand, the pacing line, the benefits of waiting (or
-// a fresh AI take), then "Having one" or "I'll wait", with an undo for a while. The gear edits a
-// habit: name, Telegram aliases, plan, the waking day pacing spreads uses across, benefits, the
+// "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
+// line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
+// one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases, plan, the waking day pacing spreads uses across, benefits, the
 // fresh AI switch, and archiving. The last row adds a habit,
 // and has Claude draft its benefits. The header's chip and the compact line show the longest
 // streak of days at or under the limit.
@@ -675,6 +675,12 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
           <p style={{ margin: '6px 0', whiteSpace: 'pre-line' }}>✨ {fresh.data.text}</p>
         ) : s.evidence !== null ? (
           <EvidenceLine evidence={s.evidence} />
+        ) : s.inspiration !== null ? (
+          // No research fits: a line from the owner's own numbers (#446).
+          <div data-testid="check-in-inspiration">
+            <p style={{ margin: '6px 0 2px', fontWeight: 600 }}>If you wait</p>
+            <p style={{ margin: '2px 0' }}>{s.inspiration.text}</p>
+          </div>
         ) : (
           <BenefitList benefits={habit.benefits} lastAt={s.lastAt} now={now} />
         )}

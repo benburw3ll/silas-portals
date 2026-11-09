@@ -9,7 +9,7 @@ Habits the owner wants to quit or cut down on. The rule it supports: before each
   - the pacing line: how long to wait to stay on the downward trend (below);
   - the easing line: whether the pull is easing, from the owner's own numbers (below), unless the habit's "Show easing in check-ins" is off;
   - the urges waited out today;
-  - the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
+  - "If you wait": an approved finding from the evidence library (below); else a line from the owner's own numbers (below); else the benefits of waiting: the ones already earned since the last one, and the next ones, with how long to go.
 - **Then a decision:** **Having one** logs a use; **I'll wait** logs an urge waited out; a habit with presets also has a button per preset, which logs a use with its amount. Nothing is logged until one is chosen, and each check-in logs once, however often its button is pressed. An entry can be undone for 30 minutes.
 
 It is a new plugin, not a port of a v0.1 widget. It uses the Glass family.
@@ -104,9 +104,17 @@ Each habit can have a library of researched findings (#444), so a check-in can s
   - `source`: the title (at most 200 characters), the year (1900 to 2100) and an `https` link with no user name. An item without a source is left out of the file.
 - **Import** it with `quit-that.importEvidence { habit, items }`. New items are stored as proposals; one the habit already has (the same claim and link) is skipped, whatever its status, so a re-run never changes a reviewed item. An item that doesn't fit is refused with its place in the list and why ("no source link", "not https", "window ends before it starts").
 - **Review** each proposal in the widget's settings, under "Research": Approve or Reject (`quit-that.reviewEvidence`). A decision can be changed later.
-- **The check-in** shows one approved `benefit` item instead of the benefits list: one that holds now (the strongest, then the narrowest window), else the next to start (the soonest, then the strongest), with its strength, source and link. With none, it shows the benefits as before; a fresh AI take, when asked for, replaces either. `recovery` items are kept for later.
+- **The check-in** shows one approved `benefit` item instead of the benefits list: one that holds now (the strongest, then the narrowest window), else the next to start (the soonest, then the strongest), with its strength, source and link. With none, it shows the inspiring line (below) or the benefits; a fresh AI take, when asked for, replaces either. `recovery` items are kept for later.
 
 The findings and links live in core's database only (ADR-0013); logs carry habit ids and counts, never a claim or a link.
+
+## The inspiring line
+
+`server/inspiration.ts`, with no AI (#446): when no approved finding fits, the check-in's "If you wait" is one line from the owner's own numbers, in `status.inspiration`, instead of the benefits.
+
+- **The templates**, in order, each shown only when its fact holds: past the usual gap ("You've already waited 2h 30m, longer than your usual gap of 1h 30m."), the longest gap this week (an hour or more), urges waited out this week, the daily average down from the week before, the streak of days at or under the limit, and the time still to go to the usual gap. A missing number is never true, so a habit with no history gets its saved benefits.
+- **No repeats:** the first true template not among the habit's last 5 lines wins; with none, the benefits show. A check-in that shows a line remembers it (`recent_lines`); one that shows research or a fresh take, and every status read, remembers nothing. A failed write is logged and the check-in goes on.
+- **A fresh take**, when on or asked for, gets the same numbers and is asked to build its take from them, never a general quote.
 
 ## AI
 
@@ -148,7 +156,7 @@ A habit is named by its name, an alias or its id. Names and aliases are unique a
 
 In core's database only (ADR-0013); no exports.
 
-- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take and easing-line switches, the waking day, the amounts (unit, presets, what the limit counts), and when it was added or archived.
+- `quit_that_habits`: the name, aliases, plan, benefits, the fresh-take and easing-line switches, the waking day, the amounts (unit, presets, what the limit counts), the last 5 inspiring lines shown, and when it was added or archived.
 - `quit_that_entries`: one row per decision, with `kind` (`had` or `waited`), the time in UTC, the owner's day, the check-in it answers (unique per habit), the amount and the preset's name when given, and when it was logged.
 - `quit_that_evidence`: the researched findings, each with its window, kind, topic, strength, source and status (`proposed`, `approved` or `rejected`), and when it was imported and reviewed.
 

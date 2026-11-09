@@ -7,7 +7,8 @@
 import { ActionError, type AiRequest, type PluginContext } from '@silas/sdk'
 import { z } from 'zod'
 import { MAX_BENEFITS, type Status } from '../contract.ts'
-import { duration, perDay, unitOf, VERDICT_LABEL } from '../shared.ts'
+import { perDay, unitOf, VERDICT_LABEL } from '../shared.ts'
+import { factLines, type Facts } from './inspiration.ts'
 import type { BenefitRow } from './schema.ts'
 
 /** How long a fresh take may take before the check-in shows the saved benefits instead. */
@@ -61,9 +62,10 @@ export function cleanBenefits(list: z.output<typeof DraftReply>['benefits']): Be
 export const FRESH_SYSTEM = `You are a short, honest check-in coach for someone cutting down on a habit they named. They are deciding, right now, whether to have one. You get their numbers for today. Reply in plain text, at most 4 short lines:
 - first, a one-line honest read of where they stand today, using the numbers;
 - then two or three concrete mental or physical benefits of waiting longer right now, tied to how long it has been since their last one.
-Speak to them as "you". Warm and direct: no guilt, no lecturing, no medical advice, no emojis, no headings.`
+Speak to them as "you". Warm and direct: no guilt, no lecturing, no medical advice, no emojis, no headings.
+Build the take from these numbers, never a general quote, and use no figure that is not given.`
 
-export function freshRequest(s: z.output<typeof Status>): AiRequest {
+export function freshRequest(s: z.output<typeof Status>, facts: Facts): AiRequest {
   const { plan } = s
   // In amount mode the numbers are the day's total, in the habit's unit.
   const unit = unitOf(s)
@@ -75,14 +77,10 @@ export function freshRequest(s: z.output<typeof Status>): AiRequest {
     `Habit: ${s.name}`,
     `Today so far: ${perDay(s.total)}${unit}; today's limit: ${limit}`,
     `Verdict: ${VERDICT_LABEL[s.verdict]} (${s.reason})`,
-    `Since the last one: ${s.minutesSinceLast === null ? 'nothing logged yet' : duration(s.minutesSinceLast)}`,
-    ...(s.usualGapMinutes === null ? [] : [`Usual gap: ${duration(s.usualGapMinutes)}`]),
+    ...(s.minutesSinceLast === null ? ['Since the last one: nothing logged yet'] : []),
     `Urges waited out today: ${String(s.waited)}`,
-    ...(s.avg7 === null
-      ? []
-      : [
-          `Daily average, last 7 days: ${perDay(s.avg7)}${s.prevAvg7 === null ? '' : ` (the week before: ${perDay(s.prevAvg7)})`}`,
-        ]),
+    // The same facts the check-in's inspiring line is built from (#446).
+    ...factLines(facts, unit),
   ]
   return {
     model: 'claude-haiku-5-5',
@@ -110,12 +108,12 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 /** A fresh take on the check-in, or a note saying why there is none. Never throws. */
 export async function freshTakeFor(
   ctx: PluginContext,
-  s: z.output<typeof Status>,
+  s: z.output<typeof Status> & { facts: Facts },
   timeoutMs = FRESH_TIMEOUT_MS,
 ): Promise<{ text: string | null; note: string | null }> {
   const saved = 'here are your saved benefits instead.'
   try {
-    const reply = await within(ctx.ai.ask(freshRequest(s)), timeoutMs)
+    const reply = await within(ctx.ai.ask(freshRequest(s, s.facts)), timeoutMs)
     const text = reply.text.trim()
     ctx.log.info({ habit: s.habitId, usd: reply.usd, chars: text.length }, 'fresh take')
     if (text === '') return { text: null, note: `The AI had nothing to add, so ${saved}` }

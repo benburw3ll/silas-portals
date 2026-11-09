@@ -59,21 +59,22 @@ describe('/quit', () => {
         { afterMinutes: 240, kind: 'physical', text: 'Steadier.' },
       ],
     })
-    await act('quit-that.log', { habit: a.id, at: '2026-03-03T14:00:00Z' })
+    // Half an hour ago: no fact of the habit's yet holds, so no inspiring line (#446).
+    await act('quit-that.log', { habit: a.id, at: '2026-03-03T14:30:00Z' })
 
     const reply = await run(`c ${a.id}`)
     expect(reply.text).toBe(
       [
         '🟢 **Habit A** check-in',
         '1 of 3 today · drops to 2 on Tue, Mar 10',
-        'Last: 2:00 PM (1h ago)',
+        'Last: 2:30 PM (30 min ago)',
         '**Moderation:** 1 of 3 today.',
-        '⏳ Wait 3h to stay on pace: 2 left today across 8h of your day.',
+        '⏳ Wait 3h 30m to stay on pace: 2 left today across 8h of your day.',
         'Too early to tell: day 1 of 10.',
         '',
         '**If you wait:**',
         '- ✓ Already (30 min): Calmer.',
-        '- In 3h: Steadier.',
+        '- In 3h 30m: Steadier.',
       ].join('\n'),
     )
     const [had, wait, fresh] = commands(reply)
@@ -102,7 +103,10 @@ describe('/quit', () => {
     expect(check.text).toContain(
       "**Excessive:** You're at today's limit of 1: one more goes over.\n📈 One more makes today 2, 1 over today's limit of 1.",
     )
-    expect(check.text).toContain('No benefits saved yet. Add them in the Quit That widget.')
+    // No benefits saved, but a line from the habit's own numbers (#446).
+    expect(check.text).toContain(
+      '**If you wait:**\nYour longest gap this week was 5h. Every wait like that adds up.',
+    )
     const [, wait] = commands(check)
     expect((await run((wait ?? '').replace('/quit ', ''), make().ctx)).text).toBe(
       "⏳ Waited out. That's 1 urge waited out today. 5h since your last one, and counting.",

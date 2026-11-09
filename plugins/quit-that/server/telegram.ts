@@ -33,6 +33,7 @@ import {
   logEntry,
   newCheckInId,
   normalize,
+  rememberLine,
   statusOf,
   undoEntry,
   type HabitRow,
@@ -68,7 +69,10 @@ function easingText(s: StatusData, e: z.output<typeof Easing>): string {
   return `**${s.name}**: how it's going\n${easingSummary({ ...e, recovery }, words)}`
 }
 
-/** The check-in as Telegram Markdown: where things stand, then a fresh take or the benefits. */
+/**
+ * The check-in as Telegram Markdown: where things stand, then a fresh take, or else the research,
+ * the inspiring line or the benefits, the first there is.
+ */
 export function checkInText(
   s: StatusData,
   timeZone: string,
@@ -101,6 +105,9 @@ export function checkInText(
       `${strength}: ${plainText(e.source.title)} (${String(e.source.year)})`,
       plainLink(e.source.url),
     )
+  } else if (s.inspiration !== null) {
+    // No research fits: a line from the owner's own numbers (#446), before the benefit list.
+    lines.push('**If you wait:**', s.inspiration.text)
   } else if (earned.length === 0 && ahead.length === 0) {
     lines.push('No benefits saved yet. Add them in the Quit That widget.')
   } else {
@@ -182,6 +189,10 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
     const s = await statusOf(ctx, row)
     const id = newCheckInId()
     const fresh = row.freshAi ? await freshTakeFor(ctx, s, timeoutMs) : null
+    // Remembered only when shown: a fresh take replaces the line (#446).
+    if (fresh?.text == null && s.inspiration !== null) {
+      await rememberLine(ctx, row, s.inspiration.id)
+    }
     return {
       text: checkInText(s, tz(ctx), fresh, row.easingLine),
       buttons: decisionButtons(row.id, id, fresh?.text == null, row.presets),
