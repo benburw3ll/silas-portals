@@ -33,7 +33,7 @@ const oneLine = (s: string) =>
     .trim()
 const Text = (max: number) => z.string().transform(oneLine).pipe(z.string().min(1).max(max))
 
-/** One research file item, as the README's "Research" section gives its shape. */
+/** One research file item: the shape a research run writes, nothing more. */
 const FileItem = z.strictObject({
   claim: Text(300),
   fromMinutes: z.number().int().min(0).max(MAX_MINUTES),
@@ -109,17 +109,17 @@ export function toItem(row: EvidenceRow): Item {
  * Stores a research file's valid, new items as proposals, together. An item whose claim and link
  * the habit already has, in any status, is skipped, so a re-run never touches a reviewed one.
  */
-export async function importItems(
-  ctx: PluginContext,
-  row: HabitRow,
-  raw: readonly unknown[],
-): Promise<{ added: number; skipped: number; refused: { index: number; reason: string }[] }> {
+interface Refusal {
+  index: number
+  reason: string
+}
+export async function importItems(ctx: PluginContext, row: HabitRow, raw: readonly unknown[]) {
   const have = await ctx.db
     .select({ claim: evidence.claim, url: evidence.sourceUrl })
     .from(evidence)
     .where(eq(evidence.habitId, row.id))
   const seen = new Set(have.map((h) => `${h.claim}\n${h.url}`))
-  const refused: { index: number; reason: string }[] = []
+  const refused: Refusal[] = []
   const now = ctx.now().toISOString()
   const fresh: (typeof evidence.$inferInsert)[] = []
   let skipped = 0
@@ -178,20 +178,19 @@ export async function itemsOf(
   habitId: string,
   status?: z.output<typeof EvidenceStatus>,
 ): Promise<Item[]> {
+  const which = status === undefined ? [] : [eq(evidence.status, status)]
   const rows = await ctx.db
     .select()
     .from(evidence)
-    .where(
-      and(
-        eq(evidence.habitId, habitId),
-        ...(status === undefined ? [] : [eq(evidence.status, status)]),
-      ),
-    )
+    .where(and(eq(evidence.habitId, habitId), ...which))
     .orderBy(desc(evidence.createdAt), desc(evidence.id))
   return rows.map(toItem)
 }
 
 const RANK = { strong: 0, moderate: 1, weak: 2 } as const
+const stronger = (a: Item, b: Item) => RANK[a.strength] - RANK[b.strength]
+const narrower = (a: Item, b: Item) => a.toMinutes - a.fromMinutes - (b.toMinutes - b.fromMinutes)
+const sooner = (a: Item, b: Item) => a.fromMinutes - b.fromMinutes
 
 /**
  * The approved benefit the check-in shows `since` minutes after the last use (null: none):
@@ -205,25 +204,12 @@ export function pickEvidence(items: readonly Item[], since: number | null): Pick
   const usable = items.filter((i) => i.status === 'approved' && i.topic === 'benefit')
   const now = usable
     .filter((i) => i.fromMinutes <= since && since < i.toMinutes)
-    .sort(
-      (a, b) =>
-        RANK[a.strength] - RANK[b.strength] ||
-        a.toMinutes - a.fromMinutes - (b.toMinutes - b.fromMinutes) ||
-        a.id - b.id,
-    )[0]
+    .sort((a, b) => stronger(a, b) || narrower(a, b) || a.id - b.id)[0]
   const next = usable
     .filter((i) => i.fromMinutes > since)
-    .sort(
-      (a, b) => a.fromMinutes - b.fromMinutes || RANK[a.strength] - RANK[b.strength] || a.id - b.id,
-    )[0]
+    .sort((a, b) => sooner(a, b) || stronger(a, b) || a.id - b.id)[0]
   const pick = now ?? next
   if (pick === undefined) return null
-  return {
-    id: pick.id,
-    claim: pick.claim,
-    kind: pick.kind,
-    strength: pick.strength,
-    source: pick.source,
-    inMinutes: Math.max(0, pick.fromMinutes - since),
-  }
+  const { id, claim, kind, strength, source } = pick
+  return { id, claim, kind, strength, source, inMinutes: Math.max(0, pick.fromMinutes - since) }
 }

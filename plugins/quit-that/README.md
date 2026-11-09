@@ -81,22 +81,6 @@ Core answers these without the assistant, so they cost no AI unless a fresh take
 - **`/quit`:** every habit with today's count, as buttons. **`/quit <name>`:** that habit's check-in.
 - **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. A habit with presets gets a second row, one button per preset (`/quit had <habit id> <check-in id> <preset index>`). They carry ids and indexes only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
 
-## Research
-
-Each habit can have a library of researched findings (#444), so a check-in can say what is known for the time since the last one, with its source. There is no AI in it: the research runs outside the app, once per habit, in a Claude session with web search, and nothing is used until the owner approves it.
-
-- **The research file** is a JSON object, `{ "items": [ … ] }`, each item exactly `{ "claim", "fromMinutes", "toMinutes", "kind", "topic", "strength", "source": { "title", "year", "url" } }`:
-  - `claim`: one plain sentence, at most 300 characters, with no advice;
-  - `fromMinutes` to `toMinutes`: when it holds, in minutes after the last use (from inclusive, to exclusive, at most a year);
-  - `kind`: `mental` or `physical`; `topic`: `benefit`, or `recovery` for how long cravings or the body's response take to ease;
-  - `strength`: `strong`, `moderate` or `weak`;
-  - `source`: the title (at most 200 characters), the year (1900 to 2100) and an `https` link with no user name. An item without a source is left out of the file.
-- **Import** it with `quit-that.importEvidence { habit, items }`. New items are stored as proposals; one the habit already has (the same claim and link) is skipped, whatever its status, so a re-run never changes a reviewed item. An item that doesn't fit is refused with its place in the list and why ("no source link", "not https", "window ends before it starts").
-- **Review** each proposal in the widget's settings, under "Research": Approve or Reject (`quit-that.reviewEvidence`). A decision can be changed later.
-- **The check-in** shows one approved `benefit` item instead of the benefits list: one that holds now (the strongest, then the narrowest window), else the next to start (the soonest, then the strongest), with its strength, source and link. With none, it shows the benefits as before. `recovery` items are kept for later.
-
-The findings and links live in core's database only (ADR-0013); logs carry habit ids and counts, never a claim or a link.
-
 ## AI
 
 Always through `ctx.ai`, so capped and counted as `core:quit-that`. The prompts are generic; Claude gets the habit's name and the numbers, never the owner's profile.
@@ -122,7 +106,7 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.archiveHabit { habit }`                                  | Stops tracking; the history stays. Not a tool.                                                                                                                                                                                                                   |
 | `quit-that.setBenefits { habit, benefits }`                         | Replaces the benefits (the widget's editor). Not a tool.                                                                                                                                                                                                         |
 | `quit-that.draftBenefits { habit }`                                 | Has Claude draft the benefits. Not a tool.                                                                                                                                                                                                                       |
-| `quit-that.importEvidence { habit, items }`                         | Stores a research file's items as proposals (README, "Research"); the same claim and link are skipped, an item without an https source is refused. Changes data. Not a tool.                                                                                     |
+| `quit-that.importEvidence { habit, items }`                         | Stores a research file's items as proposals; the same claim and link are skipped, an item without an https source is refused. Changes data. Not a tool.                                                                                                          |
 | `quit-that.reviewEvidence { id, status }`                           | Approves or rejects a researched item; only approved ones are used. Changes data. Not a tool.                                                                                                                                                                    |
 | `quit-that.evidence { habit, status? }`                             | A habit's researched items, newest first, for the review in the widget. Not a tool.                                                                                                                                                                              |
 | `quit-that.freshTake { habit }`                                     | A fresh AI take, or a note. Not a tool.                                                                                                                                                                                                                          |

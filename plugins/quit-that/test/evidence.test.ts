@@ -183,32 +183,19 @@ describe('the check-in’s pick', () => {
   it('shows the approved item in the check-in, and the drafted benefits when none fits', async () => {
     const { call, make, command } = setup()
     const a = await call(addHabit, { name: 'Habit A', plan: { startLimit: 3 } })
-    await call(setBenefits, {
-      habit: a.id,
-      benefits: [{ afterMinutes: 30, kind: 'mental', text: 'Calmer.' }],
-    })
+    const benefits = [{ afterMinutes: 30, kind: 'mental' as const, text: 'Calmer.' }]
+    await call(setBenefits, { habit: a.id, benefits })
     // Research text may hold Markdown and markup; it stays plain text.
-    const title = 'Example **Study** <A>'
-    await call(importEvidence, {
-      habit: a.id,
-      items: [
-        item(1, { source: { title, year: 2020, url: 'https://example.org/paper-a?x=1&y=2' } }),
-      ],
-    })
+    const source = { title: 'Example **Study** <A>', year: 2020, url: 'https://example.org/a?x&y' }
+    await call(importEvidence, { habit: a.id, items: [item(1, { source })] })
     const [one] = (await call(evidence, { habit: a.id })).items
     await call(reviewEvidence, { id: one?.id ?? 0, status: 'approved' })
     await call(log, { habit: a.id }, make(T0).ctx)
 
     const later = make(at(90)).ctx
     const s = await call(checkIn, { habit: a.id }, later)
-    expect(s.evidence).toEqual({
-      id: one?.id,
-      claim: 'Example claim 1.',
-      kind: 'mental',
-      strength: 'moderate',
-      source: { title, year: 2020, url: 'https://example.org/paper-a?x=1&y=2' },
-      inMinutes: 0,
-    })
+    const picked = { claim: 'Example claim 1.', kind: 'mental', strength: 'moderate', source }
+    expect(s.evidence).toEqual({ id: one?.id, ...picked, inMinutes: 0 })
     const text = (await command.run(`c ${a.id}`, later)).text
     const block = text.slice(text.indexOf('**If you wait:**')).split('\n')
     const zwsp = String.fromCharCode(0x200b)
@@ -216,7 +203,7 @@ describe('the check-in’s pick', () => {
       '**If you wait:**',
       '- ✓ Now: Example claim 1.',
       `Moderate evidence: Example *${zwsp}*${zwsp}Study*${zwsp}*${zwsp} <A> (2020)`,
-      'https://example.org/paper-a?x=1&y=2',
+      'https://example.org/a?x&y',
     ])
 
     // Before the window: the same item, with how long to go.

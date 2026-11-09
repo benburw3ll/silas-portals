@@ -465,7 +465,7 @@ export const importEvidence = defineAction({
       .array(z.unknown())
       .min(1)
       .max(MAX_EVIDENCE_ITEMS)
-      .describe('The research file\'s "items", each checked on its own (README, "Research").'),
+      .describe('The research file\'s "items", each checked on its own.'),
   }),
   output: z.object({
     added: Count,
