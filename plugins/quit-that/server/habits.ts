@@ -338,7 +338,11 @@ export async function entriesOf(
 /** Uses and the total per day over a range, and each day's limit under the habit's plan. */
 export async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to: string) {
   const start = row.planStart < from ? row.planStart : from
-  const list = await entriesOf(ctx, row.id, start, to)
+  return daysFrom(row, await entriesOf(ctx, row.id, start, to), from, to)
+}
+
+/** daysOf() from entries that cover the plan's start, or `from` if earlier, to `to`. */
+function daysFrom(row: HabitRow, list: readonly EntryRow[], from: string, to: string) {
   const had = new Map<string, number>()
   const waited = new Map<string, number>()
   for (const e of list) {
@@ -365,21 +369,15 @@ export async function daysOf(ctx: PluginContext, row: HabitRow, from: string, to
 const MAX_STREAK_DAYS = 366
 
 /**
- * The ended days in a row, up to today, at or under each day's limit: 0 while measuring, and it
- * stops at a day over its limit, a day without one (measuring) or the plan's start.
+ * The ended days in a row, up to today, at or under each day's limit: it stops at a day over its
+ * limit, a day without one (measuring) or the plan's start. `list` covers the plan's start on.
  */
-export async function streakOf(
-  ctx: PluginContext,
-  row: HabitRow,
-  today: string,
-  measuring: boolean,
-): Promise<number> {
-  if (measuring) return 0
+function streakFrom(row: HabitRow, list: readonly EntryRow[], today: string): number {
   const yesterday = addDays(today, -1)
   const window = addDays(today, -MAX_STREAK_DAYS)
   const from = row.planStart > window ? row.planStart : window
   if (from > yesterday) return 0
-  const days = await daysOf(ctx, row, from, yesterday)
+  const days = daysFrom(row, list, from, yesterday)
   let n = 0
   for (let i = days.length - 1; i >= 0; i--) {
     const d = days[i]
@@ -429,7 +427,8 @@ export async function statusOf(
     longestGapThisWeek: easing.longestGapThisWeek,
     entries: list,
     now,
-    streakDays: measuring ? null : await streakOf(ctx, row, today, measuring),
+    // From the entries already read: they start at the plan's start, or earlier.
+    streakDays: measuring ? null : streakFrom(row, list, today),
   })
   // The check-in's "If you wait": the research, else this line, else the saved benefits.
   const inspiration = evidence === null ? pickLine(facts, row.recentLines) : null

@@ -3,9 +3,9 @@
 // it: the verdict, the progress bar, the plan, the last use (ticking), "I want one" and the gear.
 // "I want one" opens the check-in: where things stand, the pacing line, the approved research, a
 // line from the owner's own numbers or the benefits of waiting (or a fresh AI take), then "Having
-// one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases, plan, the waking day pacing spreads uses across, benefits, the
-// fresh AI switch, and archiving. The last row adds a habit,
-// and has Claude draft its benefits. The header's chip and the compact line show the longest
+// one" or "I'll wait", with an undo for a while. The gear edits a habit: name, Telegram aliases,
+// plan, the waking day pacing spreads uses across, benefits, the fresh AI switch, and archiving.
+// The last row adds a habit, and has Claude draft its benefits. The header's chip and the compact line show the longest
 // streak of days at or under the limit.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'

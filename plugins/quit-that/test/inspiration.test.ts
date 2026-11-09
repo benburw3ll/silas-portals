@@ -202,6 +202,9 @@ describe('the inspiring line in the check-in', () => {
 
     // A habit with no history: no fact holds, so the saved benefits, never an empty block.
     const b = await call(addHabit, { name: 'Habit B', plan: { startLimit: 3 } }, ctx)
+    expect(await block(b.id, ctx)).toEqual([
+      'No benefits saved yet. Add them in the Quit That widget.',
+    ])
     await call(setBenefits, { habit: b.id, benefits: BENEFITS }, ctx)
     expect((await call(checkIn, { habit: b.id }, ctx)).inspiration).toBeNull()
     expect(await block(b.id, ctx)).toEqual(['**If you wait:**', '- In 30 min: Calmer.'])
@@ -211,9 +214,9 @@ describe('the inspiring line in the check-in', () => {
   it('still checks in when the line cannot be remembered', async () => {
     const { make, call, recentOf, withHistory } = setup()
     const a = await withHistory()
-    const warned: string[] = []
+    const warned: unknown[] = []
     const sink = () => undefined
-    const warn = (_: object, msg?: string) => warned.push(msg ?? '')
+    const warn = (obj: object, msg?: string) => warned.push([obj, msg])
     const f = make(on(14, 10), { log: { debug: sink, info: sink, warn, error: sink } })
     // The database as it is, but every update fails.
     const db = Object.create(f.ctx.db) as typeof f.ctx.db
@@ -222,7 +225,8 @@ describe('the inspiring line in the check-in', () => {
     }
     const s = await call(checkIn, { habit: a.id }, { ...f.ctx, db })
     expect(s.inspiration?.id).toBe('past-usual')
-    expect(warned).toEqual(['inspiring line not remembered'])
+    const logged = { habit: a.id, err: expect.any(Error) as unknown }
+    expect(warned).toEqual([[logged, 'inspiring line not remembered']])
     expect(await recentOf(a.id)).toEqual([])
   })
 
@@ -232,6 +236,8 @@ describe('the inspiring line in the check-in', () => {
     await call(updateHabit, { habit: a.id, freshAi: true })
     const f = make(on(14, 10), { reply: () => ({ text: 'A take from the numbers.' }) })
     expect(await block(a.id, f.ctx)).toEqual(['✨ A take from the numbers.'])
+    // Nor the widget's check-in: it asks for the take, which shows instead.
+    expect((await call(checkIn, { habit: a.id }, f.ctx)).inspiration?.id).toBe('past-usual')
     expect(await recentOf(a.id)).toEqual([])
     const [request] = f.asked
     expect(request?.system).toContain('never a general quote')

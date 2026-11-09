@@ -77,8 +77,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         const row = await resolve(ctx, habit)
         const s = await statusOf(ctx, row)
         const checkInId = newCheckInId()
-        // A check-in that shows an inspiring line remembers it, so the next ones vary (#446).
-        if (s.inspiration !== null) await rememberLine(ctx, row, s.inspiration.id)
+        // A line shown is remembered, so the next ones vary (#446); a fresh take would replace it.
+        if (s.inspiration !== null && !row.freshAi) await rememberLine(ctx, row, s.inspiration.id)
         return { ...s, checkInId, freshAi: row.freshAi }
       }),
 
