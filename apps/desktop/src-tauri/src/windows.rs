@@ -719,10 +719,16 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
         let h = hwnd(w);
         win::subclass::show_no_activate(h);
         // A focus view Enter asked for while the scene had the keyboard takes it (#392); every
-        // other widget window never does.
-        if scene::focus_takes_keys(app, w.label()) {
+        // other widget window never does. Only while the scene still has it: the owner may have
+        // gone to another app since the request.
+        if scene::focus_takes_keys(app, w.label())
+            && let Some(scene) = app.get_webview_window(scene::SCENE)
+        {
+            let scene = hwnd(&scene);
             let _ = app.run_on_main_thread(move || {
-                if !win::focus::force_foreground(h) {
+                if win::focus::foreground() != scene {
+                    info!("the focus view left the keyboard where the owner went");
+                } else if !win::focus::force_foreground(h) {
                     warn!("the focus view could not take the keyboard");
                 }
             });

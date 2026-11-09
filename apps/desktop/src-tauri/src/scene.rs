@@ -121,6 +121,7 @@ pub fn forget_windows(app: &AppHandle) {
     let mut s = state(app);
     s.on = false;
     s.focus = None;
+    s.focus_keys = false;
     s.in_gate = None;
 }
 
@@ -347,12 +348,10 @@ fn watch_ready(app: &AppHandle, instance: u64) {
 
 /// Closes every scene window: the focus view, the in-gate hub, then the scene window.
 fn close_all(app: &AppHandle) {
-    let (focus, in_gate) = {
-        let mut s = state(app);
-        (s.focus.take(), s.in_gate.take())
-    };
-    let mut ws: Vec<WebviewWindow> = focus
-        .and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")))
+    // The focus view stays the focus view until its window is gone (close_focus).
+    let in_gate = state(app).in_gate.take();
+    let mut ws: Vec<WebviewWindow> = focus_label(app)
+        .and_then(|l| app.get_webview_window(&l))
         .into_iter()
         .collect();
     if in_gate.is_some() {
@@ -360,6 +359,9 @@ fn close_all(app: &AppHandle) {
     }
     ws.extend(app.get_webview_window(SCENE));
     windows::close_and_wait(app, ws);
+    let mut s = state(app);
+    s.focus = None;
+    s.focus_keys = false;
 }
 
 /// The scene window again, with a new `scene` token (a crashed browser process, a page that never

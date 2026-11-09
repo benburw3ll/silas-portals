@@ -717,9 +717,13 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     };
     let second = widgets.get(1).unwrap_or(first);
     let label = format!("{WIDGET_PREFIX}{second}");
-    let asked = scene::request_focus(app, Some(first), false)
+    // From nothing open, two requests back to back, the second landing before the first view has
+    // fitted. The first claims the keyboard while the owner's app has it: it must not take it.
+    let asked = scene::request_focus(app, None, false)
+        .and_then(|()| scene::request_focus(app, Some(first), true))
         .and_then(|()| scene::request_focus(app, Some(second), false));
     let fitted = wait_fitted(app, &label);
+    let app_kept_keys = user_app != 0 && focus::foreground() == user_app;
     let open: Vec<String> = widget_windows(app)
         .iter()
         .map(|w| w.label().to_string())
@@ -769,7 +773,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     let kept = user_app == 0 || focus::foreground() == user_app;
     json!({
         "ok": asked.is_ok() && fitted && one && inside && clear_of_slots && above_scene
-            && below_app && took_keys && gave_back && reopened && kept,
+            && below_app && app_kept_keys && took_keys && gave_back && reopened && kept,
         "portals": [first, second],
         "asked": asked.err().unwrap_or_else(|| "yes".into()),
         "fitted": fitted,
@@ -778,6 +782,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "clearOfSlots": clear_of_slots,
         "aboveScene": above_scene,
         "belowTestApp": below_app,
+        "keyboardClaimLeftAppFocus": app_kept_keys,
         "keyboardTookFocus": took_keys,
         "closeGaveFocusBack": gave_back,
         "clickOpenKeptAppFocus": reopened && kept,
