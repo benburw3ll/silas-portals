@@ -96,6 +96,8 @@ for (const [synthetic, portal] of [
     const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
     const scene = async () => {
       await page.goto(`${boot.coreUrl}/scene.html`)
+      // The belt stays within its limit (six by default), with ten portals or twenty.
+      await expect(page.locator('button[aria-pressed]')).toHaveCount(6)
       const slot = page.locator('[data-slot="1"]')
       // Outside the app there is no shell: the test hands the page its rects as the shell does,
       // again until the page is listening.
@@ -105,7 +107,12 @@ for (const [synthetic, portal] of [
           const all = {
             gate,
             entered: gate,
-            orbs: [],
+            orbs: Array.from({ length: 6 }, (_, i) => ({
+              x: 20 + i * 80,
+              y: 120,
+              width: 72,
+              height: 72,
+            })),
             slots: detail,
             focusOpen: null,
             inGate: false,
@@ -132,8 +139,7 @@ for (const [synthetic, portal] of [
       let first = await scene()
       await expect(first).toContainText('Polish the Zorbulon')
       await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
-      // The belt stays within its limit (six by default); the collection lists every portal.
-      await expect(page.locator('button[aria-pressed]')).toHaveCount(6)
+      // The collection lists every portal.
       if (synthetic > 0) {
         await page.keyboard.press('/')
         const all = page.getByRole('region', { name: 'All portals' })
