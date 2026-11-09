@@ -17,6 +17,8 @@
   border-radius: 50%;
   /* The wall's circuits (z-index -1) stay behind the gate's art, not behind the page. */
   isolation: isolate;
+  /* Every art layer lives inside this stacking context, under the orbs (#435). */
+  z-index: 0;
 }
 
 /* A slot frame's place: the slot's own rect, the frame drawn outside it. */
@@ -79,7 +81,9 @@
   color: var(--wb-text-secondary);
 }
 
+/* Above the gate and all its art: the sphere, the glyph, the state ring and the words (#435). */
 .orb {
+  z-index: 1;
   display: grid;
   place-items: center;
   opacity: 0.9;
@@ -112,6 +116,10 @@
   max-width: 120px;
   font-size: 12px;
   text-align: center;
+  /* Read over the ring's brass and the field as well as over the desktop. */
+  text-shadow:
+    0 0 2px rgb(0 0 0 / 0.95),
+    0 1px 3px rgb(0 0 0 / 0.8);
 }
 
 .caption small {
@@ -119,7 +127,9 @@
   font-size: 11px;
 }
 
+/* Over the orbs while it is open. */
 .collection {
+  z-index: 2;
   display: flex;
   gap: 12px;
   padding: 16px;
