@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useArrivals } from './arrival.ts'
 import { Collection } from './Collection.tsx'
 import { type Portal, STATE_WORDS, useSceneData } from './data.ts'
+import { type FocusShell, useFocusView } from './focus.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { SlotRail, type Rect } from './slots/SlotRail.tsx'
 import styles from './Scene.module.css'
@@ -23,8 +24,7 @@ export interface Rects {
 }
 
 /** The shell's scene commands; no-ops outside the app. */
-export interface SceneShell {
-  focus(plugin: string | null): void
+export interface SceneShell extends FocusShell {
   enter(page: string | null): void
 }
 
@@ -118,6 +118,7 @@ function Orb({
         className={styles.orbButton}
         aria-label={word === '' ? portal.name : `${portal.name}, ${word}`}
         aria-pressed={open}
+        data-portal={portal.id}
         style={{ borderColor: `var(--wb-tone-${tone})` }}
         onMouseEnter={() => {
           onHover(portal.id)
@@ -181,9 +182,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   }, [collection, rects, shell, seen])
 
   const ring = rects.inGate ? rects.entered : rects.gate
-  const open = (id: string) => {
-    shell.focus(rects.focusOpen === id ? null : id)
-  }
+  const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
     setCollection(false)
