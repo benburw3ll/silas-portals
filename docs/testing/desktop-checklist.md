@@ -36,6 +36,10 @@ apps\desktop\dist\SilasPortals.exe                                              
 | Scene mode (#393): the entered gate is at most entryScale (at most 1.5) times idle, inside the work area; the in-gate hub is inside it with its region, and closes on leaving; the tray's Open hub is the plain hub           | `entryCap`                                             |
 | Scene mode: while core is held, the scene window shows the fallback page in the gate's rect with no region and the gate opens no hub; with core back, its page again and the in-gate hub follows                              | `sceneFallback`, `coreSwap`                            |
 | With core up but its answers held back, a reloaded widget shows the fallback page, which brings its page back by itself, with no restart                                                                                      | `fallbackOk`, `fallback` in its stage                  |
+| Scene mode (#395): the renderer ended as a crash ends it; the scene reloads core's page, stays the scene, and the gate opens the hub                                                                                          | `rendererKilled`                                       |
+| Scene mode (#395): core's answers refused as a bad signature is; the fallback page shows, then core's page by its own retry, and the gate opens the hub                                                                       | `scenePageRefused`                                     |
+| Scene mode (#395), last: the renderer failing twice within a minute falls back to `windows` mode, the scene closed and the widgets open                                                                                       | `windowsFallback`                                      |
+| Scene mode: how many portals core listed and how many the belt shows (`--portals <n>` adds stand-ins); with none, the focus stages are skipped                                                                                | `portals`, `belt`                                      |
 
 ## By hand
 
@@ -76,7 +80,85 @@ Set it on the test home with `cli layout mode scene` before starting the shell (
 6. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the gate, the orbs, the slots and the focus view are all on-screen, and none overlaps another.
 7. **Tray:** it says "Mode: scene", and Arrange widgets and Tidy widgets are greyed.
 
+## The scene (#395)
+
+The validation of [the scene](../design/desktop-scene.md) against its acceptance matrix (section 12), on dev homes with the dev home's ten portals (the nine plus `example`) and with twenty: ten synthetic stand-ins (`example-02` to `example-11`) on top. A stand-in is a listing, not a plugin: it shows on the belt, in the collection and in the slots, and its glance views answer invented values. Its widget window, in `windows` mode, says there is no widget of that name. Core refuses the stand-ins on the real data home.
+
+- **e2e:** `pnpm --filter @silas/ui e2e` runs the scene's cases, the slot case once with ten portals and once with twenty (`SILAS_SYNTHETIC_PORTALS` on its own core).
+- **Self-test:** set `SILAS_HOME` to a new throwaway folder in that terminal first, since the CLI's default is the real data home. Start core once from source so the home has a database, then run `SILAS_SELFTEST_MODES=scene pnpm desktop dev --selftest <report.json>` (it sets scene mode itself). Run it again on new homes with `--portals 10`, and with every portal switched off (`cli plugins disable <every id>`, with the same `SILAS_HOME`).
+- **Numbers:** `pnpm desktop dev` in scene mode on a throwaway home (add `SILAS_SYNTHETIC_PORTALS=10` for twenty), idle. Memory comes from `measure-tree.ps1 -RootPid <dev shell pid>`, never the default name, which also matches the installed app. CPU and GPU come from the #386 spike's sampling script (`apps/desktop/scripts/spike-sample.ps1` on `origin/spike/scene-windows`, run from a copy) over an hour. The bar is ADR-0030's: under 372 MB of private working set (ADR-0010's nine widgets), with ten portals (the nine plus the example) and then twenty. CPU and GPU are held to #163's numbers: 60 ms of work a second across all windows (6% of one core) and 5% GPU.
+
+### The matrix
+
+| Section 12 row                            | Automated check                                                                                     | By hand (below) |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------- |
+| Idle desktop                              | Self-test `sceneOk` (`rects`, `windowsOk`); e2e "the scene page draws the gate and the orbs"        | 1               |
+| Hover an orb                              | None                                                                                                | 2               |
+| Open and switch focus                     | Self-test `sceneOk` (`focusOne`, `focusView`); e2e "an orb opens its focus view" (#392)             |                 |
+| Add a 10th and a 20th portal              | e2e slot case with twenty (all 11 Example entries listed, belt exactly 6); self-test `--portals 10` | 3               |
+| Choose a slot's view                      | e2e slot case (survives a core restart), with ten and twenty                                        | 4               |
+| Enter the gate                            | Self-test `entryCap`; e2e "the gate opens the hub inside it" (#393), slots kept after Escape        |                 |
+| Core offline, portal needs setup, failing | Self-test `sceneFallback`; core's glance tests (state words for needs setup and failing)            | 5               |
+| A doorbell event, a proposal              | None (needs the real Ring portal and a real proposal)                                               | Owner's list    |
+| Two monitors, 100% and 150%               | Self-test `monitorUnplugged`, `rects` (on two monitors at 100% and 150%)                            | 6, 7            |
+| Reduced motion, all day idle              | The numbers below                                                                                   | 8, 9            |
+| Scene unavailable                         | Self-test `windowsFallback`, `scenePageRefused`                                                     | 11              |
+| Keyboard                                  | e2e (Tab and Enter to the gate, into the hub's navigation); self-test `focusOne` (Enter's view)     | 12              |
+
+### Recovery
+
+Each case ends in a state of section 8, with a way into the hub.
+
+| Case                       | Section 8 state                                  | Check                                                  |
+| -------------------------- | ------------------------------------------------ | ------------------------------------------------------ |
+| Core killed                | Shell or core restart: focus closed, scene back  | Self-test `sceneKept`                                  |
+| The renderer killed        | Idle again; the gate opens the hub               | Self-test `rendererKilled`                             |
+| The scene page refused     | Core offline (the fallback page), then Idle      | Self-test `scenePageRefused` (`hubReachable`)          |
+| The gate monitor unplugged | Idle on the primary, then back                   | Self-test `monitorUnplugged`                           |
+| An empty home              | Empty home: boots healthy into the scene         | Each self-test run starts on a fresh home; by hand 13  |
+| Every portal off           | Empty home: the gate, an empty belt, hub reached | Self-test with every portal off (`belt` 0, `entryCap`) |
+| The renderer fails twice   | Scene unavailable: the widgets for this run      | Self-test `windowsFallback`                            |
+
+### By hand
+
+1. **Idle:** the gate is bottom left, the belt and the chosen slots beside it, nothing overlaps, and the desktop around them takes clicks.
+2. **Hover an orb:** that orb comes forward; nothing else moves.
+3. **Search:** with twenty portals, `/` opens the collection, and typing a stand-in's name ("Example 11") finds it. Nothing new opens on the desktop.
+4. **Slot after a shell restart:** choose a slot's view in the hub, quit from the tray, start again: the slot shows the same view.
+5. **States:** with core held (`core.hold` in the home), every orb and slot says "Offline" and shows no old value as current; a portal switched to needs setup says "Needs setup" with the way to the hub.
+6. **Two monitors, 100% and 150%:** with the gate on each monitor in turn, everything is on screen and sharp, and every click target works.
+7. **Unplug and replug** the gate's monitor: the scene comes to the primary whole, and goes back.
+8. **Reduced motion** (Settings, Accessibility, Visual effects, Animation effects off): no animation runs, and every state reads.
+9. **All-day idle:** leave the scene a working day; Task Manager's memory for the app's tree stays under the bar, and nothing has moved.
+10. **Alt+Tab, Win+Tab and the taskbar** show no scene window; **the hotkey** (Win+Shift+W, when no other app holds it) hides and shows the whole scene.
+11. **Scene unavailable:** after the self-test's `windowsFallback` (or two renderer crashes in a minute), the tray says the scene is unavailable, the hub shows the reason and the mode switch, and the tray's Open hub opens the hub.
+12. **Keyboard:** Tab to an orb and press Enter: its focus view opens; Escape returns to the orb. In the hub's Desktop card, change a slot's view with the keyboard alone.
+13. **Empty home:** on a new home with every portal off, the slots say how to add a portal, and the gate opens the hub.
+
+### The owner's checklist (on the real machine, after the install)
+
+On the real data home, after installing the staged build:
+
+1. Two monitors: the scene on the chosen one, sharp at 100% and at 150%.
+2. The gate's size against the drawing: it looks like the gate you approved, not smaller.
+3. The orbs: the belt shows your equipped portals with their glyphs; hovering one brings it forward.
+4. The slots: each shows the view you chose, and keeps it after a restart.
+5. Entry: "Open the hub" opens the hub's pages inside the ring; Escape leaves to the same belt and slots.
+6. Alt+Tab and the taskbar show none of the scene.
+7. Win+Shift+W hides and shows the whole scene.
+8. A doorbell press changes only the doorbell's slot; a proposal waits in the hub's inbox.
+9. Used the scene for a few days.
+
 ## Results
+
+### 2026-11-09, #395: the scene with ten and twenty portals (from source on main 50cb201 plus this PR, debug shell; monitors 2560×1440 at 100% and 2160×3840 at 150%)
+
+- **Self-test, scene mode, fresh throwaway homes:** passed with ten portals (`portals` 10, `belt` 6), with twenty (`--portals 10`: 20, 6) and with every portal off (0, 0). Each run passed `sceneOk`, `sceneKept`, `rendererKilled`, `scenePageRefused`, `entryCap`, `sceneFallback` and `windowsFallback`. The renderer's page was back within 0.45 s of the kill starting (PowerShell's start included), and the refused page within 0.55 s of answers were trusted again.
+- **e2e:** 15 of 15, the slot case with ten and with twenty portals.
+- **Memory, idle in scene mode** (`measure-tree.ps1 -RootPid`, eight processes: the shell, core and six WebView2): ten portals 183.2 MB private working set (536 MB working set, 340 MB private bytes); twenty 175.5 MB (529 MB, 330 MB). Both are under the 372 MB bar. Twenty is not above ten, since the scene draws at most the belt's six orbs and three slots.
+- **CPU and GPU, idle in scene mode, ten minutes (#394's box):** the shell's tree used 4.23% of one core (about 42 ms a second, under #163's 60) and 1.35% GPU (under 5%); core used 0.2%.
+- **CPU and GPU, idle in scene mode, one hour:** the shell's tree used 3.01% of one core with ten portals (61 minutes) and 3.09% with twenty (76 minutes), about 30 ms a second, under #163's 60; core used 0.18% and 0.2%. GPU, sampled once a minute for an hour (04:03 to 05:03Z): 1.0% average and 2.6% peak with ten portals, 0.88% and 2.24% with twenty, under 5%. The shells were stopped at about 05:00, so the last three samples read 0 and the averages are about 5% low. The spike script's own GPU read failed on both hour runs (a counter instance came and went), so GPU came from a sampler that skips a failed read. After 75 minutes idle the private working set was 131.4 MB (ten) and 129.5 MB (twenty).
+- **Stand-ins:** their widget windows (`windows` mode, after `windowsFallback`) show no body and no data, only "No widget called example-NN". Nothing sits behind a stand-in to call.
 
 ### 2026-11-03, M2.7 (the installed release build on the real data home; monitors 2560×1440 at 100% and 2160×3840 at 150%)
 

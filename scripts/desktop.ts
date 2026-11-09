@@ -6,6 +6,7 @@
 //          in the layout's windows mode (that report), then in scene mode (<report>.scene.json,
 //          ADR-0030), each set with `cli layout mode` on the dev home before the shell starts,
 //          and windows mode set again after. SILAS_SELFTEST_MODES=scene (or windows) runs one.
+//          `--portals <n>` adds n synthetic stand-in portals (#395), dev homes only.
 //   build  bundles core with the UI, builds the shell for release and puts a runnable copy in
 //          apps/desktop/dist/: SilasPortals.exe, core\ (the bundle, the UI inside it) and node.exe
 //          (this Node).
@@ -82,6 +83,9 @@ const [command = '', ...shellArgs] = process.argv.slice(2)
 switch (command) {
   case 'dev': {
     await buildUi()
+    // --portals <n>: n synthetic stand-ins of the example on top (#395), for core, not the shell.
+    const p = shellArgs.indexOf('--portals')
+    const portals = p === -1 ? undefined : shellArgs.splice(p, 2)[1]
     const env = {
       ...cargoEnv,
       SILAS_HOME: process.env.SILAS_HOME ?? join(repo, '.dev-home'),
@@ -90,6 +94,7 @@ switch (command) {
       SILAS_KEY_PROVIDER: 'file',
       SILAS_DEV_PLUGINS: '1',
       SILAS_AI_CLIENT: process.env.SILAS_AI_CLIENT ?? 'fake',
+      ...(portals === undefined ? {} : { SILAS_SYNTHETIC_PORTALS: portals }),
     }
     const at = shellArgs.indexOf('--selftest')
     const report = at === -1 ? undefined : shellArgs[at + 1]

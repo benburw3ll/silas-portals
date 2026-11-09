@@ -66,6 +66,14 @@ pub fn set_offline(on: bool) {
     OFFLINE.store(on, Ordering::SeqCst);
 }
 
+/// For the self-test (#395): every answer from core is refused as if its signature were wrong,
+/// the path a tampered or foreign page takes, with core still running.
+static REFUSE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_refused(on: bool) {
+    REFUSE.store(on, Ordering::SeqCst);
+}
+
 /// The protocol handler (main.rs). WebView2 asks on the main thread, and a file from core is a
 /// loopback round trip, so each answer is made on a thread of its own.
 pub fn protocol(
@@ -86,7 +94,13 @@ fn answer(app: &AppHandle, label: &str, request: &Request<Vec<u8>>) -> Response<
     let page = path.ends_with(".html");
     // None while core is down: then there is nothing to ask.
     let core = windows::core(app).filter(|_| !OFFLINE.load(Ordering::SeqCst));
-    let from_core = core.map(|core| core.ui_file(path));
+    let from_core = core.map(|core| {
+        if REFUSE.load(Ordering::SeqCst) {
+            Err("the answer's signature is wrong (self-test)".to_string())
+        } else {
+            core.ui_file(path)
+        }
+    });
     let relayed = match from_core {
         Some(Ok(file)) if !page || (file.status == 200 && !file.csp.is_empty()) => {
             relay(file, page)
