@@ -1,0 +1,45 @@
+// The scene's image layers (#435): cut from the owner's renders and served by the UI from
+// apps/ui/public/scene as /scene/<name>.webp. Each is at least twice the largest logical size it
+// is drawn at, so it stays sharp on a 150% monitor; apps/ui/src/scene/assets.test.ts holds that.
+
+/** The gate's transparent border, which the ring is drawn over (Scene.module.css). */
+export const RING_BORDER = 14
+/** The gate's box as drawn: the default idle gate (620 logical px) at the default entry cap
+ * (1.11), plus the ring's 14 px border on each side. */
+export const RING_BOX = 720
+/** The wall's height and the figure's width, as fractions of the gate's box (Art.module.css). */
+export const WALL_HEIGHT = 1.3
+export const FIGURE_WIDTH = 0.6
+/** An orb at its hover size: 72 logical px, brought forward 1.12 times. */
+export const ORB_BOX = 81
+
+export interface ImageLayer {
+  src: string
+  /** The file's own size, in px. */
+  width: number
+  height: number
+  /** The largest logical px its longer side is drawn at. */
+  drawn: number
+}
+
+/** A nine-slice frame: `slice` image px at each edge, drawn `border` logical px wide. */
+export interface FrameLayer {
+  src: string
+  width: number
+  height: number
+  slice: number
+  border: number
+}
+
+export const SCENE_LAYERS = {
+  ring: { src: '/scene/gate-ring.webp', width: 1440, height: 1440, drawn: RING_BOX },
+  field: { src: '/scene/gate-field.webp', width: 1440, height: 1440, drawn: RING_BOX },
+  wall: { src: '/scene/gate-wall.webp', width: 844, height: 1876, drawn: WALL_HEIGHT * RING_BOX },
+  figure: { src: '/scene/figure.webp', width: 880, height: 745, drawn: FIGURE_WIDTH * RING_BOX },
+  orb: { src: '/scene/orb-sphere.webp', width: 192, height: 192, drawn: ORB_BOX },
+} satisfies Record<string, ImageLayer>
+
+export const SCENE_FRAMES = {
+  slot: { src: '/scene/slot-frame.webp', width: 96, height: 96, slice: 24, border: 12 },
+  focus: { src: '/scene/focus-frame.webp', width: 128, height: 128, slice: 32, border: 16 },
+} satisfies Record<string, FrameLayer>
