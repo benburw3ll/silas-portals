@@ -279,6 +279,28 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Open the hub' })).toBeFocused()
 
+  // The orbs, their state rings and their words draw above every art layer (#435): each orb
+  // stacks over the gate, and at the middle of each word the topmost element is that word.
+  const stacking = await page.evaluate(() => {
+    const z = (el: Element | null) => (el === null ? NaN : Number(getComputedStyle(el).zIndex) || 0)
+    const gate = document.querySelector('section[aria-label="The gate"]')
+    return [...document.querySelectorAll('button[aria-pressed]')].map((button) => {
+      const wrap = button.parentElement
+      const word = wrap?.querySelector(':scope > span[aria-hidden="true"]') ?? null
+      const r = word?.getBoundingClientRect()
+      const top =
+        r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      return {
+        name: button.getAttribute('aria-label'),
+        above: z(wrap) > z(gate),
+        wordOnTop: word !== null && top !== null && word.contains(top),
+      }
+    })
+  })
+  expect(stacking.length).toBeGreaterThan(0)
+  for (const s of stacking)
+    expect(s, String(s.name)).toMatchObject({ above: true, wordOnTop: true })
+
   // Unequipped in the hub: the scene follows on core.sceneChanged, and a reload keeps it.
   // A second window with the same boot the fixture gave this one.
   const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)

@@ -4,8 +4,8 @@
 
 /** The gate's transparent border, which the ring is drawn over (Scene.module.css). */
 export const RING_BORDER = 14
-/** The gate's box as drawn: the default idle gate (620 logical px) at the default entry cap
- * (1.11), plus the ring's 14 px border on each side. */
+/** The ring's and the field's largest box: the gate's own rect (its 14 px border included), for
+ * the default idle gate (620 logical px) at the default entry cap (1.11), 688 px, rounded up. */
 export const RING_BOX = 720
 /** The wall's height and the figure's width, as fractions of the gate's box (Art.module.css). */
 export const WALL_HEIGHT = 1.3
