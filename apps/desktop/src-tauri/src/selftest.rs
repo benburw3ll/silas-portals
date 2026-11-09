@@ -752,32 +752,44 @@ fn wait_core_page(label: &str, limit: Duration) -> Option<Duration> {
 /// says how many. Only descendants of this process: never another app's, never the installed one.
 fn kill_renderers() -> usize {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Down the tree only, each process once, and a child only if it started after its parent, so
+    // an orphan whose dead parent's pid was reused is never taken for ours.
     let script = format!(
-        "$root = {pid}; $kids = @{{}}; \
-         foreach ($p in Get-CimInstance Win32_Process) {{ $k = [int]$p.ParentProcessId; \
-         if (-not $kids.ContainsKey($k)) {{ $kids[$k] = @() }}; $kids[$k] += $p }}; \
-         $q = New-Object System.Collections.Queue; $q.Enqueue($root); $n = 0; \
-         while ($q.Count -gt 0) {{ $id = $q.Dequeue(); if (-not $kids.ContainsKey($id)) {{ continue }}; \
-         foreach ($c in $kids[$id]) {{ $q.Enqueue([int]$c.ProcessId); \
+        "$root = {pid}; $all = @{{}}; $kids = @{{}}; \
+         foreach ($p in Get-CimInstance Win32_Process) {{ $all[[int]$p.ProcessId] = $p; \
+         $k = [int]$p.ParentProcessId; if (-not $kids.ContainsKey($k)) {{ $kids[$k] = @() }}; \
+         $kids[$k] += $p }}; \
+         $seen = @{{}}; $q = New-Object System.Collections.Queue; $q.Enqueue($root); $n = 0; \
+         while ($q.Count -gt 0) {{ $id = $q.Dequeue(); if ($seen.ContainsKey($id)) {{ continue }}; \
+         $seen[$id] = $true; \
+         if (-not $kids.ContainsKey($id) -or -not $all.ContainsKey($id)) {{ continue }}; \
+         foreach ($c in $kids[$id]) {{ \
+         if ($c.CreationDate -lt $all[$id].CreationDate) {{ continue }}; \
+         $q.Enqueue([int]$c.ProcessId); \
          if ($c.Name -eq 'msedgewebview2.exe' -and $c.CommandLine -like '*--type=renderer*') {{ \
          Stop-Process -Id $c.ProcessId -Force -ErrorAction SilentlyContinue; $n++ }} }} }}; $n",
         pid = std::process::id()
     );
-    Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
-        .unwrap_or(0)
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    Command::new(format!(
+        r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ))
+    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+    .creation_flags(CREATE_NO_WINDOW)
+    .output()
+    .ok()
+    .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+    .unwrap_or(0)
 }
 
 /// rendererKilled (#395): the renderer ended as a crash ends it; the scene reloads core's page,
 /// stays the scene (one crash is no fallback), and the gate opens the hub again.
 fn renderer_killed(app: &AppHandle) -> Value {
     ui::forget(SCENE);
+    // Timed from before the kill, PowerShell's own start included.
+    let t = Instant::now();
     let ended = kill_renderers();
-    let back = wait_core_page(SCENE, Duration::from_secs(20));
+    let back = wait_core_page(SCENE, Duration::from_secs(20)).map(|_| t.elapsed());
     sleep(Duration::from_secs(1));
     let still_scene = !scene::fell_back(app);
     let visible = probe::is_visible(scene_hwnd(app));
@@ -822,8 +834,9 @@ fn page_refused(app: &AppHandle) -> Value {
 
 /// windowsFallback (#395), the last stage since it ends the scene for the run: the renderer
 /// failing twice within a minute falls back to `windows` mode, the scene's windows closed and the
-/// widgets open (when any portal is on), the hub reachable from the tray as in that mode.
+/// widgets open (when any portal is on). The tray's line and the hub's reason are checked by hand.
 fn windows_fallback(app: &AppHandle, portals: usize) -> Value {
+    ui::forget(SCENE);
     let mut ended = kill_renderers();
     let _ = wait_core_page(SCENE, Duration::from_secs(10));
     if !scene::fell_back(app) {
