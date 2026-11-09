@@ -28,6 +28,11 @@ apps\desktop\dist\SilasPortals.exe                                              
 | A core swap as a core-only install does it (#198): core stops when asked and stays down while `core.hold` is there, the widgets stay on screen, and once the hold goes core is back within 5 s with every widget in its place | `coreSwapOk`, `coreSwap` in its stage                  |
 | Every widget's page came from core, through the shell's protocol (#204)                                                                                                                                                       | `servedFromCore`                                       |
 | While core is held, a widget that reloads and the hub opened then show the fallback page; with core back, both have core's pages again                                                                                        | `fallbackWhileDown`, `pagesBackWithCore` in `coreSwap` |
+| Scene mode: every scene window is a tool window below other apps and out of Alt+Tab (at start, with a focus view, after hide/show, activation, raising); the user's app keeps the focus; the region is set                    | `sceneOk` (`windowsOk`)                                |
+| Scene mode: the focus view is owned by the scene and above it, at the focus rect; the same portal again changes nothing and an unknown one is refused; no two scene rects overlap and each is inside its work area            | `sceneOk` (`focusView`, `rects`)                       |
+| Scene mode only, with two monitors: the gate monitor unplugged by code sends the scene whole to the primary, and replugged brings it back                                                                                     | `sceneOk` (`monitorUnplugged`)                         |
+| Scene mode: a killed core comes back with a new scene window (a new token), the focus view closed, the same checks passing                                                                                                    | `sceneKept`                                            |
+| Scene mode: while core is held, the scene window shows the fallback page in the gate's rect with no region; with core back, its page again                                                                                    | `sceneFallback`                                        |
 | With core up but its answers held back, a reloaded widget shows the fallback page, which brings its page back by itself, with no restart                                                                                      | `fallbackOk`, `fallback` in its stage                  |
 
 ## By hand
@@ -55,6 +60,18 @@ apps\desktop\dist\SilasPortals.exe                                              
 14. **Tidy widgets** (the tray): every widget goes into one column down the dock edge (the hub's Widgets page sets the monitor, edge and gap; by default the primary's right edge), Home first, then Body, then Mind & tools, with a second column inward if the first is full. No two overlap, and each widget's lock is as it was. After Quit and a fresh start, they're where the tidy put them.
 15. **Compact widgets:** hover a compact widget: it grows under the same header and folds back when the mouse leaves.
 16. **Overlap on hover** (after a tidy): hover the lowest widget in the column. It grows away from the dock edge, stays fully on-screen and is drawn over the widgets it overlaps, never over another app's window, and nothing takes the focus. Move the mouse off: it goes back to its tidied place.
+
+### Scene mode by hand (ADR-0030)
+
+Set it on the test home with `cli layout mode scene` before starting the shell (`windows` puts the widgets back).
+
+1. **Hotkey:** Win+Shift+W hides the scene, the focus view and the in-gate hub, and shows them again, without taking the focus. The self-test checks this through the command only, since the installed app holds the keys.
+2. **Alt+Tab, Win+Tab and the taskbar** show no scene window, focus view or in-gate hub.
+3. **Clicks:** a click on an orb opens its focus view beside the gate (above it on a portrait monitor). A click on the desktop next to the gate, between the slots or under the focus view's frame reaches the desktop. Escape closes the focus view, and in the gate leaves it.
+4. **The gate:** a click on the ring opens the hub inside it, with no taskbar button. A click elsewhere leaves, and so does the tray's "Open hub", which opens the plain hub.
+5. **Monitors:** with the gate on a second monitor (the hub's Widgets page), unplug it: the scene comes to the primary whole. Plug it back in: the scene returns.
+6. **Scaling:** at 100%, 125% and 150%, and with the taskbar on each side, the gate, the orbs, the slots and the focus view are all on-screen, and none overlaps another.
+7. **Tray:** it says "Mode: scene", and Arrange widgets and Tidy widgets are greyed.
 
 ## Results
 

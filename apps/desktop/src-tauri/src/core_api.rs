@@ -134,6 +134,7 @@ impl Core {
         Ok(Layout {
             widgets: widgets(&v)?,
             dock: dock(&v["dock"]),
+            scene: scene(&v["scene"]),
         })
     }
 
@@ -204,6 +205,55 @@ pub struct Tidied {
 pub struct Layout {
     pub widgets: Vec<WidgetLayout>,
     pub dock: Dock,
+    pub scene: SceneSettings,
+}
+
+/// The desktop scene's settings (#387, apps/core/src/layout/settings.ts), as far as the shell
+/// places windows from them. An answer without them (an older core) reads as windows mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneSettings {
+    /// The layout mode is "scene" (else "windows").
+    pub scene_mode: bool,
+    /// The gate monitor's key; None for the primary.
+    pub gate_monitor: Option<String>,
+    /// The gate's idle diameter and how much it grows on entry, in core's bounds.
+    pub idle_size: f64,
+    pub entry_scale: f64,
+    pub slots: usize,
+    /// The belt's portals in order, already cut to its limit by core.
+    pub belt: Vec<String>,
+}
+
+impl Default for SceneSettings {
+    fn default() -> SceneSettings {
+        scene(&Value::Null)
+    }
+}
+
+fn scene(v: &Value) -> SceneSettings {
+    let gate = &v["gate"];
+    SceneSettings {
+        scene_mode: v["mode"] == "scene",
+        gate_monitor: gate["monitor"]
+            .as_str()
+            .filter(|k| *k != "primary")
+            .map(String::from),
+        idle_size: gate["idleSize"]
+            .as_f64()
+            .unwrap_or(620.0)
+            .clamp(400.0, 900.0),
+        entry_scale: gate["entryScale"].as_f64().unwrap_or(1.11).clamp(1.0, 1.5),
+        slots: v["slots"]["count"].as_u64().unwrap_or(3).min(6) as usize,
+        belt: v["belt"]["order"]
+            .as_array()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_str().map(String::from))
+                    .take(12)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
 }
 
 /// Core's dock, or the default when its answer has none (an older core).
@@ -489,8 +539,10 @@ mod tests {
         );
         let sent = round_trip(answer, |core| {
             let read = core.layout().unwrap();
-            // An answer without a dock (an older core) reads as the default dock.
+            // An answer without a dock or a scene (an older core) reads as the defaults.
             assert_eq!(read.dock, Dock::default());
+            assert_eq!(read.scene, SceneSettings::default());
+            assert!(!read.scene.scene_mode);
             let layout = read.widgets;
             assert_eq!(layout.len(), 1);
             let usage = &layout[0];
@@ -503,6 +555,23 @@ mod tests {
             );
         });
         assert!(sent.starts_with("GET /v1/layout HTTP/1.0\r\n"));
+    }
+
+    #[test]
+    fn reads_the_scene_and_keeps_it_in_bounds() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"widgets":[],"scene":{"mode":"scene","gate":{"monitor":"zorbulon","#,
+            r#""corner":"bottom-left","idleSize":9000,"entryScale":1.2},"#,
+            r#""belt":{"limit":2,"order":["example","usage"]},"slots":{"count":2,"views":[]}}}"#
+        );
+        round_trip(answer, |core| {
+            let s = core.layout().unwrap().scene;
+            assert!(s.scene_mode);
+            assert_eq!(s.gate_monitor.as_deref(), Some("zorbulon"));
+            assert_eq!((s.idle_size, s.entry_scale, s.slots), (900.0, 1.2, 2));
+            assert_eq!(s.belt, ["example", "usage"]);
+        });
     }
 
     #[test]

@@ -260,8 +260,6 @@ impl Placement {
 // geometry.ts, #385), ported line for line so its test vectors hold here too. Logical pixels in
 // the work area's own space; scene_physical turns a rect into physical pixels on a monitor.
 
-// Unused until the scene windows (part 2 of #389) call it.
-#[allow(dead_code)]
 pub mod scene {
     use super::{Monitor, Rect};
 
@@ -281,9 +279,11 @@ pub mod scene {
         pub fn bottom(&self) -> f64 {
             self.y + self.height
         }
+        #[cfg(test)]
         pub fn intersects(&self, o: &LRect) -> bool {
             self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
         }
+        #[cfg(test)]
         pub fn inside(&self, area: &LRect) -> bool {
             self.x >= area.x
                 && self.y >= area.y

@@ -5,6 +5,7 @@ pub mod job;
 pub mod monitors;
 pub mod probe;
 pub mod random;
+pub mod region;
 pub mod run_key;
 pub mod subclass;
 

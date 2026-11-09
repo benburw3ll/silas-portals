@@ -20,6 +20,7 @@ mod core_proc;
 mod layout;
 mod legacy_home;
 mod log;
+mod scene;
 mod selftest;
 mod shortcuts;
 mod tray;
@@ -88,11 +89,17 @@ fn main() {
         .manage(config)
         .manage(core_proc::CoreProc::default())
         .manage(windows::Windows::default())
+        .manage(scene::Scene::default())
         .invoke_handler(tauri::generate_handler![
             windows::widget_fit,
             windows::widget_layout,
             windows::widget_lock,
-            windows::widget_drag
+            windows::widget_drag,
+            scene::scene_rects,
+            scene::scene_ready,
+            scene::scene_focus,
+            scene::scene_enter,
+            scene::hub_leave
         ])
         .setup(move |app| {
             if quit {

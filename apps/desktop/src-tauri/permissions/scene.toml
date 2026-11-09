@@ -1,0 +1,29 @@
+# The scene window's and the hub's shell commands (scene.rs, ADR-0030), written by hand rather
+# than listed in build.rs: a changed build script is a freshly compiled binary, which Application
+# Control on the owner's PC refuses (os error 4551). The capabilities grant them
+# (capabilities/scene.json, capabilities/hub.json).
+
+[[permission]]
+identifier = "allow-scene-rects"
+description = "Enables the scene_rects command: the scene window reads its own rects."
+commands.allow = ["scene_rects"]
+
+[[permission]]
+identifier = "allow-scene-ready"
+description = "Enables the scene_ready command: the scene page says it is mounted."
+commands.allow = ["scene_ready"]
+
+[[permission]]
+identifier = "allow-scene-focus"
+description = "Enables the scene_focus command: the scene asks for a focus view, or closes it."
+commands.allow = ["scene_focus"]
+
+[[permission]]
+identifier = "allow-scene-enter"
+description = "Enables the scene_enter command: the scene enters or leaves the gate."
+commands.allow = ["scene_enter"]
+
+[[permission]]
+identifier = "allow-hub-leave"
+description = "Enables the hub_leave command: the in-gate hub leaves the gate."
+commands.allow = ["hub_leave"]

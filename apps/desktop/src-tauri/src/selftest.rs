@@ -8,6 +8,12 @@
 // updates (docs/testing/desktop-checklist.md).
 // It saves a place for one widget, then tidies them all (saving every place), so run it on a dev
 // or test data home.
+// In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead: sceneOk (every
+// scene window a tool window at the bottom, the owner's app keeps the focus, the region set, the
+// focus view owned by the scene and above it, no two scene rects overlapping, each inside its work
+// area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
+// crash) and sceneFallback (the fallback page while core is held, the page back after).
+// `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::thread::sleep;
@@ -20,11 +26,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWin
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
-use crate::layout::{self, Edge, Rect};
+use crate::layout::scene::scene_physical;
+use crate::layout::{self, Edge, Monitor, Rect};
 use crate::log::{error, info};
+use crate::scene::{self, SCENE};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, focus, monitors, probe, subclass};
-use crate::windows::{self, HUB, hwnd, on_main, widget_windows};
+use crate::win::{Hwnd, focus, monitors, probe, region, subclass};
+use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
 const RESTART_BAR: Duration = Duration::from_secs(5);
@@ -72,6 +80,14 @@ fn wait_for_widgets(app: &AppHandle, after_generation: u64, limit: Duration) -> 
 }
 
 fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
+    // Which mode's windows come is known once core is up (windows.rs, core_ready).
+    let t = Instant::now();
+    while windows::generation(app).0 == 0 && t.elapsed() < Duration::from_secs(60) {
+        sleep(Duration::from_millis(20));
+    }
+    if scene::scene_mode(app) {
+        return scene_checks(app, user_app, started);
+    }
     let Some(_) = wait_for_widgets(app, 0, Duration::from_secs(60)) else {
         return json!({ "pass": false, "error": "the widgets never showed" });
     };
@@ -217,6 +233,7 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         .map(|m| json!({ "scale": m.scale_factor(), "size": [m.size().width, m.size().height] }))
         .collect();
     json!({
+        "mode": "windows",
         "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
             && served_from_core && fallback_ok && places_tidy && places_tidy_kept && compact_ok,
         "placesTidy": places_tidy,
@@ -510,6 +527,382 @@ fn compact_fit(app: &AppHandle) -> Value {
         "before": [before.x, before.y, before.width, before.height],
         "grown": after.map(|r| [r.x, r.y, r.width, r.height]),
         "error": grew.err().or(shrank.err()),
+    })
+}
+
+/// Waits until the scene window of a core after `after_generation` is shown and its page said it is
+/// ready.
+fn wait_for_scene(app: &AppHandle, after_generation: u64, limit: Duration) -> Option<Duration> {
+    let t = Instant::now();
+    while t.elapsed() < limit {
+        let shown = app
+            .get_webview_window(SCENE)
+            .is_some_and(|w| probe::is_visible(hwnd(&w)));
+        if windows::generation(app).0 > after_generation && scene::ready(app) && shown {
+            return Some(t.elapsed());
+        }
+        sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+fn scene_hwnd(app: &AppHandle) -> Hwnd {
+    app.get_webview_window(SCENE).map_or(0, |w| hwnd(&w))
+}
+
+/// The scene stages (see the top of this file).
+fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
+    if wait_for_scene(app, 0, Duration::from_secs(60)).is_none() {
+        let why = if scene::fell_back(app) {
+            "the scene fell back to the widgets"
+        } else {
+            "the scene never showed"
+        };
+        return json!({ "mode": "scene", "pass": false, "error": why });
+    }
+    let shown_ms = started.elapsed().as_millis();
+    sleep(Duration::from_secs(2));
+    let mut snaps = vec![scene_snapshot("after start", app)];
+    snaps[0]["userAppKeptFocus"] = json!(focus::foreground() == user_app);
+    let served_from_core = ui::served(SCENE) == Some(Served::Core);
+
+    // A focus view, as a click on an orb asks for it: owned by the scene and above it, and the
+    // same portal again changes nothing, and a portal core doesn't run is refused.
+    let widgets: Vec<String> = windows::core(app)
+        .and_then(|c| c.plugins().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.widget)
+        .map(|p| p.id)
+        .collect();
+    let belt = scene::belt(app);
+    let portal = belt
+        .iter()
+        .find(|id| widgets.contains(id))
+        .or(widgets.first())
+        .cloned();
+    let focus = portal.as_deref().map_or_else(
+        || json!({ "ok": false, "error": "no portal" }),
+        |p| focus_check(app, p),
+    );
+    let mut s = scene_snapshot("with a focus view open", app);
+    s["userAppKeptFocus"] = json!(focus::foreground() == user_app);
+    s["focus"] = focus.clone();
+    s["rects"] = scene_rects_check(app);
+    snaps.push(s);
+
+    // The hotkey's command (the installed app holds Win+Shift+W, so the dev shell can't register
+    // it): every scene window hides and shows again.
+    for _ in 0..3 {
+        windows::toggle_widgets(app);
+        sleep(Duration::from_millis(400));
+        windows::toggle_widgets(app);
+        sleep(Duration::from_millis(600));
+    }
+    snaps.push(scene_snapshot("after 3 hide/show cycles", app));
+
+    // Activation and a raise, as for the widgets, then the focus goes back to the owner's app.
+    let h = scene_hwnd(app);
+    let activated = on_main(app, move || focus::force_foreground(h)).unwrap_or(false);
+    sleep(Duration::from_millis(500));
+    let mut s = scene_snapshot("after activating the scene window", app);
+    s["activationSucceeded"] = json!(activated);
+    snaps.push(s);
+    probe::raise_to_top(h);
+    sleep(Duration::from_millis(500));
+    snaps.push(scene_snapshot("after raising it to the top", app));
+    if user_app != 0 && user_app != h {
+        let _ = on_main(app, move || focus::force_foreground(user_app));
+        sleep(Duration::from_millis(300));
+        probe::raise_to_top(h);
+        sleep(Duration::from_millis(500));
+        snaps.push(scene_snapshot(
+            "after raising it while another app has the focus",
+            app,
+        ));
+    }
+
+    let moved = unplug_check(app);
+    let rects = scene_rects_check(app);
+    let windows_ok = snaps.iter().all(|s| {
+        s["allToolWindows"] == true
+            && s["noneInAltTab"] == true
+            && s["allAtBottom"] == true
+            && s["allVisible"] == true
+            && s["regionSet"] == true
+    });
+    let focus_kept = snaps[0]["userAppKeptFocus"] == true && snaps[1]["userAppKeptFocus"] == true;
+    let scene_ok = windows_ok
+        && focus_kept
+        && served_from_core
+        && focus["ok"] == true
+        && rects["ok"] == true
+        && moved["ok"] == true;
+
+    // Core crashes: the scene comes back with a new token (a new window), the focus view closed.
+    let (generation, _) = windows::generation(app);
+    let instance = scene::instance(app);
+    let killed = core_proc::kill(app);
+    let back = wait_for_scene(app, generation, Duration::from_secs(30));
+    sleep(Duration::from_secs(1));
+    let mut s = scene_snapshot("after core crashed and came back", app);
+    let focus_closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    let kept_rects = scene_rects_check(app);
+    let scene_kept = killed
+        && back.is_some()
+        && scene::instance(app) > instance
+        && focus_closed
+        && kept_rects["ok"] == true
+        && s["allToolWindows"] == true
+        && s["noneInAltTab"] == true
+        && s["allAtBottom"] == true
+        && s["regionSet"] == true
+        && ui::served(SCENE) == Some(Served::Core);
+    s["coreKilled"] = json!(killed);
+    s["msToSceneBack"] = json!(back.map(|d| d.as_millis()));
+    s["focusClosed"] = json!(focus_closed);
+    s["rects"] = kept_rects;
+    snaps.push(s);
+
+    let fallback = scene_fallback(app);
+    let fallback_ok = fallback["ok"] == true;
+    let mut s = scene_snapshot("after the fallback page", app);
+    s["fallback"] = fallback;
+    snaps.push(s);
+
+    json!({
+        "mode": "scene",
+        "pass": scene_ok && scene_kept && fallback_ok,
+        "sceneOk": scene_ok,
+        "sceneKept": scene_kept,
+        "sceneFallback": fallback_ok,
+        "windowsOk": windows_ok,
+        "userAppKeptFocus": focus_kept,
+        "servedFromCore": served_from_core,
+        "focusView": focus,
+        "rects": rects,
+        "monitorUnplugged": moved,
+        "msToSceneShown": shown_ms,
+        "monitors": monitors::all()
+            .iter()
+            .map(|m| json!({ "scale": m.scale, "work": [m.work.x, m.work.y, m.work.width, m.work.height], "primary": m.primary }))
+            .collect::<Vec<_>>(),
+        "snapshots": snaps,
+    })
+}
+
+/// Opens a focus view and checks it (see scene_checks); leaves it open.
+fn focus_check(app: &AppHandle, portal: &str) -> Value {
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let opened = scene::request_focus(app, Some(portal));
+    let t = Instant::now();
+    while !windows::is_fitted(app, &label) && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(500));
+    let fitted = windows::is_fitted(app, &label);
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let scene_h = scene_hwnd(app);
+    let owned = h != 0 && probe::owner(h) == scene_h;
+    let above = h != 0 && below(h).contains(&scene_h);
+    let at_rect = scene::focus_rect(app, &label)
+        .zip(rect_of(h))
+        .is_some_and(|(want, got)| {
+            (want.x, want.y) == (got.x, got.y)
+                && got.width <= want.width + 1
+                && got.height <= want.height + 1
+        });
+    let same = scene::request_focus(app, Some(portal)).is_ok()
+        && app.get_webview_window(&label).map(|w| hwnd(&w)) == Some(h);
+    let refused = scene::request_focus(app, Some("zorbulon")).is_err()
+        && scene::focus_plugin(app).as_deref() == Some(portal);
+    json!({
+        "ok": opened.is_ok() && fitted && owned && above && at_rect && same && refused,
+        "portal": portal,
+        "opened": opened.err().unwrap_or_else(|| "yes".into()),
+        "fitted": fitted,
+        "ownedByScene": owned,
+        "aboveScene": above,
+        "atFocusRect": at_rect,
+        "sameAgainChangesNothing": same,
+        "unknownRefused": refused,
+    })
+}
+
+/// The scene's rects in physical pixels: each inside its monitor's work area, no two overlapping
+/// (a 1 px overlap allowed for rounding), and the scene window over that work area.
+fn scene_rects_check(app: &AppHandle) -> Value {
+    let Some((m, plan)) = scene::placed(app) else {
+        return json!({ "ok": false, "error": "the scene is not placed" });
+    };
+    let mut rects = vec![("zone".to_string(), scene_physical(&m, &plan.zone))];
+    rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
+    for (i, r) in plan.slots.iter().enumerate() {
+        rects.push((format!("slot {i}"), scene_physical(&m, r)));
+    }
+    let a = m.work;
+    let outside: Vec<&str> = rects
+        .iter()
+        .filter(|(_, r)| {
+            r.x < a.x
+                || r.y < a.y
+                || r.x + r.width > a.x + a.width
+                || r.y + r.height > a.y + a.height
+        })
+        .map(|(l, _)| l.as_str())
+        .collect();
+    let mut overlapping = Vec::new();
+    for (i, (la, x)) in rects.iter().enumerate() {
+        for (lb, y) in &rects[i + 1..] {
+            let w = (x.x + x.width).min(y.x + y.width) - x.x.max(y.x);
+            let h = (x.y + x.height).min(y.y + y.height) - x.y.max(y.y);
+            if w > 1 && h > 1 {
+                overlapping.push(format!("{la} and {lb}"));
+            }
+        }
+    }
+    let window = rect_of(scene_hwnd(app));
+    let covers = window.is_some_and(|w| near(w, a));
+    json!({
+        "ok": outside.is_empty() && overlapping.is_empty() && covers,
+        "monitor": m.key,
+        "outsideWorkArea": outside,
+        "overlapping": overlapping,
+        "windowOverWorkArea": covers,
+        "focusSide": if plan.focus_right { "right" } else { "above" },
+        "gate": plan.gate.width,
+    })
+}
+
+/// Within a pixel each way.
+fn near(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() <= 1
+        && (a.y - b.y).abs() <= 1
+        && (a.width - b.width).abs() <= 1
+        && (a.height - b.height).abs() <= 1
+}
+
+/// The gate monitor unplugged by code, as the widget stages move widgets: with the gate on a
+/// second monitor, the scene is placed as if only the others were connected, then with all of
+/// them again. It must go to the primary whole, and come back. Nothing is saved.
+fn unplug_check(app: &AppHandle) -> Value {
+    let all = monitors::all();
+    let (Some(primary), Some(other)) = (
+        all.iter().position(|m| m.primary),
+        all.iter().position(|m| !m.primary),
+    ) else {
+        return json!({ "ok": true, "skipped": "one monitor: nothing to unplug" });
+    };
+    let on = |m: &Monitor| {
+        sleep(Duration::from_millis(600));
+        let placed = scene::placed(app).is_some_and(|(p, _)| p.key == m.key);
+        placed
+            && rect_of(scene_hwnd(app)).is_some_and(|w| near(w, m.work))
+            && scene_rects_check(app)["ok"] == true
+    };
+    scene::place_on(app, None, Some(Some(all[other].key.clone())));
+    let on_gate = on(&all[other]);
+    let without: Vec<Monitor> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != other)
+        .map(|(_, m)| m.clone())
+        .collect();
+    scene::place_on(app, Some(without), Some(Some(all[other].key.clone())));
+    let on_primary = on(&all[primary]);
+    scene::place_on(app, None, Some(Some(all[other].key.clone())));
+    let back = on(&all[other]);
+    scene::place_on(app, None, None);
+    sleep(Duration::from_millis(600));
+    json!({
+        "ok": on_gate && on_primary && back,
+        "onTheGateMonitor": on_gate,
+        "unpluggedToThePrimary": on_primary,
+        "replugged": back,
+    })
+}
+
+/// Core held as an install holds it: the scene window shows the fallback page (no region), then
+/// its page again with core.
+fn scene_fallback(app: &AppHandle) -> Value {
+    let hold = app.state::<Config>().hold_file();
+    let pid = || app.state::<CoreProc>().pid();
+    let (generation, _) = windows::generation(app);
+    if std::fs::write(&hold, r#"{"by":"selftest"}"#).is_err() {
+        return json!({ "ok": false, "error": "could not write the hold file" });
+    }
+    core_proc::restart(app);
+    let t = Instant::now();
+    while pid() != 0 && t.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(20));
+    }
+    let stopped = pid() == 0;
+    let shown = wait_served(SCENE, Served::Fallback);
+    sleep(Duration::from_millis(500));
+    let h = scene_hwnd(app);
+    let visible = probe::is_visible(h);
+    let no_region = !region::has(h);
+    let at_gate = scene::placed(app)
+        .zip(rect_of(h))
+        .is_some_and(|((m, plan), w)| near(w, scene_physical(&m, &plan.gate)));
+    let _ = std::fs::remove_file(&hold);
+    let back = wait_for_scene(app, generation, Duration::from_secs(30));
+    let page_back = back.is_some() && ui::served(SCENE) == Some(Served::Core);
+    json!({
+        "ok": stopped && shown && visible && no_region && at_gate && page_back,
+        "coreStopped": stopped,
+        "fallbackWhileHeld": shown,
+        "visibleWhileHeld": visible,
+        "inTheGatesRect": at_gate,
+        "noRegionWhileHeld": no_region,
+        "pageBackWithCore": page_back,
+        "msToSceneBack": back.map(|d| d.as_millis()),
+    })
+}
+
+/// The scene's windows (the scene, the focus view, the in-gate hub), as snapshot() reads widgets.
+fn scene_snapshot(stage: &str, app: &AppHandle) -> Value {
+    let own_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
+    let mut ws = scene::windows(app);
+    ws.extend(widget_windows(app));
+    let handles: Vec<Hwnd> = ws.iter().map(hwnd).collect();
+    let fg = focus::foreground();
+    let windows: Vec<Value> = ws
+        .iter()
+        .zip(&handles)
+        .map(|(w, &h)| {
+            let above: Vec<String> = probe::visible_below(h, &handles)
+                .into_iter()
+                .filter(|d| !allowed_below(d, &own_exe))
+                .collect();
+            json!({
+                "label": w.label(),
+                "foreground": fg == h,
+                "appWindowsBelow": above,
+                "visible": probe::is_visible(h),
+                "toolWindow": probe::is_tool_window(h),
+                "appWindow": probe::is_app_window(h),
+                "inAltTab": probe::in_alt_tab(h),
+                "region": region::has(h),
+                "dpi": probe::dpi(h),
+            })
+        })
+        .collect();
+    let scene_region = windows
+        .iter()
+        .find(|w| w["label"] == SCENE)
+        .is_some_and(|w| w["region"] == true);
+    json!({
+        "stage": stage,
+        "allToolWindows": windows.iter().all(|w| w["toolWindow"] == true && w["appWindow"] == false),
+        "noneInAltTab": windows.iter().all(|w| w["inAltTab"] == false),
+        "allAtBottom": windows.iter().all(|w| w["appWindowsBelow"].as_array().is_some_and(Vec::is_empty)),
+        "allVisible": !windows.is_empty() && windows.iter().all(|w| w["visible"] == true),
+        "regionSet": scene_region,
+        "windows": windows,
     })
 }
 

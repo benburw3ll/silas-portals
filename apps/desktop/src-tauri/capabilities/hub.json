@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "hub",
-  "description": "The hub window talks only to core, so it gets no shell APIs. Grant one here only when a hub feature needs it.",
+  "description": "The hub window talks to core, and has one shell command (ADR-0030): hub_leave, which leaves the gate when it is the in-gate hub and does nothing in the plain hub window. Grant another only when a hub feature needs it.",
   "windows": ["hub"],
-  "permissions": []
+  "permissions": ["allow-hub-leave"]
 }
