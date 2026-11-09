@@ -1,8 +1,10 @@
 // The desktop scene (#390, ADR-0030; docs/design/desktop-scene.md sections 4, 6 and 8): the gate
-// at the shell's ring rect, the belt of orbs at its orb rects and the glance slots (#391). Plain
-// glass here; the art issue (#394) dresses it. The page writes nothing: the belt is arranged in
-// the hub's Widgets page.
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+// at the shell's ring rect, the belt of orbs at its orb rects, the glance slots (#391) and the
+// collection behind the gate. Plain glass here; the art issue (#394) dresses it. The page writes
+// nothing: the belt is arranged in the hub's Widgets page.
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useArrivals } from './arrival.ts'
+import { Collection } from './Collection.tsx'
 import { type Portal, STATE_WORDS, useSceneData } from './data.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { SlotRail, type Rect } from './slots/SlotRail.tsx'
@@ -28,7 +30,7 @@ export interface SceneShell {
 
 const REDUCED = '(prefers-reduced-motion: reduce)'
 export const HOVER_MS = 150
-/** The hub page the gate's entry opens. */
+/** The hub page the gate's entry and "Arrange in the hub" open. */
 const HUB_PAGE = 'widgets'
 const ORB_SIZE = 72
 const ORB_GAP = 12
@@ -150,22 +152,43 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   )
   const reduced = useReducedMotion()
   const [hover, setHover] = useState<string | null>(null)
+  const [collection, setCollection] = useState(false)
+  const allPortals = useRef<HTMLButtonElement>(null)
+  const { arrived, seen } = useArrivals(
+    data.portals.map((p) => p.id),
+    data.portals.length > 0,
+  )
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      if (rects.focusOpen !== null) shell.focus(null)
-      else if (rects.inGate) shell.enter(null)
+      const typing = e.target instanceof HTMLInputElement
+      if (e.key === '/' && !collection && !typing) {
+        e.preventDefault()
+        setCollection(true)
+      } else if (e.key === 'Escape') {
+        if (collection) {
+          setCollection(false)
+          seen()
+          allPortals.current?.focus()
+        } else if (rects.focusOpen !== null) shell.focus(null)
+        else if (rects.inGate) shell.enter(null)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('keydown', onKey)
     }
-  }, [rects, shell])
+  }, [collection, rects, shell, seen])
 
   const ring = rects.inGate ? rects.entered : rects.gate
   const open = (id: string) => {
     shell.focus(rects.focusOpen === id ? null : id)
+  }
+  // Closed, the keyboard is back on the control that opened it.
+  const closeCollection = () => {
+    setCollection(false)
+    seen()
+    allPortals.current?.focus()
   }
   const gateState = !data.online
     ? STATE_WORDS.offline
@@ -191,6 +214,18 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
           >
             Open the hub
           </button>
+          <button
+            ref={allPortals}
+            type="button"
+            className={styles.entryButton}
+            aria-expanded={collection}
+            onClick={() => {
+              if (collection) closeCollection()
+              else setCollection(true)
+            }}
+          >
+            All portals
+          </button>
         </div>
       </section>
       {data.belt.map((p, i) => {
@@ -212,6 +247,22 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         )
       })}
       <SlotRail rects={rects.slots} slots={data.slots} />
+      {collection && (
+        <Collection
+          portals={data.portals}
+          equipped={new Set(data.belt.map((p) => p.id))}
+          arrived={reduced ? new Set() : arrived}
+          gate={ring}
+          onOpen={(id) => {
+            closeCollection()
+            shell.focus(id)
+          }}
+          onArrange={() => {
+            closeCollection()
+            shell.enter(HUB_PAGE)
+          }}
+        />
+      )}
     </>
   )
 }

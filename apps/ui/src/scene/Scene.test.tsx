@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { KNOWN_KEY } from './arrival.ts'
 import { HOVER_MS, Scene } from './Scene.tsx'
-import { sceneCore } from './testing.ts'
+import { IDS, sceneCore } from './testing.ts'
 
 afterEach(() => {
   cleanup()
@@ -44,7 +45,7 @@ const wrapOf = (button: HTMLElement): HTMLElement => {
 }
 
 describe('the scene (#390)', () => {
-  it('shows at most the belt limit as orbs, with the gate’s entry and each orb’s focus view', async () => {
+  it('shows at most the belt limit as orbs, with the gate’s entry and each orb’s focus view (20 portals)', async () => {
     stubMotion(false)
     const { shell } = renderScene()
     await waitFor(() => {
@@ -63,6 +64,83 @@ describe('the scene (#390)', () => {
     // An orb asks the shell for its focus view.
     fireEvent.click(nth(orbs(), 1))
     expect(shell.focus).toHaveBeenCalledWith('portal-b')
+  })
+
+  it('shows all 20 portals in the collection, and search narrows them', async () => {
+    stubMotion(false)
+    const { shell } = renderScene()
+    await waitFor(() => {
+      expect(orbs()).toHaveLength(6)
+    })
+    // `/` opens the collection with the search focused.
+    fireEvent.keyDown(window, { key: '/' })
+    const collection = screen.getByRole('region', { name: 'All portals' })
+    const tiles = () => within(within(collection).getByRole('group')).getAllByRole('button')
+    expect(tiles()).toHaveLength(20)
+    expect(within(collection).getAllByText('Equipped')).toHaveLength(6)
+    const search = within(collection).getByRole('searchbox', { name: 'Search portals' })
+    expect(document.activeElement).toBe(search)
+
+    fireEvent.change(search, { target: { value: 'portal t' } })
+    expect(tiles().map((t) => t.getAttribute('aria-label'))).toEqual(['Portal T'])
+    // A tile's click (what Enter on a focused button fires) opens its focus view and closes it.
+    fireEvent.click(nth(tiles(), 0))
+    expect(shell.focus).toHaveBeenLastCalledWith('portal-t')
+    expect(screen.queryByRole('region', { name: 'All portals' })).toBeNull()
+  })
+
+  it('arrow keys move the gold ring between tiles, five to a row', async () => {
+    stubMotion(false)
+    renderScene()
+    fireEvent.click(screen.getByRole('button', { name: 'All portals' }))
+    const group = await screen.findByRole('group', { name: 'Portals' })
+    await waitFor(() => {
+      expect(within(group).getAllByRole('button')).toHaveLength(20)
+    })
+    const current = () =>
+      within(group)
+        .getAllByRole('button')
+        .find((t) => t.getAttribute('aria-current') === 'true')
+        ?.getAttribute('aria-label')
+    expect(current()).toBe('Portal A, Equipped')
+    fireEvent.keyDown(group, { key: 'ArrowDown' })
+    expect(current()).toBe('Portal F, Equipped')
+    fireEvent.keyDown(group, { key: 'ArrowRight' })
+    expect(current()).toBe('Portal G')
+    expect(
+      within(screen.getByRole('complementary', { name: 'Preview' })).getByText('Portal G'),
+    ).toBeTruthy()
+    // Up from the first row: back to the search.
+    fireEvent.keyDown(group, { key: 'ArrowUp' })
+    fireEvent.keyDown(group, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search portals' }))
+  })
+
+  it('cues a portal new to the scene once, on its collection tile only', async () => {
+    stubMotion(false)
+    localStorage.setItem(KNOWN_KEY, JSON.stringify(IDS.slice(0, 19)))
+    renderScene()
+    fireEvent.click(screen.getByRole('button', { name: 'All portals' }))
+    const group = await screen.findByRole('group', { name: 'Portals' })
+    await waitFor(() => {
+      expect(within(group).getAllByRole('button')).toHaveLength(20)
+    })
+    const cued = () =>
+      within(screen.getByRole('group', { name: 'Portals' }))
+        .getAllByRole('button')
+        .filter((t) => t.hasAttribute('data-arrived'))
+        .map((t) => t.getAttribute('aria-label'))
+    expect(cued()).toEqual(['Portal T'])
+    // Not on the belt, and not known until the collection has shown it: a reload still cues it.
+    expect(orbs().map((b) => b.getAttribute('aria-label'))).not.toContain('Portal T')
+    expect(JSON.parse(localStorage.getItem(KNOWN_KEY) ?? '[]')).toHaveLength(19)
+    // Closed: the cue is spent, kept as known, and the keyboard is back on "All portals".
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(JSON.parse(localStorage.getItem(KNOWN_KEY) ?? '[]')).toHaveLength(20)
+    const reopen = screen.getByRole('button', { name: 'All portals' })
+    expect(document.activeElement).toBe(reopen)
+    fireEvent.click(reopen)
+    expect(cued()).toEqual([])
   })
 
   it('hover brings one orb forward and leaves the others still', async () => {

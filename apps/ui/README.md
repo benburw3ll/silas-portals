@@ -39,6 +39,7 @@ From the repo root, `pnpm dev` starts a dev core on `.dev-home` (file master key
 
 - http://127.0.0.1:5173/hub.html
 - http://127.0.0.1:5173/widget.html#/example
+- http://127.0.0.1:5173/scene.html: the desktop scene (#390), placed by itself since a browser has no shell
 - http://127.0.0.1:5173/prototype.html: the desktop scene prototype (#385), dev only and never in the build
 
 Open them on 127.0.0.1, not localhost: only that origin is allowed.

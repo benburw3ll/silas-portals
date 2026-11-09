@@ -107,6 +107,42 @@ test('a compact widget grows on hover under the same line and folds back on leav
   await expect(body).toBeHidden({ timeout: 1500 })
 })
 
+test('the scene page draws the gate and the orbs, and follows the belt the hub equips', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/scene.html')
+  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
+  const orb = page.getByRole('button', { name: /^Example\b/, pressed: false })
+  await expect(orb).toBeVisible()
+  // The entry control is the first stop for the keyboard.
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Open the hub' })).toBeFocused()
+
+  // Unequipped in the hub: the scene follows on core.sceneChanged, and a reload keeps it.
+  // A second window with the same boot the fixture gave this one.
+  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
+  const hub = await context.newPage()
+  await hub.addInitScript((b) => {
+    ;(window as { __WB__?: unknown }).__WB__ = b
+  }, boot)
+  await hub.goto('/hub.html#/widgets')
+  await hub.getByRole('button', { name: 'Unequip Example' }).click()
+  await expect(orb).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
+  await expect(orb).toHaveCount(0)
+  await page.keyboard.press('/')
+  const collection = page.getByRole('region', { name: 'All portals' })
+  await expect(collection.getByRole('button', { name: /^Example/ })).toBeVisible()
+  await expect(collection.getByRole('button', { name: /^Example/ })).not.toContainText('Equipped')
+
+  // Equipped again: back on the belt.
+  await hub.getByRole('button', { name: 'Equip Example' }).click()
+  await expect(orb).toBeVisible()
+  await expect(collection.getByRole('button', { name: /^Example/ })).toContainText('Equipped')
+})
+
 test('an unknown widget says so', async ({ page }) => {
   await page.goto('/widget.html#/nope')
   await expect(page.getByRole('alert')).toContainText('No widget called')
