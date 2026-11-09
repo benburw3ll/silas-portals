@@ -222,7 +222,7 @@ describe('the scene dressed (#394)', () => {
     expect(art('gate.bench')).not.toBe(null)
   })
 
-  it('anchors the wall to the work area: the gate box from its left and bottom', async () => {
+  it('anchors the wall to the work area: the gate box from its left and bottom', () => {
     stubMotion(false)
     const { client } = sceneCore()
     const rects = fallbackRects(1000, innerHeight, 6)

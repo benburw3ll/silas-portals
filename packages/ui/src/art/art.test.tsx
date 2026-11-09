@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SCENE_FRAMES, SCENE_LAYERS } from './layers.ts'
 import { ART_SLOT_NAMES, ArtSlotsContext, useArtSlots, type ArtSlotName } from './slots.ts'
 
 afterEach(() => {
@@ -61,10 +62,22 @@ describe('the art slots', () => {
     )
   })
 
-  it.each(ART_SLOT_NAMES)('%s draws its layer from the owner renders, as WebP', (name) => {
+  const LAYER_OF: Record<ArtSlotName, string> = {
+    'gate.background': SCENE_LAYERS.field.src,
+    'gate.ring': SCENE_LAYERS.ring.src,
+    'gate.wall': SCENE_LAYERS.wall.src,
+    'gate.bench': SCENE_LAYERS.figure.src,
+    'orb.sphere': SCENE_LAYERS.orb.src,
+    'slot.frame': SCENE_FRAMES.slot.src,
+    'focus.frame': SCENE_FRAMES.focus.src,
+  }
+
+  it.each(ART_SLOT_NAMES)('%s draws its own layer from the owner renders, as WebP', (name) => {
     stubMotion(false)
     const { container } = render(<Draw name={name} />)
-    expect(container.innerHTML).toMatch(/\/scene\/[a-z-]+\.webp/)
+    const used = [...container.innerHTML.matchAll(/\/scene\/[a-z-]+\.webp/g)].map((m) => m[0])
+    expect(used.length).toBeGreaterThan(0)
+    expect(new Set(used)).toEqual(new Set([LAYER_OF[name]]))
   })
 
   it.each(ART_SLOT_NAMES)('%s draws its vector still when its image cannot load', (name) => {
