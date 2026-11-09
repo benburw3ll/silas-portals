@@ -36,14 +36,17 @@ import {
   log,
   MAX_ALIASES,
   MAX_BENEFITS,
+  MAX_PRESETS,
   setBenefits,
   undo,
   UNDO_MINUTES,
   updated,
   updateHabit,
   type Benefit,
+  type LimitBy,
   type LogResult,
   type PlanSettings,
+  type Preset,
   type Verdict,
 } from '../contract.ts'
 import {
@@ -54,7 +57,9 @@ import {
   minutesSince,
   ordinal,
   pacingLine,
+  perDay,
   shortDay,
+  unitOf,
   VERDICT_EMOJI,
   VERDICT_LABEL,
 } from '../shared.ts'
@@ -65,6 +70,8 @@ type HabitData = Row['habit']
 type StatusData = Row['status']
 type Plan = z.output<typeof PlanSettings>
 type BenefitData = z.output<typeof Benefit>
+type PresetData = z.output<typeof Preset>
+type LimitByData = z.output<typeof LimitBy>
 
 const DEFAULT_PLAN: Plan = { startLimit: null, goal: 0, stepBy: 1, stepEveryDays: 7 }
 
@@ -132,20 +139,20 @@ function rowLimit(s: StatusData): string {
   if (s.plan.phase === 'measuring' || s.plan.limit === null) {
     return `Measuring, day ${String(s.plan.measuringDay ?? 1)} of 7`
   }
-  return `≤ ${String(s.plan.limit)} a day`
+  return `≤ ${String(s.plan.limit)}${unitOf(s)} a day`
 }
 
-/** Today's count against today's limit: "1 under", "2 over", "at the limit", a tick; none while measuring. */
+/** Today's total against today's limit: "1 under", "2 over", "at the limit", a tick; none while measuring. */
 function change(s: StatusData): { text: string; label: string; tone: Tone } | null {
   const limit = s.plan.limit
   if (s.plan.phase === 'measuring' || limit === null) return null
-  if (limit === 0 && s.count === 0) return { text: '✓', label: 'none today', tone: 'good' }
-  if (s.count < limit) {
-    const text = `${String(limit - s.count)} under`
+  if (limit === 0 && s.total === 0) return { text: '✓', label: 'none today', tone: 'good' }
+  if (s.total < limit) {
+    const text = `${perDay(limit - s.total)} under`
     return { text, label: text, tone: 'good' }
   }
-  if (s.count > limit) {
-    const text = `${String(s.count - limit)} over`
+  if (s.total > limit) {
+    const text = `${perDay(s.total - limit)} over`
     return { text, label: text, tone: 'bad' }
   }
   return { text: 'at the limit', label: 'at the limit', tone: 'neutral' }
@@ -179,7 +186,7 @@ function DayBars({
   const last = days.slice(-BARS)
   const firstEntry = last.find((d) => d.had > 0 || d.waited > 0)?.day
   const firstDay = firstEntry !== undefined && firstEntry < planStart ? firstEntry : planStart
-  const scale = Math.max(1, ...last.map((d) => Math.max(d.had, d.limit ?? 0)))
+  const scale = Math.max(1, ...last.map((d) => Math.max(d.total, d.limit ?? 0)))
   const slots: (HistoryDay | null)[] = [
     ...Array.from({ length: BARS - last.length }, () => null),
     ...last.map((d) => (d.day < firstDay ? null : d)),
@@ -195,10 +202,10 @@ function DayBars({
               ? 'info'
               : d.limit === null
                 ? 'neutral'
-                : d.had > d.limit
+                : d.total > d.limit
                   ? 'bad'
                   : 'good'
-        const height = d === null ? 2 : Math.max(2, Math.round((d.had / scale) * BAR_H))
+        const height = d === null ? 2 : Math.max(2, Math.round((d.total / scale) * BAR_H))
         return (
           <span
             key={i}
@@ -206,7 +213,7 @@ function DayBars({
             title={
               d === null
                 ? undefined
-                : `${shortDay(d.day)}: ${String(d.had)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
+                : `${shortDay(d.day)}: ${perDay(d.total)}${d.limit === null ? '' : ` of ${String(d.limit)}`}`
             }
             style={{
               width: 4,
@@ -402,7 +409,7 @@ function HabitRow({
     <button
       type="button"
       aria-expanded={open}
-      aria-label={`${habit.name}: ${String(s.count)} today${diff === null ? '' : `, ${diff.label}`}; ${rowLimit(s)}`}
+      aria-label={`${habit.name}: ${perDay(s.total)} today${diff === null ? '' : `, ${diff.label}`}; ${rowLimit(s)}`}
       style={rowButton}
       onClick={onToggle}
     >
@@ -423,7 +430,7 @@ function HabitRow({
             fontWeight: 600,
           }}
         >
-          {s.count}
+          {perDay(s.total)}
         </span>
         {diff !== null && (
           <span
@@ -467,10 +474,10 @@ function HabitCard({ data }: { data: Row }) {
     limit === null
       ? null
       : limit === 0
-        ? s.count > 0
+        ? s.total > 0
           ? 100
           : 0
-        : Math.min(100, (s.count / limit) * 100)
+        : Math.min(100, (s.total / limit) * 100)
   const close = () => {
     setView('card')
   }
@@ -488,7 +495,9 @@ function HabitCard({ data }: { data: Row }) {
         value={filled}
         label="Today"
         valueText={
-          limit === null ? `${String(s.count)} so far` : `${String(s.count)} of ${String(limit)}`
+          limit === null
+            ? `${perDay(s.total)}${unitOf(s)} so far`
+            : `${perDay(s.total)} of ${String(limit)}${unitOf(s)}`
         }
         meta={planMeta(s)}
         tone={tone}
@@ -561,10 +570,23 @@ function BenefitList({
   )
 }
 
-function loggedMessage(r: z.output<typeof LogResult>): string {
+function loggedMessage(
+  r: z.output<typeof LogResult>,
+  s: { limitBy: LimitByData; amountUnit: string | null } | undefined,
+): string {
   if (r.alreadyLogged) return 'Already logged from this check-in.'
   if (r.kind === 'waited') {
     return `⏳ Waited out: ${r.waited === 1 ? '1 urge' : `${String(r.waited)} urges`} today.`
+  }
+  if (s?.limitBy === 'amount') {
+    // The limit counts the amount: today's total against it.
+    const unit = unitOf(s)
+    const of = r.limit === null ? '' : ` of ${String(r.limit)}`
+    const over =
+      r.limit !== null && r.total > r.limit
+        ? ` That's ${perDay(r.total - r.limit)}${unit} over today's limit.`
+        : ''
+    return `✅ Logged: your ${ordinal(r.count)} today, ${perDay(r.total)}${of}${unit} today.${over}`
   }
   const where =
     r.limit === null
@@ -599,13 +621,18 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
   }, [begin, askFresh, habit.id])
 
   const s = start.data
-  const choose = (kind: 'had' | 'waited') => {
+  const choose = (kind: 'had' | 'waited', method?: string) => {
     if (s === undefined) return
     decide.mutate(
-      { habit: habit.id, kind, checkInId: s.checkInId },
+      {
+        habit: habit.id,
+        kind,
+        checkInId: s.checkInId,
+        ...(method === undefined ? {} : { method }),
+      },
       {
         onSuccess: (r) => {
-          setLogged({ entryId: r.entryId, text: loggedMessage(r), at: Date.now() })
+          setLogged({ entryId: r.entryId, text: loggedMessage(r, s), at: Date.now() })
         },
         onError: (err: CoreError) => {
           setMessage(err.message)
@@ -699,6 +726,22 @@ function CheckInPanel({ habit, onClose }: { habit: HabitData; onClose: () => voi
             </Button>
           </div>
         </>
+      )}
+      {logged === null && habit.presets.length > 0 && (
+        // One tap with a preset logs a use with its amount; "Having one" stays the one primary.
+        <div role="group" aria-label="Having one, with a preset" style={{ ...row, marginTop: 6 }}>
+          {habit.presets.map((p) => (
+            <Button
+              key={p.name}
+              disabled={s === undefined || decide.isPending}
+              onClick={() => {
+                choose('had', p.name)
+              }}
+            >
+              {p.name}
+            </Button>
+          ))}
+        </div>
       )}
     </section>
   )
@@ -966,6 +1009,102 @@ function BenefitEditor({
   )
 }
 
+/** What the limit counts, the unit, and up to 5 presets the check-in logs with one tap. */
+function AmountFields({
+  unit,
+  presets,
+  limitBy,
+  onUnit,
+  onPresets,
+  onLimitBy,
+}: {
+  unit: string
+  presets: readonly PresetData[]
+  limitBy: LimitByData
+  onUnit: (unit: string) => void
+  onPresets: (presets: PresetData[]) => void
+  onLimitBy: (limitBy: LimitByData) => void
+}) {
+  const set = (i: number, patch: Partial<PresetData>) => {
+    onPresets(presets.map((p, j) => (j === i ? { ...p, ...patch } : p)))
+  }
+  return (
+    <fieldset style={{ border: 'none', padding: 0, margin: '6px 0' }}>
+      <legend style={{ ...muted, padding: 0 }}>Amounts</legend>
+      <div style={row}>
+        <label style={row}>
+          Limit counts
+          <select
+            aria-label="Limit counts"
+            value={limitBy}
+            style={field}
+            onChange={(e) => {
+              onLimitBy(e.currentTarget.value === 'amount' ? 'amount' : 'uses')
+            }}
+          >
+            <option value="uses">uses</option>
+            <option value="amount">amount</option>
+          </select>
+        </label>
+        <input
+          aria-label="Unit"
+          placeholder="Unit, such as units"
+          maxLength={20}
+          value={unit}
+          style={{ ...field, width: 110 }}
+          onChange={(e) => {
+            onUnit(e.currentTarget.value)
+          }}
+        />
+      </div>
+      {presets.map((p, i) => (
+        <div key={i} style={{ ...row, marginTop: 4, flexWrap: 'nowrap' }}>
+          <input
+            aria-label={`Preset ${String(i + 1)} name`}
+            maxLength={30}
+            value={p.name}
+            style={{ ...field, flex: 1, minWidth: 0 }}
+            onChange={(e) => {
+              set(i, { name: e.currentTarget.value })
+            }}
+          />
+          <input
+            aria-label={`Preset ${String(i + 1)} amount`}
+            type="number"
+            min={0}
+            step="any"
+            style={number}
+            value={p.amount}
+            onChange={(e) => {
+              set(i, { amount: Number(e.currentTarget.value) || 0 })
+            }}
+          />
+          <Button
+            aria-label={`Remove preset ${String(i + 1)}`}
+            onClick={() => {
+              onPresets(presets.filter((_, j) => j !== i))
+            }}
+          >
+            ✕
+          </Button>
+        </div>
+      ))}
+      {presets.length < MAX_PRESETS && (
+        <Button
+          onClick={() => {
+            onPresets([...presets, { name: '', amount: 1 }])
+          }}
+        >
+          + Preset
+        </Button>
+      )}
+      <p style={muted}>
+        Each preset is a button on the check-in. The first is the size of one more.
+      </p>
+    </fieldset>
+  )
+}
+
 function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void }) {
   const save = useAction(updateHabit, { invalidates: [dashboard] })
   const saveBenefits = useAction(setBenefits, { invalidates: [dashboard] })
@@ -976,11 +1115,17 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
   const [plan, setPlan] = useState<Plan>(habit.plan)
   const [wakeStart, setWakeStart] = useState(habit.wakeStart)
   const [wakeEnd, setWakeEnd] = useState(habit.wakeEnd)
+  const [unit, setUnit] = useState(habit.amountUnit ?? '')
+  const [presets, setPresets] = useState<PresetData[]>(habit.presets)
+  const [limitBy, setLimitBy] = useState<LimitByData>(habit.limitBy)
   const [benefits, setList] = useState<BenefitData[]>(habit.benefits)
   const [confirmArchive, setConfirmArchive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const planChanged = JSON.stringify(plan) !== JSON.stringify(habit.plan)
   const windowOk = wakeStart < wakeEnd
+  const newUnit = unit.trim() === '' ? null : unit.trim()
+  const keptPresets = presets.filter((p) => p.name.trim() !== '')
+  const presetsOk = keptPresets.every((p) => p.amount > 0)
   const busy = save.isPending || saveBenefits.isPending || draft.isPending || remove.isPending
   const failed = (err: CoreError) => {
     setError(err.message)
@@ -998,6 +1143,12 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
         // The waking window paces the day; changing it keeps the plan's start.
         ...(wakeStart === habit.wakeStart ? {} : { wakeStart }),
         ...(wakeEnd === habit.wakeEnd ? {} : { wakeEnd }),
+        // The unit and the presets keep the plan; what the limit counts restarts it.
+        ...(newUnit === habit.amountUnit ? {} : { amountUnit: newUnit }),
+        ...(JSON.stringify(keptPresets) === JSON.stringify(habit.presets)
+          ? {}
+          : { presets: keptPresets }),
+        ...(limitBy === habit.limitBy ? {} : { limitBy }),
       })
       const kept = benefits.filter((b) => b.text.trim() !== '')
       if (JSON.stringify(kept) !== JSON.stringify(habit.benefits)) {
@@ -1037,6 +1188,22 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
       />
       <PlanFields plan={plan} onChange={setPlan} />
       {planChanged && <p style={muted}>Saving a new plan restarts it from today.</p>}
+      <AmountFields
+        unit={unit}
+        presets={presets}
+        limitBy={limitBy}
+        onUnit={setUnit}
+        onPresets={setPresets}
+        onLimitBy={setLimitBy}
+      />
+      {limitBy !== habit.limitBy && (
+        <p style={muted}>Changing what the limit counts restarts the plan from today.</p>
+      )}
+      {!presetsOk && (
+        <p role="alert" style={alert}>
+          Each preset needs an amount above 0.
+        </p>
+      )}
       <div style={{ ...row, margin: '6px 0' }}>
         <label style={row}>
           Day starts
@@ -1110,7 +1277,11 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
         </p>
       )}
       <div style={{ ...row, marginTop: 8 }}>
-        <Button type="submit" variant="primary" disabled={busy || name.trim() === '' || !windowOk}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={busy || name.trim() === '' || !windowOk || !presetsOk}
+        >
           Save
         </Button>
         <Button onClick={onClose}>Cancel</Button>
