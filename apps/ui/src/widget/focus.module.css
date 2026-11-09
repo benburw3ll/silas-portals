@@ -1,7 +1,5 @@
-/* The focus view's place (#436, focus.ts). In the outside stage the wrappers lay nothing out:
-   the page is the widget's as before. In the ring the window is the ring's inside and the shell
-   shapes it to its circle, so the body sits in a box of 0.7 of the inside's side (layout.rs,
-   RING_BOX), one column with the frame's header at the top and the rest scrolling. */
+/* The focus view's place (#436, focus.ts): in the stage the wrappers lay nothing out; in the ring
+   (a circle) the body sits in a box of 0.7 of its side, one column, the header on top, scrolling. */
 .place[data-place='stage'],
 .place[data-place='stage'] > .box,
 .place[data-place='stage'] .measure {

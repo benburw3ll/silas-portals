@@ -36,7 +36,11 @@ function client() {
 describe('the focus view (#392)', () => {
   it('reads the view from the hash', () => {
     expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false, ring: false })
-    expect(viewOf('#/zorbulon?view=focus')).toEqual({ plugin: 'zorbulon', focus: true, ring: false })
+    expect(viewOf('#/zorbulon?view=focus')).toEqual({
+      plugin: 'zorbulon',
+      focus: true,
+      ring: false,
+    })
     expect(viewOf('#/zorbulon?view=focus&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: true,
@@ -49,23 +53,20 @@ describe('the focus view (#392)', () => {
     })
   })
 
-  it('sizes the ring’s box round the narrowest body, and leaves the live view to the stage', () => {
+  it('sizes the ring’s box round the regular bodies, and leaves the live view to the stage', () => {
     const box = RING_INSIDE * RING_BOX
     expect(RING_BODY_WIDTH).toBeLessThanOrEqual(box)
     expect(LIVE_VIEW_WIDTH + RING_CHROME_WIDTH).toBeGreaterThan(box)
   })
 
-  it.each(Object.keys(WIDGETS))(
-    'lays %s out inside the ring: no sideways overflow at the inside’s size, and a close control',
-    async (id) => {
+  it.each(Object.keys(WIDGETS).flatMap((id) => [[id, 'stage'] as const, [id, 'ring'] as const]))(
+    'shows %s expanded in the %s, with a close control, no compact line, no pin, within its width',
+    async (id, place) => {
       vi.stubGlobal('matchMedia', () => ({
         matches: false,
         addEventListener: () => undefined,
         removeEventListener: () => undefined,
       }))
-      // The window is the ring's inside at the cap.
-      vi.stubGlobal('innerWidth', RING_INSIDE)
-      vi.stubGlobal('innerHeight', RING_INSIDE)
       const load = WIDGETS[id]
       if (load === undefined) throw new Error(id)
       const { default: Widget } = await load()
@@ -73,22 +74,29 @@ describe('the focus view (#392)', () => {
       document.body.append(root)
       render(
         <CoreProvider client={client()} queryClient={createQueryClient()}>
-          <FocusChrome plugin={id} root={root} ring>
+          <FocusChrome plugin={id} root={root} ring={place === 'ring'}>
             <Widget />
           </FocusChrome>
         </CoreProvider>,
         { container: root },
       )
       expect(await screen.findByRole('button', { name: /^Close / })).toBeTruthy()
-      expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('ring')
-      // Every content width, with the ring's border round it, fits the box: nothing scrolls
-      // sideways (the box hides any overflow, and the shell moves a wider body to the stage).
-      const box = RING_INSIDE * RING_BOX
+      expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe(place)
+      expect(document.querySelector('[data-wb-compact]')).toBeNull()
+      expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
+      // The keyboard lands on the body's heading.
+      expect(document.activeElement?.tagName).toBe('H1')
+      // Each content width, with the frame round it, fits the focus rect, or the ring's box at
+      // the inside's size: nothing scrolls sideways (the shell moves a wider body to the stage).
+      const [chrome, room] =
+        place === 'ring'
+          ? [RING_CHROME_WIDTH, RING_INSIDE * RING_BOX]
+          : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
       const widths = [...root.querySelectorAll<HTMLElement>('section > div[style]')].map((d) =>
         Number.parseFloat(d.style.width),
       )
       expect(widths.length).toBeGreaterThan(0)
-      for (const w of widths) expect(w + RING_CHROME_WIDTH).toBeLessThanOrEqual(box)
+      for (const w of widths) expect(w + chrome).toBeLessThanOrEqual(room)
     },
   )
 
@@ -118,41 +126,6 @@ describe('the focus view (#392)', () => {
     }
     expect(LIVE_VIEW_WIDTH + FRAME_CHROME_WIDTH).toBeLessThanOrEqual(FOCUS_SIZE.width)
   })
-
-  it.each(Object.keys(WIDGETS))(
-    'shows %s expanded, with a close control, no compact line, no pin, within the focus width',
-    async (id) => {
-      vi.stubGlobal('matchMedia', () => ({
-        matches: false,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      }))
-      const load = WIDGETS[id]
-      if (load === undefined) throw new Error(id)
-      const { default: Widget } = await load()
-      const root = document.createElement('div')
-      document.body.append(root)
-      render(
-        <CoreProvider client={client()} queryClient={createQueryClient()}>
-          <FocusChrome plugin={id} root={root}>
-            <Widget />
-          </FocusChrome>
-        </CoreProvider>,
-        { container: root },
-      )
-      const close = await screen.findByRole('button', { name: /^Close / })
-      expect(close).toBeTruthy()
-      expect(document.querySelector('[data-wb-compact]')).toBeNull()
-      expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
-      // The keyboard lands on the body's heading.
-      expect(document.activeElement?.tagName).toBe('H1')
-      // Each body's content width, with the frame round it, fits the focus rect.
-      for (const box of root.querySelectorAll<HTMLElement>('section > div[style]')) {
-        const width = Number.parseFloat(box.style.width)
-        expect(width + FRAME_CHROME_WIDTH).toBeLessThanOrEqual(FOCUS_SIZE.width)
-      }
-    },
-  )
 
   it('closes on Escape and on the close control, through the scene’s channel', () => {
     const posted = vi.spyOn(BroadcastChannel.prototype, 'postMessage')

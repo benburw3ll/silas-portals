@@ -505,7 +505,7 @@ pub mod scene {
         inside.width * RING_BOX
     }
 
-    /// The narrowest body's width in the ring: 340 px of content and the window's border
+    /// The widest regular body's width in the ring: 340 px of content and the window's border
     /// (RING_BODY_WIDTH in apps/ui/src/widget/focus.ts). A ring whose box is narrower opens every
     /// body in the outside stage.
     pub const RING_BODY: f64 = 342.0;

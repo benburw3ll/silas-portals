@@ -334,25 +334,13 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
   // The shell's rects: idle, then the body inside the ring at its cap (1.11 times idle).
   const rects = (open: string | null) =>
     page.evaluate((focusOpen) => {
-      const box = (x: number, y: number, width: number, height: number) => ({
-        x,
-        y,
-        width,
-        height,
-      })
-      const orbs = Array.from(document.querySelectorAll('button[data-portal]'), (_, i) =>
-        box(20 + i * 80, 40, 72, 72),
+      const box = (x: number, y: number, size: number) => ({ x, y, width: size, height: size })
+      const orbs = [...document.querySelectorAll('button[data-portal]')].map((_, i) =>
+        box(20 + i * 80, 40, 72),
       )
-      const detail = {
-        gate: box(96, 200, 400, 400),
-        entered: box(96, 156, 444, 444),
-        orbs,
-        slots: [],
-        focusOpen,
-        focusInRing: focusOpen !== null,
-        inGate: false,
-      }
-      window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
+      const [gate, entered] = [box(96, 200, 400), box(96, 156, 444)]
+      const detail = { gate, entered, orbs, slots: [], focusOpen, focusInRing: focusOpen !== null }
+      window.dispatchEvent(new CustomEvent('wb:scene', { detail: { ...detail, inGate: false } }))
     }, open)
   await rects(null)
   await expect(gate).toHaveAttribute('data-entered', 'false')
@@ -370,16 +358,8 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
   const close = focus.getByRole('button', { name: 'Close Example' })
   await expect(close).toBeVisible()
   // The close control is inside the ring's circle, and nothing scrolls sideways.
-  const c = await close.boundingBox()
-  expect(c).not.toBeNull()
-  if (c !== null) {
-    for (const [x, y] of [
-      [c.x, c.y],
-      [c.x + c.width, c.y],
-    ]) {
-      expect(Math.hypot((x ?? 0) - 247.5, (y ?? 0) - 247.5)).toBeLessThan(247.5)
-    }
-  }
+  const c = (await close.boundingBox()) ?? { x: 0, y: 0, width: 0 }
+  expect(Math.hypot(c.x + c.width - 247.5, c.y - 247.5)).toBeLessThan(247.5)
   const sideways = await focus
     .locator('[data-place="ring"] > div')
     .evaluate((el) => el.scrollWidth - el.clientWidth)

@@ -25,7 +25,7 @@ export interface Rects {
   slots: Rect[]
   focusOpen: string | null
   /** The open body is inside the ring (#436), not in the stage beside the gate. */
-  focusInRing?: boolean
+  focusInRing?: boolean | undefined
   inGate: boolean
 }
 

@@ -5,7 +5,7 @@
 // there is no compact line, no pin and no drag, and nothing here writes a setting.
 import { WidgetCloseContext, WidgetCompactContext, type WidgetCompact } from '@silas/ui'
 import { isTauri } from '@tauri-apps/api/core'
-import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { fitWindowTo } from '../shell.ts'
 import styles from './focus.module.css'
 
@@ -28,18 +28,12 @@ export const FRAME_CHROME_WIDTH = 2 * 14 + 2 * 16
  */
 export const FOCUS_CHANNEL = 'silas-focus'
 
-/**
- * The ring's inside at the cap in logical px, for the drawn 620 px gate at its 1.11 cap: 0.72 of
- * the entered diameter (layout.rs, inside_at_cap). The shell sends the real one as the window.
- */
+/** The ring's inside in logical px at a 620 px gate's 1.11 cap (layout.rs, inside_at_cap). */
 export const RING_INSIDE = 495
 /** The body's layout box in the ring, as a share of the inside's side (layout.rs, RING_BOX). */
 export const RING_BOX = 0.7
-/**
- * The narrowest body in the ring: 340 px of content and the window's border, as the ring lays
- * the frame out (focus.module.css). The shell opens a body in the stage when the ring's box is
- * narrower (layout.rs, RING_BODY), and moves one there that measures wider.
- */
+/** The widest regular body, 340 px and the border: a ring's box narrower opens bodies in the
+ * stage (layout.rs, RING_BODY), and a body measured wider moves there. */
 export const RING_BODY_WIDTH = 342
 /** What the ring's layout adds round a body's content width: the window's border. */
 export const RING_CHROME_WIDTH = 2
@@ -85,10 +79,8 @@ const OPEN: WidgetCompact = {
 /**
  * The focus view's chrome: the body expanded, a close control in every frame's header, Escape
  * bound, and the keyboard on the body's heading once it renders (it matters only when the shell
- * let a keyboard-opened view take the focus). In the ring the body sits in a box inscribed in the
- * ring's circle, one column with the header at the top and the rest scrolling, and the shell hears
- * the body's own size, so a wider one goes to the stage; the stage is the page as before. The
- * same elements in both, so the body keeps its state when it moves.
+ * let a keyboard-opened view take the focus). In the ring (focus.module.css) the shell hears the
+ * body's own size; the same elements in both places keep the body's state when it moves.
  */
 export function FocusChrome({
   plugin,
@@ -102,7 +94,7 @@ export function FocusChrome({
   children: ReactNode
 }) {
   const [ring, setRing] = useState(inRing)
-  const measure = useRef<HTMLDivElement>(null)
+  const [measure, setMeasure] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const stage = () => {
       setRing(false)
@@ -114,9 +106,9 @@ export function FocusChrome({
   }, [])
   // The ring's window is the shell's size; the stage's is the page's, as in a widget.
   useEffect(() => {
-    const el = ring ? measure.current : root
+    const el = ring ? measure : root
     return el === null ? undefined : fitWindowTo(el)
-  }, [ring, root])
+  }, [ring, root, measure])
   const close = useMemo(
     () => () => {
       closeFocus(plugin)
@@ -165,7 +157,7 @@ export function FocusChrome({
         { className: styles.box },
         createElement(
           'div',
-          { className: styles.measure, ref: measure },
+          { className: styles.measure, ref: setMeasure },
           createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
         ),
       ),

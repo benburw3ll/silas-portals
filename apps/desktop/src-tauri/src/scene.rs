@@ -69,6 +69,8 @@ struct State {
     /// The open focus view is inside the ring (#436); else in the outside stage. A body measured
     /// wider than the ring's box moves to the stage once, and stays there until it closes.
     focus_ring: bool,
+    /// The body in the ring is on its way to the stage (claim_stage): one move, one thread.
+    staging: bool,
     /// The in-gate hub is open; true in its fallback form (the whole work area).
     in_gate: Option<bool>,
     /// The in-gate hub was entered from the keyboard while the scene had it, so it takes the
@@ -180,6 +182,20 @@ pub fn ring_box(app: &AppHandle, label: &str) -> Option<f64> {
     Some(geo::ring_box(&s.placed.as_ref()?.1.interior))
 }
 
+/// Claims the move of `label`'s body from the ring to the stage: true once per body, so a page
+/// fitting again and again starts one to_stage, not a thread per fit.
+pub fn claim_stage(app: &AppHandle, label: &str) -> bool {
+    let mut s = state(app);
+    let mine = label
+        .strip_prefix(WIDGET_PREFIX)
+        .is_some_and(|p| s.focus.as_deref() == Some(p));
+    if !mine || !s.focus_ring || s.staging {
+        return false;
+    }
+    s.staging = true;
+    true
+}
+
 /// Whether the focus view about to open goes inside the ring (open_widget's address says so).
 pub fn focus_in_ring(app: &AppHandle) -> bool {
     state(app).focus_ring
@@ -234,8 +250,8 @@ fn rects(s: &State) -> Value {
 }
 
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
-/// over the work area with its region, the focus view at the focus rect, the in-gate hub on the
-/// ring's inside, and tells the page. Not on the main thread.
+/// over the work area with its region, the focus view on the ring's inside or at the focus rect,
+/// the in-gate hub on the ring's inside, and tells the page. Not on the main thread.
 pub fn apply(app: &AppHandle) {
     let (settings, entered, focus, ring) = {
         let s = state(app);
@@ -559,8 +575,6 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
     let keys = keyboard && (view_had_keys || has_foreground(app.get_webview_window(SCENE)));
     close_focus(app)?;
     if let Some(plugin) = next {
-        // The hub and a body never share the ring: the hub leaves first (#436).
-        leave(app);
         let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
         let ring = {
             let mut s = state(app);
@@ -571,8 +585,12 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
             s.focus_ring = ring;
+            s.staging = false;
             ring
         };
+        // The hub and a body never share the ring: the hub leaves first (#436), with the body
+        // already the scene's, so a ring the body swells never shrinks in between.
+        leave(app);
         // The gate swells to its cap before the body opens in it, as on entry.
         if ring {
             apply(app);
@@ -629,9 +647,16 @@ pub fn enter(
     close_focus(app)?;
     leave(app);
     let keys = keyboard && has_foreground(app.get_webview_window(SCENE));
-    let core = windows::core(app).ok_or("core is down")?;
-    let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
-    let minted = core.mint("window:hub", &["admin"])?;
+    // A body closed above: when no hub follows it, the ring goes back to idle.
+    let fail = |e: String| {
+        apply(app);
+        e
+    };
+    let core = windows::core(app).ok_or_else(|| fail("core is down".into()))?;
+    let owner = app
+        .get_webview_window(SCENE)
+        .ok_or_else(|| fail("no scene window".into()))?;
+    let minted = core.mint("window:hub", &["admin"]).map_err(fail)?;
     // The interior mode (#393): the same pages, one column inside the ring.
     let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
@@ -649,9 +674,9 @@ pub fn enter(
             }
         })
         .parent(&owner)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| fail(e.to_string()))?
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| fail(e.to_string()))?;
     {
         let mut s = state(app);
         s.in_gate = Some(fallback);
@@ -671,7 +696,7 @@ pub fn enter(
             && hub_in_gate(&a)
         {
             let a = a.clone();
-            thread::spawn(move || leave(&a));
+            thread::spawn(move || leave_in_turn(&a));
         }
     });
     apply(app);
@@ -753,8 +778,9 @@ const STAGE_EVENT: &str = "wb:focus-stage";
 /// stage, its region cleared, and stays there until it closes. Not on the main thread.
 pub fn to_stage(app: &AppHandle, label: &str) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    if ring_box(app, label).is_none() {
-        return; // closed, or moved already
+    // Closed, or reopened since the claim (a new body has staging false): nothing to move.
+    if ring_box(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
+        return;
     }
     state(app).focus_ring = false;
     let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
@@ -772,6 +798,13 @@ pub fn to_stage(app: &AppHandle, label: &str) {
     let _ = w.eval(format!("dispatchEvent(new Event('{STAGE_EVENT}'))"));
     info!("scene: {label} is wider than the ring; it moved to the outside stage");
     apply(app);
+}
+
+/// leave, in turn with the requests: a click away or the hub's own close never races a body
+/// opening in the ring (#436).
+fn leave_in_turn(app: &AppHandle) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    leave(app);
 }
 
 /// Closes the in-gate hub (its token goes with it) and puts the ring back. Not on the main thread.
@@ -941,7 +974,7 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     }
     if hub_in_gate(&app) {
         // Off the main thread, which this command runs on: closing waits for the window.
-        thread::spawn(move || leave(&app));
+        thread::spawn(move || leave_in_turn(&app));
     }
     Ok(())
 }

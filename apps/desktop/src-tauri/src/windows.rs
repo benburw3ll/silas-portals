@@ -325,7 +325,8 @@ pub(crate) fn revoke_on_close(w: &WebviewWindow, core: &Core, token_id: String) 
 
 /// A widget window for a plugin. With an `owner` it is the scene's focus window (ADR-0030,
 /// decision 2): the same window, token and capability, owned by the scene window so Win32 keeps
-/// it above the scene, and placed at the focus rect (scene.rs) instead of a saved place.
+/// it above the scene, and placed inside the ring or at the focus rect (scene.rs, #436) instead
+/// of a saved place.
 pub(crate) fn open_widget(
     app: &AppHandle,
     core: &Core,
@@ -441,8 +442,10 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
     // wider than the ring's box moves to the outside stage (off this thread: it waits on it).
     if let Some(room) = scene::ring_box(app, label) {
         if size.width > room + 0.5 {
-            let (a, l) = (app.clone(), label.to_string());
-            thread::spawn(move || scene::to_stage(&a, &l));
+            if scene::claim_stage(app, label) {
+                let (a, l) = (app.clone(), label.to_string());
+                thread::spawn(move || scene::to_stage(&a, &l));
+            }
             return Ok(());
         }
         state(app).sizes.insert(label.to_string(), size);
@@ -722,7 +725,7 @@ fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
     }
 }
 
-/// Puts a widget in its place (a focus view at the focus rect) and shows it, unless widgets are
+/// Puts a widget in its place (a focus view in the ring or at the focus rect) and shows it, unless widgets are
 /// hidden.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     state(app).fitted.insert(w.label().to_string());

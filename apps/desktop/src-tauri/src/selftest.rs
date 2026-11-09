@@ -878,7 +878,7 @@ fn wait_fitted(app: &AppHandle, label: &str) -> bool {
 }
 
 /// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
-/// window, inside the focus rect, above the scene window, below the owner's app (the test app)
+/// window, inside the ring (or the focus rect), above the scene window, below the owner's app (the test app)
 /// and clear of every slot rect. Then a view Enter asks for while the scene has the keyboard takes
 /// it, and gives it back to the scene when it closes; the owner's app gets it back after. Leaves
 /// the second view open, as a click opens it.
@@ -934,7 +934,6 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         }
     });
     let place = if in_ring { "ring" } else { "stage" };
-    info!("selftest: focusOne opened {second} in the {place}");
 
     // From the keyboard: the scene has it, Enter on an orb opens a view that takes it, and the
     // view's close gives it back to the scene.
@@ -971,7 +970,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "inRingWithRegion": ring_ok,
         "widestToStage": wide,
         "hubOrBody": shared,
-        "insideFocusRect": inside,
+        "insideItsRect": inside,
         "clearOfSlots": clear_of_slots,
         "aboveScene": above_scene,
         "belowTestApp": below_app,
@@ -1005,7 +1004,6 @@ fn wide_body(app: &AppHandle, portal: &str, want_ring: bool) -> Value {
     let at_stage = scene::placed(app)
         .zip(rect_of(h))
         .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.focus)));
-    info!("selftest: the wide {portal} moved to the outside stage: {moved}");
     let _ = scene::request_focus(app, None, false);
     json!({
         "ok": opened && was_ring && refit && moved && no_region && at_stage,
