@@ -591,11 +591,12 @@ function loggedMessage(
   if (s?.limitBy === 'amount') {
     // The limit counts the amount: today's total against it.
     const unit = unitOf(s)
-    const of = r.limit === null ? '' : ` of ${String(r.limit)}`
+    if (r.limit === null) {
+      return `✅ Logged: your ${ordinal(r.count)} today, ${perDay(r.total)}${unit} today. Measuring this week, so no limit yet.`
+    }
+    const of = ` of ${String(r.limit)}`
     const over =
-      r.limit !== null && r.total > r.limit
-        ? ` That's ${perDay(r.total - r.limit)}${unit} over today's limit.`
-        : ''
+      r.total > r.limit ? ` That's ${perDay(r.total - r.limit)}${unit} over today's limit.` : ''
     return `✅ Logged: your ${ordinal(r.count)} today, ${perDay(r.total)}${of}${unit} today.${over}`
   }
   const where =
@@ -1109,7 +1110,8 @@ function AmountFields({
         </Button>
       )}
       <p style={muted}>
-        Each preset is a button on the check-in. The first is the size of one more.
+        Each preset is a button on the check-in. When the limit counts the amount, the first is the
+        size of one more.
       </p>
     </fieldset>
   )

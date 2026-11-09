@@ -40,7 +40,7 @@ function setup() {
 }
 
 describe('a habit whose limit counts the amount', () => {
-  it('charts and averages the day totals, so the bars and the trend are in its unit', () => {
+  it('gives and averages the day totals, so the bars and the trend are in its unit', () => {
     const rows: DayRow[] = ['2026-03-01', '2026-03-02', '2026-03-03'].map((day) => ({
       day,
       had: 1,

@@ -1,8 +1,9 @@
 // Quit That's Graphs view for one habit, opened from its card (quit-that.series): 30 or 90 days of
-// uses a day (the amount, when the limit counts it) as bars, with the plan's limit as steps and the 7-day average as a line; the trend to
-// the goal in one line; the hours of the owner's day uses and waits come at; and "Compare habits"
-// (off by default, never saved): every habit's 7-day average on one scale, each named. Inline SVG
-// at 100% width, so the 340 px frame sets the width; colours are the design system's tokens.
+// uses a day (the amount, when the limit counts it) as bars, with the plan's limit as steps and
+// the 7-day average as a line; the trend to the goal in one line; the hours of the owner's day
+// uses and waits come at; and "Compare habits" (off by default, never saved): every habit's 7-day
+// average on one scale, each named. Inline SVG at 100% width, so the 340 px frame sets the width;
+// colours are the design system's tokens.
 import { useCore, useLatest, useQuery } from '@silas/sdk/react'
 import { Button, RangePicker, shortDate, Toggle } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
@@ -107,6 +108,9 @@ const stroke = (colour: string, dash?: string) =>
 interface HabitName {
   id: string
   name: string
+  /** What its limit counts, and the unit: the bars are the amount in amount mode (#443). */
+  limitBy?: 'uses' | 'amount'
+  amountUnit?: string | null
 }
 export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => void }) {
   const [range, setRange] = useState<Range>('30 days')
@@ -125,7 +129,13 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
         q.error === null && <p style={muted}>Loading…</p>
       ) : (
         <>
-          <DayChart name={habit.name} data={s} />
+          <DayChart
+            name={habit.name}
+            what={
+              habit.limitBy === 'amount' ? `${habit.amountUnit ?? 'amount'} a day` : 'uses a day'
+            }
+            data={s}
+          />
           <p style={muted}>{summary(s)}</p>
           <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
             {trendLine(s)}
@@ -157,7 +167,7 @@ function summary(s: SeriesData): string {
 const toneOf = (d: SeriesDay, today: boolean) =>
   today ? 'info' : d.limit === null ? 'neutral' : (d.total ?? 0) > d.limit ? 'bad' : 'good'
 
-function DayChart({ name, data }: { name: string; data: SeriesData }) {
+function DayChart({ name, what, data }: { name: string; what: string; data: SeriesData }) {
   const { days } = data
   const n = days.length
   const top = Math.ceil(
@@ -186,7 +196,7 @@ function DayChart({ name, data }: { name: string; data: SeriesData }) {
     <>
       <Frame
         h={H}
-        label={`${name}: uses a day over the last ${String(n)} days, with the limit and the 7-day average`}
+        label={`${name}: ${what} over the last ${String(n)} days, with the limit and the 7-day average`}
       >
         <line x1={LEFT} x2={W} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
         <Label x={0} y={8}>

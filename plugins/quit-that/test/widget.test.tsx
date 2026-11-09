@@ -401,7 +401,9 @@ describe('the Quit That widget', () => {
     show(mock)
     // The row names the unit, and its change is the total against the limit.
     await openRow('Habit A')
-    expect(screen.getByRole('button', { name: 'Habit A: 2.5 today, 2.5 under; ≤ 5 zu a day' }))
+    expect(
+      screen.getByRole('button', { name: 'Habit A: 2.5 today, 2.5 under; ≤ 5 zu a day' }),
+    ).toBeTruthy()
     await userEvent.click(await screen.findByRole('button', { name: 'I want one' }))
     const panel = await screen.findByRole('region', { name: 'Check-in for Habit A' })
     const row = await within(panel).findByRole('group', { name: 'Having one, with a preset' })
@@ -429,7 +431,9 @@ describe('the Quit That widget', () => {
     await userEvent.click(screen.getByRole('button', { name: '+ Preset' }))
     await userEvent.type(screen.getByLabelText('Preset 1 name'), 'Zorb')
     await userEvent.selectOptions(screen.getByLabelText('Limit counts'), 'amount')
-    expect(screen.getByText('Changing what the limit counts restarts the plan from today.'))
+    expect(
+      screen.getByText('Changing what the limit counts restarts the plan from today.'),
+    ).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await vi.waitFor(() => {
       expect(mock.calls.filter((c) => c.action === 'quit-that.updateHabit')).toEqual([
