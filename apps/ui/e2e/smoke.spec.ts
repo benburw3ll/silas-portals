@@ -319,23 +319,52 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
 })
 
-test('an orb opens its focus view, whose body works and Escape closes (#392)', async ({
+test('an orb opens its body inside the ring, whose body works and Escape closes (#392, #436)', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   await page.goto('/scene.html')
+  const gate = page.getByRole('region', { name: 'The gate' })
+  await expect(gate).toBeVisible()
   // The focus view's window gets the same boot the fixture gave this one.
   const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
   await context.addInitScript((b) => {
     ;(window as { __WB__?: unknown }).__WB__ = b
   }, boot)
-  // Outside the app the scene opens the focus page in a window of its own.
+  // The shell's rects: idle, then the body inside the ring at its cap (1.11 times idle).
+  const rects = (open: string | null) =>
+    page.evaluate((focusOpen) => {
+      const box = (x: number, y: number, size: number) => ({ x, y, width: size, height: size })
+      const orbs = [...document.querySelectorAll('button[data-portal]')].map((_, i) =>
+        box(20 + i * 80, 40, 72),
+      )
+      const [gate, entered] = [box(96, 200, 400), box(96, 156, 444)]
+      const detail = { gate, entered, orbs, slots: [], focusOpen, focusInRing: focusOpen !== null }
+      window.dispatchEvent(new CustomEvent('wb:scene', { detail: { ...detail, inGate: false } }))
+    }, open)
+  await rects(null)
+  await expect(gate).toHaveAttribute('data-entered', 'false')
+  // Outside the app the scene opens the focus page in a window of its own, the ring's inside.
   const [focus] = await Promise.all([
     context.waitForEvent('page'),
     page.locator('button[data-portal="example"]').click(),
   ])
-  expect(new URL(focus.url()).hash).toBe('#/example?view=focus')
-  await expect(focus.getByRole('button', { name: 'Close Example' })).toBeVisible()
+  await focus.setViewportSize({ width: 495, height: 495 })
+  await rects('example')
+  await expect(gate).toHaveAttribute('data-entered', 'true')
+  expect((await gate.boundingBox())?.width).toBe(444)
+  expect(new URL(focus.url()).hash).toBe('#/example?view=focus&place=ring')
+  await expect(focus.locator('[data-place="ring"]')).toBeVisible()
+  const close = focus.getByRole('button', { name: 'Close Example' })
+  await expect(close).toBeVisible()
+  // The close control is inside the ring's circle, and nothing scrolls sideways.
+  const c = (await close.boundingBox()) ?? { x: 0, y: 0, width: 0 }
+  expect(Math.hypot(c.x + c.width - 247.5, c.y - 247.5)).toBeLessThan(247.5)
+  const sideways = await focus
+    .locator('[data-place="ring"] > div')
+    .evaluate((el) => el.scrollWidth - el.clientWidth)
+  expect(sideways).toBe(0)
+  await focus.screenshot({ path: testInfo.outputPath('focus-in-ring.png') })
   await expect(focus.locator('[data-wb-compact]')).toHaveCount(0)
   await expect(focus.getByTitle(/^(Pinned|Unlocked) - /)).toHaveCount(0)
   // The body's own button, under the widget's own token, as in the widget.
@@ -347,6 +376,10 @@ test('an orb opens its focus view, whose body works and Escape closes (#392)', a
   await focus.keyboard.press('Escape').catch(() => undefined)
   await closed
   expect(focus.isClosed()).toBe(true)
+  // The shell closes the view and the ring goes back to idle.
+  await rects(null)
+  await expect(gate).toHaveAttribute('data-entered', 'false')
+  expect((await gate.boundingBox())?.width).toBe(400)
 })
 
 test('the gate opens the hub inside it, every page works, and Escape leaves to the same belt (#393)', async ({

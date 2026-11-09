@@ -10,9 +10,12 @@
 // or test data home.
 // In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead: sceneOk (every
 // scene window a tool window at the bottom, the owner's app keeps the focus, the region set, the
-// focus view owned by the scene and above it, focusOne (two focus requests leave one window in
-// the focus rect, clear of the slots, above the scene and below the owner's app; Enter's view takes
-// the keyboard and gives it back), no two scene rects overlapping, each inside its work
+// focus view owned by the scene and above it, focusOne (two focus requests leave one window
+// inside the ring with its region when the ring's box holds a body, else in the focus rect, clear
+// of the slots, above the scene and below the owner's app; Enter's view takes the keyboard and
+// gives it back; #436: a body measured wider than the ring's box goes to the outside stage with
+// its region cleared, and the hub closes a body and a body closes the hub), no two scene rects
+// overlapping, each inside its work
 // area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
 // crash), rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused
 // as a bad signature is; each ends in core's page again and the gate opening the hub; an empty
@@ -36,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWin
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
-use crate::layout::scene::scene_physical;
+use crate::layout::scene::{self as geo, scene_physical};
 use crate::layout::{self, Edge, Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
@@ -875,7 +878,7 @@ fn wait_fitted(app: &AppHandle, label: &str) -> bool {
 }
 
 /// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
-/// window, inside the focus rect, above the scene window, below the owner's app (the test app)
+/// window, inside the ring (or the focus rect), above the scene window, below the owner's app (the test app)
 /// and clear of every slot rect. Then a view Enter asks for while the scene has the keyboard takes
 /// it, and gives it back to the scene when it closes; the owner's app gets it back after. Leaves
 /// the second view open, as a click opens it.
@@ -918,6 +921,19 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     });
     let above_scene = h != 0 && below(h).contains(&scene_h);
     let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
+    // #436: inside the entered ring's box with the ring's region when its box holds a body.
+    let want_ring =
+        scene::placed(app).is_some_and(|(_, p)| geo::ring_box(&p.interior) >= geo::RING_BODY);
+    let in_ring = scene::ring_box(app, &label).is_some();
+    let ring_ok = scene::placed(app).zip(got).is_some_and(|((m, p), g)| {
+        let region = region::has(h);
+        if want_ring {
+            in_ring && region && within(g, scene_physical(&m, &p.entered))
+        } else {
+            !in_ring && !region
+        }
+    });
+    let place = if in_ring { "ring" } else { "stage" };
 
     // From the keyboard: the scene has it, Enter on an orb opens a view that takes it, and the
     // view's close gives it back to the scene.
@@ -935,18 +951,26 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         let _ = on_main(app, move || focus::force_foreground(user_app));
         sleep(Duration::from_millis(300));
     }
+    let wide = wide_body(app, first, want_ring);
+    let shared = hub_or_body(app, first);
     // A click's view again, for the stages after this one; it must not take the keyboard.
     let reopened =
         scene::request_focus(app, Some(second), false).is_ok() && wait_fitted(app, &label);
     let kept = user_app == 0 || focus::foreground() == user_app;
     json!({
         "ok": asked.is_ok() && fitted && one && inside && clear_of_slots && above_scene
-            && below_app && app_kept_keys && took_keys && gave_back && reopened && kept,
+            && below_app && app_kept_keys && took_keys && gave_back && reopened && kept
+            && ring_ok && wide["ok"] == true && shared["ok"] == true,
         "portals": [first, second],
         "asked": asked.err().unwrap_or_else(|| "yes".into()),
         "fitted": fitted,
         "focusWindows": open,
-        "insideFocusRect": inside,
+        "place": place,
+        "ringHoldsABody": want_ring,
+        "inRingWithRegion": ring_ok,
+        "widestToStage": wide,
+        "hubOrBody": shared,
+        "insideItsRect": inside,
         "clearOfSlots": clear_of_slots,
         "aboveScene": above_scene,
         "belowTestApp": below_app,
@@ -954,6 +978,62 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "keyboardTookFocus": took_keys,
         "closeGaveFocusBack": gave_back,
         "clickOpenKeptAppFocus": reopened && kept,
+    })
+}
+
+/// widestToStage (#436): a body measured wider than the ring's box, as the ring portal's live view
+/// measures, goes to the outside stage: in the focus rect, its region cleared. A fit as wide as the
+/// live view and its frame (720 px, apps/ui/src/widget/focus.ts) stands in for the page's measure.
+fn wide_body(app: &AppHandle, portal: &str, want_ring: bool) -> Value {
+    if !want_ring {
+        return json!({ "ok": true, "skipped": "the ring's box holds no body: all go to the stage" });
+    }
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    let was_ring = scene::ring_box(app, &label).is_some();
+    let refit = windows::refit(app, &label, 720.0, 480.0).is_ok();
+    let t = Instant::now();
+    while scene::ring_box(app, &label).is_some() && t.elapsed() < Duration::from_secs(5) {
+        sleep(Duration::from_millis(50));
+    }
+    sleep(Duration::from_millis(500));
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let moved = scene::focus_plugin(app).as_deref() == Some(portal)
+        && scene::ring_box(app, &label).is_none();
+    let no_region = h != 0 && !region::has(h);
+    let at_stage = scene::placed(app)
+        .zip(rect_of(h))
+        .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.focus)));
+    let _ = scene::request_focus(app, None, false);
+    json!({
+        "ok": opened && was_ring && refit && moved && no_region && at_stage,
+        "openedInRing": opened && was_ring,
+        "movedToStage": moved,
+        "regionCleared": no_region,
+        "inFocusRect": at_stage,
+    })
+}
+
+/// hubOrBody (#436): the hub and a body never share the ring. Entering the hub closes an open
+/// body, and opening a body leaves the hub. Ends with neither open.
+fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let body = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    let entered = scene::enter(app, Some("widgets"), false, false).is_ok();
+    sleep(Duration::from_millis(500));
+    let hub_closed_body = entered
+        && scene::hub_in_gate(app)
+        && scene::focus_plugin(app).is_none()
+        && widget_windows(app).is_empty();
+    let reopened =
+        scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    let body_left_hub =
+        reopened && !scene::hub_in_gate(app) && app.get_webview_window(HUB).is_none();
+    let _ = scene::request_focus(app, None, false);
+    json!({
+        "ok": body && hub_closed_body && body_left_hub,
+        "hubClosesTheBody": hub_closed_body,
+        "bodyLeavesTheHub": body_left_hub,
     })
 }
 

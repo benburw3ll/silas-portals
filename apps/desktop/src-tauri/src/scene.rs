@@ -5,7 +5,8 @@
 //   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
 //   on these windows a transparent pixel never passes a click through to the desktop;
 // - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
-//   by the scene window so Win32 keeps it above the scene, placed at the focus rect;
+//   by the scene window so Win32 keeps it above the scene, placed inside the ring the way the
+//   in-gate hub is (#436), or at the focus rect (the outside stage) for a body too wide for it;
 // - the in-gate hub: the hub's page and an `admin` token in a window owned by the scene window,
 //   shaped to the ring's inside, closed when the owner leaves.
 // The scene page asks for them through the commands at the bottom (capabilities/scene.json),
@@ -65,6 +66,11 @@ struct State {
     /// The open focus view was asked for from the keyboard while the scene had it, so its window
     /// takes the keyboard (the one window that may, #392).
     focus_keys: bool,
+    /// The open focus view is inside the ring (#436); else in the outside stage. A body measured
+    /// wider than the ring's box moves to the stage once, and stays there until it closes.
+    focus_ring: bool,
+    /// The body in the ring is on its way to the stage (claim_stage): one move, one thread.
+    staging: bool,
     /// The in-gate hub is open; true in its fallback form (the whole work area).
     in_gate: Option<bool>,
     /// The in-gate hub was entered from the keyboard while the scene had it, so it takes the
@@ -127,6 +133,7 @@ pub fn forget_windows(app: &AppHandle) {
     s.on = false;
     s.focus = None;
     s.focus_keys = false;
+    s.focus_ring = false;
     s.in_gate = None;
 }
 
@@ -141,13 +148,14 @@ pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
     ws
 }
 
-/// The focus rect in physical pixels, when `label` is the open focus view's window.
+/// Where the open focus view is, in physical pixels, when `label` is its window: the ring's inside
+/// or the focus rect.
 pub fn focus_rect(app: &AppHandle, label: &str) -> Option<Rect> {
     focus_place(app, label).map(|(r, _)| r)
 }
 
-/// The focus rect and its monitor's scale, so the view is capped in that monitor's pixels
-/// whichever monitor the window was made on.
+/// That rect and its monitor's scale, so the view is capped in that monitor's pixels whichever
+/// monitor the window was made on.
 pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
     let s = state(app);
     let plugin = label.strip_prefix(WIDGET_PREFIX)?;
@@ -155,7 +163,42 @@ pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
         return None;
     }
     let (m, plan) = s.placed.as_ref()?;
-    Some((geo::scene_physical(m, &plan.focus), m.scale))
+    let r = if s.focus_ring {
+        &plan.interior
+    } else {
+        &plan.focus
+    };
+    Some((geo::scene_physical(m, r), m.scale))
+}
+
+/// The side of the ring's box in logical pixels, when `label` is the open focus view's window and
+/// it is inside the ring: a body measured wider goes to the outside stage (windows.rs, fit).
+pub fn ring_box(app: &AppHandle, label: &str) -> Option<f64> {
+    let s = state(app);
+    let plugin = label.strip_prefix(WIDGET_PREFIX)?;
+    if s.focus.as_deref() != Some(plugin) || !s.focus_ring {
+        return None;
+    }
+    Some(geo::ring_box(&s.placed.as_ref()?.1.interior))
+}
+
+/// Claims the move of `label`'s body from the ring to the stage: true once per body, so a page
+/// fitting again and again starts one to_stage, not a thread per fit.
+pub fn claim_stage(app: &AppHandle, label: &str) -> bool {
+    let mut s = state(app);
+    let mine = label
+        .strip_prefix(WIDGET_PREFIX)
+        .is_some_and(|p| s.focus.as_deref() == Some(p));
+    if !mine || !s.focus_ring || s.staging {
+        return false;
+    }
+    s.staging = true;
+    true
+}
+
+/// Whether the focus view about to open goes inside the ring (open_widget's address says so).
+pub fn focus_in_ring(app: &AppHandle) -> bool {
+    state(app).focus_ring
 }
 
 /// The monitors to place on: the real ones, or the self-test's.
@@ -201,21 +244,22 @@ fn rects(s: &State) -> Value {
         "focus": rect(&p.focus),
         "focusSide": if p.focus_right { "right" } else { "above" },
         "focusOpen": s.focus,
+        "focusInRing": s.focus.is_some() && s.focus_ring,
         "inGate": s.in_gate.is_some(),
     })
 }
 
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
-/// over the work area with its region, the focus view at the focus rect, the in-gate hub on the
-/// ring's inside, and tells the page. Not on the main thread.
+/// over the work area with its region, the focus view on the ring's inside or at the focus rect,
+/// the in-gate hub on the ring's inside, and tells the page. Not on the main thread.
 pub fn apply(app: &AppHandle) {
-    let (settings, entered, focus) = {
+    let (settings, entered, focus, ring) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
             settings.gate_monitor = gate.clone();
         }
-        (settings, s.in_gate, s.focus.clone())
+        (settings, s.in_gate, s.focus.clone(), s.focus_ring)
     };
     let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
         warn!("no monitor to place the scene on");
@@ -234,7 +278,9 @@ pub fn apply(app: &AppHandle) {
         m.work.width.max(1) as u32,
         m.work.height.max(1) as u32,
     ));
-    let shapes = geo::scene_region(&m, &plan, entered.is_some(), focus.is_some());
+    // A body in the ring swells it as the hub does; only one in the stage needs the stage's frame.
+    let inside = entered.is_some() || (focus.is_some() && ring);
+    let shapes = geo::scene_region(&m, &plan, inside, focus.is_some() && !ring);
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
         warn!("scene: could not set its window region");
@@ -243,7 +289,10 @@ pub fn apply(app: &AppHandle) {
     let _ = w.eval(format!(
         "dispatchEvent(new CustomEvent('{RECTS_EVENT}', {{ detail: {detail} }}))"
     ));
-    if let Some(f) = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}"))) {
+    let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
+    if let Some(f) = f.as_ref().filter(|_| ring) {
+        place_in_ring(app, f, &m, &plan);
+    } else if let Some(f) = f {
         // Moved first, then capped in the new monitor's pixels: a move across a scale change
         // resizes the window by itself.
         let r = geo::scene_physical(&m, &plan.focus);
@@ -288,6 +337,7 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         s.settings = settings;
         s.on = true;
         s.focus = None;
+        s.focus_ring = false;
         s.in_gate = None;
         s.instance += 1;
         s.instance
@@ -367,6 +417,7 @@ fn close_all(app: &AppHandle) {
     let mut s = state(app);
     s.focus = None;
     s.focus_keys = false;
+    s.focus_ring = false;
 }
 
 /// The scene window again, with a new `scene` token (a crashed browser process, a page that never
@@ -481,6 +532,7 @@ fn close_focus(app: &AppHandle) -> Result<(), String> {
     if !stuck {
         s.focus = None;
         s.focus_keys = false;
+        s.focus_ring = false;
     }
     if stuck {
         Err(format!("{label} did not close"))
@@ -524,18 +576,41 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
     close_focus(app)?;
     if let Some(plugin) = next {
         let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
-        {
+        let ring = {
             let mut s = state(app);
+            let ring = s
+                .placed
+                .as_ref()
+                .is_some_and(|(_, p)| geo::ring_box(&p.interior) >= geo::RING_BODY);
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
+            s.focus_ring = ring;
+            s.staging = false;
+            ring
+        };
+        // The hub and a body never share the ring: the hub leaves first (#436), with the body
+        // already the scene's, so a ring the body swells never shrinks in between.
+        leave(app);
+        // The gate swells to its cap before the body opens in it, as on entry.
+        if ring {
+            apply(app);
         }
         if let Err(e) = windows::open_widget(app, &core, &plugin, Some(&owner)) {
-            let mut s = state(app);
-            s.focus = None;
-            s.focus_keys = false;
+            {
+                let mut s = state(app);
+                s.focus = None;
+                s.focus_keys = false;
+                s.focus_ring = false;
+            }
+            apply(app);
             return Err(e);
         }
-        info!("scene: focus view {plugin}");
+        let place = if ring {
+            "inside the ring"
+        } else {
+            "in the outside stage"
+        };
+        info!("scene: focus view {plugin}, {place}");
     } else if view_had_keys && let Some(scene) = app.get_webview_window(SCENE) {
         let h = hwnd(&scene);
         if on_main(app, move || win::focus::force_foreground(h)) != Some(true) {
@@ -568,11 +643,20 @@ pub fn enter(
     if app.get_webview_window(HUB).is_some() && !hub_in_gate(app) {
         return Err("the hub is open in its own window".into());
     }
+    // The hub and a body never share the ring: the body closes first (#436).
+    close_focus(app)?;
     leave(app);
     let keys = keyboard && has_foreground(app.get_webview_window(SCENE));
-    let core = windows::core(app).ok_or("core is down")?;
-    let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
-    let minted = core.mint("window:hub", &["admin"])?;
+    // A body closed above: when no hub follows it, the ring goes back to idle.
+    let fail = |e: String| {
+        apply(app);
+        e
+    };
+    let core = windows::core(app).ok_or_else(|| fail("core is down".into()))?;
+    let owner = app
+        .get_webview_window(SCENE)
+        .ok_or_else(|| fail("no scene window".into()))?;
+    let minted = core.mint("window:hub", &["admin"]).map_err(fail)?;
     // The interior mode (#393): the same pages, one column inside the ring.
     let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
@@ -590,9 +674,9 @@ pub fn enter(
             }
         })
         .parent(&owner)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| fail(e.to_string()))?
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| fail(e.to_string()))?;
     {
         let mut s = state(app);
         s.in_gate = Some(fallback);
@@ -612,7 +696,7 @@ pub fn enter(
             && hub_in_gate(&a)
         {
             let a = a.clone();
-            thread::spawn(move || leave(&a));
+            thread::spawn(move || leave_in_turn(&a));
         }
     });
     apply(app);
@@ -654,11 +738,21 @@ fn show_hub(app: &AppHandle, w: &WebviewWindow) {
 }
 
 fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, fallback: bool) {
-    let r = if fallback {
-        m.work
-    } else {
-        geo::scene_physical(m, &plan.interior)
-    };
+    if !fallback {
+        place_in_ring(app, w, m, plan);
+        return;
+    }
+    place_at(app, w, m.work, false);
+}
+
+/// Places a window owned by the scene on the ring's inside at the cap, shaped to its circle: the
+/// in-gate hub and a body in the ring (#436). Not on the main thread.
+fn place_in_ring(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) {
+    place_at(app, w, geo::scene_physical(m, &plan.interior), true);
+}
+
+/// Moves and sizes a window to `r`, with the ring's region or none.
+fn place_at(app: &AppHandle, w: &WebviewWindow, r: Rect, ring: bool) {
     let _ = w.set_position(PhysicalPosition::new(r.x, r.y));
     let _ = w.set_size(PhysicalSize::new(
         r.width.max(1) as u32,
@@ -666,15 +760,51 @@ fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, 
     ));
     let h = hwnd(w);
     let ok = on_main(app, move || {
-        if fallback {
-            region::clear(h)
+        if ring {
+            region::set(h, &[geo::ring_region((r.width, r.height))])
         } else {
-            region::set(h, &[geo::hub_region((r.width, r.height))])
+            region::clear(h)
         }
     });
     if ok != Some(true) {
-        warn!("in-gate hub: could not set its region");
+        warn!("{}: could not set its region", w.label());
     }
+}
+
+/// Dispatched on a focus page when the shell moves its body to the outside stage.
+const STAGE_EVENT: &str = "wb:focus-stage";
+
+/// A body in the ring measured wider than its box (windows.rs, fit): it moves to the outside
+/// stage, its region cleared, and stays there until it closes. Not on the main thread.
+pub fn to_stage(app: &AppHandle, label: &str) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // Closed, or reopened since the claim (a new body has staging false): nothing to move.
+    if ring_box(app, label).is_none() || !std::mem::take(&mut state(app).staging) {
+        return;
+    }
+    state(app).focus_ring = false;
+    let (Some(w), Some((m, plan))) = (app.get_webview_window(label), placed(app)) else {
+        return;
+    };
+    let r = geo::scene_physical(&m, &plan.focus);
+    let size = w.outer_size().ok();
+    let fit = |have: Option<u32>, room: i32| have.map_or(room, |v| (v as i32).min(room));
+    let rect = Rect {
+        width: fit(size.map(|s| s.width), r.width),
+        height: fit(size.map(|s| s.height), r.height),
+        ..r
+    };
+    place_at(app, &w, rect, false);
+    let _ = w.eval(format!("dispatchEvent(new Event('{STAGE_EVENT}'))"));
+    info!("scene: {label} is wider than the ring; it moved to the outside stage");
+    apply(app);
+}
+
+/// leave, in turn with the requests: a click away or the hub's own close never races a body
+/// opening in the ring (#436).
+fn leave_in_turn(app: &AppHandle) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    leave(app);
 }
 
 /// Closes the in-gate hub (its token goes with it) and puts the ring back. Not on the main thread.
@@ -813,10 +943,13 @@ pub fn scene_pointer(app: AppHandle, window: WebviewWindow) -> Result<bool, Stri
         return Ok(false);
     };
     let (x, y) = (f64::from(pos.x), f64::from(pos.y));
-    Ok(at.x >= x
-        && at.y >= y
-        && at.x < x + f64::from(size.width)
-        && at.y < y + f64::from(size.height))
+    let (rx, ry) = (f64::from(size.width) / 2.0, f64::from(size.height) / 2.0);
+    if state(&app).focus_ring {
+        // In the ring the window is its circle (its region): the corners are the scene's.
+        let (dx, dy) = ((at.x - x - rx) / rx.max(1.0), (at.y - y - ry) / ry.max(1.0));
+        return Ok(dx * dx + dy * dy <= 1.0);
+    }
+    Ok(at.x >= x && at.y >= y && at.x < x + 2.0 * rx && at.y < y + 2.0 * ry)
 }
 
 /// Enters the gate on a hub page, or leaves (`page: null`).
@@ -841,7 +974,7 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     }
     if hub_in_gate(&app) {
         // Off the main thread, which this command runs on: closing waits for the window.
-        thread::spawn(move || leave(&app));
+        thread::spawn(move || leave_in_turn(&app));
     }
     Ok(())
 }
