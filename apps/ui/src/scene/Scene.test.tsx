@@ -169,3 +169,32 @@ describe('the scene (#390)', () => {
     }
   })
 })
+
+describe('the scene dressed (#394)', () => {
+  const art = (name: string) => document.querySelector(`[data-art="${name}"]`)
+
+  it.each([
+    [false, 'false'],
+    [true, 'true'],
+  ])(
+    'with reduced motion %s, the gate and orbs draw their art (still: %s)',
+    async (reduced, still) => {
+      stubMotion(reduced)
+      renderScene()
+      await waitFor(() => {
+        expect(orbs().length).toBeGreaterThan(0)
+      })
+      for (const name of [
+        'gate.background',
+        'gate.ring',
+        'gate.wall',
+        'gate.bench',
+        'orb.sphere',
+      ]) {
+        expect(art(name)?.getAttribute('data-still'), name).toBe(still)
+      }
+      // The state ring stays the orb button's border, outside the sphere.
+      for (const b of orbs()) expect(b.querySelector('[data-art="orb.sphere"] svg')).not.toBe(null)
+    },
+  )
+})
