@@ -1,4 +1,4 @@
-import { useContext, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import type { Family, Tone } from '../tokens.ts'
 import { LockPin } from './LockPin.tsx'
@@ -35,9 +35,17 @@ export interface WidgetFrameProps {
   compact?: CompactLine
   /** Content width in pixels; the frame adds its padding and shadow room. */
   width?: number
+  /** Shows a close control in the header (the scene's focus view, #392). */
+  onClose?: () => void
   className?: string
   children: ReactNode
 }
+
+/**
+ * A close for every frame under it: the scene's focus view gives it (#392), so each widget's
+ * frame shows the control without the widget passing `onClose`.
+ */
+export const WidgetCloseContext = createContext<(() => void) | null>(null)
 
 /** Controls inside the header keep their clicks; a drag starts anywhere else on it. */
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"], [role="switch"]'
@@ -57,10 +65,13 @@ export function WidgetFrame({
   lock,
   compact,
   width,
+  onClose,
   className,
   children,
 }: WidgetFrameProps) {
   const chrome = useContext(WidgetChromeContext)
+  const given = useContext(WidgetCloseContext)
+  const close = onClose ?? given
   const fold = useContext(WidgetCompactContext)
   const editing = chrome?.editing === true
   const movable = chrome !== null && (editing || !chrome.locked)
@@ -138,6 +149,16 @@ export function WidgetFrame({
                   {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
                 </div>
                 {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+                {close !== null && (
+                  <button
+                    type="button"
+                    className={styles.close}
+                    aria-label={`Close ${title}`}
+                    onClick={close}
+                  >
+                    ×
+                  </button>
+                )}
               </header>
               {children}
             </>
