@@ -62,6 +62,9 @@ struct State {
     placed: Option<(Monitor, ScenePlan)>,
     /// The plugin whose focus view is open.
     focus: Option<String>,
+    /// The open focus view was asked for from the keyboard while the scene had it, so its window
+    /// takes the keyboard (the one window that may, #392).
+    focus_keys: bool,
     /// The in-gate hub is open; true in its fallback form (the whole work area).
     in_gate: Option<bool>,
     /// Which scene window is the current one (one more per open), and the last one ready.
@@ -383,7 +386,9 @@ pub fn reopen(app: &AppHandle) {
 /// the owner opens it again from its orb; the scene window reopens itself meanwhile.
 pub fn close_focus_view(app: &AppHandle) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    close_focus(app);
+    if let Err(e) = close_focus(app) {
+        warn!("scene: {e}");
+    }
     apply(app);
 }
 
@@ -437,7 +442,9 @@ pub fn core_gone(app: &AppHandle) {
     if !on(app) {
         return;
     }
-    close_focus(app);
+    if let Err(e) = close_focus(app) {
+        warn!("scene: {e}");
+    }
     leave(app);
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
@@ -446,20 +453,52 @@ pub fn core_gone(app: &AppHandle) {
     }
 }
 
-fn close_focus(app: &AppHandle) {
-    let label = state(app)
+/// The open focus view's window label.
+fn focus_label(app: &AppHandle) -> Option<String> {
+    state(app)
         .focus
-        .take()
-        .map(|p| format!("{WIDGET_PREFIX}{p}"));
-    if let Some(label) = label {
-        windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
+        .as_ref()
+        .map(|p| format!("{WIDGET_PREFIX}{p}"))
+}
+
+/// Closes the focus view. Its window stays the focus view (fit capped, no drag, lock or saved
+/// size) until it is gone, so a fit or a drag landing during the close saves nothing; a window
+/// still there after the wait is an error, so no second one opens beside it.
+fn close_focus(app: &AppHandle) -> Result<(), String> {
+    let Some(label) = focus_label(app) else {
+        return Ok(());
+    };
+    windows::close_and_wait(app, app.get_webview_window(&label).into_iter().collect());
+    let stuck = app.get_webview_window(&label).is_some();
+    let mut s = state(app);
+    if !stuck {
+        s.focus = None;
+        s.focus_keys = false;
     }
+    if stuck {
+        Err(format!("{label} did not close"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the window is the foreground window.
+fn has_foreground(w: Option<WebviewWindow>) -> bool {
+    w.is_some_and(|w| win::focus::foreground() == hwnd(&w))
+}
+
+/// Whether the open focus view's window takes the keyboard when it shows (windows.rs, place).
+pub fn focus_takes_keys(app: &AppHandle, label: &str) -> bool {
+    focus_label(app).as_deref() == Some(label) && state(app).focus_keys
 }
 
 /// Opens the focus view for a portal, or closes it (None). One focus slot: another portal closes
 /// the open one first, the same one is a no-op. The shell picks the rect; a portal core doesn't
-/// run with a widget is refused. Not on the main thread.
-pub fn request_focus(app: &AppHandle, plugin: Option<&str>) -> Result<(), String> {
+/// run with a widget is refused. `keyboard`: Enter on an orb asked, so the window may take the
+/// keyboard, but only while the scene (or the focus view) has it, so no call takes it from the
+/// owner's app; a view closed while it had the keyboard gives it back to the scene, whose page
+/// puts it on the orb. Not on the main thread.
+pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !on(app) {
         return Err("the scene is not open".into());
@@ -473,15 +512,28 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>) -> Result<(), String
         Some(_) => return Err("no such portal".into()),
         None => None,
     };
-    close_focus(app);
+    let view_had_keys = has_foreground(focus_label(app).and_then(|l| app.get_webview_window(&l)));
+    let keys = keyboard && (view_had_keys || has_foreground(app.get_webview_window(SCENE)));
+    close_focus(app)?;
     if let Some(plugin) = next {
         let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
-        state(app).focus = Some(plugin.clone());
+        {
+            let mut s = state(app);
+            s.focus = Some(plugin.clone());
+            s.focus_keys = keys;
+        }
         if let Err(e) = windows::open_widget(app, &core, &plugin, Some(&owner)) {
-            state(app).focus = None;
+            let mut s = state(app);
+            s.focus = None;
+            s.focus_keys = false;
             return Err(e);
         }
         info!("scene: focus view {plugin}");
+    } else if view_had_keys && let Some(scene) = app.get_webview_window(SCENE) {
+        let h = hwnd(&scene);
+        if on_main(app, move || win::focus::force_foreground(h)) != Some(true) {
+            warn!("scene: could not give the keyboard back to the scene");
+        }
     }
     apply(app);
     Ok(())
@@ -676,15 +728,36 @@ pub fn scene_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
     Ok(())
 }
 
-/// Opens the focus view for a portal, or closes it (`plugin: null`).
+/// Opens the focus view for a portal, or closes it (`plugin: null`); `keyboard` when Enter on an
+/// orb asked (request_focus says when that counts).
 #[tauri::command]
 pub async fn scene_focus(
     app: AppHandle,
     window: WebviewWindow,
     plugin: Option<String>,
+    keyboard: Option<bool>,
 ) -> Result<(), String> {
     scene_label(&window)?;
-    request_focus(&app, plugin.as_deref())
+    request_focus(&app, plugin.as_deref(), keyboard == Some(true))
+}
+
+/// Whether the mouse is over the open focus view's window: the scene page's hover mode polls it
+/// to close the view once the mouse has left it and its orb (#392). A yes or no, never where.
+#[tauri::command]
+pub fn scene_pointer(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    scene_label(&window)?;
+    let Some(w) = focus_label(&app).and_then(|l| app.get_webview_window(&l)) else {
+        return Ok(false);
+    };
+    let (Ok(at), Ok(pos), Ok(size)) = (app.cursor_position(), w.outer_position(), w.outer_size())
+    else {
+        return Ok(false);
+    };
+    let (x, y) = (f64::from(pos.x), f64::from(pos.y));
+    Ok(at.x >= x
+        && at.y >= y
+        && at.x < x + f64::from(size.width)
+        && at.y < y + f64::from(size.height))
 }
 
 /// Enters the gate on a hub page, or leaves (`page: null`).

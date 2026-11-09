@@ -334,7 +334,9 @@ pub(crate) fn open_widget(
 ) -> Result<(), String> {
     let label = format!("{WIDGET_PREFIX}{plugin}");
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
-    let url = WebviewUrl::App(format!("widget.html#/{plugin}").into());
+    // The focus view is the same page in its focus view: expanded, a close control, no pin (#392).
+    let view = if owner.is_some() { "?view=focus" } else { "" };
+    let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
     let mut b = builder(app, &label, url, Some((core, &minted.token)));
     if let Some(owner) = owner {
         b = b.parent(owner).map_err(|e| e.to_string())?;
@@ -588,6 +590,9 @@ fn layout_state(s: &State, label: &str) -> Value {
 #[tauri::command]
 pub fn widget_lock(app: AppHandle, window: WebviewWindow, locked: bool) -> Result<(), String> {
     let label = widget_label(&window)?;
+    if scene::focus_rect(&app, label).is_some() {
+        return Err("the focus view has no lock".into());
+    }
     let plugin = label.trim_start_matches(WIDGET_PREFIX).to_string();
     let core = {
         let mut s = state(&app);
@@ -711,7 +716,17 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
         None => move_to_place(app, w),
     }
     if !state(app).hidden {
-        win::subclass::show_no_activate(hwnd(w));
+        let h = hwnd(w);
+        win::subclass::show_no_activate(h);
+        // A focus view Enter asked for while the scene had the keyboard takes it (#392); every
+        // other widget window never does.
+        if scene::focus_takes_keys(app, w.label()) {
+            let _ = app.run_on_main_thread(move || {
+                if !win::focus::force_foreground(h) {
+                    warn!("the focus view could not take the keyboard");
+                }
+            });
+        }
     }
 }
 

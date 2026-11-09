@@ -98,6 +98,7 @@ fn main() {
             scene::scene_rects,
             scene::scene_ready,
             scene::scene_focus,
+            scene::scene_pointer,
             scene::scene_enter,
             scene::hub_leave
         ])
