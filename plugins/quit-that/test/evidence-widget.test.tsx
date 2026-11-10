@@ -8,7 +8,14 @@ import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { checkIn, dashboard, evidence, reviewEvidence, type EvidenceItem } from '../contract.ts'
+import {
+  checkIn,
+  dashboard,
+  evidence,
+  importEvidence,
+  reviewEvidence,
+  type EvidenceItem,
+} from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 let client: CoreClient | undefined
@@ -106,6 +113,54 @@ describe('research in the widget', () => {
     const four = within(research).getByRole('listitem', { name: 'Example claim 4.' })
     expect(within(four).getByText(`${odd.title} (2021)`)).toBeTruthy()
     expect(within(four).queryByRole('link')).toBeNull()
+  })
+
+  it('imports a research file: sends its items, says what happened, and lists the new proposal', async () => {
+    let items: Item[] = []
+    const sent: unknown[][] = []
+    show(
+      new MockCore()
+        .handle(dashboard, board)
+        .handle(evidence, () => ({ habitId: HABIT.id, items }))
+        .handle(importEvidence, (input) => {
+          sent.push(input.items)
+          items = [finding(5, 'proposed')]
+          return { added: 1, skipped: 1, refused: [{ index: 2, reason: 'not https' }] }
+        }),
+    )
+    const research = await openSettings()
+    const file = { items: [{ claim: 'Example claim 5.' }, { claim: 'Example claim 6.' }, {}] }
+    const picked = new File([JSON.stringify(file)], 'research.json', { type: 'application/json' })
+    await userEvent.upload(within(research).getByLabelText(/Import a research file/), picked)
+
+    expect(await within(research).findByRole('status')).toHaveProperty(
+      'textContent',
+      'Added 1, skipped 1 (already there), refused 1.',
+    )
+    expect(within(research).getByText('Item 3: not https')).toBeTruthy()
+    expect(sent).toEqual([file.items])
+    expect(await within(research).findByRole('listitem', { name: 'Example claim 5.' })).toBeTruthy()
+  })
+
+  it('refuses a file that is not JSON, or has no items, and sends nothing', async () => {
+    let calls = 0
+    show(
+      new MockCore()
+        .handle(dashboard, board)
+        .handle(evidence, () => ({ habitId: HABIT.id, items: [] }))
+        .handle(importEvidence, () => {
+          calls += 1
+          return { added: 0, skipped: 0, refused: [] }
+        }),
+    )
+    const research = await openSettings()
+    const input = within(research).getByLabelText(/Import a research file/)
+    const json = (text: string) => new File([text], 'research.json', { type: 'application/json' })
+    await userEvent.upload(input, json('not json at all'))
+    expect(await within(research).findByText("That file isn't JSON.")).toBeTruthy()
+    await userEvent.upload(input, json('{ "items": [] }'))
+    expect(await within(research).findByText('That file has no items.')).toBeTruthy()
+    expect(calls).toBe(0)
   })
 
   it('says when nothing is imported yet', async () => {
