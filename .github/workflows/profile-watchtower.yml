@@ -16,6 +16,9 @@ jobs:
   publish:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check out public profile
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,6 +28,10 @@ jobs:
           path: public-profile
           ssh-key: ${{ secrets.PROFILE_PUBLISH_KEY }}
           persist-credentials: true
+      - name: Find Git Bash on Windows
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
       - name: Refresh the board from private milestones
         working-directory: public-profile
         run: node scripts/update-outcomes.mjs
