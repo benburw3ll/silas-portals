@@ -123,6 +123,18 @@ impl Core {
         }
     }
 
+    /// The names of the tokens core holds now, such as `window:hub` (the self-test: a closed
+    /// window's token is gone).
+    pub fn token_names(&self) -> Result<Vec<String>, String> {
+        let v = self.call("GET", "/v1/auth/tokens", None, 200)?;
+        Ok(v["tokens"]
+            .as_array()
+            .ok_or("GET /v1/auth/tokens: no list")?
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(String::from))
+            .collect())
+    }
+
     pub fn revoke(&self, id: &str) -> Result<(), String> {
         self.call("DELETE", &format!("/v1/auth/tokens/{id}"), None, 204)
             .map(|_| ())
