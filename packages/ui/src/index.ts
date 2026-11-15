@@ -69,10 +69,13 @@ export {
 export {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  useWidgetPage,
   WidgetCloseContext,
   WidgetFrame,
+  WidgetPageContext,
   type CompactLine,
   type WidgetFrameProps,
+  type WidgetPage,
 } from './components/WidgetFrame.tsx'
 export {
   ACCENTS,

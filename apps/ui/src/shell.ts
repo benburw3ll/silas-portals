@@ -64,6 +64,19 @@ export function startDrag(): void {
   })
 }
 
+/**
+ * Asks the shell to move this focus view onto the hub screen as the portal's page (`on`), or back
+ * into the ring (#468); the shell answers with the new place (widget/focus.ts, PLACE_EVENT).
+ * Whether a shell took the request: outside the app there is none, and the page moves itself.
+ */
+export function moveToPage(on: boolean): boolean {
+  if (!isTauri()) return false
+  invoke('widget_page', { on }).catch((err: unknown) => {
+    console.error('The shell could not move this view', err)
+  })
+  return true
+}
+
 /** Keeps the widget window the size of `el`, in CSS pixels. Returns a function that stops. */
 export function fitWindowTo(el: HTMLElement): () => void {
   if (!isTauri()) {

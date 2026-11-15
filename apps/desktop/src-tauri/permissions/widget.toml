@@ -1,0 +1,8 @@
+# A widget window's shell command added after build.rs's list (windows.rs), written by hand for
+# the same reason as scene.toml: a changed build script is a freshly compiled binary, which
+# Application Control on the owner's PC refuses (os error 4551). capabilities/widget.json grants it.
+
+[[permission]]
+identifier = "allow-widget-page"
+description = "Enables the widget_page command: the scene's open focus view moves itself between the ring and the hub screen (#468)."
+commands.allow = ["widget_page"]

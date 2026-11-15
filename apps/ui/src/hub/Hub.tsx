@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
+import plate from '../screen.module.css'
 import styles from './Hub.module.css'
 import { INBOX } from './Inbox.tsx'
 import { SettingsPage } from './SettingsPage.tsx'
@@ -127,7 +128,10 @@ export function Hub({ scene = false }: { scene?: boolean }) {
   }, [scene])
   const { Page } = PAGES[page]
   return (
-    <div className={styles.hub} data-scene={scene ? '' : undefined}>
+    <div
+      className={scene ? `${styles.hub} ${plate.plate} ${plate.scroll}` : styles.hub}
+      data-scene={scene ? '' : undefined}
+    >
       <header className={styles.top}>
         {scene ? (
           <h1 className={styles.brand}>{SCENE_HEADING}</h1>

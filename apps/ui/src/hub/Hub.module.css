@@ -467,22 +467,14 @@
 }
 
 /* On the hub screen (ADR-0031, hub.html#/<page>?scene=1): the shell opens the window as a
-   rectangle beside the gate, transparent and undecorated, so the page is an opaque plate that
-   fills it, in the scene's iron and brass (the gate's controls, the labels and the collection,
-   apps/ui/src/scene/Scene.module.css; no design token is opaque). Inside it the plain hub: the
-   header in one row (heading, navigation, build, close control) and the pages in its layout,
-   scrolling under the header. */
+   rectangle beside the gate, so the page is an opaque plate that fills it, with the thin scroll
+   bar, both shared with a portal's page (../screen.module.css, plate and scroll, #468). Inside
+   it the plain hub: the header in one row (heading, navigation, build, close control) and the
+   pages in its layout, scrolling under the header. */
 .hub[data-scene] {
-  --scene-iron: #18141d;
-  --scene-brass: rgb(168 131 74 / 0.55);
-
-  box-sizing: border-box;
   height: 100vh;
   min-height: 0;
   overflow-y: auto;
-  border: 1px solid var(--scene-brass);
-  border-radius: 4px;
-  background: var(--scene-iron);
 }
 
 .hub[data-scene] .top {

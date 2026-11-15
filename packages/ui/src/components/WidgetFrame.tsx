@@ -37,6 +37,11 @@ export interface WidgetFrameProps {
   width?: number
   /** Shows a close control in the header (the scene's focus view, #392). */
   onClose?: () => void
+  /**
+   * On the portal's page (#468): `wide` gives the body the page's full width; left out, the body
+   * sits in a centred column at most 720 px wide. Read `useWidgetPage().page` to lay it out.
+   */
+  page?: 'wide' | undefined
   className?: string
   children: ReactNode
 }
@@ -46,6 +51,25 @@ export interface WidgetFrameProps {
  * frame shows the control without the widget passing `onClose`.
  */
 export const WidgetCloseContext = createContext<(() => void) | null>(null)
+
+/**
+ * Where the scene's focus view is (#468): `page` while the body is popped out onto the hub
+ * screen as the portal's page. The focus view supplies the two moves, and the frame draws a
+ * control for the one that applies: `popOut` ("Open the full page") in the ring or the stage,
+ * `popIn` ("Back to the ring") on the page. Window mode and the compact widget supply neither.
+ */
+export interface WidgetPage {
+  page: boolean
+  popOut?: () => void
+  popIn?: () => void
+}
+
+export const WidgetPageContext = createContext<WidgetPage>({ page: false })
+
+/** Whether this body is on the portal's page, and the moves the frame's controls make. */
+export function useWidgetPage(): WidgetPage {
+  return useContext(WidgetPageContext)
+}
 
 /** Controls inside the header keep their clicks; a drag starts anywhere else on it. */
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"], [role="switch"]'
@@ -66,12 +90,22 @@ export function WidgetFrame({
   compact,
   width,
   onClose,
+  page,
   className,
   children,
 }: WidgetFrameProps) {
   const chrome = useContext(WidgetChromeContext)
   const given = useContext(WidgetCloseContext)
   const close = onClose ?? given
+  const onPage = useWidgetPage()
+  // The focus view's move (#468): out to the portal's page, or back in, when it supplies one.
+  const moveTo = onPage.page ? onPage.popIn : onPage.popOut
+  const move =
+    moveTo === undefined
+      ? undefined
+      : onPage.page
+        ? { label: 'Back to the ring', glyph: '↙', onClick: moveTo }
+        : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
   const fold = useContext(WidgetCompactContext)
   const editing = chrome?.editing === true
   const movable = chrome !== null && (editing || !chrome.locked)
@@ -94,7 +128,7 @@ export function WidgetFrame({
   const state = compact === undefined ? subtitle : compact.state
   const status = compact === undefined ? undefined : subtitle
   return (
-    <div data-wb-family={family} className={cx(styles.frame, className)}>
+    <div data-wb-family={family} data-wb-page={page} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
         {/* The width is the content's, as in v0.1, so padding never squeezes the layout. */}
         <div style={width === undefined ? undefined : { width }}>
@@ -149,6 +183,17 @@ export function WidgetFrame({
                   {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
                 </div>
                 {actions !== undefined && <div className={styles.actions}>{actions}</div>}
+                {move !== undefined && (
+                  <button
+                    type="button"
+                    className={styles.close}
+                    aria-label={move.label}
+                    title={move.label}
+                    onClick={move.onClick}
+                  >
+                    <span aria-hidden>{move.glyph}</span>
+                  </button>
+                )}
                 {close !== null && (
                   <button
                     type="button"

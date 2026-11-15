@@ -15,8 +15,9 @@ import {
   RING_BODY_WIDTH,
   RING_BOX,
   RING_CHROME_WIDTH,
+  PAGE_COLUMN,
+  PLACE_EVENT,
   RING_INSIDE,
-  STAGE_EVENT,
   viewOf,
 } from './focus.ts'
 
@@ -37,21 +38,26 @@ function client() {
 
 describe('the focus view (#392)', () => {
   it('reads the view from the hash', () => {
-    expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false, ring: false })
+    expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false, place: null })
     expect(viewOf('#/zorbulon?view=focus')).toEqual({
       plugin: 'zorbulon',
       focus: true,
-      ring: false,
+      place: 'stage',
     })
     expect(viewOf('#/zorbulon?view=focus&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: true,
-      ring: true,
+      place: 'ring',
+    })
+    expect(viewOf('#/zorbulon?view=focus&place=page')).toEqual({
+      plugin: 'zorbulon',
+      focus: true,
+      place: 'page',
     })
     expect(viewOf('#/zorbulon?view=other&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: false,
-      ring: false,
+      place: null,
     })
   })
 
@@ -61,7 +67,13 @@ describe('the focus view (#392)', () => {
     expect(LIVE_VIEW_WIDTH + RING_CHROME_WIDTH).toBeGreaterThan(box)
   })
 
-  it.each(Object.keys(WIDGETS).flatMap((id) => [[id, 'stage'] as const, [id, 'ring'] as const]))(
+  it.each(
+    Object.keys(WIDGETS).flatMap((id) => [
+      [id, 'stage'] as const,
+      [id, 'ring'] as const,
+      [id, 'page'] as const,
+    ]),
+  )(
     'shows %s expanded in the %s, with a close control, no compact line, no pin, within its width',
     async (id, place) => {
       vi.stubGlobal('matchMedia', () => ({
@@ -76,7 +88,7 @@ describe('the focus view (#392)', () => {
       document.body.append(root)
       render(
         <CoreProvider client={client()} queryClient={createQueryClient()}>
-          <FocusChrome plugin={id} root={root} ring={place === 'ring'}>
+          <FocusChrome plugin={id} root={root} place={place}>
             <Widget />
           </FocusChrome>
         </CoreProvider>,
@@ -84,6 +96,15 @@ describe('the focus view (#392)', () => {
       )
       expect(await screen.findByRole('button', { name: /^Close / })).toBeTruthy()
       expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe(place)
+      // The body's title, and the move the place offers (#468): out to the page, or back in.
+      expect(root.querySelector('section h1')?.textContent).toBeTruthy()
+      const move = place === 'page' ? 'Back to the ring' : 'Open the full page'
+      expect(screen.getAllByRole('button', { name: move }).length).toBeGreaterThan(0)
+      expect(
+        screen.queryByRole('button', {
+          name: place === 'page' ? 'Open the full page' : 'Back to the ring',
+        }),
+      ).toBeNull()
       expect(document.querySelector('[data-wb-compact]')).toBeNull()
       expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
       // The keyboard lands on the body's heading.
@@ -93,7 +114,9 @@ describe('the focus view (#392)', () => {
       const [chrome, room] =
         place === 'ring'
           ? [RING_CHROME_WIDTH, RING_INSIDE * RING_BOX]
-          : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
+          : place === 'page'
+            ? [0, PAGE_COLUMN]
+            : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
       const widths = [...root.querySelectorAll<HTMLElement>('section > div[style]')].map((d) =>
         Number.parseFloat(d.style.width),
       )
@@ -102,23 +125,68 @@ describe('the focus view (#392)', () => {
     },
   )
 
-  it('moves to the stage layout when the shell says so, keeping the body', () => {
+  const zorbulon = (place: 'ring' | 'stage' | 'page') => {
     const root = document.createElement('div')
     document.body.append(root)
     render(
-      <FocusChrome plugin="zorbulon" root={root} ring>
+      <FocusChrome plugin="zorbulon" root={root} place={place}>
         <WidgetFrame family="glass" title="Zorbulon" width={300}>
           <input aria-label="Draft" defaultValue="kept" />
         </WidgetFrame>
       </FocusChrome>,
       { container: root },
     )
-    const draft = screen.getByLabelText<HTMLInputElement>('Draft')
+    return () => root.querySelector('[data-place]')?.getAttribute('data-place')
+  }
+  const shellSays = (place: string) => {
     act(() => {
-      window.dispatchEvent(new Event(STAGE_EVENT))
+      window.dispatchEvent(new CustomEvent(PLACE_EVENT, { detail: place }))
     })
-    expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('stage')
+  }
+
+  it('moves to the place the shell says, keeping the body', () => {
+    const at = zorbulon('ring')
+    const draft = screen.getByLabelText<HTMLInputElement>('Draft')
+    shellSays('stage')
+    expect(at()).toBe('stage')
+    shellSays('page')
+    expect(at()).toBe('page')
+    shellSays('zorbulon')
+    expect(at()).toBe('page')
+    shellSays('ring')
+    expect(at()).toBe('ring')
     expect(screen.getByLabelText('Draft')).toBe(draft)
+  })
+
+  it('pops out onto the page and back with the frame’s controls, keeping the body (#468)', () => {
+    // Outside the app there is no shell: the page moves itself.
+    const at = zorbulon('ring')
+    const draft = screen.getByLabelText<HTMLInputElement>('Draft')
+    fireEvent.change(draft, { target: { value: 'Habit A' } })
+    expect(screen.queryByRole('button', { name: 'Back to the ring' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
+    expect(at()).toBe('page')
+    // The page is the hub screen's plate, and the close control stays.
+    expect(screen.getByRole('button', { name: 'Close Zorbulon' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open the full page' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the ring' }))
+    expect(at()).toBe('ring')
+    expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
+    expect(draft.value).toBe('Habit A')
+  })
+
+  it('draws the page as the hub screen’s plate with a centred column (#468)', async () => {
+    const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
+    const at = css.indexOf(".place[data-place='page'] .measure {")
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(css.slice(at, css.indexOf('}', at))).toMatch(
+      new RegExp(`max-width: ${String(PAGE_COLUMN)}px`),
+    )
+    expect(css).toMatch(/\.measure:has\(\[data-wb-page='wide'\]\)/)
+    const shared = await readFile(join(import.meta.dirname, '..', 'screen.module.css'), 'utf8')
+    expect(shared).toMatch(/\.plate \{[^}]*background: var\(--scene-iron\)/)
+    expect(shared).toMatch(/\.scroll::-webkit-scrollbar \{/)
+    expect(shared).not.toMatch(/scrollbar-(width|color):/)
   })
 
   it('draws the ring as one opaque sheet, the bar in a gutter, the close control in the box (#471)', async () => {
@@ -141,7 +209,7 @@ describe('the focus view (#392)', () => {
     const root = document.createElement('div')
     document.body.append(root)
     render(
-      <FocusChrome plugin="zorbulon" root={root} ring>
+      <FocusChrome plugin="zorbulon" root={root} place="ring">
         <WidgetFrame
           family="glass"
           title="Zorbulon"
