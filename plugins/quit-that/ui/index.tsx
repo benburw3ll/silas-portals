@@ -19,6 +19,7 @@ import {
   Sparkline,
   StaleBadge,
   Toggle,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
   type Tone,
@@ -65,6 +66,7 @@ import {
   VERDICT_LABEL,
 } from '../shared.ts'
 import { EvidenceLine, Research } from './evidence.tsx'
+import { Board } from './board.tsx'
 import { Graphs } from './graphs.tsx'
 
 type Data = z.output<(typeof dashboard)['output']>
@@ -302,11 +304,15 @@ export default function Widget() {
           tone: streak > 0 ? 'good' : 'neutral',
         }
   const daysOf = (id: string) => days.data?.habits.find((h) => h.habitId === id)?.days ?? []
+  // On the portal's page (#469) the body is the graphs board; in the ring a "Graphs" control asks
+  // the focus view for that page, and is left out where there is none (window mode).
+  const { page, popOut } = useWidgetPage()
   return (
     <WidgetFrame
       family="glass"
       title="Quit That"
       width={340}
+      page={page ? 'wide' : undefined}
       compact={compact}
       subtitle={
         data === undefined
@@ -329,66 +335,81 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {data?.habits.length === 0 && !adding && (
-        <Card>
-          <p style={{ margin: 0 }}>
-            Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
-            here, or send its name to the bot, before each one.
-          </p>
-        </Card>
-      )}
-      {(data !== undefined || query.error !== null) && (
-        <ul aria-label="Habits" style={list}>
-          {rows.map((r, i) => (
-            <li
-              key={r.habit.id}
-              style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
-            >
-              <HabitRow
-                data={r}
-                days={daysOf(r.habit.id)}
-                open={open === r.habit.id}
-                onToggle={() => {
-                  setOpen((o) => (o === r.habit.id ? null : r.habit.id))
-                  setOpened((ids) => new Set([...ids, r.habit.id]))
-                }}
-              />
-              {/* A card stays mounted once opened, so a check-in, its undo or unsaved
+      {page ? (
+        <Board habits={data === undefined ? null : rows.map((r) => r.habit)} />
+      ) : (
+        <>
+          {popOut !== undefined && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+              <Button aria-label="Graphs for every habit" onClick={popOut}>
+                Graphs
+              </Button>
+            </div>
+          )}
+          {data?.habits.length === 0 && !adding && (
+            <Card>
+              <p style={{ margin: 0 }}>
+                Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
+                here, or send its name to the bot, before each one.
+              </p>
+            </Card>
+          )}
+          {(data !== undefined || query.error !== null) && (
+            <ul aria-label="Habits" style={list}>
+              {rows.map((r, i) => (
+                <li
+                  key={r.habit.id}
+                  style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
+                >
+                  <HabitRow
+                    data={r}
+                    days={daysOf(r.habit.id)}
+                    open={open === r.habit.id}
+                    onToggle={() => {
+                      setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                      setOpened((ids) => new Set([...ids, r.habit.id]))
+                    }}
+                  />
+                  {/* A card stays mounted once opened, so a check-in, its undo or unsaved
                   settings survive opening another row; only the open one shows. */}
-              {opened.has(r.habit.id) && (
-                <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
-                  <HabitCard data={r} />
-                </div>
-              )}
-            </li>
-          ))}
-          <li
-            style={rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
-          >
-            <button
-              type="button"
-              aria-expanded={adding}
-              style={rowButton}
-              onClick={() => {
-                setAdding((a) => !a)
-              }}
-            >
-              <span style={tile} aria-hidden>
-                {adding ? '×' : '+'}
-              </span>
-              <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
-            </button>
-            {adding && (
-              <div style={{ padding: '0 6px 6px' }}>
-                <AddHabit
-                  onDone={() => {
-                    setAdding(false)
+                  {opened.has(r.habit.id) && (
+                    <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
+                      <HabitCard data={r} />
+                    </div>
+                  )}
+                </li>
+              ))}
+              <li
+                style={
+                  rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }
+                }
+              >
+                <button
+                  type="button"
+                  aria-expanded={adding}
+                  style={rowButton}
+                  onClick={() => {
+                    setAdding((a) => !a)
                   }}
-                />
-              </div>
-            )}
-          </li>
-        </ul>
+                >
+                  <span style={tile} aria-hidden>
+                    {adding ? '×' : '+'}
+                  </span>
+                  <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
+                </button>
+                {adding && (
+                  <div style={{ padding: '0 6px 6px' }}>
+                    <AddHabit
+                      onDone={() => {
+                        setAdding(false)
+                      }}
+                    />
+                  </div>
+                )}
+              </li>
+            </ul>
+          )}
+        </>
       )}
     </WidgetFrame>
   )
