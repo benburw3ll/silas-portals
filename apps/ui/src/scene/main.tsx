@@ -22,6 +22,7 @@ const RectsAnswer = z.object({
   gate: Box,
   entered: Box,
   orbs: z.array(Box),
+  labels: z.array(Box).optional(),
   slots: z.array(Box),
   focusOpen: z.string().nullable(),
   focusInRing: z.boolean().optional(),
