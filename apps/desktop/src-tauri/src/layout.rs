@@ -332,6 +332,10 @@ pub mod scene {
     /// The slot frame's width outside each slot: SCENE_FRAMES.slot.border in
     /// packages/ui/src/art/layers.ts, drawn outside the slot's box (parts.tsx, nineSlice).
     pub const SLOT_FRAME: f64 = 12.0;
+    /// The hub screen's smallest free area beside or above the orb zone, and its largest size
+    /// (ADR-0031, decision 1).
+    pub const SCREEN_MIN: (f64, f64) = (960.0, 600.0);
+    pub const SCREEN_MAX: (f64, f64) = (1440.0, 960.0);
 
     /// The designer's slot (w, h, left, top) and focus (w, h) shapes, section 4.
     struct Shapes {
@@ -371,7 +375,7 @@ pub mod scene {
     pub struct ScenePlan {
         pub gate: LRect,
         pub entered: LRect,
-        /// The square inside the entered ring that the in-gate hub takes.
+        /// The square inside the entered ring that a body in the ring takes (#436).
         pub interior: LRect,
         pub orbs: Vec<LRect>,
         /// Each orb's label, in the orbs' order (#465).
@@ -388,6 +392,9 @@ pub mod scene {
         /// every orb, label, slot and ring already. A body and the collection are never open
         /// together (scene.rs), so they never share it.
         pub collection: LRect,
+        /// The hub screen (ADR-0031): the hub's window opens here, not in the ring. It may
+        /// overlap the collection's place, since opening the hub closes the collection.
+        pub screen: LRect,
     }
 
     /// The slot rail along the top. Slots that don't fit side by side never wrap into the focus view
@@ -518,8 +525,51 @@ pub mod scene {
         (above, false)
     }
 
+    /// The hub screen (ADR-0031, decision 1): below the slot rail with 24 px of clearance and 24 px
+    /// inside the work area's other edges. The free area right of `zone` (the orb zone with its
+    /// labels) when it is at least SCREEN_MIN, bottom-aligned and flush beside the zone; else the
+    /// free area above the zone, flush with its left edge and 24 px above it; else the whole area
+    /// below the rail, where it covers the gate. At most SCREEN_MAX either way.
+    pub fn screen_rect(work: &LRect, zone: &LRect, rail_bottom: f64) -> LRect {
+        let top = rail_bottom.max(work.y) + SCENE_PAD;
+        let (left, right, bottom) = (
+            work.x + SCENE_PAD,
+            work.right() - SCENE_PAD,
+            work.bottom() - SCENE_PAD,
+        );
+        let fits = |w: f64, h: f64| w >= SCREEN_MIN.0 && h >= SCREEN_MIN.1;
+        let size = |w: f64, h: f64| (w.min(SCREEN_MAX.0).max(0.0), h.min(SCREEN_MAX.1).max(0.0));
+        let beside = zone.right() + SCENE_PAD;
+        if fits(right - beside, bottom - top) {
+            let (width, height) = size(right - beside, bottom - top);
+            return LRect {
+                x: beside,
+                y: bottom - height,
+                width,
+                height,
+            };
+        }
+        let over = zone.y - SCENE_PAD;
+        if fits(right - left, over - top) {
+            let (width, height) = size(right - left, over - top);
+            return LRect {
+                x: zone.x.min(right - width).max(left),
+                y: over - height,
+                width,
+                height,
+            };
+        }
+        let (width, height) = size(right - left, bottom - top);
+        LRect {
+            x: left,
+            y: bottom - height,
+            width,
+            height,
+        }
+    }
+
     /// The ring's inside at the cap: the square of INSIDE times the entered ring's diameter,
-    /// centred in it. The in-gate hub and a body opened in the ring both take it (#436).
+    /// centred in it. A body opened in the ring takes it (#436).
     pub fn inside_at_cap(entered: &LRect) -> LRect {
         let side = INSIDE * entered.width;
         LRect {
@@ -673,8 +723,12 @@ pub mod scene {
             focus,
             focus_right,
             collection: focus,
+            screen: focus,
         };
         plan.labels = label_rects(work, &plan);
+        let mut around = vec![plan.zone];
+        around.extend(plan.labels.iter().copied());
+        plan.screen = screen_rect(work, &bounding(&around), rail_bottom);
         plan
     }
 
@@ -755,8 +809,7 @@ pub mod scene {
         shapes
     }
 
-    /// The region of a window on the ring's inside (ADR-0030, decision 3: the in-gate hub, and a
-    /// body in the ring, #436): the ellipse filling the window.
+    /// The region of a body's window on the ring's inside (#436): the ellipse filling the window.
     pub fn ring_region(window: (i32, i32)) -> Shape {
         Shape::Ellipse(Rect {
             x: 0,
@@ -1245,6 +1298,79 @@ mod tests {
         }
     }
 
+    /// The orb zone with its labels, as the hub screen keeps clear of it.
+    fn zone_and_labels(s: &ScenePlan) -> Vec<LRect> {
+        let mut all = vec![s.zone];
+        all.extend(s.labels.iter().copied());
+        all
+    }
+
+    #[test]
+    fn the_hub_screen_stays_below_the_rail_inside_the_work_area_and_clear_where_there_is_room() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    for slots in [0, 3, 5] {
+                        let s = scene(wa, slots);
+                        let r = s.screen;
+                        let at = format!("{w}x{h} at {scale}, {bar:?}, {slots} slots: {r:?}");
+                        assert!(r.inside(&wa), "{at} leaves {wa:?}");
+                        assert!(r.width <= 1440.0 && r.height <= 960.0, "{at}");
+                        let rail = s.slots.iter().map(LRect::bottom).fold(wa.y, f64::max);
+                        assert!(r.y >= rail + 24.0, "{at}");
+                        for slot in &s.slots {
+                            assert!(!r.intersects(&slot.grown(SLOT_FRAME)), "{at}");
+                        }
+                        // Over the zone only when neither free area holds the smallest screen.
+                        let around = zone_and_labels(&s);
+                        if around.iter().any(|z| r.intersects(z)) {
+                            let b = around.iter().fold(s.zone, |a, z| LRect {
+                                x: a.x.min(z.x),
+                                y: a.y.min(z.y),
+                                width: a.right().max(z.right()) - a.x.min(z.x),
+                                height: a.bottom().max(z.bottom()) - a.y.min(z.y),
+                            });
+                            let beside = wa.right() - 24.0 - (b.right() + 24.0);
+                            let tall = wa.bottom() - 24.0 - (rail + 24.0);
+                            let above = b.y - 24.0 - (rail + 24.0);
+                            assert!(!(beside >= 960.0 && tall >= 600.0), "{at}: room beside");
+                            assert!(
+                                !(wa.width - 48.0 >= 960.0 && above >= 600.0),
+                                "{at}: room above"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hub_screen_is_full_size_beside_the_gate_on_landscape_and_above_it_on_portrait() {
+        let l = scene(landscape(), 3);
+        assert_eq!([l.screen.width, l.screen.height], [1440.0, 960.0]);
+        assert_eq!(l.screen.bottom(), landscape().height - 24.0);
+        assert!(l.screen.x >= l.zone.right() + 24.0);
+        let p = scene(portrait(), 3);
+        assert_eq!([p.screen.width, p.screen.height], [1392.0, 960.0]);
+        assert!(p.screen.bottom() <= p.zone.y - 24.0);
+        for s in [&l, &p] {
+            assert!(zone_and_labels(s).iter().all(|z| !s.screen.intersects(z)));
+        }
+    }
+
+    #[test]
+    fn on_a_small_work_area_the_hub_screen_takes_the_area_below_the_rail_over_the_gate() {
+        let wa = work_area((SHORT_PX.0, SHORT_PX.1), 1.5, Bar::Bottom);
+        let s = scene(wa, 3);
+        assert!(s.screen.intersects(&s.gate));
+        assert_eq!(s.screen.x, wa.x + 24.0);
+        assert_eq!(s.screen.width, wa.width - 48.0);
+        assert_eq!(s.screen.y, 160.0 + 24.0);
+        assert_eq!(s.screen.bottom(), wa.bottom() - 24.0);
+    }
+
     /// A monitor of `px` at `scale` whose work area loses a 48 logical px taskbar on one side.
     fn monitor(
         key: &str,
@@ -1297,7 +1423,10 @@ mod tests {
                 for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
                     let m = monitor("zorbulon", true, -1920, (w as i32, h as i32), scale, bar);
                     let s = scene(scene_work(&m), 3);
-                    for r in [s.zone, s.focus, s.interior].iter().chain(&s.slots) {
+                    for r in [s.zone, s.focus, s.interior, s.screen]
+                        .iter()
+                        .chain(&s.slots)
+                    {
                         let p = scene_physical(&m, r);
                         assert!(
                             p.x >= m.work.x

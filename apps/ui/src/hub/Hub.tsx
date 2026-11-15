@@ -78,14 +78,14 @@ const pageFromHash = (): PageId => {
   return Object.hasOwn(PAGES, id) ? (id as PageId) : 'widgets'
 }
 
-/** The in-gate hub's name for the place (#393); the word "hub" stays everywhere else. */
+/** The scene's hub's name for the place (#393); the word "hub" stays everywhere else. */
 export const SCENE_HEADING = 'Overlord Watchtower'
 
-/** `hub.html#/<page>?scene=1`: the hub opened inside the scene's gate (ADR-0030, #393). */
+/** `hub.html#/<page>?scene=1`: the hub opened from the gate on the hub screen (ADR-0031). */
 export const sceneFromHash = (hash: string): boolean =>
   new URLSearchParams(hash.replace(/^[^?]*\??/, '')).get('scene') === '1'
 
-/** Leaves the gate: the shell closes the in-gate hub; outside the app, the scene page's window. */
+/** Leaves the hub screen: the shell closes the scene's hub; outside the app, this window. */
 function leave() {
   if (!isTauri()) {
     if (window.opener !== null) window.close()
@@ -108,7 +108,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       window.removeEventListener('hashchange', onHash)
     }
   }, [])
-  // Inside the gate: the focus starts on the navigation, and Escape anywhere leaves.
+  // On the hub screen: the focus starts on the navigation, and Escape anywhere leaves.
   useEffect(() => {
     if (!scene) return
     nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
@@ -134,11 +134,6 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         ) : (
           <span className={styles.brand}>Silas Portals</span>
         )}
-        {scene && (
-          <button type="button" className={styles.leave} onClick={leave} aria-label="Leave the hub">
-            ×
-          </button>
-        )}
         <nav ref={nav} className={styles.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a
@@ -152,10 +147,15 @@ export function Hub({ scene = false }: { scene?: boolean }) {
           ))}
         </nav>
         <Build />
+        {scene && (
+          <button type="button" className={styles.leave} onClick={leave} aria-label="Leave the hub">
+            ×
+          </button>
+        )}
       </header>
       <TelegramNotice />
       <main
-        className={page === 'gallery' && !scene ? undefined : styles.main}
+        className={page === 'gallery' ? undefined : styles.main}
         data-wb-family="glass"
       >
         <Page />

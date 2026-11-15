@@ -117,7 +117,7 @@ for (const [synthetic, portal] of [
             })),
             slots: detail,
             focusOpen: null,
-            inGate: false,
+            hubOpen: false,
           }
           window.dispatchEvent(new CustomEvent('wb:scene', { detail: all }))
         }, rects)
@@ -202,7 +202,7 @@ test('a still in a glance slot draws its image under the served policy', async (
     await expect(async () => {
       await page.evaluate((slots) => {
         const gate = { x: 0, y: 200, width: 620, height: 620 }
-        const detail = { gate, entered: gate, orbs: [], slots, focusOpen: null, inGate: false }
+        const detail = { gate, entered: gate, orbs: [], slots, focusOpen: null, hubOpen: false }
         window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
       }, rects)
       await expect(slot).toBeVisible({ timeout: 500 })
@@ -418,7 +418,7 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
       orbs: [box(20, 120, 72), box(120, 40, 72)],
       slots: [],
       focusOpen: null,
-      inGate: false,
+      hubOpen: false,
     }
     window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
   })
@@ -447,7 +447,7 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
       )
       const [gate, entered] = [box(96, 200, 400), box(96, 156, 444)]
       const detail = { gate, entered, orbs, slots: [], focusOpen, focusInRing: focusOpen !== null }
-      window.dispatchEvent(new CustomEvent('wb:scene', { detail: { ...detail, inGate: false } }))
+      window.dispatchEvent(new CustomEvent('wb:scene', { detail: { ...detail, hubOpen: false } }))
     }, open)
   await rects(null)
   await expect(gate).toHaveAttribute('data-entered', 'false')
@@ -504,7 +504,7 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
   expect((await gate.boundingBox())?.width).toBe(400)
 })
 
-test('the gate opens the hub inside it, every page works, and Escape leaves to the same belt (#393)', async ({
+test('the gate opens the hub on its own screen, every page works, and Escape or the close control leaves (ADR-0031)', async ({
   page,
   context,
 }) => {
@@ -546,7 +546,7 @@ test('the gate opens the hub inside it, every page works, and Escape leaves to t
         const orbRects = Array.from({ length: n }, (_, i) => box(20 + i * 80, 120, 72, 72))
         const detail = { gate, entered: gate, orbs: orbRects, slots: slotRects }
         window.dispatchEvent(
-          new CustomEvent('wb:scene', { detail: { ...detail, focusOpen: null, inGate: false } }),
+          new CustomEvent('wb:scene', { detail: { ...detail, focusOpen: null, hubOpen: false } }),
         )
       }, before)
       await expect(page.locator('[data-slot="1"]')).toContainText('Polish the Zorbulon', {
@@ -556,11 +556,19 @@ test('the gate opens the hub inside it, every page works, and Escape leaves to t
     await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
   }
   await slots()
-  // Outside the app the scene opens the in-gate hub's page in a window of its own.
+  // Outside the app the scene opens the hub screen's page in a window of its own.
   await page.keyboard.press('Tab')
   const [hub] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')])
   expect(new URL(hub.url()).hash).toBe('#/widgets?scene=1')
   await expect(hub.getByRole('heading', { name: 'Overlord Watchtower' })).toBeVisible()
+  // A rectangular, opaque panel with the pages in the plain hub's layout, not a circle's column.
+  const panel = await hub.locator('[data-scene]').evaluate((el) => {
+    const s = getComputedStyle(el)
+    return { radius: s.borderRadius, bg: s.backgroundColor, padding: s.paddingTop }
+  })
+  expect(panel.radius).not.toBe('50%')
+  expect(panel.bg).toMatch(/^rgb\(/)
+  expect(panel.padding).toBe('0px')
   const nav = hub.getByRole('navigation', { name: 'Hub pages' })
   // The keyboard lands on the hub's navigation.
   await expect(nav.getByRole('link', { name: 'Widgets' })).toBeFocused()
@@ -582,6 +590,15 @@ test('the gate opens the hub inside it, every page works, and Escape leaves to t
   await expect(orbs).toHaveCount(before)
   await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
   await slots()
+  // Opened again by its control, the close control leaves too.
+  const [again] = await Promise.all([
+    context.waitForEvent('page'),
+    page.getByRole('button', { name: 'Open the hub' }).click(),
+  ])
+  const shut = again.waitForEvent('close')
+  await again.getByRole('button', { name: 'Leave the hub' }).click()
+  await shut
+  await expect(orbs).toHaveCount(before)
 })
 
 test('an unknown widget says so', async ({ page }) => {

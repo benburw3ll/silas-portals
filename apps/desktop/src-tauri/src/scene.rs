@@ -5,10 +5,10 @@
 //   a token with the single scope `scene`. Only its window region takes clicks (win/region.rs):
 //   on these windows a transparent pixel never passes a click through to the desktop;
 // - one focus window at most: a widget window (windows.rs, open_widget) under `plugin:<id>`, owned
-//   by the scene window so Win32 keeps it above the scene, placed inside the ring the way the
-//   in-gate hub is (#436), or at the focus rect (the outside stage) for a body too wide for it;
-// - the in-gate hub: the hub's page and an `admin` token in a window owned by the scene window,
-//   shaped to the ring's inside, closed when the owner leaves.
+//   by the scene window so Win32 keeps it above the scene, placed inside the ring (#436), or at
+//   the focus rect (the outside stage) for a body too wide for it;
+// - the scene's hub: the hub's page and an `admin` token in a window owned by the scene window,
+//   on the hub screen (a rectangle beside the gate, ADR-0031), closed when the owner leaves.
 // The scene page asks for them through the commands at the bottom (capabilities/scene.json),
 // each checked against the calling window's label. The geometry is layout::scene's; this module
 // applies it. The scene lives on the gate monitor, else the primary (an unplugged gate monitor),
@@ -39,7 +39,7 @@ pub const FELL_BACK_LINE: &str = "Scene unavailable: showing widgets";
 const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Two renderer failures within this fall back.
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
-/// The in-gate hub shows once its page has loaded, or after this anyway.
+/// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
 /// The smallest place the collection opens in (logical px): its preview column, two tile columns
 /// and a few rows (Collection.tsx).
@@ -74,12 +74,12 @@ struct State {
     focus_ring: bool,
     /// The body in the ring is on its way to the stage (claim_stage): one move, one thread.
     staging: bool,
-    /// The in-gate hub is open; true in its fallback form (the whole work area).
-    in_gate: Option<bool>,
-    /// The in-gate hub was entered from the keyboard while the scene had it, so it takes the
+    /// The scene's hub is open on the hub screen (ADR-0031).
+    hub: bool,
+    /// The scene's hub was entered from the keyboard while the scene had it, so it takes the
     /// keyboard when shown (#393), and gives it back to the scene when it leaves with it.
     hub_keys: bool,
-    /// The in-gate hub took the keyboard when shown.
+    /// The scene's hub took the keyboard when shown.
     hub_keys_held: bool,
     /// The collection ("All portals", #466) is open in the outside stage's place. One thing is
     /// open at a time: opening it closes a body and leaves the hub; a body or an entry closes it.
@@ -93,7 +93,7 @@ struct State {
     crashes: Vec<Instant>,
 }
 
-/// Opening and closing the focus view and the in-gate hub, one request at a time.
+/// Opening and closing the focus view and the scene's hub, one request at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 /// Opening, reopening, falling back and core going: one at a time, so two never race for the
 /// `scene` label. Taken by the public entry points only, never twice on one thread.
@@ -129,8 +129,9 @@ pub fn on(app: &AppHandle) -> bool {
     state(app).on
 }
 
-pub fn hub_in_gate(app: &AppHandle) -> bool {
-    state(app).in_gate.is_some()
+/// The scene's hub is open (not the plain hub window the tray opens).
+pub fn hub_open(app: &AppHandle) -> bool {
+    state(app).hub
 }
 
 /// core_ready closes every window: none of the scene's is open any more.
@@ -140,16 +141,16 @@ pub fn forget_windows(app: &AppHandle) {
     s.focus = None;
     s.focus_keys = false;
     s.focus_ring = false;
-    s.in_gate = None;
+    s.hub = false;
     s.collection = false;
 }
 
-/// The scene window and the in-gate hub (the hotkey shows and hides them with the widgets; the
+/// The scene window and the scene's hub (the hotkey shows and hides them with the widgets; the
 /// focus view is a widget window, so it is among those).
 pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
-    let in_gate = hub_in_gate(app);
+    let hub = hub_open(app);
     let mut ws: Vec<WebviewWindow> = app.get_webview_window(SCENE).into_iter().collect();
-    if in_gate {
+    if hub {
         ws.extend(app.get_webview_window(HUB));
     }
     ws
@@ -253,29 +254,24 @@ fn rects(s: &State) -> Value {
         "focusSide": if p.focus_right { "right" } else { "above" },
         "focusOpen": s.focus,
         "focusInRing": s.focus.is_some() && s.focus_ring,
-        "inGate": s.in_gate.is_some(),
+        "hubOpen": s.hub,
         "collection": rect(&p.collection),
         "collectionOpen": s.collection,
+        "screen": rect(&p.screen),
     })
 }
 
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
 /// over the work area with its region, the focus view on the ring's inside or at the focus rect,
-/// the in-gate hub on the ring's inside, and tells the page. Not on the main thread.
+/// the scene's hub on the hub screen, and tells the page. Not on the main thread.
 pub fn apply(app: &AppHandle) {
-    let (settings, entered, focus, ring, collection) = {
+    let (settings, hub, focus, ring, collection) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
             settings.gate_monitor = gate.clone();
         }
-        (
-            settings,
-            s.in_gate,
-            s.focus.clone(),
-            s.focus_ring,
-            s.collection,
-        )
+        (settings, s.hub, s.focus.clone(), s.focus_ring, s.collection)
     };
     let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
         warn!("no monitor to place the scene on");
@@ -294,8 +290,9 @@ pub fn apply(app: &AppHandle) {
         m.work.width.max(1) as u32,
         m.work.height.max(1) as u32,
     ));
-    // A body in the ring swells it as the hub does; only one in the stage needs the stage's frame.
-    let inside = entered.is_some() || (focus.is_some() && ring);
+    // Only a body in the ring swells it (the hub has its own screen, ADR-0031); only one in the
+    // stage needs the stage's frame.
+    let inside = focus.is_some() && ring;
     let shapes = geo::scene_region(&m, &plan, inside, focus.is_some() && !ring, collection);
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
@@ -321,8 +318,8 @@ pub fn apply(app: &AppHandle) {
             let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
         }
     }
-    if let (Some(fallback), Some(hub)) = (entered, app.get_webview_window(HUB)) {
-        place_hub(app, &hub, &m, &plan, fallback);
+    if let Some(w) = app.get_webview_window(HUB).filter(|_| hub) {
+        place_hub(app, &w, &m, &plan);
     }
 }
 
@@ -354,7 +351,7 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
         s.on = true;
         s.focus = None;
         s.focus_ring = false;
-        s.in_gate = None;
+        s.hub = false;
         s.instance += 1;
         s.instance
     };
@@ -417,20 +414,20 @@ fn watch_ready(app: &AppHandle, instance: u64) {
     });
 }
 
-/// Closes every scene window: the focus view, the in-gate hub, then the scene window.
+/// Closes every scene window: the focus view, the scene's hub, then the scene window.
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
-    let in_gate = {
+    let hub = {
         let mut s = state(app);
         // A reopened page starts with the collection closed (#466).
         s.collection = false;
-        s.in_gate.take()
+        std::mem::take(&mut s.hub)
     };
     let mut ws: Vec<WebviewWindow> = focus_label(app)
         .and_then(|l| app.get_webview_window(&l))
         .into_iter()
         .collect();
-    if in_gate.is_some() {
+    if hub {
         ws.extend(app.get_webview_window(HUB));
     }
     ws.extend(app.get_webview_window(SCENE));
@@ -514,7 +511,7 @@ pub fn renderer_failed(app: &AppHandle) -> bool {
     twice
 }
 
-/// Core is down (windows.rs, core_gone, on the core thread): the focus view and the in-gate hub
+/// Core is down (windows.rs, core_gone, on the core thread): the focus view and the scene's hub
 /// close, and the scene window shows the fallback page in the gate's rect.
 pub fn core_gone(app: &AppHandle) {
     let _life = life();
@@ -673,14 +670,9 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the in-gate hub on a hub page, inside the ring (or over the work area for a page in its
-/// fallback form), or leaves (None). Not on the main thread.
-pub fn enter(
-    app: &AppHandle,
-    page: Option<&str>,
-    fallback: bool,
-    keyboard: bool,
-) -> Result<(), String> {
+/// Opens the scene's hub on a hub page, on the hub screen (ADR-0031), or leaves (None). Not on
+/// the main thread.
+pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let Some(page) = page else {
         leave(app);
@@ -692,12 +684,12 @@ pub fn enter(
     if !on(app) {
         return Err("the scene is not open".into());
     }
-    if app.get_webview_window(HUB).is_some() && !hub_in_gate(app) {
+    if app.get_webview_window(HUB).is_some() && !hub_open(app) {
         return Err("the hub is open in its own window".into());
     }
     // An entry closes the collection (#466), applied with the rest below.
     state(app).collection = false;
-    // The hub and a body never share the ring: the body closes first (#436).
+    // The hub and a body never show together: the body closes first (#436, ADR-0031).
     close_focus(app).inspect_err(|_| apply(app))?;
     leave(app);
     let keys = keyboard && has_foreground(app.get_webview_window(SCENE));
@@ -711,7 +703,7 @@ pub fn enter(
         .get_webview_window(SCENE)
         .ok_or_else(|| fail("no scene window".into()))?;
     let minted = core.mint("window:hub", &["admin"]).map_err(fail)?;
-    // The interior mode (#393): the same pages, one column inside the ring.
+    // The scene's mode (#393): the plain hub's pages on an opaque panel, with a close control.
     let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
         .title("Silas Portals")
@@ -733,21 +725,21 @@ pub fn enter(
         .map_err(|e| fail(e.to_string()))?;
     {
         let mut s = state(app);
-        s.in_gate = Some(fallback);
+        s.hub = true;
         s.hub_keys = keys;
         s.hub_keys_held = false;
     }
     windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
-        warn!("in-gate hub: could not pin it to the desktop");
+        warn!("scene hub: could not pin it to the desktop");
     }
     windows::reload_on_crash(&w);
     // Clicking the desktop (or any other app) leaves, once the owner has clicked into it.
     let a = app.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::Focused(false) = e
-            && hub_in_gate(&a)
+            && hub_open(&a)
         {
             let a = a.clone();
             thread::spawn(move || leave_in_turn(&a));
@@ -761,7 +753,7 @@ pub fn enter(
             show_hub(&a, &w);
         }
     });
-    info!("scene: entered the gate on {page}");
+    info!("scene: the hub screen opened on {page}");
     Ok(())
 }
 
@@ -771,7 +763,7 @@ fn show_hub(app: &AppHandle, w: &WebviewWindow) {
     }
     let keys = {
         let mut s = state(app);
-        if s.in_gate.is_none() {
+        if !s.hub {
             return;
         }
         std::mem::take(&mut s.hub_keys)
@@ -781,26 +773,23 @@ fn show_hub(app: &AppHandle, w: &WebviewWindow) {
     // only while the scene still has it, so it is never taken from another app meanwhile.
     if keys && has_foreground(app.get_webview_window(SCENE)) {
         let mut s = state(app);
-        s.hub_keys_held = s.in_gate.is_some();
+        s.hub_keys_held = s.hub;
         drop(s);
         if on_main(app, move || win::focus::force_foreground(h)) == Some(true) {
             return;
         }
-        warn!("in-gate hub: could not take the keyboard");
+        warn!("scene hub: could not take the keyboard");
     }
     win::subclass::show_no_activate(h);
 }
 
-fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, fallback: bool) {
-    if !fallback {
-        place_in_ring(app, w, m, plan);
-        return;
-    }
-    place_at(app, w, m.work, false);
+/// The scene's hub on the hub screen: rectangular, no region (ADR-0031). Not on the main thread.
+fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) {
+    place_at(app, w, geo::scene_physical(m, &plan.screen), false);
 }
 
-/// Places a window owned by the scene on the ring's inside at the cap, shaped to its circle: the
-/// in-gate hub and a body in the ring (#436). Not on the main thread.
+/// Places a window owned by the scene on the ring's inside at the cap, shaped to its circle: a
+/// body in the ring (#436). Not on the main thread.
 fn place_in_ring(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) {
     place_at(app, w, geo::scene_physical(m, &plan.interior), true);
 }
@@ -861,11 +850,12 @@ fn leave_in_turn(app: &AppHandle) {
     leave(app);
 }
 
-/// Closes the in-gate hub (its token goes with it) and puts the ring back. Not on the main thread.
+/// Closes the scene's hub (its token goes with it) and puts the scene back. Not on the main
+/// thread.
 pub fn leave(app: &AppHandle) {
     let held = {
         let mut s = state(app);
-        if s.in_gate.take().is_none() {
+        if !std::mem::take(&mut s.hub) {
             return;
         }
         s.hub_keys = false;
@@ -896,11 +886,6 @@ pub fn collection_open(app: &AppHandle) -> bool {
 pub fn ready(app: &AppHandle) -> bool {
     let s = state(app);
     s.on && s.instance > 0 && s.ready == s.instance
-}
-
-/// How much the gate grows on entry, as core's settings say (clamped to 1.5 when read).
-pub fn entry_scale(app: &AppHandle) -> f64 {
-    state(app).settings.entry_scale
 }
 
 /// This run is in scene mode, as core said at its last start.
@@ -1022,27 +1007,26 @@ pub async fn scene_collection(
     set_collection(&app, open)
 }
 
-/// Enters the gate on a hub page, or leaves (`page: null`).
+/// Opens the hub screen on a hub page, or leaves it (`page: null`).
 #[tauri::command]
 pub async fn scene_enter(
     app: AppHandle,
     window: WebviewWindow,
     page: Option<String>,
-    fallback: bool,
     keyboard: Option<bool>,
 ) -> Result<(), String> {
     scene_label(&window)?;
-    enter(&app, page.as_deref(), fallback, keyboard.unwrap_or(false))
+    enter(&app, page.as_deref(), keyboard.unwrap_or(false))
 }
 
-/// The hub page's Escape and close control: leaves the gate when this is the in-gate hub, and
-/// does nothing in the plain hub window.
+/// The hub page's Escape and close control: leaves the hub screen when this is the scene's hub,
+/// and does nothing in the plain hub window.
 #[tauri::command]
 pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     if window.label() != HUB {
         return Err("only the hub can do that".into());
     }
-    if hub_in_gate(&app) {
+    if hub_open(&app) {
         // Off the main thread, which this command runs on: closing waits for the window.
         thread::spawn(move || leave_in_turn(&app));
     }
@@ -1098,7 +1082,10 @@ mod tests {
         assert_eq!(v["gate"]["width"], 620.0);
         assert_eq!(v["focusSide"], "right");
         assert_eq!(v["focusOpen"], "example");
-        assert_eq!(v["inGate"], false);
+        assert_eq!(v["hubOpen"], false);
+        // The hub screen (ADR-0031): its own rect, clear of the ring and its orbs here.
+        assert_eq!(v["screen"]["width"], 1440.0);
+        assert!(v["screen"]["x"].as_f64() > v["zone"]["x"].as_f64());
         assert_eq!(v["slots"].as_array().map(Vec::len), Some(3));
         // One label per orb (#465).
         assert_eq!(

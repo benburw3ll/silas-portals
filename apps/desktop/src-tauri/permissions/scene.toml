@@ -20,12 +20,12 @@ commands.allow = ["scene_focus"]
 
 [[permission]]
 identifier = "allow-scene-enter"
-description = "Enables the scene_enter command: the scene enters or leaves the gate."
+description = "Enables the scene_enter command: the scene opens or leaves the hub screen (ADR-0031)."
 commands.allow = ["scene_enter"]
 
 [[permission]]
 identifier = "allow-hub-leave"
-description = "Enables the hub_leave command: the in-gate hub leaves the gate."
+description = "Enables the hub_leave command: the scene's hub leaves the hub screen (ADR-0031)."
 commands.allow = ["hub_leave"]
 
 [[permission]]

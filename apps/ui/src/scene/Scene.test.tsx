@@ -3,7 +3,6 @@ import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KNOWN_KEY } from './arrival.ts'
-import { SWELL_MS } from './entry.ts'
 import { columnsFor } from './Collection.tsx'
 import { fallbackRects, HOVER_MS, Scene, type Rect, type Rects } from './Scene.tsx'
 import { IDS, sceneCore } from './testing.ts'
@@ -280,27 +279,31 @@ describe('the scene dressed (#394)', () => {
     },
   )
 
-  it.each([
-    ['a hub page', { inGate: true }],
-    ['a body', { focusOpen: IDS[0] ?? 'zorbulon', focusInRing: true }],
-  ])('hides the idle figure while %s is inside the ring, and shows it after', async (_, inside) => {
+  it('hides the idle figure while a body is inside the ring, and keeps it for the hub screen', async () => {
     stubMotion(false)
     const { client } = sceneCore()
     const idle = fallbackRects(1000, 800, 6)
+    const big = { ...idle.gate, width: idle.gate.width * 1.2, height: idle.gate.height * 1.2 }
     const shell = { focus: vi.fn(), enter: vi.fn() }
     const view = (rects: typeof idle) => (
       <CoreProvider client={client} queryClient={createQueryClient()}>
-        <Scene rects={rects} shell={shell} />
+        <Scene rects={{ ...rects, entered: big }} shell={shell} />
       </CoreProvider>
     )
-    const { rerender } = render(view({ ...idle, ...inside }))
+    const { rerender } = render(
+      view({ ...idle, focusOpen: IDS[0] ?? 'zorbulon', focusInRing: true }),
+    )
     await waitFor(() => {
       expect(orbs().length).toBeGreaterThan(0)
     })
     expect(art('gate.ring')).not.toBe(null)
     expect(art('gate.bench')).toBe(null)
-    rerender(view(idle))
+    // The hub opens on its own screen (ADR-0031): the ring stays at idle, the figure with it.
+    rerender(view({ ...idle, hubOpen: true }))
     expect(art('gate.bench')).not.toBe(null)
+    const gate = screen.getByRole('region', { name: 'The gate' })
+    expect(gate.style.width).toBe(`${String(idle.gate.width)}px`)
+    expect(gate.getAttribute('data-entered')).toBe('false')
   })
 
   it('anchors the wall to the work area: the gate box from its left and bottom', () => {
@@ -320,32 +323,30 @@ describe('the scene dressed (#394)', () => {
     expect(wall.style.bottom).toBe('-38px')
   })
 
-  it('swells to the cap, enters from the keyboard and gives the focus back on leaving (#393)', async () => {
+  it('opens the hub screen at once from the keyboard, with no swell, and gives the focus back on leaving', () => {
     stubMotion(false)
-    vi.useFakeTimers({ shouldAdvanceTime: true })
     const { client } = sceneCore()
     const idle = fallbackRects(1000, 800, 6)
-    const big = { ...idle.gate, width: idle.gate.width * 3, height: idle.gate.height * 3 }
+    const big = { ...idle.gate, width: idle.gate.width * 1.2, height: idle.gate.height * 1.2 }
     const shell = { focus: vi.fn(), enter: vi.fn() }
-    const view = (inGate: boolean) => (
+    const view = (hubOpen: boolean) => (
       <CoreProvider client={client} queryClient={createQueryClient()}>
-        <Scene rects={{ ...idle, entered: big, inGate }} shell={shell} />
+        <Scene rects={{ ...idle, entered: big, hubOpen }} shell={shell} />
       </CoreProvider>
     )
     const { rerender } = render(view(false))
     const control = screen.getByRole('button', { name: 'Open the hub' })
     fireEvent.keyDown(control, { key: 'Enter' })
     fireEvent.click(control)
-    // An entered size over the hard maximum still swells only 1.5 times.
     const gate = screen.getByRole('region', { name: 'The gate' })
-    expect(gate.style.transform).toBe('scale(1.5)')
-    expect(shell.enter).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(SWELL_MS)
+    expect(gate.style.transform).toBe('')
     expect(shell.enter).toHaveBeenCalledWith('widgets', true)
     rerender(view(true))
+    // The control again leaves the hub screen.
+    fireEvent.click(control)
+    expect(shell.enter).toHaveBeenLastCalledWith(null, false)
     control.blur()
     rerender(view(false))
     expect(document.activeElement).toBe(control)
-    vi.useRealTimers()
   })
 })

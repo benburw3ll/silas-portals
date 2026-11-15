@@ -28,7 +28,8 @@ export interface Rects {
   focusOpen: string | null
   /** The open body is inside the ring (#436), not in the stage beside the gate. */
   focusInRing?: boolean | undefined
-  inGate: boolean
+  /** The hub is open on the hub screen (ADR-0031), its own window beside the gate. */
+  hubOpen: boolean
   /** The collection's place (#466): the outside stage's, in the window's region while open. */
   collection?: Rect | undefined
   /** Whether the shell has the collection open; a shell from before #466 sends neither. */
@@ -170,7 +171,7 @@ export function fallbackRects(width: number, height: number, orbs: number): Rect
     labels: placeLabels(orbRects, gate, { x: 0, y: 0, width, height }, slots.map(framed)),
     slots,
     focusOpen: null,
-    inGate: false,
+    hubOpen: false,
     // With no shell nothing is clipped: the panel at its landscape size, centred near the top.
     collection: {
       x: Math.max(24, (width - Math.min(COLLECTION_W, width - 48)) / 2),
@@ -352,7 +353,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     } else if (open) {
       // One thing at a time, as the shell keeps it.
       if (rects.focusOpen !== null) shell.focus(null)
-      if (rects.inGate) shell.enter(null)
+      if (rects.hubOpen) shell.enter(null)
     }
   }
   const allPortals = useRef<HTMLButtonElement>(null)
@@ -378,7 +379,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
           setCollection(false)
           allPortals.current?.focus()
         } else if (rects.focusOpen !== null) shell.focus(null)
-        else if (rects.inGate) shell.enter(null)
+        else if (rects.hubOpen) shell.enter(null)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -387,16 +388,15 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     }
   })
 
-  // Something is inside the ring: a hub page, or a portal's body (#436). Either swells it.
-  const inside = rects.inGate || rects.focusInRing === true
+  // A portal's body is inside the ring (#436), which swells it. The hub has its own screen beside
+  // the gate (ADR-0031): the ring stays at idle, the figure and the state word as they are.
+  const inside = rects.focusInRing === true
   const ring = inside ? rects.entered : rects.gate
-  // A body already swelled the ring: the hub enters it with no second swell.
   const {
     controlRef,
     onClick: onEntry,
     onKeyDown: onEntryKey,
-    swell,
-  } = useEntry({ ...rects, gate: ring }, reduced, HUB_PAGE, (p, k) => shell.enter(p, k))
+  } = useEntry(rects.hubOpen, HUB_PAGE, (p, k) => shell.enter(p, k))
   const open = useFocusView(rects.focusOpen, shell)
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
@@ -417,7 +417,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     <>
       <section
         className={styles.gate}
-        style={{ ...place(ring), ...swell }}
+        style={place(ring)}
         aria-label="The gate"
         data-entered={inside}
       >

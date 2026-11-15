@@ -26,7 +26,7 @@ const RectsAnswer = z.object({
   slots: z.array(Box),
   focusOpen: z.string().nullable(),
   focusInRing: z.boolean().optional(),
-  inGate: z.boolean(),
+  hubOpen: z.boolean(),
   collection: Box.optional(),
   collectionOpen: z.boolean().optional(),
 })
@@ -45,7 +45,7 @@ function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> 
  * out for the ring as the shell opens it (#436).
  */
 let page: Window | null = null
-/** Outside the app, the in-gate hub's page in a window of its own (#393). */
+/** Outside the app, the hub screen's page in a window of its own (#393). */
 let hubWindow: Window | null = null
 
 const shell: SceneShell = {
@@ -65,7 +65,7 @@ const shell: SceneShell = {
   },
   overFocus: () => ask<boolean>('scene_pointer').then((over) => over === true),
   enter: (hubPage, keyboard = false) => {
-    // Outside the app, the in-gate hub's page in a window of its own (dev and the e2e, #393).
+    // Outside the app, the hub screen's page in a window of its own (dev and the e2e, #393).
     if (!isTauri()) {
       hubWindow?.close()
       hubWindow =
@@ -74,7 +74,7 @@ const shell: SceneShell = {
           : window.open(`hub.html#/${encodeURIComponent(hubPage)}?scene=1`, 'hub-gate')
       return
     }
-    return ask('scene_enter', { page: hubPage, fallback: false, keyboard })
+    return ask('scene_enter', { page: hubPage, keyboard })
   },
   // The shell closes a body or the hub first, adds the panel to the region and says so (#466).
   collection: (open) => ask('scene_collection', { open }),
