@@ -1492,17 +1492,19 @@ fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
     let left_ms = t.elapsed().as_millis();
     let left = !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
     // The token goes on the window's close, on a thread: a moment more.
-    let mut tokens = Vec::new();
+    // Only a list core answered counts: a failed read proves nothing.
+    let mut token_gone = false;
     for _ in 0..20 {
-        tokens = windows::core(app)
-            .and_then(|c| c.token_names().ok())
-            .unwrap_or_default();
-        if !tokens.iter().any(|n| n == "window:hub") {
+        let read = windows::core(app).map(|c| c.token_names());
+        if let Some(Ok(names)) = read
+            && !names.is_empty()
+            && !names.iter().any(|n| n == "window:hub")
+        {
+            token_gone = true;
             break;
         }
         sleep(Duration::from_millis(50));
     }
-    let token_gone = windows::core(app).is_some() && !tokens.iter().any(|n| n == "window:hub");
     // Whatever happened, nothing of the hub stays for the stages after this one.
     scene::leave(app);
     if user_app != 0 {

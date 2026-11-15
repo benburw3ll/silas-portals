@@ -90,6 +90,9 @@ struct State {
     hub_keys: bool,
     /// The scene's hub took the keyboard when shown.
     hub_keys_held: bool,
+    /// Which scene hub is the current one (one more per entry), so a leave meant for a hub that
+    /// has gone never closes the next one (#479).
+    hub_instance: u64,
     /// The collection ("All portals", #466) is open in the outside stage's place. One thing is
     /// open at a time: opening it closes a body and leaves the hub; a body or an entry closes it.
     collection: bool,
@@ -828,15 +831,25 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
             }
         })
         .parent(&owner)
-        .map_err(|e| fail(e.to_string()))?
-        .build()
-        .map_err(|e| fail(e.to_string()))?;
-    {
+        .and_then(tauri::webview::WebviewWindowBuilder::build);
+    let w = match w {
+        Ok(w) => w,
+        Err(e) => {
+            // No window holds the admin token: it goes now, not with core (#479).
+            if let Err(r) = core.revoke(&minted.id) {
+                warn!("scene hub: could not revoke the unused hub token: {r}");
+            }
+            return Err(fail(e.to_string()));
+        }
+    };
+    let instance = {
         let mut s = state(app);
         s.hub = true;
         s.hub_keys = keys;
         s.hub_keys_held = false;
-    }
+        s.hub_instance += 1;
+        s.hub_instance
+    };
     windows::revoke_on_close(&w, &core, minted.id);
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
@@ -851,7 +864,8 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         {
             info!("scene: the hub lost the activation; leaving");
             let a = a.clone();
-            thread::spawn(move || leave_in_turn(&a));
+            // This hub only: an entry that won the race meanwhile opened another (#479).
+            thread::spawn(move || leave_in_turn(&a, Some(instance)));
         }
     });
     apply(app);
@@ -1041,9 +1055,13 @@ pub fn to_stage(app: &AppHandle, label: &str) {
 }
 
 /// leave, in turn with the requests: a click away or the hub's own close never races a body
-/// opening in the ring (#436).
-fn leave_in_turn(app: &AppHandle) {
+/// opening in the ring (#436). With `only`, the leave is for that hub: one that has gone by the
+/// time the leave gets its turn is not the current one, which stays (#479).
+fn leave_in_turn(app: &AppHandle, only: Option<u64>) {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if only.is_some_and(|i| i != state(app).hub_instance) {
+        return;
+    }
     leave(app);
 }
 
@@ -1063,6 +1081,15 @@ pub fn leave(app: &AppHandle) {
     // puts it on the gate's control; left by clicking another app, the keyboard stays there.
     let back = held && has_foreground(hub.clone());
     windows::close_and_wait(app, hub.into_iter().collect());
+    if let Some(stuck) = app.get_webview_window(HUB) {
+        // Never left open unseen with its admin token (#479): once more, and if it is still
+        // there it stays the scene's hub, so the next way of leaving closes it again.
+        windows::close_and_wait(app, vec![stuck]);
+        if app.get_webview_window(HUB).is_some() {
+            error!("scene: the hub window did not close; it stays the scene's to close again");
+            state(app).hub = true;
+        }
+    }
     apply(app);
     if back && let Some(scene) = app.get_webview_window(SCENE) {
         let h = hwnd(&scene);
@@ -1232,7 +1259,7 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     }
     if hub_open(&app) {
         // Off the main thread, which this command runs on: closing waits for the window.
-        thread::spawn(move || leave_in_turn(&app));
+        thread::spawn(move || leave_in_turn(&app, None));
     }
     Ok(())
 }
