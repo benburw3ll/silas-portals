@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process'
-import { readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EXAMPLE_PICTURE } from '../../../plugins/example/server/glance.ts'
 import { expect, test } from './fixtures.ts'
 
 /**
@@ -157,6 +159,88 @@ for (const [synthetic, portal] of [
     }
   })
 }
+
+// #464: a still in a slot is shown through an object URL, and the pages' policy must let it draw.
+test('a still in a glance slot draws its image under the served policy', async ({ page }) => {
+  test.setTimeout(90_000)
+  const home = join(tmpdir(), `silas-e2e-still-${String(process.pid)}`)
+  await rm(home, { recursive: true, force: true })
+  // The example portal's invented picture, stored as the portal would store it.
+  const id = createHash('sha256').update(EXAMPLE_PICTURE).digest('hex')
+  await mkdir(join(home, 'blobs', 'example'), { recursive: true })
+  await writeFile(join(home, 'blobs', 'example', `${id}.png`), EXAMPLE_PICTURE)
+  const token = process.env.SILAS_E2E_TOKEN ?? ''
+  const port = await new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port: free } = probe.address() as AddressInfo
+      probe.close(() => {
+        resolve(free)
+      })
+    })
+  })
+  const core = await ownCore(home, token, port)
+  try {
+    await page.addInitScript(
+      (b) => {
+        ;(window as { __WB__?: unknown }).__WB__ = Object.freeze(b)
+      },
+      { coreUrl: core.url, token, apiVersion: 1 },
+    )
+    await page.goto(`${core.url}/hub.html`)
+    const card = page.getByRole('region', { name: 'Glance slots' })
+    const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
+    await slot1.getByRole('button', { name: 'Change' }).click()
+    await card.getByRole('combobox', { name: 'Portal' }).selectOption('example')
+    await card.getByRole('combobox', { name: 'View' }).selectOption('picture')
+    await card.getByRole('button', { name: 'Apply' }).click()
+    await expect(slot1).toContainText('An invented picture')
+
+    const res = await page.goto(`${core.url}/scene.html`)
+    expect(res?.headers()['content-security-policy']).toContain('img-src')
+    const slot = page.locator('[data-slot="1"]')
+    const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
+    await expect(async () => {
+      await page.evaluate((slots) => {
+        const gate = { x: 0, y: 200, width: 620, height: 620 }
+        const detail = { gate, entered: gate, orbs: [], slots, focusOpen: null, inGate: false }
+        window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
+      }, rects)
+      await expect(slot).toBeVisible({ timeout: 500 })
+    }).toPass({ timeout: 15_000 })
+    await expect(slot).toContainText('A Zorbulon, invented')
+    // A refused or broken image has no natural size; a drawn one does.
+    const img = slot.getByRole('img', { name: 'A Zorbulon, invented' })
+    await expect
+      .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth), { timeout: 10_000 })
+      .toBeGreaterThan(0)
+    // The doorbell portal's event clip plays the same way, from an object URL on a <video>: the
+    // policy lets it load (the fixture fails the test on any violation the page reports).
+    const tried = await page.evaluate(async () => {
+      const video = document.createElement('video')
+      const url = URL.createObjectURL(new Blob([new Uint8Array(8)], { type: 'video/mp4' }))
+      const refused = new Promise<boolean>((resolve) => {
+        document.addEventListener('securitypolicyviolation', () => {
+          resolve(true)
+        })
+        video.addEventListener('error', () => {
+          setTimeout(() => {
+            resolve(false)
+          }, 200)
+        })
+      })
+      video.src = url
+      document.body.append(video)
+      const out = await refused
+      video.remove()
+      URL.revokeObjectURL(url)
+      return out
+    })
+    expect(tried).toBe(false)
+  } finally {
+    await core.stop()
+    await rm(home, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined)
+  }
+})
 
 test('the hub shows AI spend against the caps from core', async ({ page }) => {
   await page.goto('/hub.html#/usage')
