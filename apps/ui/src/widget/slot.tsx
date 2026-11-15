@@ -83,9 +83,12 @@ export function SlotCard({
   const Card = found ?? null
   return (
     <SlotCardContext.Provider value={SLOT}>
-      <SlotCardFrame portalName={name} state={found === null ? 'ready' : state}>
-        {found === undefined ? null : Card === null ? <p>{NO_CARD}</p> : <Card />}
-      </SlotCardFrame>
+      {/* The glass family's tokens, as the scene's slots and every widget frame use. */}
+      <div data-wb-family="glass" style={{ width: '100%', height: '100%' }}>
+        <SlotCardFrame portalName={name} state={found === null ? 'ready' : state}>
+          {found === undefined ? null : Card === null ? <p>{NO_CARD}</p> : <Card />}
+        </SlotCardFrame>
+      </div>
     </SlotCardContext.Provider>
   )
 }

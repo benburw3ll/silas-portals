@@ -638,9 +638,7 @@ mod tests {
     #[test]
     fn reads_a_card_slot_only_where_core_names_one() {
         let answer = concat!(
-            "HTTP/1.1 200 OK
-
-",
+            "HTTP/1.1 200 OK\r\n\r\n",
             r#"{"widgets":[],"scene":{"mode":"scene","slots":{"count":3,"views":["#,
             r#"{"portal":"example","view":"tally"},{"portal":"example","view":"tally"},null]},"#,
             r#""cards":[true,false,true]}}"#

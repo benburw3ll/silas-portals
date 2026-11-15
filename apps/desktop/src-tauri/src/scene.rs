@@ -35,7 +35,7 @@ use crate::layout::scene::{self as geo, LRect, SceneInput, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
 use crate::log::{error, info, warn};
 use crate::tray;
-use crate::win::{self, region};
+use crate::win::{self, Hwnd, region};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main};
 
 pub const SCENE: &str = "scene";
@@ -114,9 +114,23 @@ struct State {
     misses: u32,
     /// When the scene's renderer failed lately.
     crashes: Vec<Instant>,
-    /// The slot windows open now (ADR-0032), by slot: the portal and the card view each was
-    /// opened for. One that did not close when asked stays here, so no second opens beside it.
-    cards: Vec<Option<(String, String)>>,
+    /// The slot windows open now (ADR-0032), by slot. One that did not close when asked stays
+    /// here, so no second opens beside it.
+    cards: Vec<Option<OpenCard>>,
+}
+
+/// A slot window the shell opened: the portal and the card view it runs, and its token's id.
+#[derive(Clone, Debug, PartialEq)]
+struct OpenCard {
+    plugin: String,
+    view: String,
+    token: String,
+}
+
+impl OpenCard {
+    fn key(&self) -> (String, String) {
+        (self.plugin.clone(), self.view.clone())
+    }
 }
 
 /// Where the one focus window is (#468): inside the ring at its cap with the ring's elliptic
@@ -248,7 +262,10 @@ pub fn forget_windows(app: &AppHandle) {
     s.back = FocusPlace::default();
     s.hub = false;
     s.collection = false;
-    s.cards.clear();
+    drop(s);
+    // After any reconcile in flight, which would write its list back over this one.
+    let _cards = cards_lock();
+    state(app).cards.clear();
 }
 
 /// The scene window and the scene's hub (the hotkey shows and hides them with the widgets; the
@@ -1237,14 +1254,14 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
     let want = wanted_cards(&state(app), plan.slots.len());
     let have = state(app).cards.clone();
     let n = want.len().max(have.len());
-    let mut now: Vec<Option<(String, String)>> = vec![None; n];
+    let mut now: Vec<Option<OpenCard>> = vec![None; n];
     for (i, slot) in now.iter_mut().enumerate() {
         let had = have.get(i).cloned().flatten();
         let wanted = want.get(i).cloned().flatten();
         let label = card_label(i);
         let w = app.get_webview_window(&label);
         let gone = had.is_some() && w.is_none();
-        if !gone && had.is_some() && had == wanted {
+        if !gone && had.as_ref().map(OpenCard::key) == wanted {
             // Kept: moved to its slot's rect, which a display change may have moved.
             if let (Some(w), Some(r)) = (w, plan.slots.get(i)) {
                 place_at(app, &w, geo::scene_physical(m, r), false);
@@ -1255,14 +1272,20 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
         if let Some(w) = w {
             windows::close_and_wait(app, vec![w]);
             if app.get_webview_window(&label).is_some() {
-                error!("scene: the slot window {label} did not close; it stays tracked");
+                stuck(app, &label, had.as_ref());
                 *slot = had;
                 continue;
             }
         }
         if let (Some((plugin, view)), Some(r)) = (&wanted, plan.slots.get(i)) {
             match open_card(app, i, plugin, view, geo::scene_physical(m, r)) {
-                Ok(()) => slot.clone_from(&wanted),
+                Ok(token) => {
+                    *slot = Some(OpenCard {
+                        plugin: plugin.clone(),
+                        view: view.clone(),
+                        token,
+                    });
+                }
                 Err(e) => warn!("scene: the {plugin} card for slot {i} could not open: {e}"),
             }
         }
@@ -1276,14 +1299,14 @@ fn reconcile_cards(app: &AppHandle, m: &Monitor, plan: &ScenePlan) {
 /// Opens slot `slot`'s window at `r`: the portal's card page under a fresh token with the single
 /// scope `plugin:<plugin>`, owned by the scene window (so it sits above the scene and below other
 /// apps), pinned to the desktop, opaque, never activated. A window that could not be built leaves
-/// no token behind.
+/// no token behind. Answers the token's id.
 fn open_card(
     app: &AppHandle,
     slot: usize,
     plugin: &str,
     view: &str,
     r: Rect,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let core = windows::core(app).ok_or("core is down")?;
     let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
     let label = card_label(slot);
@@ -1318,7 +1341,7 @@ fn open_card(
             return Err(e.to_string());
         }
     };
-    windows::revoke_on_close(&w, &core, minted.id);
+    windows::revoke_on_close(&w, &core, minted.id.clone());
     let h = hwnd(&w);
     if on_main(app, move || win::subclass::pin_to_desktop(h)) != Some(true) {
         warn!("{label}: could not pin it to the desktop");
@@ -1333,7 +1356,18 @@ fn open_card(
         }
     });
     info!("scene: the {plugin} card opened in slot {slot}");
-    Ok(())
+    Ok(minted.id)
+}
+
+/// A slot window that did not close when asked: it stays tracked, so no second one opens for its
+/// slot, and its token is revoked now, so a page left behind can reach nothing (#479).
+fn stuck(app: &AppHandle, label: &str, card: Option<&OpenCard>) {
+    error!("scene: the slot window {label} did not close; it stays tracked, its token revoked");
+    if let (Some(core), Some(card)) = (windows::core(app), card)
+        && let Err(e) = core.revoke(&card.token)
+    {
+        warn!("scene: could not revoke {label}'s token: {e}");
+    }
 }
 
 /// Shows a slot window without activating it, unless the scene is hidden (the hotkey) or off.
@@ -1348,30 +1382,37 @@ fn show_card(app: &AppHandle, w: &WebviewWindow) {
 fn close_cards(app: &AppHandle) {
     let _cards = cards_lock();
     windows::close_and_wait(app, card_windows(app));
-    let mut s = state(app);
-    for i in 0..s.cards.len() {
+    let cards = state(app).cards.clone();
+    let mut left = Vec::with_capacity(cards.len());
+    for (i, card) in cards.into_iter().enumerate() {
         let label = card_label(i);
-        if app.get_webview_window(&label).is_none() {
-            s.cards[i] = None;
+        if app.get_webview_window(&label).is_some() {
+            stuck(app, &label, card.as_ref());
+            left.push(card);
         } else {
-            error!("scene: the slot window {label} did not close; it stays tracked");
+            left.push(None);
         }
     }
-    while s.cards.last().is_some_and(Option::is_none) {
-        s.cards.pop();
+    while left.last().is_some_and(Option::is_none) {
+        left.pop();
     }
+    state(app).cards = left;
 }
 
-/// A slot window whose browser process went (windows.rs, reopen): it closes, and the apply after
-/// opens it again as a slot window with a fresh token, never as anything else. Not on the main
-/// thread.
-pub fn reopen_card(app: &AppHandle, label: &str) {
+/// A slot window whose browser process went (windows.rs, reopen, with the window `crashed` was
+/// then): it closes, and the apply after opens it again as a slot window with a fresh token, never
+/// as anything else. A window opened since (the scene reopened meanwhile) is left alone. Not on
+/// the main thread.
+pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
     let Some(slot) = card_slot(label) else {
         return;
     };
     {
         let _cards = cards_lock();
-        windows::close_and_wait(app, app.get_webview_window(label).into_iter().collect());
+        let Some(w) = app.get_webview_window(label).filter(|w| hwnd(w) == crashed) else {
+            return;
+        };
+        windows::close_and_wait(app, vec![w]);
         if app.get_webview_window(label).is_none()
             && let Some(c) = state(app).cards.get_mut(slot)
         {
@@ -1388,12 +1429,24 @@ fn card_of(app: &AppHandle, slot: usize) -> Option<String> {
         .get(slot)
         .cloned()
         .flatten()
-        .map(|(plugin, _)| plugin)
+        .map(|c| c.plugin)
 }
 
-/// The slot windows open now, by slot (the self-test).
+/// The slot windows open now, by slot: the portal and the card view (the self-test).
 pub fn cards(app: &AppHandle) -> Vec<Option<(String, String)>> {
-    state(app).cards.clone()
+    state(app)
+        .cards
+        .iter()
+        .map(|c| c.as_ref().map(OpenCard::key))
+        .collect()
+}
+
+/// A card's "open below" from the slot window `label` (slot_expand, and the self-test): the
+/// portal's body under that window's own slot, for the portal the shell opened there.
+pub fn expand_from(app: &AppHandle, label: &str) -> Result<(), String> {
+    let slot = card_slot(label).ok_or("only a slot window can do that")?;
+    let plugin = card_of(app, slot).ok_or("this slot runs no card")?;
+    open_focus(app, Some(&plugin), false, false, Some(slot))
 }
 
 // For the self-test (selftest.rs).
@@ -1489,9 +1542,7 @@ pub fn read_settings(app: &AppHandle) {
 /// acts on nothing else.
 #[tauri::command]
 pub async fn slot_expand(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    let slot = card_slot(window.label()).ok_or("only a slot window can do that")?;
-    let plugin = card_of(&app, slot).ok_or("this slot runs no card")?;
-    open_focus(&app, Some(&plugin), false, false, Some(slot))
+    expand_from(&app, window.label())
 }
 
 /// The page is mounted: the scene works (the fallback rule counts pages that never say so).

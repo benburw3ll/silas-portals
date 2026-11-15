@@ -1270,6 +1270,8 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     };
     let label = format!("{}0", scene::SLOT_PREFIX);
     let _ = scene::request_focus(app, None, false);
+    // From no card at all, so the token count is the stage's own.
+    let empty = choose_slots(app, &views(false)) && wait_card(app, false);
     let tokens_before = windows::core(app)
         .and_then(|c| c.token_names().ok())
         .map_or(0, |t| t.iter().filter(|n| *n == "window:slot").count());
@@ -1294,8 +1296,8 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     let kept = h != 0
         && probe::is_visible(h)
         && app.get_webview_window(&label).map_or(0, |w| hwnd(&w)) == h;
-    // slot_expand's path: the slot's own portal's body under it.
-    let expanded = scene::open_focus(app, Some(PORTAL), false, false, Some(0)).is_ok()
+    // slot_expand's path, from the slot window's label: the slot's own portal's body under it.
+    let expanded = scene::expand_from(app, &label).is_ok()
         && wait_fitted(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
         && scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
             == Some(scene::FocusPlace::Slot(0));
@@ -1311,8 +1313,9 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         });
     let revoked = tokens_after == tokens_before;
     json!({
-        "ok": chosen && shown && one && served && at_rect && above_scene && below_app
+        "ok": empty && chosen && shown && one && served && at_rect && above_scene && below_app
             && kept_focus && no_region && hidden && kept && expanded && gone && revoked,
+        "startedEmpty": empty,
         "chosen": chosen,
         "shown": shown,
         "oneSlotWindow": one,
