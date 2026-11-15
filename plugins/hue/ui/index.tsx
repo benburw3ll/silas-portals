@@ -3,7 +3,8 @@
 // thin brightness bar that is the control, and a switch. A click on the name opens what v0.1's
 // card held under the row (its lights, scenes and the colour picker), one room at a time. The
 // all-lights switch and the AI mood box sit folded at the bottom, so the resting widget is rows.
-// It follows hue.updated live.
+// It follows hue.updated live. `cards.rooms` is the Lights card for a glance slot (ADR-0032): a
+// switch per room, the same hue.apply call as a row's switch.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -13,6 +14,7 @@ import {
   Slider,
   StaleBadge,
   Toggle,
+  useSlotCard,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
@@ -805,3 +807,132 @@ function MoodBox() {
     </div>
   )
 }
+
+/** The most rooms the card shows; with more, the last place is "+N more", which opens the body. */
+export const CARD_ROOMS = 4
+
+/**
+ * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. Up to
+ * four rooms in two columns, each its name and a switch that calls hue.apply as a row's switch
+ * does, shown switched until the next dashboard says. With more rooms, three show
+ * and "+N more" opens the body under the slot. No bridge, or it isn't answering: the widget's
+ * words, plain (the slot's frame says "Needs setup" before this draws at all).
+ */
+export function RoomsCard() {
+  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const offline = useConnection() === 'offline'
+  const { expand } = useSlotCard()
+  // The last switch that failed, in the widget's error words, on one line.
+  const [failed, setFailed] = useState<string | null>(null)
+  const data = query.data
+  const down = offline || query.error !== null || data?.error != null
+  if (down || data === undefined) {
+    const words = offline
+      ? COMPACT_STATE_TEXT.offline
+      : down
+        ? COMPACT_STATE_TEXT.failing
+        : 'Connecting…'
+    return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{words}</p>
+  }
+  const rooms = data.rooms.filter((r) => r.type === 'Room')
+  if (rooms.length === 0) {
+    return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{COMPACT_STATE_TEXT.empty}</p>
+  }
+  const more = rooms.length > CARD_ROOMS
+  const shown = more ? rooms.slice(0, CARD_ROOMS - 1) : rooms
+  return (
+    <div style={{ minWidth: 0, overflow: 'hidden' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          columnGap: 14,
+          rowGap: 4,
+          minWidth: 0,
+        }}
+      >
+        {shown.map((r) => (
+          <RoomSwitch key={r.id} room={r} onFailed={setFailed} />
+        ))}
+        {more && (
+          <button
+            type="button"
+            onClick={expand}
+            style={{ ...plain, ...muted, fontSize: 12, fontWeight: 600 }}
+          >
+            +{rooms.length - shown.length} more
+          </button>
+        )}
+      </div>
+      {failed !== null && (
+        <p
+          role="alert"
+          title={failed}
+          style={{
+            ...warn,
+            margin: '2px 0 0',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {failed}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * One room on the card: its name and a switch through hue.apply. Its own action, so a click on
+ * another room never loses this one's answer; the switch shows the asked state until the next
+ * dashboard arrives, or goes back at once when the call fails.
+ */
+function RoomSwitch(props: { room: Room; onFailed: (message: string | null) => void }) {
+  const { room: r, onFailed } = props
+  const change = useAction(apply, { invalidates: [dashboard] })
+  // What was asked, against the room as it was then: a new dashboard (after the call, or
+  // hue.updated) brings a new room, which is the truth again.
+  const [asked, setAsked] = useState<{ on: boolean; of: Room } | null>(null)
+  const on = asked?.of === r ? asked.on : r.anyOn
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+      <span
+        title={r.name}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 13,
+          fontWeight: 600,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {r.name}
+      </span>
+      <Toggle
+        checked={on}
+        label={`${r.name} on`}
+        onChange={(next) => {
+          setAsked({ on: next, of: r })
+          change.mutate(
+            { kind: 'room', id: r.id, on: next },
+            {
+              onSuccess: () => {
+                onFailed(null)
+              },
+              onError: (err) => {
+                onFailed(err.message)
+                setAsked(null)
+              },
+            },
+          )
+        }}
+      />
+    </div>
+  )
+}
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { rooms: RoomsCard }

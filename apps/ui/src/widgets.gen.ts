@@ -27,7 +27,7 @@ export const SCENES: Readonly<
 > = {
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
-  'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
+  'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},
   'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due"}]},
   'physique': {"glyph":"frame","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'quit-that': {"glyph":"chain","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
