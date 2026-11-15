@@ -2,7 +2,9 @@
 // bar. The circle ticks a whole meal; the name opens its items (tick each, drag a food onto
 // another meal to move it), one meal at a time. Everything else waits behind three folded lines
 // at the bottom: This week (the week strip, the training split and History), Ask or change the
-// plan (the AI box) and More (End day, the coach's PDF, Clear this week).
+// plan (the AI box) and More (End day, the coach's PDF, Clear this week). On the portal's page
+// on the hub screen (#470) the same pieces lie open side by side: the day's checklist on the left,
+// the week, the plan box and More on the right.
 import { useAction, useConnection, useQuery } from '@silas/sdk/react'
 import {
   Chip,
@@ -10,6 +12,7 @@ import {
   COMPACT_STATE_TONE,
   ProgressBar,
   StaleBadge,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
@@ -135,6 +138,8 @@ function compactLine(data: Dashboard | undefined, offline: boolean, failing: boo
 export default function Widget() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
+  // On the hub screen's page (#470) the frame takes the page's full width.
+  const { page } = useWidgetPage()
   const data = query.data
   const today = data === undefined ? null : countOn(data, data.cur)
   const subtitle =
@@ -150,6 +155,7 @@ export default function Widget() {
       subtitle={subtitle}
       compact={compactLine(data, offline, query.error !== null)}
       width={WIDTH}
+      page={page ? 'wide' : undefined}
       actions={
         <>
           {data !== undefined && (
@@ -179,10 +185,24 @@ const FOLDS: { id: Fold; text: string }[] = [
   { id: 'more', text: 'More' },
 ]
 
+// The page's section headings, and its grid: two columns (about 5 to 7) from 900 px, one under it
+// with the checklist first. The counts take the number font there.
+const heading: CSSProperties = { ...label, fontSize: 12, fontWeight: 600, margin: '0 2px 8px' }
+const PAGE_CSS = `
+.meal-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+.meal-page-col { min-width: 0; }
+.meal-page [data-count] { font-family: var(--wb-font-number); }
+@media (min-width: 900px) {
+  .meal-page { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+}
+`
+
 function Body({ data }: { data: Dashboard }) {
   const [day, setDay] = useState<Day>(data.cur)
   const [open, setOpen] = useState<string | null>(null)
   const [fold, setFold] = useState<Fold | null>(null)
+  const { page } = useWidgetPage()
+  const [shut, setShut] = useState<ReadonlySet<string>>(() => new Set())
   const tick = useAction(toggle, { invalidates: [dashboard] })
   const moving = useAction(move, { invalidates: [dashboard] })
   const [mealError, setMealError] = useState<Error | null>(null)
@@ -211,66 +231,115 @@ function Body({ data }: { data: Dashboard }) {
       }
     }
   }
+  // On the page every meal starts open; the name still folds one away (`shut`), so the ring's
+  // one-at-a-time `open` stays the ring's.
+  const isOpen = (key: string) => (page ? !shut.has(key) : open === key)
+  const openOrShut = (key: string) => {
+    if (!page) {
+      setOpen(open === key ? null : key)
+      return
+    }
+    const next = new Set(shut)
+    if (!next.delete(key)) next.add(key)
+    setShut(next)
+  }
+  const rows =
+    meals.length === 0 ? (
+      <p style={{ ...muted, fontSize: 12, margin: '4px 2px 0' }}>
+        Nothing due {day === data.cur ? 'today' : `on ${day}`}. Load a plan under More.
+      </p>
+    ) : (
+      <div style={{ ...card, padding: '4px 12px' }}>
+        {meals.map((m, i) => (
+          <MealRow
+            key={m.key}
+            meal={m}
+            day={day}
+            first={i === 0}
+            open={isOpen(m.key)}
+            onOpen={() => {
+              openOrShut(m.key)
+            }}
+            onTickMeal={() => {
+              void tickMeal(m)
+            }}
+            onTick={flip}
+            onDrop={
+              m.pins
+                ? undefined
+                : (id) => {
+                    moving.mutate({ id, to: m.name })
+                  }
+            }
+          />
+        ))}
+      </div>
+    )
+  const bar = (
+    <ProgressBar
+      value={pct}
+      label={`${String(mealsDone)} of ${String(food.length)} meals${day === data.cur ? '' : ` on ${day}`}`}
+      valueText={pct === null ? '--' : `${String(pct)}%`}
+      tone="good"
+    />
+  )
+  const back = day !== data.cur && (
+    <button
+      type="button"
+      onClick={() => {
+        setDay(data.cur)
+      }}
+      style={{ ...plain, fontSize: 11, color: PRIMARY, marginTop: 6 }}
+    >
+      Back to today
+    </button>
+  )
+  const alert = error !== null && (
+    <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
+      {error.message}
+    </p>
+  )
+
+  if (page) {
+    // The hub screen's page (#470): the checklist on the left, the rest open on the right; one
+    // column under 900 px, the checklist first. A media query needs a stylesheet, so the grid's
+    // two rules live in a small <style> scoped by the class.
+    return (
+      <div className="meal-page" data-testid="meal-page">
+        <style>{PAGE_CSS}</style>
+        <section aria-label="Checklist" className="meal-page-col">
+          <h3 style={heading}>Checklist · {WEEKDAY[day]}</h3>
+          <DayStrip data={data} day={day} onDay={setDay} />
+          <div style={{ marginTop: 12 }}>{bar}</div>
+          {back}
+          {alert}
+          {rows}
+        </section>
+        <div className="meal-page-col">
+          {/* Named by their headings; the strip on the left is the "This week" group. */}
+          <section>
+            <h3 style={heading}>This week</h3>
+            <Week data={data} day={day} onDay={setDay} page />
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={heading}>Ask or change the plan</h3>
+            <AiBox data={data} />
+          </section>
+          <section style={{ marginTop: 20 }}>
+            <h3 style={heading}>More</h3>
+            <Menu data={data} />
+          </section>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <>
-      {meals.length === 0 ? (
-        <p style={{ ...muted, fontSize: 12, margin: '4px 2px 0' }}>
-          Nothing due {day === data.cur ? 'today' : `on ${day}`}. Load a plan under More.
-        </p>
-      ) : (
-        <div style={{ ...card, padding: '4px 12px' }}>
-          {meals.map((m, i) => (
-            <MealRow
-              key={m.key}
-              meal={m}
-              day={day}
-              first={i === 0}
-              open={open === m.key}
-              onOpen={() => {
-                setOpen(open === m.key ? null : m.key)
-              }}
-              onTickMeal={() => {
-                void tickMeal(m)
-              }}
-              onTick={flip}
-              onDrop={
-                m.pins
-                  ? undefined
-                  : (id) => {
-                      moving.mutate({ id, to: m.name })
-                    }
-              }
-            />
-          ))}
-        </div>
-      )}
-
-      <div style={{ marginTop: 12 }}>
-        <ProgressBar
-          value={pct}
-          label={`${String(mealsDone)} of ${String(food.length)} meals${day === data.cur ? '' : ` on ${day}`}`}
-          valueText={pct === null ? '--' : `${String(pct)}%`}
-          tone="good"
-        />
-      </div>
-      {day !== data.cur && (
-        <button
-          type="button"
-          onClick={() => {
-            setDay(data.cur)
-          }}
-          style={{ ...plain, fontSize: 11, color: PRIMARY, marginTop: 6 }}
-        >
-          Back to today
-        </button>
-      )}
-
-      {error !== null && (
-        <p role="alert" style={{ ...label, color: WARN, margin: '8px 2px 0' }}>
-          {error.message}
-        </p>
-      )}
-
+      {rows}
+      <div style={{ marginTop: 12 }}>{bar}</div>
+      {back}
+      {alert}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
         {FOLDS.map((f) => (
           <button
@@ -368,7 +437,7 @@ function MealRow(props: {
           >
             {meal.name}
           </span>
-          <span style={{ ...muted, fontSize: 12, flex: 'none' }}>
+          <span data-count="" style={{ ...muted, fontSize: 12, flex: 'none' }}>
             {meal.done} of {meal.due}
           </span>
         </button>
@@ -452,68 +521,16 @@ function Circle({ on = false, small = false }: { on?: boolean; small?: boolean }
   )
 }
 
-/** "This week": the strip of seven days (tap one to see or fix it), the split and History. */
-function Week({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day) => void }) {
+/**
+ * "This week": the strip of seven days (tap one to see or fix it), the split and History. On the
+ * page the strip sits with the checklist instead, and History's grid keeps its ring size.
+ */
+function Week(props: { data: Dashboard; day: Day; onDay: (d: Day) => void; page?: boolean }) {
+  const { data } = props
   const chip = useAction(split, { invalidates: [dashboard] })
-  const curAt = DAYS.indexOf(data.cur)
   return (
     <div style={{ marginTop: 8 }}>
-      <div
-        role="group"
-        aria-label="This week"
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}
-      >
-        {DAYS.map((d, i) => {
-          const n = countOn(data, d)
-          const fill =
-            n.due > 0 && n.done === n.due
-              ? GOOD
-              : n.done > 0
-                ? WARN
-                : i > curAt
-                  ? 'transparent'
-                  : TRACK
-          return (
-            <button
-              key={d}
-              type="button"
-              aria-label={`${d}: ${String(n.done)} of ${String(n.due)}`}
-              aria-pressed={d === day}
-              onClick={() => {
-                onDay(d)
-              }}
-              style={{ ...plain, textAlign: 'center', padding: '2px 0' }}
-            >
-              <div
-                style={{
-                  fontSize: 11,
-                  color: d === day ? PRIMARY : 'var(--wb-text-muted)',
-                  fontWeight: d === day ? 600 : 400,
-                }}
-              >
-                {d.slice(0, 1)}
-              </div>
-              <div
-                style={{
-                  height: 4,
-                  borderRadius: 2,
-                  marginTop: 4,
-                  background: TRACK,
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    height: '100%',
-                    width: n.due === 0 ? 0 : `${String(Math.round((n.done / n.due) * 100))}%`,
-                    background: d === data.cur && n.done < n.due ? PRIMARY : fill,
-                  }}
-                />
-              </div>
-            </button>
-          )
-        })}
-      </div>
+      {props.page !== true && <DayStrip data={data} day={props.day} onDay={props.onDay} />}
 
       {data.split.length > 0 && (
         <div
@@ -550,7 +567,70 @@ function Week({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day)
           {chip.error.message}
         </p>
       )}
-      <History />
+      <History page={props.page === true} />
+    </div>
+  )
+}
+
+/** The strip of seven days: which day the checklist shows, and how far each one got. */
+function DayStrip({ data, day, onDay }: { data: Dashboard; day: Day; onDay: (d: Day) => void }) {
+  const curAt = DAYS.indexOf(data.cur)
+  return (
+    <div
+      role="group"
+      aria-label="This week"
+      style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}
+    >
+      {DAYS.map((d, i) => {
+        const n = countOn(data, d)
+        const fill =
+          n.due > 0 && n.done === n.due
+            ? GOOD
+            : n.done > 0
+              ? WARN
+              : i > curAt
+                ? 'transparent'
+                : TRACK
+        return (
+          <button
+            key={d}
+            type="button"
+            aria-label={`${d}: ${String(n.done)} of ${String(n.due)}`}
+            aria-pressed={d === day}
+            onClick={() => {
+              onDay(d)
+            }}
+            style={{ ...plain, textAlign: 'center', padding: '2px 0' }}
+          >
+            <div
+              style={{
+                fontSize: 11,
+                color: d === day ? PRIMARY : 'var(--wb-text-muted)',
+                fontWeight: d === day ? 600 : 400,
+              }}
+            >
+              {d.slice(0, 1)}
+            </div>
+            <div
+              style={{
+                height: 4,
+                borderRadius: 2,
+                marginTop: 4,
+                background: TRACK,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: n.due === 0 ? 0 : `${String(Math.round((n.done / n.due) * 100))}%`,
+                  background: d === data.cur && n.done < n.due ? PRIMARY : fill,
+                }}
+              />
+            </div>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -620,8 +700,11 @@ const STATE_WORDS: Record<Recent['days'][number]['state'], string> = {
   future: 'to come',
 }
 
-/** The last four weeks from meal.recent, and a few stats. */
-function History() {
+/**
+ * The last four weeks from meal.recent, and a few stats. On the page the day grid keeps about its
+ * ring size: square cells across a wide column would push the plan box off the screen.
+ */
+function History({ page = false }: { page?: boolean }) {
   const query = useQuery(recent, {}, { refreshOn: [updated] })
   const r = query.data
   if (query.error !== null) return <p role="alert">{query.error.message}</p>
@@ -636,6 +719,7 @@ function History() {
           gridTemplateColumns: 'repeat(7, 1fr)',
           gap: 5,
           textAlign: 'center',
+          maxWidth: page ? 320 : undefined,
         }}
       >
         {DAYS.map((d) => (
