@@ -3,7 +3,7 @@
 // the 7-day average as a line; the trend to the goal in one line; the hours of the owner's day
 // uses and waits come at; and "Compare habits" (off by default, never saved): every habit's 7-day
 // average on one scale, each named. Inline SVG at 100% width, so the 340 px frame sets the width;
-// colours are the design system's tokens.
+// colours are the design system's tokens. The pieces are shared with the portal's page (board.tsx).
 import { useCore, useLatest, useQuery } from '@silas/sdk/react'
 import { Button, RangePicker, shortDate, Toggle } from '@silas/ui'
 import { useEffect, useState, type CSSProperties, type ReactNode, type SVGProps } from 'react'
@@ -14,19 +14,23 @@ import { perDay, shortDay } from '../shared.ts'
 type SeriesData = z.output<typeof Series>
 type SeriesDay = SeriesData['days'][number]
 
-const RANGES = ['30 days', '90 days'] as const
-type Range = (typeof RANGES)[number]
-const rangeDays = (r: Range) => (r === '30 days' ? 30 : 90)
+export const RANGES = ['30 days', '90 days'] as const
+export type Range = (typeof RANGES)[number]
+export const rangeDays = (r: Range) => (r === '30 days' ? 30 : 90)
 
-const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11, margin: '4px 0' }
-const row: CSSProperties = { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }
+export const muted: CSSProperties = { color: 'var(--wb-text-muted)', fontSize: 11, margin: '4px 0' }
+export const row: CSSProperties = {
+  display: 'flex',
+  gap: 6,
+  alignItems: 'center',
+  flexWrap: 'wrap',
+}
 const chart = { width: '100%', role: 'img', style: { display: 'block', height: 'auto' } } as const
 
 /** The chart's drawing box; the SVG scales it to the frame's width. */
 const W = 300
 const H = 100
 const LEFT = 18
-const PLOT_W = W - LEFT
 const BOTTOM = 12
 const PLOT_H = H - BOTTOM
 
@@ -89,9 +93,15 @@ function linePath(values: readonly (number | null)[], x: Scale, y: Scale) {
   return d
 }
 
-/** A chart: its drawing box scaled to the frame's width, read out as `label`. */
-const Frame = ({ h, label, children }: { h: number; label: string; children: ReactNode }) => (
-  <svg viewBox={`0 0 ${String(W)} ${String(h)}`} aria-label={label} {...chart}>
+/** A chart: its drawing box (`w` wide, 300 by default) scaled to its box's width, read as `label`. */
+interface FrameProps {
+  h: number
+  w?: number
+  label: string
+  children: ReactNode
+}
+const Frame = ({ h, w = W, label, children }: FrameProps) => (
+  <svg viewBox={`0 0 ${String(w)} ${String(h)}`} aria-label={label} {...chart}>
     {children}
   </svg>
 )
@@ -105,13 +115,17 @@ const Label = (props: SVGProps<SVGTextElement>) => (
 const stroke = (colour: string, dash?: string) =>
   ({ fill: 'none', stroke: colour, strokeWidth: 1.5, strokeDasharray: dash }) as const
 
-interface HabitName {
+export interface HabitName {
   id: string
   name: string
   /** What its limit counts, and the unit: the bars are the amount in amount mode (#443). */
   limitBy?: 'uses' | 'amount'
   amountUnit?: string | null
 }
+/** What a habit's bars count: the amount in amount mode, else uses. */
+export const dayWhat = (habit: HabitName) =>
+  habit.limitBy === 'amount' ? `${habit.amountUnit ?? 'amount'} a day` : 'uses a day'
+
 export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => void }) {
   const [range, setRange] = useState<Range>('30 days')
   const [compare, setCompare] = useState(false)
@@ -129,13 +143,7 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
         q.error === null && <p style={muted}>Loading…</p>
       ) : (
         <>
-          <DayChart
-            name={habit.name}
-            what={
-              habit.limitBy === 'amount' ? `${habit.amountUnit ?? 'amount'} a day` : 'uses a day'
-            }
-            data={s}
-          />
+          <DayChart name={habit.name} what={dayWhat(habit)} data={s} />
           <p style={muted}>{summary(s)}</p>
           <p data-testid="graph-trend" style={{ ...muted, color: 'var(--wb-text)' }}>
             {trendLine(s)}
@@ -153,7 +161,7 @@ export function Graphs({ habit, onClose }: { habit: HabitName; onClose: () => vo
 }
 
 /** The range in plain words: uses, urges waited out and days over the limit. */
-function summary(s: SeriesData): string {
+export function summary(s: SeriesData): string {
   const shown = s.days.filter((d) => d.had !== null)
   if (shown.length === 0) return 'Nothing logged in this range yet.'
   const had = shown.reduce((n, d) => n + (d.had ?? 0), 0)
@@ -167,13 +175,24 @@ function summary(s: SeriesData): string {
 const toneOf = (d: SeriesDay, today: boolean) =>
   today ? 'info' : d.limit === null ? 'neutral' : (d.total ?? 0) > d.limit ? 'bad' : 'good'
 
-function DayChart({ name, what, data }: { name: string; what: string; data: SeriesData }) {
+/** A habit's chart props: `w` is the drawing box's width (300 in the ring, wider on the page). */
+interface ChartProps {
+  name: string
+  w?: number
+}
+
+export function DayChart({
+  name,
+  what,
+  data,
+  w = W,
+}: ChartProps & { what: string; data: SeriesData }) {
   const { days } = data
   const n = days.length
   const top = Math.ceil(
     Math.max(1, ...days.map((d) => Math.max(d.total ?? 0, d.limit ?? 0, d.avg7 ?? 0))),
   )
-  const slot = PLOT_W / Math.max(1, n)
+  const slot = (w - LEFT) / Math.max(1, n)
   const barW = Math.max(1, slot * 0.7)
   const y = (v: number) => PLOT_H - (v / top) * PLOT_H
   const mid = (i: number) => LEFT + i * slot + slot / 2
@@ -196,9 +215,10 @@ function DayChart({ name, what, data }: { name: string; what: string; data: Seri
     <>
       <Frame
         h={H}
+        w={w}
         label={`${name}: ${what} over the last ${String(n)} days, with the limit and the 7-day average`}
       >
-        <line x1={LEFT} x2={W} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
+        <line x1={LEFT} x2={w} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
         <Label x={0} y={8}>
           {top}
         </Label>
@@ -232,7 +252,7 @@ function DayChart({ name, what, data }: { name: string; what: string; data: Seri
           </Label>
         )}
         {last !== undefined && (
-          <Label x={W} y={H - 2} textAnchor="end">
+          <Label x={w} y={H - 2} textAnchor="end">
             {shortDate(last)}
           </Label>
         )}
@@ -264,10 +284,10 @@ const Key = ({ colour, dash, children }: KeyProps) => (
 )
 
 const HOURS_H = 40
-const HOUR_SLOT = PLOT_W / 24
 
 /** Uses and urges waited out for each hour of the owner's day, side by side. */
-function HourPattern({ name, hours }: { name: string; hours: SeriesData['hours'] }) {
+export function HourPattern({ name, hours, w = W }: ChartProps & { hours: SeriesData['hours'] }) {
+  const slot = (w - LEFT) / 24
   const top = Math.max(1, ...hours.had, ...hours.waited)
   const plot = HOURS_H - 10
   const bar = (v: number) => Math.max(v === 0 ? 0 : 1, (v / top) * plot)
@@ -284,20 +304,20 @@ function HourPattern({ name, hours }: { name: string; hours: SeriesData['hours']
       : `${said.charAt(0).toUpperCase()}${said.slice(1)}.`
   return (
     <>
-      <Frame h={HOURS_H} label={`${name}: uses and urges waited out by hour of the day`}>
+      <Frame h={HOURS_H} w={w} label={`${name}: uses and urges waited out by hour of the day`}>
         <g data-testid="graph-hours">
           {hours.had.map((had, h) => {
             const waited = hours.waited[h] ?? 0
-            const w = HOUR_SLOT / 2 - 1
+            const barW = slot / 2 - 1
             return (
               <g key={h} data-hour={h}>
                 <title>{`${hourText(h)}: ${counted(had, 'use')}, ${String(waited)} waited out`}</title>
                 {[had, waited].map((v, k) => (
                   <rect
                     key={k}
-                    x={LEFT + h * HOUR_SLOT + 0.5 + k * w}
+                    x={LEFT + h * slot + 0.5 + k * barW}
                     y={plot - bar(v)}
-                    width={w}
+                    width={barW}
                     height={bar(v)}
                     fill={k === 0 ? 'var(--wb-tone-info)' : 'var(--wb-tone-good)'}
                   />
@@ -306,9 +326,9 @@ function HourPattern({ name, hours }: { name: string; hours: SeriesData['hours']
             )
           })}
         </g>
-        <line x1={LEFT} x2={W} y1={plot} y2={plot} stroke="var(--wb-chart-grid)" />
+        <line x1={LEFT} x2={w} y1={plot} y2={plot} stroke="var(--wb-chart-grid)" />
         {[0, 6, 12, 18].map((h) => (
-          <Label key={h} x={LEFT + h * HOUR_SLOT} y={HOURS_H - 1}>
+          <Label key={h} x={LEFT + h * slot} y={HOURS_H - 1}>
             {h === 0 ? '12a' : h === 12 ? '12p' : h < 12 ? `${String(h)}a` : `${String(h - 12)}p`}
           </Label>
         ))}
@@ -330,8 +350,9 @@ type Compared = { key: string } & ({ list: SeriesData[] } | { message: string })
 const averageText = (avg: number | null) =>
   avg === null ? 'no average yet' : `${perDay(avg)} a day`
 
-/** Every habit's 7-day average over the range, on one scale, each named. */
-function Compare({ days }: { days: 30 | 90 }) {
+/** Every habit's 7-day average over the range, on one scale, each named. `w` widens the drawing
+ *  box for the portal's page (#469), so the chart keeps its height across a wide panel. */
+export function Compare({ days, w = W }: { days: 30 | 90; w?: number }) {
   const client = useCore()
   const board = useQuery(dashboard, {})
   const names = new Map((board.data?.habits ?? []).map((r) => [r.habit.id, r.habit.name]))
@@ -368,13 +389,13 @@ function Compare({ days }: { days: 30 | 90 }) {
   const list = state.list.map((data) => ({ data, name: names.get(data.habitId) ?? data.habitId }))
   const dates = list[0]?.data.days.map((d) => d.day) ?? []
   const top = Math.ceil(Math.max(1, ...list.flatMap((h) => h.data.days.map((d) => d.avg7 ?? 0))))
-  const slot = PLOT_W / Math.max(1, dates.length)
+  const slot = (w - LEFT) / Math.max(1, dates.length)
   const y = (v: number) => PLOT_H - (v / top) * PLOT_H
   const x = (i: number) => LEFT + i * slot + slot / 2
   return (
     <div data-testid="graph-compare">
-      <Frame h={H} label={`Every habit's 7-day average over the last ${String(days)} days`}>
-        <line x1={LEFT} x2={W} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
+      <Frame h={H} w={w} label={`Every habit's 7-day average over the last ${String(days)} days`}>
+        <line x1={LEFT} x2={w} y1={PLOT_H} y2={PLOT_H} stroke="var(--wb-chart-grid)" />
         <Label x={0} y={8}>
           {top}
         </Label>
