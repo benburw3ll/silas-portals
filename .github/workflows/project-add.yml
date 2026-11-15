@@ -1,7 +1,8 @@
 # Adds every new or reopened issue to the Silas Portals Project (a user-level Project v2).
 # It needs a classic PAT with the `project` and `repo` scopes, saved as the repository secret
-# ADD_TO_PROJECT_PAT. Until the owner adds it, the job fails harmlessly. Instead, the owner can
-# turn on the Project's built-in auto-add workflow in the Project UI.
+# ADD_TO_PROJECT_PAT. Until the owner adds it, the job skips with a notice instead of failing
+# (a failed run emails the owner on every new issue). Instead, the owner can turn on the
+# Project's built-in auto-add workflow in the Project UI.
 # It runs only on issues events, so it is never a check on a PR and cannot block a merge.
 name: Add issues to the Project
 
@@ -16,8 +17,15 @@ jobs:
     name: add to the Project
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
+    env:
+      HAS_PAT: ${{ secrets.ADD_TO_PROJECT_PAT != '' }}
     steps:
+      - name: Note the missing token
+        if: env.HAS_PAT != 'true'
+        run: echo "::notice::ADD_TO_PROJECT_PAT is not set, so this issue was not added to the Project."
+        shell: bash
       - uses: actions/add-to-project@5afcf98fcd03f1c2f92c3c83f58ae24323cc57fd # v2.0.0
+        if: env.HAS_PAT == 'true'
         with:
           project-url: https://github.com/users/benburw3ll/projects/1
           github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}
