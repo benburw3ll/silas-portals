@@ -7,7 +7,9 @@ export const manifest = defineManifest({
   description:
     'Smart lights: rooms, lamps, brightness, scenes, colours and AI moods, with how long each room has been on.',
   apiVersion: SDK_API_VERSION,
-  scene: { glyph: 'lamp' },
+  // The Lights card (ADR-0032): a switch per room, drawn by ui/index.tsx's `cards.rooms` in a
+  // slot window. The owner picks it in the hub; the free line stays the default.
+  scene: { glyph: 'lamp', glance: [{ id: 'rooms', label: 'Room switches', shape: 'card' }] },
   keywords: [
     'light',
     'lamp',

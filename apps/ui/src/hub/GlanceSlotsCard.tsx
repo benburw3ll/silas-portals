@@ -26,6 +26,8 @@ const LAYOUT = '/v1/layout'
 const PREVIEW = { width: 356, height: 120 }
 const MAX_SLOTS = 6
 export const STILL_NOTE = 'A still of the camera will show on the desktop.'
+/** A card view (ADR-0032): the portal's own page in the slot, with its own controls. */
+export const CARD_NOTE = 'Runs the portal’s own controls in the slot.'
 
 interface View {
   portal: string
@@ -41,6 +43,7 @@ function ViewName({ view, names }: { view: View; names: Map<string, string> }) {
     <span>
       {names.get(view.portal) ?? view.portal} · {found?.label ?? view.view}
       {found?.shape === 'still' && <span className={styles.muted}> · {STILL_NOTE}</span>}
+      {found?.shape === 'card' && <span className={styles.muted}> · {CARD_NOTE}</span>}
     </span>
   )
 }
@@ -276,6 +279,7 @@ function Views({
         </select>
       </label>
       {chosen?.shape === 'still' && <p className={styles.muted}>{STILL_NOTE}</p>}
+      {chosen?.shape === 'card' && <p className={styles.muted}>{CARD_NOTE}</p>}
       {chosen !== undefined && (
         <Preview portal={portal} view={chosen.id} shape={chosen.shape} name={name} />
       )}
@@ -313,6 +317,8 @@ function Preview({
         portalName={name}
         rect={PREVIEW}
         updatedAt={new Date(answer.data.updatedAt)}
+        // A card has no payload to draw here: a placeholder with the note (ADR-0032).
+        note={CARD_NOTE}
       />
     </div>
   )

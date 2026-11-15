@@ -11,6 +11,10 @@ The **Lights** widget (#356) is one row per room or zone, in the bridge's order,
 - **At the bottom:** the all-lights switch, the stale badge, and the AI mood box folded behind "Describe a mood".
 - **Folded** (#295), the line is the rooms on as "N of M" and the brightest room with its level, or "All off".
 
+## The Lights card in a glance slot
+
+The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a card the owner can pick for a glance slot in the hub; the free "At a glance" line stays the default. In a slot window of its own, under this portal's token, `cards.rooms` (`ui/index.tsx`) draws up to four rooms in two columns. Each room has its name, cut with an ellipsis, and a switch that calls `hue.apply` the way a row's switch does. A switch shows its new state at once, and the next dashboard puts it right. With more than four rooms, three show and "+N more" opens the widget's body under the slot. Zones are left out, as in the folded line. When the bridge is not set up, the slot's frame says "Needs setup"; when it isn't answering, the card says "Not responding".
+
 ## Where the data comes from
 
 - **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, JSON with `bridge` and `username`, stored with `cli secrets set hue.bridge` (the value on stdin); the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.

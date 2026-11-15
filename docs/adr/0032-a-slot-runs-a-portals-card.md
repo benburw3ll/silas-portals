@@ -21,7 +21,17 @@ After a week of use the owner found the Lights card pointless as one line ("Ligh
 
 ## Consequences
 
-- **One renderer per card slot.** Measured in the dev shell with `apps/desktop/scripts/measure-tree.ps1 -RootPid`, 15 s after load: the number goes here with part 2 of #473.
+- **One renderer per card slot.** Measured on 2026-11-15 in the dev shell with `apps/desktop/scripts/measure-tree.ps1 -RootPid`, at least 15 s after each change, on the landscape monitor. The Lights card ran against a local stand-in bridge with five invented rooms. Private working set of the whole tree, dev core from source included:
+
+  | What was open                                    | Private working set |
+  | ------------------------------------------------ | ------------------- |
+  | The scene alone                                  | 191.8 MB            |
+  | The scene and the Lights card in one slot        | 210.0 MB            |
+  | The scene, the card and the hub screen           | 233.4 MB            |
+  | The scene, the card and the Lights body under it | 233.8 MB            |
+
+  So a card slot costs about 18 MB. The hub and a body never show together, so 233.8 MB is the most this layout reaches, under ADR-0030's bar of 372 MB.
+
 - **A third desktop window kind** that the self-test and the label-based paths know: `reopen` sends `s-*` to the scene, the widget commands refuse it, and the self-test's `slotCard` stage checks the window's rect, its z-order, the hotkey, the expand path and the token's revoke.
 - **The scene page cannot draw over a card,** since an owned window sits above its owner: anything on a card is the card's own, including its state words and its way into the body.
 - **Revisit when** a second portal wants a card (each costs a renderer), or a card needs a size other than the slot's.

@@ -3,7 +3,8 @@
 // thin brightness bar that is the control, and a switch. A click on the name opens what v0.1's
 // card held under the row (its lights, scenes and the colour picker), one room at a time. The
 // all-lights switch and the AI mood box sit folded at the bottom, so the resting widget is rows.
-// It follows hue.updated live.
+// It follows hue.updated live. `cards.rooms` is the Lights card for a glance slot (ADR-0032): a
+// switch per room, the same hue.apply call as a row's switch.
 import type { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
@@ -13,6 +14,7 @@ import {
   Slider,
   StaleBadge,
   Toggle,
+  useSlotCard,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
@@ -805,3 +807,104 @@ function MoodBox() {
     </div>
   )
 }
+
+/** The most rooms the card shows; with more, the last place is "+N more", which opens the body. */
+export const CARD_ROOMS = 4
+
+/**
+ * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. Up to
+ * four rooms in two columns, each its name and a switch that calls hue.apply as a row's switch
+ * does, shown switched at once and put right by the next dashboard. With more rooms, three show
+ * and "+N more" opens the body under the slot. No bridge, or it isn't answering: the widget's
+ * words, plain (the slot's frame says "Needs setup" before this draws at all).
+ */
+export function RoomsCard() {
+  const query = useQuery(dashboard, {}, { refreshOn: [updated] })
+  const offline = useConnection() === 'offline'
+  const change = useAction(apply, { invalidates: [dashboard] })
+  const { expand } = useSlotCard()
+  // A switch shows its new state while the call is out; the dashboard after it decides.
+  const [asked, setAsked] = useState<Readonly<Record<string, boolean>>>({})
+  const data = query.data
+  if (offline || query.error !== null || data === undefined || data.error !== null) {
+    const words = offline
+      ? COMPACT_STATE_TEXT.offline
+      : data === undefined && query.error === null
+        ? 'Connecting…'
+        : COMPACT_STATE_TEXT.failing
+    return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{words}</p>
+  }
+  const rooms = data.rooms.filter((r) => r.type === 'Room')
+  if (rooms.length === 0) {
+    return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{COMPACT_STATE_TEXT.empty}</p>
+  }
+  const more = rooms.length > CARD_ROOMS
+  const shown = more ? rooms.slice(0, CARD_ROOMS - 1) : rooms
+  return (
+    <div>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          columnGap: 14,
+          rowGap: 4,
+          minWidth: 0,
+        }}
+      >
+        {shown.map((r) => {
+          const on = asked[r.id] ?? r.anyOn
+          return (
+            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <span
+                title={r.name}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {r.name}
+              </span>
+              <Toggle
+                checked={on}
+                label={`${r.name} on`}
+                onChange={(next) => {
+                  setAsked((a) => ({ ...a, [r.id]: next }))
+                  change.mutate(
+                    { kind: 'room', id: r.id, on: next },
+                    {
+                      onSettled: () => {
+                        setAsked(({ [r.id]: _, ...rest }) => rest)
+                      },
+                    },
+                  )
+                }}
+              />
+            </div>
+          )
+        })}
+        {more && (
+          <button
+            type="button"
+            onClick={expand}
+            style={{ ...plain, ...muted, fontSize: 12, fontWeight: 600 }}
+          >
+            +{rooms.length - shown.length} more
+          </button>
+        )}
+      </div>
+      {change.error !== null && (
+        <p role="alert" style={{ ...warn, margin: '2px 0 0' }}>
+          {change.error.message}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { rooms: RoomsCard }

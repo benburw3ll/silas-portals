@@ -3,7 +3,7 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { GlanceSlotsCard, STILL_NOTE } from './GlanceSlotsCard.tsx'
+import { CARD_NOTE, GlanceSlotsCard, STILL_NOTE } from './GlanceSlotsCard.tsx'
 
 afterEach(cleanup)
 
@@ -37,6 +37,7 @@ function fakeCore() {
       const glance = [
         { id: 'next', label: 'Next chore', shape: 'due' },
         { id: 'picture', label: 'An invented picture', shape: 'still' },
+        { id: 'switches', label: 'Zorbulon switches', shape: 'card' },
       ]
       return Promise.resolve(json({ portal: path.split('/')[3], glyph: 'generic', glance }))
     }
@@ -52,6 +53,12 @@ function fakeCore() {
           updatedAt,
           payload,
         }),
+      )
+    }
+    if (path === '/v1/portals/zorbulon/glance/switches') {
+      const answer = { shape: 'card', portal: 'zorbulon', view: 'switches', state: 'ready' }
+      return Promise.resolve(
+        json({ ...answer, updatedAt: '2026-01-01T12:00:00.000Z', payload: null }),
       )
     }
     if (path === '/v1/layout/scene/slots' && method === 'PATCH') {
@@ -100,6 +107,20 @@ describe('the Glance slots card', () => {
     })
     expect(core.patches).toEqual([{ views: [{ portal: 'zorbulon', view: 'next' }, null, null] }])
     expect(screen.getByRole('status').textContent).toBe('Saved')
+  })
+
+  it('lists a card with its note, and previews it as a placeholder (ADR-0032)', async () => {
+    show(fakeCore())
+    await screen.findByRole('listitem', { name: 'Slot 3' })
+    fireEvent.click(within(row(1)).getByRole('button', { name: 'Change' }))
+    const picker = screen.getByRole('group', { name: 'Choose a view' })
+    await within(picker).findByRole('option', { name: 'Example Portal' })
+    fireEvent.change(within(picker).getByLabelText('Portal'), { target: { value: 'zorbulon' } })
+    await within(picker).findByRole('option', { name: 'Zorbulon switches' })
+    fireEvent.change(within(picker).getByLabelText('View'), { target: { value: 'switches' } })
+    const preview = await within(picker).findByRole('region', { name: 'Example Portal: Ready' })
+    expect(preview.textContent).toContain(CARD_NOTE)
+    expect(preview.querySelector('button')).toBeNull()
   })
 
   it('reorders and clears, writing the whole list', async () => {
