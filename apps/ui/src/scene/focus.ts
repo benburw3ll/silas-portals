@@ -46,7 +46,12 @@ function orbButton(id: string): HTMLElement | null {
  * The focus view's open and close logic for the scene page. `open` is the portal the shell says
  * is open (its rects' `focusOpen`). Returns what an orb's click calls.
  */
-export function useFocusView(open: string | null, shell: FocusShell): (id: string) => void {
+export function useFocusView(
+  open: string | null,
+  shell: FocusShell,
+  /** The open body was not opened from an orb (one under its slot, #472): hover never closes it. */
+  kept = false,
+): (id: string) => void {
   const client = useCore()
   // Its own key under the scene's, so core.sceneChanged refreshes it with the belt (data.ts).
   const setting = useQuery({
@@ -133,7 +138,7 @@ export function useFocusView(open: string | null, shell: FocusShell): (id: strin
   // Hover mode, a view open (not one the keyboard opened): closed once the mouse has been off the
   // orb and the focus window for the delay.
   useEffect(() => {
-    if (!hover || open === null || opener.current?.keyboard === true) return
+    if (!hover || open === null || kept || opener.current?.keyboard === true) return
     let away = 0
     let asking = false
     const tick = setInterval(() => {
@@ -152,7 +157,7 @@ export function useFocusView(open: string | null, shell: FocusShell): (id: strin
     return () => {
       clearInterval(tick)
     }
-  }, [hover, open, shell])
+  }, [hover, open, kept, shell])
 
   return (id: string) => {
     if (current.current === id) {

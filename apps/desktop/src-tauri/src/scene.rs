@@ -64,6 +64,8 @@ struct State {
     fell_back: bool,
     /// The self-test's stand-in for an unplugged monitor: the monitors to place on.
     monitors: Option<Vec<Monitor>>,
+    /// The self-test's stand-in for the slots' chosen portals (#472); None: the setting's.
+    slot_portals: Option<Vec<Option<String>>>,
     /// The self-test's gate monitor (Some(None): the primary); None: the setting's.
     gate: Option<Option<String>>,
     /// Where the scene was placed last, and on which monitor.
@@ -74,10 +76,10 @@ struct State {
     /// takes the keyboard (the one window that may, #392).
     focus_keys: bool,
     /// Where the open focus view is: inside the ring (#436), in the outside stage (a body measured
-    /// wider than the ring's box moves there once, and stays until it closes), or on the hub
-    /// screen, popped out as the portal's page (#468).
+    /// wider than the ring's box moves there once, and stays until it closes), on the hub
+    /// screen, popped out as the portal's page (#468), or under the slot it was opened from (#472).
     place: FocusPlace,
-    /// Where a body on the hub screen goes back to: the ring, or the stage it was in.
+    /// Where a body on the hub screen goes back to: the ring, the stage or the slot it was in.
     back: FocusPlace,
     /// The body in the ring is on its way to the stage (claim_stage): one move, one thread.
     staging: bool,
@@ -107,13 +109,15 @@ struct State {
 
 /// Where the one focus window is (#468): inside the ring at its cap with the ring's elliptic
 /// region; in the outside stage, a plain rectangle at `plan.focus` for a body too wide for the
-/// ring; or on the hub screen at `plan.screen`, no region, the ring at idle, as the portal's page.
+/// ring; on the hub screen at `plan.screen`, no region, the ring at idle, as the portal's page; or
+/// under slot `i` (#472), a plain opaque rectangle at most `plan.slot_bodies[i]`, from its top-left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FocusPlace {
     Ring,
     #[default]
     Stage,
     Screen,
+    Slot(usize),
 }
 
 impl FocusPlace {
@@ -123,27 +127,47 @@ impl FocusPlace {
             FocusPlace::Ring => "ring",
             FocusPlace::Stage => "stage",
             FocusPlace::Screen => "page",
+            FocusPlace::Slot(_) => "slot",
         }
     }
 
-    /// The plan's rect for a body here, in the scene's logical pixels.
-    fn rect(self, plan: &ScenePlan) -> &LRect {
+    /// The plan's rect for a body here, in the scene's logical pixels. A slot the plan no longer
+    /// has (the rail changed meanwhile) falls back to the stage's.
+    fn rect(self, plan: &ScenePlan) -> LRect {
         match self {
-            FocusPlace::Ring => &plan.interior,
-            FocusPlace::Stage => &plan.focus,
-            FocusPlace::Screen => &plan.screen,
+            FocusPlace::Ring => plan.interior,
+            FocusPlace::Stage => plan.focus,
+            FocusPlace::Screen => plan.screen,
+            FocusPlace::Slot(i) => plan.slot_bodies.get(i).copied().unwrap_or(plan.focus),
         }
     }
 }
 
-/// Where a body leaving the hub screen goes: back to the ring it came from while the ring's box
-/// still holds a body, else the outside stage.
+/// Where a body leaving the hub screen goes: back under the slot it came from (#472), to the ring
+/// it came from while the ring's box still holds a body, else the outside stage.
 fn back_from_screen(back: FocusPlace, ring_holds_a_body: bool) -> FocusPlace {
-    if back == FocusPlace::Ring && ring_holds_a_body {
-        FocusPlace::Ring
-    } else {
-        FocusPlace::Stage
+    match back {
+        FocusPlace::Slot(_) => back,
+        FocusPlace::Ring if ring_holds_a_body => FocusPlace::Ring,
+        _ => FocusPlace::Stage,
     }
+}
+
+/// Whether slot `slot` may open `plugin`'s body under it (#472): the slot is on the rail (`slots`
+/// of them) and its chosen view is that portal's, as core's scene settings say, never the page.
+fn slot_allows(
+    slots: usize,
+    portals: &[Option<String>],
+    slot: usize,
+    plugin: &str,
+) -> Result<(), String> {
+    if slot >= slots {
+        return Err("no such slot".into());
+    }
+    if portals.get(slot).and_then(Option::as_deref) != Some(plugin) {
+        return Err("that slot does not show this portal".into());
+    }
+    Ok(())
 }
 
 /// Whether the window `label` may move itself between the ring and the hub screen: only the open
@@ -239,7 +263,7 @@ pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
         return None;
     }
     let (m, plan) = s.placed.as_ref()?;
-    Some((geo::scene_physical(m, s.place.rect(plan)), m.scale))
+    Some((geo::scene_physical(m, &s.place.rect(plan)), m.scale))
 }
 
 /// The open focus view's place, when `label` is its window.
@@ -329,6 +353,14 @@ fn rects(s: &State) -> Value {
         "focusOpen": s.focus,
         "focusInRing": s.focus.is_some() && s.place == FocusPlace::Ring,
         "focusPlace": s.focus.as_ref().map(|_| s.place.word()),
+        // Which slot the open body is under (#472), so that slot's control shows it open.
+        "focusSlot": match (&s.focus, s.place) {
+            (Some(_), FocusPlace::Slot(i)) => Some(i),
+            _ => None,
+        },
+        // The open body was opened from a slot, under it or popped out from there: the page's
+        // hover mode never closes it (#472).
+        "focusFromSlot": s.focus.is_some() && matches!(s.back, FocusPlace::Slot(_)),
         "hubOpen": s.hub,
         "collection": rect(&p.collection),
         "collectionOpen": s.collection,
@@ -393,9 +425,14 @@ fn apply_now(app: &AppHandle) {
         let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
         place_at(app, f, geo::scene_physical(&m, &plan.screen), false);
     } else if let Some(f) = f {
-        // Moved first, then capped in the new monitor's pixels: a move across a scale change
-        // resizes the window by itself.
-        let r = geo::scene_physical(&m, &plan.focus);
+        if matches!(place, FocusPlace::Slot(_)) {
+            // Under a slot (#472): a rectangle with no region over the desktop takes every click
+            // on it, so it is opaque, never a see-through window before its page paints.
+            let _ = AsRef::<tauri::Webview>::as_ref(&f).set_background_color(Some(HUB_IRON));
+        }
+        // In the stage, or under a slot (#472): moved first, then capped in the new monitor's
+        // pixels: a move across a scale change resizes the window by itself.
+        let r = geo::scene_physical(&m, &place.rect(&plan));
         let _ = f.set_position(PhysicalPosition::new(r.x, r.y));
         if let Ok(size) = f.outer_size() {
             let (w, h) = (
@@ -666,22 +703,43 @@ pub fn focus_takes_keys(app: &AppHandle, label: &str) -> bool {
 /// owner's app; a view closed while it had the keyboard gives it back to the scene, whose page
 /// puts it on the orb. Not on the main thread.
 pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> Result<(), String> {
-    open_focus(app, plugin, keyboard, false)
+    open_focus(app, plugin, keyboard, false, None)
 }
 
 /// request_focus, opening straight on the hub screen as the portal's page when `page` (#468);
-/// the portal already open moves there instead.
+/// the portal already open moves there instead. With `slot` (and not `page`), under that slot
+/// (#472), refused unless the slot shows that portal; the portal open elsewhere closes and opens
+/// again there.
 pub fn open_focus(
     app: &AppHandle,
     plugin: Option<&str>,
     keyboard: bool,
     page: bool,
+    slot: Option<usize>,
 ) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     if !on(app) {
         return Err("the scene is not open".into());
     }
-    if state(app).focus.as_deref() == plugin {
+    let slot = slot.filter(|_| !page && plugin.is_some());
+    if let (Some(p), Some(i)) = (plugin, slot) {
+        let (n, portals) = {
+            let s = state(app);
+            let n = s.placed.as_ref().map_or(0, |(_, plan)| plan.slots.len());
+            let portals = s
+                .slot_portals
+                .clone()
+                .unwrap_or_else(|| s.settings.slot_portals.clone());
+            (n, portals)
+        };
+        slot_allows(n, &portals, i, p)?;
+    }
+    let (open, place) = {
+        let s = state(app);
+        (s.focus.clone(), s.place)
+    };
+    let elsewhere = slot.is_some_and(|i| place != FocusPlace::Slot(i));
+    if open.as_deref() == plugin && !elsewhere {
         if page && let Some(label) = focus_label(app) {
             move_to(app, &label, true);
         }
@@ -706,6 +764,7 @@ pub fn open_focus(
             } else {
                 FocusPlace::Stage
             };
+            let home = slot.map_or(home, FocusPlace::Slot);
             s.focus = Some(plugin.clone());
             s.focus_keys = keys;
             s.place = if page { FocusPlace::Screen } else { home };
@@ -737,6 +796,7 @@ pub fn open_focus(
             FocusPlace::Ring => "inside the ring",
             FocusPlace::Stage => "in the outside stage",
             FocusPlace::Screen => "on the hub screen",
+            FocusPlace::Slot(_) => "under its slot",
         };
         info!("scene: focus view {plugin}, {place}");
     } else if view_had_keys && let Some(scene) = app.get_webview_window(SCENE) {
@@ -996,8 +1056,9 @@ fn move_to(app: &AppHandle, label: &str, page: bool) {
         s.place = to;
         s.staging = false;
     }
-    if from == FocusPlace::Screen {
-        // Out of the screen's rectangle: see-through again round the disc or the stage's frame.
+    if from == FocusPlace::Screen && !matches!(to, FocusPlace::Slot(_)) {
+        // Out of the screen's rectangle: see-through again round the disc or the stage's frame
+        // (under a slot it stays opaque, #472).
         let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
     }
     tell_place(&w, to);
@@ -1145,6 +1206,12 @@ pub fn place_on(app: &AppHandle, monitors: Option<Vec<Monitor>>, gate: Option<Op
     apply(app);
 }
 
+/// Reads the slots as if they showed these portals (None: the setting's), so the self-test can
+/// open a body under a slot on a home whose slots are empty (#472). Nothing is saved.
+pub fn show_in_slots(app: &AppHandle, portals: Option<Vec<Option<String>>>) {
+    state(app).slot_portals = portals;
+}
+
 // The scene page's commands (capabilities/scene.json) and the hub's one (capabilities/hub.json).
 
 /// Only the scene window may call the scene_* commands; each acts on the scene only.
@@ -1187,7 +1254,7 @@ pub fn scene_ready(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
 
 /// Opens the focus view for a portal, or closes it (`plugin: null`); `keyboard` when Enter on an
 /// orb asked (request_focus says when that counts); `page` opens it straight on the hub screen as
-/// the portal's page (#468).
+/// the portal's page (#468); `slot` under that slot, only for the portal the slot shows (#472).
 #[tauri::command]
 pub async fn scene_focus(
     app: AppHandle,
@@ -1195,6 +1262,7 @@ pub async fn scene_focus(
     plugin: Option<String>,
     keyboard: Option<bool>,
     page: Option<bool>,
+    slot: Option<u32>,
 ) -> Result<(), String> {
     scene_label(&window)?;
     open_focus(
@@ -1202,6 +1270,7 @@ pub async fn scene_focus(
         plugin.as_deref(),
         keyboard == Some(true),
         page == Some(true),
+        slot.map(|i| i as usize),
     )
 }
 
@@ -1333,9 +1402,9 @@ mod tests {
     fn a_body_on_the_hub_screen_is_at_the_screens_rect_with_the_ring_idle() {
         let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
         let plan = placed.as_ref().map(|(_, p)| p.clone()).unwrap();
-        assert_eq!(FocusPlace::Screen.rect(&plan), &plan.screen);
-        assert_eq!(FocusPlace::Ring.rect(&plan), &plan.interior);
-        assert_eq!(FocusPlace::Stage.rect(&plan), &plan.focus);
+        assert_eq!(FocusPlace::Screen.rect(&plan), plan.screen);
+        assert_eq!(FocusPlace::Ring.rect(&plan), plan.interior);
+        assert_eq!(FocusPlace::Stage.rect(&plan), plan.focus);
         let s = State {
             placed,
             focus: Some("example".into()),
@@ -1362,6 +1431,49 @@ mod tests {
             back_from_screen(FocusPlace::Screen, true),
             FocusPlace::Stage
         );
+        // A body popped out from under a slot goes back under it (#472).
+        assert_eq!(
+            back_from_screen(FocusPlace::Slot(2), false),
+            FocusPlace::Slot(2)
+        );
+    }
+
+    #[test]
+    fn a_slot_opens_only_the_portal_it_shows_under_itself() {
+        let portals = [None, Some("example".to_string()), Some("usage".into())];
+        assert!(slot_allows(3, &portals, 1, "example").is_ok());
+        // The wrong portal, an empty slot, and a slot past the rail (or one with no choice).
+        assert!(slot_allows(3, &portals, 1, "usage").is_err());
+        assert!(slot_allows(3, &portals, 0, "example").is_err());
+        assert!(slot_allows(2, &portals, 2, "usage").is_err());
+        assert!(slot_allows(5, &portals, 4, "example").is_err());
+    }
+
+    #[test]
+    fn a_body_under_a_slot_is_at_that_slots_rect_and_the_page_hears_which() {
+        let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
+        let plan = placed.as_ref().map(|(_, p)| p.clone()).unwrap();
+        assert_eq!(FocusPlace::Slot(1).rect(&plan), plan.slot_bodies[1]);
+        // A slot the rail no longer has: the stage's rect, never a panic.
+        assert_eq!(FocusPlace::Slot(9).rect(&plan), plan.focus);
+        let s = State {
+            placed,
+            focus: Some("example".into()),
+            place: FocusPlace::Slot(1),
+            ..State::default()
+        };
+        let v = rects(&s);
+        assert_eq!(v["focusPlace"], "slot");
+        assert_eq!(v["focusSlot"], 1);
+        assert_eq!(v["focusFromSlot"], false);
+        assert_eq!(v["focusInRing"], false);
+        let elsewhere = State {
+            placed: s.placed.clone(),
+            focus: Some("example".into()),
+            place: FocusPlace::Stage,
+            ..State::default()
+        };
+        assert_eq!(rects(&elsewhere)["focusSlot"], Value::Null);
     }
 
     #[test]

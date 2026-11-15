@@ -26,6 +26,9 @@ const RectsAnswer = z.object({
   slots: z.array(Box),
   focusOpen: z.string().nullable(),
   focusInRing: z.boolean().optional(),
+  focusPlace: z.string().nullable().optional(),
+  focusSlot: z.number().int().nullable().optional(),
+  focusFromSlot: z.boolean().optional(),
   hubOpen: z.boolean(),
   collection: Box.optional(),
   collectionOpen: z.boolean().optional(),
@@ -75,6 +78,21 @@ const shell: SceneShell = {
       return
     }
     return ask('scene_enter', { page: hubPage, keyboard })
+  },
+  // Under a slot (#472): outside the app, the body's page in the focus view's own window.
+  slotFocus: (plugin, slot) => {
+    if (!isTauri()) {
+      page?.close()
+      page =
+        plugin === null
+          ? null
+          : window.open(
+              `widget.html#/${encodeURIComponent(plugin)}?view=focus&place=slot`,
+              'focus-view',
+            )
+      return
+    }
+    return ask('scene_focus', { plugin, slot })
   },
   // The shell closes a body or the hub first, adds the panel to the region and says so (#466).
   collection: (open) => ask('scene_collection', { open }),

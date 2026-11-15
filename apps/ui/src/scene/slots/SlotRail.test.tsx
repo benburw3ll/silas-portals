@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SlotRail, type Rect } from './SlotRail.tsx'
 import { GLANCE_CHANGED } from './useSlotViews.ts'
@@ -123,6 +123,53 @@ describe('SlotRail', () => {
     expect(reads.length).toBe(before)
     rerender(<SlotRail rects={RECTS} slots={{ count: 3, views: [null, null, null] }} core={core} />)
     expect(document.body.textContent).not.toContain('Zorbulon')
+  })
+
+  it('opens a running slot’s portal under it and closes it again, and only there (#472)', async () => {
+    const { core } = fakeCore()
+    const views = [null, { portal: 'zorbulon', view: 'next' }, { portal: 'quibble', view: 'line' }]
+    const expand = vi.fn()
+    const { rerender } = render(
+      <SlotRail rects={RECTS} slots={{ count: 3, views }} core={core} onExpand={expand} />,
+    )
+    await screen.findByText('Polish the Zorbulon')
+    await waitFor(() => {
+      expect(slot(3)?.textContent).toBe('quibbleOff')
+    })
+    // One control, on the filled running slot: none on the empty one or the off one.
+    const control = screen.getByRole('button', { name: 'Open Example Portal below' })
+    expect(screen.getAllByRole('button', { name: /below$/ })).toHaveLength(1)
+    expect(slot(2)?.contains(control)).toBe(true)
+    // The slot keeps its footprint with the control drawn inside it.
+    expect(slot(2)?.style.width).toBe('356px')
+    expect(slot(2)?.style.height).toBe('120px')
+    expect(control.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(control)
+    expect(expand).toHaveBeenLastCalledWith('zorbulon', 1)
+    // The shell says the body is open under this slot: pressed again, it closes.
+    rerender(
+      <SlotRail
+        rects={RECTS}
+        slots={{ count: 3, views }}
+        core={core}
+        open={{ portal: 'zorbulon', slot: 1 }}
+        onExpand={expand}
+      />,
+    )
+    expect(control.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(control)
+    expect(expand).toHaveBeenLastCalledWith(null, 1)
+    // Open elsewhere (the ring): not expanded here.
+    rerender(
+      <SlotRail
+        rects={RECTS}
+        slots={{ count: 3, views }}
+        core={core}
+        open={{ portal: 'zorbulon', slot: null }}
+        onExpand={expand}
+      />,
+    )
+    expect(control.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('says Offline when core cannot be reached', async () => {

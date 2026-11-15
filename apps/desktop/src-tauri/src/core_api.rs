@@ -232,6 +232,9 @@ pub struct SceneSettings {
     pub idle_size: f64,
     pub entry_scale: f64,
     pub slots: usize,
+    /// The portal each slot's chosen view is of, in the slots' order (None: an empty slot), so the
+    /// shell knows which portal a slot may open under it (#472).
+    pub slot_portals: Vec<Option<String>>,
     /// The belt's portals in order, already cut to its limit by core.
     pub belt: Vec<String>,
 }
@@ -256,6 +259,16 @@ fn scene(v: &Value) -> SceneSettings {
             .clamp(400.0, 900.0),
         entry_scale: gate["entryScale"].as_f64().unwrap_or(1.11).clamp(1.0, 1.5),
         slots: v["slots"]["count"].as_u64().unwrap_or(3).min(6) as usize,
+        slot_portals: v["slots"]["views"]
+            .as_array()
+            .map(|views| {
+                views
+                    .iter()
+                    .take(6)
+                    .map(|v| v["portal"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
         belt: v["belt"]["order"]
             .as_array()
             .map(|ids| {
@@ -575,7 +588,8 @@ mod tests {
             "HTTP/1.1 200 OK\r\n\r\n",
             r#"{"widgets":[],"scene":{"mode":"scene","gate":{"monitor":"zorbulon","#,
             r#""corner":"bottom-left","idleSize":9000,"entryScale":1.2},"#,
-            r#""belt":{"limit":2,"order":["example","usage"]},"slots":{"count":2,"views":[]}}}"#
+            r#""belt":{"limit":2,"order":["example","usage"]},"#,
+            r#""slots":{"count":2,"views":[null,{"portal":"example","view":"today"}]}}}"#
         );
         round_trip(answer, |core| {
             let s = core.layout().unwrap().scene;
@@ -583,6 +597,7 @@ mod tests {
             assert_eq!(s.gate_monitor.as_deref(), Some("zorbulon"));
             assert_eq!((s.idle_size, s.entry_scale, s.slots), (900.0, 1.2, 2));
             assert_eq!(s.belt, ["example", "usage"]);
+            assert_eq!(s.slot_portals, [None, Some("example".to_string())]);
         });
     }
 
