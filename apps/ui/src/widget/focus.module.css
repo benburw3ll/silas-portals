@@ -128,6 +128,63 @@
   background: var(--scene-iron);
 }
 
+/* Under a glance slot (#472): the window is an opaque plate (../screen.module.css) the body's own
+   size, which the shell caps at the slot body's rect (at most 560 px tall), the header on top and
+   a taller body scrolling under it with the plate's thin bar. The measure is what the page fits
+   the window to, so it keeps the body's natural size; the brass edge is an outline, drawn over
+   the sticky header. */
+.place[data-place='slot'] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  outline: 1px solid var(--scene-brass);
+  outline-offset: -1px;
+}
+
+.place[data-place='slot'] > .box {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.place[data-place='slot'] .measure {
+  box-sizing: border-box;
+  width: max-content;
+  padding: 0 16px 16px;
+}
+
+/* The plate is the card: the frame inside it draws no second one. */
+.place[data-place='slot'] [data-wb-family] {
+  display: block;
+  padding: 0;
+}
+
+.place[data-place='slot'] [data-wb-family] > section {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.place[data-place='slot'] section > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 8px;
+  padding: 12px 0 8px;
+  background: var(--scene-iron);
+}
+
+/* The keyboard lands on the body's heading when the view opens (focus.ts), but the heading is not
+   a control: no focus ring across the header in any place; real controls keep theirs. */
+.place h1[tabindex='-1']:focus {
+  outline: none;
+}
+
 /* The fade over the tail: a long body thins out into the disc instead of ending on a line. */
 .place[data-place='ring']::after {
   content: '';

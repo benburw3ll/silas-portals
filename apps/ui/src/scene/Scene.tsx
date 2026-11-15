@@ -28,6 +28,10 @@ export interface Rects {
   focusOpen: string | null
   /** The open body is inside the ring (#436), not in the stage beside the gate. */
   focusInRing?: boolean | undefined
+  /** Where the open body is (#468, #472): 'ring', 'stage', 'page' or 'slot'; null when none. */
+  focusPlace?: string | null | undefined
+  /** The slot the open body is under (#472); null when it is elsewhere. */
+  focusSlot?: number | null | undefined
   /** The hub is open on the hub screen (ADR-0031), its own window beside the gate. */
   hubOpen: boolean
   /** The collection's place (#466): the outside stage's, in the window's region while open. */
@@ -42,6 +46,8 @@ export interface SceneShell extends FocusShell {
   enter(page: string | null, keyboard?: boolean): unknown
   /** Opens or closes the collection: the shell closes a body or the hub first (#466). */
   collection?(open: boolean): unknown
+  /** Opens a portal's body under slot `slot` (#472), or closes the open body (null). */
+  slotFocus?(plugin: string | null, slot: number): unknown
 }
 
 /** The collection's panel at most: the outside stage's shape on a landscape monitor. */
@@ -397,7 +403,8 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     onClick: onEntry,
     onKeyDown: onEntryKey,
   } = useEntry(rects.hubOpen, HUB_PAGE, (p, k) => shell.enter(p, k))
-  const open = useFocusView(rects.focusOpen, shell)
+  // A body under its slot was opened there, not from an orb: hover mode leaves it open (#472).
+  const open = useFocusView(rects.focusOpen, shell, rects.focusPlace === 'slot')
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
     setCollection(false)
@@ -489,7 +496,15 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
           <SlotFrame />
         </div>
       ))}
-      <SlotRail rects={rects.slots} slots={data.slots} />
+      <SlotRail
+        rects={rects.slots}
+        slots={data.slots}
+        open={{ portal: rects.focusOpen, slot: rects.focusSlot ?? null }}
+        onExpand={(portal, i) => {
+          giveWay()
+          void shell.slotFocus?.(portal, i)
+        }}
+      />
       {collection && (
         <Collection
           portals={data.portals}

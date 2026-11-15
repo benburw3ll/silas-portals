@@ -2,8 +2,9 @@
 // mounts <SlotRail rects slots />: the shell's slot rects and the store's slots, re-read on
 // core.sceneChanged, so a choice, a reorder or a clear in the hub shows without a reload. Each slot
 // is empty ("Choose in the hub"), its portal's name and "Off", or its view in the shape's renderer,
-// at its rect and never another size. The one control is an urgent event's "Open live view",
-// which asks the shell for the portal's focus view; nothing in a slot calls a portal.
+// at its rect and never another size. An urgent event's "Open live view" asks the shell for the
+// portal's focus view; a slot showing a view has one more control, bottom right, that opens the
+// portal's body under the slot and closes it again (#472). Nothing in a slot calls a portal.
 import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -19,11 +20,24 @@ export interface Rect {
   height: number
 }
 
+/** Which portal's body the shell has open, and under which slot (null: elsewhere or none). */
+export interface SlotOpen {
+  portal: string | null
+  slot: number | null
+}
+
 export interface SlotRailProps {
   rects: Rect[]
   slots: { count: number; views: (SlotView | null)[] }
   /** Tests give their own; the page boots one under the window's `scene` token. */
   core?: SlotCore
+  /** What the shell says is open (its rects' `focusOpen` and `focusSlot`). */
+  open?: SlotOpen
+  /**
+   * Opens `portal`'s body under slot `slot`, or closes the open body (null). The page gives the
+   * shell's scene_focus; by default the shell is asked straight.
+   */
+  onExpand?: (portal: string | null, slot: number) => void
 }
 
 /** The window's own core, booted once: a client and the still's bytes under the same token. */
@@ -65,16 +79,27 @@ const focus = (portal: string) => {
   })
 }
 
+const expandUnder = (portal: string | null, slot: number) => {
+  if (!isTauri()) return
+  invoke('scene_focus', { plugin: portal, slot }).catch((err: unknown) => {
+    console.error('The shell refused scene_focus', err)
+  })
+}
+
 function Slot({
   rect,
   index,
   view,
   data,
+  expanded,
+  onExpand,
 }: {
   rect: Rect
   index: number
   view: SlotView | null
   data: SlotData | null
+  expanded: boolean
+  onExpand: (portal: string | null, slot: number) => void
 }) {
   const place = { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
   if (view === null || data?.kind !== 'view') {
@@ -113,12 +138,27 @@ function Slot({
           focus(view.portal)
         }}
       />
+      {/* The scene page's control over the card, inside the slot's rect: the glance keeps its
+          footprint. */}
+      <button
+        type="button"
+        className={styles.expand}
+        aria-label={`Open ${data.name} below`}
+        aria-expanded={expanded}
+        onClick={() => {
+          onExpand(expanded ? null : view.portal, index)
+        }}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M3.5 6 8 10.5 12.5 6" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      </button>
     </div>
   )
 }
 
 /** The slots at their rects: `count` of them, as many as the shell gave rects for. */
-export function SlotRail({ rects, slots, core }: SlotRailProps) {
+export function SlotRail({ rects, slots, core, open, onExpand = expandUnder }: SlotRailProps) {
   const own = useOwnCore(core)
   const n = Math.min(slots.count, rects.length)
   const views = Array.from({ length: n }, (_, i) => slots.views[i] ?? null)
@@ -128,7 +168,19 @@ export function SlotRail({ rects, slots, core }: SlotRailProps) {
       {views.map((view, i) => {
         const rect = rects[i]
         if (rect === undefined) return null
-        return <Slot key={i} rect={rect} index={i} view={view} data={data[i] ?? null} />
+        return (
+          <Slot
+            key={i}
+            rect={rect}
+            index={i}
+            view={view}
+            data={data[i] ?? null}
+            expanded={
+              view !== null && open?.slot === i && open.portal === view.portal
+            }
+            onExpand={onExpand}
+          />
+        )
       })}
     </>
   )

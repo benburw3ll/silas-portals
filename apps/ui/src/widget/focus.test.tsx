@@ -21,6 +21,9 @@ import {
   viewOf,
 } from './focus.ts'
 
+/** What the slot's plate adds round a body's content width: its padding (focus.module.css). */
+const SLOT_CHROME_WIDTH = 2 * 16
+
 /** The ring portal's live view, its widest body (plugins/ring/ui, WIDE). */
 const LIVE_VIEW_WIDTH = 640
 
@@ -54,6 +57,8 @@ describe('the focus view (#392)', () => {
       focus: true,
       place: 'page',
     })
+    expect(viewOf('#/zorbulon?view=focus&place=slot').place).toBe('slot')
+    expect(viewOf('#/zorbulon?view=focus&place=elsewhere').place).toBe('stage')
     expect(viewOf('#/zorbulon?view=other&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: false,
@@ -72,6 +77,7 @@ describe('the focus view (#392)', () => {
       [id, 'stage'] as const,
       [id, 'ring'] as const,
       [id, 'page'] as const,
+      [id, 'slot'] as const,
     ]),
   )(
     'shows %s expanded in the %s, with a close control, no compact line, no pin, within its width',
@@ -116,7 +122,9 @@ describe('the focus view (#392)', () => {
           ? [RING_CHROME_WIDTH, RING_INSIDE * RING_BOX]
           : place === 'page'
             ? [0, PAGE_COLUMN]
-            : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
+            : place === 'slot'
+              ? [SLOT_CHROME_WIDTH, FOCUS_SIZE.width]
+              : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
       const widths = [...root.querySelectorAll<HTMLElement>('section > div[style]')].map((d) =>
         Number.parseFloat(d.style.width),
       )
@@ -125,7 +133,7 @@ describe('the focus view (#392)', () => {
     },
   )
 
-  const zorbulon = (place: 'ring' | 'stage' | 'page') => {
+  const zorbulon = (place: 'ring' | 'stage' | 'page' | 'slot') => {
     const root = document.createElement('div')
     document.body.append(root)
     render(
@@ -173,6 +181,32 @@ describe('the focus view (#392)', () => {
     expect(at()).toBe('ring')
     expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
+  })
+
+  it('opens under a slot as an opaque plate, pops out and comes back there (#472)', async () => {
+    const at = zorbulon('slot')
+    const place = document.querySelector('[data-place="slot"]')
+    // The plate's class from the shared sheet (jsdom keeps CSS module names as given).
+    expect(place?.className).toMatch(/plate/)
+    // Outside the app the page moves itself; back from the page it is under its slot again.
+    fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
+    expect(at()).toBe('page')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the ring' }))
+    expect(at()).toBe('slot')
+    shellSays('slot')
+    expect(at()).toBe('slot')
+    const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
+    const rule = (selector: string) => {
+      const from = css.indexOf(`${selector} {`)
+      expect(from, selector).toBeGreaterThanOrEqual(0)
+      return css.slice(from, css.indexOf('}', from))
+    }
+    // It scrolls inside the cap, and the page fits the window to the body's own width.
+    expect(rule(".place[data-place='slot'] > .box")).toMatch(/overflow: hidden auto/)
+    expect(rule(".place[data-place='slot'] .measure")).toMatch(/width: max-content/)
+    expect(rule(".place[data-place='slot'] .measure")).toMatch(/padding: 0 16px 16px/)
+    // The heading the keyboard lands on draws no focus ring in any place.
+    expect(rule(".place h1[tabindex='-1']:focus")).toMatch(/outline: none/)
   })
 
   it('draws the page as the hub screen’s plate with a centred column (#468)', async () => {

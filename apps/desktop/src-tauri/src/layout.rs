@@ -395,6 +395,32 @@ pub mod scene {
         /// The hub screen (ADR-0031): the hub's window opens here, not in the ring. It may
         /// overlap the collection's place, since opening the hub closes the collection.
         pub screen: LRect,
+        /// Under each slot, in the slots' order, the most a portal's body opened from it takes
+        /// (#472): the window is the body's own size within it, from its top-left.
+        pub slot_bodies: Vec<LRect>,
+    }
+
+    /// A body under its slot (#472) starts this far below the slot's frame.
+    pub const SLOT_BODY_GAP: f64 = 8.0;
+    /// A body under its slot is at most this tall, and scrolls inside past it.
+    pub const SLOT_BODY_MAX_H: f64 = 560.0;
+
+    /// Where a portal's body opened from a slot goes (#472): under the slot, below its frame and
+    /// 8 px more, from the slot's left edge (slid left only to stay inside the work area) and as
+    /// wide as the outside stage's shape, since a regular body with its frame (400 px) is wider
+    /// than a slot; at most 560 px tall and never past the work area's bottom less 24. The
+    /// window takes the body's own size within it. Below the whole rail, so it meets no slot.
+    pub fn slot_body_rect(work: &LRect, slot: &LRect) -> LRect {
+        let width = shapes(work).focus.0.min(work.width - 2.0 * SCENE_PAD).max(0.0);
+        let y = slot.bottom() + SLOT_FRAME + SLOT_BODY_GAP;
+        LRect {
+            x: slot.x.min(work.right() - SCENE_PAD - width).max(work.x),
+            y,
+            width,
+            height: SLOT_BODY_MAX_H
+                .min(work.bottom() - SCENE_PAD - y)
+                .max(0.0),
+        }
     }
 
     /// The slot rail along the top. Slots that don't fit side by side never wrap into the focus view
@@ -696,6 +722,7 @@ pub mod scene {
     pub fn place_scene(input: &SceneInput) -> ScenePlan {
         let work = &input.work;
         let (slots, switched) = slot_rects(work, input.slots);
+        let slot_bodies = slots.iter().map(|s| slot_body_rect(work, s)).collect();
         let rail_bottom = slots.iter().map(LRect::bottom).fold(work.y, f64::max);
         let cap = input.cap.clamp(1.0, 1.5);
         let d = gate_size(work, input.gate, cap, rail_bottom);
@@ -724,6 +751,7 @@ pub mod scene {
             focus_right,
             collection: focus,
             screen: focus,
+            slot_bodies,
         };
         plan.labels = label_rects(work, &plan);
         let mut around = vec![plan.zone];
@@ -1296,6 +1324,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_body_under_each_slot_stays_inside_the_work_area_and_meets_no_slot() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    // 5 slots: a switcher on the narrower areas.
+                    for slots in [1, 3, 5] {
+                        let s = scene(wa, slots);
+                        assert_eq!(s.slot_bodies.len(), s.slots.len());
+                        for (slot, r) in s.slots.iter().zip(&s.slot_bodies) {
+                            let at = format!("{w}x{h} at {scale}, {bar:?}, {slots} slots: {r:?}");
+                            assert!(r.inside(&wa), "{at} leaves {wa:?}");
+                            assert!(r.bottom() <= wa.bottom() - 24.0, "{at}");
+                            assert!(r.height <= 560.0 && r.height >= 400.0, "{at}");
+                            // Under its own slot's frame, starting at its left edge when there is
+                            // room, and clear of every slot's frame.
+                            assert_eq!(r.y, slot.bottom() + SLOT_FRAME + 8.0, "{at}");
+                            assert!(r.x <= slot.x && r.right() > slot.x, "{at}");
+                            for other in &s.slots {
+                                assert!(!r.intersects(&other.grown(SLOT_FRAME)), "{at}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The first slot's body on the landscape monitor at 100%: its left edge, 20 px down.
+        let l = scene(landscape(), 3);
+        assert_eq!(xywh(&l.slot_bodies[0]), [48.0, 180.0, 720.0, 560.0]);
+        // The last slot's slides left to stay inside a narrow work area.
+        let narrow = LRect {
+            width: 1000.0,
+            ..landscape()
+        };
+        let n = scene(narrow, 3);
+        assert_eq!(n.slot_bodies[1].right(), 1000.0 - 24.0);
     }
 
     /// The orb zone with its labels, as the hub screen keeps clear of it.

@@ -24,7 +24,8 @@
 // region, above the scene, below the owner's app, over no slot, the ring at idle; closed on
 // leaving; the tray's hub the plain window) and sceneFallback, reported as coreSwap too (the
 // fallback page while core is held, the gate opening no hub then, the page back after and the
-// scene's hub following with core's page).
+// scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
+// (slot_open_check).
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -610,6 +611,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| portal_page_check(app, p),
     );
+    let slot_open = portal.as_deref().map_or_else(
+        || json!({ "ok": none, "skipped": "no portal" }),
+        |p| slot_open_check(app, p),
+    );
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
@@ -663,6 +668,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && focus["ok"] == true
         && focus_one["ok"] == true
         && portal_page["ok"] == true
+        && slot_open["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -726,6 +732,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "focusView": focus,
         "focusOne": focus_one,
         "portalPage": portal_page,
+        "slotOpen": slot_open,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1128,7 +1135,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         && scene::hub_open(app)
         && scene::focus_plugin(app).is_none()
         && widget_windows(app).is_empty();
-    let straight = scene::open_focus(app, Some(portal), false, true).is_ok()
+    let straight = scene::open_focus(app, Some(portal), false, true, None).is_ok()
         && wait_fitted(app, &label)
         && scene::place_of(app, &label) == Some(Screen);
     let page_left_hub = straight && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
@@ -1152,6 +1159,60 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         "hubClosesThePage": hub_closed_page,
         "pageLeavesTheHub": page_left_hub,
         "openedStraightOnScreen": straight_at_screen,
+    })
+}
+
+/// slotOpen (#472): with the first slot showing `portal` (a stand-in, nothing saved), the portal's
+/// body opens under it: the only focus window, from the slot's body rect's top-left and within it,
+/// opaque with no region, over no slot's frame; a slot that does not show the portal refuses;
+/// closing leaves no focus window. Ends with nothing open and the slots as the settings say.
+fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
+    let Some((_, plan)) = scene::placed(app) else {
+        return json!({ "ok": false, "error": "the scene is not placed" });
+    };
+    if plan.slots.is_empty() {
+        return json!({ "ok": true, "skipped": "no slot" });
+    }
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let _ = scene::request_focus(app, None, false);
+    scene::show_in_slots(app, Some(vec![Some(portal.to_string())]));
+    let refused = scene::open_focus(app, Some("zorbulon"), false, false, Some(0)).is_err()
+        && scene::open_focus(app, Some(portal), false, false, Some(1)).is_err()
+        && scene::focus_plugin(app).is_none();
+    let opened = scene::open_focus(app, Some(portal), false, false, Some(0)).is_ok()
+        && wait_fitted(app, &label);
+    let under = scene::place_of(app, &label) == Some(scene::FocusPlace::Slot(0));
+    let one = widget_windows(app).len() == 1;
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let (at_rect, clear) = scene::placed(app)
+        .zip(rect_of(h))
+        .map_or((false, false), |((m, p), g)| {
+            let want = scene_physical(&m, &p.slot_bodies[0]);
+            let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, want);
+            let clear = p.slots.iter().all(|s| {
+                let f = scene_physical(&m, &s.grown(SLOT_FRAME));
+                g.x >= f.x + f.width
+                    || f.x >= g.x + g.width
+                    || g.y >= f.y + f.height
+                    || f.y >= g.y + g.height
+            });
+            (at, clear)
+        });
+    let no_region = h != 0 && !region::has(h);
+    let _ = scene::request_focus(app, None, false);
+    sleep(Duration::from_millis(300));
+    let closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
+    scene::show_in_slots(app, None);
+    json!({
+        "ok": refused && opened && under && one && at_rect && clear && no_region && closed,
+        "othersRefused": refused,
+        "opened": opened,
+        "underItsSlot": under,
+        "oneFocusWindow": one,
+        "atSlotBodyRect": at_rect,
+        "overNoSlot": clear,
+        "noRegion": no_region,
+        "closed": closed,
     })
 }
 

@@ -1,7 +1,8 @@
 // The scene's focus view (#392, ADR-0030 decision 2; docs/design/desktop-scene.md sections 4
 // and 8): the same widget page, loaded as widget.html#/<plugin>?view=focus in a window the shell
 // places inside the gate's ring (`&place=ring`, #436), for a body too wide for it at the focus
-// rect beside the gate, or on the hub screen as the portal's page (`&place=page`, #468). The body
+// rect beside the gate, on the hub screen as the portal's page (`&place=page`, #468), or under
+// the glance slot it was opened from (`&place=slot`, #472). The body
 // shows expanded with a close control and the pop-out (or back) control in the frame's header;
 // there is no compact line, no pin and no drag, and nothing here writes a setting.
 import {
@@ -53,20 +54,21 @@ export const RING_CHROME_WIDTH = 2
 export const PLACE_EVENT = 'wb:focus-place'
 
 /**
- * Where the focus view is: inside the ring (#436), in the outside stage, or on the hub screen as
- * the portal's page (#468).
+ * Where the focus view is: inside the ring (#436), in the outside stage, on the hub screen as the
+ * portal's page (#468), or under the glance slot it was opened from (#472).
  */
-export type FocusPlace = 'ring' | 'stage' | 'page'
+export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot'
 
-const isPlace = (v: unknown): v is FocusPlace => v === 'ring' || v === 'stage' || v === 'page'
+const isPlace = (v: unknown): v is FocusPlace =>
+  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot'
 
 /** The widest column a body that lays nothing out for the page gets there, in logical px. */
 export const PAGE_COLUMN = 720
 
 /**
  * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, with
- * `&place=ring` when the shell opened the view inside the ring and `&place=page` on the hub
- * screen; `place` is null outside the focus view.
+ * `&place=ring` when the shell opened the view inside the ring, `&place=page` on the hub screen
+ * and `&place=slot` under a glance slot; `place` is null outside the focus view.
  */
 export function viewOf(hash: string): {
   plugin: string
@@ -77,7 +79,7 @@ export function viewOf(hash: string): {
   const q = new URLSearchParams(query)
   const focus = q.get('view') === 'focus'
   const asked = q.get('place')
-  const place = !focus ? null : asked === 'ring' || asked === 'page' ? asked : 'stage'
+  const place = !focus ? null : asked !== 'stage' && isPlace(asked) ? asked : 'stage'
   return { plugin: path, focus, place }
 }
 
@@ -111,7 +113,8 @@ const OPEN: WidgetCompact = {
  * bound, and the keyboard on the body's heading once it renders (it matters only when the shell
  * let a keyboard-opened view take the focus). In the ring and on the page (focus.module.css) the
  * shell hears the body's own size and keeps the window its own; the same elements in every place
- * keep the body's state when it moves. The frame's pop-out control asks the shell to move the
+ * keep the body's state when it moves. Under a slot (#472) the window is an opaque plate the
+ * body's own size, which the shell caps, and a body taller than the cap scrolls inside it. The frame's pop-out control asks the shell to move the
  * body onto the hub screen as the portal's page, and its "Back to the ring" control back
  * (WidgetPageContext, #468); outside the app the page moves itself.
  */
@@ -139,7 +142,7 @@ export function FocusChrome({
     }
   }, [])
   // The ring's and the page's window is the shell's size; the stage's is the page's, as in a
-  // widget.
+  // widget; under a slot the body's own size (its measure, not the scrolling plate).
   useEffect(() => {
     const el = place === 'stage' ? root : measure
     return el === null ? undefined : fitWindowTo(el)
@@ -189,6 +192,8 @@ export function FocusChrome({
     }
   }, [root])
   const page = place === 'page'
+  // Under a slot the window is the plate too (#472): opaque, the body scrolling under its header.
+  const plated = page || place === 'slot'
   return createElement(
     WidgetCloseContext.Provider,
     { value: close },
@@ -198,12 +203,12 @@ export function FocusChrome({
       createElement(
         'div',
         {
-          className: page ? `${styles.place} ${plate.plate}` : styles.place,
+          className: plated ? `${styles.place} ${plate.plate}` : styles.place,
           'data-place': place,
         },
         createElement(
           'div',
-          { className: page ? `${styles.box} ${plate.scroll}` : styles.box },
+          { className: plated ? `${styles.box} ${plate.scroll}` : styles.box },
           createElement(
             'div',
             { className: styles.measure, ref: setMeasure },

@@ -341,6 +341,7 @@ pub(crate) fn open_widget(
     let view = match owner.map(|_| scene::opening_place(app)) {
         Some(scene::FocusPlace::Ring) => "?view=focus&place=ring",
         Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
+        Some(scene::FocusPlace::Slot(_)) => "?view=focus&place=slot",
         Some(scene::FocusPlace::Stage) => "?view=focus",
         None => "",
     };

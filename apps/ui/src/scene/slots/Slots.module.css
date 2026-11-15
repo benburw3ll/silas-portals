@@ -32,3 +32,34 @@
   font-weight: 700;
   color: var(--wb-text-secondary);
 }
+
+/* The expand control (#472): small, bottom right inside the slot's rect, over the glance card;
+   it opens the portal's body under the slot, and its chevron turns while that body is open. */
+.expand {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--wb-window-border);
+  border-radius: 6px;
+  background: var(--wb-window-bg);
+  color: var(--wb-text-secondary);
+  cursor: pointer;
+}
+
+.expand:hover {
+  color: var(--wb-text);
+}
+
+.expand:focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+.expand[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
