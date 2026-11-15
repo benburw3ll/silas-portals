@@ -4,7 +4,7 @@
 // carry is the urgent event's link, which calls back to whoever drew it (the scene page asks the
 // shell for the portal's focus view); nothing in a slot calls a portal.
 import type { DueGlance, GlanceShape, GraphGlance, LineGlance, StillGlance } from '@silas/sdk'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cx } from '../../cx.ts'
 import { Chip } from '../Chip.tsx'
 import { Sparkline } from '../Sparkline.tsx'
@@ -165,16 +165,28 @@ export function GlanceLine({ payload, ...base }: GlanceLineProps) {
   )
 }
 
-/** `still`: the image, its caption and its state word; a still that isn't current isn't drawn. */
+/**
+ * `still`: the image, its caption and its state word; a still that isn't current isn't drawn.
+ * An image that can't be drawn (refused, broken) leaves the empty thumbnail, never its alt text.
+ */
 export function GlanceStill({ payload, src, onOpenLive, ...base }: GlanceStillProps) {
+  // The URL that failed, so a new still tries again.
+  const [failed, setFailed] = useState<string | null>(null)
   return (
     <Frame shape="still" base={base}>
       {base.state === 'ready' && payload !== null ? (
         <div className={styles.row}>
-          {src === null ? (
+          {src === null || src === failed ? (
             <span className={styles.thumb} aria-hidden />
           ) : (
-            <img className={styles.thumb} src={src} alt={payload.caption} />
+            <img
+              className={styles.thumb}
+              src={src}
+              alt={payload.caption}
+              onError={() => {
+                setFailed(src)
+              }}
+            />
           )}
           <div className={styles.text}>
             <p className={styles.headline}>{payload.caption}</p>

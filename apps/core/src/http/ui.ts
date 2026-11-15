@@ -69,7 +69,10 @@ export function cspFor(port: number, html = ''): string {
     "default-src 'self'",
     "script-src 'self'",
     `connect-src 'self' http://${core} ws://${core}`,
-    "img-src 'self' data:",
+    // Object URLs are made by the page's own scripts from bytes it fetched under its token: a
+    // glance slot's still and the doorbell portal's event clip (#464).
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
     ["style-src 'self'", ...styles].join(' '),
     "font-src 'self'",
     "object-src 'none'",
