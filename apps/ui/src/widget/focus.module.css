@@ -16,6 +16,9 @@
   --ring-bar: 6px;
   /* How far the scrolling area runs below the box, under the fade. */
   --ring-tail: 7vmin;
+  /* The box's side (RING_BOX of the inside) and the fade's reach above the box's lower edge. */
+  --ring-box: 70vmin;
+  --ring-fade: 4vmin;
 
   position: fixed;
   inset: 0;
@@ -31,11 +34,11 @@
    box, where the fade ends a long body. */
 .place[data-place='ring'] > .box {
   box-sizing: border-box;
-  width: calc(70vmin + 2 * var(--ring-bar));
-  height: calc(70vmin + var(--ring-tail));
-  margin-top: 15vmin;
+  width: calc(var(--ring-box) + 2 * var(--ring-bar));
+  height: calc(var(--ring-box) + var(--ring-tail));
+  margin-top: calc((100vmin - var(--ring-box)) / 2);
   /* Scrolled to its end, the body's last line sits clear above the fade. */
-  padding-bottom: calc(var(--ring-tail) + 4vmin);
+  padding-bottom: calc(var(--ring-tail) + var(--ring-fade));
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
@@ -49,7 +52,7 @@
 }
 
 .place[data-place='ring'] > .box::-webkit-scrollbar-track {
-  margin: 56px 0 calc(var(--ring-tail) + 4vmin);
+  margin: 56px 0 calc(var(--ring-tail) + var(--ring-fade));
   background: transparent;
 }
 
@@ -66,10 +69,10 @@
 .place[data-place='ring']::after {
   content: '';
   position: absolute;
-  top: calc(85vmin - 4vmin);
-  left: calc(50% - 35vmin);
-  width: 70vmin;
-  height: calc(var(--ring-tail) + 4vmin);
+  top: calc((100vmin + var(--ring-box)) / 2 - var(--ring-fade));
+  left: calc(50% - var(--ring-box) / 2);
+  width: var(--ring-box);
+  height: calc(var(--ring-tail) + var(--ring-fade));
   background: linear-gradient(to bottom, rgb(22 22 26 / 0), var(--ring-sheet) 85%);
   pointer-events: none;
 }

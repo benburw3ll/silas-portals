@@ -121,7 +121,7 @@ describe('the focus view (#392)', () => {
     expect(screen.getByLabelText('Draft')).toBe(draft)
   })
 
-  it('draws the ring as one opaque sheet, the close control inside the box and clear of the bar (#471)', async () => {
+  it('draws the ring as one opaque sheet, the bar in a gutter, the close control in the box (#471)', async () => {
     // jsdom applies no CSS modules: the rules are read from the source, and the e2e measures them.
     const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
     const rule = (selector: string) => {
@@ -135,6 +135,8 @@ describe('the focus view (#392)', () => {
     expect(disc).toMatch(/--ring-sheet: rgb\(22 22 26\);/)
     // The bar sits in a gutter beside the box, so the body keeps its whole width.
     expect(rule(".place[data-place='ring'] > .box")).toMatch(/scrollbar-gutter: stable both-edges/)
+    // Either of these would make Chromium drop the thin bar's ::-webkit-scrollbar rules.
+    expect(css).not.toMatch(/scrollbar-(width|color):/)
 
     const root = document.createElement('div')
     document.body.append(root)

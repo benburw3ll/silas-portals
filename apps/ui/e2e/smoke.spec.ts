@@ -478,10 +478,12 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
     const gutter = (box.offsetWidth - box.clientWidth) / 2
     return {
       background: getComputedStyle(el).backgroundColor,
+      gutter,
       barLeft: box.getBoundingClientRect().right - gutter,
     }
   })
   expect(sheet?.background).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
+  expect(sheet?.gutter).toBeGreaterThan(0)
   expect(c.x + c.width).toBeLessThanOrEqual(sheet?.barLeft ?? 0)
   await focus.screenshot({ path: testInfo.outputPath('focus-in-ring.png') })
   await expect(focus.locator('[data-wb-compact]')).toHaveCount(0)
