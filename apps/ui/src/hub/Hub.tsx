@@ -154,10 +154,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         )}
       </header>
       <TelegramNotice />
-      <main
-        className={page === 'gallery' ? undefined : styles.main}
-        data-wb-family="glass"
-      >
+      <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
         <Page />
       </main>
     </div>
