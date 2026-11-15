@@ -175,9 +175,7 @@ export function SlotRail({ rects, slots, core, open, onExpand = expandUnder }: S
             index={i}
             view={view}
             data={data[i] ?? null}
-            expanded={
-              view !== null && open?.slot === i && open.portal === view.portal
-            }
+            expanded={view !== null && open?.slot === i && open.portal === view.portal}
             onExpand={onExpand}
           />
         )
