@@ -335,82 +335,85 @@ export default function Widget() {
       }
     >
       {query.error !== null && <p role="alert">{query.error.message}</p>}
-      {page ? (
-        <Board habits={data === undefined ? null : rows.map((r) => r.habit)} />
-      ) : (
-        <>
-          {popOut !== undefined && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-              <Button aria-label="Graphs for every habit" onClick={popOut}>
-                Graphs
-              </Button>
-            </div>
-          )}
-          {data?.habits.length === 0 && !adding && (
-            <Card>
-              <p style={{ margin: 0 }}>
-                Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
-                here, or send its name to the bot, before each one.
-              </p>
-            </Card>
-          )}
-          {(data !== undefined || query.error !== null) && (
-            <ul aria-label="Habits" style={list}>
-              {rows.map((r, i) => (
-                <li
-                  key={r.habit.id}
-                  style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
-                >
-                  <HabitRow
-                    data={r}
-                    days={daysOf(r.habit.id)}
-                    open={open === r.habit.id}
-                    onToggle={() => {
-                      setOpen((o) => (o === r.habit.id ? null : r.habit.id))
-                      setOpened((ids) => new Set([...ids, r.habit.id]))
-                    }}
-                  />
-                  {/* A card stays mounted once opened, so a check-in, its undo or unsaved
-                  settings survive opening another row; only the open one shows. */}
-                  {opened.has(r.habit.id) && (
-                    <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
-                      <HabitCard data={r} />
-                    </div>
-                  )}
-                </li>
-              ))}
+      {page && (
+        <Board
+          habits={data === undefined && query.error === null ? null : rows.map((r) => r.habit)}
+        />
+      )}
+      {/* The ring's rows stay mounted while the page shows, so an open check-in, its undo or
+          unsaved settings survive a trip to the page and back. */}
+      <div hidden={page}>
+        {popOut !== undefined && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+            <Button aria-label="Graphs for every habit" onClick={popOut}>
+              Graphs
+            </Button>
+          </div>
+        )}
+        {data?.habits.length === 0 && !adding && (
+          <Card>
+            <p style={{ margin: 0 }}>
+              Add something you want to quit or cut down on with <b>Add a habit</b>. Then check in
+              here, or send its name to the bot, before each one.
+            </p>
+          </Card>
+        )}
+        {(data !== undefined || query.error !== null) && (
+          <ul aria-label="Habits" style={list}>
+            {rows.map((r, i) => (
               <li
-                style={
-                  rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }
-                }
+                key={r.habit.id}
+                style={i === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }}
               >
-                <button
-                  type="button"
-                  aria-expanded={adding}
-                  style={rowButton}
-                  onClick={() => {
-                    setAdding((a) => !a)
+                <HabitRow
+                  data={r}
+                  days={daysOf(r.habit.id)}
+                  open={open === r.habit.id}
+                  onToggle={() => {
+                    setOpen((o) => (o === r.habit.id ? null : r.habit.id))
+                    setOpened((ids) => new Set([...ids, r.habit.id]))
                   }}
-                >
-                  <span style={tile} aria-hidden>
-                    {adding ? '×' : '+'}
-                  </span>
-                  <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
-                </button>
-                {adding && (
-                  <div style={{ padding: '0 6px 6px' }}>
-                    <AddHabit
-                      onDone={() => {
-                        setAdding(false)
-                      }}
-                    />
+                />
+                {/* A card stays mounted once opened, so a check-in, its undo or unsaved
+                  settings survive opening another row; only the open one shows. */}
+                {opened.has(r.habit.id) && (
+                  <div hidden={open !== r.habit.id} style={{ padding: '0 6px 6px' }}>
+                    <HabitCard data={r} />
                   </div>
                 )}
               </li>
-            </ul>
-          )}
-        </>
-      )}
+            ))}
+            <li
+              style={
+                rows.length === 0 ? undefined : { borderTop: '1px solid var(--wb-card-border)' }
+              }
+            >
+              <button
+                type="button"
+                aria-expanded={adding}
+                style={rowButton}
+                onClick={() => {
+                  setAdding((a) => !a)
+                }}
+              >
+                <span style={tile} aria-hidden>
+                  {adding ? '×' : '+'}
+                </span>
+                <span style={nameCol}>{adding ? 'Close the new habit form' : 'Add a habit'}</span>
+              </button>
+              {adding && (
+                <div style={{ padding: '0 6px 6px' }}>
+                  <AddHabit
+                    onDone={() => {
+                      setAdding(false)
+                    }}
+                  />
+                </div>
+              )}
+            </li>
+          </ul>
+        )}
+      </div>
     </WidgetFrame>
   )
 }

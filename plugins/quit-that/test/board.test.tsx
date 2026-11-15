@@ -129,7 +129,11 @@ describe('the graphs board on the portal page', () => {
         expect.arrayContaining([30, 90]),
       )
     }
-    expect(within(a).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(90)
+    const b = within(board).getByRole('region', { name: 'Habit B' })
+    await within(b).findByRole('img', { name: /over the last 90 days/ })
+    for (const panel of [a, b]) {
+      expect(within(panel).getByTestId('graph-bars').querySelectorAll('rect')).toHaveLength(90)
+    }
   })
 })
 
