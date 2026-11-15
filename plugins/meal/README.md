@@ -10,6 +10,7 @@ The coach's meal plan as a checklist for the meal day in progress: meals with th
 - **In the desktop scene** (#388): the `dish` glyph and the glance view `next`, the first meal with items left and its "1 of 3", built by `nextMeal` in `glance.ts` from the rows the widget lists (`mealsOn`).
 - **Compact line:** the meals done today ("3 of 4"), the day and the streak.
 - **Folded at the bottom:** This week (the week strip, where a tap shows or fixes another day; the training split; the last four weeks from `meal.recent`), Ask or change the plan (the AI box), and More (End day, the coach's PDF, Clear this week).
+- **On the portal's page** (the hub screen, #470): the same controls, nothing folded. The day's checklist on the left (the week strip that picks the day, the day's bar, then every meal open with its items; a meal's name still folds it away), and on the right, each under its heading, This week (the training split and the last four weeks), Ask or change the plan (the AI box, its reply under it) and More. Two columns from 900 px wide, one under it with the checklist first.
 - **No kilocalories.** The v1 mockup shows kilocalories per meal and for the day; the plan has none (items are text with an amount in brackets), so the rows and the bar count items. If the plan carries them later, the row's right side and the bar take them.
 
 ## Data

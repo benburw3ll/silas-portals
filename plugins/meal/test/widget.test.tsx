@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
+import { WidgetCompactContext, WidgetPageContext } from '@silas/ui'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -126,16 +126,22 @@ function history(): z.input<typeof recent.output> {
 }
 
 let client: CoreClient | undefined
+/** Set by a test whose toggle should land in its own week (the page's progress test). */
+let tickSaved: ((input: unknown) => void) | undefined
 afterEach(() => {
   cleanup()
   client?.close()
+  tickSaved = undefined
 })
 
-function show(make: () => Data = data, compact = false) {
+function show(make: () => Data = data, compact = false, page = false) {
   const mock = new MockCore()
     .handle(dashboard, () => make())
     .handle(recent, () => history())
-    .handle(toggle, () => make())
+    .handle(toggle, (input) => {
+      tickSaved?.(input)
+      return make()
+    })
     .handle(split, () => make())
     .handle(move, () => make())
     .handle(importPdf, () => make())
@@ -146,7 +152,13 @@ function show(make: () => Data = data, compact = false) {
   client = mock.client({ plugin: 'meal' })
   const widget = (
     <CoreProvider client={client}>
-      <Widget />
+      {page ? (
+        <WidgetPageContext.Provider value={{ page: true, popIn: () => undefined }}>
+          <Widget />
+        </WidgetPageContext.Provider>
+      ) : (
+        <Widget />
+      )}
     </CoreProvider>
   )
   render(
@@ -399,5 +411,102 @@ describe('the meal widget', () => {
     fireEvent.change(screen.getByLabelText('Plan PDF'), { target: { files: [file] } })
     expect(await screen.findByText('New plan loaded ✓')).toBeTruthy()
     expect(inputs(mock, 'meal.import_pdf')).toEqual([{ pdf: btoa('%PDF-1.7 synthetic') }])
+  })
+})
+
+/** An invented week for the page: one meal of two items, nothing ticked yet. */
+function example(): Data {
+  const d = data()
+  d.groups = [
+    {
+      name: 'Example meal',
+      pins: false,
+      rows: [item('e1', 'Item A (1 cup)'), item('e2', 'Item B (2 tbsp)')],
+    },
+  ]
+  return d
+}
+
+describe('the meal widget on the portal’s page (#470)', () => {
+  // jsdom lays nothing out: this checks the two columns' rule and contents; the layout itself is
+  // measured in a browser for the PR.
+  it('shows the day’s checklist and the plan in two columns, every meal open', async () => {
+    show(example, false, true)
+    expect(await screen.findByText('Item A')).toBeTruthy()
+    // Both columns' headings, the rows with no fold opened, and the frame at the page's width.
+    expect(screen.getByRole('heading', { name: 'Checklist · Wednesday' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ask or change the plan' })).toBeTruthy()
+    expect(screen.getByLabelText('Change the plan or ask')).toBeTruthy()
+    expect(screen.getByText('Item B')).toBeTruthy()
+    expect(screen.getByText('2 tbsp')).toBeTruthy()
+    expect(document.querySelector('[data-wb-page="wide"]')).not.toBeNull()
+    const grid = screen.getByTestId('meal-page')
+    expect(grid.className).toBe('meal-page')
+    expect(grid.textContent).toContain('minmax(0, 5fr) minmax(0, 7fr)')
+    // No fold lines on the page: each section is open under its heading.
+    expect(screen.queryByRole('button', { name: /^This week/ })).toBeNull()
+    expect(screen.queryByRole('button', { expanded: false, name: /^More/ })).toBeNull()
+  })
+
+  it('ticks an item through the same action as the ring, and the progress follows', async () => {
+    let week = example()
+    tickSaved = (input) => {
+      const { day, id, done } = input as { day: string; id: string; done: boolean }
+      week = structuredClone(week)
+      for (const g of week.groups) {
+        for (const r of g.rows) {
+          if (r.id !== id) continue
+          for (const c of r.cells) if (c.day === day) c.done = done
+        }
+      }
+    }
+    const mock = show(() => week, false, true)
+    expect(
+      (await screen.findByRole('meter', { name: '0 of 1 meals' })).getAttribute('aria-valuenow'),
+    ).toBe('0')
+    fireEvent.click(screen.getByRole('button', { name: 'Item A (1 cup) on Wed' }))
+    await waitFor(() => {
+      expect(
+        screen.getByRole('meter', { name: '0 of 1 meals' }).getAttribute('aria-valuenow'),
+      ).toBe('50')
+    })
+    expect(inputs(mock, 'meal.toggle')).toEqual([{ day: 'Wed', id: 'e1', done: true }])
+    expect(
+      within(screen.getByRole('region', { name: 'Example meal' })).getByText('1 of 2'),
+    ).toBeTruthy()
+  })
+
+  it('has every control of the ring body on the page', async () => {
+    // The ring body's controls by their accessible names: the rows (Meal 1 open), then each fold's
+    // (the ring opens one fold at a time). Buttons by name; the two fields by their labels.
+    const ring: [string | null, (string | RegExp)[], string[]][] = [
+      [null, ['Tick all of Meal 1 on Wed', /^Meal 1/, 'Zorbulon flakes (1 cup) on Wed'], []],
+      ['This week', ['Wed: 3 of 7', 'Push', 'Pull', 'Reset the split'], []],
+      ['Ask or change the plan', [], ['Change the plan or ask']],
+      ['More', ['End Wed', 'New plan PDF', 'Clear this week'], ['Plan PDF']],
+    ]
+    const present = (buttons: (string | RegExp)[], fields: string[]) => {
+      for (const name of buttons) expect(screen.getByRole('button', { name })).toBeTruthy()
+      for (const name of fields) expect(screen.getByLabelText(name)).toBeTruthy()
+    }
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /^Meal 1/ }))
+    for (const [f, buttons, fields] of ring) {
+      if (f !== null) fold(f)
+      present(buttons, fields)
+    }
+    cleanup()
+
+    // The page: all of them at once, with nothing to open first.
+    show(data, false, true)
+    await screen.findByLabelText('Lately')
+    for (const [, buttons, fields] of ring) present(buttons, fields)
+    // The ones that appear on use: Ask and Change once there is text, Back to today off today.
+    fireEvent.change(screen.getByLabelText('Change the plan or ask'), { target: { value: 'x' } })
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Mon: 1 of 7' }))
+    expect(screen.getByRole('button', { name: 'Back to today' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Checklist · Monday' })).toBeTruthy()
   })
 })
