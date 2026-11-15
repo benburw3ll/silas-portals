@@ -849,6 +849,7 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         if let WindowEvent::Focused(false) = e
             && hub_open(&a)
         {
+            info!("scene: the hub lost the activation; leaving");
             let a = a.clone();
             thread::spawn(move || leave_in_turn(&a));
         }

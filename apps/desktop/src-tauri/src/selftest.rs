@@ -696,7 +696,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let recovered = renderer["ok"] == true && refused["ok"] == true;
 
     let hub_screen = hub_screen_check(app, user_app);
-    let entry_ok = hub_screen["ok"] == true;
+    let hub_leaves = hub_leaves_check(app, user_app);
+    let entry_ok = hub_screen["ok"] == true && hub_leaves["ok"] == true;
     let fallback = scene_fallback(app);
     let fallback_ok = fallback["ok"] == true;
     let mut s = scene_snapshot("after the fallback page", app);
@@ -716,6 +717,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "sceneOk": scene_ok,
         "sceneKept": scene_kept,
         "hubScreen": hub_screen,
+        "hubLeaves": hub_leaves,
         "sceneFallback": fallback_ok,
         "coreSwap": fallback_ok,
         "windowsOk": windows_ok,
@@ -1464,6 +1466,57 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "closedOnLeave": closed,
         "ringIdleAfter": idle_after,
         "trayOpensPlainHub": plain,
+    })
+}
+
+/// hubLeaves (#479): the hub has the activation (the owner clicked into it), then the scene window
+/// is activated, as a click on the gate, an orb or a slot does: the hub window is gone within a
+/// second and core holds no hub token. The owner's app gets the activation back after.
+fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
+    ui::forget(HUB);
+    let entered =
+        scene::enter(app, Some("widgets"), false).is_ok() && wait_served(HUB, Served::Core);
+    sleep(Duration::from_millis(300));
+    let hub = app.get_webview_window(HUB).map_or(0, |w| hwnd(&w));
+    let _ = on_main(app, move || focus::force_foreground(hub));
+    sleep(Duration::from_millis(300));
+    let hub_had_it = hub != 0 && focus::foreground() == hub;
+    let scene_h = scene_hwnd(app);
+    let activated = on_main(app, move || focus::force_foreground(scene_h)).unwrap_or(false);
+    let t = Instant::now();
+    while (scene::hub_open(app) || app.get_webview_window(HUB).is_some())
+        && t.elapsed() < Duration::from_secs(1)
+    {
+        sleep(Duration::from_millis(10));
+    }
+    let left_ms = t.elapsed().as_millis();
+    let left = !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
+    // The token goes on the window's close, on a thread: a moment more.
+    let mut tokens = Vec::new();
+    for _ in 0..20 {
+        tokens = windows::core(app)
+            .and_then(|c| c.token_names().ok())
+            .unwrap_or_default();
+        if !tokens.iter().any(|n| n == "window:hub") {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let token_gone = windows::core(app).is_some() && !tokens.iter().any(|n| n == "window:hub");
+    // Whatever happened, nothing of the hub stays for the stages after this one.
+    scene::leave(app);
+    if user_app != 0 {
+        let _ = on_main(app, move || focus::force_foreground(user_app));
+        sleep(Duration::from_millis(300));
+    }
+    json!({
+        "ok": entered && hub_had_it && activated && left && token_gone,
+        "entered": entered,
+        "hubHadTheActivation": hub_had_it,
+        "sceneActivated": activated,
+        "hubLeftWithinASecond": left,
+        "msToLeave": left_ms,
+        "hubTokenRevoked": token_gone,
     })
 }
 
