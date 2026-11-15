@@ -1040,16 +1040,22 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let _ = scene::set_collection(app, true);
     let entry_closed_collection =
         scene::enter(app, Some("widgets"), false, false).is_ok() && !scene::collection_open(app);
+    let collection_left_hub = scene::set_collection(app, true).is_ok()
+        && scene::collection_open(app)
+        && !scene::hub_in_gate(app)
+        && app.get_webview_window(HUB).is_none();
+    let _ = scene::set_collection(app, false);
     scene::leave(app);
     let _ = scene::request_focus(app, None, false);
     json!({
         "ok": body && hub_closed_body && body_left_hub && collection_closed_body
-            && body_closed_collection && entry_closed_collection,
+            && body_closed_collection && entry_closed_collection && collection_left_hub,
         "hubClosesTheBody": hub_closed_body,
         "bodyLeavesTheHub": body_left_hub,
         "collectionClosesTheBody": collection_closed_body,
         "bodyClosesTheCollection": body_closed_collection,
         "entryClosesTheCollection": entry_closed_collection,
+        "collectionLeavesTheHub": collection_left_hub,
     })
 }
 

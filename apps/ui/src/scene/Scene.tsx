@@ -437,9 +437,9 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
             ref={controlRef}
             type="button"
             className={styles.entryButton}
-            onClick={(e) => {
+            onClick={() => {
               giveWay()
-              onEntry(e)
+              onEntry()
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') giveWay()

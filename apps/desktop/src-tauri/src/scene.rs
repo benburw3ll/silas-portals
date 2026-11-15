@@ -41,6 +41,9 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
 /// The in-gate hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
+/// The smallest place the collection opens in (logical px): its preview column, two tile columns
+/// and a few rows (Collection.tsx).
+const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
 /// Dispatched on the scene page with its rects whenever the shell places the scene again.
 const RECTS_EVENT: &str = "wb:scene";
 
@@ -417,7 +420,12 @@ fn watch_ready(app: &AppHandle, instance: u64) {
 /// Closes every scene window: the focus view, the in-gate hub, then the scene window.
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
-    let in_gate = state(app).in_gate.take();
+    let in_gate = {
+        let mut s = state(app);
+        // A reopened page starts with the collection closed (#466).
+        s.collection = false;
+        s.in_gate.take()
+    };
     let mut ws: Vec<WebviewWindow> = focus_label(app)
         .and_then(|l| app.get_webview_window(&l))
         .into_iter()
@@ -517,6 +525,7 @@ pub fn core_gone(app: &AppHandle) {
         warn!("scene: {e}");
     }
     leave(app);
+    state(app).collection = false;
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
         fallback_form(app, &w, &m, &plan);
@@ -646,6 +655,14 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     }
     if state(app).collection == open {
         return Ok(());
+    }
+    // A work area too small for the stage squeezes its rect: the panel would be drawn outside
+    // the region, where the desktop takes its clicks. Refused; the hub's Widgets page lists all.
+    let roomy = state(app).placed.as_ref().is_some_and(|(_, p)| {
+        p.collection.width >= MIN_COLLECTION.0 && p.collection.height >= MIN_COLLECTION.1
+    });
+    if open && !roomy {
+        return Err("no room for the collection on this work area".into());
     }
     if open {
         close_focus(app)?;
