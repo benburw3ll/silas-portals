@@ -5,7 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { SlotCardContext } from '@silas/ui'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
@@ -49,11 +49,13 @@ afterEach(() => {
   client?.close()
 })
 
-function show(answer: Dash) {
+function show(answer: Dash, refuse = false) {
   let state = answer
   const mock = new MockCore()
     .handle(dashboard, () => state)
     .handle(apply, (input) => {
+      if (refuse)
+        throw new MockActionError('bridge_unreachable', "The Hue bridge didn't answer.", 503)
       state = {
         ...state,
         rooms: state.rooms.map((r) => (r.id === input.id ? { ...r, anyOn: input.on === true } : r)),
@@ -110,6 +112,29 @@ describe('the Lights card', () => {
     expect(screen.getAllByRole('switch')).toHaveLength(3)
     expect(five.expanded()).toBe(1)
     expect(four.expanded()).toBe(0)
+  })
+
+  it('keeps both answers when two rooms are switched one after the other', async () => {
+    show(dash(3))
+    await screen.findByText('Example Room C')
+    fireEvent.click(switchOf('Example Room B'))
+    fireEvent.click(switchOf('Example Room C'))
+    await waitFor(() => {
+      expect(switchOf('Example Room B').getAttribute('aria-checked')).toBe('true')
+      expect(switchOf('Example Room C').getAttribute('aria-checked')).toBe('true')
+    })
+  })
+
+  it('puts a refused switch back and says why on one line', async () => {
+    show(dash(2), true)
+    await screen.findByText('Example Room B')
+    fireEvent.click(switchOf('Example Room B'))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe("The Hue bridge didn't answer.")
+    expect(alert.style.whiteSpace).toBe('nowrap')
+    await waitFor(() => {
+      expect(switchOf('Example Room B').getAttribute('aria-checked')).toBe('false')
+    })
   })
 
   it("says the widget's words when the bridge isn't answering", async () => {

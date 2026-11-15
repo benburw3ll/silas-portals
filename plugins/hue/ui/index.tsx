@@ -814,24 +814,24 @@ export const CARD_ROOMS = 4
 /**
  * The Lights card (ADR-0032): drawn in a glance slot's own window under this portal's token. Up to
  * four rooms in two columns, each its name and a switch that calls hue.apply as a row's switch
- * does, shown switched at once and put right by the next dashboard. With more rooms, three show
+ * does, shown switched until the next dashboard says. With more rooms, three show
  * and "+N more" opens the body under the slot. No bridge, or it isn't answering: the widget's
  * words, plain (the slot's frame says "Needs setup" before this draws at all).
  */
 export function RoomsCard() {
   const query = useQuery(dashboard, {}, { refreshOn: [updated] })
   const offline = useConnection() === 'offline'
-  const change = useAction(apply, { invalidates: [dashboard] })
   const { expand } = useSlotCard()
-  // A switch shows its new state while the call is out; the dashboard after it decides.
-  const [asked, setAsked] = useState<Readonly<Record<string, boolean>>>({})
+  // The last switch that failed, in the widget's error words, on one line.
+  const [failed, setFailed] = useState<string | null>(null)
   const data = query.data
-  if (offline || query.error !== null || data === undefined || data.error !== null) {
+  const down = offline || query.error !== null || data?.error != null
+  if (down || data === undefined) {
     const words = offline
       ? COMPACT_STATE_TEXT.offline
-      : data === undefined && query.error === null
-        ? 'Connecting…'
-        : COMPACT_STATE_TEXT.failing
+      : down
+        ? COMPACT_STATE_TEXT.failing
+        : 'Connecting…'
     return <p style={{ ...muted, fontSize: 12, margin: 0 }}>{words}</p>
   }
   const rooms = data.rooms.filter((r) => r.type === 'Room')
@@ -841,7 +841,7 @@ export function RoomsCard() {
   const more = rooms.length > CARD_ROOMS
   const shown = more ? rooms.slice(0, CARD_ROOMS - 1) : rooms
   return (
-    <div>
+    <div style={{ minWidth: 0, overflow: 'hidden' }}>
       <div
         style={{
           display: 'grid',
@@ -851,42 +851,9 @@ export function RoomsCard() {
           minWidth: 0,
         }}
       >
-        {shown.map((r) => {
-          const on = asked[r.id] ?? r.anyOn
-          return (
-            <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <span
-                title={r.name}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {r.name}
-              </span>
-              <Toggle
-                checked={on}
-                label={`${r.name} on`}
-                onChange={(next) => {
-                  setAsked((a) => ({ ...a, [r.id]: next }))
-                  change.mutate(
-                    { kind: 'room', id: r.id, on: next },
-                    {
-                      onSettled: () => {
-                        setAsked(({ [r.id]: _, ...rest }) => rest)
-                      },
-                    },
-                  )
-                }}
-              />
-            </div>
-          )
-        })}
+        {shown.map((r) => (
+          <RoomSwitch key={r.id} room={r} onFailed={setFailed} />
+        ))}
         {more && (
           <button
             type="button"
@@ -897,11 +864,72 @@ export function RoomsCard() {
           </button>
         )}
       </div>
-      {change.error !== null && (
-        <p role="alert" style={{ ...warn, margin: '2px 0 0' }}>
-          {change.error.message}
+      {failed !== null && (
+        <p
+          role="alert"
+          title={failed}
+          style={{
+            ...warn,
+            margin: '2px 0 0',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {failed}
         </p>
       )}
+    </div>
+  )
+}
+
+/**
+ * One room on the card: its name and a switch through hue.apply. Its own action, so a click on
+ * another room never loses this one's answer; the switch shows the asked state until the next
+ * dashboard arrives, or goes back at once when the call fails.
+ */
+function RoomSwitch(props: { room: Room; onFailed: (message: string | null) => void }) {
+  const { room: r, onFailed } = props
+  const change = useAction(apply, { invalidates: [dashboard] })
+  // What was asked, against the room as it was then: a new dashboard (after the call, or
+  // hue.updated) brings a new room, which is the truth again.
+  const [asked, setAsked] = useState<{ on: boolean; of: Room } | null>(null)
+  const on = asked?.of === r ? asked.on : r.anyOn
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+      <span
+        title={r.name}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 13,
+          fontWeight: 600,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {r.name}
+      </span>
+      <Toggle
+        checked={on}
+        label={`${r.name} on`}
+        onChange={(next) => {
+          setAsked({ on: next, of: r })
+          change.mutate(
+            { kind: 'room', id: r.id, on: next },
+            {
+              onSuccess: () => {
+                onFailed(null)
+              },
+              onError: (err) => {
+                onFailed(err.message)
+                setAsked(null)
+              },
+            },
+          )
+        }}
+      />
     </div>
   )
 }

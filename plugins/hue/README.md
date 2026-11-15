@@ -13,7 +13,7 @@ The **Lights** widget (#356) is one row per room or zone, in the bridge's order,
 
 ## The Lights card in a glance slot
 
-The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a card the owner can pick for a glance slot in the hub; the free "At a glance" line stays the default. In a slot window of its own, under this portal's token, `cards.rooms` (`ui/index.tsx`) draws up to four rooms in two columns. Each room has its name, cut with an ellipsis, and a switch that calls `hue.apply` the way a row's switch does. A switch shows its new state at once, and the next dashboard puts it right. With more than four rooms, three show and "+N more" opens the widget's body under the slot. Zones are left out, as in the folded line. When the bridge is not set up, the slot's frame says "Needs setup"; when it isn't answering, the card says "Not responding".
+The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a card the owner can pick for a glance slot in the hub; the free "At a glance" line stays the default. In a slot window of its own, under this portal's token, `cards.rooms` (`ui/index.tsx`) draws up to four rooms in two columns. Each room has its name, cut with an ellipsis, and a switch that calls `hue.apply` the way a row's switch does. A switch shows its new state at once, and the next dashboard puts it right; a refused switch goes back and says why on one line. With more than four rooms, three show and "+N more" opens the widget's body under the slot. Zones are left out, as in the folded line. When the bridge is not set up, the slot's frame says "Needs setup"; when it isn't answering, the card says "Not responding".
 
 ## Where the data comes from
 
