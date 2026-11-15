@@ -65,6 +65,69 @@
   background: rgb(255 255 255 / 0.36);
 }
 
+/* On the hub screen, as the portal's page (#468): the window is the screen's rectangle, and the
+   page is the hub's plate filling it (../screen.module.css, plate, with its thin bar on the
+   box), the header on top and the body scrolling under it. A body that lays nothing out for the
+   page sits in a centred column at most 720 px wide (PAGE_COLUMN in focus.ts); a frame with
+   `page="wide"` takes the page's full width. */
+.place[data-place='page'] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.place[data-place='page'] > .box {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.place[data-place='page'] .measure {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 24px 24px;
+}
+
+.place[data-place='page'] .measure:has([data-wb-page='wide']) {
+  max-width: none;
+}
+
+/* The plate is the window: the frame inside it draws no second one. */
+.place[data-place='page'] [data-wb-family] {
+  display: block;
+  padding: 0;
+}
+
+.place[data-place='page'] [data-wb-family] > section {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* A body without a width of its own fills the column; one with a width keeps it, centred. */
+.place[data-place='page'] [data-wb-family] > section > div {
+  margin: 0 auto;
+}
+
+.place[data-place='page'] [data-wb-page='wide'] > section > div {
+  width: auto !important;
+}
+
+.place[data-place='page'] section > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 0 10px;
+  padding: 16px 0 10px;
+  background: var(--scene-iron);
+}
+
 /* The fade over the tail: a long body thins out into the disc instead of ending on a line. */
 .place[data-place='ring']::after {
   content: '';

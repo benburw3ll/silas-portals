@@ -336,10 +336,12 @@ pub(crate) fn open_widget(
     let label = format!("{WIDGET_PREFIX}{plugin}");
     let minted = core.mint(&format!("window:{plugin}"), &[&format!("plugin:{plugin}")])?;
     // The focus view is the same page in its focus view: expanded, a close control, no pin (#392),
-    // laid out for the ring's inside when it opens there (#436).
-    let view = match owner {
-        Some(_) if scene::focus_in_ring(app) => "?view=focus&place=ring",
-        Some(_) => "?view=focus",
+    // laid out for the ring's inside when it opens there (#436), or as the portal's page on the
+    // hub screen (#468).
+    let view = match owner.map(|_| scene::opening_place(app)) {
+        Some(scene::FocusPlace::Ring) => "?view=focus&place=ring",
+        Some(scene::FocusPlace::Screen) => "?view=focus&place=page",
+        Some(scene::FocusPlace::Stage) => "?view=focus",
         None => "",
     };
     let url = WebviewUrl::App(format!("widget.html#/{plugin}{view}").into());
@@ -404,6 +406,21 @@ pub fn widget_fit(
     fit(&app, &window, width, height)
 }
 
+/// The focus view's pop-out (#468, apps/ui/src/shell.ts): `on` moves the calling window from the
+/// ring (or the stage) onto the hub screen as the portal's page, off moves it back. Only the open
+/// focus view's own window may, and it moves only itself.
+#[tauri::command]
+pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<(), String> {
+    let label = widget_label(&window)?;
+    if !scene::may_move(scene::focus_plugin(&app).as_deref(), label) {
+        return Err("only the open focus view can do that".into());
+    }
+    // Off the main thread, which this command runs on: the move waits on the scene's requests.
+    let (a, l) = (app.clone(), label.to_string());
+    thread::spawn(move || scene::to_place(&a, &l, on));
+    Ok(())
+}
+
 /// widget_fit from another thread (the self-test): the same steps, on the main thread.
 pub fn refit(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<(), String> {
     let window = app
@@ -438,6 +455,15 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         width.clamp(MIN_SIDE, MAX_SIDE),
         height.clamp(MIN_SIDE, MAX_SIDE),
     );
+    // A portal's page on the hub screen (#468): the window is the screen's rect, whatever the
+    // body measures; never moved or resized from here.
+    if scene::on_screen(app, label) {
+        state(app).sizes.insert(label.to_string(), size);
+        if !state(app).fitted.contains(label) {
+            place(app, window);
+        }
+        return Ok(());
+    }
     // A body in the ring (#436): the window is the ring's inside, whatever the body measures; one
     // wider than the ring's box moves to the outside stage (off this thread: it waits on it).
     if let Some(room) = scene::ring_box(app, label) {

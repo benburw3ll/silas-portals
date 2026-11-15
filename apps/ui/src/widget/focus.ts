@@ -1,12 +1,20 @@
 // The scene's focus view (#392, ADR-0030 decision 2; docs/design/desktop-scene.md sections 4
 // and 8): the same widget page, loaded as widget.html#/<plugin>?view=focus in a window the shell
-// places inside the gate's ring (`&place=ring`, #436) or, for a body too wide for it, at the focus
-// rect beside the gate. The body shows expanded with a close control in the frame's header;
+// places inside the gate's ring (`&place=ring`, #436), for a body too wide for it at the focus
+// rect beside the gate, or on the hub screen as the portal's page (`&place=page`, #468). The body
+// shows expanded with a close control and the pop-out (or back) control in the frame's header;
 // there is no compact line, no pin and no drag, and nothing here writes a setting.
-import { WidgetCloseContext, WidgetCompactContext, type WidgetCompact } from '@silas/ui'
+import {
+  WidgetCloseContext,
+  WidgetCompactContext,
+  WidgetPageContext,
+  type WidgetCompact,
+  type WidgetPage,
+} from '@silas/ui'
 import { isTauri } from '@tauri-apps/api/core'
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { fitWindowTo } from '../shell.ts'
+import plate from '../screen.module.css'
+import { fitWindowTo, moveToPage } from '../shell.ts'
 import styles from './focus.module.css'
 
 /**
@@ -37,18 +45,40 @@ export const RING_BOX = 0.7
 export const RING_BODY_WIDTH = 342
 /** What the ring's layout adds round a body's content width: the window's border. */
 export const RING_CHROME_WIDTH = 2
-/** Dispatched on the page by the shell when it moves the body to the outside stage (scene.rs). */
-export const STAGE_EVENT = 'wb:focus-stage'
+/**
+ * Dispatched on the page by the shell when it moves the body (scene.rs, tell_place), with the
+ * new place as its detail: to the outside stage when it is too wide for the ring, and between
+ * the ring and the hub screen when the frame's controls ask (#468).
+ */
+export const PLACE_EVENT = 'wb:focus-place'
 
 /**
- * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, and
- * `&place=ring` when the shell opened the view inside the ring.
+ * Where the focus view is: inside the ring (#436), in the outside stage, or on the hub screen as
+ * the portal's page (#468).
  */
-export function viewOf(hash: string): { plugin: string; focus: boolean; ring: boolean } {
+export type FocusPlace = 'ring' | 'stage' | 'page'
+
+const isPlace = (v: unknown): v is FocusPlace => v === 'ring' || v === 'stage' || v === 'page'
+
+/** The widest column a body that lays nothing out for the page gets there, in logical px. */
+export const PAGE_COLUMN = 720
+
+/**
+ * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, with
+ * `&place=ring` when the shell opened the view inside the ring and `&place=page` on the hub
+ * screen; `place` is null outside the focus view.
+ */
+export function viewOf(hash: string): {
+  plugin: string
+  focus: boolean
+  place: FocusPlace | null
+} {
   const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?', 2)
   const q = new URLSearchParams(query)
   const focus = q.get('view') === 'focus'
-  return { plugin: path, focus, ring: focus && q.get('place') === 'ring' }
+  const asked = q.get('place')
+  const place = !focus ? null : asked === 'ring' || asked === 'page' ? asked : 'stage'
+  return { plugin: path, focus, place }
 }
 
 /**
@@ -79,36 +109,49 @@ const OPEN: WidgetCompact = {
 /**
  * The focus view's chrome: the body expanded, a close control in every frame's header, Escape
  * bound, and the keyboard on the body's heading once it renders (it matters only when the shell
- * let a keyboard-opened view take the focus). In the ring (focus.module.css) the shell hears the
- * body's own size; the same elements in both places keep the body's state when it moves.
+ * let a keyboard-opened view take the focus). In the ring and on the page (focus.module.css) the
+ * shell hears the body's own size and keeps the window its own; the same elements in every place
+ * keep the body's state when it moves. The frame's pop-out control asks the shell to move the
+ * body onto the hub screen as the portal's page, and its "Back to the ring" control back
+ * (WidgetPageContext, #468); outside the app the page moves itself.
  */
 export function FocusChrome({
   plugin,
   root,
-  ring: inRing = false,
+  place: opened = 'stage',
   children,
 }: {
   plugin: string
   root: HTMLElement
-  ring?: boolean
+  place?: FocusPlace
   children: ReactNode
 }) {
-  const [ring, setRing] = useState(inRing)
+  const [place, setPlace] = useState<FocusPlace>(opened)
   const [measure, setMeasure] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
-    const stage = () => {
-      setRing(false)
+    const moved = (e: Event) => {
+      const detail: unknown = (e as CustomEvent<unknown>).detail
+      if (isPlace(detail)) setPlace(detail)
     }
-    window.addEventListener(STAGE_EVENT, stage)
+    window.addEventListener(PLACE_EVENT, moved)
     return () => {
-      window.removeEventListener(STAGE_EVENT, stage)
+      window.removeEventListener(PLACE_EVENT, moved)
     }
   }, [])
-  // The ring's window is the shell's size; the stage's is the page's, as in a widget.
+  // The ring's and the page's window is the shell's size; the stage's is the page's, as in a
+  // widget.
   useEffect(() => {
-    const el = ring ? measure : root
+    const el = place === 'stage' ? root : measure
     return el === null ? undefined : fitWindowTo(el)
-  }, [ring, root, measure])
+  }, [place, root, measure])
+  const pageMoves = useMemo<WidgetPage>(() => {
+    const move = (on: boolean) => () => {
+      if (!moveToPage(on)) setPlace(on ? 'page' : opened === 'page' ? 'ring' : opened)
+    }
+    return place === 'page'
+      ? { page: true, popIn: move(false) }
+      : { page: false, popOut: move(true) }
+  }, [place, opened])
   const close = useMemo(
     () => () => {
       closeFocus(plugin)
@@ -145,20 +188,27 @@ export function FocusChrome({
       watch.disconnect()
     }
   }, [root])
-  const place = ring ? 'ring' : 'stage'
+  const page = place === 'page'
   return createElement(
     WidgetCloseContext.Provider,
     { value: close },
     createElement(
-      'div',
-      { className: styles.place, 'data-place': place },
+      WidgetPageContext.Provider,
+      { value: pageMoves },
       createElement(
         'div',
-        { className: styles.box },
+        {
+          className: page ? `${styles.place} ${plate.plate}` : styles.place,
+          'data-place': place,
+        },
         createElement(
           'div',
-          { className: styles.measure, ref: setMeasure },
-          createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+          { className: page ? `${styles.box} ${plate.scroll}` : styles.box },
+          createElement(
+            'div',
+            { className: styles.measure, ref: setMeasure },
+            createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+          ),
         ),
       ),
     ),

@@ -606,6 +606,10 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["focus"] = focus.clone();
     s["rects"] = scene_rects_check(app);
     snaps.push(s);
+    let portal_page = portal.as_deref().map_or_else(
+        || json!({ "ok": none, "skipped": "no portal" }),
+        |p| portal_page_check(app, p),
+    );
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
@@ -658,6 +662,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && served_from_core
         && focus["ok"] == true
         && focus_one["ok"] == true
+        && portal_page["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -718,6 +723,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "servedFromCore": served_from_core,
         "focusView": focus,
         "focusOne": focus_one,
+        "portalPage": portal_page,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1055,6 +1061,90 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
         "bodyClosesTheCollection": body_closed_collection,
         "entryClosesTheCollection": entry_closed_collection,
         "collectionLeavesTheHub": collection_left_hub,
+    })
+}
+
+/// Waits until the open focus view is in `place`, up to five seconds.
+fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
+    let t = Instant::now();
+    while scene::place_of(app, label) != Some(place) && t.elapsed() < Duration::from_secs(5) {
+        sleep(Duration::from_millis(20));
+    }
+    sleep(Duration::from_millis(500));
+    scene::place_of(app, label) == Some(place)
+}
+
+/// portalPage (#468): a body in the ring pops out onto the hub screen and back, as the frame's
+/// controls ask (widget_page's thread calls to_place): on the screen the same window (not
+/// reloaded, so the body keeps its state) is at the screen's rect with no region, the only focus
+/// window, with the ring at idle; back in the ring it has the ring's region inside the entered
+/// ring (or the stage's rect when the ring holds no body). Then the hub and a page never share
+/// the screen: entering closes the page, and a page opened straight on the screen leaves the hub.
+/// Ends with nothing open.
+fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
+    use scene::FocusPlace::{Ring, Screen, Stage};
+    let label = format!("{WIDGET_PREFIX}{portal}");
+    let _ = scene::request_focus(app, None, false);
+    let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
+    let home = scene::place_of(app, &label);
+    let before = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    scene::to_place(app, &label, true);
+    let on_screen = wait_place(app, &label, Screen);
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let same_window = h != 0 && h == before;
+    let one = widget_windows(app).len() == 1;
+    let at_screen = scene::placed(app)
+        .zip(rect_of(h))
+        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
+    let no_region = h != 0 && !region::has(h);
+    let idle = ring_idle(app);
+    scene::to_place(app, &label, false);
+    let back = home.unwrap_or(Stage);
+    let returned = wait_place(app, &label, back);
+    let h2 = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let back_ok = h2 == before
+        && scene::placed(app)
+            .zip(rect_of(h2))
+            .is_some_and(|((m, p), g)| {
+                if back == Ring {
+                    region::has(h2) && within(g, scene_physical(&m, &p.entered))
+                } else {
+                    !region::has(h2) && within(g, scene_physical(&m, &p.focus))
+                }
+            });
+    // One thing on the screen (ADR-0031, decision 5).
+    scene::to_place(app, &label, true);
+    let _ = wait_place(app, &label, Screen);
+    let entered = scene::enter(app, Some("widgets"), false).is_ok();
+    sleep(Duration::from_millis(500));
+    let hub_closed_page = entered
+        && scene::hub_open(app)
+        && scene::focus_plugin(app).is_none()
+        && widget_windows(app).is_empty();
+    let straight = scene::open_focus(app, Some(portal), false, true).is_ok()
+        && wait_fitted(app, &label)
+        && scene::place_of(app, &label) == Some(Screen);
+    let page_left_hub = straight && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
+    let straight_at_screen = scene::placed(app)
+        .zip(rect_of(
+            app.get_webview_window(&label).map_or(0, |w| hwnd(&w)),
+        ))
+        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
+    let _ = scene::request_focus(app, None, false);
+    json!({
+        "ok": opened && on_screen && same_window && one && at_screen && no_region && idle
+            && returned && back_ok && hub_closed_page && page_left_hub && straight_at_screen,
+        "openedIn": home.map(scene::FocusPlace::word),
+        "onScreen": on_screen,
+        "sameWindow": same_window,
+        "oneFocusWindow": one,
+        "atScreenRect": at_screen,
+        "noRegion": no_region,
+        "ringIdle": idle,
+        "backInPlace": returned && back_ok,
+        "hubClosesThePage": hub_closed_page,
+        "pageLeavesTheHub": page_left_hub,
+        "openedStraightOnScreen": straight_at_screen,
     })
 }
 

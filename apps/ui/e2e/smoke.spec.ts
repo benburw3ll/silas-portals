@@ -493,6 +493,19 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
   await focus.getByLabel('Text to echo').fill('zorbulon')
   await focus.getByRole('button', { name: 'Echo' }).click()
   await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
+  // The portal's page (#468): the pop-out moves the body onto the hub screen's plate and back,
+  // keeping it (outside the app the page moves itself, as the shell would move the window).
+  await focus.getByRole('button', { name: 'Open the full page' }).click()
+  const onPage = focus.locator('[data-place="page"]')
+  await expect(onPage).toBeVisible()
+  expect(await onPage.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(
+    /^rgb\(\d+, \d+, \d+\)$/,
+  )
+  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
+  await focus.screenshot({ path: testInfo.outputPath('focus-on-page.png') })
+  await focus.getByRole('button', { name: 'Back to the ring' }).click()
+  await expect(focus.locator('[data-place="ring"]')).toBeVisible()
+  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
   // The window closes on the key going down, before the press finishes.
   const closed = focus.waitForEvent('close')
   await focus.keyboard.press('Escape').catch(() => undefined)
