@@ -1029,11 +1029,33 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
         scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     let body_left_hub =
         reopened && !scene::hub_in_gate(app) && app.get_webview_window(HUB).is_none();
+    // #466: the collection closes the body, a body closes the collection, and an entry too.
+    let collection_closed_body = scene::set_collection(app, true).is_ok()
+        && scene::collection_open(app)
+        && scene::focus_plugin(app).is_none()
+        && widget_windows(app).is_empty();
+    let body_closed_collection = scene::request_focus(app, Some(portal), false).is_ok()
+        && wait_fitted(app, &label)
+        && !scene::collection_open(app);
+    let _ = scene::set_collection(app, true);
+    let entry_closed_collection =
+        scene::enter(app, Some("widgets"), false, false).is_ok() && !scene::collection_open(app);
+    let collection_left_hub = scene::set_collection(app, true).is_ok()
+        && scene::collection_open(app)
+        && !scene::hub_in_gate(app)
+        && app.get_webview_window(HUB).is_none();
+    let _ = scene::set_collection(app, false);
+    scene::leave(app);
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": body && hub_closed_body && body_left_hub,
+        "ok": body && hub_closed_body && body_left_hub && collection_closed_body
+            && body_closed_collection && entry_closed_collection && collection_left_hub,
         "hubClosesTheBody": hub_closed_body,
         "bodyLeavesTheHub": body_left_hub,
+        "collectionClosesTheBody": collection_closed_body,
+        "bodyClosesTheCollection": body_closed_collection,
+        "entryClosesTheCollection": entry_closed_collection,
+        "collectionLeavesTheHub": collection_left_hub,
     })
 }
 

@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KNOWN_KEY } from './arrival.ts'
 import { SWELL_MS } from './entry.ts'
-import { fallbackRects, HOVER_MS, Scene, type Rect } from './Scene.tsx'
+import { columnsFor } from './Collection.tsx'
+import { fallbackRects, HOVER_MS, Scene, type Rect, type Rects } from './Scene.tsx'
 import { IDS, sceneCore } from './testing.ts'
 
 afterEach(() => {
@@ -119,6 +120,53 @@ describe('the scene (#390)', () => {
     expect(screen.queryByRole('region', { name: 'All portals' })).toBeNull()
   })
 
+  it('keeps one thing open: the collection, a body or the hub (#466)', async () => {
+    stubMotion(false)
+    const { client } = sceneCore()
+    const shell = { focus: vi.fn(), enter: vi.fn(), collection: vi.fn() }
+    const base = fallbackRects(1600, 900, 6)
+    const view = (rects: Rects) => (
+      <CoreProvider client={client} queryClient={createQueryClient()}>
+        <Scene rects={rects} shell={shell} />
+      </CoreProvider>
+    )
+    const region = () => screen.queryByRole('region', { name: 'All portals' })
+    // With a shell, it asks; the shell's rects say whether it is open, and where.
+    const { rerender } = render(view({ ...base, collectionOpen: false }))
+    await waitFor(() => {
+      expect(orbs()).toHaveLength(6)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'All portals' }))
+    expect(shell.collection).toHaveBeenLastCalledWith(true)
+    expect(region()).toBeNull()
+    const place = { x: 800, y: 100, width: 720, height: 644 }
+    rerender(view({ ...base, collection: place, collectionOpen: true }))
+    expect(region()?.style.width).toBe('720px')
+    expect(region()?.style.left).toBe('800px')
+    // A body opened (the shell closed the collection as it opened it).
+    fireEvent.click(nth(orbs(), 0))
+    expect(shell.focus).toHaveBeenLastCalledWith('portal-a')
+    rerender(view({ ...base, collection: place, collectionOpen: false, focusOpen: 'portal-a' }))
+    expect(region()).toBeNull()
+    cleanup()
+
+    // With no shell, the page keeps the rule itself: the collection closes the body...
+    shell.focus.mockClear()
+    render(view({ ...base, focusOpen: 'portal-a' }))
+    await waitFor(() => {
+      expect(orbs()).toHaveLength(5)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'All portals' }))
+    expect(shell.focus).toHaveBeenLastCalledWith(null)
+    expect(region()).not.toBeNull()
+    // ...and an orb or the hub closes the collection.
+    fireEvent.click(nth(orbs(), 1))
+    expect(region()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All portals' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
+    expect(region()).toBeNull()
+  })
+
   it('arrow keys move the gold ring between tiles, five to a row', async () => {
     stubMotion(false)
     renderScene()
@@ -144,6 +192,10 @@ describe('the scene (#390)', () => {
     fireEvent.keyDown(group, { key: 'ArrowUp' })
     fireEvent.keyDown(group, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search portals' }))
+    // Five a row in the outside stage's 720 px, fewer in a narrower place (#466).
+    expect([columnsFor(720), columnsFor(800), columnsFor(520), columnsFor(200)]).toEqual([
+      5, 5, 3, 1,
+    ])
   })
 
   it('cues a portal new to the scene once, on its collection tile only', async () => {

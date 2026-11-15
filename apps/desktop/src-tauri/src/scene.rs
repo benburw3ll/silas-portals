@@ -41,6 +41,9 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
 /// The in-gate hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
+/// The smallest place the collection opens in (logical px): its preview column, two tile columns
+/// and a few rows (Collection.tsx).
+const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
 /// Dispatched on the scene page with its rects whenever the shell places the scene again.
 const RECTS_EVENT: &str = "wb:scene";
 
@@ -78,6 +81,9 @@ struct State {
     hub_keys: bool,
     /// The in-gate hub took the keyboard when shown.
     hub_keys_held: bool,
+    /// The collection ("All portals", #466) is open in the outside stage's place. One thing is
+    /// open at a time: opening it closes a body and leaves the hub; a body or an entry closes it.
+    collection: bool,
     /// Which scene window is the current one (one more per open), and the last one ready.
     instance: u64,
     ready: u64,
@@ -135,6 +141,7 @@ pub fn forget_windows(app: &AppHandle) {
     s.focus_keys = false;
     s.focus_ring = false;
     s.in_gate = None;
+    s.collection = false;
 }
 
 /// The scene window and the in-gate hub (the hotkey shows and hides them with the widgets; the
@@ -247,6 +254,8 @@ fn rects(s: &State) -> Value {
         "focusOpen": s.focus,
         "focusInRing": s.focus.is_some() && s.focus_ring,
         "inGate": s.in_gate.is_some(),
+        "collection": rect(&p.collection),
+        "collectionOpen": s.collection,
     })
 }
 
@@ -254,13 +263,19 @@ fn rects(s: &State) -> Value {
 /// over the work area with its region, the focus view on the ring's inside or at the focus rect,
 /// the in-gate hub on the ring's inside, and tells the page. Not on the main thread.
 pub fn apply(app: &AppHandle) {
-    let (settings, entered, focus, ring) = {
+    let (settings, entered, focus, ring, collection) = {
         let s = state(app);
         let mut settings = s.settings.clone();
         if let Some(gate) = &s.gate {
             settings.gate_monitor = gate.clone();
         }
-        (settings, s.in_gate, s.focus.clone(), s.focus_ring)
+        (
+            settings,
+            s.in_gate,
+            s.focus.clone(),
+            s.focus_ring,
+            s.collection,
+        )
     };
     let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
         warn!("no monitor to place the scene on");
@@ -281,7 +296,7 @@ pub fn apply(app: &AppHandle) {
     ));
     // A body in the ring swells it as the hub does; only one in the stage needs the stage's frame.
     let inside = entered.is_some() || (focus.is_some() && ring);
-    let shapes = geo::scene_region(&m, &plan, inside, focus.is_some() && !ring);
+    let shapes = geo::scene_region(&m, &plan, inside, focus.is_some() && !ring, collection);
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
         warn!("scene: could not set its window region");
@@ -405,7 +420,12 @@ fn watch_ready(app: &AppHandle, instance: u64) {
 /// Closes every scene window: the focus view, the in-gate hub, then the scene window.
 fn close_all(app: &AppHandle) {
     // The focus view stays the focus view until its window is gone (close_focus).
-    let in_gate = state(app).in_gate.take();
+    let in_gate = {
+        let mut s = state(app);
+        // A reopened page starts with the collection closed (#466).
+        s.collection = false;
+        s.in_gate.take()
+    };
     let mut ws: Vec<WebviewWindow> = focus_label(app)
         .and_then(|l| app.get_webview_window(&l))
         .into_iter()
@@ -505,6 +525,7 @@ pub fn core_gone(app: &AppHandle) {
         warn!("scene: {e}");
     }
     leave(app);
+    state(app).collection = false;
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
         fallback_form(app, &w, &m, &plan);
@@ -587,6 +608,8 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
             s.focus_keys = keys;
             s.focus_ring = ring;
             s.staging = false;
+            // A body closes the collection (#466): one thing open at a time.
+            s.collection = false;
             ring
         };
         // The hub and a body never share the ring: the hub leaves first (#436), with the body
@@ -622,6 +645,34 @@ pub fn request_focus(app: &AppHandle, plugin: Option<&str>, keyboard: bool) -> R
     Ok(())
 }
 
+/// Opens or closes the collection, "All portals" (#466), in the outside stage's place. Opening
+/// closes the focus view and leaves the hub first, so one thing is open at a time; then the
+/// panel's rect joins the scene window's region and the page hears it. Not on the main thread.
+pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !on(app) {
+        return Err("the scene is not open".into());
+    }
+    if state(app).collection == open {
+        return Ok(());
+    }
+    // A work area too small for the stage squeezes its rect: the panel would be drawn outside
+    // the region, where the desktop takes its clicks. Refused; the hub's Widgets page lists all.
+    let roomy = state(app).placed.as_ref().is_some_and(|(_, p)| {
+        p.collection.width >= MIN_COLLECTION.0 && p.collection.height >= MIN_COLLECTION.1
+    });
+    if open && !roomy {
+        return Err("no room for the collection on this work area".into());
+    }
+    if open {
+        close_focus(app)?;
+        leave(app);
+    }
+    state(app).collection = open;
+    apply(app);
+    Ok(())
+}
+
 /// Opens the in-gate hub on a hub page, inside the ring (or over the work area for a page in its
 /// fallback form), or leaves (None). Not on the main thread.
 pub fn enter(
@@ -644,8 +695,10 @@ pub fn enter(
     if app.get_webview_window(HUB).is_some() && !hub_in_gate(app) {
         return Err("the hub is open in its own window".into());
     }
+    // An entry closes the collection (#466), applied with the rest below.
+    state(app).collection = false;
     // The hub and a body never share the ring: the body closes first (#436).
-    close_focus(app)?;
+    close_focus(app).inspect_err(|_| apply(app))?;
     leave(app);
     let keys = keyboard && has_foreground(app.get_webview_window(SCENE));
     // A body closed above: when no hub follows it, the ring goes back to idle.
@@ -834,6 +887,11 @@ pub fn leave(app: &AppHandle) {
 
 // For the self-test (selftest.rs).
 
+/// The collection is open (#466).
+pub fn collection_open(app: &AppHandle) -> bool {
+    state(app).collection
+}
+
 /// The current scene window has said it is ready.
 pub fn ready(app: &AppHandle) -> bool {
     let s = state(app);
@@ -953,6 +1011,17 @@ pub fn scene_pointer(app: AppHandle, window: WebviewWindow) -> Result<bool, Stri
     Ok(at.x >= x && at.y >= y && at.x < x + 2.0 * rx && at.y < y + 2.0 * ry)
 }
 
+/// Opens or closes the collection (#466); the scene's own region and windows only.
+#[tauri::command]
+pub async fn scene_collection(
+    app: AppHandle,
+    window: WebviewWindow,
+    open: bool,
+) -> Result<(), String> {
+    scene_label(&window)?;
+    set_collection(&app, open)
+}
+
 /// Enters the gate on a hub page, or leaves (`page: null`).
 #[tauri::command]
 pub async fn scene_enter(
@@ -1036,6 +1105,9 @@ mod tests {
             v["labels"].as_array().map(Vec::len),
             v["orbs"].as_array().map(Vec::len)
         );
+        // The collection's place is the outside stage's, closed until the page opens it (#466).
+        assert_eq!(v["collection"], v["focus"]);
+        assert_eq!(v["collectionOpen"], false);
         assert_eq!(rects(&State::default()), Value::Null);
     }
 }

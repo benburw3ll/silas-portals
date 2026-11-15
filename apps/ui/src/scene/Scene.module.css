@@ -9,6 +9,18 @@
   font-family: var(--wb-font-ui);
 }
 
+/* The art's iron and brass (--wb-art-iron, --wb-art-brass in packages/ui/src/art/Art.module.css,
+   scoped there to the art's own classes): the solid plates the scene draws on. No design token
+   is opaque (--wb-window-bg is glass), and a plate in the window's region must be, or the desktop
+   and the clipped wall art show through it. */
+.gate,
+.label,
+.collection {
+  --scene-iron: #18141d;
+  --scene-iron-edge: #2d2533;
+  --scene-brass: rgb(168 131 74 / 0.55);
+}
+
 .gate {
   display: grid;
   place-items: center;
@@ -43,12 +55,33 @@
   top: 3%;
 }
 
+/* The gate's two controls on one plate on the ring's lower rim (#466), in the art's iron and
+   brass, so they read as part of the gate; low enough to sit on the rim, high enough that the
+   plate stays inside the ring's circle (the window's region) at every gate size. */
 .entry {
   position: absolute;
   z-index: 1;
-  bottom: 9%;
+  bottom: 2.5%;
   display: flex;
-  gap: 8px;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--scene-brass);
+  border-radius: 999px;
+  background: var(--scene-iron);
+  box-shadow:
+    inset 0 0 0 1px var(--scene-iron-edge),
+    0 2px 6px rgb(0 0 0 / 0.6);
+}
+
+.entry .entryButton {
+  border-color: transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--wb-text);
+}
+
+.entry .entryButton:hover {
+  background: var(--wb-control-hover-bg);
 }
 
 .entryButton,
@@ -130,9 +163,7 @@
 
 /* An orb's label at the shell's rect beside it (#465): two lines at most, each cut with an
    ellipsis, leaning away from its orb. A solid plate fills the whole rect, which the window's
-   region shows: without it, the clipped wall art would show through in patches. The colours are
-   the art's iron and brass (--wb-art-iron, --wb-art-brass in packages/ui/src/art/Art.module.css,
-   scoped to the art's own classes), since no design token is opaque. */
+   region shows: without it, the clipped wall art would show through in patches. */
 .label {
   position: absolute;
   z-index: 1;
@@ -142,9 +173,9 @@
   overflow: hidden;
   box-sizing: border-box;
   padding: 0 6px;
-  border: 1px solid rgb(168 131 74 / 0.55);
+  border: 1px solid var(--scene-brass);
   border-radius: 2px;
-  background: #18141d;
+  background: var(--scene-iron);
   color: var(--wb-text);
   font: 12px/16px var(--wb-font-ui);
   text-align: center;
@@ -171,16 +202,18 @@
   white-space: nowrap;
 }
 
-/* Over the orbs while it is open. */
+/* In the outside stage's place (#466), which the window's region shows while it is open: an
+   opaque plate filling it, the grid scrolling inside, the preview column never cut. Its padding,
+   gap and preview width are Collection.tsx's (columnsFor). */
 .collection {
   z-index: 2;
   display: flex;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--wb-window-border);
-  border-radius: var(--wb-window-radius);
-  background: var(--wb-window-bg);
-  box-shadow: var(--wb-window-shadow);
+  overflow: hidden;
+  border: 1px solid var(--scene-brass);
+  border-radius: 4px;
+  background: var(--scene-iron);
   font-size: 13px;
 }
 
@@ -189,6 +222,7 @@
   flex: 1;
   grid-template-rows: auto 1fr;
   gap: 10px;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -201,11 +235,12 @@
   font: inherit;
 }
 
+/* Its columns are set inline from the panel's width (Collection.tsx, columnsFor). */
 .grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   align-content: start;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px;
 }
@@ -250,7 +285,11 @@
 }
 
 .tileName {
+  max-width: 100%;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tileState {
@@ -266,7 +305,9 @@
 
 .preview {
   display: grid;
+  box-sizing: border-box;
   flex: 0 0 180px;
+  overflow-wrap: anywhere;
   gap: 8px;
   align-content: start;
   justify-items: start;
