@@ -1281,11 +1281,15 @@ fn within(a: Rect, b: Rect) -> bool {
 }
 
 /// Whether the scene window's ring is at idle: a point just inside the entered ring's top, above
-/// the idle gate, is not in the window's region. True when the cap leaves no such point.
+/// the idle gate, is not in the window's region, which it has. True when the cap leaves no such
+/// point (a cap of 1).
 fn ring_idle(app: &AppHandle) -> bool {
     let Some((m, plan)) = scene::placed(app) else {
         return false;
     };
+    if !region::has(scene_hwnd(app)) {
+        return false;
+    }
     let (entered, gate) = (
         scene_physical(&m, &plan.entered),
         scene_physical(&m, &plan.gate),

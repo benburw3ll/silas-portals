@@ -41,6 +41,9 @@ const READY_WITHIN: Duration = Duration::from_secs(10);
 const CRASHES_WITHIN: Duration = Duration::from_secs(60);
 /// The scene's hub shows once its page has loaded, or after this anyway.
 const HUB_SHOW_AFTER: Duration = Duration::from_millis(300);
+/// The hub screen's window colour before its page paints: the panel's iron, `--scene-iron` in
+/// apps/ui/src/hub/Hub.module.css.
+const HUB_IRON: tauri::window::Color = tauri::window::Color(0x18, 0x14, 0x1d, 0xff);
 /// The smallest place the collection opens in (logical px): its preview column, two tile columns
 /// and a few rows (Collection.tsx).
 const MIN_COLLECTION: (f64, f64) = (420.0, 300.0);
@@ -705,10 +708,14 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
     let minted = core.mint("window:hub", &["admin"]).map_err(fail)?;
     // The scene's mode (#393): the plain hub's pages on an opaque panel, with a close control.
     let url = WebviewUrl::App(format!("hub.html#/{page}?scene=1").into());
+    // Opaque, in the panel's iron (Hub.module.css): a rectangle with no region takes every click
+    // on it, so a page still loading when the window shows (HUB_SHOW_AFTER) must not be an
+    // invisible window over the desktop.
     let w = windows::builder(app, HUB, url, Some((&core, &minted.token)))
         .title("Silas Portals")
         .decorations(false)
-        .transparent(true)
+        .transparent(false)
+        .background_color(HUB_IRON)
         .shadow(false)
         .resizable(false)
         .skip_taskbar(true)

@@ -24,6 +24,9 @@ export function useEntry(
   const keys = useRef(false)
   const byKeys = useRef(false)
   const wasOpen = useRef(hubOpen)
+  // An entry on its way: a second click before the shell answers opens no second hub (and no
+  // second admin token). The shell's answer, or its refusal, ends it.
+  const entering = useRef(false)
 
   // Back from the hub: the keyboard's focus is on the control that entered.
   useEffect(() => {
@@ -41,8 +44,12 @@ export function useEntry(
       enter(null, keyboard)
       return
     }
+    if (entering.current) return
+    entering.current = true
     byKeys.current = keyboard
-    enter(page, keyboard)
+    void Promise.resolve(enter(page, keyboard)).finally(() => {
+      entering.current = false
+    })
   }
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') keys.current = true

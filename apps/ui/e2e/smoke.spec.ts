@@ -512,7 +512,7 @@ test('the gate opens the hub on its own screen, every page works, and Escape or 
   const orbs = page.locator('button[aria-pressed]')
   await expect(orbs.first()).toBeVisible()
   const before = await orbs.count()
-  // The in-gate hub's window gets the same boot the fixture gave this one.
+  // The hub screen's window gets the same boot the fixture gave this one.
   const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
   await context.addInitScript((b) => {
     ;(window as { __WB__?: unknown }).__WB__ = b
