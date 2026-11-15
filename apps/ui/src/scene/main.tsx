@@ -28,6 +28,7 @@ const RectsAnswer = z.object({
   focusInRing: z.boolean().optional(),
   focusPlace: z.string().nullable().optional(),
   focusSlot: z.number().int().nullable().optional(),
+  focusFromSlot: z.boolean().optional(),
   hubOpen: z.boolean(),
   collection: Box.optional(),
   collectionOpen: z.boolean().optional(),

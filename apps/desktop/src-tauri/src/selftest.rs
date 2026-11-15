@@ -1164,7 +1164,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
 
 /// slotOpen (#472): with the first slot showing `portal` (a stand-in, nothing saved), the portal's
 /// body opens under it: the only focus window, from the slot's body rect's top-left and within it,
-/// opaque with no region, over no slot's frame; a slot that does not show the portal refuses;
+/// rectangular with no region, over no slot's frame; a slot that does not show the portal refuses;
 /// closing leaves no focus window. Ends with nothing open and the slots as the settings say.
 fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     let Some((_, plan)) = scene::placed(app) else {

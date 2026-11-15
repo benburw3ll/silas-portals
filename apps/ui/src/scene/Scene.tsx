@@ -32,6 +32,8 @@ export interface Rects {
   focusPlace?: string | null | undefined
   /** The slot the open body is under (#472); null when it is elsewhere. */
   focusSlot?: number | null | undefined
+  /** The open body was opened from a slot (under it, or popped out from there, #472). */
+  focusFromSlot?: boolean | undefined
   /** The hub is open on the hub screen (ADR-0031), its own window beside the gate. */
   hubOpen: boolean
   /** The collection's place (#466): the outside stage's, in the window's region while open. */
@@ -403,8 +405,12 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     onClick: onEntry,
     onKeyDown: onEntryKey,
   } = useEntry(rects.hubOpen, HUB_PAGE, (p, k) => shell.enter(p, k))
-  // A body under its slot was opened there, not from an orb: hover mode leaves it open (#472).
-  const open = useFocusView(rects.focusOpen, shell, rects.focusPlace === 'slot')
+  // A body opened from a slot, not from an orb: hover mode leaves it open (#472), popped out too.
+  const open = useFocusView(
+    rects.focusOpen,
+    shell,
+    rects.focusPlace === 'slot' || rects.focusFromSlot === true,
+  )
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
     setCollection(false)

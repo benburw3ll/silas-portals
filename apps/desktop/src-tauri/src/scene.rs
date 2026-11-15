@@ -358,6 +358,9 @@ fn rects(s: &State) -> Value {
             (Some(_), FocusPlace::Slot(i)) => Some(i),
             _ => None,
         },
+        // The open body was opened from a slot, under it or popped out from there: the page's
+        // hover mode never closes it (#472).
+        "focusFromSlot": s.focus.is_some() && matches!(s.back, FocusPlace::Slot(_)),
         "hubOpen": s.hub,
         "collection": rect(&p.collection),
         "collectionOpen": s.collection,
@@ -1462,6 +1465,7 @@ mod tests {
         let v = rects(&s);
         assert_eq!(v["focusPlace"], "slot");
         assert_eq!(v["focusSlot"], 1);
+        assert_eq!(v["focusFromSlot"], false);
         assert_eq!(v["focusInRing"], false);
         let elsewhere = State {
             placed: s.placed.clone(),
