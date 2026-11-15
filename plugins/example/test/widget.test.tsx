@@ -46,7 +46,11 @@ describe("the example's tally card (ADR-0032)", () => {
       return { id: notes.length }
     })
     let expanded = 0
-    const slot = { expand: () => void expanded++ }
+    const slot = {
+      expand: () => {
+        expanded++
+      },
+    }
     const card = createElement(
       SlotCardContext.Provider,
       { value: slot },
