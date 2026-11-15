@@ -23,7 +23,9 @@ import {
   type Range,
 } from './graphs.tsx'
 
-/** A panel in the glass family's card look, drawn here: `Card` spaces cards as a stack. */
+/** A panel in the glass family's card look, drawn here: `Card` spaces cards as a stack. The
+ *  board and its panels are `div` regions, not `section`s: the shell's width check reads a
+ *  `section > div[style]` as the frame's body (apps/ui focus.test.tsx). */
 const panel: CSSProperties = {
   minWidth: 0,
   background: 'var(--wb-card-bg)',
@@ -53,7 +55,7 @@ export function Board({ habits }: { habits: readonly HabitName[] | null }) {
   const days = rangeDays(range)
   const offline = useConnection() === 'offline'
   return (
-    <section aria-label="Graphs for every habit" data-testid="graphs-board">
+    <div role="region" aria-label="Graphs for every habit" data-testid="graphs-board">
       <div style={{ ...row, justifyContent: 'space-between', marginBottom: 12 }}>
         <h2 style={heading}>Graphs</h2>
         <RangePicker options={RANGES} value={range} onChange={setRange} label="Range" />
@@ -67,17 +69,17 @@ export function Board({ habits }: { habits: readonly HabitName[] | null }) {
         <p style={muted}>No habits yet. Add one in the ring, and its graphs show here.</p>
       ) : (
         <div style={grid}>
-          <section aria-label="Every habit" style={{ ...panel, gridColumn: '1 / -1' }}>
+          <div role="region" aria-label="Every habit" style={{ ...panel, gridColumn: '1 / -1' }}>
             <h3 style={heading}>Every habit</h3>
             <p style={muted}>Each habit’s 7-day average on one scale.</p>
             <Compare days={days} w={BOARD_W} />
-          </section>
+          </div>
           {habits.map((h) => (
             <HabitPanel key={h.id} habit={h} days={days} />
           ))}
         </div>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -86,9 +88,9 @@ function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
   const q = useQuery(series, { habit: habit.id, days }, { refreshOn: [updated] })
   const s = q.data
   const avg = s?.days.at(-1)?.avg7 ?? null
-  const empty = s !== undefined && s.days.every((d) => d.had === null)
+  const empty = s?.days.every((d) => d.had === null) === true
   return (
-    <section aria-label={habit.name} data-testid="graphs-panel" style={panel}>
+    <div role="region" aria-label={habit.name} data-testid="graphs-panel" style={panel}>
       <div style={{ ...row, justifyContent: 'space-between' }}>
         <h3 style={{ ...heading, minWidth: 0, overflowWrap: 'anywhere' }}>{habit.name}</h3>
         {avg !== null && !empty && (
@@ -113,6 +115,6 @@ function HabitPanel({ habit, days }: { habit: HabitName; days: 30 | 90 }) {
           <HourPattern name={habit.name} hours={s.hours} w={PANEL_W} />
         </>
       )}
-    </section>
+    </div>
   )
 }

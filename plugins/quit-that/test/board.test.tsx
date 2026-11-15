@@ -114,11 +114,9 @@ describe('the graphs board on the portal page', () => {
     expect(await within(empty).findByText('No entries yet.')).toBeTruthy()
     expect(within(empty).queryByRole('img')).toBeNull()
     const compare = await within(board).findByTestId('graph-compare')
-    expect([...compare.querySelectorAll('path[data-habit]')].map((p) => p.dataset.habit)).toEqual([
-      'Habit A',
-      'Habit B',
-      'Habit C',
-    ])
+    expect(
+      [...compare.querySelectorAll('path[data-habit]')].map((p) => p.getAttribute('data-habit')),
+    ).toEqual(['Habit A', 'Habit B', 'Habit C'])
 
     await userEvent.click(within(board).getByRole('button', { name: '90 days' }))
     const a = within(board).getByRole('region', { name: 'Habit A' })
