@@ -119,8 +119,14 @@ export function placeLabels(orbs: Rect[], ring: Rect, area: Rect, slots: Rect[])
       l.x + l.width <= area.x + area.width &&
       l.y + l.height <= area.y + area.height &&
       ![...orbs, ...slots, ...labels].some((o) => meets(l, o))
-    const label =
-      candidates.find((l) => clear(l) && !onRing(l, ring)) ?? candidates.find(clear) ?? at(away, 0)
+    // The last resort, as the shell's: the away side, moved inside the area.
+    const last = at(away, 0)
+    const label = candidates.find((l) => clear(l) && !onRing(l, ring)) ??
+      candidates.find(clear) ?? {
+        ...last,
+        x: clamp(last.x, area.x, area.x + area.width - LABEL_W),
+        y: clamp(last.y, area.y, area.y + area.height - LABEL_H),
+      }
     labels.push(label)
   }
   return labels

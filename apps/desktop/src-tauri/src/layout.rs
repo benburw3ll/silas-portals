@@ -1380,18 +1380,24 @@ mod tests {
     }
 
     #[test]
-    fn a_label_sits_away_from_the_ring_where_it_can() {
+    fn the_top_orbs_label_sits_above_it_and_the_8_oclock_orbs_falls_back_below() {
         let s = scene(landscape(), 3);
-        // The top orbs' labels sit above them, and the 8 o'clock orb's under it (no room left).
+        // Away from the ring: above the top orb.
         let (top, top_label) = (&s.orbs[4], &s.labels[4]);
         assert_eq!(top_label.bottom(), top.y - 6.0);
+        // Its away side (left) leaves the work area: the first in the fixed order, below.
         assert_eq!(s.labels[0].y, s.orbs[0].bottom() + 6.0);
     }
 
     #[test]
-    fn the_region_holds_every_label_and_every_slot_frame_at_150_percent() {
-        for (px, bar) in [((2160, 3840), Bar::Bottom), ((2560, 1440), Bar::Left)] {
-            let m = monitor("zorbulon", true, 0, px, 1.5, bar);
+    fn the_region_holds_every_label_and_every_slot_frame_at_100_125_and_150_percent() {
+        let setups = [((2160, 3840), Bar::Bottom), ((2560, 1440), Bar::Left)];
+        for (scale, (px, bar)) in [1.0, 1.25, 1.5]
+            .into_iter()
+            .flat_map(|s| setups.map(|p| (s, p)))
+        {
+            let m = monitor("zorbulon", true, 0, px, scale, bar);
+            let edge = (12.0 * scale).round() as i32;
             let s = scene(scene_work(&m), 3);
             let region = scene_region(&m, &s, false, false);
             let local = |r: &LRect| {
@@ -1409,7 +1415,7 @@ mod tests {
                 let framed = local(&slot.grown(SLOT_FRAME));
                 assert!(region.contains(&Shape::Rect(framed)));
                 let bare = local(slot);
-                assert!(framed.x < bare.x && framed.width - bare.width >= 2 * 18 - 1);
+                assert!(framed.x < bare.x && framed.width - bare.width >= 2 * edge - 1);
             }
         }
     }

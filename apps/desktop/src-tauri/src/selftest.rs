@@ -39,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWin
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
-use crate::layout::scene::{self as geo, scene_physical};
+use crate::layout::scene::{self as geo, SLOT_FRAME, scene_physical};
 use crate::layout::{self, Edge, Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
@@ -1111,17 +1111,32 @@ fn scene_rects_check(app: &AppHandle) -> Value {
         }
     }
     // The orbs' labels (#465) sit in the zone, beside their orbs: inside the work area, and clear
-    // of the focus rect and the slots.
-    for (i, l) in plan.labels.iter().enumerate() {
-        let p = scene_physical(&m, l);
+    // of the focus rect, the slots with their frames, the orbs and each other.
+    let mut others = vec![("focus".to_string(), scene_physical(&m, &plan.focus))];
+    for (i, r) in plan.slots.iter().enumerate() {
+        others.push((
+            format!("slot {i}"),
+            scene_physical(&m, &r.grown(SLOT_FRAME)),
+        ));
+    }
+    for (i, r) in plan.orbs.iter().enumerate() {
+        others.push((format!("orb {i}"), scene_physical(&m, r)));
+    }
+    let labels: Vec<Rect> = plan.labels.iter().map(|l| scene_physical(&m, l)).collect();
+    for (i, (l, p)) in plan.labels.iter().zip(&labels).enumerate() {
         // scene_physical clamps to the work area: a label cut short by it left the area.
         let whole = |px: i32, logical: f64| (f64::from(px) - logical * m.scale).abs() <= 1.0;
         if !whole(p.width, l.width) || !whole(p.height, l.height) {
             outside.push("a label");
         }
-        for (other, r) in rects.iter().skip(1) {
-            if meet(&p, r) {
+        for (other, r) in &others {
+            if meet(p, r) {
                 overlapping.push(format!("label {i} and {other}"));
+            }
+        }
+        for (j, q) in labels.iter().enumerate().skip(i + 1) {
+            if meet(p, q) {
+                overlapping.push(format!("label {i} and label {j}"));
             }
         }
     }
