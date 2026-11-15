@@ -102,3 +102,15 @@ export function fitWindowTo(el: HTMLElement): () => void {
     observer.disconnect()
   }
 }
+
+/**
+ * A card slot's "open below" (ADR-0032): the shell opens this portal's body under the calling slot
+ * window's own slot, which it reads from the window's label, never from the page. Outside the app
+ * there is no slot, and nothing happens.
+ */
+export function expandSlot(): void {
+  if (!isTauri()) return
+  invoke('slot_expand').catch((err: unknown) => {
+    console.error('The shell could not open this portal below its slot', err)
+  })
+}

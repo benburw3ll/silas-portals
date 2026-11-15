@@ -235,6 +235,10 @@ pub struct SceneSettings {
     /// The portal each slot's chosen view is of, in the slots' order (None: an empty slot), so the
     /// shell knows which portal a slot may open under it (#472).
     pub slot_portals: Vec<Option<String>>,
+    /// The card view each slot shows (ADR-0032), in the slots' order (None: not a card), as core
+    /// derives it from the manifests of the portals that are on: the shell opens a slot window for
+    /// each, and never reads a manifest itself.
+    pub slot_cards: Vec<Option<String>>,
     /// The belt's portals in order, already cut to its limit by core.
     pub belt: Vec<String>,
 }
@@ -266,6 +270,22 @@ fn scene(v: &Value) -> SceneSettings {
                     .iter()
                     .take(6)
                     .map(|v| v["portal"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        slot_cards: v["slots"]["views"]
+            .as_array()
+            .map(|views| {
+                views
+                    .iter()
+                    .take(6)
+                    .enumerate()
+                    .map(|(i, view)| {
+                        // Only where core says so: an older core's answer has no cards at all.
+                        (v["cards"][i] == true)
+                            .then(|| view["view"].as_str().map(String::from))
+                            .flatten()
+                    })
                     .collect()
             })
             .unwrap_or_default(),
@@ -330,6 +350,18 @@ impl Core {
         let path = format!("/v1/layout/{widget}/position");
         let v = self.call("PUT", &path, Some(&body), 200)?;
         saved(&v["position"]).ok_or_else(|| format!("PUT {path}: no position in the answer"))
+    }
+
+    /// The slots' chosen views (PATCH /v1/layout/scene/slots), for the self-test's slotCard stage on
+    /// its throwaway home only: the owner chooses a slot's view in the hub.
+    pub fn save_slot_views(&self, views: &Value) -> Result<(), String> {
+        self.call(
+            "PATCH",
+            "/v1/layout/scene/slots",
+            Some(&json!({ "views": views })),
+            200,
+        )
+        .map(|_| ())
     }
 
     pub fn save_lock(&self, widget: &str, locked: bool) -> Result<(), String> {
@@ -589,7 +621,8 @@ mod tests {
             r#"{"widgets":[],"scene":{"mode":"scene","gate":{"monitor":"zorbulon","#,
             r#""corner":"bottom-left","idleSize":9000,"entryScale":1.2},"#,
             r#""belt":{"limit":2,"order":["example","usage"]},"#,
-            r#""slots":{"count":2,"views":[null,{"portal":"example","view":"today"}]}}}"#
+            r#""slots":{"count":2,"views":[null,{"portal":"example","view":"today"}]},"#,
+            r#""cards":[false,false]}}"#
         );
         round_trip(answer, |core| {
             let s = core.layout().unwrap().scene;
@@ -598,6 +631,24 @@ mod tests {
             assert_eq!((s.idle_size, s.entry_scale, s.slots), (900.0, 1.2, 2));
             assert_eq!(s.belt, ["example", "usage"]);
             assert_eq!(s.slot_portals, [None, Some("example".to_string())]);
+            assert_eq!(s.slot_cards, [None, None]);
+        });
+    }
+
+    #[test]
+    fn reads_a_card_slot_only_where_core_names_one() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK
+
+",
+            r#"{"widgets":[],"scene":{"mode":"scene","slots":{"count":3,"views":["#,
+            r#"{"portal":"example","view":"tally"},{"portal":"example","view":"tally"},null]},"#,
+            r#""cards":[true,false,true]}}"#
+        );
+        round_trip(answer, |core| {
+            let s = core.layout().unwrap().scene;
+            // The second names the same view, but core did not say it is a card there.
+            assert_eq!(s.slot_cards, [Some("tally".to_string()), None, None]);
         });
     }
 

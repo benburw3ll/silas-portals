@@ -1,0 +1,8 @@
+# A slot window's one shell command (scene.rs, ADR-0032), written by hand for the same reason as
+# scene.toml: a changed build script is a freshly compiled binary, which Application Control on the
+# owner's PC refuses (os error 4551). capabilities/slot.json grants it.
+
+[[permission]]
+identifier = "allow-slot-expand"
+description = "Enables the slot_expand command: a slot window opens its portal's body under its own slot."
+commands.allow = ["slot_expand"]

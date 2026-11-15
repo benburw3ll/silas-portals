@@ -284,6 +284,11 @@ describe('scenePresenceProblems', () => {
     expect(scenePresenceProblems(def({ glyph: 'door', glance: views }, hook))).toEqual([])
   })
 
+  it('takes a card with no hook, since its page draws it (ADR-0032)', () => {
+    const card = [{ id: 'rooms', label: 'Room switches', shape: 'card' }]
+    expect(scenePresenceProblems(def({ glyph: 'lamp', glance: card }))).toEqual([])
+  })
+
   it('refuses an unknown glyph or shape, a video shape, a duplicate id and a missing hook', () => {
     expect(scenePresenceProblems(def({ glyph: 'spaceship' }))).toEqual([
       expect.stringMatching(/^"scene.glyph" is "spaceship"/),

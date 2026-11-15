@@ -25,7 +25,8 @@
 // leaving; the tray's hub the plain window) and sceneFallback, reported as coreSwap too (the
 // fallback page while core is held, the gate opening no hub then, the page back after and the
 // scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
-// (slot_open_check).
+// (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot window of its own
+// (slot_card_check).
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -615,6 +616,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         || json!({ "ok": none, "skipped": "no portal" }),
         |p| slot_open_check(app, p),
     );
+    let slot_card = slot_card_check(app, &widgets, user_app);
     let focus_one = if none {
         json!({ "ok": true, "skipped": "no portal" })
     } else {
@@ -669,6 +671,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         && focus_one["ok"] == true
         && portal_page["ok"] == true
         && slot_open["ok"] == true
+        && slot_card["ok"] == true
         && rects["ok"] == true
         && moved["ok"] == true;
 
@@ -733,6 +736,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         "focusOne": focus_one,
         "portalPage": portal_page,
         "slotOpen": slot_open,
+        "slotCard": slot_card,
         "rects": rects,
         "monitorUnplugged": moved,
         "msToSceneShown": shown_ms,
@@ -1214,6 +1218,115 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         "overNoSlot": clear,
         "noRegion": no_region,
         "closed": closed,
+    })
+}
+
+/// Saves the slots' chosen views through core's layout API and has the shell read them again, as
+/// the hub's Apply and the scene page's next scene_rects do. The self-test's throwaway home only.
+fn choose_slots(app: &AppHandle, views: &Value) -> bool {
+    let saved = windows::core(app).is_some_and(|c| c.save_slot_views(views).is_ok());
+    scene::read_settings(app);
+    scene::apply(app);
+    saved
+}
+
+/// Waits until slot 0's window exists and is shown, or is gone (`open` false).
+fn wait_card(app: &AppHandle, open: bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10) {
+        let shown = app
+            .get_webview_window(&format!("{}0", scene::SLOT_PREFIX))
+            .is_some_and(|w| probe::is_visible(hwnd(&w)));
+        if shown == open {
+            return true;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// slotCard (ADR-0032): with the example portal's `tally` card chosen for the first slot through
+/// core's layout API, one slot window opens at the slot's physical rect, above the scene and below
+/// the owner's app, without taking the focus, its page served by core; slot_expand's path opens
+/// the portal's body under that slot; a hide and show keeps the window; clearing the slot closes
+/// it and its token is revoked. Ends with every slot empty and nothing open.
+fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
+    const PORTAL: &str = "example";
+    let Some((_, plan)) = scene::placed(app) else {
+        return json!({ "ok": false, "error": "the scene is not placed" });
+    };
+    if plan.slots.is_empty() || !widgets.iter().any(|w| w == PORTAL) {
+        return json!({ "ok": true, "skipped": "no slot, or no example portal" });
+    }
+    let n = windows::core(app)
+        .and_then(|c| c.layout().ok())
+        .map_or(0, |l| l.scene.slots);
+    let views = |card: bool| {
+        let mut v = vec![Value::Null; n];
+        if card && let Some(first) = v.first_mut() {
+            *first = json!({ "portal": PORTAL, "view": "tally" });
+        }
+        Value::Array(v)
+    };
+    let label = format!("{}0", scene::SLOT_PREFIX);
+    let _ = scene::request_focus(app, None, false);
+    let tokens_before = windows::core(app)
+        .and_then(|c| c.token_names().ok())
+        .map_or(0, |t| t.iter().filter(|n| *n == "window:slot").count());
+    let chosen = choose_slots(app, &views(true));
+    let shown = wait_card(app, true);
+    let one = scene::cards(app) == vec![Some((PORTAL.to_string(), "tally".to_string()))];
+    let served = wait_served(&label, Served::Core);
+    let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
+    let at_rect = scene::placed(app)
+        .zip(rect_of(h))
+        .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.slots[0])));
+    let above_scene = h != 0 && below(h).contains(&scene_hwnd(app));
+    let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
+    let kept_focus = user_app == 0 || focus::foreground() == user_app;
+    let no_region = h != 0 && !region::has(h);
+    // A hide and show (the hotkey's command) keeps it, never activated.
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(400));
+    let hidden = h != 0 && !probe::is_visible(h);
+    windows::toggle_widgets(app);
+    sleep(Duration::from_millis(600));
+    let kept = h != 0
+        && probe::is_visible(h)
+        && app.get_webview_window(&label).map_or(0, |w| hwnd(&w)) == h;
+    // slot_expand's path: the slot's own portal's body under it.
+    let expanded = scene::open_focus(app, Some(PORTAL), false, false, Some(0)).is_ok()
+        && wait_fitted(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
+        && scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
+            == Some(scene::FocusPlace::Slot(0));
+    let _ = scene::request_focus(app, None, false);
+    // Clearing the slot closes the window, and its token goes with it.
+    let cleared = choose_slots(app, &views(false)) && wait_card(app, false);
+    let gone = cleared && app.get_webview_window(&label).is_none() && scene::cards(app).is_empty();
+    sleep(Duration::from_millis(500));
+    let tokens_after = windows::core(app)
+        .and_then(|c| c.token_names().ok())
+        .map_or(usize::MAX, |t| {
+            t.iter().filter(|n| *n == "window:slot").count()
+        });
+    let revoked = tokens_after == tokens_before;
+    json!({
+        "ok": chosen && shown && one && served && at_rect && above_scene && below_app
+            && kept_focus && no_region && hidden && kept && expanded && gone && revoked,
+        "chosen": chosen,
+        "shown": shown,
+        "oneSlotWindow": one,
+        "servedFromCore": served,
+        "atSlotRect": at_rect,
+        "aboveScene": above_scene,
+        "belowTestApp": below_app,
+        "userAppKeptFocus": kept_focus,
+        "noRegion": no_region,
+        "hiddenWithTheScene": hidden,
+        "keptAfterHideShow": kept,
+        "expandOpensBelow": expanded,
+        "closedWhenCleared": gone,
+        "tokenRevoked": revoked,
     })
 }
 

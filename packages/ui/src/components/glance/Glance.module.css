@@ -112,3 +112,11 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* A card slot's frame (ADR-0032): the same slot, filling its own window edge to edge. */
+.fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}

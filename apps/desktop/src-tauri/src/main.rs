@@ -102,7 +102,8 @@ fn main() {
             scene::scene_pointer,
             scene::scene_collection,
             scene::scene_enter,
-            scene::hub_leave
+            scene::hub_leave,
+            scene::slot_expand
         ])
         .setup(move |app| {
             if quit {

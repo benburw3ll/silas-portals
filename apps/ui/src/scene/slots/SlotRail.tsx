@@ -4,7 +4,9 @@
 // is empty ("Choose in the hub"), its portal's name and "Off", or its view in the shape's renderer,
 // at its rect and never another size. An urgent event's "Open live view" asks the shell for the
 // portal's focus view; a slot showing a view has one more control, bottom right, that opens the
-// portal's body under the slot and closes it again (#472). Nothing in a slot calls a portal.
+// portal's body under the slot and closes it again (#472). Nothing in a slot calls a portal. A
+// `card` view (ADR-0032) is the portal's own page in a slot window above the rect: the scene page
+// draws nothing there in the app, and a plain "Opens in the app" outside it.
 import type { CoreClient } from '@silas/sdk/client'
 import { Glance } from '@silas/ui'
 import { invoke, isTauri } from '@tauri-apps/api/core'
@@ -72,6 +74,9 @@ function useOwnCore(given: SlotCore | undefined): SlotCore | null {
   return given ?? own
 }
 
+/** Whether the page runs in the app's window, where the shell opens a card's slot window. */
+const inApp = () => isTauri()
+
 const focus = (portal: string) => {
   if (!isTauri()) return
   invoke('scene_focus', { plugin: portal }).catch((err: unknown) => {
@@ -122,6 +127,24 @@ function Slot({
           </>
         )}
       </section>
+    )
+  }
+  if (data.shape === 'card') {
+    // A card (ADR-0032): in the app the portal's own page draws it in a slot window the shell
+    // keeps above this rect, so the scene draws nothing there; outside the app, a plain stand-in.
+    return (
+      <div className={styles.place} style={place} data-slot={index + 1} data-card={view.view}>
+        {!inApp() && (
+          <Glance
+            shape="card"
+            state={data.state}
+            payload={null}
+            portalName={data.name}
+            rect={rect}
+            updatedAt={data.updatedAt}
+          />
+        )}
+      </div>
     )
   }
   return (

@@ -181,6 +181,10 @@ export class GlanceService {
     // Parsed like a hook's line, so a daily line is cut to the same 80 characters.
     const line = (dailyLine: string | null) =>
       answer('line', LinePayload.parse(freeLine(status, dailyLine)))
+    // A card (ADR-0032) has no payload and asks no hook: the portal's own page draws it.
+    if (declared && view.shape === 'card' && status.state === 'ready') {
+      return { answer: answer('card', null), ok: true }
+    }
     if (!declared || hookFor === null || status.state !== 'ready') {
       const daily = status.state === 'ready' ? await this.#dailyLine(plugin) : null
       return { answer: line(daily), ok: true }

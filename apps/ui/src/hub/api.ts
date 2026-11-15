@@ -1,7 +1,7 @@
 // The core endpoints the hub reads with its admin token, and their shapes. Actions go through
 // the SDK's hooks; these are core's own routes (apps/core/README.md, "API").
 import { useQuery } from '@tanstack/react-query'
-import { OwnerProfile } from '@silas/sdk'
+import { GLANCE_SHAPES, OwnerProfile } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { z } from 'zod'
@@ -570,7 +570,7 @@ export const ChoicesOutput = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
 })
 
-const GlanceShape = z.enum(['line', 'still', 'graph', 'due'])
+const GlanceShape = z.enum(GLANCE_SHAPES)
 /** GET /v1/portals/<id>/glance (#388): a portal's glance views, for the slots' picker (#391). */
 export const GlanceViews = z.object({
   portal: z.string(),

@@ -1,3 +1,4 @@
+import type { GlanceView } from '@silas/sdk'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { ADMIN, hasScope, pluginScope, SCENE } from '../../auth/scopes.ts'
@@ -35,7 +36,16 @@ const TidyBody = z.strictObject({ widgets: z.array(WidgetId).max(MAX_WIDGETS).op
  */
 export function layoutRoutes(
   store: LayoutStore,
-  { bus, portals }: { bus: EventBus; portals: () => readonly string[] },
+  {
+    bus,
+    portals,
+    views,
+  }: {
+    bus: EventBus
+    portals: () => readonly string[]
+    /** A running portal's glance views (GlanceService.views), so the answer names card slots. */
+    views?: (portal: string) => readonly GlanceView[] | undefined
+  },
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
@@ -91,10 +101,30 @@ export function layoutRoutes(
       defaultClusters: DEFAULT_CLUSTERS,
       // #295: the default and each widget's override; a widget missing from `widgets` follows it.
       compact: await store.compact(),
-      // #387: the desktop scene, as GET /scene answers it.
-      scene: await store.scene(portals()),
+      // #387: the desktop scene, as GET /scene answers it, with which slots hold a card (ADR-0032).
+      scene: await sceneWithCards(),
     }),
   )
+
+  /**
+   * The scene plus `cards`: per slot on the rail, whether its chosen view is a `card` a portal
+   * that is on declares, so the shell opens a slot window there without reading manifests. Derived
+   * on every read, never stored: a portal switched off, or a view it no longer declares, is false.
+   */
+  async function sceneWithCards() {
+    const on = portals()
+    const scene = await store.scene(on)
+    const running = new Set(on)
+    const cards = scene.slots.views
+      .slice(0, scene.slots.count)
+      .map(
+        (v) =>
+          v !== null &&
+          running.has(v.portal) &&
+          (views?.(v.portal)?.some((g) => g.id === v.view && g.shape === 'card') ?? false),
+      )
+    return { ...scene, cards }
+  }
 
   r.on(['PUT', 'PATCH'], '/compact', async (c) => {
     const body = CompactDefaultBody.safeParse(await c.req.json().catch(() => null))

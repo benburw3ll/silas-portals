@@ -5,6 +5,7 @@
 // the glance slot it was opened from (`&place=slot`, #472). The body
 // shows expanded with a close control and the pop-out (or back) control in the frame's header;
 // there is no compact line, no pin and no drag, and nothing here writes a setting.
+import { GLANCE_VIEW_ID } from '@silas/sdk'
 import {
   WidgetCloseContext,
   WidgetCompactContext,
@@ -74,13 +75,18 @@ export function viewOf(hash: string): {
   plugin: string
   focus: boolean
   place: FocusPlace | null
+  /** `?view=slot&card=<view>` (ADR-0032): the portal's card in a slot window; else null. */
+  card: string | null
 } {
   const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?', 2)
   const q = new URLSearchParams(query)
   const focus = q.get('view') === 'focus'
   const asked = q.get('place')
   const place = !focus ? null : asked !== 'stage' && isPlace(asked) ? asked : 'stage'
-  return { plugin: path, focus, place }
+  const named = q.get('view') === 'slot' ? (q.get('card') ?? '') : null
+  // A view id as the SDK allows one (GLANCE_VIEW_ID); anything else names no card.
+  const card = named === null ? null : GLANCE_VIEW_ID.test(named) ? named : ''
+  return { plugin: path, focus, place, card }
 }
 
 /**

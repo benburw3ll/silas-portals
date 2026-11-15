@@ -2,7 +2,13 @@
 // `pnpm gen:plugins` after adding or removing a widget (pnpm check fails while it is stale).
 import type { ComponentType } from 'react'
 
-export const WIDGETS: Readonly<Record<string, () => Promise<{ default: ComponentType }>>> = {
+/** A plugin UI module: its widget, and the cards it draws in a slot window (ADR-0032). */
+export interface WidgetModule {
+  default: ComponentType
+  cards?: Readonly<Record<string, ComponentType>>
+}
+
+export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
   'example': () => import('../../../plugins/example/ui/index.tsx'),
   'gratitude': () => import('../../../plugins/gratitude/ui/index.tsx'),
   'hue': () => import('../../../plugins/hue/ui/index.tsx'),
@@ -19,7 +25,7 @@ export const WIDGETS: Readonly<Record<string, () => Promise<{ default: Component
 export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
-  'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"}]},
+  'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'meal': {"glyph":"dish","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"next","label":"Next check","shape":"due"}]},

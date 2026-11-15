@@ -159,6 +159,18 @@ describe("the example's four shapes", () => {
     expect((await get('/v1/portals/example/glance/zorbulon', tok)).status).toBe(404)
   })
 
+  it('answers a card with its state and no payload, never asking the hook (ADR-0032)', async () => {
+    const tok = await token(['plugin:example'])
+    expect(await (await get('/v1/portals/example/glance/tally', tok)).json()).toMatchObject({
+      shape: 'card',
+      portal: 'example',
+      view: 'tally',
+      state: 'ready',
+      payload: null,
+    })
+    expect((await get('/v1/portals/example/glance/tally/still', tok)).status).toBe(404)
+  })
+
   it('answers a throwing hook as "Not responding", without its message', async () => {
     const tok = await token(['plugin:broken-orb'])
     const res = await get('/v1/portals/broken-orb/glance/graph', tok)
@@ -246,6 +258,6 @@ describe('the cache', () => {
     expect(retained.map((e) => Object.keys(e.payload as object).sort())).toEqual([
       ['at', 'portal', 'view'],
     ])
-    expect(retained[0]?.payload).toMatchObject({ portal: 'example', view: 'next' })
+    expect(retained[0]?.payload).toMatchObject({ portal: 'example', view: 'tally' })
   })
 })

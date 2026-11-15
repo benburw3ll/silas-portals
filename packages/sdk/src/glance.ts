@@ -24,8 +24,12 @@ export const GLYPHS = [
 ] as const
 export type Glyph = (typeof GLYPHS)[number]
 
-/** The four shapes a view may take; nothing else, so no view can be a video or a control. */
-export const GLANCE_SHAPES = ['line', 'still', 'graph', 'due'] as const
+/**
+ * The shapes a view may take; nothing else, so no projection can be a video or a control. The
+ * fifth, `card` (ADR-0032), carries no payload: the portal's own page draws it in a slot window of
+ * its own, under the portal's own token, so the scene page still calls nothing.
+ */
+export const GLANCE_SHAPES = ['line', 'still', 'graph', 'due', 'card'] as const
 export type GlanceShape = (typeof GLANCE_SHAPES)[number]
 
 /** A view's tone, as packages/ui's tokens name them. */
@@ -110,11 +114,15 @@ export const DuePayload = z.object({
   state: text(),
 })
 
+/** `card`: no payload; core answers the portal's state for it and nothing else (ADR-0032). */
+export const CardPayload = z.null()
+
 export const GLANCE_PAYLOADS = {
   line: LinePayload,
   still: StillPayload,
   graph: GraphPayload,
   due: DuePayload,
+  card: CardPayload,
 } as const
 
 export type GlancePayloads = { [S in GlanceShape]: z.input<(typeof GLANCE_PAYLOADS)[S]> }

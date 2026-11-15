@@ -2,7 +2,7 @@
 // the whole path a real widget takes: an action through useAction, an event through useLatest,
 // and the connection through a StaleBadge. On the portal's page (the hub screen, #468) it reads
 // useWidgetPage() and lays its cards side by side across the page's full width.
-import { useAction, useConnection, useLatest } from '@silas/sdk/react'
+import { useAction, useConnection, useLatest, useQuery } from '@silas/sdk/react'
 import {
   Button,
   Card,
@@ -10,12 +10,13 @@ import {
   COMPACT_STATE_TONE,
   Stat,
   StaleBadge,
+  useSlotCard,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
 import { useState } from 'react'
-import { echo, echoed } from '../contract.ts'
+import { addNote, echo, echoed, listNotes } from '../contract.ts'
 
 export default function ExampleWidget() {
   const [text, setText] = useState('hello')
@@ -97,3 +98,44 @@ export default function ExampleWidget() {
     </WidgetFrame>
   )
 }
+
+/** The most notes the tally counts; more reads as "50+". */
+const TALLY_MAX = 50
+
+/**
+ * The `tally` card (ADR-0032): drawn in a glance slot's own window under this portal's token, it
+ * shows the note count and adds a note with the portal's own write action, so a card's write is
+ * the owner's action in the portal's window. "Open below" opens the body under the slot.
+ */
+export function TallyCard() {
+  const notes = useQuery(listNotes, { limit: TALLY_MAX })
+  const add = useAction(addNote, { invalidates: [listNotes] })
+  const { expand } = useSlotCard()
+  const n = notes.data?.notes.length
+  const count = n === undefined ? '--' : n >= TALLY_MAX ? `${String(TALLY_MAX)}+` : String(n)
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <Stat label="Notes" value={count} />
+      <Button
+        variant="primary"
+        disabled={add.isPending}
+        onClick={() => {
+          add.mutate({ text: 'A tally mark' })
+        }}
+      >
+        Add a note
+      </Button>
+      <Button
+        onClick={() => {
+          expand()
+        }}
+      >
+        Open below
+      </Button>
+      {add.error !== null && <span role="alert">{add.error.message}</span>}
+    </div>
+  )
+}
+
+/** The cards this portal draws in a slot window, by glance view id (manifest.ts). */
+export const cards = { tally: TallyCard }

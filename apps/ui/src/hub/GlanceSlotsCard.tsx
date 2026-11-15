@@ -4,6 +4,7 @@
 // write PATCH /v1/layout/scene/slots, the only way a slot changes (a new portal never fills one).
 // One portal may fill two slots: the design page leaves it open, and nothing here refuses it.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { GlanceShape } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button, Card, Glance, glanceStateOf } from '@silas/ui'
@@ -296,7 +297,7 @@ function Preview({
 }: {
   portal: string
   view: string
-  shape: 'line' | 'still' | 'graph' | 'due'
+  shape: GlanceShape
   name: string
 }) {
   const answer = useCoreGet(`${glancePath(portal)}/${encodeURIComponent(view)}`, GlanceAnswer)
