@@ -91,6 +91,16 @@ describe('glance renderers', () => {
     expect(slot('due', 'ready').textContent).toContain('Polish the Zorbulon')
   })
 
+  it('a still that fails to load shows the empty thumbnail, not its alt text', () => {
+    const still = slot('still', 'ready', { src: 'blob:invented' })
+    const img = within(still).getByRole('img', { name: 'A Zorbulon, invented' })
+    fireEvent.error(img)
+    expect(still.querySelector('img')).toBeNull()
+    expect(still.querySelector('[aria-hidden]')).not.toBeNull()
+    // The caption stays beside the box.
+    expect(still.textContent).toContain('A Zorbulon, invented')
+  })
+
   it('an urgent event is plain, in the bad tone, with its one link', () => {
     for (const shape of ['still', 'due'] as const) {
       const open = vi.fn()

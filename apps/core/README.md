@@ -79,7 +79,7 @@ Browsers can't set headers on a WebSocket, so `/v1/events` takes the token as a 
 **The UI** (#204, ADR-0027, `src/http/ui.ts`): every other `GET` is a file of the built UI (`apps/ui/dist`, or its copy in the bundle's `assets/`), with no token: `/hub.html`, `/widget.html` and `/assets/…`. The desktop shell's windows load these through its own protocol, so a UI change installs with `core\`.
 
 - Only files of known types under that folder; a folder, a dotfile, a backslash, a colon or a path that leaves the folder is a 404.
-- HTML is `no-cache`, with a content security policy (`cspFor`): scripts, styles, fonts and images from the page's origin, its own `<style>` blocks by their hashes, connections to its origin and to this core's port only. Hashed files under `/assets/` are cached as immutable.
+- HTML is `no-cache`, with a content security policy (`cspFor`): scripts, styles, fonts and images from the page's origin, images and media also from object URLs the page made (`blob:`, a slot's still and a clip), its own `<style>` blocks by their hashes, connections to its origin and to this core's port only. Hashed files under `/assets/` are cached as immutable.
 - A request with `x-silas-nonce` gets `x-silas-proof` when core has a bootstrap token: an HMAC-SHA256, keyed with that token, over the nonce, the path, the status, the type, the caching, the policy and the body (`uiProof`). The shell takes a file only with a proof it can check, so nothing else that listens on core's port can put a page in its windows.
 
 ## Catalog

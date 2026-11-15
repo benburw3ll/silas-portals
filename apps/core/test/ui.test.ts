@@ -43,6 +43,10 @@ describe('core serves the UI', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('content-security-policy')).toBe(cspFor(PORT))
     expect(cspFor(PORT)).toContain(`connect-src 'self' http://127.0.0.1:${String(PORT)} ws://`)
+    // Object URLs the page made itself draw a still and play a clip (#464); nothing else widens.
+    expect(cspFor(PORT)).toContain("img-src 'self' data: blob:;")
+    expect(cspFor(PORT)).toContain("media-src 'self' blob:;")
+    expect(cspFor(PORT)).toContain("script-src 'self';")
     expect(await res.text()).toContain('<title>hub</title>')
   })
 
