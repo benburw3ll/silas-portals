@@ -411,15 +411,17 @@ pub mod scene {
     /// than a slot; at most 560 px tall and never past the work area's bottom less 24. The
     /// window takes the body's own size within it. Below the whole rail, so it meets no slot.
     pub fn slot_body_rect(work: &LRect, slot: &LRect) -> LRect {
-        let width = shapes(work).focus.0.min(work.width - 2.0 * SCENE_PAD).max(0.0);
+        let width = shapes(work)
+            .focus
+            .0
+            .min(work.width - 2.0 * SCENE_PAD)
+            .max(0.0);
         let y = slot.bottom() + SLOT_FRAME + SLOT_BODY_GAP;
         LRect {
             x: slot.x.min(work.right() - SCENE_PAD - width).max(work.x),
             y,
             width,
-            height: SLOT_BODY_MAX_H
-                .min(work.bottom() - SCENE_PAD - y)
-                .max(0.0),
+            height: SLOT_BODY_MAX_H.min(work.bottom() - SCENE_PAD - y).max(0.0),
         }
     }
 

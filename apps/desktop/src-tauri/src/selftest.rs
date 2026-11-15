@@ -1184,20 +1184,21 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     let under = scene::place_of(app, &label) == Some(scene::FocusPlace::Slot(0));
     let one = widget_windows(app).len() == 1;
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let (at_rect, clear) = scene::placed(app)
-        .zip(rect_of(h))
-        .map_or((false, false), |((m, p), g)| {
-            let want = scene_physical(&m, &p.slot_bodies[0]);
-            let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, want);
-            let clear = p.slots.iter().all(|s| {
-                let f = scene_physical(&m, &s.grown(SLOT_FRAME));
-                g.x >= f.x + f.width
-                    || f.x >= g.x + g.width
-                    || g.y >= f.y + f.height
-                    || f.y >= g.y + g.height
+    let (at_rect, clear) =
+        scene::placed(app)
+            .zip(rect_of(h))
+            .map_or((false, false), |((m, p), g)| {
+                let want = scene_physical(&m, &p.slot_bodies[0]);
+                let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, want);
+                let clear = p.slots.iter().all(|s| {
+                    let f = scene_physical(&m, &s.grown(SLOT_FRAME));
+                    g.x >= f.x + f.width
+                        || f.x >= g.x + g.width
+                        || g.y >= f.y + f.height
+                        || f.y >= g.y + g.height
+                });
+                (at, clear)
             });
-            (at, clear)
-        });
     let no_region = h != 0 && !region::has(h);
     let _ = scene::request_focus(app, None, false);
     sleep(Duration::from_millis(300));
