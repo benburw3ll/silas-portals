@@ -279,16 +279,33 @@ pub mod scene {
         pub fn bottom(&self) -> f64 {
             self.y + self.height
         }
-        #[cfg(test)]
         pub fn intersects(&self, o: &LRect) -> bool {
             self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
         }
-        #[cfg(test)]
         pub fn inside(&self, area: &LRect) -> bool {
             self.x >= area.x
                 && self.y >= area.y
                 && self.right() <= area.right()
                 && self.bottom() <= area.bottom()
+        }
+        /// Whether it reaches into the circle inscribed in `square` (a ring's rect).
+        pub fn meets_circle(&self, square: &LRect) -> bool {
+            let r = square.width / 2.0;
+            let (cx, cy) = (square.x + r, square.y + r);
+            let (nx, ny) = (
+                cx.clamp(self.x, self.right()),
+                cy.clamp(self.y, self.bottom()),
+            );
+            (nx - cx).hypot(ny - cy) < r
+        }
+        /// Grown by `by` on every side.
+        pub fn grown(&self, by: f64) -> LRect {
+            LRect {
+                x: self.x - by,
+                y: self.y - by,
+                width: self.width + 2.0 * by,
+                height: self.height + 2.0 * by,
+            }
         }
     }
 
@@ -304,6 +321,17 @@ pub mod scene {
     const FOCUS_LIFT: f64 = 80.0;
     /// The usable inside of the ring, as a share of its diameter (the wall is thick).
     pub const INSIDE: f64 = 0.72;
+    /// An orb's label (#465): two short lines, its name and its state word, cut with an ellipsis
+    /// by the page. 104 px is the widest that fits under the 9 o'clock orb, between the work
+    /// area's edge and the ring, whatever the gate's size.
+    pub const LABEL_W: f64 = 104.0;
+    pub const LABEL_H: f64 = 34.0;
+    /// Between an orb and its label: more than an orb grows on hover (72 px brought forward 1.12
+    /// times, 4.3 px a side).
+    const LABEL_GAP: f64 = 6.0;
+    /// The slot frame's width outside each slot: SCENE_FRAMES.slot.border in
+    /// packages/ui/src/art/layers.ts, drawn outside the slot's box (parts.tsx, nineSlice).
+    pub const SLOT_FRAME: f64 = 12.0;
 
     /// The designer's slot (w, h, left, top) and focus (w, h) shapes, section 4.
     struct Shapes {
@@ -346,6 +374,8 @@ pub mod scene {
         /// The square inside the entered ring that the in-gate hub takes.
         pub interior: LRect,
         pub orbs: Vec<LRect>,
+        /// Each orb's label, in the orbs' order (#465).
+        pub labels: Vec<LRect>,
         /// The entered ring and its orbs.
         pub zone: LRect,
         pub slots: Vec<LRect>,
@@ -510,6 +540,104 @@ pub mod scene {
     /// body in the outside stage.
     pub const RING_BODY: f64 = 342.0;
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Side {
+        Below,
+        Above,
+        Right,
+        Left,
+    }
+
+    /// A label on one side of an orb: centred on it, or flush with its start or end edge, and
+    /// slid along that side to stay inside the work area.
+    fn label_at(orb: &LRect, side: Side, align: usize, work: &LRect) -> LRect {
+        let along = |start: f64, size: f64, lo: f64, hi: f64| {
+            let v = match align {
+                0 => start + (ORB - size) / 2.0,
+                1 => start,
+                _ => start + ORB - size,
+            };
+            v.min(hi - size).max(lo)
+        };
+        let (x, y) = match side {
+            Side::Above | Side::Below => (
+                along(orb.x, LABEL_W, work.x, work.right()),
+                if side == Side::Above {
+                    orb.y - LABEL_GAP - LABEL_H
+                } else {
+                    orb.bottom() + LABEL_GAP
+                },
+            ),
+            Side::Left | Side::Right => (
+                if side == Side::Left {
+                    orb.x - LABEL_GAP - LABEL_W
+                } else {
+                    orb.right() + LABEL_GAP
+                },
+                along(orb.y, LABEL_H, work.y, work.bottom()),
+            ),
+        };
+        LRect {
+            x,
+            y,
+            width: LABEL_W,
+            height: LABEL_H,
+        }
+    }
+
+    /// Each orb's label (#465): on the side away from the ring's centre when it fits, else the
+    /// first side that does, in a fixed order (below, above, right, left). A label fits when it is
+    /// inside the work area and meets no orb, slot (its frame included), earlier label, the focus
+    /// rect or either ring. On a work area so short that the gate shrank and the orbs crowd (1280 by
+    /// 672), the first side clear of all but the rings: the words lie on the ring's art, as before
+    /// #465. With neither (no work area the tests know), the away side, inside the area.
+    fn label_rects(work: &LRect, plan: &ScenePlan) -> Vec<LRect> {
+        let r = plan.entered.width / 2.0;
+        let (cx, cy) = (plan.entered.x + r, plan.entered.y + r);
+        let mut labels: Vec<LRect> = Vec::with_capacity(plan.orbs.len());
+        for orb in &plan.orbs {
+            let (dx, dy) = (orb.x + ORB / 2.0 - cx, orb.y + ORB / 2.0 - cy);
+            let away = match (dx.abs() > dy.abs(), dx < 0.0, dy < 0.0) {
+                (true, true, _) => Side::Left,
+                (true, false, _) => Side::Right,
+                (false, _, true) => Side::Above,
+                (false, _, false) => Side::Below,
+            };
+            let order = [away, Side::Below, Side::Above, Side::Right, Side::Left];
+            let clear = |l: &LRect| {
+                l.inside(work)
+                    && !l.intersects(&plan.focus)
+                    && plan.orbs.iter().chain(&labels).all(|o| !l.intersects(o))
+                    && plan
+                        .slots
+                        .iter()
+                        .all(|s| !l.intersects(&s.grown(SLOT_FRAME)))
+            };
+            let off_rings =
+                |l: &LRect| !l.meets_circle(&plan.entered) && !l.meets_circle(&plan.gate);
+            let candidates: Vec<LRect> = order
+                .iter()
+                .flat_map(|&side| (0..3).map(move |align| (side, align)))
+                .map(|(side, align)| label_at(orb, side, align, work))
+                .collect();
+            let found = candidates
+                .iter()
+                .find(|l| clear(l) && off_rings(l))
+                .or_else(|| candidates.iter().find(|l| clear(l)))
+                .copied();
+            let label = found.unwrap_or_else(|| {
+                let l = label_at(orb, away, 0, work);
+                LRect {
+                    x: l.x.min(work.right() - l.width).max(work.x),
+                    y: l.y.min(work.bottom() - l.height).max(work.y),
+                    ..l
+                }
+            });
+            labels.push(label);
+        }
+        labels
+    }
+
     /// The whole placement rule.
     pub fn place_scene(input: &SceneInput) -> ScenePlan {
         let work = &input.work;
@@ -524,7 +652,7 @@ pub mod scene {
         let zone = bounding(&all);
         let interior = inside_at_cap(&entered);
         let (focus, focus_right) = focus_rect(work, &zone, rail_bottom);
-        ScenePlan {
+        let mut plan = ScenePlan {
             gate: LRect {
                 x: entered.x,
                 y: entered.bottom() - d,
@@ -534,12 +662,15 @@ pub mod scene {
             entered,
             interior,
             orbs,
+            labels: Vec::new(),
             zone,
             slots,
             switched,
             focus,
             focus_right,
-        }
+        };
+        plan.labels = label_rects(work, &plan);
+        plan
     }
 
     /// A monitor's work area in logical pixels, in its own space (the top-left is 0, 0).
@@ -580,8 +711,9 @@ pub mod scene {
     }
 
     /// The scene window's region (ADR-0030, decision 1): the ring (the entered one while the owner is
-    /// inside), each orb, each slot and the focus frame while a focus view is open, for a scene window
-    /// that covers its monitor's work area. Everything else lets the desktop keep its clicks.
+    /// inside), each orb and its label (#465), each slot with its frame, and the focus frame while a
+    /// focus view is open, for a scene window that covers its monitor's work area. Everything else
+    /// lets the desktop keep its clicks.
     pub fn scene_region(
         m: &Monitor,
         plan: &ScenePlan,
@@ -599,7 +731,12 @@ pub mod scene {
         let ring = if entered { &plan.entered } else { &plan.gate };
         let mut shapes = vec![Shape::Ellipse(local(ring))];
         shapes.extend(plan.orbs.iter().map(|o| Shape::Ellipse(local(o))));
-        shapes.extend(plan.slots.iter().map(|s| Shape::Rect(local(s))));
+        shapes.extend(
+            plan.slots
+                .iter()
+                .map(|s| Shape::Rect(local(&s.grown(SLOT_FRAME)))),
+        );
+        shapes.extend(plan.labels.iter().map(|l| Shape::Rect(local(l))));
         if focus_open {
             shapes.push(Shape::Rect(local(&plan.focus)));
         }
@@ -893,7 +1030,7 @@ mod tests {
 
     // The scene (#389): the prototype's vectors (apps/ui/src/prototype/geometry.test.ts) first.
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, Copy, Debug)]
     enum Bar {
         Bottom,
         Top,
@@ -1164,7 +1301,7 @@ mod tests {
                     let region = scene_region(&m, &s, true, true);
                     assert_eq!(
                         region.len(),
-                        1 + 6 + s.slots.len() + 1,
+                        1 + 6 + s.slots.len() + 6 + 1,
                         "{w}x{h} at {scale}: focus {:?}",
                         s.focus
                     );
@@ -1183,7 +1320,7 @@ mod tests {
         let m = monitor("zorbulon", true, 0, (2560, 1440), 1.0, Bar::Bottom);
         let s = scene(scene_work(&m), 3);
         let shut = scene_region(&m, &s, false, false);
-        assert_eq!(shut.len(), 1 + 6 + 3);
+        assert_eq!(shut.len(), 1 + 6 + 3 + 6);
         let Shape::Ellipse(ring) = shut[0] else {
             panic!("the ring is not an ellipse");
         };
@@ -1202,6 +1339,79 @@ mod tests {
                 height: 400
             })
         );
+    }
+
+    #[test]
+    fn every_label_fits_beside_its_orb_on_both_monitors_at_100_125_and_150_percent() {
+        // And on the short monitor, whose gate shrinks until its orbs crowd: there a label may lie
+        // on the ring's art, never on an orb, a slot or another label.
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX, SHORT_PX] {
+            let short = (w, h) == (SHORT_PX.0, SHORT_PX.1);
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    for (slots, orbs) in [(0, 6), (3, 6), (5, 6), (3, 1), (3, 3), (3, 4)] {
+                        let s = place_scene(&SceneInput {
+                            work: wa,
+                            gate: 620.0,
+                            cap: 1.11,
+                            slots,
+                            orbs,
+                        });
+                        let at = format!("{w}x{h} at {scale}, {bar:?}, {slots} slots, {orbs} orbs");
+                        assert_eq!(s.labels.len(), orbs);
+                        for (i, l) in s.labels.iter().enumerate() {
+                            assert_eq!([l.width, l.height], [LABEL_W, LABEL_H]);
+                            assert!(l.inside(&wa), "{at}: label {i} leaves the work area");
+                            let on_ring = l.meets_circle(&s.entered) || l.meets_circle(&s.gate);
+                            assert!(short || !on_ring, "{at}: label {i} on the ring");
+                            assert!(!l.intersects(&s.focus), "{at}: label {i} on the stage");
+                            for o in s.orbs.iter().chain(s.labels.iter()) {
+                                assert!(l == o || !l.intersects(o), "{at}: label {i} meets {o:?}");
+                            }
+                            for slot in &s.slots {
+                                assert!(!l.intersects(&slot.grown(SLOT_FRAME)), "{at}: {i}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_label_sits_away_from_the_ring_where_it_can() {
+        let s = scene(landscape(), 3);
+        // The top orbs' labels sit above them, and the 8 o'clock orb's under it (no room left).
+        let (top, top_label) = (&s.orbs[4], &s.labels[4]);
+        assert_eq!(top_label.bottom(), top.y - 6.0);
+        assert_eq!(s.labels[0].y, s.orbs[0].bottom() + 6.0);
+    }
+
+    #[test]
+    fn the_region_holds_every_label_and_every_slot_frame_at_150_percent() {
+        for (px, bar) in [((2160, 3840), Bar::Bottom), ((2560, 1440), Bar::Left)] {
+            let m = monitor("zorbulon", true, 0, px, 1.5, bar);
+            let s = scene(scene_work(&m), 3);
+            let region = scene_region(&m, &s, false, false);
+            let local = |r: &LRect| {
+                let p = scene_physical(&m, r);
+                Rect {
+                    x: p.x - m.work.x,
+                    y: p.y - m.work.y,
+                    ..p
+                }
+            };
+            for l in &s.labels {
+                assert!(region.contains(&Shape::Rect(local(l))));
+            }
+            for slot in &s.slots {
+                let framed = local(&slot.grown(SLOT_FRAME));
+                assert!(region.contains(&Shape::Rect(framed)));
+                let bare = local(slot);
+                assert!(framed.x < bare.x && framed.width - bare.width >= 2 * 18 - 1);
+            }
+        }
     }
 
     #[test]

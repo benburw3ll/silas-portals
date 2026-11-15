@@ -239,6 +239,7 @@ fn rects(s: &State) -> Value {
         "interior": rect(&p.interior),
         "zone": rect(&p.zone),
         "orbs": p.orbs.iter().map(rect).collect::<Vec<_>>(),
+        "labels": p.labels.iter().map(rect).collect::<Vec<_>>(),
         "slots": p.slots.iter().map(rect).collect::<Vec<_>>(),
         "switched": p.switched,
         "focus": rect(&p.focus),
@@ -1030,6 +1031,11 @@ mod tests {
         assert_eq!(v["focusOpen"], "example");
         assert_eq!(v["inGate"], false);
         assert_eq!(v["slots"].as_array().map(Vec::len), Some(3));
+        // One label per orb (#465).
+        assert_eq!(
+            v["labels"].as_array().map(Vec::len),
+            v["orbs"].as_array().map(Vec::len)
+        );
         assert_eq!(rects(&State::default()), Value::Null);
     }
 }

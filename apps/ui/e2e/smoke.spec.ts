@@ -280,19 +280,20 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await expect(page.getByRole('button', { name: 'Open the hub' })).toBeFocused()
 
   // The orbs, their state rings and their words draw above every art layer (#435): each orb
-  // stacks over the gate, and at the middle of each word the topmost element is that word.
+  // stacks over the gate, and at the middle of each word the topmost element is that word, in
+  // the orb's label rect (#465).
   const stacking = await page.evaluate(() => {
     const z = (el: Element | null) => (el === null ? NaN : Number(getComputedStyle(el).zIndex) || 0)
     const gate = document.querySelector('section[aria-label="The gate"]')
-    return [...document.querySelectorAll('button[aria-pressed]')].map((button) => {
+    return [...document.querySelectorAll<HTMLElement>('button[aria-pressed]')].map((button) => {
       const wrap = button.parentElement
-      const word = wrap?.querySelector(':scope > span[aria-hidden="true"]') ?? null
+      const word = document.querySelector(`[data-label="${button.dataset.portal ?? ''}"]`)
       const r = word?.getBoundingClientRect()
       const top =
         r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
       return {
         name: button.getAttribute('aria-label'),
-        above: z(wrap) > z(gate),
+        above: z(wrap) > z(gate) && z(word) > z(gate),
         wordOnTop: word !== null && top !== null && word.contains(top),
       }
     })

@@ -1087,7 +1087,7 @@ fn scene_rects_check(app: &AppHandle) -> Value {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));
     }
     let a = m.work;
-    let outside: Vec<&str> = rects
+    let mut outside: Vec<&str> = rects
         .iter()
         .filter(|(_, r)| {
             r.x < a.x
@@ -1097,13 +1097,31 @@ fn scene_rects_check(app: &AppHandle) -> Value {
         })
         .map(|(l, _)| l.as_str())
         .collect();
+    let meet = |x: &Rect, y: &Rect| {
+        let w = (x.x + x.width).min(y.x + y.width) - x.x.max(y.x);
+        let h = (x.y + x.height).min(y.y + y.height) - x.y.max(y.y);
+        w > 1 && h > 1
+    };
     let mut overlapping = Vec::new();
     for (i, (la, x)) in rects.iter().enumerate() {
         for (lb, y) in &rects[i + 1..] {
-            let w = (x.x + x.width).min(y.x + y.width) - x.x.max(y.x);
-            let h = (x.y + x.height).min(y.y + y.height) - x.y.max(y.y);
-            if w > 1 && h > 1 {
+            if meet(x, y) {
                 overlapping.push(format!("{la} and {lb}"));
+            }
+        }
+    }
+    // The orbs' labels (#465) sit in the zone, beside their orbs: inside the work area, and clear
+    // of the focus rect and the slots.
+    for (i, l) in plan.labels.iter().enumerate() {
+        let p = scene_physical(&m, l);
+        // scene_physical clamps to the work area: a label cut short by it left the area.
+        let whole = |px: i32, logical: f64| (f64::from(px) - logical * m.scale).abs() <= 1.0;
+        if !whole(p.width, l.width) || !whole(p.height, l.height) {
+            outside.push("a label");
+        }
+        for (other, r) in rects.iter().skip(1) {
+            if meet(&p, r) {
+                overlapping.push(format!("label {i} and {other}"));
             }
         }
     }

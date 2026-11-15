@@ -122,9 +122,53 @@
     0 1px 3px rgb(0 0 0 / 0.8);
 }
 
-.caption small {
+.caption small,
+.label small {
   color: var(--wb-text-muted);
   font-size: 11px;
+}
+
+/* An orb's label at the shell's rect beside it (#465): two lines at most, each cut with an
+   ellipsis, leaning away from its orb. A solid plate fills the whole rect, which the window's
+   region shows: without it, the clipped wall art would show through in patches. The colours are
+   the art's iron and brass (--wb-art-iron, --wb-art-brass in packages/ui/src/art/Art.module.css,
+   scoped to the art's own classes), since no design token is opaque. */
+.label {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid rgb(168 131 74 / 0.55);
+  border-radius: 2px;
+  background: #18141d;
+  color: var(--wb-text);
+  font: 12px/16px var(--wb-font-ui);
+  text-align: center;
+  text-shadow:
+    0 0 2px rgb(0 0 0 / 0.95),
+    0 1px 3px rgb(0 0 0 / 0.8);
+  cursor: pointer;
+}
+
+.label[data-align='start'] {
+  justify-items: start;
+  text-align: start;
+}
+
+.label[data-align='end'] {
+  justify-items: end;
+  text-align: end;
+}
+
+.labelLine {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Over the orbs while it is open. */

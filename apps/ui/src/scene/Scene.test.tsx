@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KNOWN_KEY } from './arrival.ts'
 import { SWELL_MS } from './entry.ts'
-import { fallbackRects, HOVER_MS, Scene } from './Scene.tsx'
+import { fallbackRects, HOVER_MS, Scene, type Rect } from './Scene.tsx'
 import { IDS, sceneCore } from './testing.ts'
 
 afterEach(() => {
@@ -65,6 +65,35 @@ describe('the scene (#390)', () => {
     // An orb asks the shell for its focus view.
     fireEvent.click(nth(orbs(), 1))
     expect(shell.focus).toHaveBeenCalledWith('portal-b')
+  })
+
+  it('places each orb’s label in a rect of its own, and a click on it opens the orb (#465)', async () => {
+    for (const [w, h] of [
+      [1600, 900],
+      [900, 1400],
+    ] as const) {
+      const r = fallbackRects(w, h, 6)
+      const labels = r.labels ?? []
+      expect(labels).toHaveLength(6)
+      const meets = (a: Rect, b: Rect) =>
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+      for (const l of labels) {
+        expect(l.x >= 0 && l.y >= 0 && l.x + l.width <= w && l.y + l.height <= h).toBe(true)
+        for (const o of [...r.orbs, ...r.slots, ...labels.filter((x) => x !== l)]) {
+          expect(meets(l, o)).toBe(false)
+        }
+      }
+    }
+    stubMotion(false)
+    const { shell } = renderScene()
+    await waitFor(() => {
+      expect(orbs()).toHaveLength(6)
+    })
+    const label = document.querySelector<HTMLElement>('[data-label="portal-c"]')
+    expect(label?.textContent).toBe('Portal CSet up in the hub')
+    if (label === null) throw new Error('no label')
+    fireEvent.click(label)
+    expect(shell.focus).toHaveBeenCalledWith('portal-c')
   })
 
   it('shows all 20 portals in the collection, and search narrows them', async () => {

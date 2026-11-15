@@ -3,7 +3,7 @@
 // collection behind the gate, dressed in the art slots of @silas/ui (#394). The page writes
 // nothing: the belt is arranged in the hub's Widgets page.
 import { useCore } from '@silas/sdk/react'
-import { useArtSlots, type ArtSlotProps } from '@silas/ui'
+import { SCENE_FRAMES, useArtSlots, type ArtSlotProps } from '@silas/ui'
 import { useIsFetching } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { useArrivals } from './arrival.ts'
@@ -22,6 +22,8 @@ export interface Rects {
   gate: Rect
   entered: Rect
   orbs: Rect[]
+  /** Each orb's label (#465), in the orbs' order; a shell from before it sends none. */
+  labels?: Rect[] | undefined
   slots: Rect[]
   focusOpen: string | null
   /** The open body is inside the ring (#436), not in the stage beside the gate. */
@@ -49,9 +51,85 @@ export const place = (r: Rect): CSSProperties => ({
   height: r.height,
 })
 
+/** An orb's label: its name and state word on two lines (LABEL_W, LABEL_H in layout.rs). */
+export const LABEL_W = 104
+export const LABEL_H = 34
+const LABEL_GAP = 6
+
+const meets = (a: Rect, b: Rect) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+/** Whether `a` reaches into the circle inscribed in the square `ring`. */
+const onRing = (a: Rect, ring: Rect) => {
+  const r = ring.width / 2
+  const [cx, cy] = [ring.x + r, ring.y + r]
+  const nx = Math.min(Math.max(cx, a.x), a.x + a.width)
+  const ny = Math.min(Math.max(cy, a.y), a.y + a.height)
+  return Math.hypot(nx - cx, ny - cy) < r
+}
+
+/** A slot with its frame, which is drawn outside it. */
+const framed = (s: Rect): Rect => {
+  const b = SCENE_FRAMES.slot.border
+  return { x: s.x - b, y: s.y - b, width: s.width + 2 * b, height: s.height + 2 * b }
+}
+
+type Side = 'below' | 'above' | 'right' | 'left'
+
+/**
+ * Each orb's label, by the shell's rule (layout.rs, label_rects): the side away from the ring's
+ * centre when it fits, else the first of below, above, right and left, each centred on the orb or
+ * flush with one of its edges; a label stays in the area and meets no orb, slot or other label,
+ * nor the ring (that last one given up only when nothing else fits).
+ */
+export function placeLabels(orbs: Rect[], ring: Rect, area: Rect, slots: Rect[]): Rect[] {
+  const [cx, cy] = [ring.x + ring.width / 2, ring.y + ring.height / 2]
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi))
+  const labels: Rect[] = []
+  for (const orb of orbs) {
+    const [dx, dy] = [orb.x + orb.width / 2 - cx, orb.y + orb.height / 2 - cy]
+    const away: Side =
+      Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'above' : 'below'
+    const at = (side: Side, align: number): Rect => {
+      const along = (start: number, len: number, size: number, lo: number, hi: number) =>
+        clamp(
+          align === 0 ? start + (len - size) / 2 : align === 1 ? start : start + len - size,
+          lo,
+          hi - size,
+        )
+      return side === 'above' || side === 'below'
+        ? {
+            x: along(orb.x, orb.width, LABEL_W, area.x, area.x + area.width),
+            y: side === 'above' ? orb.y - LABEL_GAP - LABEL_H : orb.y + orb.height + LABEL_GAP,
+            width: LABEL_W,
+            height: LABEL_H,
+          }
+        : {
+            x: side === 'left' ? orb.x - LABEL_GAP - LABEL_W : orb.x + orb.width + LABEL_GAP,
+            y: along(orb.y, orb.height, LABEL_H, area.y, area.y + area.height),
+            width: LABEL_W,
+            height: LABEL_H,
+          }
+    }
+    const sides: Side[] = [away, 'below', 'above', 'right', 'left']
+    const candidates = sides.flatMap((side) => [0, 1, 2].map((align) => at(side, align)))
+    const clear = (l: Rect) =>
+      l.x >= area.x &&
+      l.y >= area.y &&
+      l.x + l.width <= area.x + area.width &&
+      l.y + l.height <= area.y + area.height &&
+      ![...orbs, ...slots, ...labels].some((o) => meets(l, o))
+    const label =
+      candidates.find((l) => clear(l) && !onRing(l, ring)) ?? candidates.find(clear) ?? at(away, 0)
+    labels.push(label)
+  }
+  return labels
+}
+
 /**
  * Where things go with no shell (dev in a browser, the e2e): the gate at the bottom left of the
- * window, the orbs on an arc from its top round to its right, three slots top right.
+ * window, the orbs on an arc from its top round to its right, three slots top right, and each
+ * orb's label as the shell places it.
  */
 export function fallbackRects(width: number, height: number, orbs: number): Rects {
   const size = Math.max(240, Math.min(620, height - 2 * ORB_SIZE - 48, width / 2))
@@ -68,10 +146,12 @@ export function fallbackRects(width: number, height: number, orbs: number): Rect
     }
   }
   const slots = [0, 1, 2].map((i) => ({ x: width - 344, y: 24 + i * 152, width: 320, height: 140 }))
+  const orbRects = Array.from({ length: orbs }, (_, i) => at(i))
   return {
     gate,
     entered: gate,
-    orbs: Array.from({ length: orbs }, (_, i) => at(i)),
+    orbs: orbRects,
+    labels: placeLabels(orbRects, gate, { x: 0, y: 0, width, height }, slots.map(framed)),
     slots,
     focusOpen: null,
     inGate: false,
@@ -121,9 +201,17 @@ export function useReducedMotion(): boolean {
   return reduced
 }
 
+/** Which way a label's words lean: away from its orb. */
+function labelAlign(label: Rect, orb: Rect): 'start' | 'end' | 'center' {
+  if (label.x >= orb.x + orb.width) return 'start'
+  if (label.x + label.width <= orb.x) return 'end'
+  return 'center'
+}
+
 function Orb({
   portal,
   box,
+  label,
   open,
   forward,
   reduced,
@@ -133,6 +221,8 @@ function Orb({
 }: {
   portal: Portal
   box: Rect
+  /** Its label's rect (#465); none from an older shell: the words under the orb, as before. */
+  label: Rect | undefined
   open: boolean
   forward: boolean
   reduced: boolean
@@ -148,38 +238,61 @@ function Orb({
         transition: `transform ${String(HOVER_MS)}ms ease-out, opacity ${String(HOVER_MS)}ms ease-out`,
         ...(forward ? { transform: 'scale(1.12)', opacity: 1 } : {}),
       }
+  const words = (
+    <>
+      <span className={styles.labelLine}>{portal.name}</span>
+      {word !== '' && <small className={styles.labelLine}>{word}</small>}
+    </>
+  )
   return (
-    <div className={styles.orb} style={{ ...place(box), ...motion }} data-forward={forward}>
-      <button
-        type="button"
-        className={styles.orbButton}
-        aria-label={word === '' ? portal.name : `${portal.name}, ${word}`}
-        aria-pressed={open}
-        data-portal={portal.id}
-        style={{ borderColor: `var(--wb-tone-${tone})` }}
-        onMouseEnter={() => {
-          onHover(portal.id)
-        }}
-        onMouseLeave={() => {
-          onHover(null)
-        }}
-        onFocus={() => {
-          onHover(portal.id)
-        }}
-        onBlur={() => {
-          onHover(null)
-        }}
-        onClick={onOpen}
-      >
-        <Sphere>
-          <GlyphIcon name={portal.glyph} />
-        </Sphere>
-      </button>
-      <span className={styles.caption} aria-hidden="true">
-        {portal.name}
-        {word !== '' && <small>{word}</small>}
-      </span>
-    </div>
+    <>
+      <div className={styles.orb} style={{ ...place(box), ...motion }} data-forward={forward}>
+        <button
+          type="button"
+          className={styles.orbButton}
+          aria-label={word === '' ? portal.name : `${portal.name}, ${word}`}
+          aria-pressed={open}
+          data-portal={portal.id}
+          style={{ borderColor: `var(--wb-tone-${tone})` }}
+          onMouseEnter={() => {
+            onHover(portal.id)
+          }}
+          onMouseLeave={() => {
+            onHover(null)
+          }}
+          onFocus={() => {
+            onHover(portal.id)
+          }}
+          onBlur={() => {
+            onHover(null)
+          }}
+          onClick={onOpen}
+        >
+          <Sphere>
+            <GlyphIcon name={portal.glyph} />
+          </Sphere>
+        </button>
+        {label === undefined && (
+          <span className={styles.caption} aria-hidden="true">
+            {words}
+          </span>
+        )}
+      </div>
+      {/* Its own rect in the window's region, off the ring's art; a click opens the orb. The
+          button already says the name and the state, so the label is hidden from readers. */}
+      {label !== undefined && (
+        <div
+          className={styles.label}
+          style={place(label)}
+          data-align={labelAlign(label, box)}
+          data-label={portal.id}
+          aria-hidden="true"
+          onClick={onOpen}
+        >
+          {words}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -304,6 +417,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
             key={p.id}
             portal={p}
             box={box}
+            label={rects.labels?.[i]}
             open={rects.focusOpen === p.id}
             forward={hover === p.id}
             reduced={reduced}
