@@ -384,6 +384,10 @@ pub mod scene {
         pub focus: LRect,
         /// The focus view is right of the zone (else above it).
         pub focus_right: bool,
+        /// The collection's panel, "All portals" (#466): the outside stage's place, which clears
+        /// every orb, label, slot and ring already. A body and the collection are never open
+        /// together (scene.rs), so they never share it.
+        pub collection: LRect,
     }
 
     /// The slot rail along the top. Slots that don't fit side by side never wrap into the focus view
@@ -668,6 +672,7 @@ pub mod scene {
             switched,
             focus,
             focus_right,
+            collection: focus,
         };
         plan.labels = label_rects(work, &plan);
         plan
@@ -712,13 +717,14 @@ pub mod scene {
 
     /// The scene window's region (ADR-0030, decision 1): the ring (the entered one while the owner is
     /// inside), each orb and its label (#465), each slot with its frame, and the focus frame while a
-    /// focus view is open, for a scene window that covers its monitor's work area. Everything else
-    /// lets the desktop keep its clicks.
+    /// focus view is open, and the collection's panel while it is open (#466), for a scene window
+    /// that covers its monitor's work area. Everything else lets the desktop keep its clicks.
     pub fn scene_region(
         m: &Monitor,
         plan: &ScenePlan,
         entered: bool,
         focus_open: bool,
+        collection_open: bool,
     ) -> Vec<Shape> {
         let local = |r: &LRect| {
             let p = scene_physical(m, r);
@@ -739,6 +745,10 @@ pub mod scene {
         shapes.extend(plan.labels.iter().map(|l| Shape::Rect(local(l))));
         if focus_open {
             shapes.push(Shape::Rect(local(&plan.focus)));
+        }
+        // The panel draws inside its rect, so the rect is not grown.
+        if collection_open {
+            shapes.push(Shape::Rect(local(&plan.collection)));
         }
         // An empty part (a focus view squeezed to nothing) adds nothing to a region.
         shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
@@ -1298,7 +1308,7 @@ mod tests {
                             m.work
                         );
                     }
-                    let region = scene_region(&m, &s, true, true);
+                    let region = scene_region(&m, &s, true, true, false);
                     assert_eq!(
                         region.len(),
                         1 + 6 + s.slots.len() + 6 + 1,
@@ -1319,7 +1329,7 @@ mod tests {
     fn the_region_holds_the_focus_frame_only_while_it_is_open() {
         let m = monitor("zorbulon", true, 0, (2560, 1440), 1.0, Bar::Bottom);
         let s = scene(scene_work(&m), 3);
-        let shut = scene_region(&m, &s, false, false);
+        let shut = scene_region(&m, &s, false, false, false);
         assert_eq!(shut.len(), 1 + 6 + 3 + 6);
         let Shape::Ellipse(ring) = shut[0] else {
             panic!("the ring is not an ellipse");
@@ -1327,7 +1337,7 @@ mod tests {
         assert_eq!(ring, scene_physical(&m, &s.gate));
         assert_eq!((ring.width, ring.height), (620, 620));
         assert!(matches!(
-            scene_region(&m, &s, false, true).last(),
+            scene_region(&m, &s, false, true, false).last(),
             Some(Shape::Rect(_))
         ));
         assert_eq!(
@@ -1399,7 +1409,7 @@ mod tests {
             let m = monitor("zorbulon", true, 0, px, scale, bar);
             let edge = (12.0 * scale).round() as i32;
             let s = scene(scene_work(&m), 3);
-            let region = scene_region(&m, &s, false, false);
+            let region = scene_region(&m, &s, false, false, false);
             let local = |r: &LRect| {
                 let p = scene_physical(&m, r);
                 Rect {
@@ -1417,6 +1427,55 @@ mod tests {
                 let bare = local(slot);
                 assert!(framed.x < bare.x && framed.width - bare.width >= 2 * edge - 1);
             }
+        }
+    }
+
+    #[test]
+    fn the_collection_has_a_place_of_its_own_on_both_monitors_at_100_125_and_150_percent() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    let s = scene(wa, 3);
+                    let c = &s.collection;
+                    let at = format!("{w}x{h} at {scale}, {bar:?}");
+                    assert!(c.inside(&wa), "{at}: {c:?} leaves the work area");
+                    // Room for its grid and its preview column.
+                    assert!(c.width >= 640.0 && c.height >= 400.0, "{at}: {c:?}");
+                    assert!(
+                        !c.meets_circle(&s.entered) && !c.meets_circle(&s.gate),
+                        "{at}"
+                    );
+                    for r in s.orbs.iter().chain(&s.labels) {
+                        assert!(!c.intersects(r), "{at}: meets {r:?}");
+                    }
+                    for slot in &s.slots {
+                        assert!(
+                            !c.intersects(&slot.grown(SLOT_FRAME)),
+                            "{at}: meets {slot:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_region_holds_the_collection_only_while_it_is_open() {
+        for (px, scale) in [((2560, 1440), 1.0), ((2160, 3840), 1.5)] {
+            let m = monitor("zorbulon", true, 0, px, scale, Bar::Bottom);
+            let s = scene(scene_work(&m), 3);
+            let shut = scene_region(&m, &s, false, false, false);
+            let open = scene_region(&m, &s, false, false, true);
+            assert_eq!(open.len(), shut.len() + 1);
+            let p = scene_physical(&m, &s.collection);
+            let local = Rect {
+                x: p.x - m.work.x,
+                y: p.y - m.work.y,
+                ..p
+            };
+            assert_eq!(open.last(), Some(&Shape::Rect(local)));
+            assert!(!shut.contains(&Shape::Rect(local)));
         }
     }
 

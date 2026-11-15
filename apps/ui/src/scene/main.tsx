@@ -27,6 +27,8 @@ const RectsAnswer = z.object({
   focusOpen: z.string().nullable(),
   focusInRing: z.boolean().optional(),
   inGate: z.boolean(),
+  collection: Box.optional(),
+  collectionOpen: z.boolean().optional(),
 })
 
 /** A shell command; outside the app there is no shell, and it does nothing. */
@@ -74,6 +76,8 @@ const shell: SceneShell = {
     }
     return ask('scene_enter', { page: hubPage, fallback: false, keyboard })
   },
+  // The shell closes a body or the hub first, adds the panel to the region and says so (#466).
+  collection: (open) => ask('scene_collection', { open }),
 }
 
 /**

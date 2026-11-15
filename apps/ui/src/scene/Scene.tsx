@@ -29,13 +29,23 @@ export interface Rects {
   /** The open body is inside the ring (#436), not in the stage beside the gate. */
   focusInRing?: boolean | undefined
   inGate: boolean
+  /** The collection's place (#466): the outside stage's, in the window's region while open. */
+  collection?: Rect | undefined
+  /** Whether the shell has the collection open; a shell from before #466 sends neither. */
+  collectionOpen?: boolean | undefined
 }
 
 /** The shell's scene commands; no-ops outside the app. */
 export interface SceneShell extends FocusShell {
   /** Enters on a hub page or leaves (null); `keyboard`: the hub window takes the keyboard. */
   enter(page: string | null, keyboard?: boolean): unknown
+  /** Opens or closes the collection: the shell closes a body or the hub first (#466). */
+  collection?(open: boolean): unknown
 }
+
+/** The collection's panel at most: the outside stage's shape on a landscape monitor. */
+const COLLECTION_W = 720
+const COLLECTION_H = 644
 
 const REDUCED = '(prefers-reduced-motion: reduce)'
 export const HOVER_MS = 150
@@ -161,6 +171,13 @@ export function fallbackRects(width: number, height: number, orbs: number): Rect
     slots,
     focusOpen: null,
     inGate: false,
+    // With no shell nothing is clipped: the panel at its landscape size, centred near the top.
+    collection: {
+      x: Math.max(24, (width - Math.min(COLLECTION_W, width - 48)) / 2),
+      y: 24,
+      width: Math.max(0, Math.min(COLLECTION_W, width - 48)),
+      height: Math.max(0, Math.min(COLLECTION_H, height - 48)),
+    },
   }
 }
 
@@ -322,12 +339,33 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   // Silas is busy while any of the scene's reads is in flight.
   const busy = useIsFetching({ queryKey: ['scene'] }) > 0
   const [hover, setHover] = useState<string | null>(null)
-  const [collection, setCollection] = useState(false)
+  // The collection is open: the shell's word when it gives one (#466), which also closes it when
+  // a body opens or the gate is entered; with no shell, the page's own.
+  const [local, setLocal] = useState(false)
+  const shellOwns = rects.collectionOpen !== undefined
+  const collection = shellOwns ? rects.collectionOpen === true : local
+  const setCollection = (open: boolean) => {
+    setLocal(open)
+    if (shellOwns) {
+      // The shell closes a body or the hub first, then sends the rects with it open.
+      void shell.collection?.(open)
+    } else if (open) {
+      // One thing at a time, as the shell keeps it.
+      if (rects.focusOpen !== null) shell.focus(null)
+      if (rects.inGate) shell.enter(null)
+    }
+  }
   const allPortals = useRef<HTMLButtonElement>(null)
   const { arrived, seen } = useArrivals(
     data.portals.map((p) => p.id),
     data.portals.length > 0,
   )
+  // However it closed (Escape, a body, an entry), the arrival cues it showed are spent.
+  const wasOpen = useRef(collection)
+  useEffect(() => {
+    if (wasOpen.current && !collection) seen()
+    wasOpen.current = collection
+  }, [collection, seen])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -338,7 +376,6 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
       } else if (e.key === 'Escape') {
         if (collection) {
           setCollection(false)
-          seen()
           allPortals.current?.focus()
         } else if (rects.focusOpen !== null) shell.focus(null)
         else if (rects.inGate) shell.enter(null)
@@ -348,7 +385,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     return () => {
       window.removeEventListener('keydown', onKey)
     }
-  }, [collection, rects, shell, seen])
+  })
 
   // Something is inside the ring: a hub page, or a portal's body (#436). Either swells it.
   const inside = rects.inGate || rects.focusInRing === true
@@ -364,8 +401,12 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
   // Closed, the keyboard is back on the control that opened it.
   const closeCollection = () => {
     setCollection(false)
-    seen()
     allPortals.current?.focus()
+  }
+  // A body or the hub about to open: the shell closes the collection itself; with no shell, the
+  // page does.
+  const giveWay = () => {
+    setLocal(false)
   }
   const gateState = !data.online
     ? STATE_WORDS.offline
@@ -396,8 +437,14 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
             ref={controlRef}
             type="button"
             className={styles.entryButton}
-            onClick={onEntry}
-            onKeyDown={onEntryKey}
+            onClick={(e) => {
+              giveWay()
+              onEntry(e)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') giveWay()
+              onEntryKey(e)
+            }}
           >
             Open the hub
           </button>
@@ -430,6 +477,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
             Sphere={Sphere}
             onHover={setHover}
             onOpen={() => {
+              giveWay()
               open(p.id)
             }}
           />
@@ -447,13 +495,15 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
           portals={data.portals}
           equipped={new Set(data.belt.map((p) => p.id))}
           arrived={reduced ? new Set() : arrived}
-          gate={ring}
+          rect={rects.collection ?? fallbackRects(innerWidth, innerHeight, 0).collection ?? ring}
           onOpen={(id) => {
-            closeCollection()
+            giveWay()
+            allPortals.current?.focus()
             shell.focus(id)
           }}
           onArrange={() => {
-            closeCollection()
+            giveWay()
+            allPortals.current?.focus()
             shell.enter(HUB_PAGE)
           }}
         />

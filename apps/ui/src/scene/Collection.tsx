@@ -1,6 +1,8 @@
-// The collection behind the gate (#390): every portal with a widget, five tiles a row, as the
+// The collection (#390): every portal with a widget, five tiles a row when they fit, as the
 // designer's prototype of 2026-11-08 has it. `/` focuses the search, the arrows move between
-// tiles, Enter opens one; the current tile has the gold ring and a side preview. It writes
+// tiles, Enter opens one; the current tile has the gold ring and a side preview. It fills the
+// place the shell gives it (#466), the outside stage's, which is in the scene window's region
+// while it is open: opaque, the grid scrolling inside, the preview column never cut. It writes
 // nothing: "Arrange in the hub" opens the Widgets page, where the belt is equipped (ADR-0030).
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Portal } from './data.ts'
@@ -8,33 +10,46 @@ import { GlyphIcon } from './glyphs.tsx'
 import type { Rect } from './slots/SlotRail.tsx'
 import styles from './Scene.module.css'
 
+/** At most this many tiles a row. */
 export const COLUMNS = 5
-const WIDTH = 760
-const HEIGHT = 440
+/** The panel's padding, the gap before the preview, the preview's width (Scene.module.css). */
+const PAD = 16
+const GAP = 12
+export const PREVIEW = 180
+/** The grid's own padding and gap, and the narrowest tile that holds a name. */
+const GRID_PAD = 4
+const TILE_GAP = 8
+const TILE_MIN = 88
 
-const STEP: Record<string, number> = {
-  ArrowLeft: -1,
-  ArrowRight: 1,
-  ArrowUp: -COLUMNS,
-  ArrowDown: COLUMNS,
+/** How many tiles a row fit in a panel this wide: five at most, one at least. */
+export function columnsFor(width: number): number {
+  const grid = width - 2 * PAD - GAP - PREVIEW - 2 * GRID_PAD
+  return Math.max(1, Math.min(COLUMNS, Math.floor((grid + TILE_GAP) / (TILE_MIN + TILE_GAP))))
 }
 
 export function Collection({
   portals,
   equipped,
   arrived,
-  gate,
+  rect,
   onOpen,
   onArrange,
 }: {
   portals: readonly Portal[]
   equipped: ReadonlySet<string>
   arrived: ReadonlySet<string>
-  /** The ring: the panel is centred over it, kept inside the window. */
-  gate: Rect
+  /** Its place: the shell's, or fallbackRects' with no shell. */
+  rect: Rect
   onOpen: (id: string) => void
   onArrange: () => void
 }) {
+  const columns = columnsFor(rect.width)
+  const STEP: Record<string, number> = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -columns,
+    ArrowDown: columns,
+  }
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const search = useRef<HTMLInputElement>(null)
@@ -63,7 +78,7 @@ export function Collection({
     if (step === undefined || shown.length === 0) return
     e.preventDefault()
     // Up from the first row goes back to the search.
-    if (index + step < 0 && step === -COLUMNS) {
+    if (index + step < 0 && step === -columns) {
       search.current?.focus()
       return
     }
@@ -72,12 +87,10 @@ export function Collection({
     tiles.current[next]?.focus()
   }
 
-  const left = Math.max(8, Math.min(gate.x + gate.width / 2 - WIDTH / 2, innerWidth - WIDTH - 8))
-  const top = Math.max(8, Math.min(gate.y + gate.height / 2 - HEIGHT / 2, innerHeight - HEIGHT - 8))
   return (
     <section
       className={styles.collection}
-      style={{ left, top, width: WIDTH, maxHeight: HEIGHT }}
+      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
       aria-label="All portals"
     >
       <div className={styles.collectionMain}>
@@ -99,7 +112,13 @@ export function Collection({
             }
           }}
         />
-        <div role="group" aria-label="Portals" className={styles.grid} onKeyDown={move}>
+        <div
+          role="group"
+          aria-label="Portals"
+          className={styles.grid}
+          style={{ gridTemplateColumns: `repeat(${String(columns)}, minmax(0, 1fr))` }}
+          onKeyDown={move}
+        >
           {shown.map((p, i) => (
             <button
               key={p.id}
