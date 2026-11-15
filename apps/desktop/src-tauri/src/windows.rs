@@ -415,9 +415,9 @@ pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<()
     if !scene::may_move(scene::focus_plugin(&app).as_deref(), label) {
         return Err("only the open focus view can do that".into());
     }
-    // Off the main thread, which this command runs on: the move waits on the scene's requests.
-    let (a, l) = (app.clone(), label.to_string());
-    thread::spawn(move || scene::to_place(&a, &l, on));
+    // Off the main thread, which this command runs on: the move waits on the scene's requests,
+    // and a page asking again and again queues one move, with its latest answer.
+    scene::ask_place(&app, label, on);
     Ok(())
 }
 

@@ -81,6 +81,8 @@ struct State {
     back: FocusPlace,
     /// The body in the ring is on its way to the stage (claim_stage): one move, one thread.
     staging: bool,
+    /// A move the focus view asked for (widget_page) and a thread is about to carry: the latest.
+    page_ask: Option<bool>,
     /// The scene's hub is open on the hub screen (ADR-0031).
     hub: bool,
     /// The scene's hub was entered from the keyboard while the scene had it, so it takes the
@@ -151,6 +153,13 @@ pub fn may_move(focus: Option<&str>, label: &str) -> bool {
 
 /// Opening and closing the focus view and the scene's hub, one request at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// Placing the scene's windows (apply), one at a time: some callers (scene_rects, a display
+/// change) do not take ONE_AT_A_TIME. Never taken on the main thread.
+static APPLY: Mutex<()> = Mutex::new(());
+/// The focus view's webview colour in the ring and the stage: see-through. On the hub screen it
+/// is HUB_IRON until its page paints (#468): a rectangle with no region takes every click on it,
+/// so it is never an invisible window, as the hub's is not.
+const CLEAR: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 /// Opening, reopening, falling back and core going: one at a time, so two never race for the
 /// `scene` label. Taken by the public entry points only, never twice on one thread.
 static LIFE: Mutex<()> = Mutex::new(());
@@ -327,8 +336,14 @@ fn rects(s: &State) -> Value {
 /// Places the scene's windows from the settings and the monitors there are now: the scene window
 /// over the work area with its region, the focus view on the ring's inside, at the focus rect or
 /// on the hub screen, the scene's hub on the hub screen, and tells the page. Not on the main
-/// thread.
+/// thread. One at a time, from the state as it is then: an apply that read the state before a
+/// move (#468) never lands after the move's own apply with the old place.
 pub fn apply(app: &AppHandle) {
+    let _one = APPLY.lock().unwrap_or_else(|e| e.into_inner());
+    apply_now(app);
+}
+
+fn apply_now(app: &AppHandle) {
     let (settings, hub, focus, place, collection) = {
         let s = state(app);
         let mut settings = s.settings.clone();
@@ -371,7 +386,8 @@ pub fn apply(app: &AppHandle) {
     if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Ring) {
         place_in_ring(app, f, &m, &plan);
     } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Screen) {
-        // The portal's page (#468): the screen's rect, rectangular, no region.
+        // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
+        let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
         place_at(app, f, geo::scene_physical(&m, &plan.screen), false);
     } else if let Some(f) = f {
         // Moved first, then capped in the new monitor's pixels: a move across a scale change
@@ -620,6 +636,8 @@ fn close_focus(app: &AppHandle) -> Result<(), String> {
         s.focus = None;
         s.focus_keys = false;
         s.place = FocusPlace::default();
+        // A move the closed view asked for never lands on the next one.
+        s.page_ask = None;
     }
     if stuck {
         Err(format!("{label} did not close"))
@@ -963,9 +981,32 @@ fn move_to(app: &AppHandle, label: &str, page: bool) {
         s.place = to;
         s.staging = false;
     }
+    if from == FocusPlace::Screen {
+        // Out of the screen's rectangle: see-through again round the disc or the stage's frame.
+        let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
+    }
     tell_place(&w, to);
     apply(app);
     info!("scene: {label} moved to the {}", to.word());
+}
+
+/// widget_page's request (#468): the latest `page` wins, and one thread at a time carries it, so
+/// a page asking again and again queues no more than one move. Not on the main thread's time:
+/// the move runs on its own thread.
+pub fn ask_place(app: &AppHandle, label: &str, page: bool) {
+    let first = state(app).page_ask.replace(page).is_none();
+    if !first {
+        return;
+    }
+    let (a, l) = (app.clone(), label.to_string());
+    thread::spawn(move || {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        // Taken first: the state's lock must not be held across the move.
+        let asked = state(&a).page_ask.take();
+        if let Some(page) = asked {
+            move_to(&a, &l, page);
+        }
+    });
 }
 
 /// A body in the ring measured wider than its box (windows.rs, fit): it moves to the outside

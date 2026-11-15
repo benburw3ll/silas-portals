@@ -1074,10 +1074,10 @@ fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
     scene::place_of(app, label) == Some(place)
 }
 
-/// portalPage (#468): a body in the ring pops out onto the hub screen and back, as the frame's
-/// controls ask (widget_page's thread calls to_place): on the screen the same window (not
-/// reloaded, so the body keeps its state) is at the screen's rect with no region, the only focus
-/// window, with the ring at idle; back in the ring it has the ring's region inside the entered
+/// portalPage (#468): a body in the ring pops out onto the hub screen through its own
+/// widget_page (the frame's control), and back (to_place): on the screen the same window, its
+/// page not loaded again (so the body keeps its state), is at the screen's rect with no region,
+/// the only focus window, with the ring at idle; back in the ring it has the ring's region inside the entered
 /// ring (or the stage's rect when the ring holds no body). Then the hub and a page never share
 /// the screen: entering closes the page, and a page opened straight on the screen leaves the hub.
 /// Ends with nothing open.
@@ -1088,10 +1088,15 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     let home = scene::place_of(app, &label);
     let before = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    scene::to_place(app, &label, true);
+    // Out through the page's own command, as the frame's control calls it (its capability and
+    // widget_page's guard included); a page load meanwhile would be served again.
+    ui::forget(&label);
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.eval("window.__TAURI_INTERNALS__.invoke('widget_page', { on: true })");
+    }
     let on_screen = wait_place(app, &label, Screen);
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let same_window = h != 0 && h == before;
+    let same_window = h != 0 && h == before && ui::served(&label).is_none();
     let one = widget_windows(app).len() == 1;
     let at_screen = scene::placed(app)
         .zip(rect_of(h))
