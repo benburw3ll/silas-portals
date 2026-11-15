@@ -3,6 +3,8 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
 import { WidgetFrame } from '@silas/ui'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WIDGETS } from '../widgets.gen.ts'
 import {
@@ -117,6 +119,43 @@ describe('the focus view (#392)', () => {
     })
     expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('stage')
     expect(screen.getByLabelText('Draft')).toBe(draft)
+  })
+
+  it('draws the ring as one opaque sheet, the close control inside the box and clear of the bar (#471)', async () => {
+    // jsdom applies no CSS modules: the rules are read from the source, and the e2e measures them.
+    const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
+    const rule = (selector: string) => {
+      const at = css.indexOf(`${selector} {`)
+      expect(at, selector).toBeGreaterThanOrEqual(0)
+      return css.slice(at, css.indexOf('}', at))
+    }
+    const disc = rule(".place[data-place='ring']")
+    expect(disc).toMatch(/background: var\(--ring-sheet\)/)
+    // The sheet's colour is the glass window's, with no alpha: nothing behind shows through.
+    expect(disc).toMatch(/--ring-sheet: rgb\(22 22 26\);/)
+    // The bar sits in a gutter beside the box, so the body keeps its whole width.
+    expect(rule(".place[data-place='ring'] > .box")).toMatch(/scrollbar-gutter: stable both-edges/)
+
+    const root = document.createElement('div')
+    document.body.append(root)
+    render(
+      <FocusChrome plugin="zorbulon" root={root} ring>
+        <WidgetFrame
+          family="glass"
+          title="Zorbulon"
+          subtitle="Example Room"
+          width={RING_BODY_WIDTH - 2}
+        >
+          <p>Habit A</p>
+        </WidgetFrame>
+      </FocusChrome>,
+      { container: root },
+    )
+    const close = screen.getByRole('button', { name: 'Close Zorbulon' })
+    const box = root.querySelector('[data-place="ring"] > div')
+    expect(box?.contains(close)).toBe(true)
+    // In the header, which stays on top of the scrolling body.
+    expect(close.closest('header')?.parentElement?.parentElement?.tagName).toBe('SECTION')
   })
 
   it('sizes the focus rect within the designer’s layouts and round the widest body', () => {

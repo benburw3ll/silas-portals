@@ -386,6 +386,19 @@ test('an orb opens its body inside the ring, whose body works and Escape closes 
     .locator('[data-place="ring"] > div')
     .evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(sideways).toBe(0)
+  // One solid sheet (#471): the disc is opaque, and the close control sits left of the bar's
+  // gutter, so the scroll bar never covers it.
+  const sheet = await focus.locator('[data-place="ring"]').evaluate((el) => {
+    const box = el.firstElementChild
+    if (!(box instanceof HTMLElement)) return null
+    const gutter = (box.offsetWidth - box.clientWidth) / 2
+    return {
+      background: getComputedStyle(el).backgroundColor,
+      barLeft: box.getBoundingClientRect().right - gutter,
+    }
+  })
+  expect(sheet?.background).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
+  expect(c.x + c.width).toBeLessThanOrEqual(sheet?.barLeft ?? 0)
   await focus.screenshot({ path: testInfo.outputPath('focus-in-ring.png') })
   await expect(focus.locator('[data-wb-compact]')).toHaveCount(0)
   await expect(focus.getByTitle(/^(Pinned|Unlocked) - /)).toHaveCount(0)
