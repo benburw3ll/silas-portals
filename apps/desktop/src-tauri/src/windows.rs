@@ -1091,7 +1091,8 @@ pub fn toggle_widgets(app: &AppHandle) {
     // The scene window and the scene's hub (scene.rs), never activated.
     for w in scene::windows(app) {
         if hidden {
-            let _ = w.hide();
+            // Shown with show_no_activate, so hidden the same way (a slot window, ADR-0032).
+            win::subclass::hide_now(hwnd(&w));
         } else {
             win::subclass::show_no_activate(hwnd(&w));
         }
@@ -1216,13 +1217,22 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
 }
 
 /// Closes a window and opens it again against the same core, as the same kind: a widget as a
-/// widget, the scene as the scene with a new `scene` token, the plain hub as the hub. A focus view
-/// and a scene hub just close; the owner opens them again from the scene (ADR-0030).
+/// widget, the scene as the scene with a new `scene` token, a slot window as a slot window with a
+/// new token (ADR-0032), the plain hub as the hub. A focus view and a scene hub just close; the
+/// owner opens them again from the scene (ADR-0030).
 fn reopen(app: &AppHandle, label: &str) {
+    // Which window crashed: a slot window opened again meanwhile is not closed for it.
+    let crashed = app.get_webview_window(label).map_or(0, |w| hwnd(&w));
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
         if label == scene::SCENE {
             scene::reopen(&app);
+            return;
+        }
+        // A slot window comes back as a slot window with a fresh token (ADR-0032), never as the
+        // hub, which the last arm below would make of any other label.
+        if scene::card_slot(&label).is_some() {
+            scene::reopen_card(&app, &label, crashed);
             return;
         }
         if label == HUB && scene::hub_open(&app) {

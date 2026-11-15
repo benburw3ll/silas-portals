@@ -379,6 +379,36 @@ describe('/v1/layout/scene', () => {
       scene: { mode: 'scene', belt: { order: ['example'] } },
     })
   })
+
+  it('names the slots that hold a card, for the shell, never storing it (ADR-0032)', async () => {
+    const t = await testApp()
+    const cards = async () =>
+      (
+        (await (await t.call('GET', '/v1/layout', { token: t.admin })).json()) as {
+          scene: { cards: boolean[] }
+        }
+      ).scene.cards
+    // Nothing is a card until the owner picks one.
+    expect(await cards()).toEqual([false, false, false])
+    const views = [
+      { portal: 'example', view: 'today' },
+      { portal: 'example', view: 'tally' },
+      { portal: 'zorbulon', view: 'tally' },
+    ]
+    const saved = await t.call('PATCH', '/v1/layout/scene/slots', {
+      token: t.admin,
+      body: { views },
+    })
+    expect(saved.status).toBe(200)
+    // A line is not a card, and a portal this core doesn't run never opens a window.
+    expect(await cards()).toEqual([false, true, false])
+    // The stored setting keeps its shape; the scene's own read has no `cards`.
+    const scene = (await (await t.call('GET', '/v1/layout/scene', { token: t.admin })).json()) as {
+      scene: Record<string, unknown>
+    }
+    expect(scene.scene.cards).toBeUndefined()
+    expect(scene.scene.slots).toEqual({ count: 3, views })
+  })
 })
 
 describe('the scene on a dev home', () => {

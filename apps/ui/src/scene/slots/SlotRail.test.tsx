@@ -24,7 +24,12 @@ function fakeCore() {
     {
       id: 'zorbulon',
       name: 'Example Portal',
-      scene: { glance: [{ id: 'next', shape: 'due' }] },
+      scene: {
+        glance: [
+          { id: 'next', shape: 'due' },
+          { id: 'tally', shape: 'card' },
+        ],
+      },
     },
   ]
   const due = { title: 'Polish the Zorbulon', at: null as string | null, state: 'Due' }
@@ -45,6 +50,16 @@ function fakeCore() {
         state: 'ready',
         updatedAt,
         payload: due,
+      })
+    }
+    if (path === '/v1/portals/zorbulon/glance/tally') {
+      return json({
+        shape: 'card',
+        portal: 'zorbulon',
+        view: 'tally',
+        state: 'ready',
+        updatedAt: '2026-01-01T12:00:00.000Z',
+        payload: null,
       })
     }
     return res
@@ -185,5 +200,14 @@ describe('SlotRail', () => {
     const badge = await screen.findByRole('status')
     expect(badge.textContent).toBe('Offline')
     expect(slot(1)?.textContent).toContain('zorbulon offline')
+  })
+
+  it('draws a card as where it runs outside the app, with no control (ADR-0032)', async () => {
+    const { core } = fakeCore()
+    const views = [{ portal: 'zorbulon', view: 'tally' }]
+    render(<SlotRail rects={RECTS} slots={{ count: 1, views }} core={core} />)
+    await screen.findByText('Opens in the app')
+    expect(slot(1)?.dataset.card).toBe('tally')
+    expect(slot(1)?.querySelector('button')).toBeNull()
   })
 })

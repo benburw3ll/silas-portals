@@ -77,6 +77,8 @@ function payload(shape: GlanceShape, s: StandIn, now: Date): unknown {
       change: 'this week',
     },
     due: { title: 'Polish the Zorbulon', at: null, state: 'Due' },
+    // A stand-in has no page to draw a card, so it declares none (ADR-0032); kept for the type.
+    card: null,
   }[shape]
   return GLANCE_PAYLOADS[shape].parse(raw)
 }

@@ -41,21 +41,29 @@ function client() {
 
 describe('the focus view (#392)', () => {
   it('reads the view from the hash', () => {
-    expect(viewOf('#/zorbulon')).toEqual({ plugin: 'zorbulon', focus: false, place: null })
+    expect(viewOf('#/zorbulon')).toEqual({
+      plugin: 'zorbulon',
+      focus: false,
+      place: null,
+      card: null,
+    })
     expect(viewOf('#/zorbulon?view=focus')).toEqual({
       plugin: 'zorbulon',
       focus: true,
       place: 'stage',
+      card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: true,
       place: 'ring',
+      card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=page')).toEqual({
       plugin: 'zorbulon',
       focus: true,
       place: 'page',
+      card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=slot').place).toBe('slot')
     expect(viewOf('#/zorbulon?view=focus&place=elsewhere').place).toBe('stage')
@@ -63,7 +71,11 @@ describe('the focus view (#392)', () => {
       plugin: 'zorbulon',
       focus: false,
       place: null,
+      card: null,
     })
+    // A card slot (ADR-0032): its view id, or empty for one that is not a view id.
+    expect(viewOf('#/zorbulon?view=slot&card=rooms')).toMatchObject({ focus: false, card: 'rooms' })
+    expect(viewOf('#/zorbulon?view=slot&card=a%26b').card).toBe('')
   })
 
   it('sizes the ring’s box round the regular bodies, and leaves the live view to the stage', () => {

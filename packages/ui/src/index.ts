@@ -44,14 +44,19 @@ export { Card, type CardProps } from './components/Card.tsx'
 export { Chip, type ChipProps } from './components/Chip.tsx'
 export { Dial, type DialProps } from './components/Dial.tsx'
 export {
+  CARD_NOTE,
   Glance,
+  GlanceCard,
   GlanceDue,
   GlanceGraph,
   GlanceLine,
   GlanceStill,
+  SlotCardFrame,
   type GlanceProps,
   type GlanceRect,
+  type SlotCardFrameProps,
 } from './components/glance/Glance.tsx'
+export { SlotCardContext, useSlotCard, type SlotCard } from './components/glance/slotCard.ts'
 export { GLANCE_STATE_WORD, glanceStateOf, type GlanceState } from './components/glance/state.ts'
 export { LockPin, type LockPinProps } from './components/LockPin.tsx'
 export { ProgressBar, type ProgressBarProps } from './components/ProgressBar.tsx'

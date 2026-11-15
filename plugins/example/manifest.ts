@@ -9,6 +9,7 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   devOnly: true,
   // One glance view of each shape (#388), for the tests; their payloads are in server/glance.ts.
+  // `tally` is a card (ADR-0032): no payload, the widget's own `cards.tally` draws it in a slot.
   scene: {
     glyph: 'generic',
     glance: [
@@ -16,6 +17,7 @@ export const manifest = defineManifest({
       { id: 'picture', label: 'An invented picture', shape: 'still' },
       { id: 'week', label: 'Notes this week', shape: 'graph' },
       { id: 'next', label: 'Next chore', shape: 'due' },
+      { id: 'tally', label: 'Tally', shape: 'card' },
     ],
   },
   // The SDK's showcase of a portal master (ADR-0025): every section, everything shipped off or

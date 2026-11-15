@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "slot",
+  "description": "A slot window (ADR-0032) runs a portal's own card in a glance slot under that portal's token, and has one shell command: slot_expand, which opens that portal's body under its own slot (the shell reads the slot and the portal from the window's label, never from the page). No fit, drag, lock, page, file, shell, window or plugin APIs.",
+  "windows": ["s-*"],
+  "permissions": ["allow-slot-expand"]
+}

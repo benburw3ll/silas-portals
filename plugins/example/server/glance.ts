@@ -9,6 +9,8 @@ export const GLANCE_VIEWS: readonly GlanceView[] = [
   { id: 'picture', label: 'An invented picture', shape: 'still' },
   { id: 'week', label: 'Notes this week', shape: 'graph' },
   { id: 'next', label: 'Next chore', shape: 'due' },
+  // A card has no payload: core answers it without asking this hook (ADR-0032).
+  { id: 'tally', label: 'Tally', shape: 'card' },
 ]
 
 /** A 1 by 1 PNG, the `picture` view's still once a test stores it with ctx.blobs.put. */

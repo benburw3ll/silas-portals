@@ -41,6 +41,7 @@ const EMPTY_HEADLINE: Record<GlanceShape, string> = {
   still: 'No recent events',
   due: 'No meal planned',
   graph: 'No measurements yet',
+  card: 'Nothing to show yet',
 }
 
 /** A state that isn't `ready` or `urgent`: the slot's headline and detail line in plain words. */

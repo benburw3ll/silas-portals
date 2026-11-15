@@ -3,6 +3,8 @@
 // so the scene page and the hub's preview draw a view the same way. The one control a slot may
 // carry is the urgent event's link, which calls back to whoever drew it (the scene page asks the
 // shell for the portal's focus view); nothing in a slot calls a portal.
+// A fifth shape, `card` (ADR-0032), is drawn by the portal's own page in a slot window under its
+// own token; SlotCardFrame is that page's frame, and GlanceCard the stand-in where it isn't.
 import type { DueGlance, GlanceShape, GraphGlance, LineGlance, StillGlance } from '@silas/sdk'
 import { useState, type ReactNode } from 'react'
 import { cx } from '../../cx.ts'
@@ -72,15 +74,21 @@ function Frame({
   children,
 }: {
   shape: GlanceShape
-  base: GlanceBase
+  /** A null rect fills its parent: a card slot's own window (SlotCardFrame). */
+  base: Omit<GlanceBase, 'rect'> & { rect: GlanceRect | null }
   children: ReactNode
 }) {
   const { state, portalName, rect, updatedAt, now, className } = base
   const word = GLANCE_STATE_WORD[state]
   return (
     <section
-      className={cx(styles.slot, state === 'urgent' && styles.urgent, className)}
-      style={{ width: rect.width, height: rect.height }}
+      className={cx(
+        styles.slot,
+        state === 'urgent' && styles.urgent,
+        rect === null && styles.fill,
+        className,
+      )}
+      style={rect === null ? undefined : { width: rect.width, height: rect.height }}
       aria-label={`${portalName}: ${word}`}
       data-glance-shape={shape}
       data-glance-state={state}
@@ -117,7 +125,7 @@ function StateCard({
   onOpenLive,
 }: {
   shape: GlanceShape
-  base: GlanceBase
+  base: Pick<GlanceBase, 'state' | 'portalName' | 'now'>
   at?: Date | null
   onOpenLive?: Live
 }) {
@@ -244,6 +252,66 @@ export function GlanceDue({ payload, onOpenLive, ...base }: GlanceDueProps) {
   )
 }
 
+/** What a card slot says where the portal's own card isn't running (ADR-0032). */
+export const CARD_NOTE = 'Opens in the app'
+
+export interface GlanceCardProps extends GlanceBase {
+  /** The line under the name: where the card runs, or why it can't. */
+  note?: string | undefined
+}
+
+/**
+ * `card` (ADR-0032) where its window isn't: the name, the state and one plain line. In the app the
+ * portal's own page draws the card in a slot window of its own; this is the browser's and the
+ * hub preview's stand-in, and it carries no control.
+ */
+export function GlanceCard({ note = CARD_NOTE, ...base }: GlanceCardProps) {
+  return (
+    <Frame shape="card" base={base}>
+      {base.state === 'ready' ? (
+        <p className={styles.detail}>{note}</p>
+      ) : (
+        <StateCard shape="card" base={base} />
+      )}
+    </Frame>
+  )
+}
+
+export interface SlotCardFrameProps {
+  /** The portal's name, as the hub shows it. */
+  portalName: string
+  state: GlanceState
+  /** When the card's data was built; the age an offline card shows. */
+  updatedAt?: Date | null | undefined
+  /** The card's body; left out, the state's plain words show (a portal that isn't ready). */
+  children?: ReactNode
+  className?: string | undefined
+}
+
+/**
+ * A card slot's frame (ADR-0032): the glance slot's name, state chip and body, filling the slot
+ * window the shell opened at the slot's rect, so a card slot looks like its neighbours. The body
+ * is the portal's own; a state that isn't ready says its words instead.
+ */
+export function SlotCardFrame({
+  portalName,
+  state,
+  updatedAt = null,
+  children,
+  className,
+}: SlotCardFrameProps) {
+  const base = { state, portalName, rect: null, updatedAt, className }
+  return (
+    <Frame shape="card" base={base}>
+      {state === 'ready' && children !== undefined ? (
+        children
+      ) : (
+        <StateCard shape="card" base={base} />
+      )}
+    </Frame>
+  )
+}
+
 export interface GlanceProps extends GlanceBase {
   /** The view's own shape: the slot keeps it whatever core's answer is. */
   shape: GlanceShape
@@ -251,10 +319,12 @@ export interface GlanceProps extends GlanceBase {
   payload: unknown
   src?: string | null | undefined
   onOpenLive?: (() => void) | undefined
+  /** A card's line (GlanceCard); the other shapes ignore it. */
+  note?: string | undefined
 }
 
 /** The renderer for a view's shape, for the scene page and the hub's preview alike. */
-export function Glance({ shape, payload, src = null, onOpenLive, ...base }: GlanceProps) {
+export function Glance({ shape, payload, src = null, onOpenLive, note, ...base }: GlanceProps) {
   // Only a ready or urgent state reads the payload, and then core sent it in the view's shape.
   const p = base.state === 'ready' || base.state === 'urgent' ? payload : null
   switch (shape) {
@@ -273,5 +343,7 @@ export function Glance({ shape, payload, src = null, onOpenLive, ...base }: Glan
       return <GlanceGraph {...base} payload={p as GraphGlance | null} />
     case 'due':
       return <GlanceDue {...base} payload={p as DueGlance | null} onOpenLive={onOpenLive} />
+    case 'card':
+      return <GlanceCard {...base} note={note} />
   }
 }

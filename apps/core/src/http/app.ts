@@ -139,19 +139,6 @@ export function createApp(deps: AppDeps): Hono {
   v1.route('/jobs', jobRoutes(deps.scheduler))
   v1.route('/ai', aiRoutes(deps.budget, deps.caps))
   v1.route('/profile', profileRoutes(deps.profile))
-  v1.route(
-    '/layout',
-    layoutRoutes(deps.layout, {
-      bus: deps.bus,
-      portals: () => [
-        ...scenePortals(deps.host.registry.plugins, deps.widgets),
-        ...(deps.standIns ?? []).map((s) => s.id),
-      ],
-    }),
-  )
-  v1.route('/assistant', assistantRoutes(deps.assistant))
-  v1.route('/telegram', telegramRoutes(deps.telegram))
-  v1.route('/alerts', alertRoutes(deps.alerts))
   const glance = new GlanceService({
     host: deps.host,
     statuses: deps.assistant.portals,
@@ -160,6 +147,20 @@ export function createApp(deps: AppDeps): Hono {
     log: deps.log,
     ...(deps.standIns === undefined ? {} : { standIns: deps.standIns }),
   })
+  v1.route(
+    '/layout',
+    layoutRoutes(deps.layout, {
+      bus: deps.bus,
+      portals: () => [
+        ...scenePortals(deps.host.registry.plugins, deps.widgets),
+        ...(deps.standIns ?? []).map((s) => s.id),
+      ],
+      views: (portal) => glance.views(portal)?.glance,
+    }),
+  )
+  v1.route('/assistant', assistantRoutes(deps.assistant))
+  v1.route('/telegram', telegramRoutes(deps.telegram))
+  v1.route('/alerts', alertRoutes(deps.alerts))
   v1.route('/portals', portalRoutes(deps.assistant.portals, glance))
   if (deps.daily !== undefined) v1.route('/daily', dailyRoutes(deps.daily))
   if (deps.audit !== undefined) v1.route('/audit', auditRoutes(deps.audit))

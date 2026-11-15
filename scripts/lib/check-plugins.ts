@@ -471,14 +471,16 @@ export function namedEventPresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
- * Problems with the manifest's `scene` field (#388): a known glyph, views of the four shapes with
- * unique ids, and a `glance` hook exactly when it declares views.
+ * Problems with the manifest's `scene` field (#388): a known glyph, views of the known shapes with
+ * unique ids, and a `glance` hook exactly when it declares a view with a payload. A `card` has
+ * none (ADR-0032): its portal's own page draws it, so it needs no hook.
  */
 export function scenePresenceProblems(def: LoadedPlugin): string[] {
   const scene = def.manifest?.scene
   const problems = sceneProblems(scene)
   const views = (scene as { glance?: unknown } | undefined)?.glance
-  const declares = Array.isArray(views) && views.length > 0
+  const declares =
+    Array.isArray(views) && views.some((v) => (v as { shape?: unknown } | null)?.shape !== 'card')
   const hook = typeof def.glance === 'function'
   if (declares && !hook) {
     problems.push(

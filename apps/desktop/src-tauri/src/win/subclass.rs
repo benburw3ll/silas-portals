@@ -11,10 +11,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, HWND_BOTTOM, PostMessageW, SPI_SETWORKAREA, STYLESTRUCT,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_EXITSIZEMOVE,
-    WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE,
+    WM_EXITSIZEMOVE, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use super::{Hwnd, h};
@@ -139,5 +139,13 @@ pub fn rebottom_later(hwnd: Hwnd) {
 pub fn show_no_activate(hwnd: Hwnd) {
     unsafe {
         ShowWindow(h(hwnd), SW_SHOWNOACTIVATE);
+    }
+}
+
+/// Hides a window that show_no_activate showed. Tauri's hide() is a no-op for one Tauri still
+/// thinks is hidden (built with visible(false) and shown here), so its pair is hidden here too.
+pub fn hide_now(hwnd: Hwnd) {
+    unsafe {
+        ShowWindow(h(hwnd), SW_HIDE);
     }
 }
