@@ -466,68 +466,36 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Inside the gate (#393, hub.html#/<page>?scene=1): the shell shapes the window to the ring's
-   inside, a circle, so the page is a panel inscribed in it (about 15% in from each side), with
-   the heading over the navigation and one column that scrolls. The plain hub is untouched. */
+/* On the hub screen (ADR-0031, hub.html#/<page>?scene=1): the shell opens the window as a
+   rectangle beside the gate, transparent and undecorated, so the page is an opaque plate that
+   fills it, in the scene's iron and brass (the gate's controls, the labels and the collection,
+   apps/ui/src/scene/Scene.module.css; no design token is opaque). Inside it the plain hub: the
+   header in one row (heading, navigation, build, close control) and the pages in its layout,
+   scrolling under the header. */
 .hub[data-scene] {
-  display: flex;
-  flex-direction: column;
+  --scene-iron: #18141d;
+  --scene-brass: rgb(168 131 74 / 0.55);
+
   box-sizing: border-box;
   height: 100vh;
   min-height: 0;
-  padding: 15vmin;
-  position: relative;
-  overflow: hidden;
-  border-radius: 50%;
+  overflow-y: auto;
+  border: 1px solid var(--scene-brass);
+  border-radius: 4px;
+  background: var(--scene-iron);
 }
 
 .hub[data-scene] .top {
-  position: static;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px 8px;
-  padding: 0 0 8px;
-  text-align: center;
+  margin: 0;
+  background: var(--scene-iron);
 }
 
 .hub[data-scene] .brand {
-  flex-basis: 100%;
   margin: 0;
-  font-size: 16px;
-}
-
-.hub[data-scene] .nav {
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.hub[data-scene] .nav a {
-  padding: 4px 8px;
-  font-size: 12px;
-}
-
-.hub[data-scene] .build {
-  margin-left: 0;
-  font-size: 11px;
-}
-
-.hub[data-scene] .notice {
-  margin: 0 0 8px;
-  font-size: 12px;
-}
-
-.hub[data-scene] .main {
-  flex: 1;
-  min-height: 0;
-  max-width: none;
-  padding: 8px 4px;
-  overflow-y: auto;
 }
 
 .leave {
-  position: absolute;
-  top: 15vmin;
-  right: 15vmin;
   padding: 2px 8px;
   border: 1px solid #2c2c35;
   border-radius: 7px;

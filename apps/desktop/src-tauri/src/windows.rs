@@ -1,6 +1,6 @@
 // The windows (ADR-0001, ADR-0010): one widget window per plugin with a widget, and the hub. In
 // the layout's scene mode (ADR-0030) core_ready opens the scene's windows instead (scene.rs): the
-// scene window, a focus window (a widget window owned by it) and the in-gate hub.
+// scene window, a focus window (a widget window owned by it) and the scene's hub.
 // - Their pages come from core, through the app's own protocol (ui.rs, #204), or are the fallback
 //   page while core is down.
 // - Each window gets a token of its own from core, scoped to what it shows, in an init script
@@ -157,8 +157,8 @@ pub fn generation(app: &AppHandle) -> (u64, usize) {
 /// Core is up (first start or a restart): open a window for each widget, against this core.
 /// Runs on the core thread.
 pub fn core_ready(app: &AppHandle, core: Core) {
-    // The plain hub comes back with core; an in-gate one closes with the scene (ADR-0030).
-    let hub_was_open = app.get_webview_window(HUB).is_some() && !scene::hub_in_gate(app);
+    // The plain hub comes back with core; a scene one closes with the scene (ADR-0030).
+    let hub_was_open = app.get_webview_window(HUB).is_some() && !scene::hub_open(app);
     scene::forget_windows(app);
     close_and_wait(app, app.webview_windows().into_values().collect());
     report_monitors(&core);
@@ -1061,7 +1061,7 @@ pub fn toggle_widgets(app: &AppHandle) {
             let _ = w.eval(format!("dispatchEvent(new Event('{SHOWN_EVENT}'))"));
         }
     }
-    // The scene window and the in-gate hub (scene.rs), never activated.
+    // The scene window and the scene's hub (scene.rs), never activated.
     for w in scene::windows(app) {
         if hidden {
             let _ = w.hide();
@@ -1083,8 +1083,8 @@ pub fn open_hub_focused(app: &AppHandle, focus: bool) {
     let app = app.clone();
     // Not on the main thread: Tauri can deadlock building a window from there (WebView2).
     thread::spawn(move || {
-        // The tray's hub is the plain window: an in-gate one closes first (ADR-0030).
-        if scene::hub_in_gate(&app) {
+        // The tray's hub is the plain window: a scene one closes first (ADR-0030).
+        if scene::hub_open(&app) {
             scene::leave(&app);
         }
         if let Some(w) = app.get_webview_window(HUB) {
@@ -1190,7 +1190,7 @@ pub(crate) fn reload_on_crash(w: &WebviewWindow) {
 
 /// Closes a window and opens it again against the same core, as the same kind: a widget as a
 /// widget, the scene as the scene with a new `scene` token, the plain hub as the hub. A focus view
-/// and an in-gate hub just close; the owner opens them again from the scene (ADR-0030).
+/// and a scene hub just close; the owner opens them again from the scene (ADR-0030).
 fn reopen(app: &AppHandle, label: &str) {
     let (app, label) = (app.clone(), label.to_string());
     thread::spawn(move || {
@@ -1198,7 +1198,7 @@ fn reopen(app: &AppHandle, label: &str) {
             scene::reopen(&app);
             return;
         }
-        if label == HUB && scene::hub_in_gate(&app) {
+        if label == HUB && scene::hub_open(&app) {
             scene::leave(&app);
             return;
         }

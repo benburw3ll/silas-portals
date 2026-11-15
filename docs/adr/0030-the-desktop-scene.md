@@ -1,6 +1,6 @@
 # 0030. The desktop scene: its windows, tokens and recovery
 
-- Status: Accepted for building (2026-11-08, on the owner's request to build O12; narrows [0010](0010-shell-spike-results.md) and amends [0027](0027-the-shell-loads-its-ui-from-core.md)'s hub capability by one command; the owner's look-over of this ADR and of #385's measured defaults is listed in the run report)
+- Status: Accepted for building (2026-11-08, on the owner's request to build O12; decision 3 superseded and decisions 6 and 8 narrowed by [0031](0031-the-hub-screen.md) on 2026-11-14; narrows [0010](0010-shell-spike-results.md) and amends [0027](0027-the-shell-loads-its-ui-from-core.md)'s hub capability by one command; the owner's look-over of this ADR and of #385's measured defaults is listed in the run report)
 - Date: 2026-11-08
 - Deciders: Benny (owner: the scene, the gate's size and the hub inside the gate, 2026-11-08); the window model drafted by Claude from the spike `spike/scene-windows`
 
