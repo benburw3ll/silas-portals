@@ -3,6 +3,8 @@ packages:
   - apps/*
   - packages/*
   - plugins/*
+  # The #492 spike (kept branch only, never merged).
+  - plugins/echo/spike
 
 # One version of each shared dependency, pinned exactly; Dependabot proposes upgrades.
 catalog:

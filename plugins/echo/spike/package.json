@@ -1,0 +1,19 @@
+{
+  "name": "@silas/echo-spike",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Throwaway spike for #492: a Matter bridge from the hub. Kept on spike/492-matter-bridge, never merged.",
+  "type": "module",
+  "scripts": {
+    "spike": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@matter/main": "0.18.0",
+    "@matter/nodejs": "0.18.0",
+    "@silas/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vitest": "catalog:"
+  }
+}
