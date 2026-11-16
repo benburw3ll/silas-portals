@@ -81,6 +81,8 @@ export interface FakeContext {
   /** For jobs: ctx plus the scheduled time (now). */
   job: JobContext
   emitted: { topic: string; payload: unknown }[]
+  /** The topics ctx.dropRetained dropped, in order. */
+  dropped: string[]
   /** Every ctx.call that reached a handler, in order. */
   called: { name: string; input: unknown }[]
   asked: AiRequest[]
@@ -272,6 +274,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     ...opts.owner,
   }
   const emitted: FakeContext['emitted'] = []
+  const dropped: string[] = []
   const called: FakeContext['called'] = []
   const asked: AiRequest[] = []
   const raised: FakeRaise[] = []
@@ -329,6 +332,9 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
       if (!checked.ok) throw new PayloadError(event.topic, checked.problems)
       emitted.push({ topic: event.topic, payload: checked.payload })
     },
+    dropRetained: (event) => {
+      dropped.push(event.topic)
+    },
     call: async (name: string, input: object, callOpts?: { output?: z.ZodType }) => {
       const handler = opts.calls?.[name]
       if (handler === undefined) {
@@ -373,6 +379,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     ctx,
     job: { ...ctx, scheduledFor: now },
     emitted,
+    dropped,
     called,
     asked,
     files,
