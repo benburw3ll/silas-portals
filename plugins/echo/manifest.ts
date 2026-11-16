@@ -15,9 +15,10 @@ export const manifest = defineManifest({
       'echo.addSwitch': 'ask',
       'echo.removeSwitch': 'ask',
       'echo.setSwitch': 'ask',
-      // The sayings (#494): only their names; an Echo routine holds the words.
+      // A saying speaks in a room: an automation or a nudge runs it only once the owner sets auto.
       'echo.addSaying': 'ask',
       'echo.removeSaying': 'ask',
+      'echo.say': 'ask',
       'echo.status': 'never',
       'echo.pair': 'never',
       'echo.forgetPairing': 'never',
