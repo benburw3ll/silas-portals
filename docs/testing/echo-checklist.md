@@ -26,11 +26,13 @@ You need: the hub, your phone with the Echo's companion app, on the same home Wi
 
 ## 4. One saying (the hub makes the Echo speak)
 
-- [ ] In the Echo portal, add a saying with a short name. It appears in the companion app as a contact sensor.
-- [ ] In the companion app, make a routine: when that sensor **opens or closes** (set both triggers), the action "Alexa says" with your own words, from the Echo that should speak.
-- [ ] In the hub, press **Say** on the saying. The Echo speaks within about 10 seconds.
-- [ ] Wait 30 seconds and press **Say** again: it speaks again.
-- [ ] If it speaks twice for one press, remove the "closes" trigger and try once more.
+The words live only in the routine you make in the companion app: the hub keeps the saying's name, never what the Echo says.
+
+- [ ] In the Echo portal, under **Sayings**, add a saying with a short name. It appears in the companion app as a contact sensor with that name, closed.
+- [ ] In the companion app, make one routine per saying: Routines, **+**, then "When this happens": Smart Home, the saying's sensor, **Opens**. Add a second "When" for the same sensor, **Closes** (both, as the community report advises). For the action: Alexa Says, Customised, type your own words, and choose the Echo that should speak them. Save.
+- [ ] In the hub, press **Say it now** on the saying, and listen. The Echo speaks within about 10 seconds; the hub's button shows "Wait N s" for 30 seconds.
+- [ ] Once the button reads **Say it now** again, press it again: the Echo speaks again.
+- [ ] If it speaks twice for one press (once on open, once on close), remove the "Closes" trigger and try once more.
 
 ## 5. When the app finds nothing
 
@@ -49,7 +51,7 @@ Put these lines in a comment on #492 (or tell Silas), so the fallback is decided
 - The saying: the routine fired on **open** / on **closed** / on both / never; seconds until the Echo spoke
 - The second press after 30 seconds: spoke / did not
 
-If the routine never fires on the contact sensor, the fallback in ADR-0034 (decision 11) applies: sayings become plugs the hub turns on, and the routine runs on "turns on".
+If the routine never fires on the contact sensor, say so in that comment, with whether the companion app showed the sensor open after **Say it now**. The fallback in ADR-0034 (decision 11) then applies: sayings become plugs the hub turns on, and the routine runs on "turns on". The hub builds the contact sensor until your check says otherwise (#494).
 
 ## To stop or start over
 
