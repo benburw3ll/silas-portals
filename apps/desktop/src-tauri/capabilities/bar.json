@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "bar",
+  "description": "The command bar's window (#504) asks the shell for nothing: no command is granted. It talks to core with its own token, which holds only the commands scope, and asks for room or to close through its page's title.",
+  "windows": ["bar"],
+  "permissions": []
+}

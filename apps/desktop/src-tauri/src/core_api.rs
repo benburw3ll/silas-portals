@@ -147,7 +147,15 @@ impl Core {
             widgets: widgets(&v)?,
             dock: dock(&v["dock"]),
             scene: scene(&v["scene"]),
+            bar_keys: v["hotkeys"]["bar"].as_str().map(String::from),
         })
+    }
+
+    /// Tells core whether each hotkey registered (#504): "ok", or "taken" by another app.
+    pub fn report_hotkeys(&self, bar: &str, toggle: &str) -> Result<(), String> {
+        let body = json!({ "bar": bar, "toggle": toggle });
+        self.call("PUT", "/v1/layout/hotkeys/status", Some(&body), 200)
+            .map(|_| ())
     }
 
     /// Tells core the monitors there are now (logical pixels; keys are hashes, nothing else
@@ -218,6 +226,8 @@ pub struct Layout {
     pub widgets: Vec<WidgetLayout>,
     pub dock: Dock,
     pub scene: SceneSettings,
+    /// The command bar's keys (#504), as the global shortcut parses them; None from an older core.
+    pub bar_keys: Option<String>,
 }
 
 /// The desktop scene's settings (#387, apps/core/src/layout/settings.ts), as far as the shell

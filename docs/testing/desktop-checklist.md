@@ -47,6 +47,7 @@ apps\desktop\dist\SilasPortals.exe                                              
 1. **Alt+Tab, Win+Tab and the taskbar** show no widget. The hub, when open, is in all three like any app.
 2. **Click a widget:** it reacts, and stays below the windows around it.
 3. **Hotkey:** Win+Shift+W hides every widget, and again shows them, without taking the focus.
+   - **Command bar** (#504): its keys (the Settings page) open a small bar with the focus, centred on the monitor under the pointer and out of Alt+Tab and the taskbar; typing lists commands and Enter runs one; Escape, the keys again or a click elsewhere closes it. When another app holds the keys, the Settings page says "Taken by another app".
 4. **Tray:** a left-click opens the hub; the menu shows "Core: running", and Open hub, Show/hide widgets and Quit work. Quit closes everything, and `shell.log` says core exited with code 0.
 5. **Second launch:** starting the exe again opens the hub (or brings it forward) with the focus, and the second process exits.
 6. **Killed shell:** end `SilasPortals.exe` in Task Manager. Its `node.exe` (core) and `msedgewebview2.exe` processes are gone within a second.

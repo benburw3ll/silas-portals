@@ -143,7 +143,7 @@ The app is for one owner now. A second person later should mean packaging, not a
 ## Start and restart
 
 - **At login:** the shell starts itself, from `Silas Portals` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (its tray's "Start with Windows").
-- **Hotkey:** Win+Shift+W shows or hides every widget.
+- **Hotkeys:** Win+Shift+W shows or hides every widget; the command bar's keys (Super+Shift+Space unless changed on the hub's Settings page, which says when another app holds them) open the command bar (#504).
 - **Restart:** the tray's Quit, then start Silas Portals again. The shell restarts core by itself whenever core exits, so a crashed core comes back with every window. A plugin or setting change that says "restart the shell" means this. The tray's "Restart core" restarts only core; the windows stay and reconnect.
 - **Start it through Explorer, never as a child of a terminal:** from the Start menu, or from a shell with `explorer.exe "$env:LOCALAPPDATA\Programs\SilasPortals\SilasPortals.exe"`.
   - Don't use `Start-Process` or `& …\SilasPortals.exe` from a Claude session's Terminal panel tab. The shell then runs as a child of that tab, and it ends, taking core with it, when the tab is closed or the session that owns the tab shuts down.
