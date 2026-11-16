@@ -50,6 +50,8 @@ Twelve rules. They bind every new table and column from now on. Existing tables 
 
    Until the catalog exists, a new table's class is written in its plugin's README.
 
+   A sixth class, `activity` (where the owner is and what the owner is doing), is added by [0036](0036-what-silas-may-sense.md).
+
 **How tables change**
 
 9. **Migrations only add:** tables, columns and indexes. A new column is nullable or has a default.

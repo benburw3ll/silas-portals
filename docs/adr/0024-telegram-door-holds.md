@@ -42,6 +42,7 @@ Telegram is the everyday door to Silas (ADR-0022). ADR-0011 moved its poller int
   - a photo, GIF, video, audio or file: add a caption, and the caption goes to Silas as text;
   - a sticker, voice note, location or anything unknown: type it out instead.
 - An edited message with words gets one line saying edits aren't read; other edits, such as a live location moving, get nothing.
+- A shared location gets an answer while the sense that reads it is on: [0036](0036-what-silas-may-sense.md), decision 7.
 - A message that quotes another one reaches Silas with the quote.
 - An update core can't parse is skipped, and the offset still moves past it, so one bad update can't block the ones after it.
 - If handling an update fails, the owner gets one plain line saying something went wrong (only in the owner's chat), and polling carries on.
