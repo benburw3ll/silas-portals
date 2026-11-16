@@ -14,8 +14,8 @@ function fakeCore(status: { bar: 'ok' | 'taken' | null; toggle: 'ok' | 'taken' |
     new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
-    if (path === '/v1/layout/hotkeys' && init?.method === 'PATCH') {
-      hotkeys = JSON.parse(String(init.body)) as typeof hotkeys
+    if (path === '/v1/layout/hotkeys' && typeof init?.body === 'string') {
+      hotkeys = JSON.parse(init.body) as typeof hotkeys
       patches.push(hotkeys)
       return Promise.resolve(json({ hotkeys }))
     }
