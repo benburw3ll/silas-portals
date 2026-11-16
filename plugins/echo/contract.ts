@@ -12,6 +12,9 @@ export const Label = z.string().trim().min(1).max(40)
 /** A switch's id: the portal makes it, "sw-" and random letters. */
 export const SwitchId = z.string().regex(/^sw-[a-z]{8}$/)
 
+/** A network adapter's name, as the machine names it ("Example Adapter 1"). */
+export const AdapterName = z.string().min(1).max(256)
+
 /** One paired controller, as the hub lists it: its fabric's label and vendor id only. */
 export const Controller = z.object({
   label: z.string().max(32),
@@ -43,6 +46,15 @@ export const Status = z.object({
   switches: z.int().min(0),
   /** Why the bridge is failing, in one line ("Port 5540 is in use."). */
   cause: z.string().max(140).optional(),
+  /** The network adapters the bridge can be pinned to, and the owner's pin (ADR-0034 decision 9). */
+  network: z.object({
+    /** The adapters with an IPv6 link-local address, by name. */
+    adapters: z.array(AdapterName).max(32),
+    /** The pinned adapter; null for every adapter. */
+    pinned: AdapterName.nullable(),
+    /** The pinned adapter isn't there: the bridge stays stopped until it's back or another is picked. */
+    missing: z.boolean(),
+  }),
 })
 export type Status = z.output<typeof Status>
 
@@ -125,6 +137,22 @@ export const forgetPairing = defineAction({
   description:
     "Forgets every paired controller and makes a new pairing code: the Echo has to pair again. The owner's button only.",
   input: z.object({}),
+  output: Status,
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
+export const setAdapter = defineAction({
+  name: 'echo.setAdapter',
+  label: 'Pin the bridge to an adapter',
+  description:
+    "Pins the Echo bridge to one network adapter (mDNS and the Matter socket both), or to every adapter with null, and restarts the bridge. The owner's pick only.",
+  input: z.object({
+    adapter: AdapterName.nullable().describe(
+      'An adapter from echo.status, or null for every adapter.',
+    ),
+  }),
   output: Status,
   mutates: true,
   tool: false,

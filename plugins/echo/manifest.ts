@@ -18,6 +18,7 @@ export const manifest = defineManifest({
       'echo.status': 'never',
       'echo.pair': 'never',
       'echo.forgetPairing': 'never',
+      'echo.setAdapter': 'never',
     },
   }),
   // Off until ADR-0034's conditions all hold (docs/security/echo-bridge.md): the owner switches it
