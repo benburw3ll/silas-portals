@@ -33,8 +33,9 @@ import { actionSchemas } from './tools.ts'
 /**
  * Ids for core's own names ("core.backup"), the v0.1 bridge ("legacy.<tool>") and the assistant
  * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
- * (ADR-0016), so "anthropic" is reserved too: core's Claude keys live under it. "ai" holds core's
- * AI settings (the caps). "masters" holds the owner's values for the portal masters (ADR-0025).
+ * (ADR-0016), so "anthropic" and "groq" are reserved too: core's Claude and Groq keys live under
+ * them. "ai" holds core's AI settings (the caps). "masters" holds the owner's values for the
+ * portal masters (ADR-0025).
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',
@@ -42,6 +43,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'assistant',
   'telegram',
   'anthropic',
+  'groq',
   'ai',
   'masters',
 ])
@@ -57,6 +59,7 @@ export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'day',
   'proposals',
   'automations',
+  'finding',
 ])
 
 /**
