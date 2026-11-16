@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "db:generate": "drizzle-kit generate",
-    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "@silas/sdk": "workspace:*",
