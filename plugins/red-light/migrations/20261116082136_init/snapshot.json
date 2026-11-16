@@ -2,7 +2,9 @@
   "version": "7",
   "dialect": "sqlite",
   "id": "d58995a9-6f66-4d6d-8777-040244cdbc73",
-  "prevIds": ["00000000-0000-0000-0000-000000000000"],
+  "prevIds": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
   "ddl": [
     {
       "name": "red_light_runs",
@@ -125,7 +127,10 @@
     {
       "table": "red_light_runs",
       "name": "red_light_runs_pk",
-      "columns": ["nudge", "day"],
+      "columns": [
+        "nudge",
+        "day"
+      ],
       "nameExplicit": false,
       "entityType": "pks"
     }
