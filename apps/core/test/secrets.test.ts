@@ -193,6 +193,20 @@ describe('a replace write (condition 7)', () => {
     expect(masked(shared, unnamed, sameShortName)).toBe('[secret] [secret] [secret]')
   })
 
+  it('keeps values masked while they wait behind a replace of the same name', async () => {
+    const echo = pluginSecrets(store, 'echo')
+    const [a, b, c] = [state(), state(), state()]
+    const seen: string[] = []
+    await Promise.all([
+      echo.set('matter-state', a, { replace: true }).then(() => seen.push(masked(b, c))),
+      echo.set('matter-state', b, { replace: true }),
+      echo.set('matter-state', c),
+    ])
+    expect(seen).toEqual(['[secret] [secret]'])
+    expect(masked(c)).toBe('[secret]')
+    expect(await echo.get('matter-state')).toBe(c)
+  })
+
   it('keeps the stored value masked when the write fails', async () => {
     const echo = pluginSecrets(store, 'echo')
     const [stored, next] = [state(), state()]

@@ -40,8 +40,10 @@ export class SecretStore {
   readonly #scrubber: Scrubber
   /** Per-name queue, so rotations of one secret never interleave. */
   readonly #locks = new Map<string, Promise<unknown>>()
-  /** Per-name queue of writes, so a replace's forget never follows another write of the name. */
+  /** Per-name queue of writes and deletes, so a replace's forget never follows another write. */
   readonly #writes = new Map<string, Promise<unknown>>()
+  /** Values of each name whose `set` was called and hasn't finished: a replace keeps them masked. */
+  readonly #waiting = new Map<string, string[]>()
 
   private constructor(db: Db, key: Buffer, scrubber: Scrubber) {
     this.#db = db
@@ -83,28 +85,45 @@ export class SecretStore {
    */
   async set(name: string, value: string, options: SetOptions = {}): Promise<void> {
     checkName(name)
-    // Masked from the call on, as before writes were queued.
+    // Masked from the call on, and kept while it waits behind other writes of the name.
     this.#scrubber.add(value, name)
-    await inTurn(this.#writes, name, async () => {
-      // Again in turn: a replace of this name that ran meanwhile forgot it.
-      this.#scrubber.add(value, name)
-      const sealed = seal(this.#key, name, value)
-      const row = { name, ...sealed, updatedAt: new Date().toISOString() }
-      await this.#db.orm
-        .insert(secrets)
-        .values(row)
-        .onConflictDoUpdate({ target: secrets.name, set: { ...sealed, updatedAt: row.updatedAt } })
-      if (options.replace === true) this.#scrubber.keepOnly(name, value)
-    })
+    const waiting = this.#waiting.get(name) ?? []
+    this.#waiting.set(name, [...waiting, value])
+    try {
+      await inTurn(this.#writes, name, async () => {
+        const sealed = seal(this.#key, name, value)
+        const row = { name, ...sealed, updatedAt: new Date().toISOString() }
+        await this.#db.orm
+          .insert(secrets)
+          .values(row)
+          .onConflictDoUpdate({
+            target: secrets.name,
+            set: { ...sealed, updatedAt: row.updatedAt },
+          })
+        if (options.replace !== true) return
+        // In one step, so no log line runs between: forget the earlier values, then mask again
+        // the ones still waiting to be written (this one among them).
+        this.#scrubber.keepOnly(name, value)
+        for (const v of this.#waiting.get(name) ?? []) this.#scrubber.add(v, name)
+      })
+    } finally {
+      const left = [...(this.#waiting.get(name) ?? [])]
+      left.splice(left.indexOf(value), 1)
+      if (left.length > 0) this.#waiting.set(name, left)
+      else this.#waiting.delete(name)
+    }
   }
 
   async delete(name: string): Promise<boolean> {
     checkName(name)
-    const deleted = await this.#db.orm
-      .delete(secrets)
-      .where(eq(secrets.name, name))
-      .returning({ name: secrets.name })
-    return deleted.length > 0
+    // In turn with the writes, so a delete called after a set lands after it.
+    return inTurn(this.#writes, name, async () => {
+      const deleted = await this.#db.orm
+        .delete(secrets)
+        .where(eq(secrets.name, name))
+        .returning({ name: secrets.name })
+      return deleted.length > 0
+    })
   }
 
   /** Names and update times only; values never leave the store this way. */
