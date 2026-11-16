@@ -1,6 +1,7 @@
 // Red Light's widget (#491): the score, the week's string of lights, and while a light is red the
 // timer and the puzzle. It never ends a lock and has no Not today: giving up lives in Telegram and
 // the hub. Portals appear only by glyph and title, never by name or goal.
+import { CoreError } from '@silas/sdk/client'
 import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -16,7 +17,7 @@ import {
 import { useEffect, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { hint, score, updated, type Bulb, type Score } from '../contract.ts'
-import { elapsedMinutes, scoreLine } from '../line.ts'
+import { duration, elapsedMinutes, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145). */
@@ -44,8 +45,12 @@ function useLockNudges(): readonly LockNudge[] | null {
         (v) => {
           if (live) setList(v.nudges.filter((n) => n.lock))
         },
-        () => {
-          if (live) setList(null)
+        (err: unknown) => {
+          // No list for this widget (no route yet, or refused): the timer only. A blip keeps the
+          // last list.
+          if (live && err instanceof CoreError && err.status >= 400 && err.status < 500) {
+            setList(null)
+          }
         },
       )
     }
@@ -81,11 +86,6 @@ const BULB_COLOUR: Record<Bulb, string> = {
   grey: 'var(--wb-track)',
 }
 
-const duration = (minutes: number) =>
-  minutes < 60
-    ? `${String(minutes)} min`
-    : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, '0')} min`
-
 const fastest = (seconds: number | null) =>
   seconds === null
     ? '--'
@@ -109,12 +109,14 @@ function RedCard({
   candidates,
   onHint,
   hinting,
+  failed,
 }: {
   red: NonNullable<Score['red']>
   now: Date
   candidates: readonly LockNudge[] | null
   onHint: () => void
   hinting: boolean
+  failed: boolean
 }) {
   // With one lock nudge on, or no list, there is nothing to guess: the timer only.
   const guess = candidates !== null && candidates.length > 1
@@ -131,6 +133,7 @@ function RedCard({
               Hint
             </Button>
           )}
+          {failed && <span style={muted}>The hint didn’t come. Try again.</span>}
         </div>
       )}
       {guess && red.hinted && revealed.length > 0 && (
@@ -163,6 +166,7 @@ function Week({ s }: { s: Score }) {
           />
           {b.spark && (
             <span
+              role="img"
               aria-label="fixed without a hint"
               style={{ position: 'absolute', top: -6, right: -6, color: 'var(--wb-text)' }}
             >
@@ -188,9 +192,13 @@ export default function Widget() {
   const line = s === undefined ? null : scoreLine(s, now)
   const compact: CompactLine = offline
     ? { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
-    : line === null || empty
-      ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
-      : { value: line.value, tone: line.tone }
+    : line === null
+      ? q.isError
+        ? { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+        : { value: '--' }
+      : empty
+        ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
+        : { value: line.value, tone: line.tone }
   // The puzzle's candidates, one per portal; the next deadline's clock time, never its name.
   const candidates =
     lockNudges === null
@@ -200,6 +208,7 @@ export default function Widget() {
     .map((n) => (n.nextStart === null ? NaN : Date.parse(n.nextStart)))
     .filter((t) => t > now.getTime())
     .sort((a, b) => a - b)[0]
+  const soon = next !== undefined && next - now.getTime() <= SOON_MS
   const clock = new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
@@ -220,7 +229,7 @@ export default function Widget() {
         />
       }
     >
-      {s !== undefined && !empty && (
+      {s !== undefined && (
         <div style={{ display: 'grid', gap: 10 }}>
           {s.red !== null && (
             <RedCard
@@ -231,37 +240,48 @@ export default function Widget() {
                 giveHint.mutate({})
               }}
               hinting={giveHint.isPending}
+              failed={giveHint.isError}
             />
           )}
           {s.red === null && next !== undefined && (
             <p style={{ ...row, margin: 0 }} data-next="">
               <span
-                data-soon={next - now.getTime() <= SOON_MS ? '' : undefined}
+                data-soon={soon ? '' : undefined}
                 style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: 5,
-                  border: `2px solid ${next - now.getTime() <= SOON_MS ? 'var(--wb-tone-warn)' : 'var(--wb-track)'}`,
+                  width: 14,
+                  height: 14,
+                  borderRadius: 7,
+                  border: `3px solid ${soon ? 'var(--wb-tone-warn)' : 'var(--wb-track)'}`,
                 }}
               />
               Next at {clock.format(next)}
+              {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
             </p>
           )}
-          <div style={{ ...row, justifyContent: 'space-between' }}>
-            <Stat label="Dodged" value={s.dodged} sub="this week" />
-            <Stat
-              label="Red minutes"
-              value={s.redMinutes}
-              sub={`last week ${String(s.lastWeekRedMinutes)}`}
-            />
-          </div>
-          <p style={muted}>
-            Fixed {s.fixed} · Gave up {s.gaveUp} · Fastest fix {fastest(s.fastestFixSeconds)}
-          </p>
-          <Week s={s} />
-          <p style={muted}>Clean weeks: {s.cleanWeeks}</p>
+          {!empty && <Numbers s={s} />}
         </div>
       )}
     </WidgetFrame>
+  )
+}
+
+/** The week's numbers, its string of lights and the clean weeks. */
+function Numbers({ s }: { s: Score }) {
+  return (
+    <>
+      <div style={{ ...row, justifyContent: 'space-between' }}>
+        <Stat label="Dodged" value={s.dodged} sub="this week" />
+        <Stat
+          label="Red minutes"
+          value={s.redMinutes}
+          sub={`last week ${String(s.lastWeekRedMinutes)}`}
+        />
+      </div>
+      <p style={muted}>
+        Fixed {s.fixed} · Gave up {s.gaveUp} · Fastest fix {fastest(s.fastestFixSeconds)}
+      </p>
+      <Week s={s} />
+      <p style={muted}>Clean weeks: {s.cleanWeeks}</p>
+    </>
   )
 }

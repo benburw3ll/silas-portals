@@ -7,10 +7,16 @@ import type { Score } from './contract.ts'
 export const elapsedMinutes = (since: string, now: Date): number =>
   Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / 60_000))
 
+/** "12 min", or "1 h 05 min" from an hour. */
+export const duration = (minutes: number): string =>
+  minutes < 60
+    ? `${String(minutes)} min`
+    : `${String(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, '0')} min`
+
 /** "Red light · 12 min" while a light is red, else "3 dodged · 14 red min". */
 export function scoreLine(s: Score, now: Date): { value: string; tone: GlanceTone } {
   if (s.red !== null) {
-    return { value: `Red light · ${String(elapsedMinutes(s.red.since, now))} min`, tone: 'warn' }
+    return { value: `Red light · ${duration(elapsedMinutes(s.red.since, now))}`, tone: 'warn' }
   }
   return {
     value: `${String(s.dodged)} dodged · ${String(s.redMinutes)} red min`,

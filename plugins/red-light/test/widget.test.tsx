@@ -63,8 +63,10 @@ afterEach(() => {
 /** The widget on MockCore; `nudges` answers GET /v1/nudges, or it 404s as before #145's route. */
 function show(s: () => Score, nudges?: object[], compact = false) {
   const mock = new MockCore().handle(score, s)
+  const asked = { nudges: 0 }
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.pathname === '/v1/nudges') asked.nudges++
     if (nudges !== undefined && url.pathname === '/v1/nudges') {
       return new Response(JSON.stringify({ nudges }), {
         status: 200,
@@ -88,7 +90,7 @@ function show(s: () => Score, nudges?: object[], compact = false) {
       )
     : createElement(Widget)
   const view = render(createElement(CoreProvider, { client, children: widget }))
-  return { mock, view }
+  return { mock, view, asked }
 }
 
 describe('the Red Light widget', () => {
@@ -115,11 +117,15 @@ describe('the Red Light widget', () => {
 
   it('with one lock nudge on, or no nudge list yet, shows only the timer', async () => {
     for (const nudges of [[TWO[0] as object], undefined]) {
-      const { view } = show(() => base({ red: RED }), nudges)
+      const { view, asked } = show(() => base({ red: RED }), nudges)
       await screen.findByText('A light is red')
       screen.getByText('12 min')
+      // The list (or its 404) has come back and been drawn before anything is asserted.
+      await waitFor(() => {
+        expect(asked.nudges).toBe(1)
+      })
       await act(async () => {
-        await Promise.resolve()
+        await new Promise((r) => setTimeout(r, 20))
       })
       expect(view.container.querySelectorAll('[data-candidate]')).toHaveLength(0)
       expect(screen.queryByRole('button', { name: 'Hint' })).toBeNull()
@@ -161,7 +167,17 @@ describe('the Red Light widget', () => {
       expect(view.container.querySelector('[data-next]')?.textContent).toMatch(/^Next at /)
     })
     expect(view.container.querySelector('[data-soon]')).not.toBeNull()
+    expect(view.container.querySelector('[data-next]')?.textContent).toMatch(/ · in 20 min$/)
     expect(screen.queryByText(/goal|Example Portal/)).toBeNull()
+    cleanup()
+    client?.close()
+    // 45 minutes ahead: the time, with no ring yet.
+    const later = new Date(NOW.getTime() + 45 * 60_000).toISOString()
+    const second = show(() => base(), [nudge('example-portal', 'scale', 'Example Portal', later)])
+    await waitFor(() => {
+      expect(second.view.container.querySelector('[data-next]')).not.toBeNull()
+    })
+    expect(second.view.container.querySelector('[data-soon]')).toBeNull()
   })
 
   it('reads "Red light · 12 min" in warn while locked, else the dodged and red minutes', async () => {
