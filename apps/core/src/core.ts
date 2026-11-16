@@ -199,6 +199,7 @@ async function startLocked(
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
+  let switchedOn: ReadonlySet<string>
   let registry: PluginRegistry
   let pluginIds: string[]
   let masterKey: Buffer
@@ -207,7 +208,13 @@ async function startLocked(
     // Only the portals switched on in this home run (#201). An off one's migrations wait too:
     // its tables stay as they are until it's switched on, and that start migrates them.
     switches = new PortalSwitches(db, compiled, config.devPlugins)
-    const on = await switches.on()
+    // Read once: the registry and the services (ADR-0034) follow the same switches.
+    const states = await switches.list()
+    const onIds = new Set(states.filter((s) => s.on).map((s) => s.id))
+    const on = compiled.filter((p) => onIds.has(p.manifest.id))
+    // A service starts only for a portal the home's own switch turned on, never one
+    // SILAS_DEV_PLUGINS alone did.
+    switchedOn = new Set(states.filter((s) => s.chosen === true).map((s) => s.id))
     registry = new PluginRegistry(
       on,
       compiled.filter((p) => !on.includes(p)),
@@ -600,11 +607,8 @@ async function startLocked(
   })
 
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
-  // turned on, never one SILAS_DEV_PLUGINS alone did. Not awaited: a slow or failing start never
-  // holds core up, and one that throws leaves its portal failing.
-  const switchedOn = new Set(
-    (await switches.list()).filter((s) => s.chosen === true).map((s) => s.id),
-  )
+  // turned on. Not awaited: a slow or failing start never holds core up, and one that throws
+  // leaves its portal failing.
   const servicesStarted = plugins.startServices(switchedOn)
 
   let stopping: Promise<void> | undefined

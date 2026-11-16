@@ -6,23 +6,39 @@
 // is logged with the plugin's id and the error's name, the portal reports failing (an
 // ActionError's message is the cause), and core keeps running.
 //
-// The context carries a job's cause, not the owner's: nothing a service does stands in for the
-// owner's click, so an `ask` write it calls answers `needs_ok`, and it gets no AI. A service is
-// a listener on the network, so `pnpm check` refuses one in a portal not on SERVICE_PORTALS.
+// The context carries a job's cause, one step deep ("service:<id>"), never the owner's: nothing
+// a service does stands in for the owner's click, so a write it calls answers `needs_ok`, and
+// neither it nor what it calls gets AI. A service is a listener on the network, so `pnpm check`
+// and core refuse one in a portal not on SERVICE_PORTALS.
 import type { PluginContext } from './context.ts'
 
 /** How long core waits for every service's `stop()` together before closing the database. */
 export const SERVICE_STOP_TIMEOUT_MS = 2_000
 
+/** A portal allowed a service, and the ADR that allows it. */
+export interface ServicePortal {
+  readonly id: string
+  readonly adr: string
+}
+
 /**
- * The portals that may have a service, each with the ADR that allows it. A new one needs its
- * own ADR first: a service is how a portal listens on the network (ADR-0034, decision 4).
+ * The portals that may have a service. A new one needs its own ADR first: a service is how a
+ * portal listens on the network (ADR-0034, decision 4). Frozen, so no code can add to it.
  */
-export const SERVICE_PORTALS: ReadonlyMap<string, string> = new Map([['echo', 'ADR-0034']])
+export const SERVICE_PORTALS: readonly ServicePortal[] = Object.freeze([
+  Object.freeze({ id: 'echo', adr: 'ADR-0034' }),
+])
+
+/** Whether a portal may have a service (SERVICE_PORTALS). */
+export const mayRunService = (id: string): boolean => SERVICE_PORTALS.some((p) => p.id === id)
 
 /** What a started service hands back. Core calls `stop()` once, when core stops. */
 export interface ServiceHandle {
-  /** Ends the service: every socket it opened is closed when this settles. */
+  /**
+   * Ends the service: every socket it opened is closed when this settles. The context's signal
+   * is already aborted by then, so `ctx.call` and `ctx.loopback` refuse; `ctx.secrets` and
+   * `ctx.db` still write, so the last state lands before the database closes.
+   */
   stop: () => Promise<void> | void
 }
 

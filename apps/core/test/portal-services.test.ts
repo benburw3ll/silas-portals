@@ -33,7 +33,14 @@ const flip = defineAction({
   mutates: true,
 })
 
-/** Another portal with a write that ships `may: ask`. */
+const peek = defineAction({
+  name: 'zorbulon.peek',
+  description: 'Asks for AI for the service tests, and says whether core refused it.',
+  input: z.object({}),
+  output: z.object({ refused: z.boolean() }),
+})
+
+/** Another portal with a write that ships `may: ask`, and a read that asks for AI. */
 const zorbulon = definePlugin({
   manifest: defineManifest({
     id: 'zorbulon',
@@ -43,7 +50,17 @@ const zorbulon = definePlugin({
     apiVersion: SDK_API_VERSION,
     master: defineMaster({ may: { 'zorbulon.flip': 'ask' } }),
   }),
-  actions: [{ contract: flip, run: () => Promise.resolve({ flipped: true }) }],
+  actions: [
+    { contract: flip, run: () => Promise.resolve({ flipped: true }) },
+    {
+      contract: peek,
+      run: (_input, ctx) =>
+        ctx.ai.ask({ prompt: 'Zorbulon?' } as never).then(
+          () => ({ refused: false }),
+          (err: unknown) => ({ refused: (err as { code?: unknown }).code === 'no_ai' }),
+        ),
+    },
+  ],
 })
 
 /** A portal with this service, under an id SERVICE_PORTALS allows unless told otherwise. */
@@ -56,7 +73,7 @@ const portal = (service: PortalService, id = 'echo', devOnly = false): PluginDef
       description: 'A test portal with a service.',
       apiVersion: SDK_API_VERSION,
       devOnly,
-      ...(id === 'echo' ? { uses: ['zorbulon.flip'] } : {}),
+      ...(id === 'echo' ? { uses: ['zorbulon.flip', 'zorbulon.peek'] } : {}),
     }),
     status: () => ({ state: 'ready' }),
     service,
@@ -97,6 +114,9 @@ describe('PluginHost services', () => {
     await expect(seen?.ai.ask({ prompt: 'Zorbulon?' } as never)).rejects.toMatchObject({
       code: 'no_ai',
     })
+    // Nor one call down: the read it calls gets no AI either.
+    expect(await seen?.call('zorbulon.peek', {})).toEqual({ refused: true })
+    expect(await host.call('zorbulon.peek', {})).toEqual({ ok: true, output: { refused: false } })
     expect(host.serviceStatus('echo')).toBeNull()
     await host.stopServices()
   })
@@ -256,6 +276,9 @@ describe('core and portal services', () => {
       state: 'failing',
       cause: SERVICE_BROKEN_CAUSE,
     })
-    expect(core.port).toBeGreaterThan(0)
+    expect(await core.plugins.call('zorbulon.flip', {})).toEqual({
+      ok: true,
+      output: { flipped: true },
+    })
   })
 })

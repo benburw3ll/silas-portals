@@ -7,7 +7,7 @@ import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
-import { SERVICE_PORTALS } from '../../packages/sdk/src/service.ts'
+import { mayRunService } from '../../packages/sdk/src/service.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
@@ -504,7 +504,7 @@ export function scenePresenceProblems(def: LoadedPlugin): string[] {
 export function serviceProblems(def: LoadedPlugin): string[] {
   if (def.service === undefined || def.service === null) return []
   const id = String(def.manifest?.id)
-  if (SERVICE_PORTALS.has(id)) return []
+  if (mayRunService(id)) return []
   return [
     `definePlugin() has a \`service\`, but "${id}" is not on SERVICE_PORTALS (packages/sdk/src/service.ts): a service listens on the network, so a new one needs its own ADR first (ADR-0034)`,
   ]

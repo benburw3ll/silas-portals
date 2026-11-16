@@ -9,7 +9,7 @@ import {
   failing,
   needsSetup,
   ownerOf,
-  SERVICE_PORTALS,
+  mayRunService,
   SERVICE_STOP_TIMEOUT_MS,
   type ActionImpl,
   type EventContract,
@@ -693,8 +693,9 @@ export class PluginHost {
   }
 
   /**
-   * Starts each running portal's service (ADR-0034), once, with a job's cause and no AI, so
-   * nothing it does stands in for the owner's click. Only a portal on SERVICE_PORTALS whose id is
+   * Starts each running portal's service (ADR-0034), once, with a job's cause one step deep
+   * ("service:<id>") and no AI, so nothing it does or calls stands in for the owner's click or
+   * gets AI, however far down. Only a portal on SERVICE_PORTALS whose id is
    * in `switchedOn` (the home's own switch, never SILAS_DEV_PLUGINS alone) starts; an off portal
    * isn't in the registry at all. A start that throws is logged with the plugin's id and the
    * error's name and leaves the portal failing. Settles when every start has; never rejects, so
@@ -706,7 +707,7 @@ export class PluginHost {
       const { service, manifest } = plugin
       if (service === null) continue
       const id = manifest.id
-      if (!SERVICE_PORTALS.has(id)) {
+      if (!mayRunService(id)) {
         this.#log.error({ plugin: id }, 'portal service refused: its portal may not listen')
         this.#serviceStates.set(id, failing(SERVICE_BROKEN_CAUSE))
         continue
@@ -717,7 +718,8 @@ export class PluginHost {
         continue
       }
       const signal = this.#servicesStopping.signal
-      const base = this.context(id, signal, undefined, freshCause('job'))
+      const cause: Cause = { ...freshCause('job'), chain: [`service:${id}`] }
+      const base = this.context(id, signal, undefined, cause)
       const ctx: PluginContext = {
         ...base,
         ai: noAi(base.ai, 'A portal service runs without AI (ADR-0034).'),
