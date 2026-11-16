@@ -140,6 +140,8 @@ export default function EchoWidget() {
   const choices = list.data?.choices ?? []
   const on = list.data?.on ?? {}
   const onCount = choices.filter((c) => on[c.id] === true).length
+  // The pinned adapter while the bridge can't use it: "Try again" picks it again once it's back.
+  const missingPin = data?.network.missing === true ? data.network.pinned : null
   const labelOk = Label.safeParse(label).success
   const closes =
     data?.pairing === undefined
@@ -254,8 +256,9 @@ export default function EchoWidget() {
           <p style={line}>{data.cause ?? "The bridge isn't working."}</p>
         ) : data.network.missing ? (
           <p style={line}>
-            The bridge is off: the network adapter it&apos;s pinned to isn&apos;t here. Pick another
-            under Network.
+            The bridge is off: the network adapter it&apos;s pinned to isn&apos;t here, or
+            wasn&apos;t when it started. Pick another under Network, or try again once it&apos;s
+            back.
           </p>
         ) : (
           <p style={line}>
@@ -277,18 +280,30 @@ export default function EchoWidget() {
             }}
           >
             <option value="">Every adapter</option>
-            {data.network.missing && data.network.pinned !== null ? (
-              <option value={data.network.pinned}>{`${data.network.pinned} (missing)`}</option>
-            ) : null}
-            {data.network.adapters.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
+            {missingPin === null ? null : (
+              <option value={missingPin}>{`${missingPin} (missing)`}</option>
+            )}
+            {data.network.adapters
+              .filter((a) => a !== missingPin)
+              .map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
           </select>
           <p style={{ ...line, marginTop: 8 }}>
             The adapter the Echo finds the bridge on. Changing it restarts the bridge.
           </p>
+          {missingPin === null ? null : (
+            <Button
+              disabled={pin.isPending || offline}
+              onClick={() => {
+                pin.mutate({ adapter: missingPin })
+              }}
+            >
+              Try again
+            </Button>
+          )}
         </Card>
       )}
       {failed == null ? null : (

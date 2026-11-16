@@ -199,9 +199,23 @@ describe('the Echo widget', () => {
       state: 'stopped',
       network: { adapters: ['Example Adapter 1'], pinned: 'Example Adapter 2', missing: true },
     }
-    show(new MockCore().handle(status, () => gone).handle(switches, () => list({})))
+    const again = new MockCore()
+      .handle(status, () => gone)
+      .handle(switches, () => list({}))
+      .handle(setAdapter, () => gone)
+    show(again)
     await screen.findByText(/pinned to isn't here/)
-    expect(screen.getByRole('option', { name: 'Example Adapter 2 (missing)' })).toBeTruthy()
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Every adapter',
+      'Example Adapter 2 (missing)',
+      'Example Adapter 1',
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => {
+      expect(again.calls.find((c) => c.action === setAdapter.name)?.input).toEqual({
+        adapter: 'Example Adapter 2',
+      })
+    })
   })
 
   it('says why the bridge is failing', async () => {

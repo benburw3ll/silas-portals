@@ -182,19 +182,24 @@ describe('pinning the bridge to an adapter', () => {
     }
     const start = () => plugin.service?.start(ctx, new AbortController().signal)
 
-    it("saves the owner's pick, refuses an adapter with no link-local address, and binds the bridge to the pick", async () => {
+    it("saves the owner's pick, refuses an adapter it can't pin, and binds the bridge to the pick", async () => {
       await expect(call(setAdapter, { adapter: 'Example Adapter 3' })).rejects.toMatchObject({
         code: 'unknown_adapter',
       })
       const picked = await call(setAdapter, { adapter: ONE })
       expect(picked.network).toEqual({ adapters: [ONE, TWO], pinned: ONE, missing: false })
-      const handle = await start()
+      // A pick made while core's start runs waits for it: never two bridges at once.
+      const starting = start()
+      const during = call(setAdapter, { adapter: ONE })
+      const handle = await starting
+      await during
       try {
         const address = pinOf(ONE, adapters)?.address
         const mdns = sockets.made.filter((o) => o.listeningPort === MDNS_PORT)
         const others = sockets.made.filter((o) => o.listeningPort !== MDNS_PORT)
-        expect(mdns.length > 0 && others.length > 0).toBe(true)
-        expect(mdns.every((o) => o.netInterface === ONE)).toBe(true)
+        expect(others).toHaveLength(2)
+        expect(sockets.matter).toEqual({ open: 1, most: 1 })
+        expect(mdns.length > 0 && mdns.every((o) => o.netInterface === ONE)).toBe(true)
         expect(others.every((o) => o.listeningAddress === address)).toBe(true)
 
         // Two picks at once: two restarts, one at a time, each closing the old Matter socket
@@ -215,23 +220,31 @@ describe('pinning the bridge to an adapter', () => {
       expect(sockets.matter.open).toBe(0)
     }, 60_000)
 
-    it('keeps the bridge stopped when the pinned adapter is gone, never on every adapter', async () => {
+    it('keeps the bridge stopped while the pinned adapter is gone, never on every adapter', async () => {
       await call(setAdapter, { adapter: TWO })
       adapters = { [ONE]: ADAPTERS[ONE] }
       sockets.made.length = 0
       logged.length = 0
       const handle = await start()
+      const matterSockets = () => sockets.made.filter((o) => o.listeningPort !== MDNS_PORT)
       try {
         expect(sockets.made).toEqual([])
         const now = await call(status, {})
         expect(now).toMatchObject({ state: 'stopped', network: { pinned: TWO, missing: true } })
         expect(await plugin.status?.(ctx)).toEqual({ state: 'needs-setup', step: MISSING_STEP })
+        // It comes back: still stopped and missing until the owner tries again, then pinned.
+        adapters = ADAPTERS
+        expect((await call(status, {})).network.missing).toBe(true)
+        const again = await call(setAdapter, { adapter: TWO })
+        expect(again).toMatchObject({ state: 'needs-setup', network: { missing: false } })
+        const address = pinOf(TWO, adapters)?.address
+        expect(matterSockets().every((o) => o.listeningAddress === address)).toBe(true)
+        // Unpinning goes back to every adapter.
+        await call(setAdapter, { adapter: null })
+        expect(matterSockets().at(-1)?.listeningAddress).toBeUndefined()
         expect(logged.some((l) => l.includes('pinned adapter missing'))).toBe(true)
         // Counts only: no adapter's name or address in any line.
         expect(logged.join('\n')).not.toMatch(/Example Adapter|fe80|2001:db8/)
-        // Unpinning goes back to every adapter.
-        await call(setAdapter, { adapter: null })
-        expect((await call(status, {})).state).toBe('needs-setup')
       } finally {
         await handle?.stop()
       }
