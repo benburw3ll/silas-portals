@@ -104,6 +104,8 @@ describe('PluginRegistry', () => {
     ],
     ['a duplicate job', [plugin('a', { jobs: [job('a.x'), job('a.x')] })], /twice/],
     ["one of core's Telegram commands", [plugin('a', { commands: [cmd('help')] })], /core's own/],
+    ["core's /finding command", [plugin('a', { commands: [cmd('finding')] })], /core's own/],
+    ["the id core's Groq keys live under", [plugin('groq')], /reserved/],
     ['a duplicate command', [plugin('a', { commands: [cmd('x'), cmd('x')] })], /twice/],
     [
       "another plugin's command",
