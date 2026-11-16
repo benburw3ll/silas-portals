@@ -6,10 +6,20 @@
 /** A secret's name within its plugin: lowercase words joined by "." or "-", like "tokens". */
 export const SECRET_NAME = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/
 
+/** How `set` treats the secret's earlier values. */
+export interface SecretSetOptions {
+  /**
+   * Core's log scrubber forgets this secret's earlier values and masks only the new one. For
+   * state a portal rewrites often (a bridge's commissioning state), so the scrubber doesn't grow
+   * with every write. Never for tokens: without it, every earlier value stays masked.
+   */
+  replace?: boolean
+}
+
 export interface PluginSecrets {
   get(name: string): Promise<string | null>
   has(name: string): Promise<boolean>
-  set(name: string, value: string): Promise<void>
+  set(name: string, value: string, options?: SecretSetOptions): Promise<void>
   /** True if there was one. */
   delete(name: string): Promise<boolean>
   /**

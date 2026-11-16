@@ -17,12 +17,13 @@ const quiet = fakeContext().ctx.log
 /** ctx.secrets over a map, whose next write fails when told. */
 function flaky() {
   const map = new Map<string, string>()
-  const control = { failNext: false, sets: 0 }
+  const control = { failNext: false, sets: 0, replace: false }
   const secrets: PluginSecrets = {
     ...fakeContext({ secrets: map }).ctx.secrets,
     get: (n) => Promise.resolve(map.get(n) ?? null),
-    set: (n, v) => {
+    set: (n, v, options) => {
       control.sets++
+      control.replace = options?.replace === true
       if (control.failNext) {
         control.failNext = false
         return Promise.reject(new Error('Zorbulon write failure'))
@@ -42,11 +43,13 @@ describe('the state in ctx.secrets', () => {
     vi.useRealTimers()
   })
 
-  it('stores the whole state base64-wrapped, and reads it back', async () => {
-    const { map, secrets } = flaky()
+  it('stores the whole state base64-wrapped as a replace, and reads it back', async () => {
+    const { map, control, secrets } = flaky()
     const driver = await SecretsStorageDriver.open({ secrets, log: quiet, now: () => Date.now() })
     driver.set(['root', 'basic'], 'nodeLabel', 'Switch A')
     await driver.flush()
+    // A replace: core's scrubber keeps only the latest state (condition 7).
+    expect(control.replace).toBe(true)
     const raw = map.get(STATE_SECRET) ?? ''
     expect(raw).toMatch(/^[A-Za-z0-9+/]+=*$/)
     expect(raw).not.toContain('Switch A')
