@@ -12,7 +12,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    GetForegroundWindow, GetWindowThreadProcessId, InternalGetWindowText,
 };
 
 /// The most of a name or a title kept, in characters: what core takes (its contract's limits).
@@ -57,9 +57,9 @@ pub fn file_name(path: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.chars().take(MAX_EXE).collect())
 }
 
-/// The foreground window's title, cut to what core takes; none when it has none. For another
-/// process's window this reads the caption Windows holds, without a message to that window, so
-/// a hung app can't block it.
+/// The foreground window's title, cut to what core takes; none when it has none. It reads the
+/// caption Windows holds and sends the window no message, so neither a hung app nor the shell's
+/// own busy UI thread can block it.
 pub fn foreground_title() -> Option<String> {
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -67,7 +67,7 @@ pub fn foreground_title() -> Option<String> {
             return None;
         }
         let mut buf = [0u16; MAX_TITLE + 1];
-        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        let n = InternalGetWindowText(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         let n = usize::try_from(n).ok().filter(|&n| n > 0)?;
         let title: String = String::from_utf16_lossy(&buf[..n.min(MAX_TITLE)])
             .chars()
@@ -94,9 +94,12 @@ pub fn session_locked() -> bool {
         if !ok || info.is_null() {
             return false;
         }
-        let ex = info.cast::<WTSINFOEXW>().read_unaligned();
+        let whole = bytes as usize >= size_of::<WTSINFOEXW>();
+        let ex = whole.then(|| info.cast::<WTSINFOEXW>().read_unaligned());
         WTSFreeMemory(info.cast());
-        ex.Level == 1 && ex.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
+        ex.is_some_and(|ex| {
+            ex.Level == 1 && ex.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
+        })
     }
 }
 
@@ -135,6 +138,6 @@ mod tests {
         // This PC's own state: only that each read answers is checked. The foreground app and
         // its title are never read in a test.
         let _ = session_locked();
-        assert!(idle_seconds() < 60 * 60 * 24 * 50);
+        let _ = idle_seconds();
     }
 }

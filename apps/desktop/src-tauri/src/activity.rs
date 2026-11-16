@@ -1,6 +1,7 @@
 // The PC activity sampler (#510, ADR-0036). A thread of its own reads the PC every 15 seconds and
 // sends core what changed (another app, a lock or an unlock, input back after a while), plus a
-// full sample a minute, to PUT /v1/activity/sample. It holds a token of its own, `shell:activity`
+// full sample a minute (every read while the PC may be idle, so core sees idle start within one
+// read), to PUT /v1/activity/sample. It holds a token of its own, `shell:activity`
 // with only the `activity` scope, minted against each core and minted again on a 401; the shell's
 // admin token never sends a sample. Core's answer { collect, titles } drives it: with collect
 // false (the portal off or paused) it reads nothing and sends only { at }, once a minute; it reads
@@ -9,7 +10,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tauri::AppHandle;
@@ -22,7 +23,8 @@ use crate::win;
 const EVERY: Duration = Duration::from_secs(15);
 /// The longest core goes without a sample: what tells it the shell is alive.
 const MINUTE_MS: u64 = 60_000;
-/// Input after this long without any counts as "input back", a change worth sending at once.
+/// No input for this long (core's shortest idle time): every read is sent, so core sees idle start
+/// within one read, and input after it is "input back", a change sent at once.
 const BACK_AFTER_SECS: u64 = 60;
 /// How often the thread looks at the stop flag while it waits.
 const TICK: Duration = Duration::from_millis(250);
@@ -73,18 +75,19 @@ pub struct Sampler {
     collect: bool,
     titles: bool,
     last: Option<Seen>,
-    /// When the last sample went, in Unix ms; none sends at the next tick.
+    /// When the last sample went, in ms of a clock that never steps back; none sends at the next
+    /// tick.
     sent_at: Option<u64>,
 }
 
 impl Sampler {
-    /// One tick at `now_ms` (Unix ms): reads only what core's answer allows, and gives the body
-    /// to send, if any.
-    pub fn tick(&mut self, now_ms: u64, pc: &mut impl Reader) -> Option<Value> {
+    /// One tick: `at_ms` (Unix ms) stamps the sample, `now_ms` (a clock that never steps back)
+    /// times the minute. Reads only what core's answer allows, and gives the body to send, if any.
+    pub fn tick(&mut self, at_ms: u64, now_ms: u64, pc: &mut impl Reader) -> Option<Value> {
         let due = self
             .sent_at
             .is_none_or(|t| now_ms.saturating_sub(t) >= MINUTE_MS);
-        let at = iso(now_ms);
+        let at = iso(at_ms);
         if !self.collect {
             // Off or paused: nothing is read, and core only hears that the shell is alive.
             self.last = None;
@@ -107,8 +110,10 @@ impl Sampler {
                     || (now.idle < last.idle && last.idle >= BACK_AFTER_SECS)
             }
         };
+        // While the PC may be idle, every read goes: core times idle from it.
+        let idling = now.idle >= BACK_AFTER_SECS && !now.locked;
         self.last = Some(now.clone());
-        if !changed && !due {
+        if !changed && !due && !idling {
             return None;
         }
         self.sent_at = Some(now_ms);
@@ -202,6 +207,8 @@ struct Token {
 }
 
 fn run() {
+    let started = Instant::now();
+    let steady_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut sampler = Sampler::default();
     let mut token: Option<Token> = None;
     // The last trouble logged, so a core that stays away is said once, not every tick.
@@ -240,7 +247,7 @@ fn run() {
                     }
                 }
                 if let Some(t) = &token
-                    && let Some(body) = sampler.tick(now_ms(), &mut Pc)
+                    && let Some(body) = sampler.tick(now_ms(), steady_ms(), &mut Pc)
                 {
                     match core.call_as(&t.token, "PUT", "/v1/activity/sample", &body) {
                         Ok((200, v)) => {
@@ -248,9 +255,10 @@ fn run() {
                             say(None);
                         }
                         Ok((401, _)) => {
-                            // The token is gone (core restarted on the same port): mint again.
+                            // The token is gone (core restarted on the same port): mint again, and
+                            // read nothing until the new core has answered.
                             token = None;
-                            sampler.retry();
+                            sampler = Sampler::default();
                             say(Some("the token was refused; minting another".into()));
                         }
                         Ok((status, v)) => {
@@ -318,23 +326,42 @@ mod tests {
     const T0: u64 = 1_772_442_000_000;
     const S: u64 = 15_000;
 
+    /// A tick whose wall clock and steady clock agree.
+    fn tick(s: &mut Sampler, ms: u64, pc: &mut FakePc) -> Option<Value> {
+        s.tick(ms, ms, pc)
+    }
+
+    #[test]
+    fn times_the_minute_by_the_steady_clock_when_the_wall_clock_steps_back() {
+        let (mut s, mut pc) = (Sampler::default(), pc());
+        assert!(s.tick(T0, 0, &mut pc).is_some());
+        // The wall clock went back an hour; a minute still passed.
+        assert!(s.tick(T0 - 3_600_000, 4 * S, &mut pc).is_some());
+    }
+
     #[test]
     fn with_collect_false_it_reads_no_app_and_sends_only_the_minute_heartbeat() {
         let (mut s, mut pc) = (Sampler::default(), pc());
-        let sent: Vec<_> = (0..9).filter_map(|i| s.tick(T0 + i * S, &mut pc)).collect();
+        let sent: Vec<_> = (0..9)
+            .filter_map(|i| tick(&mut s, T0 + i * S, &mut pc))
+            .collect();
         assert!(pc.reads.is_empty(), "read {:?}", pc.reads);
         assert_eq!(sent.len(), 3);
         assert_eq!(sent[0], json!({ "at": iso(T0) }));
         // Paused after collecting: from the next tick it reads nothing again.
         s.answered(true, true);
-        assert!(s.tick(T0 + 9 * S, &mut pc).is_some());
+        assert!(tick(&mut s, T0 + 9 * S, &mut pc).is_some());
         s.answered(false, false);
         pc.reads.clear();
-        for i in 10..20 {
-            if let Some(body) = s.tick(T0 + i * S, &mut pc) {
-                assert_eq!(body.as_object().map(|o| o.len()), Some(1));
-            }
-        }
+        let beats: Vec<_> = (10..20)
+            .filter_map(|i| tick(&mut s, T0 + i * S, &mut pc))
+            .collect();
+        assert_eq!(beats.len(), 2);
+        assert!(
+            beats
+                .iter()
+                .all(|b| b.as_object().map(|o| o.len()) == Some(1))
+        );
         assert!(pc.reads.is_empty(), "read {:?}", pc.reads);
     }
 
@@ -342,42 +369,35 @@ mod tests {
     fn collecting_it_sends_changes_and_a_full_sample_a_minute_with_a_title_only_when_asked() {
         let (mut s, mut pc) = (Sampler::default(), pc());
         s.answered(true, false);
-        let first = s.tick(T0, &mut pc).expect("the first sample goes at once");
+        let first = tick(&mut s, T0, &mut pc).expect("the first sample goes at once");
         assert_eq!(
             first,
             json!({ "at": iso(T0), "locked": false, "idleSeconds": 0, "exe": "app-a.exe" })
         );
         assert!(!pc.reads.contains(&"title"));
         // Nothing changed: quiet until the minute is up, then a full sample.
-        assert!(s.tick(T0 + S, &mut pc).is_none());
-        assert!(s.tick(T0 + 2 * S, &mut pc).is_none());
-        assert!(s.tick(T0 + 3 * S, &mut pc).is_none());
-        assert!(
-            s.tick(T0 + 4 * S, &mut pc)
-                .is_some_and(|b| b["exe"] == "app-a.exe")
-        );
+        assert!(tick(&mut s, T0 + S, &mut pc).is_none());
+        assert!(tick(&mut s, T0 + 2 * S, &mut pc).is_none());
+        assert!(tick(&mut s, T0 + 3 * S, &mut pc).is_none());
+        assert!(tick(&mut s, T0 + 4 * S, &mut pc).is_some_and(|b| b["exe"] == "app-a.exe"));
         // Another app goes at once.
         pc.exe = Some("app-b.exe".into());
-        assert!(
-            s.tick(T0 + 5 * S, &mut pc)
-                .is_some_and(|b| b["exe"] == "app-b.exe")
-        );
-        // Input back after a while goes at once too.
-        pc.idle = 300;
-        let _ = s.tick(T0 + 9 * S, &mut pc);
+        assert!(tick(&mut s, T0 + 5 * S, &mut pc).is_some_and(|b| b["exe"] == "app-b.exe"));
+        // While the PC may be idle every read goes, and input back after it goes at once.
+        pc.idle = 240;
+        assert!(tick(&mut s, T0 + 6 * S, &mut pc).is_some_and(|b| b["idleSeconds"] == 240));
+        pc.idle = 255;
+        assert!(tick(&mut s, T0 + 7 * S, &mut pc).is_some_and(|b| b["idleSeconds"] == 255));
         pc.idle = 2;
-        assert!(
-            s.tick(T0 + 10 * S, &mut pc)
-                .is_some_and(|b| b["idleSeconds"] == 2)
-        );
+        assert!(tick(&mut s, T0 + 8 * S, &mut pc).is_some_and(|b| b["idleSeconds"] == 2));
         // Titles on: the title rides along, but never from the lock screen.
         s.answered(true, true);
         pc.exe = Some("app-c.exe".into());
-        let with = s.tick(T0 + 11 * S, &mut pc).expect("another app");
+        let with = tick(&mut s, T0 + 11 * S, &mut pc).expect("another app");
         assert_eq!(with["title"], "Zorbulon notes");
         pc.locked = true;
         pc.reads.clear();
-        let locked = s.tick(T0 + 12 * S, &mut pc).expect("a lock");
+        let locked = tick(&mut s, T0 + 12 * S, &mut pc).expect("a lock");
         assert_eq!(locked["locked"], true);
         assert!(locked.get("exe").is_none() && locked.get("title").is_none());
         assert!(!pc.reads.contains(&"exe") && !pc.reads.contains(&"title"));
@@ -386,9 +406,9 @@ mod tests {
     #[test]
     fn a_failed_send_goes_again_at_the_next_tick() {
         let (mut s, mut pc) = (Sampler::default(), pc());
-        assert!(s.tick(T0, &mut pc).is_some());
+        assert!(tick(&mut s, T0, &mut pc).is_some());
         s.retry();
-        assert!(s.tick(T0 + S, &mut pc).is_some());
+        assert!(tick(&mut s, T0 + S, &mut pc).is_some());
     }
 
     #[test]
