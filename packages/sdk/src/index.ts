@@ -201,12 +201,15 @@ export {
   hasLockStep,
   ladderOf,
   MAX_LADDER_STEPS,
+  MAX_NUDGE_KEY_CHARS,
   MAX_NUDGE_TEXT_CHARS,
   MAX_WINDOW_MINUTES,
   nudgeProblems,
   windowOf,
   type MasterNudge,
+  type NudgeStartAnswer,
   type NudgeStep,
+  type PluginNudges,
 } from './nudge.ts'
 export {
   assertQualifiedName,
