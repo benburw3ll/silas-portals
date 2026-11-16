@@ -24,6 +24,7 @@ import { AggregatorEndpoint } from '@matter/main/endpoints/aggregator'
 import { QrCode } from '@matter/main/types'
 import { DeviceCommissioner, MdnsService } from '@matter/main/protocol'
 import type { PluginLogger, PluginSecrets } from '@silas/sdk'
+import type { Pin } from './adapters.ts'
 import { logMatterTo } from './matter-env.ts'
 import { OnLinkNetwork } from './network.ts'
 import { homeFor, installSecretsStorage, openDrivers } from './storage.ts'
@@ -66,6 +67,10 @@ export interface BridgeOptions {
   /** Something the owner should hear about: a new controller, or a window the hub didn't open. */
   onWatch: (what: 'paired' | 'window') => void
   port?: number
+  /** The adapter the owner pinned (decision 9); null or left out for every adapter. */
+  pin?: Pin | null
+  /** The network matter.js uses: an OnLinkNetwork for the pin unless a test gives a fake one. */
+  network?: OnLinkNetwork
   /** Runs `run` after `ms`, answering what cancels it: the hub's window timer. */
   after?: (ms: number, run: () => void) => () => void
   now?: () => Date
@@ -105,14 +110,23 @@ export class Bridge {
     const env = Environment.default
     // IPv6 only for mDNS too: no IPv4 multicast socket, no A records in the advert.
     env.vars.set('mdns.ipv4', false)
-    env.set(Network, new OnLinkNetwork())
+    // Pinned (decision 9): matter.js's mDNS on that adapter only, and the network binds every
+    // socket to it. Unpinned, the variable is cleared (matter.js reads unset as every adapter).
+    const pin = opts.pin ?? null
+    env.vars.set('mdns.networkInterface', (pin?.name ?? undefined) as string)
+    env.set(Network, opts.network ?? new OnLinkNetwork({ pin }))
     installSecretsStorage()
     homeFor(NODE_ID, { secrets: opts.secrets, log: opts.log })
     const port = opts.port ?? MATTER_PORT
     const node = await ServerNode.create(ServerNode.RootEndpoint.with(QuietCommissioningServer), {
       id: NODE_ID,
-      // IPv6 only, UDP only: nothing listens on IPv4 or TCP.
-      network: { port, ipv4: false },
+      // IPv6 only, UDP only: nothing listens on IPv4 or TCP. Pinned, on the adapter's link-local
+      // address only.
+      network: {
+        port,
+        ipv4: false,
+        ...(pin === null ? {} : { listeningAddressIpv6: pin.address }),
+      },
       // No window by itself: the owner's "Pair" opens one (condition 4).
       commissioning: { enabled: false },
       productDescription: { name: PRODUCT, deviceType: AggregatorEndpoint.deviceType },
