@@ -450,6 +450,19 @@ impl Core {
         Ok(file)
     }
 
+    /// A request under another token than the shell's admin one (the PC activity sampler's own,
+    /// activity.rs): its status and answer, whatever the status.
+    pub fn call_as(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), String> {
+        request(self.port, method, path, Some(token), Some(body))
+            .map_err(|e| format!("{method} {path}: {e}"))
+    }
+
     fn call(
         &self,
         method: &str,
@@ -636,6 +649,21 @@ mod tests {
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(&[0x89, 0x50, 0x4e, 0x47, 0xff]), "iVBOR/8=");
         assert_eq!(base64(b""), "");
+    }
+
+    #[test]
+    fn calls_as_another_token_never_the_admin_one() {
+        let answer = "HTTP/1.1 200 OK\r\n\r\n{\"collect\":false,\"titles\":false}";
+        let sent = round_trip(answer, |core| {
+            let body = json!({ "at": "2026-03-02T09:00:00.000Z" });
+            let (status, v) = core
+                .call_as("wb_sampler", "PUT", "/v1/activity/sample", &body)
+                .unwrap();
+            assert_eq!((status, v["collect"].as_bool()), (200, Some(false)));
+        });
+        assert!(sent.starts_with("PUT /v1/activity/sample HTTP/1.0\r\n"));
+        assert!(sent.contains("\r\nAuthorization: Bearer wb_sampler\r\n"));
+        assert!(!sent.contains("wb_secret"));
     }
 
     #[test]

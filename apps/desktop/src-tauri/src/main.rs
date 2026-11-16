@@ -14,6 +14,7 @@
 //   SILAS_SHARED_RENDERER  "0" gives each window its own renderer process
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod bar;
 mod config;
 mod core_api;
@@ -121,6 +122,8 @@ fn main() {
             shortcuts::register(app.handle());
             windows::watch(app.handle());
             core_proc::start(app.handle());
+            // The PC activity sampler (#510): reads nothing until core says its portal is on.
+            activity::start(app.handle());
             if let Some(report) = selftest {
                 selftest::run(app.handle().clone(), report, user_app, started);
             }
@@ -145,6 +148,7 @@ fn main() {
         } => api.prevent_exit(),
         RunEvent::Exit => {
             info!("shell exiting");
+            activity::stop();
             // Usually done by Quit already; otherwise core gets its clean shutdown here.
             if app.state::<core_proc::CoreProc>().pid() != 0 {
                 core_proc::stop(app);
