@@ -19,6 +19,16 @@ function checkName(name: string): void {
   }
 }
 
+/** How `set` treats the secret's earlier values in the log scrubber. */
+export interface SetOptions {
+  /**
+   * Forget this secret's earlier values and keep masking only the new one: for state rewritten
+   * often (the Echo bridge's commissioning state). Never for tokens: without it, every earlier
+   * value stays masked for the life of the process.
+   */
+  replace?: boolean
+}
+
 export interface SecretInfo {
   name: string
   updatedAt: string
@@ -30,6 +40,10 @@ export class SecretStore {
   readonly #scrubber: Scrubber
   /** Per-name queue, so rotations of one secret never interleave. */
   readonly #locks = new Map<string, Promise<unknown>>()
+  /** Per-name queue of writes and deletes, so a replace's forget never follows another write. */
+  readonly #writes = new Map<string, Promise<unknown>>()
+  /** Values of each name whose `set` was called and hasn't finished: a replace keeps them masked. */
+  readonly #waiting = new Map<string, string[]>()
 
   private constructor(db: Db, key: Buffer, scrubber: Scrubber) {
     this.#db = db
@@ -41,7 +55,7 @@ export class SecretStore {
   static async open(db: Db, key: Buffer, scrubber: Scrubber): Promise<SecretStore> {
     const store = new SecretStore(db, key, scrubber)
     for (const row of await db.orm.select().from(secrets)) {
-      scrubber.add(open(key, row.name, row))
+      scrubber.add(open(key, row.name, row), row.name)
     }
     return store
   }
@@ -51,7 +65,7 @@ export class SecretStore {
     const [row] = await this.#db.orm.select().from(secrets).where(eq(secrets.name, name))
     if (row === undefined) return null
     const value = open(this.#key, name, row)
-    this.#scrubber.add(value)
+    this.#scrubber.add(value, name)
     return value
   }
 
@@ -64,24 +78,52 @@ export class SecretStore {
     return row !== undefined
   }
 
-  async set(name: string, value: string): Promise<void> {
+  /**
+   * Writes one secret. The scrubber masks the new value before the row is written; with
+   * `replace`, it forgets the secret's earlier values only after the write commits, so a failed
+   * write leaves the stored value masked. Writes of one name run one at a time.
+   */
+  async set(name: string, value: string, options: SetOptions = {}): Promise<void> {
     checkName(name)
-    this.#scrubber.add(value)
-    const sealed = seal(this.#key, name, value)
-    const row = { name, ...sealed, updatedAt: new Date().toISOString() }
-    await this.#db.orm
-      .insert(secrets)
-      .values(row)
-      .onConflictDoUpdate({ target: secrets.name, set: { ...sealed, updatedAt: row.updatedAt } })
+    // Masked from the call on, and kept while it waits behind other writes of the name.
+    this.#scrubber.add(value, name)
+    const waiting = this.#waiting.get(name) ?? []
+    this.#waiting.set(name, [...waiting, value])
+    try {
+      await inTurn(this.#writes, name, async () => {
+        const sealed = seal(this.#key, name, value)
+        const row = { name, ...sealed, updatedAt: new Date().toISOString() }
+        await this.#db.orm
+          .insert(secrets)
+          .values(row)
+          .onConflictDoUpdate({
+            target: secrets.name,
+            set: { ...sealed, updatedAt: row.updatedAt },
+          })
+        if (options.replace !== true) return
+        // In one step, so no log line runs between: forget the earlier values, then mask again
+        // the ones still waiting to be written (this one among them).
+        this.#scrubber.keepOnly(name, value)
+        for (const v of this.#waiting.get(name) ?? []) this.#scrubber.add(v, name)
+      })
+    } finally {
+      const left = [...(this.#waiting.get(name) ?? [])]
+      left.splice(left.indexOf(value), 1)
+      if (left.length > 0) this.#waiting.set(name, left)
+      else this.#waiting.delete(name)
+    }
   }
 
   async delete(name: string): Promise<boolean> {
     checkName(name)
-    const deleted = await this.#db.orm
-      .delete(secrets)
-      .where(eq(secrets.name, name))
-      .returning({ name: secrets.name })
-    return deleted.length > 0
+    // In turn with the writes, so a delete called after a set lands after it.
+    return inTurn(this.#writes, name, async () => {
+      const deleted = await this.#db.orm
+        .delete(secrets)
+        .where(eq(secrets.name, name))
+        .returning({ name: secrets.name })
+      return deleted.length > 0
+    })
   }
 
   /** Names and update times only; values never leave the store this way. */
@@ -99,17 +141,27 @@ export class SecretStore {
    */
   async rotate(name: string, refresh: (current: string | null) => Promise<string>): Promise<string> {
     checkName(name)
-    const previous = this.#locks.get(name) ?? Promise.resolve()
-    const run = previous.catch(() => undefined).then(async () => {
+    // Never a replace: a rotated token's old value stays masked for the life of the process.
+    return inTurn(this.#locks, name, async () => {
       const next = await refresh(await this.get(name))
       await this.set(name, next)
       return next
     })
-    this.#locks.set(name, run)
-    try {
-      return await run
-    } finally {
-      if (this.#locks.get(name) === run) this.#locks.delete(name)
-    }
+  }
+}
+
+/** Runs `run` after every earlier run queued under `name`, whether those failed or not. */
+async function inTurn<T>(
+  queues: Map<string, Promise<unknown>>,
+  name: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = queues.get(name) ?? Promise.resolve()
+  const mine = previous.catch(() => undefined).then(run)
+  queues.set(name, mine)
+  try {
+    return await mine
+  } finally {
+    if (queues.get(name) === mine) queues.delete(name)
   }
 }

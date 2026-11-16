@@ -101,7 +101,9 @@ export class SecretsStorageDriver extends MemoryStorageDriver {
       this.#lastWrite = this.#now()
       try {
         const snapshot = wrap(this.store as Store)
-        await this.#home.secrets.set(STATE_SECRET, snapshot)
+        // A replace: core's log scrubber forgets the state's last value once this one is saved,
+        // so it doesn't grow with every write (condition 7).
+        await this.#home.secrets.set(STATE_SECRET, snapshot, { replace: true })
         this.stats.writes++
       } catch (err) {
         this.stats.failed++
