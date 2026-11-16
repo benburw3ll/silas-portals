@@ -62,6 +62,28 @@ const assetUrls: Plugin = {
   },
 }
 
+/**
+ * Bun's own modules, which a dependency imports only when it runs under Bun (matter.js's SQLite
+ * storage, `bun:sqlite`, which the Echo portal never uses): a stub that throws if ever used, since
+ * Node can't load a "bun:" URL and the one-file bundle would fail at start otherwise.
+ */
+const BUN_STUB = '\0silas-bun-stub'
+const bunOnly: Plugin = {
+  name: 'silas-bun-only',
+  resolveId(id) {
+    return id.startsWith('bun:') ? BUN_STUB : null
+  },
+  load(id) {
+    if (id !== BUN_STUB) return null
+    return [
+      'const bunOnly = () => { throw new Error("A Bun-only module was used under Node.") }',
+      'export const constants = {}',
+      'export class Database { constructor() { bunOnly() } }',
+      'export default {}',
+    ].join('\n')
+  },
+}
+
 /** Each entry in apps/core/src, and the file it becomes. */
 const ENTRIES = [
   ['main.ts', 'core.mjs'],
@@ -84,7 +106,7 @@ await build(
     input: join(coreDir, 'src', entry),
     platform: 'node' as const,
     external: EXTERNAL,
-    plugins: [assetUrls, moduleList],
+    plugins: [assetUrls, bunOnly, moduleList],
     logLevel: 'warn' as const,
     output: {
       file: join(out, file),

@@ -1,0 +1,321 @@
+// The Echo bridge with matter.js's own controller in this process, over loopback, on an
+// ephemeral port (condition 12: CI runs several runners on one machine, so a fixed 5540 would
+// collide). Proves pairing only through the owner's window, a controller's switch reaching the
+// hub as one echo.switched, the hub's own change reaching the controller and not the hub's
+// events, a restart without pairing again, "Forget pairing", the port free after stop, and no
+// code, passcode or fabric id in the portal's log or on stderr. Invented names only.
+import '../server/matter-env.ts'
+
+import { ControllerBehavior, Environment, ServerNode } from '@matter/main'
+import { MdnsService } from '@matter/main/protocol'
+import { QrPairingCodeCodec } from '@matter/main/types'
+import type { PluginContext, PluginLogger } from '@silas/sdk'
+import { fakeContext, type FakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { execFileSync } from 'node:child_process'
+import { createSocket } from 'node:dgram'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import { addSwitch, forgetPairing, pair, setSwitch, status, switched } from '../contract.ts'
+import { echoPlugin, PAIR_STEP } from '../server/index.ts'
+import { STATE_SECRET } from '../server/schema.ts'
+import { homeFor, installSecretsStorage } from '../server/storage.ts'
+
+/** Every line the portal logged, with its fields, as text. */
+const logged: string[] = []
+const capture = (): PluginLogger => {
+  const line =
+    (level: string) =>
+    (a: unknown, b?: unknown): void => {
+      logged.push(`${level} ${JSON.stringify(a)} ${typeof b === 'string' ? b : ''}`)
+    }
+  const log = {
+    debug: line('debug'),
+    info: line('info'),
+    warn: line('warn'),
+    error: line('error'),
+    child: () => log,
+  }
+  return log
+}
+
+/** What reached stderr (and console.warn/error) while the bridge ran. */
+const stderr: string[] = []
+
+async function waitFor(what: string, ok: () => boolean, ms = 30_000): Promise<void> {
+  const until = Date.now() + ms
+  while (!ok()) {
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((r) => setTimeout(r, 25))
+  }
+}
+
+/** This process's sockets of one kind, on one port if given, from netstat (Windows only). */
+function ours(kind: 'TCP' | 'TCPv6' | 'UDP' | 'UDPv6', port?: number): string[] {
+  if (process.platform !== 'win32') return []
+  const pid = ` ${String(process.pid)}`
+  return execFileSync('netstat', ['-ano', '-p', kind], { encoding: 'utf8' })
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/\s+/g, ' '))
+    .filter((l) => l.endsWith(pid))
+    .filter((l) => port === undefined || l.includes(`:${String(port)} `))
+}
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGABRT', 'uncaughtExceptionMonitor'] as const
+const handlers = () => SIGNALS.map((s) => process.listenerCount(s))
+
+describe('the Echo bridge and a Matter controller', () => {
+  const timers: { ms: number; run: () => void }[] = []
+  const plugin = echoPlugin({
+    port: 0,
+    onStarted: (info) => {
+      port = info.port
+      windowOpen = info.windowOpen
+    },
+    releaseMdns: false,
+    after: (ms, run) => {
+      const t = { ms, run }
+      timers.push(t)
+      return () => {
+        timers.splice(timers.indexOf(t), 1)
+      }
+    },
+  })
+  const db = testDb(plugin.migrations)
+  const secrets = new Map<string, string>()
+  let home: FakeContext
+  let handle: { stop: () => Promise<void> | void } | undefined
+  let controller: ServerNode | undefined
+  let client: Awaited<ReturnType<ServerNode['peers']['forDescriptor']>> | undefined
+  let switchId = ''
+  let port = 0
+  /** Whether matter.js has any pairing window open, whoever opened it. */
+  let windowOpen = () => true
+  const secretsSeen: string[] = []
+  const before = handlers()
+  const restoreStderr: (() => void)[] = []
+
+  const action = (contract: { name: string }) => {
+    const found = plugin.actions.find((a) => a.contract.name === contract.name)
+    if (found === undefined) throw new Error('no such action')
+    return found
+  }
+  /** Runs an action and parses its answer with the contract, as core does. */
+  const call = async <C extends { name: string; output: z.ZodType }>(
+    contract: C,
+    input: object,
+    ctx: PluginContext,
+  ): Promise<z.output<C['output']>> =>
+    contract.output.parse(await action(contract).run(input, ctx)) as z.output<C['output']>
+  const start = async () => {
+    const service = plugin.service
+    if (service === null) throw new Error('no service')
+    handle = await service.start(home.ctx, new AbortController().signal)
+  }
+  const turn = (name: 'on' | 'off') =>
+    (
+      client?.endpoints.require(2).commandsOf('onOff')[name] as (() => Promise<unknown>) | undefined
+    )?.()
+  const plugOn = () => client?.endpoints.require(2).stateOf('onOff').onOff as boolean | undefined
+  const switchedEvents = () => home.emitted.filter((e) => e.topic === switched.topic)
+
+  beforeAll(async () => {
+    const write = process.stderr.write.bind(process.stderr)
+    process.stderr.write = (chunk: string | Uint8Array) => {
+      stderr.push(String(chunk))
+      return true
+    }
+    restoreStderr.push(() => {
+      process.stderr.write = write
+    })
+    for (const m of ['warn', 'error'] as const) {
+      const original = console[m].bind(console)
+      console[m] = (...args: unknown[]) => stderr.push(args.map(String).join(' '))
+      restoreStderr.push(() => {
+        console[m] = original
+      })
+    }
+    home = fakeContext({ db, secrets, log: capture() })
+    const { choices } = await call(addSwitch, { label: 'Switch A' }, home.ctx)
+    switchId = choices[0]?.id ?? ''
+    await start()
+    // matter.js's own controller, its fabric kept in a secrets map of its own (the Echo's side).
+    installSecretsStorage()
+    homeFor('controller', { secrets: fakeContext().ctx.secrets, log: capture() })
+    controller = await ServerNode.create(ServerNode.RootEndpoint.with(ControllerBehavior), {
+      id: 'controller',
+      network: { ipv4: false },
+      commissioning: { enabled: false },
+      controller: { adminFabricLabel: 'Example controller', ble: false },
+    })
+    await controller.start()
+  }, 60_000)
+
+  afterAll(async () => {
+    await handle?.stop()
+    await controller?.close()
+    await Environment.default.close(MdnsService)
+    for (const restore of restoreStderr) restore()
+  }, 30_000)
+
+  it('starts with no pairing window, and answers needs-setup with no code', async () => {
+    const now = await call(status, {}, home.ctx)
+    expect(now).toMatchObject({ state: 'needs-setup', controllers: 0, switches: 1 })
+    expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
+    expect(await plugin.status?.(home.ctx)).toEqual({ state: 'needs-setup', step: PAIR_STEP })
+  })
+
+  it("opens a window only from Pair, for 15 minutes, and the hub's timer ends it", async () => {
+    const opened = await call(pair, {}, home.ctx)
+    expect(opened.pairing?.qr).toMatch(/^MT:/)
+    expect(windowOpen()).toBe(true)
+    expect(timers.map((t) => t.ms)).toEqual([15 * 60_000])
+    timers[0]?.run()
+    await waitFor('matter.js to close the window', () => !windowOpen())
+    expect((await call(status, {}, home.ctx)).pairing).toBeUndefined()
+  })
+
+  it('pairs a controller by the QR, then answers ready with no code', async () => {
+    const opened = await call(pair, {}, home.ctx)
+    const { code, qr } = opened.pairing ?? { code: '', qr: '' }
+    const [data] = QrPairingCodeCodec.decode(qr)
+    if (data === undefined) throw new Error('no QR data')
+    secretsSeen.push(String(data.passcode), code, qr)
+    const peers = controller?.peers
+    if (peers === undefined) throw new Error('no controller')
+    if (port === 0) throw new Error('the bridge reported no port')
+    client = await peers.forDescriptor({
+      addresses: [{ type: 'udp', ip: '::1', port }],
+      D: data.discriminator,
+    })
+    await client.commission({ passcode: data.passcode })
+    const now = await call(status, {}, home.ctx)
+    expect(now).toMatchObject({
+      state: 'ready',
+      controllers: 1,
+      paired: [{ label: 'Example controller' }],
+    })
+    expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
+    expect(await plugin.status?.(home.ctx)).toEqual({ state: 'ready' })
+    expect(home.raised.map((r) => r.alert)).toContain('echo.watch')
+    expect(home.raised.every((r) => !r.message.text.includes(code))).toBe(true)
+    expect(client.endpoints.require(0).stateOf('operationalCredentials').supportedFabrics).toBe(5)
+    for (const f of Object.values(controller?.state.commissioning.fabrics ?? {})) {
+      secretsSeen.push(String(f.fabricId))
+    }
+  })
+
+  it('publishes echo.switched once when the controller turns a switch on', async () => {
+    expect(client?.endpoints.require(2).stateOf('bridgedDeviceBasicInformation').uniqueId).toBe(
+      switchId,
+    )
+    await turn('on')
+    await waitFor('echo.switched', () => switchedEvents().length > 0)
+    await new Promise((r) => setTimeout(r, 1_200))
+    expect(switchedEvents()).toEqual([
+      { topic: switched.topic, payload: { switchId, on: true, at: expect.any(String) as string } },
+    ])
+  })
+
+  it('changes what the controller reads on echo.setSwitch, and publishes no echo.switched', async () => {
+    await call(setSwitch, { switchId, on: false }, home.ctx)
+    await waitFor('the controller to read off', () => plugOn() === false)
+    await new Promise((r) => setTimeout(r, 1_200))
+    expect(switchedEvents()).toHaveLength(1)
+  })
+
+  it('stops, frees its port, and comes back paired from the same secrets', async () => {
+    await handle?.stop()
+    handle = undefined
+    expect(secrets.get(STATE_SECRET)).toMatch(/^[A-Za-z0-9+/]+=*$/)
+    // Nothing listens on the port the bridge used: a test binding it succeeds.
+    await new Promise<void>((resolve, reject) => {
+      const socket = createSocket({ type: 'udp6', reuseAddr: false })
+      socket.once('error', reject)
+      socket.bind(port, '::', () => {
+        socket.close(() => {
+          resolve()
+        })
+      })
+    })
+    await start()
+    expect((await call(status, {}, home.ctx)).state).toBe('ready')
+    expect(windowOpen()).toBe(false)
+    await turn('on')
+    await waitFor('a second echo.switched', () => switchedEvents().length === 2, 60_000)
+    expect(controller?.peers.commissioned.length).toBe(1)
+  }, 90_000)
+
+  it('forgets the pairing: the state goes, and status is needs-setup again with no window', async () => {
+    const stored = secrets.get(STATE_SECRET)
+    const now = await call(forgetPairing, {}, home.ctx)
+    expect(now).toMatchObject({ state: 'needs-setup', controllers: 0 })
+    expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
+    expect(secrets.get(STATE_SECRET)).not.toBe(stored)
+    expect(await plugin.status?.(home.ctx)).toEqual({ state: 'needs-setup', step: PAIR_STEP })
+  }, 30_000)
+
+  it('leaves no code, passcode or fabric id in its log or on stderr, and holds no TCP or IPv4 socket', () => {
+    const text = [...logged, ...stderr].join('\n')
+    for (const secret of secretsSeen) expect(secret.length > 0 && text.includes(secret)).toBe(false)
+    expect([...ours('TCP'), ...ours('TCPv6')].filter((l) => l.includes('LISTENING'))).toEqual([])
+    expect(
+      ours('UDP').filter(
+        (l) =>
+          /^UDP \d+\.\d+\.\d+\.\d+:(5353|\d+) /.test(l) &&
+          (l.includes(`:${String(port)} `) || l.includes(':5353 ')),
+      ),
+    ).toEqual([])
+    expect(handlers()).toEqual(before)
+    expect(existsSync(join(process.env.APPDATA ?? '/nonexistent', 'matter'))).toBe(false)
+  })
+
+  it('reports failing with the cause when its port is in use (condition 12)', async () => {
+    await handle?.stop()
+    handle = undefined
+    // v6-only, as matter.js binds its own: the same port twice is refused.
+    const blocker = createSocket({ type: 'udp6', ipv6Only: true, reuseAddr: false })
+    await new Promise<void>((resolve, reject) => {
+      blocker.once('error', reject)
+      blocker.bind(0, '::', () => {
+        resolve()
+      })
+    })
+    const taken = blocker.address().port
+    try {
+      const other = echoPlugin({ port: taken, releaseMdns: false })
+      const { ctx } = fakeContext({ db: testDb(other.migrations), log: capture() })
+      const cause = `Port ${String(taken)} is in use.`
+      await expect(other.service?.start(ctx, new AbortController().signal)).rejects.toMatchObject({
+        code: 'port_in_use',
+        message: cause,
+      })
+      expect(await other.status?.(ctx)).toEqual({ state: 'failing', cause })
+    } finally {
+      blocker.close()
+    }
+  }, 30_000)
+
+  it('closes the node and matter.js mDNS on a real stop: nothing of this process on 5353 or its port', async () => {
+    await controller?.close()
+    controller = undefined
+    let ownPort = 0
+    const own = echoPlugin({
+      port: 0,
+      onStarted: (info) => {
+        ownPort = info.port
+      },
+    })
+    const { ctx } = fakeContext({ db: testDb(own.migrations), log: capture() })
+    const started = await own.service?.start(ctx, new AbortController().signal)
+    expect(ours('UDPv6', ownPort).length > 0 || process.platform !== 'win32').toBe(true)
+    await started?.stop()
+    expect([...ours('UDP', 5353), ...ours('UDPv6', 5353)]).toEqual([])
+    expect(ours('UDPv6', ownPort)).toEqual([])
+  }, 30_000)
+})
