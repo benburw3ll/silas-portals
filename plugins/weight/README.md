@@ -13,12 +13,6 @@ The widget is in the Glass family at the dock column's width (340 px), as sectio
 - **In the desktop scene** (#388): the `scale` glyph and the glance view `trend`, a graph of the sparkline's points with the latest weight and the 30-day change, built by `weightTrend` in `glance.ts`, which the sparkline draws from too.
 - **More** (closed by default): the daily chart with its 7-day average over 30d, 90d, 1y or All; the weekly averages over 12 weeks; and the 12-week logging heatmap with the streak.
 
-## Goal and nudge
-
-- **Want `weighInBy`:** "Weigh in by", a time of day; no goal by default. `met` is true for a day once that day has a weigh-in in `weight_entries`, for the day asked about, never today's state.
-- **Nudge `weight.weighIn`** (ADR-0033): at that time, if the day has no weigh-in, a room's lights lock in one colour; 45 minutes later a message names the weigh-in. It ends when `weight.logged` arrives and `met` is true for the nudge's day, on Not today, or when quiet hours start (`window: 'untilQuiet'`). It ships off, and so does its lock.
-- **Switching it on:** set "Weigh in by" under Portal masters on the hub's Assistant page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
-
 ## Data and exports
 
 `weight.log` saves weigh-ins into the database, which is the only copy (ADR-0013). Only if the owner set export folders is the log also written there in v0.1's format (`<folder>\Weight\weight-log.csv`), after each log and nightly at 03:45 (`weight.export`).
