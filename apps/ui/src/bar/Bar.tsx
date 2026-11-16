@@ -7,7 +7,7 @@ import { Button } from '@silas/ui'
 import { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { z } from 'zod'
 import { LightMarkdown } from './markdown.tsx'
 import styles from './Bar.module.css'
@@ -23,7 +23,8 @@ const Commands = z.object({ commands: z.array(Command) })
 const Reply = z.object({
   text: z.string(),
   buttons: z.array(z.array(z.object({ text: z.string(), command: z.string() }))),
-  photo: z.string().nullable(),
+  // Core's data URL only, so a reply can never make the bar load from elsewhere.
+  photo: z.string().startsWith('data:image/').nullable(),
 })
 const Answer = z.object({ text: z.string(), usd: z.number(), asks: z.number().optional() })
 
@@ -76,6 +77,7 @@ export function Bar({ shell }: { shell: BarShell }) {
   const [picked, setPicked] = useState(0)
   const [shown, setShown] = useState<Shown | null>(null)
   const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const matches = useMemo(() => matching(list.data?.commands ?? [], line), [list.data, line])
   const open = matches.length > 0 || shown !== null || busy
   useEffect(() => {
@@ -116,10 +118,12 @@ export function Bar({ shell }: { shell: BarShell }) {
     }))
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    // The Enter that ends an input method's composition is the composition's, not the bar's.
+    if (e.nativeEvent.isComposing) return
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && matches.length > 0) {
       e.preventDefault()
       const step = e.key === 'ArrowDown' ? 1 : matches.length - 1
-      setPicked((p) => (p + step) % matches.length)
+      setPicked((p) => (Math.min(p, matches.length - 1) + step) % matches.length)
     } else if (e.key === 'Enter' && !busy) {
       e.preventDefault()
       // Only Ctrl+Enter reaches Silas: plain Enter never costs AI.
@@ -128,8 +132,10 @@ export function Bar({ shell }: { shell: BarShell }) {
         return
       }
       const chosen = matches[Math.min(picked, matches.length - 1)]
-      if (chosen === undefined) setShown({ kind: 'note', text: NO_MATCH })
-      else void run(chosen.command, splitLine(line).arg)
+      if (chosen !== undefined) void run(chosen.command, splitLine(line).arg)
+      else if (list.error !== null) setShown({ kind: 'note', text: list.error.message })
+      else if (list.data === undefined) setShown({ kind: 'note', text: 'Loading the commands…' })
+      else setShown({ kind: 'note', text: NO_MATCH })
     }
   }
 
@@ -142,6 +148,9 @@ export function Bar({ shell }: { shell: BarShell }) {
         aria-label="Command"
         placeholder="Type a command. Ctrl+Enter asks Silas"
         spellCheck={false}
+        // Held while a command or Silas answers, so the answer is for the line shown.
+        readOnly={busy}
+        ref={field}
         value={line}
         onChange={(e) => {
           setLine(e.currentTarget.value)
@@ -171,6 +180,7 @@ export function Bar({ shell }: { shell: BarShell }) {
           shown={shown}
           onButton={(slash) => {
             const { command, arg } = splitLine(slash)
+            field.current?.focus()
             void run(command, arg)
           }}
         />

@@ -78,12 +78,14 @@ describe('the command bar', () => {
     const list = await screen.findByRole('list', { name: 'Matching commands' })
     expect(list.textContent).toContain('Example Portal')
     expect(t.asked.at(-1)).toBe('open')
+    // Down twice and Up once picks the second match, aglow.
+    fireEvent.keyDown(t.field, { key: 'ArrowDown' })
     fireEvent.keyDown(t.field, { key: 'ArrowDown' })
     fireEvent.keyDown(t.field, { key: 'ArrowUp' })
     fireEvent.keyDown(t.field, { key: 'Enter' })
     await waitFor(() => {
       expect(t.calls).toEqual([
-        { path: '/v1/commands/run', body: { command: 'glow', arg: 'zorbulon' } },
+        { path: '/v1/commands/run', body: { command: 'aglow', arg: 'zorbulon' } },
       ])
     })
     // Light Markdown as text: bold and code drawn, raw HTML shown as written.
@@ -104,14 +106,17 @@ describe('the command bar', () => {
 
   it('asks Silas only on Ctrl+Enter, and Enter with no match says so', async () => {
     const t = show()
-    type(t.field, 'zorbulon colour?')
+    // The list has loaded: a first word in no name or description matches nothing.
+    type(t.field, 'glo')
+    await screen.findByRole('list', { name: 'Matching commands' })
+    type(t.field, 'blorp colour?')
     fireEvent.keyDown(t.field, { key: 'Enter' })
     expect(await screen.findByText(NO_MATCH)).toBeTruthy()
     expect(t.calls).toEqual([])
     fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
     expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
     expect(screen.getByText('Silas · $0.0021')).toBeTruthy()
-    expect(t.calls).toEqual([{ path: '/v1/commands/ask', body: { text: 'zorbulon colour?' } }])
+    expect(t.calls).toEqual([{ path: '/v1/commands/ask', body: { text: 'blorp colour?' } }])
     fireEvent.keyDown(t.field, { key: 'Escape' })
     expect(t.asked.at(-1)).toBe('close')
   })
