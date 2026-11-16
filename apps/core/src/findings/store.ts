@@ -56,6 +56,8 @@ export class FindingsStore {
     text: string
     source: FindingSource
     capture?: Uint8Array | null
+    /** When it was said, if earlier than now (a Telegram message core got late). */
+    at?: Date
   }): Promise<Finding> {
     return this.#inTurn(async () => {
       const text = findingText(input.text)
@@ -81,7 +83,12 @@ export class FindingsStore {
       try {
         row = this.#db.orm
           .insert(findings)
-          .values({ text, source: input.source, capture, createdAt: this.#now().toISOString() })
+          .values({
+            text,
+            source: input.source,
+            capture,
+            createdAt: (input.at ?? this.#now()).toISOString(),
+          })
           .returning()
           .get()
       } catch (err) {

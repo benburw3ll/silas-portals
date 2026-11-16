@@ -16,6 +16,7 @@ import { checkPayload, PayloadError } from '../event.ts'
 import { exportPathSegments, type PluginExports } from '../exports.ts'
 import type { ListenerEvent } from '../listener.ts'
 import type { PluginLoopback } from '../loopback.ts'
+import { MAX_NUDGE_KEY_CHARS, type NudgeStartAnswer } from '../nudge.ts'
 import type { OwnerInfo } from '../profile.ts'
 import type { ProposalInput } from '../proposals.ts'
 import { SECRET_NAME, type PluginSecrets } from '../secrets.ts'
@@ -64,6 +65,8 @@ export interface FakeContextOptions {
    * name the manifest doesn't list in `uses`.
    */
   calls?: Record<string, (input: unknown) => unknown>
+  /** What ctx.nudges.start answers (#525); `{ started: true }` by default. */
+  nudges?: (nudge: string, key: string) => NudgeStartAnswer
 }
 
 export interface FakeRaise {
@@ -95,6 +98,8 @@ export interface FakeContext {
   resolved: { alert: string; key: string; text: string | null }[]
   /** Every ctx.proposals.propose, in order; each answers a pending row with the next id. */
   proposed: ProposalInput[]
+  /** Every ctx.nudges.start with a key in range, in order, with what it answered. */
+  nudgesStarted: { nudge: string; key: string; answer: NudgeStartAnswer }[]
 }
 
 const noop = () => undefined
@@ -272,6 +277,7 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
   const raised: FakeRaise[] = []
   const resolved: FakeContext['resolved'] = []
   const proposed: ProposalInput[] = []
+  const nudgesStarted: FakeContext['nudgesStarted'] = []
   const ai: PluginAi = {
     ask: (request) => {
       asked.push(request)
@@ -349,6 +355,18 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
         })
       },
     },
+    nudges: {
+      // The key's range as core checks it; whose nudge it is, core checks against the manifest.
+      start: (nudge, key) => {
+        if (key.length < 1 || key.length > MAX_NUDGE_KEY_CHARS) {
+          const most = String(MAX_NUDGE_KEY_CHARS)
+          return Promise.reject(new Error(`fakeContext: a nudge's key is 1 to ${most} characters`))
+        }
+        const answer = opts.nudges?.(nudge, key) ?? { started: true }
+        nudgesStarted.push({ nudge, key, answer })
+        return Promise.resolve(answer)
+      },
+    },
     dataHome: opts.dataHome ?? null,
   }
   return {
@@ -364,5 +382,6 @@ export function fakeContext(opts: FakeContextOptions = {}): FakeContext {
     raised,
     resolved,
     proposed,
+    nudgesStarted,
   }
 }
