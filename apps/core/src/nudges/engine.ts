@@ -147,6 +147,12 @@ export class NudgeEngine {
     this.#tracking = new NudgeTracking({ timeZone: deps.timeZone })
   }
 
+  /** `core.auditTrim`: the tracked runs (#146) past their 400 days go. */
+  trimOutcomes(): Promise<number> {
+    const today = dayKey(this.#now(), this.#timeZone())
+    return Promise.resolve(this.#db.orm.transaction((tx) => this.#tracking.trim(tx, today)))
+  }
+
   // A tracking write (#146) in a savepoint of `tx`, or its own transaction: one that fails is
   // logged and undone alone, and never stops a run, its end or its release.
   #track<T>(what: string, write: (tx: Tx) => T, tx?: Tx): T | null {

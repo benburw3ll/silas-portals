@@ -35,8 +35,9 @@ let walked: { method: string; path: string; key: string }[]
 let narrow: string
 
 beforeAll(async () => {
-  // The automations engine on, so /v1/automations is mounted as in core.
-  t = await testApp({ automations: true })
+  // The automations and nudge engines on, so /v1/automations and /v1/nudges (its admin-only
+  // /stats too, #146) are mounted as in core.
+  t = await testApp({ automations: true, nudges: true })
   const seen = new Set<string>()
   walked = []
   // Real handlers only: Hono lists middleware (the /v1 token guard, requireScope) as ALL. No

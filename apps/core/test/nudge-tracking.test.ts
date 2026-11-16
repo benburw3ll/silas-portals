@@ -1,6 +1,8 @@
-// Nudge tracking (#146) on a fake clock: the outcomes of the default ladder with the time to act,
-// and a tracking write that fails, which never stops a lock's end or release. Synthetic portals,
-// rooms and times only; the lights are the example's stand-ins.
+// Nudge tracking (#146) on a fake clock: each of the five outcomes and the time to act, a lock's
+// locked seconds (to an unlock that answers after the outcome), a tracking write that fails, a
+// held start recorded once a day with its reason and no outcome, an untracked nudge that records
+// nothing, and the 400-day prune in `core.auditTrim`. Synthetic portals, rooms and times only;
+// the lights are the example's stand-ins.
 import {
   defineManifest,
   defineMaster,
@@ -13,9 +15,11 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
+import { coreJobs } from '../src/jobs/core-jobs.ts'
 import { stepActionFits, type NudgeSettingsPatch } from '../src/nudges/settings.ts'
+import { hourOf } from '../src/nudges/tracking.ts'
 import { fakeLights } from '../../../plugins/example/server/lights.ts'
-import { examplePlugin, testApp, type TestApp } from './helpers.ts'
+import { examplePlugin, silentLogger, testApp, type TestApp } from './helpers.ts'
 
 const DAY = '2030-01-02'
 let clock = new Date(`${DAY}T09:00:00.000Z`)
@@ -42,13 +46,21 @@ const zorbtrack = definePlugin({
     id: 'zorbtrack',
     name: 'Zorbtrack',
     version: '0.1.0',
-    description: 'A test portal whose master tracks its nudge.',
+    description: 'A test portal whose master tracks two of its nudges.',
     apiVersion: SDK_API_VERSION,
     master: defineMaster({
-      wants: z.object({ stretchBy: TIME.describe('Stretch by') }),
-      // The default ladder (a message at 0, a cue at 20, the message and a cue at 45).
-      nudges: [nudge('stretch', { window: 60 })],
-      learns: { memory: false, outcomes: ['zorbtrack.stretch'] },
+      wants: z.object({
+        stretchBy: TIME.describe('Stretch by'),
+        laterBy: TIME.describe('Later by'),
+        looseBy: TIME.describe('Loose by'),
+      }),
+      nudges: [
+        // The default ladder (a message at 0, a cue at 20, the message and a cue at 45).
+        nudge('stretch', { window: 60 }),
+        nudge('later', { ladder: [{ kind: 'message', afterMinutes: 30 }] }),
+        nudge('loose'),
+      ],
+      learns: { memory: false, outcomes: ['zorbtrack.stretch', 'zorbtrack.later'] },
     }),
   }),
   knows: { dailyLine: () => null, met: () => metNow },
@@ -64,9 +76,11 @@ const exampleTracked: PluginDef = {
   },
 }
 
-async function setup(opts: { settings?: NudgeSettingsPatch } = {}): Promise<TestApp> {
+async function setup(
+  opts: { settings?: NudgeSettingsPatch; telegram?: boolean } = {},
+): Promise<TestApp> {
   const t = await testApp({ plugins: [exampleTracked, zorbtrack], nudges: true, now: () => clock })
-  await t.telegramStore.update({ mode: 'on', chatId: 7 })
+  if (opts.telegram !== false) await t.telegramStore.update({ mode: 'on', chatId: 7 })
   await t.nudgeSettings?.update(
     {
       cueAction: 'example.fakeCue',
@@ -89,6 +103,7 @@ const tick = (t: TestApp) => t.nudges?.tick() ?? Promise.reject(new Error('no en
 const press = (t: TestApp, name: string, button: string) => t.nudges?.press(name, DAY, button)
 const outcomes = (t: TestApp, name: string) =>
   t.db.orm.select().from(nudgeOutcomes).where(eq(nudgeOutcomes.name, name))
+const outcome = async (t: TestApp, name: string) => (await outcomes(t, name))[0]
 
 /** The example's lock nudge, started at 10:00 with its room locked. */
 async function lockStarted(): Promise<TestApp> {
@@ -156,6 +171,48 @@ describe('outcomes', () => {
     }
   })
 
+  it('records acted by its event, and dodged with no steps and no time to act', async () => {
+    const t = await lockStarted()
+    at('10:30')
+    await t.host.call('example.addNote', { text: 'A synthetic note' })
+    await t.host.call('example.echo', { text: 'zorb' })
+    await vi.waitFor(async () => {
+      expect(await outcome(t, 'example.noteDue')).toMatchObject({
+        outcome: 'acted',
+        resolvedBy: 'event',
+        seconds: 1800,
+        steps: 1,
+        lockedAt: `${DAY}T10:00:00.000Z`,
+        lockedSeconds: 1800,
+      })
+    })
+
+    at('09:00')
+    const d = await setup()
+    metNow = true
+    await on(d, 'stretch')
+    await tick(d)
+    await tick(d)
+    expect(await outcomes(d, 'zorbtrack.stretch')).toEqual([
+      expect.objectContaining({ outcome: 'dodged', steps: 0, seconds: null, hour: null }),
+    ])
+  })
+
+  it('counts a lock to an unlock that answers after the outcome, and changes only that', async () => {
+    const t = await lockStarted()
+    fakeLights.failUnlocks = 1
+    at('10:20')
+    await press(t, 'example.noteDue', 'not')
+    await vi.waitFor(() => {
+      expect(fakeLights.failUnlocks).toBe(0)
+    })
+    const before = await outcome(t, 'example.noteDue')
+    expect(before).toMatchObject({ outcome: 'dismissed', resolvedBy: 'button', lockedSeconds: 0 })
+    at('10:21')
+    await tick(t)
+    expect(await outcome(t, 'example.noteDue')).toEqual({ ...before, lockedSeconds: 21 * 60 })
+  })
+
   it('a tracking write that fails never stops the end or the release', async () => {
     const t = await lockStarted()
     t.db.sqlite.exec('DROP TABLE nudge_outcomes')
@@ -165,5 +222,107 @@ describe('outcomes', () => {
       expect(run).toMatchObject({ state: 'ended', outcome: 'acted', unlockOwed: false })
     })
     expect(fakeLights.calls.filter((c) => c.action === 'unlock')).toHaveLength(1)
+  })
+  it('runs time to act from the first send, not the start, in the owner’s hour', async () => {
+    const t = await setup()
+    await on(t, 'later')
+    await tick(t)
+    at('09:30')
+    await tick(t)
+    at('09:40')
+    await press(t, 'zorbtrack.later', 'done')
+    expect(await outcome(t, 'zorbtrack.later')).toMatchObject({ outcome: 'acted', seconds: 600 })
+    expect(hourOf(new Date(`${DAY}T09:30:00.000Z`), 'Etc/GMT-3')).toBe(12)
+  })
+})
+
+describe('held and untracked runs', () => {
+  it('records a start held by quiet hours once a day, then the run that starts later', async () => {
+    const t = await setup({ settings: { quietHours: { start: '08:00', end: '09:30' } } })
+    await on(t, 'stretch')
+    for (let m = 0; m < 10; m++) {
+      at(`09:0${String(m)}`)
+      await tick(t)
+    }
+    expect(await outcomes(t, 'zorbtrack.stretch')).toEqual([
+      expect.objectContaining({ held: 'quiet', run: null, outcome: null, steps: 0 }),
+    ])
+    at('09:30')
+    await tick(t)
+    const [run] = await t.db.orm.select().from(nudges).where(eq(nudges.name, 'zorbtrack.stretch'))
+    expect(await outcomes(t, 'zorbtrack.stretch')).toEqual([
+      expect.objectContaining({ held: null, run: run?.id, outcome: null, steps: 1, hour: 9 }),
+    ])
+  })
+
+  it('records the budget, no Telegram and a switch-off as reasons with no outcome', async () => {
+    const budget = await setup({ settings: { daily: 0 } })
+    await on(budget, 'stretch')
+    await tick(budget)
+    await tick(budget)
+    expect(await outcomes(budget, 'zorbtrack.stretch')).toEqual([
+      expect.objectContaining({ held: 'budget', outcome: null, run: null }),
+    ])
+
+    const silent = await setup({ telegram: false })
+    await on(silent, 'stretch')
+    await tick(silent)
+    at('10:00')
+    await tick(silent)
+    expect(await outcome(silent, 'zorbtrack.stretch')).toMatchObject({
+      held: 'no-telegram',
+      outcome: null,
+      steps: 0,
+    })
+
+    at('09:00')
+    const off = await setup()
+    await on(off, 'later')
+    await tick(off)
+    at('09:10')
+    await off.masters.update(zorbtrack, { nudges: { 'zorbtrack.later': { on: false } } })
+    await tick(off)
+    expect(await outcome(off, 'zorbtrack.later')).toMatchObject({ held: 'off', outcome: null })
+  })
+
+  it('records nothing for a nudge its master does not track, and no text anywhere', async () => {
+    const t = await setup()
+    await on(t, 'loose')
+    await on(t, 'stretch')
+    await tick(t)
+    await press(t, 'zorbtrack.loose', 'done')
+    await press(t, 'zorbtrack.stretch', 'done')
+    expect(await t.db.orm.select({ name: nudges.name }).from(nudges)).toHaveLength(2)
+    const rows = await t.db.orm.select().from(nudgeOutcomes)
+    expect(rows.map((r) => r.name)).toEqual(['zorbtrack.stretch'])
+    expect(JSON.stringify(rows)).not.toMatch(/Synthetic text|room-/)
+  })
+})
+
+describe('the prune', () => {
+  it('core.auditTrim drops the rows of days more than 400 days ago', async () => {
+    at('09:00', '2031-02-06')
+    const t = await setup()
+    const row = (day: string) => ({
+      name: 'zorbtrack.stretch',
+      portal: 'zorbtrack',
+      day,
+      weekday: 1,
+    })
+    // 2031-02-06 less 400 days is 2030-01-02.
+    await t.db.orm
+      .insert(nudgeOutcomes)
+      .values([row('2030-01-01'), row('2030-01-02'), row('2031-02-05')])
+    const job = coreJobs({
+      db: t.db,
+      paths: { blobs: '/nowhere', backups: '/nowhere' },
+      key: Buffer.alloc(32),
+      log: silentLogger(),
+      daily: t.daily,
+      ...(t.nudges === undefined ? {} : { nudges: t.nudges }),
+    }).find((j) => j.name === 'core.auditTrim')
+    await job?.run(new AbortController().signal, clock)
+    const left = await t.db.orm.select({ day: nudgeOutcomes.day }).from(nudgeOutcomes)
+    expect(left.map((r) => r.day)).toEqual(['2030-01-02', '2031-02-05'])
   })
 })
