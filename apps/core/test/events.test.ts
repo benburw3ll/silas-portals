@@ -1,11 +1,15 @@
+import { defineEvent, defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { z } from 'zod'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { EventBus, matches, TOPIC_PATTERN, type BusEvent } from '../src/events/bus.ts'
 import { BEARER_PROTOCOL_PREFIX } from '../src/http/middleware/auth.ts'
 import { EVENTS_PROTOCOL } from '../src/http/routes/events.ts'
+import { PluginHost } from '../src/plugins/host.ts'
 import { PLUGINS } from '../src/plugins/plugins.gen.ts'
-import { randomToken, silentLogger, tempHome, testConfig } from './helpers.ts'
+import { PluginRegistry } from '../src/plugins/registry.ts'
+import { fakeAi, randomToken, silentLogger, tempHome, testConfig, testProfile } from './helpers.ts'
 
 describe('EventBus', () => {
   it('matches exact topics, one plugin, or everything', () => {
@@ -34,6 +38,57 @@ describe('EventBus', () => {
     bus.publish('a.state', 4, { retain: true })
     expect(seen).toEqual(['a.state', 'a.news'])
     expect(bus.retainedFor(['*']).map((e) => e.payload)).toEqual([3, 4])
+  })
+
+  it('drops one retained topic on request, and leaves the others', () => {
+    const bus = new EventBus(silentLogger())
+    bus.publish('a.state', 1, { retain: true })
+    bus.publish('b.state', 2, { retain: true })
+    expect(bus.dropRetained('a.state')).toBe(true)
+    expect(bus.dropRetained('a.state')).toBe(false)
+    expect(bus.retainedFor(['*']).map((e) => e.topic)).toEqual(['b.state'])
+  })
+
+  it("lets a portal drop only its own retained events, never another's or core's (ADR-0036)", () => {
+    const state = (topic: string) =>
+      defineEvent({ topic, description: 'x', payload: z.object({ n: z.number() }) })
+    const portal = (id: string, event: ReturnType<typeof state>) =>
+      definePlugin({
+        manifest: defineManifest({
+          id,
+          name: id,
+          version: '0.1.0',
+          description: 'test',
+          apiVersion: SDK_API_VERSION,
+        }),
+        events: [event],
+      })
+    const [alphaState, betaState] = [state('alpha.state'), state('beta.state')]
+    const bus = new EventBus(silentLogger())
+    const registry = new PluginRegistry([portal('alpha', alphaState), portal('beta', betaState)])
+    const host = new PluginHost(registry, {
+      bus,
+      log: silentLogger(),
+      ai: fakeAi().ai,
+      profile: () => testProfile(),
+    })
+    const signal = new AbortController().signal
+    const alpha = host.context('alpha', signal)
+    host.context('beta', signal).emit(betaState, { n: 2 })
+    bus.publish('core.sceneChanged', { n: 3 }, { retain: true })
+    alpha.emit(alphaState, { n: 1 })
+    alpha.dropRetained(alphaState)
+    expect(() => {
+      alpha.dropRetained(betaState)
+    }).toThrow(`"alpha" can't drop "beta.state"`)
+    expect(() => {
+      alpha.dropRetained(state('core.sceneChanged'))
+    }).toThrow(`"alpha" can't drop "core.sceneChanged"`)
+    // A look-alike of its own topic that isn't the registered contract is refused too.
+    expect(() => {
+      alpha.dropRetained({ ...alphaState })
+    }).toThrow(`"alpha" can't drop "alpha.state"`)
+    expect(bus.retainedFor(['*']).map((e) => e.topic)).toEqual(['beta.state', 'core.sceneChanged'])
   })
 })
 
@@ -226,7 +281,10 @@ describe('the running core', () => {
       weight: ['weight.export'],
       whoop: ['whoop.fetch'],
     }
-    const expected = PLUGINS.flatMap((p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name))
+    // An offByDefault portal stays off in a home nobody switched (presence, ADR-0036).
+    const expected = PLUGINS.filter((p) => p.manifest.offByDefault !== true).flatMap(
+      (p) => known[p.manifest.id] ?? p.jobs.map((j) => j.name),
+    )
     expect(jobs.map((j) => j.name)).toEqual([
       'core.backup',
       'core.dailySummary',

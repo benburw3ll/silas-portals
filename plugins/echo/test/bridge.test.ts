@@ -5,7 +5,9 @@
 // events, a controller's label write changing no hub label (condition 2), the alert for a window a
 // controller opened (condition 6), a restart without pairing again, "Forget pairing", no window
 // after the last controller leaves (condition 4), the port free after stop, and no code,
-// passcode or fabric id in the portal's log or on stderr. Invented names only.
+// passcode or fabric id in the portal's log or on stderr. And a saying's sensor (#494) as the
+// controller reads it: bridged under the saying's id, closed at rest and after a restart.
+// Invented names only.
 import '../server/matter-env.ts'
 
 import { ControllerBehavior, Environment, Seconds, ServerNode } from '@matter/main'
@@ -21,6 +23,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
   pair,
@@ -29,9 +32,10 @@ import {
   switched,
   switches,
 } from '../contract.ts'
+import { Bridge } from '../server/bridge.ts'
 import { echoPlugin, PAIR_STEP } from '../server/index.ts'
 import { STATE_SECRET } from '../server/schema.ts'
-import { homeFor, installSecretsStorage } from '../server/storage.ts'
+import { homeFor, installSecretsStorage, openDrivers, unwrap } from '../server/storage.ts'
 
 /** Every line the portal logged, with its fields, as text. */
 const logged: string[] = []
@@ -104,6 +108,7 @@ describe('the Echo bridge and a Matter controller', () => {
   let controller: ServerNode | undefined
   let client: Awaited<ReturnType<ServerNode['peers']['forDescriptor']>> | undefined
   let switchId = ''
+  let sayingId = ''
   let port = 0
   /** Whether matter.js has any pairing window open, whoever opened it. */
   let windowOpen = () => true
@@ -133,6 +138,12 @@ describe('the Echo bridge and a Matter controller', () => {
       client?.endpoints.require(2).commandsOf('onOff')[name] as (() => Promise<unknown>) | undefined
     )?.()
   const plugOn = () => client?.endpoints.require(2).stateOf('onOff').onOff as boolean | undefined
+  /** Whether the saying's sensor (endpoint 3) is open, as the controller reads it. */
+  const sensorOpen = () => {
+    const closed = client?.endpoints.require(3).stateOf('booleanState').stateValue as
+      boolean | undefined
+    return closed === undefined ? undefined : !closed
+  }
   const switchedEvents = () => home.emitted.filter((e) => e.topic === switched.topic)
   /** Presses Pair and pairs matter.js's controller by the QR; every code goes to secretsSeen. */
   const pairController = async () => {
@@ -171,6 +182,7 @@ describe('the Echo bridge and a Matter controller', () => {
     home = fakeContext({ db, secrets, log: capture() })
     const { choices } = await call(addSwitch, { label: 'Switch A' }, home.ctx)
     switchId = choices[0]?.id ?? ''
+    sayingId = (await call(addSaying, { label: 'Saying A' }, home.ctx)).choices[0]?.id ?? ''
     await start()
     // matter.js's own controller, its fabric kept in a secrets map of its own (the Echo's side).
     installSecretsStorage()
@@ -253,6 +265,13 @@ describe('the Echo bridge and a Matter controller', () => {
     await waitFor('the controller to read off', () => plugOn() === false)
     await new Promise((r) => setTimeout(r, 1_200))
     expect(switchedEvents()).toHaveLength(1)
+  })
+
+  it("bridges a saying as a contact sensor under the saying's id, closed at rest", () => {
+    const sensor = client?.endpoints.require(3)
+    expect(sensor?.stateOf('bridgedDeviceBasicInformation').uniqueId).toBe(sayingId)
+    expect(sensor?.stateOf('bridgedDeviceBasicInformation').nodeLabel).toBe('Saying A')
+    expect(sensorOpen()).toBe(false)
   })
 
   it("keeps the hub's label when a controller writes one inside Matter (condition 2)", async () => {
@@ -342,6 +361,7 @@ describe('the Echo bridge and a Matter controller', () => {
   it('leaves no code, passcode or fabric id in its log or on stderr, and holds no TCP or IPv4 socket', () => {
     const text = [...logged, ...stderr].join('\n')
     for (const secret of secretsSeen) expect(secret.length > 0 && text.includes(secret)).toBe(false)
+    expect(text).not.toContain('Saying A')
     expect([...ours('TCP'), ...ours('TCPv6')].filter((l) => l.includes('LISTENING'))).toEqual([])
     expect(
       ours('UDP').filter(
@@ -396,5 +416,38 @@ describe('the Echo bridge and a Matter controller', () => {
     await started?.stop()
     expect([...ours('UDP', 5353), ...ours('UDPv6', 5353)]).toEqual([])
     expect(ours('UDPv6', ownPort)).toEqual([])
+  }, 30_000)
+
+  it('starts a saying closed after a crash inside its 5 seconds: no sensor state is saved (decision 2 of #494)', async () => {
+    const kept = new Map<string, string>()
+    const { ctx } = fakeContext({ secrets: kept, log: capture() })
+    const row = { id: 'sy-aaaaaaaa', label: 'Saying A' }
+    const opts = {
+      secrets: ctx.secrets,
+      log: ctx.log,
+      switches: [],
+      sayings: [row],
+      onSwitched: () => undefined,
+      onChange: () => undefined,
+      onWatch: () => undefined,
+      port: 0,
+    }
+    const first = await Bridge.start(opts)
+    await first.setSaying(row.id, true)
+    expect(first.sayingOpen(row.id)).toBe(true)
+    // What a crash now would leave: the state as last written, with the sensor open.
+    await openDrivers.get('echo-bridge')?.flush()
+    const crashed = kept.get(STATE_SECRET) ?? ''
+    const keys = Object.keys(unwrap(crashed))
+    expect(keys).toContain(`root.parts.aggregator.parts.${row.id}`)
+    expect(keys.some((k) => k.includes('booleanState'))).toBe(false)
+    await first.stop()
+    kept.set(STATE_SECRET, crashed)
+    const second = await Bridge.start(opts)
+    try {
+      expect(second.sayingOpen(row.id)).toBe(false)
+    } finally {
+      await second.stop()
+    }
   }, 30_000)
 })
