@@ -130,6 +130,33 @@ const gamma = definePlugin({
   ],
 })
 
+/** delta ships a write at Never (the owner-only pattern); epsilon's widget uses it (#565). */
+const delta = definePlugin({
+  manifest: defineManifest({
+    id: 'delta',
+    name: 'delta',
+    version: '0.1.0',
+    description: 'test',
+    apiVersion: SDK_API_VERSION,
+    master: defineMaster({ may: { 'delta.lock': 'never' } }),
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'delta.lock',
+        description: 'test',
+        input: Any,
+        output: Any,
+        mutates: true,
+        tool: false,
+        automatable: false,
+      }),
+      () => ({}),
+    ),
+  ],
+})
+const epsilon = definePlugin({ manifest: manifest('epsilon', ['delta.lock']), actions: [] })
+
 function setup(opts: { auditFails?: boolean } = {}) {
   const rows: AuditRow[] = []
   const audit = {
@@ -280,12 +307,16 @@ describe('/v1/actions and /v1/audit with uses (#157)', () => {
     const admin = randomToken()
     const core = await startCore(testConfig(home.home, { bootstrapToken: admin }), {
       stdout: false,
-      plugins: [alpha, beta, gamma],
+      plugins: [alpha, beta, gamma, delta, epsilon],
     })
     const alphaWidget = randomToken()
     const betaWidget = randomToken()
+    const epsilonWidget = randomToken()
+    const deltaWidget = randomToken()
     core.tokens.addEphemeral(alphaWidget, 'widget', ['plugin:alpha'])
     core.tokens.addEphemeral(betaWidget, 'widget', ['plugin:beta'])
+    core.tokens.addEphemeral(epsilonWidget, 'widget', ['plugin:epsilon'])
+    core.tokens.addEphemeral(deltaWidget, 'widget', ['plugin:delta'])
     const api = (path: string, token: string, body: object, method = 'POST') =>
       fetch(`http://127.0.0.1:${String(core.port)}/v1${path}`, {
         method,
@@ -305,6 +336,13 @@ describe('/v1/actions and /v1/audit with uses (#157)', () => {
       expect((await api('/actions/beta.save', betaWidget, { n: 1 })).status).toBe(200)
       await setMay('ask')
       expect((await api('/actions/beta.save', alphaWidget, { n: 1 })).status).toBe(200)
+      await setMay('auto')
+      expect((await api('/actions/beta.save', alphaWidget, { n: 1 })).status).toBe(200)
+      // A shipped Never (an owner-only action) holds for another portal's widget too.
+      const shipped = await api('/actions/delta.lock', epsilonWidget, {})
+      expect(shipped.status).toBe(409)
+      expect(await shipped.json()).toMatchObject({ error: 'not_allowed' })
+      expect((await api('/actions/delta.lock', deltaWidget, {})).status).toBe(200)
     } finally {
       await core.stop('test done')
       await home.cleanup()

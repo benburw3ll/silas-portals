@@ -57,8 +57,11 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     // Scope first, so a token can't probe which actions exist outside its plugins.
     if (!allowed(c, name)) return c.json({ error: 'forbidden', scope: scopeFor(name) }, 403)
     // Another portal's action, reached through `uses`, still meets its `may` (#565): the owner's
-    // Never holds for every portal's widget but its own, as it holds for `ctx.call`.
-    if (!hasScope(c.get('auth').scopes, scopeFor(name)) && (await host.mayFor(name)) === 'never') {
+    // Never holds for every portal's widget but its own, as it holds for `ctx.call`. One that
+    // isn't running is left to `call()`, which answers `portal_off` or an unknown action.
+    const used = !hasScope(c.get('auth').scopes, scopeFor(name))
+    const running = host.action(host.registry.resolveAction(name)) !== undefined
+    if (used && running && (await host.mayFor(name)) === 'never') {
       const message = `The owner set "${name}" to Never in its portal master.`
       return c.json({ error: 'not_allowed', message }, 409)
     }
