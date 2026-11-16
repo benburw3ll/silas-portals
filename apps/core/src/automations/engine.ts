@@ -295,6 +295,7 @@ export class AutomationEngine {
   readonly #latest = new Map<string, Latest>()
   readonly #triggerSubs = new Map<string, () => void>()
   #latestSub: { topics: string; stop: () => void } | null = null
+  #stopDrops: (() => void) | null = null
   #started = false
   /** Whether the first reload after start has seeded the time triggers. */
   #seeded = false
@@ -329,6 +330,10 @@ export class AutomationEngine {
   /** Upserts the portals' defaults, then starts delivering events and checking times. */
   async start(delivery: Delivery): Promise<void> {
     this.#delivery = delivery
+    // A topic dropped from the bus (ADR-0036 decision 4) goes from the conditions' copy too.
+    this.#stopDrops = this.#bus.onDrop((topic) => {
+      this.#latest.delete(topic)
+    })
     await this.#upsertDefaults(this.#now())
     this.#started = true
     await this.reload()
@@ -1355,6 +1360,8 @@ export class AutomationEngine {
     this.#triggerSubs.clear()
     this.#latestSub?.stop()
     this.#latestSub = null
+    this.#stopDrops?.()
+    this.#stopDrops = null
   }
 }
 

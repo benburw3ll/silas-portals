@@ -38,6 +38,7 @@ export class EventBus {
   readonly #now: () => Date
   readonly #retained = new Map<string, BusEvent>()
   readonly #subs = new Set<Subscription>()
+  readonly #drops = new Set<(topic: string) => void>()
   #seq = 0
 
   constructor(log: Logger, now: () => Date = () => new Date()) {
@@ -67,6 +68,31 @@ export class EventBus {
     this.#subs.add(sub)
     return () => {
       this.#subs.delete(sub)
+    }
+  }
+
+  /**
+   * Forgets a retained topic's latest event, so a later subscriber gets none for it (ADR-0036
+   * decision 4: a sense's "Delete everything"), and tells `onDrop`'s listeners, which keep a copy
+   * of their own. Answers whether one was kept. Nothing is sent to the event subscribers.
+   */
+  dropRetained(topic: string): boolean {
+    const kept = this.#retained.delete(topic)
+    for (const listener of this.#drops) {
+      try {
+        listener(topic)
+      } catch (err) {
+        this.#log.error({ err, topic }, 'drop listener failed')
+      }
+    }
+    return kept
+  }
+
+  /** Calls `listener` with each topic `dropRetained` drops; returns the unsubscribe function. */
+  onDrop(listener: (topic: string) => void): () => void {
+    this.#drops.add(listener)
+    return () => {
+      this.#drops.delete(listener)
     }
   }
 

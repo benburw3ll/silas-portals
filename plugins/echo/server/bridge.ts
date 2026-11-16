@@ -1,9 +1,10 @@
-// The Echo bridge (ADR-0034): one matter.js server node, an aggregator on endpoint 1 and one
-// bridged on/off plug-in unit per switch. server/index.ts loads this module only inside the
-// service's start, so an off portal never loads matter.js.
+// The Echo bridge (ADR-0034): one matter.js server node, an aggregator on endpoint 1, one bridged
+// on/off plug-in unit per switch and one bridged contact sensor per saying (#494). server/index.ts
+// loads this module only inside the service's start, so an off portal never loads matter.js.
 //
 // What a Matter message can do here: turn a switch's plug on or off, which reaches the hub as one
-// `onSwitched` call (rate-bound by the portal); nothing else of the node changes the hub. The
+// `onSwitched` call (rate-bound by the portal); nothing else of the node changes the hub. A
+// saying's sensor is the hub's to flip: Matter gives a controller no write to its state. The
 // pairing window opens only from `openWindow()` (the owner's "Pair"), for 15 minutes, never by
 // itself on start or after the last controller leaves (`commissioning.enabled: false`).
 import './matter-env.ts'
@@ -18,6 +19,7 @@ import {
   VendorId,
 } from '@matter/main'
 import { BridgedDeviceBasicInformationServer } from '@matter/main/behaviors/bridged-device-basic-information'
+import { ContactSensorDevice } from '@matter/main/devices/contact-sensor'
 import { OnOffPlugInUnitDevice } from '@matter/main/devices/on-off-plug-in-unit'
 import { AdministratorCommissioning } from '@matter/main/clusters/administrator-commissioning'
 import { AggregatorEndpoint } from '@matter/main/endpoints/aggregator'
@@ -56,10 +58,17 @@ export interface SwitchRow {
   on: boolean
 }
 
+export interface SayingRow {
+  id: string
+  label: string
+}
+
 export interface BridgeOptions {
   secrets: PluginSecrets
   log: PluginLogger
   switches: readonly SwitchRow[]
+  /** Each saying's sensor starts closed, whatever matter.js saved (decision 2 of #494). */
+  sayings?: readonly SayingRow[]
   /** A paired controller turned a switch on or off: never called for `setSwitch`. */
   onSwitched: (switchId: string, on: boolean) => void
   /** The controllers or the window changed. */
@@ -91,11 +100,22 @@ const nodeLabel = (label: string) => label.slice(0, NODE_LABEL_CHARS)
 /** A switch: a bridged on/off plug-in unit. */
 const Plug = OnOffPlugInUnitDevice.with(BridgedDeviceBasicInformationServer)
 
+/**
+ * A saying (#494): a bridged contact sensor, closed at rest. Matter's contact sensor reads
+ * BooleanState `stateValue` true as contact, that is closed, and false as open (Device Library
+ * 7.1). If the owner's check finds that a routine never runs on it, ADR-0034's fallback (decision
+ * 11, a plug the hub turns on and off) swaps only this device, `sayingState` and `sayingOpen`.
+ */
+const Sensor = ContactSensorDevice.with(BridgedDeviceBasicInformationServer)
+/** A saying's sensor state: open while the Echo should speak, closed at rest. */
+const sayingState = (open: boolean) => ({ booleanState: { stateValue: !open } })
+
 export class Bridge {
   readonly #opts: BridgeOptions
   readonly #node: ServerNode
   readonly #aggregator: Endpoint
   readonly #plugs = new Map<string, Endpoint<typeof Plug>>()
+  readonly #sensors = new Map<string, Endpoint<typeof Sensor>>()
   #window: { closesAt: Date; cancel: () => void } | null = null
   #stopped = false
 
@@ -174,6 +194,8 @@ export class Bridge {
     try {
       await node.add(aggregator)
       for (const row of opts.switches) await bridge.addSwitch(row)
+      // Each set closed as it's added, before the node goes online (decision 2 of #494).
+      for (const row of opts.sayings ?? []) await bridge.addSaying(row)
       bridge.#watch()
       await node.start()
       // The table is the truth: matter.js's saved state wins over the values passed in, so a
@@ -318,6 +340,52 @@ export class Bridge {
   }
 
   /**
+   * Adds a saying's bridged contact sensor, without a restart, and sets it closed. matter.js
+   * saves no BooleanState, so a crash inside the 5 seconds leaves nothing open to restore; the
+   * set keeps that true for a fallback device whose state matter.js does save (a plug's on/off).
+   */
+  async addSaying(row: SayingRow): Promise<void> {
+    const sensor = new Endpoint(Sensor, {
+      id: row.id,
+      ...sayingState(false),
+      bridgedDeviceBasicInformation: {
+        nodeLabel: nodeLabel(row.label),
+        productName: 'Saying',
+        uniqueId: row.id,
+        reachable: true,
+      },
+    })
+    await this.#aggregator.add(sensor)
+    this.#sensors.set(row.id, sensor)
+    await sensor.set(sayingState(false))
+  }
+
+  /**
+   * Removes a saying's sensor, without a restart: closed first, and still tracked (so the stop
+   * closes it) when the delete fails.
+   */
+  async removeSaying(id: string): Promise<void> {
+    const sensor = this.#sensors.get(id)
+    if (sensor === undefined) return
+    await sensor.set(sayingState(false)).catch(() => undefined)
+    await sensor.delete()
+    this.#sensors.delete(id)
+  }
+
+  /** Opens or closes a saying's sensor; one the bridge doesn't have throws. */
+  async setSaying(id: string, open: boolean): Promise<void> {
+    const sensor = this.#sensors.get(id)
+    if (sensor === undefined) throw new Error('no such saying on the bridge')
+    await sensor.set(sayingState(open))
+  }
+
+  /** Whether the saying's sensor is open, as a controller reads it (tests). */
+  sayingOpen(id: string): boolean | undefined {
+    const closed = this.#sensors.get(id)?.state.booleanState.stateValue
+    return closed === undefined ? undefined : !closed
+  }
+
+  /**
    * Closes the node and its storage (the last state write lands), then matter.js's mDNS service,
    * which belongs to the process: nothing listens on the port or 5353 afterwards.
    */
@@ -325,6 +393,10 @@ export class Bridge {
     if (this.#stopped) return
     this.#stopped = true
     this.#closeWindow()
+    // Every saying closed first, so the last state written has none open (decision 4 of #494).
+    for (const sensor of this.#sensors.values()) {
+      await sensor.set(sayingState(false)).catch(() => undefined)
+    }
     try {
       await this.#node.close()
     } finally {

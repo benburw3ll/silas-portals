@@ -2,7 +2,8 @@
 // from the modules the server's matter.js encoder made) and the manual code with one line of
 // steps, while the owner's 15-minute window is open. Once paired: the paired controllers, the
 // switches with their toggles, add and remove, and "Forget pairing" behind a confirmation. Always:
-// the network adapter the bridge is pinned to, or every adapter (ADR-0034 decision 9).
+// the network adapter the bridge is pinned to, or every adapter (ADR-0034 decision 9), and the
+// sayings (#494) with add, remove and "Say it now", which shows "Wait N s" while the 30 seconds run.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -15,14 +16,21 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
   Label,
+  MAX_SAYINGS,
   MAX_SWITCHES,
   pair,
+  removeSaying,
   removeSwitch,
+  said,
+  SAY_EVERY_MS,
+  say,
+  sayings,
   setAdapter,
   setSwitch,
   status,
@@ -88,6 +96,38 @@ export function QrCode({ modules, size = 168 }: { modules: readonly string[]; si
   )
 }
 
+/** "Say it now", or "Wait N s" counting down to `until` (this screen's clock), at most 30. */
+function SayButton({
+  label,
+  until,
+  disabled,
+  onSay,
+}: {
+  label: string
+  until: number
+  disabled: boolean
+  onSay: () => void
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  const wait = Math.max(0, Math.min(SAY_EVERY_MS / 1_000, Math.ceil((until - now) / 1_000)))
+  const counting = wait > 0
+  useEffect(() => {
+    if (!counting) return
+    const timer = setInterval(() => {
+      setNow(Date.now())
+    }, 1_000)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [counting])
+  const text = counting ? `Wait ${String(wait)} s` : 'Say it now'
+  return (
+    <Button aria-label={`${text}: ${label}`} disabled={disabled || counting} onClick={onSay}>
+      {text}
+    </Button>
+  )
+}
+
 const STATE_TEXT: Record<Status['state'], string> = {
   stopped: 'Not running',
   'needs-setup': 'Not paired',
@@ -131,10 +171,28 @@ export default function EchoWidget() {
   const remove = useAction(removeSwitch, refresh)
   const set = useAction(setSwitch, refresh)
   const pin = useAction(setAdapter, refresh)
+  const lines = useQuery(sayings, {}, { refreshOn: [updated, said] })
+  const sayingsRefresh = { invalidates: [sayings] }
+  const addLine = useAction(addSaying, sayingsRefresh)
+  const removeLine = useAction(removeSaying, sayingsRefresh)
+  const sayNow = useAction(say, sayingsRefresh)
   const [label, setLabel] = useState('')
+  const [lineLabel, setLineLabel] = useState('')
   const [confirming, setConfirming] = useState(false)
+  // When each saying can be said again, by this screen's clock: from a say's answer.
+  const [readyAt, setReadyAt] = useState<Record<string, number>>({})
   // The last change that failed, in one line (core answers with words for the owner).
-  const failed = [pairNow, forget, add, remove, set, pin].find((m) => m.isError)?.error
+  const failed = [pairNow, forget, add, remove, set, pin, addLine, removeLine, sayNow].find(
+    (m) => m.isError,
+  )?.error
+  const lineChoices = lines.data?.choices ?? []
+  const waits = lines.data?.wait ?? {}
+  /** The later of a say's answer and the list's wait, counted from when the list came. */
+  const untilOf = (id: string) => {
+    const listed = waits[id] ?? 0
+    return Math.max(readyAt[id] ?? 0, listed > 0 ? lines.dataUpdatedAt + listed * 1_000 : 0)
+  }
+  const lineOk = Label.safeParse(lineLabel).success
 
   const data = bridge.data
   const choices = list.data?.choices ?? []
@@ -369,6 +427,87 @@ export default function EchoWidget() {
           </form>
         ) : (
           <p style={{ ...line, marginTop: 8 }}>{`${String(MAX_SWITCHES)} switches is the most.`}</p>
+        )}
+      </Card>
+      <Card title="Sayings">
+        <p style={line}>
+          Each saying is a sensor in the Echo&apos;s app: a routine there speaks your words when it
+          opens or closes. The words stay in the routine.
+        </p>
+        {lineChoices.length === 0 ? <p style={line}>No sayings yet.</p> : null}
+        <ul data-testid="echo-sayings" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {lineChoices.map((c) => {
+            const until = untilOf(c.id)
+            return (
+              <li key={c.id} style={{ ...row, marginBottom: 6 }}>
+                <span style={name}>{c.label}</span>
+                <SayButton
+                  // A new time starts a fresh count.
+                  key={`${c.id}-${String(until)}`}
+                  label={c.label}
+                  until={until}
+                  disabled={sayNow.isPending || offline}
+                  onSay={() => {
+                    sayNow.mutate(
+                      { sayingId: c.id },
+                      {
+                        onSuccess: (out) => {
+                          const secs = out.said ? SAY_EVERY_MS / 1_000 : (out.retryInSeconds ?? 0)
+                          setReadyAt((r) => ({ ...r, [c.id]: Date.now() + secs * 1_000 }))
+                        },
+                      },
+                    )
+                  }}
+                />
+                <Button
+                  aria-label={`Remove ${c.label}`}
+                  disabled={offline}
+                  onClick={() => {
+                    removeLine.mutate({ sayingId: c.id })
+                  }}
+                >
+                  Remove
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+        {lineChoices.length < MAX_SAYINGS ? (
+          <form
+            style={{ ...row, marginTop: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!lineOk) return
+              addLine.mutate(
+                { label: lineLabel.trim() },
+                {
+                  onSuccess: () => {
+                    setLineLabel('')
+                  },
+                },
+              )
+            }}
+          >
+            <input
+              aria-label="New saying name"
+              placeholder="A short name, not the words"
+              value={lineLabel}
+              maxLength={40}
+              onChange={(e) => {
+                setLineLabel(e.currentTarget.value)
+              }}
+              style={field}
+            />
+            <Button
+              type="submit"
+              aria-label="Add saying"
+              disabled={!lineOk || addLine.isPending || offline}
+            >
+              Add
+            </Button>
+          </form>
+        ) : (
+          <p style={{ ...line, marginTop: 8 }}>{`${String(MAX_SAYINGS)} sayings is the most.`}</p>
         )}
       </Card>
     </WidgetFrame>

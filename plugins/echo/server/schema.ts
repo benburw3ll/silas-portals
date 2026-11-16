@@ -15,6 +15,20 @@ export const switches = sqliteTable('echo_switches', {
   updatedAt: text('updated_at').notNull(),
 })
 
+/**
+ * The owner's sayings (#494): each is a bridged contact sensor an Echo routine speaks on. Only a
+ * name: the words live in the owner's routine on the Echo's side, never here.
+ */
+export const sayings = sqliteTable('echo_sayings', {
+  /** "sy-" and eight random letters, made by the portal. */
+  id: text('id').primaryKey(),
+  /** 1 to 40 characters; never logged, never in an event. */
+  label: text('label').notNull(),
+  /** When `echo.say` last flipped it; null until it has been said. */
+  lastSaidAt: text('last_said_at'),
+  createdAt: text('created_at').notNull(),
+})
+
 /** The portal's one settings row (id 1, ADR-0034 decision 9). */
 export const settings = sqliteTable('echo_settings', {
   id: integer('id').primaryKey(),

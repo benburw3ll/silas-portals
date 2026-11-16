@@ -435,6 +435,13 @@ export class PluginHost {
         }
         this.#bus.publish(event.topic, checked.payload, { retain: event.retain, cause: chain })
       },
+      // Only the plugin's own events, as emit: never another portal's or core's (ADR-0036).
+      dropRetained: (event: EventContract) => {
+        if (ownerOf(event.topic) !== pluginId || this.registry.event(event.topic) !== event) {
+          throw new Error(`"${pluginId}" can't drop "${event.topic}": it isn't one of its events.`)
+        }
+        this.#bus.dropRetained(event.topic)
+      },
       call: callOther,
       ai: noAiWhy === null ? ai : noAi(ai, noAiWhy),
       db: this.#db,
