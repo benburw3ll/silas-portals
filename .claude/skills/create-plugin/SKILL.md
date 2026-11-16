@@ -69,6 +69,7 @@ The contract is what the widget, the assistant (as Claude tools) and HTTP caller
   - `ctx.owner()` for name, time zone and units;
   - `ctx.dayOf()`;
   - `ctx.emit(event, payload)`, only for this plugin's own events; other portals' events reach you through `listens` and a listener (see "Events" above);
+  - `ctx.dropRetained(event)` takes one of the plugin's own retained events off the bus, and out of the automations' conditions, as a sense's "Delete everything" does (ADR-0036, `plugins/presence`);
   - `ctx.ai.ask()` or `ctx.ai.askJson(schema, …)`, and `ctx.ai.usage()`;
   - `ctx.exports.write(path, data)` for readable copies in the owner's export folders, if they set any; by default there are none and the database is the only copy (atomic, `.bak`; ADR-0013);
   - `ctx.secrets` for the plugin's own secrets (`tokens` is stored as `<id>.tokens`). Use `rotate()` for tokens that change on every refresh (ADR-0016). The owner stores one the plugin can't get itself, like an API key, with `cli secrets set <id>.<name>` (the value on stdin), so say which in its README and its "not set up" error;
