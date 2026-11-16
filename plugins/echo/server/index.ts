@@ -76,14 +76,17 @@ const listOf = (all: readonly SwitchRow[]) => ({
 
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
 
+/** Whether core is stopping the service this context belongs to. */
+const stopping = (ctx: PluginContext): boolean => ctx.signal.aborted
+
 /** What tests change: the port, the timers, and whether stop releases mDNS. */
 export interface EchoOptions {
   port?: number
   timers?: Timers
   after?: BridgeOptions['after']
   releaseMdns?: boolean
-  /** Told the bridge's port once it runs: a test's ephemeral one. */
-  onStarted?: (info: { port: number }) => void
+  /** Told the bridge's port once it runs (a test's ephemeral one), and whether any window is open. */
+  onStarted?: (info: { port: number; windowOpen: () => boolean }) => void
 }
 
 /** The Echo portal. Its bridge lives in the instance: one per core. */
@@ -137,10 +140,13 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     return bridge
   }
 
-  /** A controller's change: the row follows, then one `echo.switched` a second at most. */
-  const fromController = (switchId: string, on: boolean) => {
-    const ctx = serviceCtx
-    if (ctx === null) return
+  /**
+   * A controller's change, one a second per switch at most (condition 5): the row follows, then
+   * `echo.switched` and `echo.updated`. Nothing else a Matter message does reaches the hub.
+   */
+  const fromController = (ctx: PluginContext, switchId: string, on: boolean) => {
+    ctx.emit(switched, { switchId, on, at: ctx.now().toISOString() })
+    ctx.log.info({ switchId, on }, 'echo switch changed by a controller')
     ctx.db
       .update(switches)
       .set({ on, updatedAt: ctx.now().toISOString() })
@@ -151,15 +157,13 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
           ctx.log.warn({ switchId, error: errorName(err) }, 'echo switch row not updated')
         },
       )
-    rate?.change(switchId, on)
   }
 
   const startBridge = async (ctx: PluginContext): Promise<void> => {
     // Loaded here only: an off portal never loads matter.js (condition 1).
     const { Bridge, PortInUseError } = await import('./bridge.ts')
     const gate = new SwitchRate((switchId, on) => {
-      ctx.emit(switched, { switchId, on, at: ctx.now().toISOString() })
-      ctx.log.info({ switchId, on }, 'echo switch changed by a controller')
+      fromController(ctx, switchId, on)
     }, options.timers ?? realTimers)
     rate = gate
     try {
@@ -167,7 +171,9 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         secrets: ctx.secrets,
         log: ctx.log,
         switches: await rows(ctx),
-        onSwitched: fromController,
+        onSwitched: (switchId, on) => {
+          gate.change(switchId, on)
+        },
         onChange: () => {
           void tellWidget(ctx)
         },
@@ -194,8 +200,9 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       failure = BROKEN
       throw err
     }
-    ctx.log.info({ port: bridge.port, switches: (await rows(ctx)).length }, 'echo bridge started')
-    options.onStarted?.({ port: bridge.port })
+    const started = bridge
+    ctx.log.info({ port: started.port }, 'echo bridge started')
+    options.onStarted?.({ port: started.port, windowOpen: () => started.windowOpen() })
   }
 
   const stopBridge = async (): Promise<void> => {
@@ -232,7 +239,13 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     service: {
       start: async (ctx) => {
         serviceCtx = ctx
-        await startBridge(ctx)
+        try {
+          await startBridge(ctx)
+        } catch (err) {
+          // Core holds no handle for a start that failed: nothing may start a bridge from it.
+          serviceCtx = null
+          throw err
+        }
         return {
           stop: async () => {
             await stopBridge()
@@ -291,7 +304,10 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         if (hit.length === 0) throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
         // The hub's own change: the plug follows so the controller's app shows it, and no
         // `echo.switched` goes out, so an automation can't loop through it.
-        await bridge?.setSwitch(switchId, on)
+        await bridge?.setSwitch(switchId, on).catch((err: unknown) => {
+          // The row stands; the bridge sets every plug from the table at its next start.
+          ctx.log.warn({ switchId, error: errorName(err) }, 'echo plug not set')
+        })
         await tellWidget(ctx)
         return { switchId, on }
       }),
@@ -305,12 +321,25 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         return view(ctx)
       }),
       implement(forgetPairing, async (_input, ctx) => {
+        // Only a bridge core started, and still owns, comes back: never one from a failed start
+        // or while core stops (its handle then stops whatever runs).
         const sctx = serviceCtx
-        await stopBridge()
-        // Every fabric, session and the passcode go with the state; a new passcode comes next.
-        await ctx.secrets.delete(STATE_SECRET)
-        ctx.log.info({}, 'echo pairing forgotten')
-        if (sctx !== null) await startBridge(sctx)
+        const restart = bridge !== null && sctx !== null && !stopping(sctx)
+        try {
+          await stopBridge()
+          // Every fabric, session and the passcode go with the state; a new passcode comes next.
+          await ctx.secrets.delete(STATE_SECRET)
+          ctx.log.info({}, 'echo pairing forgotten')
+        } finally {
+          // Read again after the awaits: core may have begun to stop meanwhile.
+          if (restart && serviceCtx === sctx && !stopping(sctx)) {
+            // A start that fails here leaves the portal failing with its cause, and the
+            // owner's answer says so; the pairing is gone either way.
+            await startBridge(sctx).catch((err: unknown) => {
+              ctx.log.warn({ error: errorName(err) }, 'echo bridge did not start again')
+            })
+          }
+        }
         await tellWidget(ctx)
         return view(ctx)
       }),

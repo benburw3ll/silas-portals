@@ -52,8 +52,8 @@ async function waitFor(what: string, ok: () => boolean, ms = 30_000): Promise<vo
   }
 }
 
-/** This process's TCP listeners and IPv4 UDP sockets on a port, from netstat (Windows). */
-function ours(kind: 'TCP' | 'UDP', port?: number): string[] {
+/** This process's sockets of one kind, on one port if given, from netstat (Windows only). */
+function ours(kind: 'TCP' | 'TCPv6' | 'UDP' | 'UDPv6', port?: number): string[] {
   if (process.platform !== 'win32') return []
   const pid = ` ${String(process.pid)}`
   return execFileSync('netstat', ['-ano', '-p', kind], { encoding: 'utf8' })
@@ -72,6 +72,7 @@ describe('the Echo bridge and a Matter controller', () => {
     port: 0,
     onStarted: (info) => {
       port = info.port
+      windowOpen = info.windowOpen
     },
     releaseMdns: false,
     after: (ms, run) => {
@@ -90,6 +91,8 @@ describe('the Echo bridge and a Matter controller', () => {
   let client: Awaited<ReturnType<ServerNode['peers']['forDescriptor']>> | undefined
   let switchId = ''
   let port = 0
+  /** Whether matter.js has any pairing window open, whoever opened it. */
+  let windowOpen = () => true
   const secretsSeen: string[] = []
   const before = handlers()
   const restoreStderr: (() => void)[] = []
@@ -161,15 +164,17 @@ describe('the Echo bridge and a Matter controller', () => {
     const now = await call(status, {}, home.ctx)
     expect(now).toMatchObject({ state: 'needs-setup', controllers: 0, switches: 1 })
     expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
     expect(await plugin.status?.(home.ctx)).toEqual({ state: 'needs-setup', step: PAIR_STEP })
   })
 
   it("opens a window only from Pair, for 15 minutes, and the hub's timer ends it", async () => {
     const opened = await call(pair, {}, home.ctx)
     expect(opened.pairing?.qr).toMatch(/^MT:/)
+    expect(windowOpen()).toBe(true)
     expect(timers.map((t) => t.ms)).toEqual([15 * 60_000])
     timers[0]?.run()
-    await waitFor('the window to close', () => timers.length === 0)
+    await waitFor('matter.js to close the window', () => !windowOpen())
     expect((await call(status, {}, home.ctx)).pairing).toBeUndefined()
   })
 
@@ -194,6 +199,7 @@ describe('the Echo bridge and a Matter controller', () => {
       paired: [{ label: 'Example controller' }],
     })
     expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
     expect(await plugin.status?.(home.ctx)).toEqual({ state: 'ready' })
     expect(home.raised.map((r) => r.alert)).toContain('echo.watch')
     expect(home.raised.every((r) => !r.message.text.includes(code))).toBe(true)
@@ -238,6 +244,7 @@ describe('the Echo bridge and a Matter controller', () => {
     })
     await start()
     expect((await call(status, {}, home.ctx)).state).toBe('ready')
+    expect(windowOpen()).toBe(false)
     await turn('on')
     await waitFor('a second echo.switched', () => switchedEvents().length === 2, 60_000)
     expect(controller?.peers.commissioned.length).toBe(1)
@@ -248,6 +255,7 @@ describe('the Echo bridge and a Matter controller', () => {
     const now = await call(forgetPairing, {}, home.ctx)
     expect(now).toMatchObject({ state: 'needs-setup', controllers: 0 })
     expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
     expect(secrets.get(STATE_SECRET)).not.toBe(stored)
     expect(await plugin.status?.(home.ctx)).toEqual({ state: 'needs-setup', step: PAIR_STEP })
   }, 30_000)
@@ -255,7 +263,7 @@ describe('the Echo bridge and a Matter controller', () => {
   it('leaves no code, passcode or fabric id in its log or on stderr, and holds no TCP or IPv4 socket', () => {
     const text = [...logged, ...stderr].join('\n')
     for (const secret of secretsSeen) expect(secret.length > 0 && text.includes(secret)).toBe(false)
-    expect(ours('TCP').filter((l) => l.includes('LISTENING'))).toEqual([])
+    expect([...ours('TCP'), ...ours('TCPv6')].filter((l) => l.includes('LISTENING'))).toEqual([])
     expect(
       ours('UDP').filter(
         (l) =>
@@ -291,5 +299,23 @@ describe('the Echo bridge and a Matter controller', () => {
     } finally {
       blocker.close()
     }
+  }, 30_000)
+
+  it('closes the node and matter.js mDNS on a real stop: nothing of this process on 5353 or its port', async () => {
+    await controller?.close()
+    controller = undefined
+    let ownPort = 0
+    const own = echoPlugin({
+      port: 0,
+      onStarted: (info) => {
+        ownPort = info.port
+      },
+    })
+    const { ctx } = fakeContext({ db: testDb(own.migrations), log: capture() })
+    const started = await own.service?.start(ctx, new AbortController().signal)
+    expect(ours('UDPv6', ownPort).length > 0 || process.platform !== 'win32').toBe(true)
+    await started?.stop()
+    expect([...ours('UDP', 5353), ...ours('UDPv6', 5353)]).toEqual([])
+    expect(ours('UDPv6', ownPort)).toEqual([])
   }, 30_000)
 })

@@ -126,12 +126,15 @@ export class Bridge {
       operationalCredentials: { supportedFabrics: MAX_CONTROLLERS },
     })
     const aggregator = new Endpoint(AggregatorEndpoint, { id: 'aggregator' })
-    await node.add(aggregator)
     const bridge = new Bridge(opts, node, aggregator)
-    for (const row of opts.switches) await bridge.addSwitch(row)
-    bridge.#watch()
     try {
+      await node.add(aggregator)
+      for (const row of opts.switches) await bridge.addSwitch(row)
+      bridge.#watch()
       await node.start()
+      // The table is the truth: matter.js's saved state wins over the values passed in, so a
+      // change made while the bridge was down is applied now (as the hub's, so no event).
+      for (const row of opts.switches) await bridge.setSwitch(row.id, row.on)
     } catch (err) {
       await bridge.stop().catch(() => undefined)
       if (
@@ -174,7 +177,7 @@ export class Bridge {
       label: f.label.slice(0, 32),
       vendorId: Number(f.rootVendorId),
     }))
-    const open = this.#window !== null && this.#windowOpen()
+    const open = this.#window !== null && this.windowOpen()
     const codes = open ? state.pairingCodes : null
     return {
       commissioned: state.commissioned,
@@ -190,7 +193,8 @@ export class Bridge {
     }
   }
 
-  #windowOpen(): boolean {
+  /** Whether any pairing window is open, whoever opened it. */
+  windowOpen(): boolean {
     return this.#node.env.get(DeviceCommissioner).windowStatus !== NOT_OPEN
   }
 
@@ -205,7 +209,10 @@ export class Bridge {
     this.#window = {
       closesAt: new Date(now.getTime() + WINDOW_MS),
       cancel: after(WINDOW_MS, () => {
-        void this.closeWindow()
+        this.closeWindow().catch((err: unknown) => {
+          const error = err instanceof Error ? err.name : typeof err
+          this.#opts.log.warn({ error }, 'echo pairing window not closed')
+        })
       }),
     }
     this.#opts.onChange()
@@ -275,9 +282,10 @@ export class Bridge {
     this.#closeWindow()
     try {
       await this.#node.close()
+    } finally {
+      // The last state write lands even when the node's close threw.
       await openDrivers.get(NODE_ID)?.flush()
       openDrivers.delete(NODE_ID)
-    } finally {
       if (this.#opts.releaseMdns !== false) await Environment.default.close(MdnsService)
       logMatterTo(null)
     }

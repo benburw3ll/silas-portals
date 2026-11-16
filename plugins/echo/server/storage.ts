@@ -97,10 +97,10 @@ export class SecretsStorageDriver extends MemoryStorageDriver {
     this.#chain = this.#chain.then(async () => {
       if (!this.#dirty) return
       // Built whole first, then saved in one set: a failure leaves the last good value.
-      const snapshot = wrap(this.store as Store)
       this.#dirty = false
       this.#lastWrite = this.#now()
       try {
+        const snapshot = wrap(this.store as Store)
         await this.#home.secrets.set(STATE_SECRET, snapshot)
         this.stats.writes++
       } catch (err) {

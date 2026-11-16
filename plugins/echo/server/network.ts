@@ -9,6 +9,8 @@ import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 
 /** mDNS's port: its socket drops off-link senders by itself. */
 const MDNS_PORT = 5353
+/** How long the adapters' prefixes are kept before they are read again. */
+const ADAPTERS_EVERY_MS = 10_000
 
 /** An IPv6 address as a 128-bit number, or null when it isn't one. */
 export function ipv6Bits(address: string): bigint | null {
@@ -69,12 +71,26 @@ export function onLinkOnly(socket: UdpSocket, onDrop: () => void, onLink = isOnL
 export class OnLinkNetwork extends NodeJsNetwork {
   /** Datagrams dropped since the bridge started: off-link senders. */
   dropped = 0
+  #adapters: { at: number; list: NodeJS.Dict<NetworkInterfaceInfo[]> } | null = null
+
+  /** The adapters, read again at most every ADAPTERS_EVERY_MS: a flood costs no system call. */
+  #adaptersNow(): NodeJS.Dict<NetworkInterfaceInfo[]> {
+    const now = Date.now()
+    if (this.#adapters === null || now - this.#adapters.at >= ADAPTERS_EVERY_MS) {
+      this.#adapters = { at: now, list: networkInterfaces() }
+    }
+    return this.#adapters.list
+  }
 
   override async createUdpSocket(options: UdpSocketOptions): Promise<UdpSocket> {
     const socket = await super.createUdpSocket(options)
     if (options.listeningPort === MDNS_PORT) return socket
-    return onLinkOnly(socket, () => {
-      this.dropped++
-    })
+    return onLinkOnly(
+      socket,
+      () => {
+        this.dropped++
+      },
+      (sender) => isOnLink(sender, this.#adaptersNow()),
+    )
   }
 }
