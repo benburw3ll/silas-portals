@@ -12,10 +12,14 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
   pair,
+  removeSaying,
   removeSwitch,
+  say,
+  sayings,
   setAdapter,
   setSwitch,
   status,
@@ -216,6 +220,65 @@ describe('the Echo widget', () => {
         adapter: 'Example Adapter 2',
       })
     })
+  })
+
+  it('lists the sayings: "Say it now" calls echo.say and shows the wait, and add and remove', async () => {
+    const saying = (wait: Record<string, number>) => ({
+      choices: [
+        { id: 'sy-aaaaaaaa', label: 'Saying A' },
+        { id: 'sy-bbbbbbbb', label: 'Saying B' },
+      ],
+      wait,
+    })
+    const core = new MockCore()
+      .handle(status, () => paired)
+      .handle(switches, () => list({}))
+      .handle(sayings, () => saying({ 'sy-aaaaaaaa': 0, 'sy-bbbbbbbb': 12 }))
+      .handle(say, () => ({ said: true }))
+      .handle(addSaying, () => saying({}))
+      .handle(removeSaying, () => saying({}))
+    show(core)
+    // A saying still inside its 30 seconds counts down; the other can be said.
+    const waiting = await screen.findByRole<HTMLButtonElement>('button', {
+      name: /^Wait 1[12] s: Saying B$/,
+    })
+    expect(waiting.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Say it now: Saying A' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === say.name)?.input).toEqual({
+        sayingId: 'sy-aaaaaaaa',
+      })
+    })
+    const held = await screen.findByRole<HTMLButtonElement>('button', {
+      name: /^Wait (30|29) s: Saying A$/,
+    })
+    expect(held.disabled).toBe(true)
+    fireEvent.click(held)
+    expect(core.calls.filter((c) => c.action === say.name)).toHaveLength(1)
+    fireEvent.change(screen.getByLabelText('New saying name'), { target: { value: 'Saying C' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add saying' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === addSaying.name)?.input).toEqual({
+        label: 'Saying C',
+      })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Saying B' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === removeSaying.name)?.input).toEqual({
+        sayingId: 'sy-bbbbbbbb',
+      })
+    })
+  })
+
+  it('shows the wait echo.say answers when the hub held the saying', async () => {
+    const core = new MockCore()
+      .handle(status, () => paired)
+      .handle(switches, () => list({}))
+      .handle(sayings, () => ({ choices: [{ id: 'sy-aaaaaaaa', label: 'Saying A' }], wait: {} }))
+      .handle(say, () => ({ said: false, retryInSeconds: 7 }))
+    show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Say it now: Saying A' }))
+    await screen.findByRole('button', { name: /^Wait [67] s: Saying A$/ })
   })
 
   it('says why the bridge is failing', async () => {

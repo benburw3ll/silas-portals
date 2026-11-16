@@ -1,6 +1,6 @@
 # Echo
 
-A Matter bridge on the home network that an Echo (or any Matter controller) pairs with once, and named switches the owner's voice turns on and off (ADR-0034). Each change a controller makes is an event an automation can start from; nothing else of the hub is reachable from Matter. No AI runs in it.
+A Matter bridge on the home network that an Echo (or any Matter controller) pairs with once, named switches the owner's voice turns on and off, and named sayings the hub makes the Echo speak (ADR-0034). Each change a controller makes is an event an automation can start from; nothing else of the hub is reachable from Matter. No AI runs in it.
 
 Every condition of `docs/security/echo-bridge.md` holds (#539). The portal is `offByDefault`: off in every home, dev ones included, until the owner switches it on, and only that switch starts the bridge.
 
@@ -15,23 +15,32 @@ Every condition of `docs/security/echo-bridge.md` holds (#539). The portal is `o
 ## What it keeps
 
 - **`echo_switches`** (class `general`): id (`sw-` and eight random letters), label (1 to 40 characters), on, `created_at`, `updated_at`. At most 20. Labels never appear in a log or an event.
+- **`echo_sayings`** (class `general`): id (`sy-` and eight random letters), label (1 to 40 characters), `last_said_at`, `created_at`. At most 20; none ships. Only a name: **the words the Echo speaks live only in the owner's routine on the Echo's side**, never in the hub, its logs or its events. Labels never appear in a log or an event.
 - **`echo_settings`** (class `general`): one row (id 1), the pinned adapter's name or null for every adapter, `updated_at`. The name is never logged.
 - **The secret `echo.matter-state`**: matter.js's commissioning state (fabrics, sessions, counters, the passcode), base64-wrapped JSON, written whole with one `ctx.secrets.set()` at most once a second and once on stop. A failed write keeps the last good one. It is encrypted in the database and sealed by every backup; matter.js gets no files.
 
 ## The widget
 
-Before pairing, **Pair** opens the window, then the widget shows the QR code (drawn as SVG) and the manual code with one line of steps until it closes. Once paired: the paired controllers (fabric label and vendor id), the switches with their toggles (`echo.setSwitch`), add and remove, and **Forget pairing**, which first says the Echo will have to pair again. Always: **Network**, the adapter the bridge is pinned to or every adapter, with **Try again** while the pinned one is missing. Folded, it shows how many switches are on.
+Before pairing, **Pair** opens the window, then the widget shows the QR code (drawn as SVG) and the manual code with one line of steps until it closes. Once paired: the paired controllers (fabric label and vendor id), the switches with their toggles (`echo.setSwitch`), add and remove, and **Forget pairing**, which first says the Echo will have to pair again. Always: **Network**, the adapter the bridge is pinned to or every adapter, with **Try again** while the pinned one is missing, and **Sayings**: add, remove, and **Say it now** per saying, which shows "Wait N s" while its 30 seconds run. Folded, it shows how many switches are on.
+
+## Sayings
+
+Each saying is a bridged contact sensor named by its label, closed at rest (Matter's contact sensor reads BooleanState `stateValue` true as closed). `echo.say` opens it, closes it 5 seconds later on the portal's own timer, and the owner's routine on the Echo's side ("when it opens", and "when it closes") speaks the owner's words. Once every 30 seconds per saying at most; the hold is kept in memory from `ctx.now()` and, over a restart, from `last_said_at`. A stop closes an open sensor at once, and a start sets every sensor closed before the node goes online. If the owner's check finds that a routine never runs on a contact sensor, ADR-0034's fallback (decision 11) swaps only the bridge's device for a saying (`Sensor`, `sayingState` and `sayingOpen` in `server/bridge.ts`) for a plug turned on and off; the actions stay. matter.js saves no contact sensor state, so a crash inside the 5 seconds leaves nothing open to restore. The routine recipe is in `docs/testing/echo-checklist.md`.
 
 ## Actions
 
 - `echo.status` (widget only: no tool, `may: never`): `{ state, pairing?, controllers, paired, switches, cause?, network }`; `pairing` holds the manual code, the QR text (`MT:...`) and its 21 rows of modules (from matter.js's own encoder) only while the owner's window is open and no controller is paired; `cause` says why it is failing; `network` holds the adapters the owner can pin, the pin, and whether it is missing.
 - `echo.switches`: `{ choices: [{ id, label }], on }`, for automations' `choice` params.
 - `echo.addSwitch { label }`, `echo.removeSwitch { switchId }`, `echo.setSwitch { switchId, on }`: writes, `may: ask`. `echo.setSwitch` sets the bridged plug so the controller's app shows it, and sends no `echo.switched`.
+- `echo.sayings`: `{ choices: [{ id, label }], wait }`, for automations' `choice` params; `wait` is the seconds until each saying can be said again.
+- `echo.addSaying { label }`, `echo.removeSaying { sayingId }`: writes, `may: ask`.
+- `echo.say { sayingId }`: a write that ships `may: ask`, so an automation or a nudge runs it only once the owner sets it to auto. Answers `{ said: true }`, or `{ said: false, retryInSeconds }` inside the 30 seconds (nothing flips); an unknown saying is `not_found`, a bridge that isn't paired or not running is `not_set_up` with the step, and one that failed to start is `bridge_failing` with its cause.
 - `echo.pair`, `echo.forgetPairing` and `echo.setAdapter { adapter }` (the owner's buttons: no tool, not automatable, `may: never`). `echo.setAdapter` saves the pick (an adapter from `network.adapters`, or null for every adapter), then restarts the bridge; restarts run one at a time.
 
 ## Events and automations
 
 - `echo.switched { switchId, on, at }` (not retained): a paired controller turned a switch on or off; at most one a second per switch, the last state winning.
+- `echo.said { sayingId, at }` (not retained): the hub flipped a saying; its id and time only.
 - `echo.updated { switches, controllers }` (retained): counts, for the widget.
 - `echo.switchAlert` (ships off): when the chosen switch turns on, a fixed-text alert.
 
