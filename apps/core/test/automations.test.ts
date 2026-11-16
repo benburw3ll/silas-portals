@@ -155,6 +155,28 @@ describe('an owner-made automation (#109)', () => {
     )
     expect(write).toMatchObject({ ok: false, error: 'needs_ok' })
   })
+
+  it('reads no condition from a retained topic dropped from the bus (ADR-0036)', async () => {
+    const t = await app()
+    const spec = {
+      trigger: { event: 'zorbulon.ding' },
+      conditions: [{ latest: 'zorbulon.level', path: 'level', op: 'gt', value: 5 }],
+      actions: [{ call: 'zorbulon.glow', input: { lamp: 'porch', bright: 40 } }],
+      cooldownSeconds: 0,
+    }
+    expect((await create(t, { slug: 'dropped', title: 'Dropped', on: true, spec })).status).toBe(
+      201,
+    )
+    const bell = () => t.bus.publish('zorbulon.ding', { bell: 'front' }, { retain: false })
+    t.bus.publish('zorbulon.level', { level: 8 }, { retain: true })
+    bell()
+    await settle(t)
+    expect(glows).toHaveLength(1)
+    t.bus.dropRetained('zorbulon.level')
+    bell()
+    await settle(t)
+    expect(glows).toHaveLength(1)
+  })
 })
 
 describe('time triggers (#109)', () => {
