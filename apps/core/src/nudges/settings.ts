@@ -190,9 +190,9 @@ export const stepActionFits =
 
 /**
  * Whether a setting may name this action as the kill switch (#490): a running portal's write,
- * never core's own, that takes no input and answers `{ released }`, a count, as `hue.unlockAll`
- * does. Neither a lock nor a single unlock fits: each takes input, and an unlock's `released` is
- * a switch.
+ * never core's own, whose input is an object with no fields and whose output is an object with
+ * one field, `released`, a count, as `hue.unlockAll` is. Neither a lock nor a single unlock fits
+ * (each takes input, and an unlock's `released` is a switch), nor a write with a loose output.
  */
 export const releaseActionFits =
   (host: Pick<PluginHost, 'action'>) =>
@@ -201,11 +201,16 @@ export const releaseActionFits =
     if (action === undefined || !action.contract.mutates || RESERVED_IDS.has(ownerOf(name))) {
       return false
     }
-    const out = action.contract.output.safeParse({ released: 0 })
+    const { input, output } = action.contract
+    if (!(input instanceof z.ZodObject) || Object.keys(input.shape).length > 0) return false
+    if (!(output instanceof z.ZodObject) || Object.keys(output.shape).join() !== 'released') {
+      return false
+    }
+    const out = output.safeParse({ released: 0 })
     return (
-      action.contract.input.safeParse({}).success &&
       out.success &&
-      typeof (out.data as { released?: unknown }).released === 'number'
+      typeof (out.data as { released?: unknown }).released === 'number' &&
+      !output.safeParse({ released: true }).success
     )
   }
 

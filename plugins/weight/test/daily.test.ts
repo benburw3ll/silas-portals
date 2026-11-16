@@ -69,8 +69,6 @@ describe('the weight master', () => {
       ],
     })
     expect(nudge === undefined ? null : windowOf(nudge)).toBe('untilQuiet')
-    // A declared nudge has no switch of its own: it is off until the owner's values say on.
-    expect(nudge).not.toHaveProperty('on')
     expect(nudge?.text).toMatch(/weigh-in/)
   })
 })

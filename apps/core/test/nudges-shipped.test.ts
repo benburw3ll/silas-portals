@@ -61,7 +61,7 @@ beforeEach(() => {
 })
 
 describe('the weigh-in nudge', () => {
-  it('locks at its time and ends with acted when weight.logged arrives for that day', async () => {
+  const setup = async () => {
     const weight = weightPlugin()
     const t = await testApp({ plugins: [examplePlugin, weight], nudges: true, now: () => clock })
     await t.nudgeSettings?.update(
@@ -70,12 +70,31 @@ describe('the weigh-in nudge', () => {
       clock,
     )
     await t.masters.update(examplePlugin, { may: { 'example.fakeLock': 'auto' } })
+    const row = async () =>
+      (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'weight.weighIn')))[0]
+    return { t, weight, row }
+  }
+
+  it('ships off: with only its time set, nothing starts and nothing locks', async () => {
+    const { t, weight, row } = await setup()
+    await t.masters.update(weight, { wants: { weighInBy: '07:30' } })
+    at('07:30')
+    await t.nudges?.tick()
+    expect(await row()).toBeUndefined()
+    expect(fakeLights.calls).toEqual([])
+    // On, with its lock still off: it starts, and still locks nothing.
+    await t.masters.update(weight, { nudges: { 'weight.weighIn': { on: true } } })
+    await t.nudges?.tick()
+    expect(await row()).toMatchObject({ state: 'open', lockOpen: false })
+    expect(fakeLights.calls).toEqual([])
+  })
+
+  it('locks at its time and ends with acted when weight.logged arrives for that day', async () => {
+    const { t, weight, row } = await setup()
     await t.masters.update(weight, {
       wants: { weighInBy: '07:30' },
       nudges: { 'weight.weighIn': { on: true, lock: { on: true, room: '1' } } },
     })
-    const row = async () =>
-      (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'weight.weighIn')))[0]
     await t.nudges?.tick()
     expect(fakeLights.calls).toEqual([])
     at('07:30')
@@ -100,7 +119,16 @@ describe('the weigh-in nudge', () => {
 })
 
 describe('the step and kill-switch actions', () => {
-  const lights = { lock, unlock, cue, unlockAll } as const
+  /** A write that takes no input and answers a count beside something else: not a kill switch. */
+  const wipe = defineAction({
+    name: 'zorblights.wipe',
+    description: 'Wipes stand-in rows.',
+    input: z.object({}),
+    output: z.object({ released: z.int(), wiped: z.int() }),
+    mutates: true,
+    tool: false,
+  })
+  const lights = { lock, unlock, cue, unlockAll, wipe } as const
   const host = {
     action: (name: string) => {
       const contract = Object.values(lights).find((c) => c.name === name)
@@ -118,13 +146,15 @@ describe('the step and kill-switch actions', () => {
   it('takes only a write with no input that answers a count as the kill switch', async () => {
     const fits = releaseActionFits(host)
     expect(fits('hue.unlockAll')).toBe(true)
-    for (const name of ['hue.unlock', 'hue.lock', 'hue.cue', 'core.unknown']) {
+    for (const name of ['hue.unlock', 'hue.lock', 'hue.cue', 'zorblights.wipe', 'core.unknown']) {
       expect(fits(name)).toBe(false)
     }
     const t = await testApp({ plugins: [examplePlugin, zorbLights], nudges: true })
     const patch = (body: unknown) =>
       t.call('PATCH', '/v1/nudges/settings', { token: t.admin, body })
-    expect((await patch({ unlockAllAction: 'example.fakeUnlock' })).status).toBe(400)
+    for (const unlockAllAction of ['example.fakeUnlock', 'example.echo', 'example.addNote']) {
+      expect((await patch({ unlockAllAction })).status).toBe(400)
+    }
     const res = await patch({ unlockAllAction: 'zorblights.releaseAll' })
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ unlockAllAction: 'zorblights.releaseAll' })

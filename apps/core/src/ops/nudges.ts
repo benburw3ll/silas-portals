@@ -59,7 +59,9 @@ export async function switchNudge(
  * the hub: the `unlockAllAction` the nudge settings name (`hue.unlockAll` by default), never
  * another, through the plugin host in a command chain, the owner's own, as the hub's Release
  * every lock button runs it. The lights portal reaches its bridge with the home's secrets when
- * the master key is there; a key is never created here. Answers the action and the count.
+ * the master key opens them; a key is never created here, and without one the release still
+ * runs: the locks end, and the running core's poll puts the rooms back. Answers the action and
+ * the count.
  */
 export function releaseLocks(
   config: Config,
@@ -74,8 +76,12 @@ export function releaseLocks(
       config.keyProvider === 'file'
         ? fileProvider(resolvePaths(config.home).devMasterKey)
         : keyringProvider(config.home)
-    const key = await keys.loadKey()
-    const secrets = key === null ? null : await SecretStore.open(db, key, new Scrubber())
+    // The kill switch must not depend on the key: a key that can't be read or can't open the
+    // secrets leaves the lights portal without its bridge, never the locks without an end.
+    const secrets = await keys
+      .loadKey()
+      .then((key) => (key === null ? null : SecretStore.open(db, key, new Scrubber())))
+      .catch(() => null)
     const noAi = { forPlugin: () => unavailable('AI') } as unknown as AiService
     const host = new PluginHost(new PluginRegistry(on), {
       bus: new EventBus(log),
@@ -93,7 +99,11 @@ export function releaseLocks(
     }
     const outcome = await host.call(action, {}, { via: 'command', cause: freshCause('command') })
     if (!outcome.ok) {
-      throw new CliError(`${action} didn't run: ${outcome.message ?? outcome.error}`)
+      // The portal may have ended its locks before the step that failed (hue marks them ending
+      // first, then reaches the bridge): say so, rather than "didn't run".
+      throw new CliError(
+        `${action} answered ${outcome.message ?? outcome.error}. Any lock it ended stays ended, and the running core puts its room back; run it again to see what is left.`,
+      )
     }
     const { released } = outcome.output as { released: number }
     return { action, released }
