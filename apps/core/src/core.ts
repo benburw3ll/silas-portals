@@ -360,6 +360,8 @@ async function startLocked(
       db,
       registry,
       host: plugins,
+      // A `nudge` action (#525) goes to the one nudge engine, made below.
+      nudges: () => nudgeEngine,
       alerts,
       bus,
       profile: () => profile.get(),

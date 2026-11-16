@@ -9,17 +9,20 @@ import {
   type AlertDef,
   type AutomationSpec,
   type EventContract,
+  type MasterNudge,
 } from '@silas/sdk'
 import { Cron } from 'croner'
 import { z } from 'zod'
 import { ALERT_ANSWERED } from '../events/core-events.ts'
 import { RESERVED_IDS } from '../plugins/registry.ts'
 
-/** What a spec may name: the running portals' events, actions and alerts, and core's. */
+/** What a spec may name: the running portals' events, actions, alerts and nudges, and core's. */
 export interface Targets {
   event(topic: string): EventContract | undefined
   action(name: string): ActionImpl | undefined
   alert(name: string): AlertDef | undefined
+  /** A nudge a running portal declares (#525), by name. */
+  nudge(name: string): MasterNudge | undefined
 }
 
 /** An automation core refuses to save or switch on; the message names the fields. */
@@ -204,6 +207,9 @@ export function specProblems(
     }
   })
   spec.actions.forEach((a, i) => {
+    if ('nudge' in a && targets.nudge(a.nudge.name) === undefined) {
+      problems.push(`actions.${String(i)}.nudge.name: no nudge "${a.nudge.name}" runs here`)
+    }
     if (!('call' in a)) return
     const at = `actions.${String(i)}`
     const action = targets.action(a.call)

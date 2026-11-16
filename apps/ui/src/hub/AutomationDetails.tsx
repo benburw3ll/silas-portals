@@ -1,15 +1,18 @@
 // The open row of the Automations page (#159; docs/design/v1-screens.md, section 3): its params
-// (AutomationParams.tsx), the dry run (#158), the last 20 runs and, for the owner's own, Delete.
+// (AutomationParams.tsx), the nudges it starts (#525), the dry run (#158), the last 20 runs and,
+// for the owner's own, Delete.
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
+import { z } from 'zod'
 import {
   AutomationDryRun,
   AutomationRuns,
   type AutomationView,
   coreKey,
+  NudgesView,
   useCoreGet,
 } from './api.ts'
 import { AutomationParams } from './AutomationParams.tsx'
@@ -48,6 +51,12 @@ export function AutomationDetails({ a }: { a: AutomationView }) {
         a={a}
         onSaved={() => {
           // A dry run from before the change no longer says what would happen.
+          dry.reset()
+        }}
+      />
+      <AutomationNudges
+        a={a}
+        onSaved={() => {
           dry.reset()
         }}
       />
@@ -148,6 +157,100 @@ function DryRunResult({ result }: { result: AutomationDryRun }) {
         <p key={w}>{w}</p>
       ))}
     </div>
+  )
+}
+
+const NudgeAction = z.looseObject({
+  nudge: z.looseObject({ name: z.string(), key: z.string().optional() }),
+})
+type NudgeAction = z.output<typeof NudgeAction>
+
+/**
+ * The nudges an automation starts (#525): each `nudge` action with a choice of the nudges the
+ * owner switched on (GET /v1/nudges). The owner's own saves a new choice at once with
+ * PATCH { spec }; a portal's default shows the nudge its code sets. Nothing with no such action.
+ */
+function AutomationNudges({ a, onSaved }: { a: AutomationView; onSaved: () => void }) {
+  const actions = a.spec?.actions ?? []
+  const starts = actions.flatMap((x, i) => {
+    const parsed = NudgeAction.safeParse(x)
+    return parsed.success ? [{ i, action: parsed.data }] : []
+  })
+  if (starts.length === 0) return null
+  return <NudgePicks a={a} actions={actions} starts={starts} onSaved={onSaved} />
+}
+
+function NudgePicks(props: {
+  a: AutomationView
+  actions: Record<string, unknown>[]
+  starts: { i: number; action: NudgeAction }[]
+  onSaved: () => void
+}) {
+  const { a, actions, starts } = props
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const list = useCoreGet('/v1/nudges', NudgesView)
+  const save = useMutation<unknown, CoreError, Record<string, unknown>[]>({
+    mutationFn: (next) =>
+      client.request('PATCH', at(a.id), Ok, { body: { spec: { ...a.spec, actions: next } } }),
+    onSuccess: () => {
+      props.onSaved()
+      return queryClient.invalidateQueries({ queryKey: coreKey(AUTOMATIONS) })
+    },
+  })
+  const all = list.data?.nudges ?? []
+  const on = all.filter((n) => n.on)
+  const editable = a.source !== 'default'
+  return (
+    <>
+      <h4 className={styles.label}>
+        Nudges it starts {save.isSuccess && <span className={styles.ok}>Saved</span>}
+      </h4>
+      <div className={styles.form}>
+        {starts.map(({ i, action }) => {
+          const { name } = action.nudge
+          const current = all.find((n) => n.name === name)
+          return (
+            <label key={`${String(i)}:${name}`} className={styles.field}>
+              Starts the nudge
+              <select
+                value={name}
+                disabled={!editable || save.isPending || list.isPending}
+                onChange={(e) => {
+                  const v = e.currentTarget.value
+                  if (v === name) return
+                  const nudge = { ...action.nudge, name: v }
+                  save.mutate(actions.map((x, j) => (j === i ? { ...action, nudge } : x)))
+                }}
+              >
+                {current?.on !== true && (
+                  <option value={name}>
+                    {current?.title ?? name} ({current === undefined ? 'not here' : 'off'})
+                  </option>
+                )}
+                {on.map((n) => (
+                  <option key={n.name} value={n.name}>
+                    {n.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )
+        })}
+      </div>
+      {!editable && (
+        <p className={styles.muted}>Its portal&apos;s code sets the nudge it starts.</p>
+      )}
+      {on.length === 0 && list.isSuccess && (
+        <p className={styles.muted}>No nudge is switched on: switch one on to choose it here.</p>
+      )}
+      {list.error !== null && <p className={styles.error}>{list.error.message}</p>}
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
+      )}
+    </>
   )
 }
 

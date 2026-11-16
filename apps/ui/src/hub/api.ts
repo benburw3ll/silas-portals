@@ -574,6 +574,8 @@ export const AutomationView = z.object({
     .looseObject({
       trigger: z.record(z.string(), z.unknown()),
       conditions: z.array(z.record(z.string(), z.unknown())).optional(),
+      /** Each action as stored: a call, an alert or a nudge to start (#525). */
+      actions: z.array(z.record(z.string(), z.unknown())).optional(),
       params: z.record(z.string(), AutomationParamDef),
     })
     .nullable(),
