@@ -41,6 +41,8 @@ import type { AutomationEngine } from '../automations/engine.ts'
 import { authRoutes } from './routes/auth.ts'
 import { dailyRoutes } from './routes/daily.ts'
 import { eventRoutes } from './routes/events.ts'
+import { findingRoutes } from './routes/findings.ts'
+import type { FindingsStore } from '../findings/store.ts'
 import { jobRoutes } from './routes/jobs.ts'
 import { layoutRoutes } from './routes/layout.ts'
 import { scenePortals } from '../layout/scene.ts'
@@ -80,6 +82,8 @@ export interface AppDeps {
   proposals?: ProposalService
   /** Core's questions (#290); without them, no /v1/confirms. */
   confirms?: ConfirmService
+  /** The owner's findings about the app (#505); without them, no /v1/findings. */
+  findings?: FindingsStore
   assistant: Assistant
   /** The portals' commands, shared with the bot: the command bar runs them (#504). */
   commands: PluginCommands
@@ -188,6 +192,7 @@ export function createApp(deps: AppDeps): Hono {
   }
   if (deps.proposals !== undefined) v1.route('/proposals', proposalRoutes(deps.proposals))
   if (deps.confirms !== undefined) v1.route('/confirms', confirmRoutes(deps.confirms))
+  if (deps.findings !== undefined) v1.route('/findings', findingRoutes(deps.findings))
   const masters = deps.masters
   if (masters !== undefined) {
     v1.route(
