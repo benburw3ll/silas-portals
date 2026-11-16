@@ -3,6 +3,8 @@
 // saves at once, as `cli masters set` and `cli nudges` do. The card never sets a `may`: a lock
 // runs only once the owner makes its action Auto under Portal masters. A want's time stays there.
 // Each tracked nudge shows its last 14 days (#146): its outcomes and its held days, counts only.
+// A nudge with a voice step (#495) picks a saying from the say action's portal, by id, and says
+// "Voice off" with the one step that turns it on.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ownerOf } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
@@ -81,6 +83,28 @@ export function NudgesCard() {
       client.request('POST', `/v1/actions/${ROOMS}`, ChoicesOutput, { body: {}, signal }),
     enabled: lightsOn,
   })
+  // The voice step (#495): the say action's portal lists its sayings as `<portal>.sayings`
+  // (`echo.sayings`), read only while that portal runs and a nudge has a voice step.
+  const sayId = settings === undefined ? undefined : ownerOf(settings.sayAction)
+  const sayPortal = sayId === undefined ? undefined : portal(sayId)
+  const anyVoice = view.data?.nudges.some((n) => n.voiceStep) === true
+  const sayings = useQuery<z.output<typeof ChoicesOutput>, CoreError>({
+    queryKey: coreKey(`/v1/actions/${sayId ?? ''}.sayings#choices`),
+    queryFn: ({ signal }) =>
+      client.request('POST', `/v1/actions/${sayId ?? ''}.sayings`, ChoicesOutput, {
+        body: {},
+        signal,
+      }),
+    enabled: sayPortal?.running === true && anyVoice,
+  })
+  const voice: Voice = {
+    action: settings?.sayAction ?? '',
+    portal: sayPortal === undefined ? null : { name: sayPortal.name, on: sayPortal.running },
+    may: masters.data?.masters
+      .find((m) => m.id === sayId)
+      ?.may.find((a) => a.action === settings?.sayAction)?.may,
+    choices: sayings.data?.output.choices ?? [],
+  }
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(NUDGES) })
   const saveNudge = useMutation<MasterView, CoreError, { n: NudgeView; change: object }>({
     mutationFn: ({ n, change }) =>
@@ -118,6 +142,7 @@ export function NudgesCard() {
           }
           lightsOn={lightsOn}
           rooms={rooms.data?.output.choices ?? []}
+          voice={voice}
           disabled={saveNudge.isPending}
           onSave={(change) => {
             saveNudge.mutate({ n, change })
@@ -132,6 +157,9 @@ export function NudgesCard() {
       )}
       {rooms.error !== null && (
         <p className={styles.error}>Rooms can’t be read: {rooms.error.message}</p>
+      )}
+      {sayings.error !== null && (
+        <p className={styles.error}>Sayings can’t be read: {sayings.error.message}</p>
       )}
       {settings !== undefined && masters.data !== undefined && (
         <p className={may === 'auto' ? styles.muted : styles.setup}>
@@ -177,6 +205,35 @@ export function NudgesCard() {
 
 type Last14 = NudgeStatsView['nudges'][number] | undefined
 
+/** The voice step's action, its portal (null when not compiled in), its `may` and the sayings. */
+interface Voice {
+  action: string
+  portal: { name: string; on: boolean } | null
+  may: keyof typeof MAY_TEXT | undefined
+  choices: readonly Choice[]
+}
+
+/** Whether a nudge's voice step speaks, or the one step that turns it on (#495). */
+function VoiceLine(props: { voice: Voice; saying: string | null }) {
+  const { voice } = props
+  if (voice.portal?.on !== true) {
+    return (
+      <p className={styles.setup}>
+        Voice off: switch the {voice.portal?.name ?? voice.action} portal on (the Widgets page).
+      </p>
+    )
+  }
+  if (props.saying === null) return <p className={styles.setup}>Voice off: pick a saying.</p>
+  if (voice.may !== 'auto') {
+    return (
+      <p className={styles.setup}>
+        Voice off: make <code>{voice.action}</code> Auto under <MastersLink />.
+      </p>
+    )
+  }
+  return <p className={styles.muted}>Voice on: the saying is said at its step.</p>
+}
+
 /** "Last 14 days: 9 acted, 1 snoozed, 2 held", or that none was tracked. */
 function last14Line(s: Last14): string {
   const counts = [...Object.entries(s?.outcomes ?? {}), ['held', heldOf(s)] as const]
@@ -196,12 +253,14 @@ function NudgeRow(props: {
   last14: Last14 | null
   lightsOn: boolean
   rooms: readonly Choice[]
+  voice: Voice
   disabled: boolean
   onSave: (change: object) => void
 }) {
-  const { n, rooms, onSave } = props
+  const { n, rooms, voice, onSave } = props
   const lockOff = props.disabled || !props.lightsOn
   const room = n.lock.room
+  const saying = n.saying
   return (
     <div className={styles.group} role="group" aria-label={n.title}>
       <div className={styles.groupHead}>
@@ -273,6 +332,34 @@ function NudgeRow(props: {
             </select>
           </label>
         </div>
+      )}
+      {n.voiceStep && (
+        <>
+          <div className={styles.row}>
+            <label className={styles.field}>
+              Saying
+              <select
+                value={saying ?? ''}
+                disabled={props.disabled || voice.portal?.on !== true}
+                onChange={(e) => {
+                  const id = e.currentTarget.value
+                  onSave({ saying: id === '' ? null : id })
+                }}
+              >
+                <option value="">No saying</option>
+                {voice.choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+                {saying !== null && !voice.choices.some((c) => c.id === saying) && (
+                  <option value={saying}>The chosen saying</option>
+                )}
+              </select>
+            </label>
+          </div>
+          <VoiceLine voice={voice} saying={saying} />
+        </>
       )}
     </div>
   )

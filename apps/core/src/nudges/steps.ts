@@ -1,7 +1,7 @@
 // A nudge's steps (#145, ADR-0033), each dispatched once the engine has recorded it. A message
 // goes through ADR-0015's alerts (the first raises, a later one sends again on the same row); a
-// cue and a lock go through the plugin host to the actions the nudge settings name, as the
-// `nudge` caller, which runs a write only at `may: auto`. An unlock is a release: it goes to the
+// cue, a lock and a voice (#495) go through the plugin host to the actions the nudge settings
+// name, as the `nudge` caller, which runs a write only at `may: auto`. An unlock is a release: it goes to the
 // action recorded with the lock, without a caller, so no change of `may` can keep a room locked;
 // that action is checked again before each call (stepActionFits). A step that isn't allowed, or
 // whose action is missing or refused, is skipped and logged by name. Logs hold nudge names,
@@ -12,7 +12,7 @@ import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
 import type { NudgeValues } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
-import { STEP_INPUTS, stepActionFits, type NudgeSettings } from './settings.ts'
+import { sayActionFits, STEP_INPUTS, stepActionFits, type NudgeSettings } from './settings.ts'
 
 /** The buttons under every nudge's message. */
 export const NUDGE_BUTTONS: AlertButton[][] = [
@@ -55,6 +55,7 @@ export class NudgeSteps {
   readonly #alerts: Pick<AlertService, 'forOwner' | 'again'>
   readonly #log: Logger
   readonly #fits: (name: string, input: unknown) => boolean
+  readonly #sayFits: (name: string) => boolean
 
   constructor(deps: {
     host: StepHost
@@ -65,6 +66,7 @@ export class NudgeSteps {
     this.#alerts = deps.alerts
     this.#log = deps.log
     this.#fits = stepActionFits(deps.host)
+    this.#sayFits = sayActionFits(deps.host)
   }
 
   /**
@@ -135,6 +137,42 @@ export class NudgeSteps {
   async #refusal(name: string, step: 'cueAction' | 'lockAction'): Promise<string | null> {
     if (!this.#fits(name, STEP_INPUTS[step])) return 'no action'
     return (await this.#host.mayFor(name)) === 'auto' ? null : 'not auto'
+  }
+
+  /**
+   * The voice step (#495): the say action with the saying the owner chose, as the `nudge` caller,
+   * so it runs only at `may: auto`. Skipped with no saying, with no such action (or its portal
+   * off), below `auto`, and on an answer that it didn't say it (the Echo's 30 seconds). Answers
+   * whether it said it. Logs the step and the status: never the saying.
+   */
+  async voice(row: StepRow, saying: string | null, s: NudgeSettings): Promise<boolean> {
+    const why =
+      saying === null
+        ? 'no saying'
+        : !this.#sayFits(s.sayAction)
+          ? 'no action'
+          : (await this.#host.mayFor(s.sayAction)) !== 'auto'
+            ? 'not auto'
+            : null
+    if (why !== null || saying === null) {
+      this.skip(row, 'voice', why ?? 'no saying')
+      return false
+    }
+    const out = await this.#host.call(
+      s.sayAction,
+      { sayingId: saying },
+      { caller: { kind: 'nudge', id: row.name } },
+    )
+    if (!out.ok) {
+      this.#ran(row, 'voice', out.error)
+      return false
+    }
+    if ((out.output as { said?: unknown } | null)?.said !== true) {
+      this.skip(row, 'voice', 'not said')
+      return false
+    }
+    this.#ran(row, 'voice', 'ok')
+    return true
   }
 
   /** Calls the lock action; the row already says a lock is open, so every end releases it. */

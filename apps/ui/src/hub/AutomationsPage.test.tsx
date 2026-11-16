@@ -69,13 +69,13 @@ function fakeCore(automations: AutomationView[], opts: { refuse?: boolean } = {}
       const lock = { on: false, room: null }
       const nudge = (name: string, title: string, on: boolean) => ({
         ...{ name, title, portal: 'zorbulon', on, share: null, lock, lockStep: false },
-        ...{ next: null, nextStart: null },
+        ...{ voiceStep: false, saying: null, next: null, nextStart: null },
       })
       const settings = {
         ...{ quietHours: null, daily: 5, perPortal: 2, snoozeMinutes: 30, cueOn: false },
         ...{ cueAction: 'zorbulon.cue', cueRoom: null, lockAction: 'zorbulon.lock' },
         ...{ unlockAction: 'zorbulon.unlock', unlockAllAction: 'zorbulon.unlockAll' },
-        ...{ fadeMinutes: 10, colour: '#ff0000' },
+        ...{ sayAction: 'zorbulon.say', fadeMinutes: 10, colour: '#ff0000' },
       }
       const nudges = [
         nudge('zorbulon.water', 'Water', true),

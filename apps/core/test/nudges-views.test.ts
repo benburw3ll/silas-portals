@@ -69,6 +69,8 @@ describe('/v1/nudges', () => {
         share: null,
         lock: { on: true, room: 'room-1' },
         lockStep: true,
+        voiceStep: false,
+        saying: null,
         // 08:30 has passed, but its window (to quiet hours) is open and it hasn't run: today.
         next: { day: '2030-01-02', time: '08:30' },
         nextStart: '2030-01-02T08:30:00.000Z',

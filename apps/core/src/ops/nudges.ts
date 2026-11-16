@@ -117,11 +117,15 @@ export function releaseLocks(
   })
 }
 
-/** One nudge as a line for the terminal: its switch, its lock and room, its next start. */
+/**
+ * One nudge as a line for the terminal: its switch, its lock and room, its voice step (#495:
+ * whether a saying is chosen, never which), its next start.
+ */
 export function formatNudge(v: NudgeView): string {
   const lock = v.lockStep ? `  lock ${v.lock.on ? 'on' : 'off'}, room ${v.lock.room ?? 'none'}` : ''
+  const voice = v.voiceStep ? `  voice (${v.saying === null ? 'off' : 'saying chosen'})` : ''
   const next = v.next === null ? '' : `  next ${v.next.day} ${v.next.time}`
-  return `${v.name}=${v.on ? 'on' : 'off'}${lock}${next}  (${v.title})`
+  return `${v.name}=${v.on ? 'on' : 'off'}${lock}${voice}${next}  (${v.title})`
 }
 
 /**
