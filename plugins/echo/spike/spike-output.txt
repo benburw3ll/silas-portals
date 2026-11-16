@@ -1,21 +1,22 @@
 Node v26.13.0 on win32 10.0.26300; @matter/main 0.18.0
 process handlers after loading matter.js: SIGINT=0 SIGTERM=0 uncaughtExceptionMonitor=0
 bridge started: root 0, aggregator 1, plug 2, contact sensor 3; commissioned=false; pairing window=BasicWindowOpen
-  netstat (running): UDP [::]:5353 *:* 12532
-  netstat (running): UDP [::]:5540 *:* 12532
+process handlers with the bridge running: SIGINT=0 SIGTERM=0 SIGABRT=0 uncaughtExceptionMonitor=0
+  netstat (running): UDP [::]:5353 *:* 35964
+  netstat (running): UDP [::]:5540 *:* 35964
   TCP ports this process listens on (running): none
 mDNS advert seen by the controller: deviceName="Example Bridge" vendorId=65521 productId=32768 deviceType=14 commissioningMode=1 pairingHint=33 discriminator=<redacted> addresses=[IPv6 link-local:5540]
-commissioned over [::1]:5540 in 568 ms; bridge commissioned=true, fabrics on the bridge=1, peers on the controller=1
+commissioned over [::1]:5540 in 379 ms; bridge commissioned=true, fabrics on the bridge=1, peers on the controller=1
 controller sent On: the bridge's plug is on after 0 ms (onOff$Changed: [true])
-bridge flipped the contact sensor: controller saw open after 61 ms, closed after 124 ms
-storage after pairing and the first exchanges: 22 ctx.secrets writes, snapshot 6211 chars
+bridge flipped the contact sensor: controller saw open after 58 ms, closed after 126 ms
+storage after pairing and the first exchanges: 22 ctx.secrets writes, snapshot 6217 chars
 4 plug commands and 2 sensor flips cost 4 more ctx.secrets writes
 injected one failed ctx.secrets write (seen=true): right after it the stored value was the last good snapshot (unchanged=true, parses=true); the retry then stored the new one (changed=true, failed writes=1)
-driver totals before the restart: writes=28 failed=1 snapshot=6211 chars
+driver totals before the restart: writes=28 failed=1 snapshot=6217 chars
 bridge stopped; ctx.secrets keys: ["matter-state"]; the snapshot holds 14 matter.js storage contexts: sessions, root, root.basicInformation, root.generalDiagnostics, root.parts, events, root.generalCommissioning, root.operationalCredentials, root.accessControl, fabrics, root.subscriptions
 bridge restarted from ctx.secrets: commissioned=true, fabrics=1, plug onOff=true, pairing window=WindowNotOpen
-controller sent Off after the restart: the bridge saw it 24 ms later (wait 0 ms); commission() calls=1, peers on the controller=1
+controller sent Off after the restart: the bridge saw it 13 ms later (wait 0 ms); commission() calls=1, peers on the controller=1
 after both nodes closed: 0 UDP socket(s) of this process on 5540 or 5353
 control: a bridge on an empty ctx.secrets map starts commissioned=false; with matter.js's default CommissioningServer the passcode is in its log: 1 in Commissioning/notice
 after stop: 0 UDP socket(s) of this process on 5540 or 5353
-matter.js log scan (649 lines at all levels, quiet bridge and the controller): passcode 1 in ControllerCommissioner/debug; manual code 0; QR payload 0; fabric id 2 in Fabric/debug, 1 in ControllerCommissioner/info, 1 in ControllerCommissioner/debug
+matter.js log scan (650 lines at all levels, quiet bridge and the controller): passcode 1 in ControllerCommissioner/debug; manual code 0; QR payload 0; fabric id 2 in Fabric/debug, 1 in ControllerCommissioner/info, 1 in ControllerCommissioner/debug

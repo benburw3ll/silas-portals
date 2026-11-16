@@ -1,7 +1,7 @@
 // Spike for #492: one Matter bridge (an aggregator on endpoint 1) with one bridged on/off plug-in
 // unit (a switch) and one bridged contact sensor (a saying), its state kept in ctx.secrets.
 // Names and ids are invented. Import "./matter-env.ts" before this module.
-import { CommissioningServer, Endpoint, ServerNode, VendorId } from '@matter/main'
+import { CommissioningServer, Endpoint, Environment, ServerNode, VendorId } from '@matter/main'
 import { BridgedDeviceBasicInformationServer } from '@matter/main/behaviors/bridged-device-basic-information'
 import { ContactSensorDevice } from '@matter/main/devices/contact-sensor'
 import { OnOffPlugInUnitDevice } from '@matter/main/devices/on-off-plug-in-unit'
@@ -35,6 +35,8 @@ export const BRIDGE_ID = 'echo-bridge'
 export const STATE_SECRET = 'matter-state'
 
 export async function startBridge(opts: BridgeOptions) {
+  // IPv6 only for mDNS too: no IPv4 multicast socket, no A records in the advert.
+  Environment.default.vars.set('mdns.ipv4', false)
   installSecretsStorage()
   homeFor(BRIDGE_ID, opts.secrets, STATE_SECRET)
   const root =

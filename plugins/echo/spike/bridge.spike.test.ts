@@ -30,9 +30,6 @@ import { describe, expect, it } from 'vitest'
 import { BRIDGE_ID, STATE_SECRET, startBridge } from './bridge.ts'
 import { homeFor, installSecretsStorage, openDrivers } from './secrets-storage.ts'
 
-// IPv6 only for mDNS too: no IPv4 multicast socket, no A records in the advert.
-Environment.default.vars.set('mdns.ipv4', false)
-
 const report: string[] = []
 const say = (line: string) => {
   report.push(line)
@@ -183,6 +180,11 @@ describe('spike #492: a Matter bridge from the hub', () => {
         `bridge started: root 0, aggregator ${String(bridge.aggregator.number)}, plug ${String(bridge.plug.number)}, ` +
           `contact sensor ${String(bridge.sensor.number)}; commissioned=${String(bridge.node.state.commissioning.commissioned)}; ` +
           `pairing window=${windowOf(bridge.node)}`,
+      )
+      say(
+        `process handlers with the bridge running: SIGINT=${String(process.listenerCount('SIGINT'))} ` +
+          `SIGTERM=${String(process.listenerCount('SIGTERM'))} SIGABRT=${String(process.listenerCount('SIGABRT'))} ` +
+          `uncaughtExceptionMonitor=${String(process.listenerCount('uncaughtExceptionMonitor'))}`,
       )
       for (const line of ourUdp()) say(`  netstat (running): ${line}`)
       const tcp = ourTcpListeners()
