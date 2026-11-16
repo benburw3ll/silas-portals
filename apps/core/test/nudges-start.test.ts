@@ -188,14 +188,14 @@ describe("an automation's nudge action", () => {
       { name: 'zorbulon.stand', key: `${on}:${DAY}`, state: 'open' },
     ])
     const log = async (id: string) =>
-      (await t.automations?.runs(id))?.map((r) => [r.outcome, r.actions])
+      (await t.automations?.runs(id))?.map((r) => [
+        r.outcome,
+        r.actions.map((a) => `${a.name} ${a.outcome}`),
+      ])
     expect(await log(on)).toEqual([
-      ['done', [{ name: 'zorbulon.stand', outcome: 'running', ms: expect.any(Number) }]],
-      ['done', [{ name: 'zorbulon.stand', outcome: 'ok', ms: expect.any(Number) }]],
+      ['done', ['zorbulon.stand running']],
+      ['done', ['zorbulon.stand ok']],
     ])
-    expect((await log(off))?.[0]).toEqual([
-      'failed',
-      [{ name: 'glim.blink', outcome: 'nudge_off', ms: expect.any(Number) }],
-    ])
+    expect((await log(off))?.[0]).toEqual(['failed', ['glim.blink nudge_off']])
   })
 })
