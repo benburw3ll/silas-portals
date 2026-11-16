@@ -41,13 +41,16 @@ export interface PortalStatusView {
  * hook ran out of time, so a cache can keep the last state it had instead.
  */
 export async function checkStatus(
-  host: Pick<PluginHost, 'context'>,
+  host: Pick<PluginHost, 'context'> & Partial<Pick<PluginHost, 'serviceStatus'>>,
   plugin: PluginDef,
   log: Logger,
 ): Promise<{ status: PortalStatus; late: boolean }> {
+  const id = plugin.manifest.id
+  // A service that didn't start (ADR-0034) decides, whatever the portal stored.
+  const held = host.serviceStatus?.(id) ?? null
+  if (held !== null) return { status: held, late: false }
   const hook = plugin.status
   if (hook === null) return { status: READY, late: false }
-  const id = plugin.manifest.id
   const signal = AbortSignal.timeout(STATUS_TIMEOUT_MS)
   try {
     // As a call for the assistant: a hook that asks for AI is refused (#138).
@@ -77,7 +80,8 @@ export async function checkStatus(
 
 /** Every running portal's state, kept for STATUS_FRESH_MS (#206). */
 export class PortalStatuses {
-  readonly #host: Pick<PluginHost, 'context' | 'registry'>
+  readonly #host: Pick<PluginHost, 'context' | 'registry'> &
+    Partial<Pick<PluginHost, 'serviceStatus'>>
   readonly #log: Logger
   readonly #now: () => number
   /** The last state of each portal, when it was asked, and the generation it was asked in. */
@@ -87,7 +91,7 @@ export class PortalStatuses {
   readonly #gens = new Map<string, number>()
 
   constructor(deps: {
-    host: Pick<PluginHost, 'context' | 'registry'>
+    host: Pick<PluginHost, 'context' | 'registry'> & Partial<Pick<PluginHost, 'serviceStatus'>>
     log: Logger
     /** Asks a portal again after it emits "<id>.updated"; without it, only by age. */
     bus?: EventBus
@@ -134,7 +138,7 @@ export class PortalStatuses {
   }
 
   #of(plugin: PluginDef): Promise<PortalStatus> {
-    if (plugin.status === null) return Promise.resolve(READY)
+    if (plugin.status === null && plugin.service === null) return Promise.resolve(READY)
     const id = plugin.manifest.id
     const known = this.#known.get(id)
     const gen = this.#gen(id)

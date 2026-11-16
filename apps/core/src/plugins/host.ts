@@ -5,7 +5,12 @@
 import {
   ActionError,
   checkPayload,
+  cleanStatus,
+  failing,
+  needsSetup,
   ownerOf,
+  SERVICE_PORTALS,
+  SERVICE_STOP_TIMEOUT_MS,
   type ActionImpl,
   type EventContract,
   type May,
@@ -14,6 +19,8 @@ import {
   type PluginContext,
   type PluginProposals,
   type PluginDb,
+  type PortalStatus,
+  type ServiceHandle,
 } from '@silas/sdk'
 import type { z } from 'zod'
 import { abortable, timedOut } from '../abort.ts'
@@ -203,6 +210,19 @@ function chainOf(caller: Caller, cause: Cause | undefined): Cause {
   return base.chain.at(-1) === step ? base : { ...base, chain: [...base.chain, step] }
 }
 
+/** A portal service's cause when its `start` threw anything but an ActionError. */
+export const SERVICE_BROKEN_CAUSE = "Its service didn't start; core's log has the error's name."
+
+/** A service core held back: a dev default turned the portal on, not the home's own switch. */
+export const serviceWaitsStep = (name: string): string =>
+  `Switch ${name} on for this home on the hub's Widgets page: a dev default doesn't start its service.`
+
+/** One portal service core started (ADR-0034): its handle, or null once its start failed. */
+interface StartedService {
+  readonly id: string
+  readonly started: Promise<ServiceHandle | null>
+}
+
 /** Why a chain gets no AI, or null when it may use it under the caps. */
 function noAiReason(chain: Cause, call: CallSite | undefined): string | null {
   if (chain.chain.length > 0) {
@@ -234,6 +254,11 @@ export class PluginHost {
   readonly #now: () => Date
   readonly #stopping = new AbortController()
   readonly #watchers = new Set<CallWatcher>()
+  /** Ends the portals' services (ADR-0034); its own, so stopping actions leaves them be. */
+  readonly #servicesStopping = new AbortController()
+  #services: StartedService[] = []
+  /** What a service's start left a portal reporting: failing, or waiting for its switch. */
+  readonly #serviceStates = new Map<string, PortalStatus>()
 
   constructor(
     registry: PluginRegistry,
@@ -665,6 +690,101 @@ export class PluginHost {
         },
       }
     })
+  }
+
+  /**
+   * Starts each running portal's service (ADR-0034), once, with a job's cause and no AI, so
+   * nothing it does stands in for the owner's click. Only a portal on SERVICE_PORTALS whose id is
+   * in `switchedOn` (the home's own switch, never SILAS_DEV_PLUGINS alone) starts; an off portal
+   * isn't in the registry at all. A start that throws is logged with the plugin's id and the
+   * error's name and leaves the portal failing. Settles when every start has; never rejects, so
+   * core need not wait for it.
+   */
+  startServices(switchedOn: ReadonlySet<string>): Promise<void> {
+    const started: Promise<unknown>[] = []
+    for (const plugin of this.registry.plugins) {
+      const { service, manifest } = plugin
+      if (service === null) continue
+      const id = manifest.id
+      if (!SERVICE_PORTALS.has(id)) {
+        this.#log.error({ plugin: id }, 'portal service refused: its portal may not listen')
+        this.#serviceStates.set(id, failing(SERVICE_BROKEN_CAUSE))
+        continue
+      }
+      if (!switchedOn.has(id)) {
+        this.#log.info({ plugin: id }, "portal service waits for the home's own switch")
+        this.#serviceStates.set(id, needsSetup(serviceWaitsStep(manifest.name)))
+        continue
+      }
+      const signal = this.#servicesStopping.signal
+      const base = this.context(id, signal, undefined, freshCause('job'))
+      const ctx: PluginContext = {
+        ...base,
+        ai: noAi(base.ai, 'A portal service runs without AI (ADR-0034).'),
+      }
+      const run = Promise.resolve()
+        .then(() => service.start(ctx, signal))
+        .then((handle): ServiceHandle => {
+          if (typeof (handle as Partial<ServiceHandle> | null)?.stop !== 'function') {
+            throw new TypeError('start() returned no stop()')
+          }
+          this.#log.info({ plugin: id }, 'portal service started')
+          return handle
+        })
+        .catch((err: unknown) => {
+          const error = err instanceof Error ? err.name : typeof err
+          this.#log.error({ plugin: id, error }, 'portal service did not start')
+          const told = err instanceof ActionError ? cleanStatus(failing(err.message)) : null
+          this.#serviceStates.set(id, told ?? failing(SERVICE_BROKEN_CAUSE))
+          return null
+        })
+      this.#services.push({ id, started: run })
+      started.push(run)
+    }
+    return Promise.all(started).then(() => undefined)
+  }
+
+  /**
+   * What a portal's service left it reporting (#206): failing when its start threw, needs setup
+   * while it waits for the home's own switch; null when it runs, or the portal has none.
+   */
+  serviceStatus(id: string): PortalStatus | null {
+    return this.#serviceStates.get(id) ?? null
+  }
+
+  /**
+   * Stops every service core started, together, and waits `limitMs` at most (ADR-0034: core's
+   * stop awaits this before closing the database). A start still running gets the abort, and
+   * its handle's `stop()` still runs once it returns one, after this has given up waiting. A
+   * `stop()` that throws is logged with the error's name; this never rejects.
+   */
+  async stopServices(limitMs = SERVICE_STOP_TIMEOUT_MS): Promise<void> {
+    this.#servicesStopping.abort(new Error('core is stopping'))
+    const services = this.#services
+    this.#services = []
+    if (services.length === 0) return
+    const pending = new Set(services.map((s) => s.id))
+    const stops = services.map(async ({ id, started }) => {
+      const handle = await started
+      try {
+        await handle?.stop()
+      } catch (err) {
+        const error = err instanceof Error ? err.name : typeof err
+        this.#log.warn({ plugin: id, error }, 'portal service failed to stop')
+      }
+      pending.delete(id)
+    })
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      Promise.all(stops),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, limitMs)
+      }),
+    ])
+    clearTimeout(timer)
+    if (pending.size > 0) {
+      this.#log.warn({ plugins: [...pending], limitMs }, 'portal services did not stop in time')
+    }
   }
 
   /** Aborts every running action; core is shutting down. */

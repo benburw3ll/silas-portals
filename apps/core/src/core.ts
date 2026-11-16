@@ -96,6 +96,8 @@ export interface RunningCore {
   back: Promise<Awaited<ReturnType<typeof sayBack>>>
   /** What this start did about the bot's profile and menu (#203), once done; it never rejects. */
   menu: Promise<MenuSync>
+  /** Every portal service's start (ADR-0034), once each has settled; it never rejects. */
+  servicesStarted: Promise<void>
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -597,6 +599,14 @@ async function startLocked(
     },
   })
 
+  // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
+  // turned on, never one SILAS_DEV_PLUGINS alone did. Not awaited: a slow or failing start never
+  // holds core up, and one that throws leaves its portal failing.
+  const switchedOn = new Set(
+    (await switches.list()).filter((s) => s.chosen === true).map((s) => s.id),
+  )
+  const servicesStarted = plugins.startServices(switchedOn)
+
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
@@ -608,6 +618,9 @@ async function startLocked(
       nudgeEngine.stop()
       delivery.stop()
       backStop.abort()
+      // The services stop alongside Telegram and the jobs, two seconds at most, and are awaited
+      // before the database closes, so their last state write lands (ADR-0034).
+      const servicesStopped = plugins.stopServices()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,
       // while the back line gets its time: together well inside the shell's 5 seconds.
       const telegramStopped = telegram.stop()
@@ -633,6 +646,7 @@ async function startLocked(
           resolve()
         })
       })
+      await servicesStopped
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
       homeLock.release()
@@ -660,6 +674,7 @@ async function startLocked(
     build,
     back,
     menu,
+    servicesStarted,
     stop,
   }
 }
