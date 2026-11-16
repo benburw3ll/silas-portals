@@ -170,8 +170,11 @@ export const SceneSaved = z.union([
 export type BeltPatch = { limit: number } | { order: string[] }
 export type SceneSaved = z.infer<typeof SceneSaved>
 
-/** The command bar's keys (#504; PATCH /v1/layout/hotkeys answers `{ hotkeys }`). */
-export const Hotkeys = z.object({ bar: z.string() })
+/**
+ * The command bar's keys (#504) and the finding box's (#505; optional so a core from before it
+ * still parses). PATCH /v1/layout/hotkeys answers `{ hotkeys }`.
+ */
+export const Hotkeys = z.object({ bar: z.string(), finding: z.string().optional() })
 /** What the shell reported for a hotkey: registered, or another app holds it. */
 export const HotkeyState = z.enum(['ok', 'taken'])
 
@@ -198,7 +201,11 @@ export const Layout = z.object({
   /** #504: the command bar's keys, and whether the shell could register each hotkey. */
   hotkeys: Hotkeys.optional(),
   hotkeyStatus: z
-    .object({ bar: HotkeyState.nullable(), toggle: HotkeyState.nullable() })
+    .object({
+      bar: HotkeyState.nullable(),
+      toggle: HotkeyState.nullable(),
+      finding: HotkeyState.nullable().optional(),
+    })
     .optional(),
 })
 export type Layout = z.infer<typeof Layout>

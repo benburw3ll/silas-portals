@@ -7,6 +7,7 @@ import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
+import { FindingsCard } from './FindingsCard.tsx'
 import styles from './Hub.module.css'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
@@ -29,6 +30,7 @@ export function SettingsPage() {
         />
       )}
       <HotkeysCard />
+      <FindingsCard />
       <Card title="Connections" accent="info">
         <p className={styles.muted}>
           Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
@@ -54,8 +56,9 @@ const TOGGLE_KEYS = 'Win+Shift+W'
 const TAKEN = 'Taken by another app'
 
 /**
- * The hotkeys (#504): the command bar's keys, which the owner changes here, and the widgets'
- * Win+Shift+W, each with "Taken by another app" when the shell couldn't register it.
+ * The hotkeys (#504): the command bar's keys and the finding box's (#505), which the owner changes
+ * here, and the widgets' Win+Shift+W, each with "Taken by another app" when the shell couldn't
+ * register it.
  */
 export function HotkeysCard() {
   const layout = useCoreGet('/v1/layout', Layout)
@@ -64,7 +67,20 @@ export function HotkeysCard() {
   const status = layout.data?.hotkeyStatus
   return (
     <Card title="Hotkeys" accent="info">
-      <HotkeyForm initial={hotkeys.bar} taken={status?.bar === 'taken'} />
+      <HotkeyForm
+        which="bar"
+        label="Command bar"
+        initial={hotkeys.bar}
+        taken={status?.bar === 'taken'}
+      />
+      {hotkeys.finding !== undefined && (
+        <HotkeyForm
+          which="finding"
+          label="Save a finding"
+          initial={hotkeys.finding}
+          taken={status?.finding === 'taken'}
+        />
+      )}
       <p>
         Show or hide widgets: <code>{TOGGLE_KEYS}</code>
         {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
@@ -73,13 +89,23 @@ export function HotkeysCard() {
   )
 }
 
-function HotkeyForm({ initial, taken }: { initial: string; taken: boolean }) {
+function HotkeyForm({
+  which,
+  label,
+  initial,
+  taken,
+}: {
+  which: 'bar' | 'finding'
+  label: string
+  initial: string
+  taken: boolean
+}) {
   const client = useCore()
   const queryClient = useQueryClient()
   const [keys, setKeys] = useState(initial)
   const save = useMutation<z.output<typeof HotkeysSaved>, CoreError, string>({
-    mutationFn: (bar) =>
-      client.request('PATCH', '/v1/layout/hotkeys', HotkeysSaved, { body: { bar } }),
+    mutationFn: (keys) =>
+      client.request('PATCH', '/v1/layout/hotkeys', HotkeysSaved, { body: { [which]: keys } }),
     // The shell's report lands before the page reads the layout again.
     onSuccess: async () => {
       await shellSync()
@@ -95,7 +121,7 @@ function HotkeyForm({ initial, taken }: { initial: string; taken: boolean }) {
       }}
     >
       <label className={styles.field}>
-        Command bar (Super is the Windows key; Super, Ctrl or Alt, then a key)
+        {label} (Super is the Windows key; Super, Ctrl or Alt, then a key)
         <input
           value={keys}
           maxLength={64}
