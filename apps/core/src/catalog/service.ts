@@ -122,8 +122,10 @@ export class CatalogService {
     statuses: ReadonlyMap<string, PortalStatus>,
     defaults: ReadonlyMap<string, AutomationView>,
   ): Promise<PortalEntry> {
+    // An internal action is core's to call alone, so the catalog never lists it (ADR-0036).
+    const listed = d.actions.filter((contract) => contract.internal !== true)
     const actions = await Promise.all(
-      d.actions.map(async (contract): Promise<CatalogAction> => {
+      listed.map(async (contract): Promise<CatalogAction> => {
         const ok = automatable(this.#engine.targets, contract.name)
         const may = d.on && hasMay({ contract }) ? await this.#mayFor(contract.name) : null
         return {
