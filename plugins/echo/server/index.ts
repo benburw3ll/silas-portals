@@ -29,8 +29,9 @@ import { automations } from './automations.ts'
 import { switches } from './schema.ts'
 
 /** The one step until a controller paired (#206). */
-export const PAIR_STEP = "Pair the bridge: scan its code in the Echo's app (Echo portal)."
-const STOPPED_STEP = 'The Echo bridge is not running: switch the Echo portal on for this home.'
+export const PAIR_STEP =
+  "Pair the bridge: press Pair in the Echo portal, then scan its code in the Echo's app."
+const STOPPED_STEP = 'The Echo bridge is not running yet.'
 
 /** One switch as the bridge and the actions see it. */
 export interface SwitchRow {
@@ -80,8 +81,13 @@ export function echoPlugin(): PluginDef {
     knows: {
       /** How many switches changed on `day`, or null when none did (ADR-0025). */
       dailyLine: async (day, ctx) => {
-        const all = await ctx.db.select({ updatedAt: switches.updatedAt }).from(switches)
-        const changed = all.filter((r) => ctx.dayOf(new Date(r.updatedAt)) === day).length
+        const all = await ctx.db
+          .select({ createdAt: switches.createdAt, updatedAt: switches.updatedAt })
+          .from(switches)
+        // A switch only added that day hasn't changed.
+        const changed = all.filter(
+          (r) => r.updatedAt !== r.createdAt && ctx.dayOf(new Date(r.updatedAt)) === day,
+        ).length
         if (changed === 0) return null
         return changed === 1
           ? '1 Echo switch changed.'
@@ -92,17 +98,21 @@ export function echoPlugin(): PluginDef {
       implement(status, (_input, ctx) => view(ctx)),
       implement(listSwitches, async (_input, ctx) => listOf(await rows(ctx))),
       implement(addSwitch, async ({ label }, ctx) => {
-        const all = await rows(ctx)
-        if (all.length >= MAX_SWITCHES) {
-          throw new ActionError(
-            'too_many',
-            `The Echo portal keeps ${String(MAX_SWITCHES)} switches at most.`,
-            409,
-          )
-        }
+        const tooMany = new ActionError(
+          'too_many',
+          `The Echo portal keeps ${String(MAX_SWITCHES)} switches at most.`,
+          409,
+        )
+        if ((await rows(ctx)).length >= MAX_SWITCHES) throw tooMany
         const at = ctx.now().toISOString()
         const id = newId()
         await ctx.db.insert(switches).values({ id, label, on: false, createdAt: at, updatedAt: at })
+        // Two adds at once can both pass the count: the later one takes its row back out.
+        const ids = (await rows(ctx)).map((r) => r.id)
+        if (ids.indexOf(id) >= MAX_SWITCHES) {
+          await ctx.db.delete(switches).where(eq(switches.id, id))
+          throw tooMany
+        }
         ctx.log.info({ switchId: id }, 'echo switch added')
         await emitUpdated(ctx).catch((err: unknown) => {
           ctx.log.warn({ error: errorName(err) }, 'echo.updated not sent')
@@ -128,7 +138,11 @@ export function echoPlugin(): PluginDef {
           .where(eq(switches.id, switchId))
           .returning({ id: switches.id })
         if (hit.length === 0) throw new ActionError('unknown_switch', 'No such Echo switch.', 404)
-        // The hub's own change: no `echo.switched` goes out, so an automation can't loop.
+        // The hub's own change: no `echo.switched` goes out, so an automation can't loop; the
+        // widget hears of it through `echo.updated`.
+        await emitUpdated(ctx).catch((err: unknown) => {
+          ctx.log.warn({ error: errorName(err) }, 'echo.updated not sent')
+        })
         return { switchId, on }
       }),
     ],

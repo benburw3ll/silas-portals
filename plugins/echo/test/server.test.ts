@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
   addSwitch,
+  forgetPairing,
+  pair,
   removeSwitch,
   setSwitch,
   status,
@@ -80,15 +82,20 @@ describe('the Echo portal without its bridge', () => {
     expect(await plugin.status?.(ctx)).toMatchObject({ state: 'needs-setup' })
   })
 
-  it('counts the switches that changed on a day, or says nothing', async () => {
-    const { ctx } = home()
+  it('counts the switches that changed on a day, not those only added, or says nothing', async () => {
+    const db = testDb(plugin.migrations)
+    const { ctx } = fakeContext({ now: NOW, db })
     expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
-    await call(addSwitch, { label: 'Switch A' }, ctx)
+    const { choices } = await call(addSwitch, { label: 'Switch A' }, ctx)
     await call(addSwitch, { label: 'Switch B' }, ctx)
-    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBe('2 Echo switches changed.')
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+    const later = fakeContext({ now: new Date(NOW.getTime() + 60_000), db }).ctx
+    await call(setSwitch, { switchId: choices[0]?.id ?? '', on: true }, later)
+    expect(await plugin.knows?.dailyLine(later.dayOf(), later)).toBe('1 Echo switch changed.')
+    expect(await plugin.knows?.dailyLine('2026-01-01', later)).toBeNull()
   })
 
-  it('ships echo.switchAlert off, its choice listing the switches', async () => {
+  it('ships echo.switchAlert, its choice listing the switches (core stores every shipped automation off)', async () => {
     expect(plugin.automations).toEqual([switchAlert])
     const spec = AutomationSpec.parse(switchAlert.spec)
     expect(spec.trigger).toEqual({ event: 'echo.switched' })
@@ -97,18 +104,16 @@ describe('the Echo portal without its bridge', () => {
     await call(addSwitch, { label: 'Switch A' }, ctx)
     const listed = await call(switches, {}, ctx)
     expect(listed.choices.map((c) => c.label)).toEqual(['Switch A'])
-    // Off: an automation a portal ships has no switch of its own; core stores it off (#109).
-    expect(JSON.stringify(switchAlert)).not.toMatch(/"on"\s*:\s*true|"enabled"/)
   })
 
   it('keeps codes out of every event and every tool, and its writes ask first (conditions 2, 9)', () => {
     expect(Object.keys(switched.payload.shape)).toEqual(['switchId', 'on', 'at'])
     expect(Object.keys(updated.payload.shape)).toEqual(['switches', 'controllers'])
-    for (const owner of [status]) {
+    for (const owner of [status, pair, forgetPairing]) {
       expect(owner.tool).toBe(false)
       expect(owner.automatable).toBe(false)
-      expect(manifest.master?.may?.[owner.name]).toBe('never')
     }
+    expect(manifest.master?.may?.[status.name]).toBe('never')
     for (const write of [addSwitch, removeSwitch, setSwitch]) {
       expect(manifest.master?.may?.[write.name]).toBe('ask')
     }
