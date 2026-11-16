@@ -1,4 +1,5 @@
 import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+import { z } from 'zod'
 
 export const manifest = defineManifest({
   id: 'weight',
@@ -10,7 +11,32 @@ export const manifest = defineManifest({
   // The orb's scale and the 30-day trend (#388): plugins/weight/glance.ts builds it.
   scene: { glyph: 'scale', glance: [{ id: 'trend', label: '30-day trend', shape: 'graph' }] },
   keywords: ['weigh', 'weigh in', 'scale', 'kg', 'lb', 'lbs', 'pounds', 'kilos'],
-  // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
-  // writes ask, until the owner says otherwise.
-  master: defineMaster({}),
+  // The portal master (ADR-0025): a weigh-in time with no goal set, and its lock nudge (#490,
+  // ADR-0033), shipped off; reads are auto and writes ask, until the owner says otherwise.
+  master: defineMaster({
+    wants: z.object({
+      weighInBy: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .nullable()
+        .default(null)
+        .describe('Weigh in by'),
+    }),
+    nudges: [
+      // The room goes red first; the message that names it comes 45 minutes later.
+      {
+        name: 'weight.weighIn',
+        title: 'Weigh-in',
+        description: 'Locks a room’s lights from the weigh-in time until the day has a weigh-in.',
+        text: 'Time for **the weigh-in**.',
+        startAt: { want: 'weighInBy' },
+        resolveOn: { topic: 'weight.logged', want: 'weighInBy' },
+        ladder: [
+          { kind: 'lock', afterMinutes: 0 },
+          { kind: 'message', afterMinutes: 45 },
+        ],
+        window: 'untilQuiet',
+      },
+    ],
+  }),
 })

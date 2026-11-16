@@ -28,6 +28,11 @@ export interface NudgeSettings {
   cueRoom: string | null
   lockAction: string
   unlockAction: string
+  /**
+   * The kill switch (#490): ends every lock at once, for the hub's Release every lock button and
+   * `cli nudges release`, both in a chain the owner started.
+   */
+  unlockAllAction: string
   fadeMinutes: number
   colour: string
 }
@@ -42,6 +47,7 @@ export const NUDGE_DEFAULTS: NudgeSettings = {
   cueRoom: null,
   lockAction: 'hue.lock',
   unlockAction: 'hue.unlock',
+  unlockAllAction: 'hue.unlockAll',
   fadeMinutes: 10,
   colour: '#ff0000',
 }
@@ -64,6 +70,7 @@ export const NudgeSettingsPatch = z.strictObject({
   cueRoom: Room.nullable().optional(),
   lockAction: Action.optional(),
   unlockAction: Action.optional(),
+  unlockAllAction: Action.optional(),
   fadeMinutes: z.int().min(0).max(60).optional(),
   colour: z
     .string()
@@ -72,11 +79,14 @@ export const NudgeSettingsPatch = z.strictObject({
 })
 export type NudgeSettingsPatch = z.output<typeof NudgeSettingsPatch>
 
-/** The sample input each step's action must take, so a setting can't name an unrelated action. */
+/**
+ * The sample input each step's action must take, so a setting can't name an unrelated action.
+ * The room is a bridge's kind of id ("1"), which the lights portal's room pattern takes.
+ */
 export const STEP_INPUTS = {
-  cueAction: { room: 'room-1', strength: 'short' },
+  cueAction: { room: '1', strength: 'short' },
   lockAction: {
-    room: 'room-1',
+    room: '1',
     key: 'example.nudge:2030-01-01',
     fadeMinutes: 10,
     colour: '#ff0000',
@@ -115,12 +125,14 @@ export class NudgeSettingsStore {
 
   /**
    * Checks a change, then saves it. `actionFits` says whether a named action is a declared,
-   * running write (not core's own) whose input takes that step's sample input.
+   * running write (not core's own) whose input takes that step's sample input; `releaseFits`,
+   * whether one is a kill switch (releaseActionFits). Without it, `unlockAllAction` is refused.
    */
   async update(
     patch: unknown,
     actionFits: (name: string, input: unknown) => boolean,
     at: Date,
+    releaseFits: (name: string) => boolean = () => false,
   ): Promise<NudgeSettings> {
     const parsed = NudgeSettingsPatch.safeParse(patch)
     if (!parsed.success) {
@@ -135,6 +147,12 @@ export class NudgeSettingsStore {
           `"${field}": "${name}" isn't a portal's write that takes this step's input.`,
         )
       }
+    }
+    const release = parsed.data.unlockAllAction
+    if (release !== undefined && !releaseFits(release)) {
+      throw new NudgeSettingError(
+        `"unlockAllAction": "${release}" isn't a portal's write that takes no input and answers how many locks it released.`,
+      )
     }
     const value = { ...(await this.get()), ...stripUndefined(parsed.data) }
     // A lock is released by its own portal: the unlock action must be the lock action's neighbour.
@@ -167,6 +185,27 @@ export const stepActionFits =
       action.contract.automatable !== false &&
       !RESERVED_IDS.has(ownerOf(name)) &&
       declares(action.contract.input, input)
+    )
+  }
+
+/**
+ * Whether a setting may name this action as the kill switch (#490): a running portal's write,
+ * never core's own, that takes no input and answers `{ released }`, a count, as `hue.unlockAll`
+ * does. Neither a lock nor a single unlock fits: each takes input, and an unlock's `released` is
+ * a switch.
+ */
+export const releaseActionFits =
+  (host: Pick<PluginHost, 'action'>) =>
+  (name: string): boolean => {
+    const action = host.action(name)
+    if (action === undefined || !action.contract.mutates || RESERVED_IDS.has(ownerOf(name))) {
+      return false
+    }
+    const out = action.contract.output.safeParse({ released: 0 })
+    return (
+      action.contract.input.safeParse({}).success &&
+      out.success &&
+      typeof (out.data as { released?: unknown }).released === 'number'
     )
   }
 

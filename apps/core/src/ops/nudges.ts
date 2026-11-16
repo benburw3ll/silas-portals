@@ -1,14 +1,25 @@
-// `cli nudges list|on|off` (#145, ADR-0033): each nudge with its switch, lock and next start, and
-// a nudge's switch, the same value PATCH /v1/masters/<id> changes. Only the owner runs these; the
-// running core's `core.nudges` job reads a change at its next minute.
+// `cli nudges list|on|off|release` (#145, #490, ADR-0033): each nudge with its switch, lock and
+// next start; a nudge's switch, the same value PATCH /v1/masters/<id> changes; and the kill switch
+// that ends every lock. Only the owner runs these; the running core's `core.nudges` job reads a
+// change at its next minute.
 import { ownerOf, QUALIFIED_NAME, type PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
+import type { AiService } from '../ai/service.ts'
 import type { Config } from '../config.ts'
+import { freshCause } from '../events/cause.ts'
+import { EventBus } from '../events/bus.ts'
 import { nudgeViews, type NudgeView } from '../http/routes/nudges.ts'
 import { MasterStore } from '../masters/masters.ts'
+import { NudgeSettingsStore, releaseActionFits } from '../nudges/settings.ts'
+import { resolvePaths } from '../paths.ts'
+import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
+import { PluginRegistry } from '../plugins/registry.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
+import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
+import { Scrubber } from '../secrets/scrubber.ts'
+import { SecretStore } from '../secrets/store.ts'
 import { CliError, withDatabase } from './database.ts'
 import { setMaster } from './masters.ts'
 
@@ -41,6 +52,52 @@ export async function switchNudge(
   // A nudge's name only ("<plugin>.<name>"), so this can't reach its lock or room.
   if (!QUALIFIED_NAME.test(name)) throw new CliError(`"${name}" isn't a nudge's name.`)
   await setMaster(config, ownerOf(name), [`nudge.${name}=${on ? 'on' : 'off'}`], plugins)
+}
+
+/**
+ * Ends every lock (`cli nudges release`, #490), so the owner can always put the rooms back without
+ * the hub: the `unlockAllAction` the nudge settings name (`hue.unlockAll` by default), never
+ * another, through the plugin host in a command chain, the owner's own, as the hub's Release
+ * every lock button runs it. The lights portal reaches its bridge with the home's secrets when
+ * the master key is there; a key is never created here. Answers the action and the count.
+ */
+export function releaseLocks(
+  config: Config,
+  plugins: readonly PluginDef[] = PLUGINS,
+): Promise<{ action: string; released: number }> {
+  return withDatabase(config, async (db) => {
+    const log = pino({ level: 'silent' })
+    const { unlockAllAction: action } = await new NudgeSettingsStore(db).get()
+    const on = await new PortalSwitches(db, plugins, config.devPlugins).on()
+    const profile = await ProfileStore.open(db, log)
+    const keys =
+      config.keyProvider === 'file'
+        ? fileProvider(resolvePaths(config.home).devMasterKey)
+        : keyringProvider(config.home)
+    const key = await keys.loadKey()
+    const secrets = key === null ? null : await SecretStore.open(db, key, new Scrubber())
+    const noAi = { forPlugin: () => unavailable('AI') } as unknown as AiService
+    const host = new PluginHost(new PluginRegistry(on), {
+      bus: new EventBus(log),
+      log,
+      ai: noAi,
+      profile: () => profile.get(),
+      home: config.home,
+      db: db.plugins,
+      ...(secrets === null ? {} : { secrets }),
+    })
+    if (!releaseActionFits(host)(action)) {
+      throw new CliError(
+        `"${action}" isn't a running portal's action that ends every lock: is its portal on?`,
+      )
+    }
+    const outcome = await host.call(action, {}, { via: 'command', cause: freshCause('command') })
+    if (!outcome.ok) {
+      throw new CliError(`${action} didn't run: ${outcome.message ?? outcome.error}`)
+    }
+    const { released } = outcome.output as { released: number }
+    return { action, released }
+  })
 }
 
 /** One nudge as a line for the terminal: its switch, its lock and room, its next start. */
