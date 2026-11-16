@@ -274,6 +274,76 @@ export const rooms = defineAction({
   tool: false,
 })
 
+/** The caller's id for a lock: the nudge engine passes "<nudge name>:<day>". */
+const LockKey = z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/)
+
+export const lock = defineAction({
+  name: 'hue.lock',
+  description:
+    'Locks a room or zone in a colour, for the nudge engine: its lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off, until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. Locking again with the same key changes nothing; a group sharing a light with another locked group is refused.',
+  input: z.object({
+    room: RoomId.describe("The room's or zone's bridge id, as hue.rooms gives it"),
+    key: LockKey.describe("The caller's id for this lock; hue.unlock ends it"),
+    fadeMinutes: z
+      .int()
+      .min(0)
+      .max(60)
+      .default(10)
+      .describe('Minutes over which the lights turn, one by one (0: all at once)'),
+    colour: z
+      .string()
+      .regex(/^#(?!000000$)[0-9a-fA-F]{6}$/)
+      .default('#ff0000')
+      .describe('The colour, as #rrggbb (not black, which a light shows as white)'),
+  }),
+  output: z.object({
+    /** False when the room shares a light with another locked group, or has no lights. */
+    locked: z.boolean(),
+    /** How many of the room's lights the lock holds. */
+    lights: z.int().min(0),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+export const unlock = defineAction({
+  name: 'hue.unlock',
+  description:
+    "Ends one lock by its key. When it was the room's last lock, every light is put back as it was before the lock; the poll retries any that didn't take. An unknown key changes nothing.",
+  input: z.object({ key: LockKey.describe('The key hue.lock was given') }),
+  output: z.object({
+    /** False when no lock had that key (or it had ended already). */
+    released: z.boolean(),
+    /** How many lights were sent back to their state from before the lock. */
+    restored: z.int().min(0),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+export const unlockAll = defineAction({
+  name: 'hue.unlockAll',
+  description:
+    'Ends every lock and puts every locked room back as it was: the kill switch for the hub and cli.',
+  input: z.object({}),
+  output: z.object({ released: z.int().min(0) }),
+  mutates: true,
+  tool: false,
+})
+
+export const cue = defineAction({
+  name: 'hue.cue',
+  description:
+    "Makes a room's lights breathe, without changing them: once (short) or for 15 seconds (long). A room under a lock isn't cued.",
+  input: z.object({
+    room: RoomId.describe("The room's or zone's bridge id, as hue.rooms gives it"),
+    strength: z.enum(['short', 'long']).describe('short: one breath; long: 15 seconds'),
+  }),
+  output: z.object({ cued: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
 export const updated = defineEvent({
   topic: 'hue.updated',
   description:
@@ -291,6 +361,20 @@ export const roomSwitched = defineEvent({
     type: z.enum(['Room', 'Zone']),
     /** True: some of its lights came on. False: all of them are off now. */
     on: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const lockChanged = defineEvent({
+  topic: 'hue.lockChanged',
+  description:
+    "Sent when a room or zone's first lock starts, and when its last lock has ended and the room is put back. Carries its bridge id, never its name or a lock's key.",
+  payload: z.object({
+    /** The bridge's group id: hue.dashboard's room id. */
+    roomId: EventId,
+    /** True: the room's first lock started. False: its last lock ended and the room is back. */
+    locked: z.boolean(),
     at: z.iso.datetime(),
   }),
   retain: false,

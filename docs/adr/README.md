@@ -38,4 +38,5 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0030](0030-the-desktop-scene.md)                | The desktop scene: its windows, tokens and recovery (narrows 0010)        | Accepted; decision 3 superseded by 0031                              |
 | [0031](0031-the-hub-screen.md)                   | The hub screen: the hub opens on its own surface beside the gate          | Accepted                                                             |
 | [0032](0032-a-slot-runs-a-portals-card.md)       | A slot may run its portal's own card                                      | Accepted                                                             |
+| [0033](0033-nudges-and-the-light-lock.md)        | Nudges and the light lock                                                 | Accepted                                                             |
 | [0034](0034-the-echo-through-a-matter-bridge.md) | The Echo through a Matter bridge on the home network                      | Proposed; the security review passed with conditions (#493)          |

@@ -12,7 +12,7 @@ export const MAX_AUDIT_ROWS = 500
 
 export interface AuditRow {
   at: string
-  callerKind: 'plugin' | 'automation'
+  callerKind: 'plugin' | 'automation' | 'nudge'
   callerId: string
   action: string
   /** `ok` or the error code. */

@@ -1,0 +1,427 @@
+// Room locks and cues (#489), with the fake bridge and a fake clock. Synthetic rooms and lights.
+import type { PluginDb } from '@silas/sdk'
+import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import { cue, lock, unlock } from '../contract.ts'
+import { huePlugin } from '../server/index.ts'
+import { xyFor } from '../server/paint.ts'
+import { holds, lockRooms, locks } from '../server/schema.ts'
+import { fakeBridge, secrets, type FakeGroup, type FakeLight } from './fake-bridge.ts'
+
+const T0 = new Date('2026-03-01T12:00:00.000Z')
+const at = (minutes: number) => ({ now: new Date(T0.getTime() + minutes * 60_000) })
+const KEY_A = 'zorbulon:2026-03-01'
+const KEY_B = 'quixel:2026-03-01'
+
+/** Room A: a colour light on (in whites), a colour light off, a white-only light on and one off. */
+function lockBridge() {
+  const lights: Record<string, FakeLight> = {
+    '21': {
+      name: 'Lamp one',
+      state: { on: true, bri: 200, colormode: 'ct', ct: 300, xy: [0.45, 0.41], reachable: true },
+    },
+    '22': {
+      name: 'Lamp two',
+      state: { on: false, bri: 150, colormode: 'xy', xy: [0.3, 0.3], reachable: true },
+    },
+    '23': {
+      name: 'Lamp three',
+      state: { on: true, bri: 180, colormode: 'ct', ct: 366, reachable: true },
+    },
+    '24': {
+      name: 'Lamp four',
+      state: { on: false, bri: 90, colormode: 'ct', ct: 250, reachable: true },
+    },
+    '25': {
+      name: 'Lamp five',
+      state: { on: true, bri: 120, colormode: 'xy', xy: [0.2, 0.3], reachable: true },
+    },
+  }
+  const groups: Record<string, FakeGroup> = {
+    '7': { name: 'Room A', type: 'Room', lights: ['21', '22', '23', '24'] },
+    '8': { name: 'Room B', type: 'Room', lights: ['25'] },
+    '9': { name: 'Zone A', type: 'Zone', lights: ['21', '25'] },
+  }
+  return fakeBridge({ lights, groups, scenes: {} })
+}
+
+const RED = xyFor('#ff0000', { name: 'any', state: { on: true } })
+
+function setup(opts: { bridge?: ReturnType<typeof lockBridge>; db?: PluginDb } = {}) {
+  const bridge = opts.bridge ?? lockBridge()
+  const plugin = huePlugin({ fetch: bridge.fetch, sleep: () => Promise.resolve() })
+  const db = opts.db ?? testDb(plugin.migrations)
+  const lines: unknown[] = []
+  const log = (level: string) => (obj: object, msg?: string) => lines.push({ level, obj, msg })
+  const make = (o: FakeContextOptions = {}) =>
+    fakeContext({
+      now: T0,
+      secrets: secrets(),
+      db,
+      log: { debug: log('debug'), info: log('info'), warn: log('warn'), error: log('error') },
+      ...o,
+    })
+  const run = async (name: string, input: object, o: FakeContextOptions = {}) => {
+    const a = plugin.actions.find((x) => x.contract.name === name)
+    if (a === undefined) throw new Error(`no action ${name}`)
+    const f = make(o)
+    return { out: await a.run(a.contract.input.parse(input), f.ctx), f }
+  }
+  const poll = async (o: FakeContextOptions = {}) => {
+    const f = make(o)
+    await plugin.jobs.find((j) => j.name === 'hue.poll')?.run(f.job)
+    return f
+  }
+  const puts = () => bridge.calls.filter((c) => c.method === 'PUT')
+  const putsSince = (n: number) => puts().slice(n)
+  const state = (id: string) => bridge.light(id).state
+  return { bridge, plugin, db, lines, make, run, poll, puts, putsSince, state }
+}
+
+describe('hue.lock (#489)', () => {
+  it('takes one snapshot, then turns the lights one by one over fadeMinutes', async () => {
+    const s = setup()
+    const { out, f } = await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 6 })
+    expect(out).toEqual({ locked: true, lights: 4 })
+    // The snapshot is what the lights showed before any change.
+    const [room] = await s.db.select().from(lockRooms)
+    expect(room?.snapshot).toEqual({
+      '21': { on: true, bri: 200, colormode: 'ct', ct: 300, xy: [0.45, 0.41] },
+      '22': { on: false, bri: 150, colormode: 'xy', xy: [0.3, 0.3] },
+      '23': { on: true, bri: 180, colormode: 'ct', ct: 366 },
+      '24': { on: false, bri: 90, colormode: 'ct', ct: 250 },
+    })
+    expect(f.emitted).toEqual([
+      { topic: 'hue.lockChanged', payload: { roomId: '7', locked: true, at: T0.toISOString() } },
+    ])
+    // Four lights over 6 minutes: due at 0, 2, 4 and 6. The first goes at once.
+    expect(s.puts().map((c) => [c.path, c.body])).toEqual([
+      ['/lights/21/state', { on: true, xy: RED, transitiontime: 30 }],
+    ])
+    await s.poll(at(1))
+    expect(s.puts()).toHaveLength(1)
+    // An unreachable light is skipped, and tried again on the next poll.
+    s.state('22').reachable = false
+    await s.poll(at(2))
+    expect(s.puts()).toHaveLength(1)
+    s.state('22').reachable = true
+    await s.poll(at(2.2))
+    // A light that was off comes on at 40%.
+    expect(s.putsSince(1).map((c) => [c.path, c.body])).toEqual([
+      ['/lights/22/state', { on: true, xy: RED, bri: 102, transitiontime: 30 }],
+    ])
+    await s.poll(at(4))
+    await s.poll(at(6))
+    // A white-only light that was on is dimmed; one that was off stays off.
+    expect(s.putsSince(2).map((c) => [c.path, c.body])).toEqual([
+      ['/lights/23/state', { on: true, bri: 1, transitiontime: 30 }],
+    ])
+    expect([s.state('21').on, s.state('22').on, s.state('23').bri, s.state('24').on]).toEqual([
+      true,
+      true,
+      1,
+      false,
+    ])
+    expect((await s.db.select().from(locks))[0]?.state).toBe('held')
+  })
+
+  it('sets back what is changed, within one poll, and leaves a clamped red alone', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    // The bridge reports the red it could show, a little off what was sent: still red.
+    s.state('21').xy = [RED[0] - 0.012, RED[1] + 0.015]
+    const before = s.puts().length
+    await s.poll(at(1))
+    await s.poll(at(2))
+    expect(s.puts()).toHaveLength(before)
+    // Changed outside the portal (the Hue app, a switch): the next poll sets it back.
+    s.state('23').bri = 120
+    s.state('22').on = false
+    await s.poll(at(2.5))
+    expect([s.state('23').bri, s.state('22').on]).toEqual([1, true])
+    // hue.set and hue.apply still run; the refresh each one ends with puts the room back.
+    await s.run('hue.set', { target: 'Room A', power: 'off' }, at(3))
+    expect([s.state('21').on, s.state('22').on, s.state('23').on]).toEqual([true, true, true])
+    await s.run('hue.apply', { kind: 'light', id: '22', hue: 30000, sat: 200 }, at(3))
+    expect([s.state('22').colormode, s.state('22').xy, s.state('23').bri]).toEqual(['xy', RED, 1])
+    // And then it rests: nothing is written while the room shows the lock.
+    const n = s.puts().length
+    await s.poll(at(3.1))
+    expect(s.puts()).toHaveLength(n)
+  })
+
+  it('shares one snapshot between two locks and puts the room back after the second unlock', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    // The same key again changes nothing.
+    const n = s.puts().length
+    expect((await s.run('hue.lock', { room: '7', key: KEY_A })).out).toEqual({
+      locked: true,
+      lights: 4,
+    })
+    const second = await s.run('hue.lock', { room: '7', key: KEY_B }, at(1))
+    expect(second.out).toEqual({ locked: true, lights: 4 })
+    expect(second.f.emitted).toEqual([])
+    expect(s.puts()).toHaveLength(n)
+    expect(await s.db.select().from(lockRooms)).toHaveLength(1)
+
+    expect((await s.run('hue.unlock', { key: KEY_A }, at(2))).out).toEqual({
+      released: true,
+      restored: 0,
+    })
+    await s.poll(at(2.1))
+    expect(s.state('21').xy).toEqual(RED)
+
+    const last = await s.run('hue.unlock', { key: KEY_B }, at(3))
+    expect(last.out).toEqual({ released: true, restored: 3 })
+    // Each light as its snapshot had it; the white-only light that stayed off isn't touched.
+    expect(s.putsSince(n).map((c) => [c.path, c.body])).toEqual([
+      ['/lights/21/state', { on: true, bri: 200, ct: 300, transitiontime: 20 }],
+      ['/lights/22/state', { on: false, bri: 150, xy: [0.3, 0.3], transitiontime: 20 }],
+      ['/lights/23/state', { on: true, bri: 180, ct: 366, transitiontime: 20 }],
+    ])
+    const done = await s.poll(at(3.1))
+    expect(await s.db.select().from(locks)).toEqual([])
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    expect(done.emitted.filter((e) => e.topic === 'hue.lockChanged')).toEqual([
+      {
+        topic: 'hue.lockChanged',
+        payload: { roomId: '7', locked: false, at: at(3.1).now.toISOString() },
+      },
+    ])
+    expect((await s.run('hue.unlock', { key: KEY_B })).out).toEqual({
+      released: false,
+      restored: 0,
+    })
+  })
+
+  it('retries a failed restore until it takes, never fights the owner, and gives up after 10 minutes', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    s.bridge.refuse.add('/lights/22/state')
+    s.bridge.refuse.add('/lights/23/state')
+    expect((await s.run('hue.unlock', { key: KEY_A }, at(1))).out).toEqual({
+      released: true,
+      restored: 1,
+    })
+    // The owner changes light 21 while the room is put back: the poll leaves it.
+    await s.run('hue.apply', { kind: 'light', id: '21', ct: 450 }, at(1.5))
+    const n = s.puts().length
+    await s.poll(at(2))
+    expect(s.putsSince(n).map((c) => c.path)).toEqual(['/lights/22/state', '/lights/23/state'])
+    expect(await s.db.select().from(lockRooms)).toHaveLength(1)
+    s.bridge.refuse.delete('/lights/22/state')
+    await s.poll(at(3))
+    expect(s.state('22').on).toBe(false)
+    expect(s.state('21').ct).toBe(450)
+    // Light 23 never takes: past restore_until the rows go all the same.
+    await s.poll(at(10.9))
+    expect(await s.db.select().from(locks)).toHaveLength(1)
+    const end = await s.poll(at(11))
+    expect(await s.db.select().from(locks)).toEqual([])
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    expect(end.emitted.find((e) => e.topic === 'hue.lockChanged')?.payload).toMatchObject({
+      locked: false,
+    })
+  })
+
+  it('keeps holding when the write that marks restoring fails, and when a batch fails changes nothing', async () => {
+    const s = setup()
+    const failing = (method: string) =>
+      new Proxy(s.db, {
+        get: (t, p, r) =>
+          p === method
+            ? () => {
+                throw new Error('disk full')
+              }
+            : (Reflect.get(t, p, r) as unknown),
+      })
+    await expect(
+      s.run('hue.lock', { room: '7', key: KEY_A }, { db: failing('batch') }),
+    ).rejects.toThrow('disk full')
+    expect(s.puts()).toEqual([])
+    expect(await s.db.select().from(locks)).toEqual([])
+
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    await expect(s.run('hue.unlock', { key: KEY_A }, { db: failing('update') })).rejects.toThrow(
+      'disk full',
+    )
+    expect((await s.db.select().from(locks))[0]?.state).toBe('locking')
+    s.state('21').on = false
+    await s.poll(at(1))
+    expect(s.state('21').on).toBe(true)
+  })
+
+  it('ends every lock with hue.unlockAll, and refuses a group sharing a light with a locked one', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    const zone = await s.run('hue.lock', { room: '9', key: KEY_B })
+    expect(zone.out).toEqual({ locked: false, lights: 0 })
+    expect(zone.f.emitted).toEqual([])
+    await s.run('hue.lock', { room: '8', key: KEY_B, fadeMinutes: 0 })
+    expect(s.state('25').xy).toEqual(RED)
+    expect((await s.run('hue.unlock', { key: 'no-such-key' })).out).toEqual({
+      released: false,
+      restored: 0,
+    })
+    expect((await s.run('hue.unlockAll', {}, at(1))).out).toEqual({ released: 2 })
+    expect([s.state('21').ct, s.state('25').xy, s.state('22').on]).toEqual([300, [0.2, 0.3], false])
+    await s.poll(at(1.1))
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+  })
+
+  it('ends a lock nobody ended after 20 hours, as hue.unlock would', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    await s.poll(at(20 * 60 - 1))
+    expect(s.state('21').xy).toEqual(RED)
+    await s.poll(at(20 * 60))
+    expect(s.state('21').ct).toBe(300)
+    expect(s.state('21').colormode).toBe('ct')
+    const end = await s.poll(at(20 * 60 + 0.1))
+    expect(end.emitted.find((e) => e.topic === 'hue.lockChanged')?.payload).toMatchObject({
+      roomId: '7',
+      locked: false,
+    })
+    expect((await s.run('hue.unlock', { key: KEY_A })).out).toEqual({
+      released: false,
+      restored: 0,
+    })
+  })
+
+  it('stops writing a light that never takes the lock, until it changes', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    // The bridge accepts every write but the light doesn't change (a gamut it doesn't report).
+    s.state('23').bri = 120
+    s.bridge.ignorePuts = true
+    for (const m of [1, 2, 3, 4, 5]) await s.poll(at(m))
+    const to23 = () => s.puts().filter((c) => c.path === '/lights/23/state')
+    expect(to23()).toHaveLength(1 + 3)
+    // Someone changes it: it's tried again.
+    s.state('23').bri = 90
+    await s.poll(at(6))
+    expect(to23()).toHaveLength(5)
+  })
+
+  it('puts a room back after the bridge was down past restore_until', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    s.bridge.refuse.add('/lights/21/state')
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    s.bridge.down = true
+    for (const m of [2, 6, 11]) await s.poll(at(m))
+    s.bridge.down = false
+    s.bridge.refuse.clear()
+    await s.poll(at(15))
+    expect(s.state('21').colormode).toBe('ct')
+    const end = await s.poll(at(15.1))
+    expect(end.emitted.find((e) => e.topic === 'hue.lockChanged')?.payload).toMatchObject({
+      locked: false,
+    })
+  })
+
+  it('keeps a room locked after a restart, its fade worked out from the rows', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 6 })
+    // Core stops; the owner switches the first light off meanwhile.
+    s.state('21').on = false
+    const after = setup({ bridge: s.bridge, db: s.db })
+    await after.poll(at(3))
+    expect([s.state('21').on, s.state('22').on, s.state('23').bri]).toEqual([true, true, 180])
+  })
+
+  it('locks again while being put back, on the old snapshot', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    s.bridge.refuse.add('/lights/21/state')
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    s.bridge.refuse.clear()
+    const again = await s.run('hue.lock', { room: '7', key: KEY_B, fadeMinutes: 0 }, at(1.5))
+    expect(again.out).toEqual({ locked: true, lights: 4 })
+    expect((await s.db.select().from(locks)).map((r) => [r.key, r.state])).toEqual([
+      [KEY_B, 'locking'],
+    ])
+    const [room] = await s.db.select().from(lockRooms)
+    expect(room?.snapshot['21']).toEqual({
+      on: true,
+      bri: 200,
+      colormode: 'ct',
+      ct: 300,
+      xy: [0.45, 0.41],
+    })
+    expect([s.state('21').xy, s.state('22').on]).toEqual([RED, true])
+  })
+
+  it('checks its input at the edge', async () => {
+    const s = setup()
+    for (const bad of [
+      { room: '7', key: 'has space' },
+      { room: '7', key: 'x'.repeat(121) },
+      { room: '7', key: KEY_A, colour: 'red' },
+      { room: '7', key: KEY_A, fadeMinutes: 61 },
+      { room: '7', key: KEY_A, fadeMinutes: 2.5 },
+      { room: 'Room A', key: KEY_A },
+      { room: '7', key: KEY_A, colour: '#000000' },
+    ]) {
+      expect(lock.input.safeParse(bad).success).toBe(false)
+    }
+    expect(unlock.input.safeParse({ key: '' }).success).toBe(false)
+    await expect(s.run('hue.lock', { room: '99', key: KEY_A })).rejects.toMatchObject({
+      code: 'not_found',
+    })
+    expect(s.puts()).toEqual([])
+    // One key, one room.
+    await s.run('hue.lock', { room: '7', key: KEY_A })
+    await expect(s.run('hue.lock', { room: '8', key: KEY_A })).rejects.toMatchObject({
+      code: 'key_busy',
+    })
+  })
+})
+
+describe('neighbours of a lock (#489)', () => {
+  it('skips the alert, drops the hold, and answers lightFor and cue with no change', async () => {
+    const s = setup()
+    await s.poll()
+    for (const id of ['21', '23']) s.state(id).on = false
+    const held = await s.run('hue.lightFor', { roomId: '7', minutes: 5 })
+    expect(held.out).toMatchObject({ changed: true })
+    expect(await s.db.select().from(holds)).toHaveLength(1)
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 }, at(1))
+    expect(await s.db.select().from(holds)).toEqual([])
+    // The hold's end passes: nothing is turned off.
+    await s.poll(at(6))
+    expect(s.state('21').on).toBe(true)
+    expect((await s.run('hue.lightFor', { roomId: '7', minutes: 5 }, at(7))).out).toEqual({
+      changed: false,
+      extended: false,
+      until: null,
+    })
+    expect((await s.run('hue.cue', { room: '7', strength: 'short' }, at(7))).out).toEqual({
+      cued: false,
+    })
+    // Hours later, Room B (no lock) is asked about; Room A isn't.
+    const later = await s.poll(at(4 * 60))
+    expect(later.raised.map((r) => r.key)).toEqual(['8'])
+  })
+
+  it('cues a room with the bridge’s alert only, and logs no names or keys', async () => {
+    const s = setup()
+    expect(cue.input.safeParse({ room: '8', strength: 'medium' }).success).toBe(false)
+    expect((await s.run('hue.cue', { room: '8', strength: 'short' })).out).toEqual({ cued: true })
+    await s.run('hue.cue', { room: '8', strength: 'long' })
+    expect(s.puts().map((c) => [c.path, c.body])).toEqual([
+      ['/groups/8/action', { alert: 'select' }],
+      ['/groups/8/action', { alert: 'lselect' }],
+    ])
+
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    await s.poll(at(1.1))
+    const logged = JSON.stringify(s.lines)
+    for (const word of [KEY_A, 'Room A', 'Lamp', 'snapshot', '0.45']) {
+      expect(logged).not.toContain(word)
+    }
+  })
+})

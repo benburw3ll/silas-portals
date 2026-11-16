@@ -103,6 +103,11 @@ export interface FakeBridge {
   down: boolean
   /** PUTs the bridge accepts but doesn't carry out. */
   ignorePuts: boolean
+  /**
+   * PUT paths the bridge refuses with an error, changing nothing ("/lights/2/state"). A light
+   * reports itself unreachable with `state.reachable = false`.
+   */
+  refuse: Set<string>
   /** One of its lights, for a test to change. */
   light(id: string): FakeLight
 }
@@ -113,6 +118,7 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
     calls: [],
     down: false,
     ignorePuts: false,
+    refuse: new Set(),
     light: (id) => {
       const l = state.lights[id]
       if (l === undefined) throw new Error(`no light ${id}`)
@@ -166,6 +172,9 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
         }
         if (m?.[1] === 'scenes') return json(state.scenes[m[2] ?? ''] ?? [])
         return json([{ error: { type: 3, description: 'resource not available' } }])
+      }
+      if (fb.refuse.has(path)) {
+        return json([{ error: { type: 901, description: 'Internal error, 404' } }])
       }
       const b = (body ?? {}) as Record<string, unknown>
       const set = (id: string) => {

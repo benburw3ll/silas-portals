@@ -1,7 +1,7 @@
-// Hue's table (ADR-0012): when each room or zone was last seen turning on. The poll keeps it: a
-// row exists while any light in the room is on, and goes when the room is seen off. The bridge's
-// group ids and names only.
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+// Hue's tables (ADR-0012). hue_onsince: when each room or zone was last seen turning on. The
+// poll keeps it: a row exists while any light in the room is on, and goes when the room is seen
+// off. The bridge's group ids and names only.
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const onSince = sqliteTable('hue_onsince', {
   /** The bridge's id for the room or zone. */
@@ -27,4 +27,47 @@ export const holds = sqliteTable('hue_holds', {
   lights: text('lights', { mode: 'json' }).$type<Record<string, number | null>>(),
   /** UTC. */
   createdAt: text('created_at').notNull(),
+})
+
+/** A light as it was before a lock changed it: the fields a restore puts back. */
+export interface SnapLight {
+  on: boolean
+  bri?: number
+  colormode?: string
+  xy?: number[]
+  ct?: number
+  hue?: number
+  sat?: number
+}
+
+/**
+ * A room lock (#489): one row per caller's key. `state` is `locking` while its lights turn to the
+ * colour, `held` once all have, and `restoring` once it ended and the room is being put back
+ * (then `restore_until` says when the poll stops trying). Ids, times and numbers only.
+ */
+export const locks = sqliteTable('hue_locks', {
+  /** The caller's id for this lock (the nudge engine's "<nudge name>:<day>"). */
+  key: text('key').primaryKey(),
+  /** The bridge's id for the room or zone. */
+  room: text('room').notNull(),
+  /** UTC. */
+  startedAt: text('started_at').notNull(),
+  fadeMinutes: integer('fade_minutes').notNull(),
+  /** "#rrggbb". */
+  colour: text('colour').notNull(),
+  state: text('state', { enum: ['locking', 'held', 'restoring'] }).notNull(),
+  /** UTC; null until restoring. */
+  restoreUntil: text('restore_until'),
+})
+
+/**
+ * A locked room's one snapshot (#489), taken before its first lock changed any light and kept
+ * until its last lock ends and the room is put back: JSON `{ "<light id>": SnapLight }`.
+ */
+export const lockRooms = sqliteTable('hue_lock_rooms', {
+  /** The bridge's id for the room or zone. */
+  room: text('room').primaryKey(),
+  snapshot: text('snapshot', { mode: 'json' }).$type<Record<string, SnapLight>>().notNull(),
+  /** UTC. */
+  takenAt: text('taken_at').notNull(),
 })
