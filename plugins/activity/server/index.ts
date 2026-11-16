@@ -17,6 +17,7 @@ import {
 import { asc, count, desc, eq, gte, lt, max, min } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { randomBytes } from 'node:crypto'
+import type { z } from 'zod'
 import {
   active,
   appChanged,
@@ -162,7 +163,7 @@ export function activityPlugin(): PluginDef {
    * shell sends every change and a full sample a minute; a sample with no lock state comes only
    * while it collects nothing (it read nothing), and answers whether to start.
    */
-  async function take(input: typeof sample.input._output, ctx: PluginContext) {
+  async function take(input: z.output<typeof sample.input>, ctx: PluginContext) {
     const st = await readState(ctx)
     // Paused: dropped unread, and the shell reads nothing until a resume (decision 1).
     if (st.paused) return { collect: false, titles: false }
@@ -194,16 +195,22 @@ export function activityPlugin(): PluginDef {
 
     const events: (() => void)[] = []
     if (last !== null && isLocked !== st.locked) {
-      events.push(() => ctx.emit(isLocked ? locked : unlocked, { at: iso }))
+      events.push(() => {
+        ctx.emit(isLocked ? locked : unlocked, { at: iso })
+      })
     }
     if (last !== null && !isLocked && isIdle !== st.idle) {
       // Idle from the moment the threshold passed, never before the last sample.
       const idleAt = Math.max(last, t - (input.idleSeconds - threshold) * 1000)
       const at = isIdle ? new Date(idleAt).toISOString() : iso
-      events.push(() => ctx.emit(isIdle ? idle : active, { at }))
+      events.push(() => {
+        ctx.emit(isIdle ? idle : active, { at })
+      })
     }
     if (nowActive && appId !== null && appId !== st.appId) {
-      events.push(() => ctx.emit(appChanged, { appId, at: iso }))
+      events.push(() => {
+        ctx.emit(appChanged, { appId, at: iso })
+      })
     }
 
     const writes: BatchItem<'sqlite'>[] = []
