@@ -13,13 +13,18 @@ import type { Caller, PluginHost } from '../../plugins/host.ts'
 import type { PluginCommands } from '../../telegram/commands.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
+/** Read as Telegram's dispatcher reads a line: the name lowercased, the arg's words single-spaced. */
 const RunBody = z.strictObject({
   /** The command's name, with or without its slash: "echo" or "/echo". */
   command: z
     .string()
-    .regex(/^\/?[a-z][a-z0-9_]{0,31}$/)
-    .transform((s) => s.replace(/^\//, '')),
-  arg: z.string().max(4000).default(''),
+    .regex(/^\/?[a-z][a-z0-9_]{0,31}$/i)
+    .transform((s) => s.replace(/^\//, '').toLowerCase()),
+  arg: z
+    .string()
+    .max(4000)
+    .default('')
+    .transform((s) => s.trim().split(/\s+/).join(' ')),
 })
 const AskBody = z.strictObject({ text: z.string().trim().min(1).max(4000) })
 
@@ -38,8 +43,13 @@ function barReply(reply: CommandReply): BarReply {
   const { photo } = reply
   return {
     text: reply.text,
+    // A slash line only, as Telegram's buttons must be (toTelegram); any other is left out.
     buttons: (reply.buttons ?? [])
-      .map((row) => row.map(({ text, command }) => ({ text, command })))
+      .map((row) =>
+        row
+          .filter((b) => b.command.startsWith('/') && b.command.length <= 4000)
+          .map(({ text, command }) => ({ text, command })),
+      )
       .filter((row) => row.length > 0),
     photo:
       photo === undefined || photo.data.byteLength > MAX_ALERT_PHOTO_BYTES
@@ -110,8 +120,19 @@ export function commandRoutes(deps: {
       const { status, error, message } = outcome
       return c.json({ error, ...(message === undefined ? {} : { message }) }, status)
     }
-    const { text, usd, model } = outcome.output as { text: string; usd: number; model: unknown }
-    return c.json({ text, usd, model })
+    const out = outcome.output as {
+      text: string
+      usd: number
+      model: unknown
+      confirms?: unknown[]
+    }
+    // A question Silas left (#290) needs the hub's Confirm, which the bar has none of: it says so.
+    return c.json({
+      text: out.text,
+      usd: out.usd,
+      model: out.model,
+      asks: out.confirms?.length ?? 0,
+    })
   })
 
   return r

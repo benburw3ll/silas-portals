@@ -463,7 +463,7 @@ describe('/v1/layout/hotkeys (#504)', () => {
     expect(put.status).toBe(200)
     expect((await read()).hotkeyStatus).toMatchObject(report)
 
-    for (const body of [{ bar: 'Win+Q' }, { bar: 'Space' }, { bar: 'Super+Shift' }, { x: 1 }]) {
+    for (const body of [{ bar: 'Win+Q' }, { bar: 'Shift+K' }, { bar: 'Super+Shift' }, { x: 1 }]) {
       const res = await t.call('PATCH', '/v1/layout/hotkeys', { token: t.admin, body })
       expect(res.status, JSON.stringify(body)).toBe(400)
     }

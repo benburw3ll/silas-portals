@@ -197,6 +197,8 @@ export const HotkeyKeys = z
     /^((super|shift|ctrl|control|alt)\+){1,4}(space|[a-z0-9]|key[a-z]|digit[0-9]|f([1-9]|1[0-9]|2[0-4])|backquote|minus|equal|comma|period|slash|semicolon|quote)$/i,
     'modifiers and a key, such as Super+Shift+Space',
   )
+  // Shift alone would take a capital letter from every app.
+  .refine((s) => /(^|\+)(super|ctrl|control|alt)\+/i.test(s), 'Super, Ctrl or Alt, and a key')
 
 export const Hotkeys = z.strictObject({ bar: HotkeyKeys })
 export type Hotkeys = z.infer<typeof Hotkeys>

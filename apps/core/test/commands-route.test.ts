@@ -62,7 +62,8 @@ describe('/v1/commands (#504)', () => {
     })
     const run = (command: string, arg?: string) =>
       t.call('POST', '/v1/commands/run', { token: bar, body: { command, arg } })
-    const res = await run('echo', 'zorbulon purple')
+    // Read as Telegram reads a line: the name lowercased, the arg's words single-spaced.
+    const res = await run('Echo', '  zorbulon \n purple ')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       text: '**Echo:** zorbulon purple',
@@ -73,11 +74,13 @@ describe('/v1/commands (#504)', () => {
     expect(await (await run('/echo', 'ping')).json()).toMatchObject({ text: '**Echo:** ping' })
     expect(await (await run('glow')).json()).toMatchObject({ photo: 'data:image/png;base64,AQI=' })
     expect((await run('glow', 'stall')).status).toBe(503)
+    expect((await run('echo; rm')).status).toBe(400)
     // The command and its portal are logged; never the arg or the reply.
     const logged = lines.join('\n')
     expect(logged).toContain('"command":"echo"')
     expect(logged).toContain('"portal":"example"')
-    expect(logged).not.toContain('zorbulon purple')
+    expect(logged).not.toContain('zorbulon')
+    expect(logged).not.toContain('Glowing')
   })
 
   it("answers 404 for a switched-off portal's command and for core's own", async () => {
@@ -105,7 +108,9 @@ describe('/v1/commands (#504)', () => {
       t.call('POST', '/v1/commands/ask', { token: bar, body: { text: 'Zorbulon colour?' } })
     const res = await ask()
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ text: 'Purple, mostly.', usd: expect.any(Number) })
+    const answer = (await res.json()) as { text: string; usd: number; asks: number }
+    expect(answer).toMatchObject({ text: 'Purple, mostly.', asks: 0 })
+    expect(typeof answer.usd).toBe('number')
     expect(t.fakeAi.requests).toHaveLength(1)
 
     // The day's cap is spent: the caps' own answer, as the hub's Ask gets it, and no AI call.
@@ -121,12 +126,12 @@ describe('/v1/commands (#504)', () => {
       },
       'UTC',
     )
-    const refused = await ask()
-    expect(await refused.json()).toMatchObject({
-      text: expect.stringMatching(/daily AI cap/),
-      usd: 0,
-    })
+    const refused = (await (await ask()).json()) as { text: string; usd: number }
+    expect(refused.text).toMatch(/daily AI cap/)
+    expect(refused.usd).toBe(0)
     expect(t.fakeAi.requests).toHaveLength(1)
+    // Neither the question nor the answer is logged.
     expect(lines.join('\n')).not.toContain('Zorbulon colour')
+    expect(lines.join('\n')).not.toContain('Purple')
   })
 })
