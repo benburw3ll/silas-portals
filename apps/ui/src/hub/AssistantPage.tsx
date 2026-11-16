@@ -32,6 +32,7 @@ import {
 } from './api.ts'
 import styles from './Hub.module.css'
 import { InboxCard } from './Inbox.tsx'
+import { NudgesCard } from './NudgesCard.tsx'
 
 const VIEW = '/v1/assistant'
 
@@ -94,6 +95,7 @@ export function AssistantPage() {
           <LimitsCard draft={draft} setDraft={setDraft} />
           <TelegramCard />
           <AlertsCard />
+          <NudgesCard />
           <MastersCard />
           <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />
