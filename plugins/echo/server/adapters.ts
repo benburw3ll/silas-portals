@@ -28,21 +28,30 @@ export interface Pin {
   name: string
   /** The adapter's link-local address, the one the advert publishes. */
   linkLocal: string
-  /** The Matter socket's address: the link-local one with its zone (the index on Windows). */
+  /**
+   * The adapter's zone, as Node writes it after a link-local sender's address ("%12"): the
+   * index on Windows, the name elsewhere (matter.js's own rule, NodeJsNetwork).
+   */
+  zone: string
+  /** The Matter socket's address: the link-local one with its zone. */
   address: string
 }
 
-/** The pin for an adapter by name; null when it isn't there or has no link-local address. */
+/**
+ * The pin for an adapter by name; null when it isn't there, has no link-local address or no
+ * zone. A caller with a saved pin treats null as "missing", never as every adapter.
+ */
 export function pinOf(
   name: string,
   adapters: Adapters = networkInterfaces(),
   platform: NodeJS.Platform = process.platform,
 ): Pin | null {
+  if (name.length > MAX_ADAPTER_NAME || !Object.hasOwn(adapters, name)) return null
   const info = linkLocalOf(adapters[name])
   if (info === undefined) return null
   const linkLocal = info.address.split('%')[0] ?? info.address
-  // matter.js's own rule (NodeJsNetwork.getNetInterfaceZoneIpv6): the index on Windows, the name elsewhere.
-  const zone = platform === 'win32' ? String(info.scopeid ?? '') : name
+  const index = info.scopeid ?? 0
+  const zone = platform === 'win32' ? (index > 0 ? String(index) : '') : name
   if (zone === '') return null
-  return { name, linkLocal, address: `${linkLocal}%${zone}` }
+  return { name, linkLocal, zone, address: `${linkLocal}%${zone}` }
 }

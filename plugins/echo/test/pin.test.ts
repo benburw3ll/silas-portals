@@ -86,30 +86,42 @@ describe('pinning the bridge to an adapter', () => {
     expect(pinOf(ONE, ADAPTERS, 'win32')).toEqual({
       name: ONE,
       linkLocal: 'fe80::db8:1',
+      zone: '7',
       address: 'fe80::db8:1%7',
     })
     expect(pinOf(ONE, ADAPTERS, 'linux')?.address).toBe(`fe80::db8:1%${ONE}`)
+    // No link-local address, no adapter, no zone, or a name that isn't an adapter's own.
     expect(pinOf('Example Adapter 3', ADAPTERS)).toBeNull()
     expect(pinOf('Zorbulon', ADAPTERS)).toBeNull()
+    expect(pinOf(ONE, { [ONE]: [v6('fe80::db8:1', 0, '02:00:00:00:00:01')] }, 'win32')).toBeNull()
+    expect(pinOf('__proto__', ADAPTERS)).toBeNull()
   })
 
-  it('binds every socket to the pinned adapter, and counts only its prefix as on-link', async () => {
+  it('binds every socket to the pinned adapter, and counts only its link and prefix as on-link', async () => {
     const pin = pinOf(ONE, ADAPTERS)
+    if (pin === null) throw new Error('no pin')
     const sockets = fakeSockets()
     const net = new OnLinkNetwork({ pin, adapters: () => ADAPTERS, socket: sockets.make })
     const matter = await net.createUdpSocket({ type: 'udp6', listeningPort: 5540 })
-    await net.createUdpSocket({ type: 'udp6', listeningPort: MDNS_PORT, reuseAddress: true })
+    const mdns = await net.createUdpSocket({
+      type: 'udp6',
+      listeningPort: MDNS_PORT,
+      reuseAddress: true,
+    })
     expect(sockets.made).toEqual([
-      { type: 'udp6', listeningPort: 5540, listeningAddress: pin?.address, netInterface: ONE },
+      { type: 'udp6', listeningPort: 5540, listeningAddress: pin.address, netInterface: ONE },
       { type: 'udp6', listeningPort: MDNS_PORT, reuseAddress: true, netInterface: ONE },
     ])
+    // Both sockets, mDNS's too: matter.js's own off-link drop doesn't fire once it's pinned.
     const heard: string[] = []
-    matter.onData((_netInterface, address) => heard.push(address))
-    for (const sender of ['2001:db8:1::99', '2001:db8:2::99', 'fe80::db8:99']) {
-      sockets.listeners[0]?.(ONE, sender, 5540, new Uint8Array(1))
+    for (const socket of [matter, mdns]) socket.onData((_i, address) => heard.push(address))
+    const own = `fe80::db8:99%${pin.zone}`
+    const senders = ['2001:db8:1::99', '2001:db8:2::99', own, 'fe80::db8:98%99', 'fe80::db8:97']
+    for (const listener of sockets.listeners) {
+      for (const sender of senders) listener(ONE, sender, 5540, new Uint8Array(1))
     }
-    expect(heard).toEqual(['2001:db8:1::99', 'fe80::db8:99'])
-    expect(net.dropped).toBe(1)
+    expect(heard).toEqual(['2001:db8:1::99', own, '2001:db8:1::99', own])
+    expect(net.dropped).toBe(6)
     // The advert publishes the address the Matter socket is bound to, and no other adapter.
     expect(net.getIpMac(ONE)).toEqual({ mac: '02:00:00:00:00:01', ipV4: [], ipV6: ['fe80::db8:1'] })
     expect(net.getIpMac(TWO)).toBeUndefined()
@@ -127,7 +139,8 @@ describe('pinning the bridge to an adapter', () => {
         onWatch: () => undefined,
         port: 0,
         pin,
-        network: new OnLinkNetwork({ pin, adapters: () => ADAPTERS, socket: sockets.make }),
+        adapters: () => ADAPTERS,
+        socket: sockets.make,
       })
       try {
         const mdns = sockets.made.filter((o) => o.listeningPort === MDNS_PORT)
@@ -140,5 +153,7 @@ describe('pinning the bridge to an adapter', () => {
       }
       expect(sockets.matter.open).toBe(0)
     }
+    // Counts only: no adapter's name or address in any line.
+    expect(logged.join('\n')).not.toMatch(/Example Adapter|fe80|2001:db8/)
   }, 60_000)
 })

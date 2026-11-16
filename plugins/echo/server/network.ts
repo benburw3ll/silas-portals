@@ -1,8 +1,10 @@
 // On-link senders only (ADR-0034 decision 4, condition 13). matter.js's Matter socket accepts any
-// sender on every IPv6 address of every adapter, VPNs included; its mDNS socket already drops
-// off-link ones. This network wraps every socket but mDNS's, and drops a datagram unless its
-// sender is this machine, link-local, or inside one of the adapters' own IPv6 prefixes. Pinning
-// an adapter (decision 9) binds every socket to it. Import "./matter-env.ts" before this module.
+// sender on every IPv6 address of every adapter, VPNs included; its mDNS socket drops off-link
+// ones by itself, but only while it isn't tied to one adapter. This network wraps every socket
+// but an unpinned mDNS one, and drops a datagram unless its sender is this machine, link-local,
+// or inside one of the adapters' own IPv6 prefixes. Pinning an adapter (decision 9) binds every
+// socket to it and narrows on-link to that adapter's link and prefixes. Import "./matter-env.ts"
+// before this module.
 import { NodeJsNetwork } from '@matter/nodejs'
 import type {
   NetworkInterface,
@@ -13,7 +15,7 @@ import type {
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import type { Adapters, Pin } from './adapters.ts'
 
-/** mDNS's port: its socket drops off-link senders by itself. */
+/** mDNS's port: unpinned, its socket drops off-link senders by itself. */
 export const MDNS_PORT = 5353
 /** How long the adapters' prefixes are kept before they are read again. */
 const ADAPTERS_EVERY_MS = 10_000
@@ -41,14 +43,22 @@ export function ipv6Bits(address: string): bigint | null {
 const LINK_LOCAL = ipv6Bits('fe80::') ?? 0n
 const LOOPBACK = 1n
 
-/** Whether a sender is on-link: this machine, link-local, or in one of the adapters' prefixes. */
+/**
+ * Whether a sender is on-link: this machine, link-local, or in one of the adapters' prefixes.
+ * With a `zone` (a pinned adapter's), a link-local sender counts only from that adapter's link:
+ * Node writes the zone after a link-local sender's address ("fe80::1%12").
+ */
 export function isOnLink(
   sender: string,
   adapters: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+  zone?: string,
 ): boolean {
   const bits = ipv6Bits(sender)
   if (bits === null) return false
-  if (bits === LOOPBACK || bits >> 118n === LINK_LOCAL >> 118n) return true
+  if (bits === LOOPBACK) return true
+  if (bits >> 118n === LINK_LOCAL >> 118n) {
+    return zone === undefined || sender.slice(sender.indexOf('%') + 1) === zone
+  }
   for (const infos of Object.values(adapters)) {
     for (const info of infos ?? []) {
       if (info.family !== 'IPv6' || info.cidr === null) continue
@@ -84,10 +94,10 @@ export interface OnLinkOptions {
 }
 
 /**
- * matter.js's Node network, with every socket but mDNS's on-link only. Pinned (decision 9), every
- * socket is the pinned adapter's: mDNS's on that adapter, the Matter socket bound to its
- * link-local address, the advert publishing that address alone, and on-link meaning that
- * adapter's prefixes only.
+ * matter.js's Node network, with every socket but an unpinned mDNS one on-link only. Pinned
+ * (decision 9), every socket is the pinned adapter's: mDNS's on that adapter, the Matter socket
+ * bound to its link-local address, the advert publishing that address alone, and on-link meaning
+ * that adapter's link and prefixes only, for mDNS too.
  */
 export class OnLinkNetwork extends NodeJsNetwork {
   /** Datagrams dropped since the bridge started: off-link senders. */
@@ -126,13 +136,16 @@ export class OnLinkNetwork extends NodeJsNetwork {
     const bound = this.bound(options)
     const socket =
       this.#make === undefined ? await super.createUdpSocket(bound) : await this.#make(bound)
-    if (bound.listeningPort === MDNS_PORT) return socket
+    const pin = this.#pin
+    // Pinned, matter.js tags every mDNS datagram with the pin's zone, so its own off-link drop
+    // never fires: this one drops them instead.
+    if (bound.listeningPort === MDNS_PORT && pin === null) return socket
     return onLinkOnly(
       socket,
       () => {
         this.dropped++
       },
-      (sender) => isOnLink(sender, this.#adaptersNow()),
+      (sender) => isOnLink(sender, this.#adaptersNow(), pin?.zone),
     )
   }
 

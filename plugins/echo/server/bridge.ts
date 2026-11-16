@@ -26,7 +26,7 @@ import { DeviceCommissioner, MdnsService } from '@matter/main/protocol'
 import type { PluginLogger, PluginSecrets } from '@silas/sdk'
 import type { Pin } from './adapters.ts'
 import { logMatterTo } from './matter-env.ts'
-import { OnLinkNetwork } from './network.ts'
+import { OnLinkNetwork, type OnLinkOptions } from './network.ts'
 import { homeFor, installSecretsStorage, openDrivers } from './storage.ts'
 
 /** Matter's port. Tests pass 0 for an ephemeral one. */
@@ -69,8 +69,9 @@ export interface BridgeOptions {
   port?: number
   /** The adapter the owner pinned (decision 9); null or left out for every adapter. */
   pin?: Pin | null
-  /** The network matter.js uses: an OnLinkNetwork for the pin unless a test gives a fake one. */
-  network?: OnLinkNetwork
+  /** Tests only: fake adapters and sockets for the bridge's OnLinkNetwork. */
+  adapters?: OnLinkOptions['adapters']
+  socket?: OnLinkOptions['socket']
   /** Runs `run` after `ms`, answering what cancels it: the hub's window timer. */
   after?: (ms: number, run: () => void) => () => void
   now?: () => Date
@@ -111,35 +112,63 @@ export class Bridge {
     // IPv6 only for mDNS too: no IPv4 multicast socket, no A records in the advert.
     env.vars.set('mdns.ipv4', false)
     // Pinned (decision 9): matter.js's mDNS on that adapter only, and the network binds every
-    // socket to it. Unpinned, the variable is cleared (matter.js reads unset as every adapter).
+    // socket to it. Unpinned, the variable is cleared: matter.js reads unset as every adapter,
+    // and its type has no "unset".
     const pin = opts.pin ?? null
-    env.vars.set('mdns.networkInterface', (pin?.name ?? undefined) as string)
-    env.set(Network, opts.network ?? new OnLinkNetwork({ pin }))
+    const setVar = env.vars.set.bind(env.vars) as (name: string, value: string | undefined) => void
+    setVar('mdns.networkInterface', pin?.name)
+    // matter.js's mDNS service outlives a node: one kept from a start with another pin goes.
+    const kept = env.maybeGet(MdnsService)
+    if (kept !== undefined && kept.limitedToNetInterface !== pin?.name) {
+      await env.close(MdnsService)
+    }
+    env.set(
+      Network,
+      new OnLinkNetwork({
+        pin,
+        ...(opts.adapters === undefined ? {} : { adapters: opts.adapters }),
+        ...(opts.socket === undefined ? {} : { socket: opts.socket }),
+      }),
+    )
     installSecretsStorage()
     homeFor(NODE_ID, { secrets: opts.secrets, log: opts.log })
     const port = opts.port ?? MATTER_PORT
-    const node = await ServerNode.create(ServerNode.RootEndpoint.with(QuietCommissioningServer), {
-      id: NODE_ID,
-      // IPv6 only, UDP only: nothing listens on IPv4 or TCP. Pinned, on the adapter's link-local
-      // address only.
-      network: {
-        port,
-        ipv4: false,
-        ...(pin === null ? {} : { listeningAddressIpv6: pin.address }),
-      },
-      // No window by itself: the owner's "Pair" opens one (condition 4).
-      commissioning: { enabled: false },
-      productDescription: { name: PRODUCT, deviceType: AggregatorEndpoint.deviceType },
-      basicInformation: {
-        vendorName: PRODUCT,
-        vendorId: VendorId(0xfff1),
-        productName: PRODUCT,
-        productLabel: PRODUCT,
-        productId: 0x8000,
-        nodeLabel: PRODUCT,
-      },
-      operationalCredentials: { supportedFabrics: MAX_CONTROLLERS },
-    })
+    let node: ServerNode
+    try {
+      node = await ServerNode.create(ServerNode.RootEndpoint.with(QuietCommissioningServer), {
+        id: NODE_ID,
+        // IPv6 only, UDP only: nothing listens on IPv4 or TCP. Pinned, on the adapter's
+        // link-local address only.
+        network: {
+          port,
+          ipv4: false,
+          ...(pin === null ? {} : { listeningAddressIpv6: pin.address }),
+        },
+        // No window by itself: the owner's "Pair" opens one (condition 4).
+        commissioning: { enabled: false },
+        productDescription: { name: PRODUCT, deviceType: AggregatorEndpoint.deviceType },
+        basicInformation: {
+          vendorName: PRODUCT,
+          vendorId: VendorId(0xfff1),
+          productName: PRODUCT,
+          productLabel: PRODUCT,
+          productId: 0x8000,
+          nodeLabel: PRODUCT,
+        },
+        operationalCredentials: { supportedFabrics: MAX_CONTROLLERS },
+      })
+    } catch (err) {
+      // Nothing of a failed start stays, matter.js's mDNS service with its adapter included.
+      if (opts.releaseMdns !== false) {
+        try {
+          await env.close(MdnsService)
+        } catch {
+          // The start's own error is the one to report.
+        }
+      }
+      logMatterTo(null)
+      throw err
+    }
     const aggregator = new Endpoint(AggregatorEndpoint, { id: 'aggregator' })
     const bridge = new Bridge(opts, node, aggregator)
     try {
