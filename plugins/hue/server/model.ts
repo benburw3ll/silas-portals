@@ -264,3 +264,89 @@ export function moodSystem(lightLines: readonly string[]): string {
     'When several colors are named, spread them across lights and rooms so each named color is clearly visible (alternate within rooms). If the user says "all" or "everything", include EVERY reachable light. Gradient strips take one color each.',
   ].join('\n')
 }
+
+/** A sensor the portal reports (#511): a motion sensor, a button or dimmer switch, or neither. */
+export function sensorKind(type: string): 'motion' | 'button' | null {
+  if (type === 'ZLLPresence') return 'motion'
+  if (type === 'ZLLSwitch' || type === 'ZGPSwitch') return 'button'
+  return null
+}
+
+/** The Hue tap's codes (`ZGPSwitch`), one per press, for buttons 1 to 4. */
+const TAP_CODES: Readonly<Record<number, number>> = { 34: 1, 16: 2, 17: 3, 18: 4 }
+
+/**
+ * A button code as its button (1 to 4) and its phase (#511). A `ZLLSwitch` (dimmer switch,
+ * smart button) sends `<button>00<phase>`: 0 initial press, 1 hold repeat, 2 short release,
+ * 3 long release. A `ZGPSwitch` (the Hue tap) sends one code per press (TAP_CODES), phase 0.
+ * Null for a code neither table knows.
+ */
+export function buttonOf(type: string, code: number): { button: number; phase: number } | null {
+  if (type === 'ZGPSwitch') {
+    const button = TAP_CODES[code]
+    return button === undefined ? null : { button, phase: 0 }
+  }
+  if (type !== 'ZLLSwitch' || !Number.isInteger(code)) return null
+  const button = Math.floor(code / 1000)
+  const phase = code % 1000
+  return button >= 1 && button <= 4 && phase <= 3 ? { button, phase } : null
+}
+
+/** What the poll keeps of a sensor between polls (#511), in memory only. */
+export interface SensorSeen {
+  /** Its `lastupdated` as the bridge sent it ("none" before any event). */
+  readonly lastupdated: string | undefined
+  /** A button's last code seen, or null. */
+  readonly code: number | null
+}
+
+/** The bridge's `lastupdated` (UTC with no zone) as ms, or null for "none" or anything odd. */
+const bridgeTime = (s: string | undefined): number | null => {
+  if (s === undefined || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) return null
+  const ms = Date.parse(`${s}Z`)
+  return Number.isNaN(ms) ? null : ms
+}
+
+export type SensorEvent =
+  | { kind: 'motion'; at: string }
+  | { kind: 'button'; button: number; at: string }
+  | { kind: 'unknownCode' }
+
+/**
+ * One sensor at one poll (#511): what to keep for the next poll, and what to publish. A sensor
+ * seen for the first time since start, or with no time yet, is only kept, so a restart never
+ * replays an old press or motion. Then a newer `lastupdated` is news: motion when `presence` is
+ * true; a press of a button. A 10-second poll sees only a button's latest code, so a short press
+ * usually shows as its release: a `ZLLSwitch` publishes once per press, on the first poll that
+ * sees any code of it. A newer code continues the same press (nothing published) when the last
+ * one was that button's initial press or hold repeat and the new one is its hold repeat or a
+ * release; anything else is a new press. A `ZGPSwitch` sends one code per press.
+ */
+export function sensorStep(
+  type: string,
+  before: SensorSeen | undefined,
+  state: {
+    lastupdated?: string | undefined
+    presence?: boolean | undefined
+    buttonevent?: number | null | undefined
+  },
+): { seen: SensorSeen; event: SensorEvent | null } {
+  const code = typeof state.buttonevent === 'number' ? state.buttonevent : null
+  const seen: SensorSeen = { lastupdated: state.lastupdated, code }
+  const at = bridgeTime(state.lastupdated)
+  if (before === undefined || at === null || state.lastupdated === before.lastupdated) {
+    return { seen, event: null }
+  }
+  const was = bridgeTime(before.lastupdated)
+  if (was !== null && at <= was) return { seen, event: null }
+  const iso = new Date(at).toISOString()
+  if (sensorKind(type) === 'motion') {
+    return { seen, event: state.presence === true ? { kind: 'motion', at: iso } : null }
+  }
+  if (code === null) return { seen, event: null }
+  const now = buttonOf(type, code)
+  if (now === null) return { seen, event: { kind: 'unknownCode' } }
+  const last = type === 'ZLLSwitch' && before.code !== null ? buttonOf(type, before.code) : null
+  const continues = last !== null && last.button === now.button && last.phase <= 1 && now.phase >= 1
+  return { seen, event: continues ? null : { kind: 'button', button: now.button, at: iso } }
+}
