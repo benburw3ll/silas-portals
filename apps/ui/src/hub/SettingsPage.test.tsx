@@ -48,7 +48,7 @@ describe('the Settings page hotkeys', () => {
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
     expect(screen.getByText('Win+Shift+W')).toBeTruthy()
     fireEvent.change(field, { target: { value: 'Ctrl+Alt+K' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save keys' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
     await waitFor(() => {
       expect(core.patches).toEqual([{ bar: 'Ctrl+Alt+K' }])
     })

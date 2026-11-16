@@ -107,7 +107,7 @@ function HotkeyForm({ initial, taken }: { initial: string; taken: boolean }) {
       </label>
       <div className={styles.actions}>
         <Button type="submit" variant="primary" disabled={save.isPending}>
-          Save keys
+          Use these keys
         </Button>
         {taken && <span className={styles.error}>{TAKEN}</span>}
         {save.isSuccess && <span className={styles.ok}>Saved.</span>}
