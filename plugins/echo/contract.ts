@@ -12,6 +12,11 @@ export const Label = z.string().trim().min(1).max(40)
 /** A switch's id: the portal makes it, "sw-" and random letters. */
 export const SwitchId = z.string().regex(/^sw-[a-z]{8}$/)
 
+/** The most sayings the portal keeps. */
+export const MAX_SAYINGS = 20
+/** A saying's id: the portal makes it, "sy-" and random letters. */
+export const SayingId = z.string().regex(/^sy-[a-z]{8}$/)
+
 /** A network adapter's name, as the machine names it ("Example Adapter 1"). */
 export const AdapterName = z.string().min(1).max(256)
 
@@ -159,10 +164,50 @@ export const setAdapter = defineAction({
   automatable: false,
 })
 
+/**
+ * The sayings, as an automation's `choice` param lists them. The words the Echo speaks are never
+ * here: they live only in the owner's routine on the Echo's side.
+ */
+export const Sayings = z.object({
+  choices: z.array(z.object({ id: SayingId, label: Label })),
+})
+
+export const sayings = defineAction({
+  name: 'echo.sayings',
+  label: 'List the sayings',
+  description:
+    "The owner's Echo sayings, each with its id and name. Call it when the owner asks about a saying.",
+  input: z.object({}),
+  output: Sayings,
+})
+
+export const addSaying = defineAction({
+  name: 'echo.addSaying',
+  label: 'Add a saying',
+  description:
+    "Adds a named saying (a sensor an Echo routine speaks on) and returns the sayings. Only the name: the words live in the owner's routine on the Echo's side. Call it when the owner asks for a new saying.",
+  input: z.object({
+    label: Label.describe('A short name for the saying, 1 to 40 characters; never the words.'),
+  }),
+  output: Sayings,
+  mutates: true,
+})
+
+export const removeSaying = defineAction({
+  name: 'echo.removeSaying',
+  label: 'Remove a saying',
+  description:
+    'Removes one Echo saying by its id (from echo_sayings), and returns the sayings left. Call it when the owner no longer wants that saying.',
+  input: z.object({ sayingId: SayingId.describe('The id of the saying, from echo_sayings.') }),
+  output: Sayings,
+  mutates: true,
+})
+
 /** For the portal's widget: counts only. */
 export const updated = defineEvent({
   topic: 'echo.updated',
-  description: 'Sent when the switches or the paired controllers change, with their counts.',
+  description:
+    'Sent when the switches, the sayings or the paired controllers change, with the counts of switches and controllers.',
   payload: z.object({ switches: z.int().min(0), controllers: z.int().min(0) }),
 })
 

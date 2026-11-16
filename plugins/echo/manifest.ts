@@ -5,7 +5,7 @@ export const manifest = defineManifest({
   name: 'Echo',
   version: '0.1.0',
   description:
-    'A Matter bridge an Echo pairs with, and named switches a voice can turn on and off.',
+    'A Matter bridge an Echo pairs with, named switches a voice can turn on and off, and sayings the hub makes it speak.',
   apiVersion: SDK_API_VERSION,
   keywords: ['switch', 'voice'],
   scene: { glyph: 'generic' },
@@ -15,6 +15,9 @@ export const manifest = defineManifest({
       'echo.addSwitch': 'ask',
       'echo.removeSwitch': 'ask',
       'echo.setSwitch': 'ask',
+      // The sayings (#494): only their names; an Echo routine holds the words.
+      'echo.addSaying': 'ask',
+      'echo.removeSaying': 'ask',
       'echo.status': 'never',
       'echo.pair': 'never',
       'echo.forgetPairing': 'never',

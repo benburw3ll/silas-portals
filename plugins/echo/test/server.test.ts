@@ -9,9 +9,11 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
   pair,
+  removeSaying,
   removeSwitch,
   setAdapter,
   setSwitch,
@@ -118,13 +120,17 @@ describe('the Echo portal without its bridge', () => {
     }
     for (const owner of [status, setAdapter])
       expect(manifest.master?.may?.[owner.name]).toBe('never')
-    for (const write of [addSwitch, removeSwitch, setSwitch]) {
+    for (const write of [addSwitch, removeSwitch, setSwitch, addSaying, removeSaying]) {
+      expect(write.mutates).toBe(true)
       expect(manifest.master?.may?.[write.name]).toBe('ask')
     }
     const tools = plugin.actions.filter((a) => a.contract.tool).map((a) => a.contract.name)
     expect(tools.sort()).toEqual([
+      'echo.addSaying',
       'echo.addSwitch',
+      'echo.removeSaying',
       'echo.removeSwitch',
+      'echo.sayings',
       'echo.setSwitch',
       'echo.switches',
     ])
