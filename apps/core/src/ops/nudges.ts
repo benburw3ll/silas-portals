@@ -1,7 +1,7 @@
 // `cli nudges list|on|off|release|stats` (#145, #490, #146, ADR-0033): each nudge with its
 // switch, lock and next start; a nudge's switch, the same value PATCH /v1/masters/<id> changes;
-// the kill switch that ends every lock; and the tracked runs' counts and medians. Only the owner runs these; the running core's `core.nudges` job reads a
-// change at its next minute.
+// the kill switch that ends every lock; and the tracked runs' counts and medians. Only the owner
+// runs these; the running core's `core.nudges` job reads a change at its next minute.
 import { ownerOf, QUALIFIED_NAME, type PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import type { AiService } from '../ai/service.ts'

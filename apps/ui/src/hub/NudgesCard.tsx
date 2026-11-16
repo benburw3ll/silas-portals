@@ -113,7 +113,9 @@ export function NudgesCard() {
           key={n.name}
           n={n}
           portalName={portal(n.portal)?.name ?? n.portal}
-          last14={stats.data?.nudges.find((s) => s.name === n.name)}
+          last14={
+            stats.data === undefined ? null : stats.data.nudges.find((s) => s.name === n.name)
+          }
           lightsOn={lightsOn}
           rooms={rooms.data?.output.choices ?? []}
           disabled={saveNudge.isPending}
@@ -173,24 +175,25 @@ export function NudgesCard() {
   )
 }
 
-/**
- * One nudge: its switch, share and time, and with a lock step its lock and room. One row per
- * nudge, so tracking (#146) can add a history line under it.
- */
+type Last14 = NudgeStatsView['nudges'][number] | undefined
+
 /** "Last 14 days: 9 acted, 1 snoozed, 2 held", or that none was tracked. */
-function last14Line(s: NudgeStatsView['nudges'][number] | undefined): string {
+function last14Line(s: Last14): string {
   const counts = [...Object.entries(s?.outcomes ?? {}), ['held', heldOf(s)] as const]
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${String(n)} ${k}`)
   return `Last 14 days: ${counts.length === 0 ? 'nothing tracked' : counts.join(', ')}`
 }
-const heldOf = (s: NudgeStatsView['nudges'][number] | undefined): number =>
-  Object.values(s?.held ?? {}).reduce((a, b) => a + b, 0)
+const heldOf = (s: Last14): number => Object.values(s?.held ?? {}).reduce((a, b) => a + b, 0)
 
+/**
+ * One nudge: its switch, share and time, and with a lock step its lock and room; under it, its
+ * last 14 days (#146) once the stats came (null before, or when they can't be read).
+ */
 function NudgeRow(props: {
   n: NudgeView
   portalName: string
-  last14: NudgeStatsView['nudges'][number] | undefined
+  last14: Last14 | null
   lightsOn: boolean
   rooms: readonly Choice[]
   disabled: boolean
@@ -229,7 +232,7 @@ function NudgeRow(props: {
           }}
         />
       </div>
-      <p className={styles.muted}>{last14Line(props.last14)}</p>
+      {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       <p className={styles.muted}>
         {n.next === null
           ? 'No time set: set it under Portal masters.'

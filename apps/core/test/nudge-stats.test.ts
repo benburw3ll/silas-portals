@@ -129,7 +129,11 @@ describe('cli nudges stats and assistant.nudgeStats', () => {
         await tool.run(tool.contract.input.parse(input), {} as ActionContext),
       )
     expect(await run({ days: 30 })).toMatchObject({ ...MONTH, nudges: MONTH_STATS })
-    expect(await run({ nudge: 'zorbtrack.tidy' })).toMatchObject({ nudges: [MONTH_STATS[1]] })
+    // 30 days by default, today included.
+    expect(await run({ nudge: 'zorbtrack.tidy' })).toMatchObject({
+      ...MONTH,
+      nudges: [MONTH_STATS[1]],
+    })
     for (const days of [0, 401, 1.5])
       expect(tool.contract.input.safeParse({ days }).success).toBe(false)
     expect(tool.contract.mutates).toBe(false)
@@ -149,9 +153,10 @@ describe('core’s daily line', () => {
     })
     // Day 10: the stretch was ignored, the tidy held back by quiet hours.
     const row = await daily.build('2030-01-11')
-    expect(row.lines.nudges).toEqual({ line: 'Nudges: 1 sent, 1 ignored, 1 held', class: 'health' })
-    expect((await daily.build('2030-01-01')).lines.nudges?.line).toBe('Nudges: 2 sent, 2 acted')
+    expect(row.lines.nudges).toEqual({ line: '1 sent, 1 ignored, 1 held', class: 'health' })
+    expect((await daily.build('2030-01-01')).lines.nudges?.line).toBe('2 sent, 2 acted')
     const turn = await daily.forTurn(['nudges'], '2030-01-12')
-    expect(turn.past.has('nudges')).toBe(false)
+    expect([turn.past.has('nudges'), turn.today.has('nudges')]).toEqual([false, false])
+    expect(daily.names().get('nudges')).toBe('Nudges')
   })
 })
