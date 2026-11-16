@@ -56,14 +56,15 @@ export interface CallSite {
 }
 
 /**
- * Who makes an action call (#157): a portal's ctx.call, an automation (#109), or a door. Calls
- * from a portal or an automation are checked against the chain and `may`, and audited.
+ * Who makes an action call (#157): a portal's ctx.call, an automation (#109), a nudge's light
+ * step (#145), or a door. Calls from a portal, an automation or a nudge are checked against the
+ * chain and `may`, and audited.
  */
-export type CallerKind = 'plugin' | 'automation' | 'http' | 'assistant' | 'telegram'
+export type CallerKind = 'plugin' | 'automation' | 'nudge' | 'http' | 'assistant' | 'telegram'
 
 export interface Caller {
   readonly kind: CallerKind
-  /** The plugin's or automation's id, or the door's name for the call. */
+  /** The plugin's, automation's or nudge's id, or the door's name for the call. */
   readonly id: string
 }
 
@@ -78,7 +79,13 @@ export interface CallOptions {
 }
 
 /** Callers checked against the chain and `may`, and audited (ADR-0026). */
-const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation'])
+const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation', 'nudge'])
+
+/**
+ * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
+ * `may: auto`, and their chains get no AI.
+ */
+const UNATTENDED_CALLERS: ReadonlySet<CallerKind> = new Set(['automation', 'nudge'])
 
 /** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
 const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
@@ -185,13 +192,14 @@ const noAi = (ai: PluginAi, why: string): PluginAi => {
 }
 
 /**
- * The chain a portal's or an automation's call runs in. An automation is a step of its chain
- * (ADR-0026), so every context below it, however many calls deep, gets no AI.
+ * The chain a portal's, an automation's or a nudge's call runs in. An automation or a nudge is a
+ * step of its chain (ADR-0026, ADR-0033), so every context below it, however many calls deep,
+ * gets no AI.
  */
 function chainOf(caller: Caller, cause: Cause | undefined): Cause {
-  if (caller.kind !== 'automation') return cause ?? freshCause('job')
+  if (!UNATTENDED_CALLERS.has(caller.kind)) return cause ?? freshCause('job')
   const base = cause ?? freshCause('automation')
-  const step = `automation:${caller.id}`
+  const step = `${caller.kind}:${caller.id}`
   return base.chain.at(-1) === step ? base : { ...base, chain: [...base.chain, step] }
 }
 
@@ -472,9 +480,9 @@ export class PluginHost {
     const may = await this.#may(action)
     if (may === 'never') return notAllowed(`The owner set "${name}" to Never in its portal master.`)
     if (unattended) return null
-    // An automation's call is never the owner's own click, even when the event it runs on
-    // came from one (#109): an `ask` write waits for the OK flow (#143).
-    const owners = caller.kind !== 'automation' && OWNER_CHAINS.has(cause.kind)
+    // An automation's or a nudge's call is never the owner's own click, even when the event it
+    // runs on came from one (#109, #145): an `ask` write waits for the OK flow (#143).
+    const owners = !UNATTENDED_CALLERS.has(caller.kind) && OWNER_CHAINS.has(cause.kind)
     return may === 'ask' && !owners ? needsOk : null
   }
 
@@ -577,8 +585,9 @@ export class PluginHost {
     const ms = () => Math.round(performance.now() - t0)
     try {
       // A ctx.call has no `via`: its cause decides what ctx.ai allows (noAiReason()). An
-      // automation's call is refused AI by its `via` too.
-      const via = opts.caller?.kind === 'automation' ? 'automation' : (opts.via ?? 'http')
+      // automation's or a nudge's call is refused AI by its `via` too.
+      const unattended = opts.caller !== undefined && UNATTENDED_CALLERS.has(opts.caller.kind)
+      const via = unattended ? 'automation' : (opts.via ?? 'http')
       const ctx = this.context(owner, signal, { action: name, via }, opts.cause)
       // A caller that is already gone starts nothing (#157): its target never runs late.
       signal.throwIfAborted()

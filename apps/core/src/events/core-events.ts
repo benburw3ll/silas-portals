@@ -52,8 +52,55 @@ export const GLANCE_CHANGED = defineEvent({
   retain: true,
 })
 
+/**
+ * A nudge's three events (#145, ADR-0033), for tracking (#146) and a portal that keeps a score.
+ * The nudge's and its portal's names, the nudge's own day and whether its lock was on (its ladder
+ * has a lock step and the owner switched the lock on): never its text, its key or a room. Not
+ * retained: each is news.
+ */
+const nudgeFields = {
+  nudge: EventId,
+  portal: EventId,
+  day: z.iso.date(),
+  lock: z.boolean(),
+}
+
+export const NUDGE_STARTED = defineEvent({
+  topic: 'core.nudgeStarted',
+  description: "A nudge's first step ran: the nudge, its portal, its day and whether it locks.",
+  payload: z.object({ ...nudgeFields, at: z.iso.datetime() }),
+  retain: false,
+})
+
+export const NUDGE_ENDED = defineEvent({
+  topic: 'core.nudgeEnded',
+  description:
+    'A nudge ended: acted, dismissed or expired, by its event, a button, its window, quiet hours or a switch, after how many seconds.',
+  payload: z.object({
+    ...nudgeFields,
+    outcome: z.enum(['acted', 'dismissed', 'expired']),
+    by: z.enum(['event', 'button', 'window', 'quiet', 'off']),
+    seconds: z.int().min(0),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const NUDGE_DODGED = defineEvent({
+  topic: 'core.nudgeDodged',
+  description: "A nudge's want was already met when its time came, so it never started.",
+  payload: z.object({ ...nudgeFields, at: z.iso.datetime() }),
+  retain: false,
+})
+
 /** Every event core publishes that portals, listeners and automations may name. */
-export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [ALERT_ANSWERED, SCENE_CHANGED]
+export const CORE_EVENT_CONTRACTS: readonly EventContract[] = [
+  ALERT_ANSWERED,
+  SCENE_CHANGED,
+  NUDGE_STARTED,
+  NUDGE_ENDED,
+  NUDGE_DODGED,
+]
 
 /** Core's event by its topic. */
 export const coreEvent = (topic: string): EventContract | undefined =>

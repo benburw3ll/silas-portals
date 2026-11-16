@@ -117,7 +117,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   masters list                         Each portal master: goals set, ask and never actions.
   masters show <id>                    One master's wants, may per action and nudges.
   masters set <id> <key>=<value>...    Change them: want.<field>=, may.<action>=auto|ask|never|default,
-                                       nudge.<name>=on|off, memory=on|off|default.
+                                       nudge.<name>=on|off, nudge.<name>.lock=on|off,
+                                       nudge.<name>.room=<room id>|none, memory=on|off|default.
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
