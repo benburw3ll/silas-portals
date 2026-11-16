@@ -6,7 +6,7 @@
 // that action is checked again before each call (stepActionFits). A step that isn't allowed, or
 // whose action is missing or refused, is skipped and logged by name. Logs hold nudge names,
 // steps and statuses: never the text, a key or a room.
-import type { AlertButton, AlertDef, AlertMessage, MasterNudge } from '@silas/sdk'
+import type { AlertButton, AlertDef, AlertMessage, AlertStatus, MasterNudge } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
 import type { NudgeValues } from '../masters/masters.ts'
@@ -57,17 +57,20 @@ export class NudgeSteps {
     this.#fits = stepActionFits(deps.host)
   }
 
-  /** The nudge's text with its buttons: `first` raises its alert, a later one sends again. */
+  /**
+   * The nudge's text with its buttons: `first` raises its alert, a later one sends again. Answers
+   * the alert's status (`sent` when it went), or null when it was skipped or failed.
+   */
   async message(
     row: StepRow,
     def: AlertDef | undefined,
     nudge: MasterNudge,
     step: { silent?: boolean },
     first: boolean,
-  ): Promise<void> {
+  ): Promise<AlertStatus | null> {
     if (def === undefined) {
       this.skip(row, 'message', 'no alert')
-      return
+      return null
     }
     const message: AlertMessage = {
       text: nudge.text,
@@ -79,14 +82,16 @@ export class NudgeSteps {
         ? await this.#alerts.forOwner(row.portal).raise(def, row.key, message)
         : await this.#alerts.again(def, row.key, message)
       this.#log.info({ nudge: row.name, step: 'message', status }, 'nudge step ran')
+      return status
     } catch (err) {
       const error = err instanceof Error ? err.name : typeof err
       this.#log.warn({ nudge: row.name, step: 'message', error }, 'nudge step failed')
+      return null
     }
   }
 
   /** A breath of light in the cue room, when the cue is on and its action may run on its own. */
-  async cue(row: StepRow, strength: 'short' | 'long', s: NudgeSettings): Promise<void> {
+  async cue(row: StepRow, strength: 'short' | 'long', s: NudgeSettings): Promise<boolean> {
     const refused = !s.cueOn
       ? 'cue off'
       : s.cueRoom === null
@@ -94,7 +99,7 @@ export class NudgeSteps {
         : await this.#refusal(s.cueAction, 'cueAction')
     if (refused !== null || s.cueRoom === null) {
       this.skip(row, 'cue', refused ?? 'no room')
-      return
+      return false
     }
     const out = await this.#host.call(
       s.cueAction,
@@ -102,6 +107,7 @@ export class NudgeSteps {
       { caller: { kind: 'nudge', id: row.name } },
     )
     this.#ran(row, 'cue', out.ok ? 'ok' : out.error)
+    return out.ok
   }
 
   /**
@@ -122,13 +128,14 @@ export class NudgeSteps {
   }
 
   /** Calls the lock action; the row already says a lock is open, so every end releases it. */
-  async lock(row: StepRow, to: LockTarget, s: NudgeSettings): Promise<void> {
+  async lock(row: StepRow, to: LockTarget, s: NudgeSettings): Promise<boolean> {
     const out = await this.#host.call(
       to.action,
       { room: to.room, key: lockKey(row), fadeMinutes: s.fadeMinutes, colour: s.colour },
       { caller: { kind: 'nudge', id: row.name } },
     )
     this.#ran(row, 'lock', out.ok ? 'ok' : out.error)
+    return out.ok
   }
 
   /** Releases the lock; true only when the action answered, else the job tries again. */

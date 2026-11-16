@@ -453,3 +453,47 @@ export const nudges = sqliteTable(
     index('nudges_state').on(t.state),
   ],
 )
+
+/**
+ * Nudge tracking (#146): one row per run of a nudge its master lists in `learns.outcomes`, per
+ * owner day, written with the run's start, steps, presses and end. `outcome` is set once, in the
+ * same write as the run's end; a run that never sent has `held` instead and no outcome. Names,
+ * days, hours, counts and seconds only: never a nudge's text, a key or a room. Kept 400 days
+ * (`core.auditTrim`). Class `health` (habits, ADR-0020 rule 8).
+ */
+export const NUDGE_RESULTS = ['acted', 'snoozed', 'dismissed', 'ignored', 'dodged'] as const
+export const NUDGE_HOLDS = ['quiet', 'budget', 'off', 'no-telegram'] as const
+
+export const nudgeOutcomes = sqliteTable(
+  'nudge_outcomes',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "<plugin>.<nudge>". */
+    name: text('name').notNull(),
+    portal: text('portal').notNull(),
+    /** The owner's day, and its weekday from 1 (Monday) to 7 (Sunday). */
+    day: text('day').notNull(),
+    weekday: integer('weekday').notNull(),
+    /** Its run's `nudges.id`; null while it was only held. */
+    run: integer('run'),
+    /** When its first step went, and that hour on the owner's clock; null when none went. */
+    firstSentAt: text('first_sent_at'),
+    hour: integer('hour'),
+    steps: integer('steps').notNull().default(0),
+    snoozes: integer('snoozes').notNull().default(0),
+    outcome: text('outcome', { enum: NUDGE_RESULTS }),
+    /** What resolved an acted or dismissed run: `event` or `button`. */
+    resolvedBy: text('resolved_by', { enum: ['event', 'button'] }),
+    /** Time to act: from the first send to the resolve, for an acted run that sent. */
+    seconds: integer('seconds'),
+    held: text('held', { enum: NUDGE_HOLDS }),
+    /** When the lock action answered, and how long until the unlock's answer (0 until it did). */
+    lockedAt: text('locked_at'),
+    lockedSeconds: integer('locked_seconds'),
+  },
+  (t) => [
+    uniqueIndex('nudge_outcomes_name_day').on(t.name, t.day),
+    index('nudge_outcomes_day').on(t.day),
+    index('nudge_outcomes_run').on(t.run),
+  ],
+)

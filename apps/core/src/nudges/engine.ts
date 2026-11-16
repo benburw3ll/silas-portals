@@ -6,7 +6,8 @@
 // The order of writes is the safety of the lock. A step is advanced in one conditional write
 // before it is dispatched, so a restart never repeats it; a lock step sets `lockOpen` in that
 // same write, so a crash before the lock action leaves a row every end path unlocks. Ending is
-// one write (`state`, `unlockOwed` from `lockOpen`), then the unlock call, then `unlockOwed`
+// one write (`state`, `unlockOwed` from `lockOpen`, and a tracked nudge's outcome row, #146,
+// tracking.ts), then the unlock call, then `unlockOwed`
 // cleared only when it answered; each tick retries every owed unlock, whatever the switches say.
 // A clean shutdown ends nothing: the rows stay, and the next core's job picks them up.
 import {
@@ -34,6 +35,7 @@ import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
 import { NudgeSteps } from './steps.ts'
+import { NudgeTracking } from './tracking.ts'
 
 type Row = typeof nudges.$inferSelect
 type Outcome = 'acted' | 'dismissed' | 'expired'
@@ -111,6 +113,7 @@ export class NudgeEngine {
   readonly #log: Logger
   readonly #now: () => Date
   readonly #steps: NudgeSteps
+  readonly #tracking: NudgeTracking
   #unsubscribe: (() => void) | null = null
   #ticking = false
 
@@ -141,6 +144,7 @@ export class NudgeEngine {
     this.#log = deps.log.child({ component: 'nudges' })
     this.#now = deps.now ?? (() => new Date())
     this.#steps = new NudgeSteps({ host: deps.host, alerts: deps.alerts, log: this.#log })
+    this.#tracking = new NudgeTracking({ db: deps.db, timeZone: deps.timeZone })
   }
 
   /** The nudges that can run: declared by a running portal, with their hidden alert. */
@@ -271,24 +275,37 @@ export class NudgeEngine {
       if (met === null) continue
       const locks = hasLockStep(nudge) && values.lock.on
       const base = { name: nudge.name, portal, key: day, day, startedAt: now.toISOString() }
+      const tracked = this.#tracking.tracks(d.plugin, nudge.name)
       if (met) {
-        await this.#insert({ ...base, state: 'ended', outcome: 'dodged', locks, at: now })
+        this.#insert({ ...base, state: 'ended', outcome: 'dodged', locks, at: now, tracked })
         this.#log.info({ nudge: nudge.name }, 'nudge dodged: its want was already met')
         this.#publish(NUDGE_DODGED.topic, { nudge: nudge.name, portal, day, lock: locks, at: now })
         continue
       }
-      if (this.#quiet(nudge, s, now)) continue
+      if (this.#quiet(nudge, s, now)) {
+        await this.#held(d, day, 'quiet')
+        continue
+      }
       const over = await this.#overBudget(d, values, s, day)
       if (over !== null) {
         this.#log.debug({ nudge: nudge.name, budget: over }, 'nudge held back by the budget')
+        await this.#held(d, day, 'budget')
         continue
       }
-      await this.#insert({ ...base, state: 'open', outcome: null, locks, at: now })
+      this.#insert({ ...base, state: 'open', outcome: null, locks, at: now, tracked })
       this.#log.info({ nudge: nudge.name, lock: locks }, 'nudge started')
     }
   }
 
-  async #insert(r: {
+  /** A tracked nudge held back at its time: one row for the day (#146), logged when it changes. */
+  async #held(d: Declared, day: string, reason: 'quiet' | 'budget'): Promise<void> {
+    if (await this.#tracking.held(d.plugin, d.nudge.name, day, reason)) {
+      this.#log.info({ nudge: d.nudge.name, held: reason }, 'nudge held')
+    }
+  }
+
+  /** A run's row, and its tracking row in the same write when its master tracks it (#146). */
+  #insert(r: {
     name: string
     portal: string
     key: string
@@ -298,33 +315,38 @@ export class NudgeEngine {
     outcome: 'dodged' | null
     locks: boolean
     at: Date
-  }): Promise<void> {
+    tracked: boolean
+  }): void {
     const at = r.at.toISOString()
     const first = r.state === 'open' ? ladderOf(this.#declared().get(r.name)?.nudge ?? {})[0] : null
-    await this.#db.orm
-      .insert(nudges)
-      .values({
-        name: r.name,
-        portal: r.portal,
-        key: r.key,
-        day: r.day,
-        state: r.state,
-        step: 0,
-        dueAt:
-          first === null || first === undefined
-            ? null
-            : new Date(r.at.getTime() + first.afterMinutes * 60_000).toISOString(),
-        startedAt: r.startedAt,
-        counted: false,
-        locks: r.locks,
-        lockOpen: false,
-        lockPending: false,
-        unlockOwed: false,
-        outcome: r.outcome,
-        endedAt: r.state === 'ended' ? at : null,
-        updatedAt: at,
-      })
-      .onConflictDoNothing()
+    const values = {
+      name: r.name,
+      portal: r.portal,
+      key: r.key,
+      day: r.day,
+      state: r.state,
+      step: 0,
+      dueAt:
+        first === null || first === undefined
+          ? null
+          : new Date(r.at.getTime() + first.afterMinutes * 60_000).toISOString(),
+      startedAt: r.startedAt,
+      counted: false,
+      locks: r.locks,
+      lockOpen: false,
+      lockPending: false,
+      unlockOwed: false,
+      outcome: r.outcome,
+      endedAt: r.state === 'ended' ? at : null,
+      updatedAt: at,
+    }
+    this.#db.orm.transaction(
+      (tx) => {
+        const [run] = tx.insert(nudges).values(values).onConflictDoNothing().returning().all()
+        if (run !== undefined && r.tracked) this.#tracking.started(tx, run)
+      },
+      { behavior: 'immediate' },
+    )
   }
 
   /**
@@ -377,10 +399,11 @@ export class NudgeEngine {
       // A lock asked for before a restart, sent again to the action and room it was asked of
       // (idempotent per key), while it is still allowed.
       const refused = await this.#steps.lockRefusal(values, row.locks, s)
+      let locked = false
       if (refused === null && row.lockAction !== null && row.lockRoom !== null) {
-        await this.#steps.lock(row, { action: row.lockAction, room: row.lockRoom }, s)
+        locked = await this.#steps.lock(row, { action: row.lockAction, room: row.lockRoom }, s)
       }
-      await this.#lockAnswered(row)
+      this.#lockAnswered(row, locked)
     }
     if (quiet) return
     if (row.snoozedUntil !== null && Date.parse(row.snoozedUntil) > now.getTime()) return
@@ -435,32 +458,45 @@ export class NudgeEngine {
       this.#publish(NUDGE_STARTED.topic, { nudge, portal, day, lock: row.locks, at: now })
     }
     if (step === undefined) return written
+    // Whether the step went, for tracking (#146): a message sent, a cue or a lock answered.
+    let went = false
     if (step.kind === 'message') {
       const first = ladder.findIndex((x) => x.kind === 'message') === i
-      await this.#steps.message(row, this.#defs.get(row.name), d.nudge, step, first)
+      const status = await this.#steps.message(row, this.#defs.get(row.name), d.nudge, step, first)
+      went = status === 'sent'
+      if (status === 'no-telegram') await this.#tracking.noTelegram(row.id)
     } else if (step.kind === 'cue') {
-      await this.#steps.cue(row, step.strength, s)
+      went = await this.#steps.cue(row, step.strength, s)
     } else if (target !== null) {
-      await this.#steps.lock(row, { action: s.lockAction, room: target }, s)
-      await this.#lockAnswered(row)
+      went = await this.#steps.lock(row, { action: s.lockAction, room: target }, s)
+      this.#lockAnswered(row, went)
     } else {
       this.#steps.skip(row, 'lock', refused ?? 'refused')
     }
+    if (went) await this.#tracking.sent(row.id, now)
     return written
   }
 
   /**
-   * The lock action answered (or refused): no longer pending. A nudge that ended while the call
-   * was out owes its unlock again, so a lock that landed after the release is released too.
+   * The lock action answered (or refused): no longer pending, and, when it locked, the time the
+   * tracked room went (#146), in the same write. A nudge that ended while the call was out owes
+   * its unlock again, so a lock that landed after the release is released too.
    */
-  async #lockAnswered(row: Row): Promise<void> {
-    await this.#db.orm
-      .update(nudges)
-      .set({
-        lockPending: false,
-        unlockOwed: sql`CASE WHEN ${nudges.state} = 'ended' THEN 1 ELSE ${nudges.unlockOwed} END`,
-      })
-      .where(eq(nudges.id, row.id))
+  #lockAnswered(row: Row, locked: boolean): void {
+    const at = this.#now()
+    this.#db.orm.transaction(
+      (tx) => {
+        tx.update(nudges)
+          .set({
+            lockPending: false,
+            unlockOwed: sql`CASE WHEN ${nudges.state} = 'ended' THEN 1 ELSE ${nudges.unlockOwed} END`,
+          })
+          .where(eq(nudges.id, row.id))
+          .run()
+        if (locked) this.#tracking.locked(tx, row.id, at)
+      },
+      { behavior: 'immediate' },
+    )
   }
 
   /**
@@ -475,21 +511,33 @@ export class NudgeEngine {
     now: Date,
     opts: { pressed?: boolean } = {},
   ): Promise<boolean> {
-    const [ended] = await this.#db.orm
-      .update(nudges)
-      .set({
-        state: 'ended',
-        outcome,
-        endedBy: by,
-        endedAt: now.toISOString(),
-        dueAt: null,
-        unlockOwed: sql`${nudges.lockOpen}`,
-        updatedAt: now.toISOString(),
-      })
-      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
-      .returning()
-    if (ended === undefined) return false
+    // The end and its tracked outcome (#146) are one write: neither is saved without the other.
+    const done = this.#db.orm.transaction(
+      (tx) => {
+        const [ended] = tx
+          .update(nudges)
+          .set({
+            state: 'ended',
+            outcome,
+            endedBy: by,
+            endedAt: now.toISOString(),
+            dueAt: null,
+            unlockOwed: sql`${nudges.lockOpen}`,
+            updatedAt: now.toISOString(),
+          })
+          .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
+          .returning()
+          .all()
+        if (ended === undefined) return undefined
+        return { ended, recorded: this.#tracking.ended(tx, ended.id, outcome, by, now) }
+      },
+      { behavior: 'immediate' },
+    )
+    if (done === undefined) return false
+    const { ended, recorded } = done
     this.#log.info({ nudge: row.name, outcome, by }, 'nudge ended')
+    if (recorded !== null)
+      this.#log.info({ nudge: row.name, ...recorded }, 'nudge outcome recorded')
     // A lock call still out is released once it answers (#lockAnswered, then the next tick). A
     // press doesn't wait for the release: it answers inside the alerts' queue, and the release
     // goes on beside it; a failed one stays owed for the job.
@@ -524,11 +572,19 @@ export class NudgeEngine {
   async #unlock(row: Row): Promise<void> {
     const action = row.unlockAction ?? (await this.#settings.get()).unlockAction
     if (await this.#steps.unlock(row, action)) {
-      // Not while a lock call is still out: its answer owes this release again.
-      await this.#db.orm
-        .update(nudges)
-        .set({ unlockOwed: false })
-        .where(and(eq(nudges.id, row.id), eq(nudges.lockPending, false)))
+      const at = this.#now()
+      this.#db.orm.transaction(
+        (tx) => {
+          // Not while a lock call is still out: its answer owes this release again.
+          tx.update(nudges)
+            .set({ unlockOwed: false })
+            .where(and(eq(nudges.id, row.id), eq(nudges.lockPending, false)))
+            .run()
+          // How long the tracked room was locked (#146): to this answer, the outcome untouched.
+          this.#tracking.unlocked(tx, row.id, at)
+        },
+        { behavior: 'immediate' },
+      )
     }
   }
 
@@ -556,15 +612,24 @@ export class NudgeEngine {
     const last = ladder.map((x) => x.kind).lastIndexOf('message')
     const again = !ahead && last >= 0
     const due = again || row.dueAt === null || row.dueAt < until ? until : row.dueAt
-    await this.#db.orm
-      .update(nudges)
-      .set({
-        snoozedUntil: until,
-        dueAt: row.dueAt === null && !again ? null : due,
-        ...(again ? { step: last } : {}),
-        updatedAt: now.toISOString(),
-      })
-      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, row.step)))
+    this.#db.orm.transaction(
+      (tx) => {
+        const moved = tx
+          .update(nudges)
+          .set({
+            snoozedUntil: until,
+            dueAt: row.dueAt === null && !again ? null : due,
+            ...(again ? { step: last } : {}),
+            updatedAt: now.toISOString(),
+          })
+          .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, row.step)))
+          .returning({ id: nudges.id })
+          .all()
+        // Counted with the snooze itself (#146): its run ends `snoozed`, not `ignored`.
+        if (moved.length > 0) this.#tracking.snoozed(tx, row.id)
+      },
+      { behavior: 'immediate' },
+    )
     this.#log.info({ nudge: name, button }, 'nudge snoozed')
     return { text: `💤 Snoozed for ${String(snoozeMinutes)} minutes: ${title}` }
   }
