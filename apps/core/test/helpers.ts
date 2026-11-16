@@ -456,6 +456,16 @@ export async function testApp(
     telegram,
     alerts,
     masters,
+    ...(nudgeSettings === undefined
+      ? {}
+      : {
+          nudges: {
+            settings: nudgeSettings,
+            db,
+            timeZone,
+            ...(opts.now === undefined ? {} : { now: opts.now }),
+          },
+        }),
     daily,
     // Mounted as in core, so the route walk reaches /v1/audit too (#312).
     audit: new CallAudit(db),
