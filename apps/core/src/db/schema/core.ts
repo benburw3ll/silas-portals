@@ -496,3 +496,25 @@ export const nudgeOutcomes = sqliteTable(
     index('nudge_outcomes_run').on(t.run),
   ],
 )
+
+/**
+ * The owner's findings about the app (#505): a line saved from the finding hotkey or Telegram,
+ * with the hotkey's capture of the Silas Portals windows as a PNG in core's own blob folder
+ * (`blobs\core\`, which every backup carries). Kept until the owner deletes one; written outside
+ * the data home only by `cli findings export` to a folder the owner names (ADR-0013).
+ */
+export const FINDING_SOURCES = ['hotkey', 'telegram'] as const
+
+export const findings = sqliteTable(
+  'findings',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** 1 to 2000 characters, trimmed. */
+    text: text('text').notNull(),
+    source: text('source', { enum: FINDING_SOURCES }).notNull(),
+    /** The capture's blob id (a PNG in `blobs\core\`); null when nothing was showing. */
+    capture: text('capture'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [index('findings_created').on(t.createdAt)],
+)
