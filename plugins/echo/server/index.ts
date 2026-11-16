@@ -1,8 +1,8 @@
-// The Echo portal on the server (ADR-0034): the owner's switches, the Matter bridge as the
-// portal's service, and the actions the widget and Silas use. matter.js loads only inside the
+// The Echo portal on the server (ADR-0034): the owner's switches and sayings, the Matter bridge as
+// the portal's service, and the actions the widget and Silas use. matter.js loads only inside the
 // service's start (a dynamic import), so an off portal, or one a dev default turned on, never
-// loads it. Logs carry switch ids, counts and times only: never a label, a code, a fabric or an
-// address.
+// loads it. Logs carry switch and saying ids, counts and times only: never a label, a code, a
+// fabric or an address.
 import {
   ActionError,
   defineAlert,
@@ -15,16 +15,20 @@ import {
   type PluginDef,
   type PortalStatus,
 } from '@silas/sdk'
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { randomInt } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import { z } from 'zod'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
+  MAX_SAYINGS,
   MAX_SWITCHES,
   pair,
+  removeSaying,
   removeSwitch,
+  sayings as listSayings,
   setAdapter,
   setSwitch,
   status,
@@ -36,9 +40,9 @@ import {
 import { manifest } from '../manifest.ts'
 import { linkLocalAdapters, pinOf, type Adapters } from './adapters.ts'
 import { automations } from './automations.ts'
-import type { Bridge, BridgeOptions, SwitchRow } from './bridge.ts'
+import type { Bridge, BridgeOptions, SayingRow, SwitchRow } from './bridge.ts'
 import { realTimers, SwitchRate, type Timers } from './rate.ts'
-import { settings, SETTINGS_ROW, STATE_SECRET, switches } from './schema.ts'
+import { sayings, settings, SETTINGS_ROW, STATE_SECRET, switches } from './schema.ts'
 
 /** The one step until a controller paired (#206). */
 export const PAIR_STEP =
@@ -66,8 +70,8 @@ const WATCH_TEXT = {
 } as const
 
 const ID_LETTERS = 'abcdefghijklmnopqrstuvwxyz'
-const newId = () =>
-  `sw-${Array.from({ length: 8 }, () => ID_LETTERS[randomInt(ID_LETTERS.length)]).join('')}`
+const newId = (prefix: 'sw' | 'sy') =>
+  `${prefix}-${Array.from({ length: 8 }, () => ID_LETTERS[randomInt(ID_LETTERS.length)]).join('')}`
 
 const rows = (ctx: PluginContext): Promise<SwitchRow[]> =>
   ctx.db
@@ -79,6 +83,14 @@ const listOf = (all: readonly SwitchRow[]) => ({
   choices: all.map(({ id, label }) => ({ id, label })),
   on: Object.fromEntries(all.map(({ id, on }) => [id, on])),
 })
+
+const sayingRows = (ctx: PluginContext): Promise<SayingRow[]> =>
+  ctx.db
+    .select({ id: sayings.id, label: sayings.label })
+    .from(sayings)
+    .orderBy(asc(sayings.createdAt), sql`rowid`)
+
+const sayingList = async (ctx: PluginContext) => ({ choices: await sayingRows(ctx) })
 
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
 
@@ -238,6 +250,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         secrets: ctx.secrets,
         log: ctx.log,
         switches: await rows(ctx),
+        sayings: await sayingRows(ctx),
         onSwitched: (switchId, on) => {
           gate.change(switchId, on)
         },
@@ -366,7 +379,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         )
         if ((await rows(ctx)).length >= MAX_SWITCHES) throw tooMany
         const at = ctx.now().toISOString()
-        const row = { id: newId(), label, on: false }
+        const row = { id: newId('sw'), label, on: false }
         await ctx.db.insert(switches).values({ ...row, createdAt: at, updatedAt: at })
         // Two adds at once can both pass the count: the later one takes its row back out.
         const ids = (await rows(ctx)).map((r) => r.id)
@@ -411,6 +424,50 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         })
         await tellWidget(ctx)
         return { switchId, on }
+      }),
+      implement(listSayings, (_input, ctx) => sayingList(ctx)),
+      implement(addSaying, async ({ label }, ctx) => {
+        const tooMany = new ActionError(
+          'too_many',
+          `The Echo portal keeps ${String(MAX_SAYINGS)} sayings at most.`,
+          409,
+        )
+        if ((await sayingRows(ctx)).length >= MAX_SAYINGS) throw tooMany
+        const row = { id: newId('sy'), label }
+        await ctx.db
+          .insert(sayings)
+          .values({ ...row, lastSaidAt: null, createdAt: ctx.now().toISOString() })
+        // Two adds at once can both pass the count: in the order they were written, the one past
+        // the limit takes its row back out.
+        const order = await ctx.db
+          .select({ id: sayings.id })
+          .from(sayings)
+          .orderBy(sql`rowid`)
+        if (order.findIndex((r) => r.id === row.id) >= MAX_SAYINGS) {
+          await ctx.db.delete(sayings).where(eq(sayings.id, row.id))
+          throw tooMany
+        }
+        // The row first: a bridge that fails here gets the sensor from the table at its next start.
+        await bridge?.addSaying(row).catch((err: unknown) => {
+          ctx.log.warn({ sayingId: row.id, error: errorName(err) }, 'echo sensor not added')
+        })
+        ctx.log.info({ sayingId: row.id }, 'echo saying added')
+        await tellWidget(ctx)
+        return sayingList(ctx)
+      }),
+      implement(removeSaying, async ({ sayingId }, ctx) => {
+        const gone = await ctx.db
+          .delete(sayings)
+          .where(eq(sayings.id, sayingId))
+          .returning({ id: sayings.id })
+        if (gone.length === 0) throw new ActionError('not_found', 'No such Echo saying.', 404)
+        // The row first: a sensor left behind is gone at the bridge's next start.
+        await bridge?.removeSaying(sayingId).catch((err: unknown) => {
+          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo sensor not removed')
+        })
+        ctx.log.info({ sayingId }, 'echo saying removed')
+        await tellWidget(ctx)
+        return sayingList(ctx)
       }),
       implement(pair, async (_input, ctx) => {
         const b = running()
