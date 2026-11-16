@@ -1,6 +1,6 @@
 # 0032. A slot may run its portal's own card
 
-- Status: Accepted (2026-11-15, from the owner's testing-week finding 4; builds the slot window kind that decision 2 of [0030](0030-the-desktop-scene.md) reserved)
+- Status: Accepted (2026-11-15, from the owner's testing-week finding 4; builds the slot window kind that decision 2 of [0030](0030-the-desktop-scene.md) reserved; does not apply in the `board` layout mode, which has no slots, by [0035](0035-the-desktop-board.md), Proposed 2026-11-16)
 - Date: 2026-11-15
 - Deciders: Benny (owner: the Lights card gets a switch per room); the window model drafted by Claude from the code as built
 
