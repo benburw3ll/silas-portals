@@ -38,5 +38,7 @@ export const manifest = defineManifest({
         window: 'untilQuiet',
       },
     ],
+    // Its outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.
+    learns: { memory: false, outcomes: ['weight.weighIn'] },
   }),
 })
