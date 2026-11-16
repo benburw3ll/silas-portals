@@ -17,6 +17,7 @@ import type { AssistantStore } from './store.ts'
 import { askRuleChange, TurnConfirm } from './rule-change.ts'
 import type { ConfirmService } from '../confirm/service.ts'
 import type { Logger } from '../log.ts'
+import { NudgeStats, type NudgeStatsReader } from '../nudges/stats.ts'
 
 const RuleOut = z.object({
   id: z.string(),
@@ -87,6 +88,25 @@ export const proposeAction = defineAction({
   mutates: true,
 })
 
+/**
+ * Silas's read of the nudges (#146): how each tracked nudge went over the last days, counts and
+ * medians only, never a row or a nudge's text. Bounded to 1 to 400 days, what tracking keeps.
+ */
+export const nudgeStatsAction = defineAction({
+  name: 'assistant.nudgeStats',
+  label: 'See how the nudges went',
+  description:
+    "How the owner's nudges went over the last `days` days (30 by default), per nudge: counts " +
+    'by outcome (acted, snoozed, dismissed, ignored, dodged) and of days held back, the median ' +
+    'seconds to act, how long rooms were locked, and the outcomes by weekday and by hour. Pass ' +
+    '`nudge` for one nudge by name, such as "weight.weighIn". Counts only.',
+  input: z.object({
+    nudge: z.string().max(100).optional().describe('One nudge by name'),
+    days: z.int().min(1).max(400).optional().describe('How many days back, today included'),
+  }),
+  output: NudgeStats,
+})
+
 export const askAction = defineAction({
   name: 'assistant.ask',
   description:
@@ -151,6 +171,8 @@ export class AssistantActions implements ActionSource {
     proposals: Pick<ProposalService, 'propose'>
     /** Core's questions (#290): edit and remove wait in one for the owner's Confirm. */
     ruleChanges?: { confirms: ConfirmService; log: Logger }
+    /** The tracked nudges' stats (#146): with it, Silas has its read tool. */
+    nudgeStats?: Pick<NudgeStatsReader, 'lastDays'>
   }) {
     const { store, assistant, proposals } = deps
     const rules = implement(rulesAction, async ({ action, text, id }) => {
@@ -202,8 +224,13 @@ export class AssistantActions implements ActionSource {
       await assistant().reset('hub', HUB_CHAT)
       return { cleared: true as const }
     })
+    const reader = deps.nudgeStats
+    const stats =
+      reader === undefined
+        ? []
+        : [implement(nudgeStatsAction, ({ nudge, days }) => reader.lastDays(days ?? 30, nudge))]
     this.#actions = new Map<string, ActionImpl>(
-      [rules, propose, ask, reset].map((a) => [a.contract.name, a as ActionImpl]),
+      [rules, propose, ask, reset, ...stats].map((a) => [a.contract.name, a as ActionImpl]),
     )
   }
 

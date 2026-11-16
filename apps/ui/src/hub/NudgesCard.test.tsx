@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The hub's Nudges card (#490) against an in-memory core: the rows save through
-// PATCH /v1/masters/<id>, the settings through PATCH /v1/nudges/settings, and Release every lock
-// runs the settings' release-all action. Synthetic rooms and an invented time only.
+// PATCH /v1/masters/<id>, the settings through PATCH /v1/nudges/settings, Release every lock runs
+// the settings' release-all action, and each row shows its last 14 days from GET
+// /v1/nudges/stats (#146). Synthetic rooms, counts and an invented time only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -47,6 +48,7 @@ function fakeCore(lights = true) {
   ]
   let settings = { ...SETTINGS }
   const calls: { method: string; path: string; body: unknown }[] = []
+  let statsQuery = ''
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const portal = (id: string, name: string, running: boolean) => ({
@@ -59,11 +61,18 @@ function fakeCore(lights = true) {
     running,
   })
   const fetch: typeof globalThis.fetch = (input, init) => {
-    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    const path = url.pathname
     const method = init?.method ?? 'GET'
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (method !== 'GET') calls.push({ method, path, body })
     if (path === '/v1/nudges') return Promise.resolve(json({ nudges, settings }))
+    if (path === '/v1/nudges/stats') {
+      statsQuery = url.search
+      const outcomes = { acted: 9, snoozed: 1, dismissed: 0, ignored: 2, dodged: 1 }
+      const held = { quiet: 1, budget: 0, off: 0, 'no-telegram': 0 }
+      return Promise.resolve(json({ nudges: [{ name: 'weight.weighIn', outcomes, held }] }))
+    }
     if (path === '/v1/nudges/settings') {
       settings = { ...settings, ...(body as object) }
       return Promise.resolve(json(settings))
@@ -109,7 +118,7 @@ function fakeCore(lights = true) {
   const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
   const writes = (prefix: string) =>
     calls.filter((c) => c.path.startsWith(prefix)).map(({ path, body }) => ({ path, body }))
-  return { client, calls, writes }
+  return { client, calls, writes, statsQuery: () => statsQuery }
 }
 
 function show(lights = true) {
@@ -125,6 +134,16 @@ function show(lights = true) {
 afterEach(cleanup)
 
 describe('the Nudges card', () => {
+  it('shows each nudge’s last 14 days of tracked outcomes, counts only', async () => {
+    const core = show()
+    const row = await screen.findByRole('group', { name: 'Weigh-in' })
+    const line = 'Last 14 days: 9 acted, 1 snoozed, 2 ignored, 1 dodged, 1 held'
+    expect(await within(row).findByText(line)).toBeTruthy()
+    const other = screen.getByRole('group', { name: 'Gratitude entry' })
+    expect(within(other).getByText('Last 14 days: nothing tracked')).toBeTruthy()
+    expect(core.statsQuery()).toBe('?days=14')
+  })
+
   it('lists both nudges and saves a switch, a lock and a room through PATCH /v1/masters/<id>', async () => {
     const core = show()
     const row = await screen.findByRole('group', { name: 'Weigh-in' })

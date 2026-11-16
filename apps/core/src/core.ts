@@ -10,6 +10,7 @@ import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
+import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
 import { automationKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
@@ -341,6 +342,7 @@ async function startLocked(
           assistant: () => assistant,
           proposals,
           ruleChanges: { confirms, log },
+          nudgeStats: new NudgeStatsReader({ db, timeZone }),
         }),
       ],
       audit,

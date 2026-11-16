@@ -1,7 +1,7 @@
-// `cli nudges list|on|off|release` (#145, #490, ADR-0033): each nudge with its switch, lock and
-// next start; a nudge's switch, the same value PATCH /v1/masters/<id> changes; and the kill switch
-// that ends every lock. Only the owner runs these; the running core's `core.nudges` job reads a
-// change at its next minute.
+// `cli nudges list|on|off|release|stats` (#145, #490, #146, ADR-0033): each nudge with its
+// switch, lock and next start; a nudge's switch, the same value PATCH /v1/masters/<id> changes;
+// the kill switch that ends every lock; and the tracked runs' counts and medians. Only the owner
+// runs these; the running core's `core.nudges` job reads a change at its next minute.
 import { ownerOf, QUALIFIED_NAME, type PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import type { AiService } from '../ai/service.ts'
@@ -11,6 +11,12 @@ import { EventBus } from '../events/bus.ts'
 import { nudgeViews, type NudgeView } from '../http/routes/nudges.ts'
 import { MasterStore } from '../masters/masters.ts'
 import { NudgeSettingsStore, releaseActionFits } from '../nudges/settings.ts'
+import {
+  NudgeStatsReader,
+  StatsRangeError,
+  type NudgeStat,
+  type NudgeStats,
+} from '../nudges/stats.ts'
 import { resolvePaths } from '../paths.ts'
 import { PluginHost, unavailable } from '../plugins/host.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
@@ -20,6 +26,7 @@ import { ProfileStore } from '../profile/store.ts'
 import { fileProvider, keyringProvider } from '../secrets/key-provider.ts'
 import { Scrubber } from '../secrets/scrubber.ts'
 import { SecretStore } from '../secrets/store.ts'
+import { addDays, isDayKey } from '../time.ts'
 import { CliError, withDatabase } from './database.ts'
 import { setMaster } from './masters.ts'
 
@@ -115,4 +122,52 @@ export function formatNudge(v: NudgeView): string {
   const lock = v.lockStep ? `  lock ${v.lock.on ? 'on' : 'off'}, room ${v.lock.room ?? 'none'}` : ''
   const next = v.next === null ? '' : `  next ${v.next.day} ${v.next.time}`
   return `${v.name}=${v.on ? 'on' : 'off'}${lock}${next}  (${v.title})`
+}
+
+/**
+ * `cli nudges stats [--from YYYY-MM-DD] [--to YYYY-MM-DD]` (#146): the tracked runs' counts and
+ * medians per nudge, as GET /v1/nudges/stats gives them; by default the last 30 days.
+ */
+export async function nudgeStatsCommand(
+  config: Config,
+  args: readonly string[],
+  now = new Date(),
+): Promise<NudgeStats> {
+  const flags = new Map<string, string>()
+  for (let i = 0; i < args.length; i += 2) {
+    const [flag, value] = [args[i], args[i + 1]]
+    if ((flag !== '--from' && flag !== '--to') || value === undefined || flags.has(flag)) {
+      throw new CliError('Usage: cli nudges stats [--from YYYY-MM-DD] [--to YYYY-MM-DD]')
+    }
+    flags.set(flag, value)
+  }
+  return await withDatabase(config, async (db) => {
+    const profile = await ProfileStore.open(db, pino({ level: 'silent' }))
+    const stats = new NudgeStatsReader({ db, timeZone: () => profile.timeZone(), now: () => now })
+    const to = flags.get('--to') ?? stats.today()
+    const from = flags.get('--from') ?? (isDayKey(to) ? addDays(to, -29) : to)
+    try {
+      return await stats.range(from, to)
+    } catch (err) {
+      if (err instanceof StatsRangeError) throw new CliError(`${err.message}.`)
+      throw err
+    }
+  })
+}
+
+/** One nudge's stats as lines for the terminal: counts, then times. */
+export function formatNudgeStat(s: NudgeStat): string[] {
+  const n = (k: string, v: number) => (v > 0 ? [`${String(v)} ${k}`] : [])
+  const outcomes = Object.entries(s.outcomes).flatMap(([k, v]) => n(k, v))
+  const held = Object.entries(s.held).flatMap(([k, v]) => n(k, v))
+  const mins = (sec: number | null) =>
+    sec === null ? 'none' : `${String(Math.round(sec / 60))} min`
+  return [
+    `${s.name}  ${String(s.runs)} runs, ${String(s.sent)} sent: ${outcomes.join(', ') || 'no outcome yet'}` +
+      (held.length > 0 ? `; held ${held.join(', ')}` : ''),
+    `  time to act: median ${mins(s.medianSecondsToAct)}` +
+      (s.locked.runs > 0
+        ? `; locked ${String(s.locked.runs)} times, ${mins(s.locked.seconds)} in all, median ${mins(s.locked.medianSeconds)}`
+        : ''),
+  ]
 }

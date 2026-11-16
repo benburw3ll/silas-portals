@@ -2,6 +2,7 @@
 // nudge settings, whether the lock may run, and the kill switch that ends every lock. A change
 // saves at once, as `cli masters set` and `cli nudges` do. The card never sets a `may`: a lock
 // runs only once the owner makes its action Auto under Portal masters. A want's time stays there.
+// Each tracked nudge shows its last 14 days (#146): its outcomes and its held days, counts only.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ownerOf } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
@@ -16,6 +17,7 @@ import {
   MasterView,
   NudgeSettings,
   NudgesView,
+  NudgeStatsView,
   PortalSwitches,
   ReleasedOutput,
   useCoreGet,
@@ -24,6 +26,8 @@ import {
 import styles from './Hub.module.css'
 
 const NUDGES = '/v1/nudges'
+/** The tracked runs of the last 14 days, today included, per nudge. */
+const LAST_14 = '/v1/nudges/stats?days=14'
 const MASTERS = '/v1/masters'
 /** The room choice: the lights portal's rooms and zones, by bridge id; only the id is saved. */
 const ROOMS = 'hue.rooms'
@@ -65,6 +69,7 @@ export function NudgesCard() {
   const view = useCoreGet(NUDGES, NudgesView)
   const masters = useCoreGet(MASTERS, MastersView)
   const switches = useCoreGet('/v1/plugins/switches', PortalSwitches)
+  const stats = useCoreGet(LAST_14, NudgeStatsView)
   const settings = view.data?.settings
   const lightsId = settings === undefined ? undefined : ownerOf(settings.lockAction)
   const portal = (id: string) => switches.data?.plugins.find((p) => p.id === id)
@@ -108,6 +113,9 @@ export function NudgesCard() {
           key={n.name}
           n={n}
           portalName={portal(n.portal)?.name ?? n.portal}
+          last14={
+            stats.data === undefined ? null : stats.data.nudges.find((s) => s.name === n.name)
+          }
           lightsOn={lightsOn}
           rooms={rooms.data?.output.choices ?? []}
           disabled={saveNudge.isPending}
@@ -167,13 +175,25 @@ export function NudgesCard() {
   )
 }
 
+type Last14 = NudgeStatsView['nudges'][number] | undefined
+
+/** "Last 14 days: 9 acted, 1 snoozed, 2 held", or that none was tracked. */
+function last14Line(s: Last14): string {
+  const counts = [...Object.entries(s?.outcomes ?? {}), ['held', heldOf(s)] as const]
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${String(n)} ${k}`)
+  return `Last 14 days: ${counts.length === 0 ? 'nothing tracked' : counts.join(', ')}`
+}
+const heldOf = (s: Last14): number => Object.values(s?.held ?? {}).reduce((a, b) => a + b, 0)
+
 /**
- * One nudge: its switch, share and time, and with a lock step its lock and room. One row per
- * nudge, so tracking (#146) can add a history line under it.
+ * One nudge: its switch, share and time, and with a lock step its lock and room; under it, its
+ * last 14 days (#146) once the stats came (null before, or when they can't be read).
  */
 function NudgeRow(props: {
   n: NudgeView
   portalName: string
+  last14: Last14 | null
   lightsOn: boolean
   rooms: readonly Choice[]
   disabled: boolean
@@ -212,6 +232,7 @@ function NudgeRow(props: {
           }}
         />
       </div>
+      {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       <p className={styles.muted}>
         {n.next === null
           ? 'No time set: set it under Portal masters.'

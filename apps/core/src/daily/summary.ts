@@ -13,6 +13,7 @@ import type { Logger } from '../log.ts'
 import { cleanLine, hook, type DayLines } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { addDays, dayKey } from '../time.ts'
+import { nudgesLine } from './nudges.ts'
 
 export type { DailyLine }
 
@@ -36,12 +37,14 @@ export interface DailyRow {
 }
 
 /**
- * A line from outside the portals' masters, such as core's own line for nudges once #146 lands.
- * It runs under the same time limit as a portal's, and one that fails is left out.
+ * A line from outside the portals' masters, such as core's own line for nudges (#146), which
+ * every summary has. It runs under the same time limit as a portal's, and one that fails is left
+ * out. A source with a class (#112) keeps its line out of AI context.
  */
 export interface DailySource {
   id: string
   name: string
+  class?: string
   line: (day: string, signal: AbortSignal) => Promise<string | null>
 }
 
@@ -76,9 +79,14 @@ interface LineMaker {
 }
 
 /** The lines that say something, each with its class (#112; no portal declares one yet). */
-const withClass = (lines: readonly (readonly [string, string])[]): Record<string, DailyLine> =>
+const withClass = (
+  lines: readonly (readonly [string, string])[],
+  classes: ReadonlyMap<string, string>,
+): Record<string, DailyLine> =>
   Object.fromEntries(
-    lines.filter(([, l]) => l !== '').map(([id, l]) => [id, { line: l, class: null }]),
+    lines
+      .filter(([, l]) => l !== '')
+      .map(([id, l]) => [id, { line: l, class: classes.get(id) ?? null }]),
   )
 
 export class DailySummary {
@@ -97,7 +105,8 @@ export class DailySummary {
     this.#host = deps.host
     this.#log = deps.log.child({ component: 'daily' })
     this.#timeZone = deps.timeZone
-    this.#sources = deps.sources ?? []
+    // Core's own line for nudges first (#146), then any other source.
+    this.#sources = [nudgesLine(deps.db), ...(deps.sources ?? [])]
     this.#now = deps.now ?? (() => new Date())
     this.#timeoutMs = deps.timeoutMs ?? DAILY_LINE_TIMEOUT_MS
     // Only that portal's line is asked again, so a chatty one (usage sends one a minute) never
@@ -173,6 +182,7 @@ export class DailySummary {
       await Promise.all(
         makers.map(async (m) => [m.id, await m.line(day, this.#timeoutMs, signal)] as const),
       ),
+      this.#classes(),
     )
     // Stopped midway (core stopping): no row with lines missing for that reason.
     signal?.throwIfAborted()
@@ -239,7 +249,12 @@ export class DailySummary {
         }
         return [m.id, await live.line] as const
       })
-    return withClass(await Promise.all(asked))
+    return withClass(await Promise.all(asked), this.#classes())
+  }
+
+  /** The sources' classes, by id (#112). */
+  #classes(): Map<string, string> {
+    return new Map(this.#sources.flatMap((s) => (s.class === undefined ? [] : [[s.id, s.class]])))
   }
 
   /** The stored rows from `from` to `to`, oldest first, read leniently (a hand edit). */

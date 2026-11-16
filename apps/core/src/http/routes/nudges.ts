@@ -14,7 +14,7 @@ import {
   type NudgeSettings,
   type NudgeSettingsStore,
 } from '../../nudges/settings.ts'
-import { NudgeStatsReader, StatsRangeError } from '../../nudges/stats.ts'
+import { NudgeStatsReader, STATS_MAX_DAYS, StatsRangeError } from '../../nudges/stats.ts'
 import type { PluginHost } from '../../plugins/host.ts'
 import { addDays, dayKey, isDayKey } from '../../time.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
@@ -135,7 +135,7 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
  * widget can name which portals hold a lock; any other token is refused. Each nudge's own
  * switch, share, lock and room are its portal master's values (PATCH /v1/masters/<id>).
  * GET /stats?from&to (admins only, #146) answers the tracked runs' counts and medians, by default
- * for the last 30 days: a portal's token gets 403 there, never a reduced view.
+ * for the `days` (30) to today: a portal's token gets 403 there, never a reduced view.
  */
 export function nudgeRoutes(
   deps: NudgesDeps & { settings: NudgeSettingsStore; host: Pick<PluginHost, 'action'> },
@@ -170,8 +170,10 @@ export function nudgeRoutes(
   r.get('/stats', requireScope(ADMIN), async (c) => {
     const stats = new NudgeStatsReader(deps)
     const to = c.req.query('to') ?? stats.today()
-    // A `to` that isn't a day is refused by range(), with the default `from` too.
-    const from = c.req.query('from') ?? (isDayKey(to) ? addDays(to, -29) : to)
+    const days = Number(c.req.query('days') ?? 30)
+    const fits = isDayKey(to) && Number.isInteger(days) && days >= 1 && days <= STATS_MAX_DAYS
+    // Without `from`, `days` back from `to`; range() refuses anything else that doesn't fit.
+    const from = c.req.query('from') ?? (fits ? addDays(to, 1 - days) : '')
     try {
       return c.json(await stats.range(from, to))
     } catch (err) {
