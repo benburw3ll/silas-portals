@@ -292,9 +292,9 @@ export const lock = defineAction({
       .describe('Minutes over which the lights turn, one by one (0: all at once)'),
     colour: z
       .string()
-      .regex(/^#[0-9a-fA-F]{6}$/)
+      .regex(/^#(?!000000$)[0-9a-fA-F]{6}$/)
       .default('#ff0000')
-      .describe('The colour, as #rrggbb'),
+      .describe('The colour, as #rrggbb (not black, which a light shows as white)'),
   }),
   output: z.object({
     /** False when the room shares a light with another locked group, or has no lights. */

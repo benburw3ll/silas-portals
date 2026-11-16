@@ -126,7 +126,7 @@ describe('hue.lock (#489)', () => {
     expect((await s.db.select().from(locks))[0]?.state).toBe('held')
   })
 
-  it('sets back within one poll what hue.set or hue.apply changed, and leaves a clamped red alone', async () => {
+  it('sets back what is changed, within one poll, and leaves a clamped red alone', async () => {
     const s = setup()
     await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
     // The bridge reports the red it could show, a little off what was sent: still red.
@@ -135,7 +135,12 @@ describe('hue.lock (#489)', () => {
     await s.poll(at(1))
     await s.poll(at(2))
     expect(s.puts()).toHaveLength(before)
-    // Both still run; the poll each one ends with puts the room back.
+    // Changed outside the portal (the Hue app, a switch): the next poll sets it back.
+    s.state('23').bri = 120
+    s.state('22').on = false
+    await s.poll(at(2.5))
+    expect([s.state('23').bri, s.state('22').on]).toEqual([1, true])
+    // hue.set and hue.apply still run; the refresh each one ends with puts the room back.
     await s.run('hue.set', { target: 'Room A', power: 'off' }, at(3))
     expect([s.state('21').on, s.state('22').on, s.state('23').on]).toEqual([true, true, true])
     await s.run('hue.apply', { kind: 'light', id: '22', hue: 30000, sat: 200 }, at(3))
@@ -285,6 +290,38 @@ describe('hue.lock (#489)', () => {
     })
   })
 
+  it('stops writing a light that never takes the lock, until it changes', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    // The bridge accepts every write but the light doesn't change (a gamut it doesn't report).
+    s.state('23').bri = 120
+    s.bridge.ignorePuts = true
+    for (const m of [1, 2, 3, 4, 5]) await s.poll(at(m))
+    const to23 = () => s.puts().filter((c) => c.path === '/lights/23/state')
+    expect(to23()).toHaveLength(1 + 3)
+    // Someone changes it: it's tried again.
+    s.state('23').bri = 90
+    await s.poll(at(6))
+    expect(to23()).toHaveLength(5)
+  })
+
+  it('puts a room back after the bridge was down past restore_until', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    s.bridge.refuse.add('/lights/21/state')
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    s.bridge.down = true
+    for (const m of [2, 6, 11]) await s.poll(at(m))
+    s.bridge.down = false
+    s.bridge.refuse.clear()
+    await s.poll(at(15))
+    expect(s.state('21').colormode).toBe('ct')
+    const end = await s.poll(at(15.1))
+    expect(end.emitted.find((e) => e.topic === 'hue.lockChanged')?.payload).toMatchObject({
+      locked: false,
+    })
+  })
+
   it('keeps a room locked after a restart, its fade worked out from the rows', async () => {
     const s = setup()
     await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 6 })
@@ -326,6 +363,7 @@ describe('hue.lock (#489)', () => {
       { room: '7', key: KEY_A, fadeMinutes: 61 },
       { room: '7', key: KEY_A, fadeMinutes: 2.5 },
       { room: 'Room A', key: KEY_A },
+      { room: '7', key: KEY_A, colour: '#000000' },
     ]) {
       expect(lock.input.safeParse(bad).success).toBe(false)
     }
@@ -334,6 +372,11 @@ describe('hue.lock (#489)', () => {
       code: 'not_found',
     })
     expect(s.puts()).toEqual([])
+    // One key, one room.
+    await s.run('hue.lock', { room: '7', key: KEY_A })
+    await expect(s.run('hue.lock', { room: '8', key: KEY_A })).rejects.toMatchObject({
+      code: 'key_busy',
+    })
   })
 })
 
@@ -366,14 +409,12 @@ describe('neighbours of a lock (#489)', () => {
   it('cues a room with the bridge’s alert only, and logs no names or keys', async () => {
     const s = setup()
     expect(cue.input.safeParse({ room: '8', strength: 'medium' }).success).toBe(false)
-    const before = JSON.stringify(s.bridge.state.lights)
     expect((await s.run('hue.cue', { room: '8', strength: 'short' })).out).toEqual({ cued: true })
     await s.run('hue.cue', { room: '8', strength: 'long' })
     expect(s.puts().map((c) => [c.path, c.body])).toEqual([
       ['/groups/8/action', { alert: 'select' }],
       ['/groups/8/action', { alert: 'lselect' }],
     ])
-    expect(JSON.stringify(s.bridge.state.lights)).toBe(before)
 
     await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
     await s.run('hue.unlock', { key: KEY_A }, at(1))

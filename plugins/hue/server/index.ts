@@ -261,10 +261,16 @@ export function huePlugin(opts: HueOptions = {}) {
   ): Promise<boolean> {
     const rows = await ctx.db.select().from(holds)
     const now = ctx.now().getTime()
+    const locked = rows.length > 0 ? await roomLocks.lockedTest(ctx) : () => false
     let off = false
     for (const h of rows) {
       const g = groups[h.room]
       const mine = and(eq(holds.room, h.room), eq(holds.until, h.until))
+      // A room under a lock (#489) is the lock's: the hold goes, and turns nothing off.
+      if (locked(h.room, g?.lights ?? [])) {
+        await ctx.db.delete(holds).where(mine)
+        continue
+      }
       if (h.lights === null) {
         // A hold hue.lightFor wrote before turning the room on, and never read back (it failed
         // or core stopped): left alone while that call may still run, then it takes what the
@@ -308,7 +314,7 @@ export function huePlugin(opts: HueOptions = {}) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       // Locked rooms (#489): each due light set back to the lock's colour, ended locks put back.
-      if (await roomLocks.step(ctx, bridge, g, lights)) {
+      if (await roomLocks.step(ctx, bridge, g)) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       groups = g

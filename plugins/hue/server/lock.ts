@@ -30,6 +30,10 @@ const LOCK_TT = 30
 const RESTORE_TT = 20
 /** The bridge rounds xy to 4 decimals and clamps it to the lamp's gamut. */
 const XY_TOLERANCE = 0.02
+/** Accepted writes that change nothing before the keep step leaves a light as it is. */
+const STUCK_AFTER = 3
+/** Restore passes made before a restore past its restore_until gives up. */
+const MIN_PASSES = 3
 
 type Lock = typeof locks.$inferSelect
 type RoomRow = typeof lockRooms.$inferSelect
@@ -118,7 +122,7 @@ const near = (a: readonly number[] | undefined, b: readonly number[], tolerance:
 /** Whether a light shows what the lock set on it. */
 function shows(st: LightState, t: Target): boolean {
   if (t.kind === 'none' || !st.on) return false
-  if (t.kind === 'dim') return st.bri === LOWEST_BRI
+  if (t.kind === 'dim') return (st.bri ?? 255) <= LOWEST_BRI + 1
   return (st.colormode === undefined || st.colormode === 'xy') && near(st.xy, t.xy, XY_TOLERANCE)
 }
 
@@ -186,6 +190,18 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
   }
 
   const iso = (ms: number) => new Date(ms).toISOString()
+  /**
+   * Per light, the reading before the keep step's last accepted write, and how many accepted
+   * writes in a row found it so: a light that can't show the lock's state (a gamut the bridge
+   * doesn't report) is left as it is after STUCK_AFTER of them, until its reading changes.
+   */
+  const misses = new Map<string, { reading: string; count: number }>()
+  /**
+   * Per restoring room, the lights whose last restore write failed or that were unreachable, and
+   * how many passes it has made. No entry: no pass yet in this process, so the next one sends
+   * every light that isn't back.
+   */
+  const restores = new Map<string, { failed: Set<string>; passes: number }>()
 
   /** Each due light that doesn't show the lock's colour (or dim) is set to it. Answers the writes. */
   async function keepRoom(
@@ -208,21 +224,39 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       const snap = snapshot[id]
       if (light === undefined || snap === undefined || dueAt(i, order.length, rows) > now) continue
       const t = targetOf(snap, light, colour)
-      if (t.kind === 'none' || shows(light.state, t)) continue
+      if (t.kind === 'none') continue
+      if (shows(light.state, t)) {
+        misses.delete(id)
+        continue
+      }
       // An unreachable light is tried again each poll.
-      if (light.state.reachable === false) unreachable++
-      else if (await put(bridge, id, t.body)) set++
-      else failed++
+      if (light.state.reachable === false) {
+        unreachable++
+        continue
+      }
+      const st = light.state
+      const reading = JSON.stringify([st.on, st.colormode, st.xy, st.bri])
+      const miss = misses.get(id)
+      const count = miss?.reading === reading ? miss.count : 0
+      if (count >= STUCK_AFTER) continue
+      if (await put(bridge, id, t.body)) {
+        set++
+        misses.set(id, { reading, count: count + 1 })
+        if (count + 1 === STUCK_AFTER) ctx.log.info({ room }, 'a light does not take the lock')
+      } else failed++
     }
-    if (set > 0 || failed > 0) ctx.log.info({ room, set, failed }, 'lock kept')
-    if (unreachable > 0) ctx.log.debug({ room, unreachable }, 'lock waits for unreachable lights')
+    if (set > 0) ctx.log.info({ room, set, failed }, 'lock kept')
+    else if (failed > 0 || unreachable > 0)
+      ctx.log.debug({ room, failed, unreachable }, 'lock waits')
     return set
   }
 
   /**
-   * Puts a room's lights back from its snapshot. A light that still shows the lock's state is
-   * sent its snapshot; one already back, or one someone changed to anything else, is left alone.
-   * Answers the lights sent back and those still waiting (sent now, or unreachable).
+   * Puts a room's lights back from its snapshot. The first pass sends every light that isn't
+   * back; later passes only those still showing the lock's state, or whose last write failed, or
+   * that were unreachable. A light someone changed after its restore is left as they set it.
+   * The lock never wrote a white-only light that was off, so a restore doesn't either.
+   * Answers the lights sent back and those still waiting (sent now, failed, or unreachable).
    */
   async function restoreRoom(
     ctx: PluginContext,
@@ -232,18 +266,22 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     lights: Lights,
   ): Promise<{ sent: number; waiting: number }> {
     const snapshot = snapshotOf(roomRow)
-    const colour = rows.length > 0 ? oldest(rows).colour : null
+    const colour = rows.length > 0 ? oldest(rows).colour : '#ff0000'
+    const before = restores.get(roomRow.room)
+    const failed = new Set<string>()
     let sent = 0
     let waiting = 0
     for (const [id, snap] of Object.entries(snapshot)) {
       const light = lights[id]
       if (light === undefined || restored(light.state, snap)) continue
-      // An orphaned room (no lock row: it can't happen) is put back whatever its lights show.
-      const t = colour === null ? null : targetOf(snap, light, colour)
-      if (t !== null && !shows(light.state, t)) continue
+      const t = targetOf(snap, light, colour)
+      if (t.kind === 'none') continue
+      if (before !== undefined && !before.failed.has(id) && !shows(light.state, t)) continue
       waiting++
       if (light.state.reachable !== false && (await put(bridge, id, restoreBody(snap)))) sent++
+      else failed.add(id)
     }
+    restores.set(roomRow.room, { failed, passes: (before?.passes ?? 0) + 1 })
     if (waiting > 0) ctx.log.info({ room: roomRow.room, sent, waiting }, 'room being put back')
     return { sent, waiting }
   }
@@ -254,6 +292,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
       ctx.db.delete(lockRooms).where(eq(lockRooms.room, room)).returning({ room: lockRooms.room }),
     ])
+    restores.delete(room)
     if (!Array.isArray(gone) || gone.length === 0) return
     if (gaveUp) ctx.log.warn({ room }, 'lock ended: the room was not all put back in time')
     else ctx.log.info({ room }, 'lock ended: the room is back')
@@ -340,10 +379,10 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       serial(async (): Promise<{ locked: boolean; lights: number }> => {
         const { room, key, fadeMinutes } = input
         const colour = input.colour.toLowerCase()
-        if (colour === '#000000') {
-          throw new ActionError('black', "Black isn't a colour a light can show.")
-        }
         const [existing] = await ctx.db.select().from(locks).where(eq(locks.key, key))
+        if (existing !== undefined && existing.room !== room) {
+          throw new ActionError('key_busy', 'That key is in use for another room.', 409)
+        }
         if (existing !== undefined && existing.state !== 'restoring') {
           // The same key again (a caller's retry): nothing changes.
           const [rr] = await ctx.db
@@ -351,13 +390,6 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             .from(lockRooms)
             .where(eq(lockRooms.room, existing.room))
           return { locked: true, lights: rr === undefined ? 0 : Object.keys(snapshotOf(rr)).length }
-        }
-        if (existing !== undefined && existing.room !== room) {
-          throw new ActionError(
-            'key_busy',
-            'That key’s lock is still putting another room back; try again in a few minutes.',
-            409,
-          )
         }
         const bridge = await bridgeFor(ctx)
         const [groups, lights] = await Promise.all([bridge.groups(), bridge.lights()])
@@ -403,6 +435,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
             ctx.db.insert(locks).values(row),
           ])
+          restores.delete(room)
           ctx.log.info(
             { room, lights: Object.keys(snapshot).length },
             'room locked while being put back',
@@ -428,6 +461,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           ctx.db.insert(lockRooms).values({ room, snapshot, takenAt: now.toISOString() }),
           ctx.db.insert(locks).values(row),
         ])
+        for (const id of Object.keys(snapshot)) misses.delete(id)
         ctx.emit(lockChanged, { roomId: room, locked: true, at: now.toISOString() })
         ctx.log.info({ room, lights: count, fadeMinutes }, 'room locked')
         await keepRoom(ctx, bridge, room, snapshot, [row], groups, lights)
@@ -465,10 +499,12 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
      * hours, keeps each locked room's due lights, and puts back each room whose last lock ended.
      * Answers whether it changed a light.
      */
-    step: (ctx: PluginContext, bridge: HueBridge, groups: Groups, lights: Lights) =>
+    step: (ctx: PluginContext, bridge: HueBridge, groups: Groups) =>
       serial(async (): Promise<boolean> => {
         const roomRows = await ctx.db.select().from(lockRooms)
         if (roomRows.length === 0) return false
+        // Read in turn, so a lock or an unlock that ran meanwhile is seen.
+        const lights = await bridge.lights()
         const now = ctx.now().getTime()
         let rows = await ctx.db.select().from(locks)
         const old = rows.filter(
@@ -525,7 +561,9 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
                       : Date.parse(r.restoreUntil),
                   ),
                 )
-          if (now >= until) {
+          // Past restore_until it gives up, but only after trying: a bridge, core or portal that
+          // was down all that time gets its passes first.
+          if (now >= until && (restores.get(rr.room)?.passes ?? 0) >= MIN_PASSES) {
             await finish(ctx, rr.room, true)
             continue
           }
