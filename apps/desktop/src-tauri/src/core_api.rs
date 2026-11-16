@@ -158,6 +158,22 @@ impl Core {
             .map(|_| ())
     }
 
+    /// Saves a finding from the box (#505): its words, and the capture as a base64 PNG. Its id,
+    /// and whether core kept the capture.
+    #[allow(dead_code)] // The finding box (finding.rs) calls it from #505's next part.
+    pub fn save_finding(&self, text: &str, png: Option<&[u8]>) -> Result<(i64, bool), String> {
+        let mut body = json!({ "text": text });
+        if let Some(png) = png {
+            body["capture"] = json!(base64(png));
+        }
+        let v = self.call("POST", "/v1/findings", Some(&body), 201)?;
+        let f = &v["finding"];
+        match f["id"].as_i64() {
+            Some(id) => Ok((id, f["hasCapture"] == true)),
+            None => Err("POST /v1/findings: no id in the answer".into()),
+        }
+    }
+
     /// Tells core the monitors there are now (logical pixels; keys are hashes, nothing else
     /// about a monitor goes), so it can tidy and the hub can list them. Moves nothing.
     pub fn save_monitors(&self, setup: &str, monitors: &[Monitor]) -> Result<(), String> {
@@ -432,6 +448,24 @@ impl Core {
     }
 }
 
+/// Standard base64 with padding, for a capture in a JSON body.
+fn base64(data: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (at(0) << 16) | (at(1) << 8) | at(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ABC[(n >> (18 - 6 * i)) as usize & 63]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn request(
     port: u16,
     method: &str,
@@ -576,6 +610,15 @@ mod tests {
         drop(conn);
         client.join().unwrap();
         String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+
+    #[test]
+    fn base64_as_core_reads_it() {
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(&[0x89, 0x50, 0x4e, 0x47, 0xff]), "iVBOR/8=");
+        assert_eq!(base64(b""), "");
     }
 
     #[test]
