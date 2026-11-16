@@ -200,6 +200,20 @@ export const HotkeyKeys = z
   // Shift alone would take a capital letter from every app.
   .refine((s) => /(^|\+)(super|ctrl|control|alt)\+/i.test(s), 'Super, Ctrl or Alt, and a key')
 
+/**
+ * Keys as the shell reads them, to compare two settings: lower case, Control as Ctrl, KeyF as F,
+ * Digit1 as 1, and the modifiers sorted ("Shift+Super+KeyF" is "shift+super+f").
+ */
+export function hotkeyChord(keys: string): string {
+  const parts = keys.toLowerCase().split('+')
+  const key = (parts.pop() ?? '').replace(/^(?:key|digit)([a-z0-9])$/, '$1')
+  const mods = [...new Set(parts.map((m) => (m === 'control' ? 'ctrl' : m)))].sort()
+  return [...mods, key].join('+')
+}
+
+/** The shell's own show-or-hide keys for the widgets, which neither setting may take. */
+export const TOGGLE_KEYS = 'Super+Shift+W'
+
 export const Hotkeys = z.strictObject({ bar: HotkeyKeys, finding: HotkeyKeys })
 export type Hotkeys = z.infer<typeof Hotkeys>
 export const HotkeysPatch = Hotkeys.partial()

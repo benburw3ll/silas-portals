@@ -508,8 +508,12 @@ describe('/v1/layout/hotkeys (#504)', () => {
     await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: report })
     expect(await status()).toMatchObject(report)
 
-    expect((await patch({ finding: 'super+shift+space' })).status).toBe(400)
-    expect((await patch({ finding: 'Shift+F' })).status).toBe(400)
+    // The bar's keys however written, the widgets' own toggle, or no Super, Ctrl or Alt.
+    for (const finding of ['super+shift+space', 'Shift+Super+Space', 'Super+Shift+W', 'Shift+F']) {
+      expect((await patch({ finding })).status, finding).toBe(400)
+    }
+    expect((await patch({ bar: 'Ctrl+Alt+KeyF', finding: 'Control+Alt+F' })).status).toBe(400)
+    expect((await patch({ bar: 'Shift+Super+KeyW' })).status).toBe(400)
     const res = await patch({ finding: 'Ctrl+Alt+F' })
     expect(await res.json()).toEqual({
       hotkeys: { bar: 'Super+Shift+Space', finding: 'Ctrl+Alt+F' },

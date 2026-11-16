@@ -24,6 +24,7 @@ import {
   Focus,
   FocusOpen,
   Gate,
+  hotkeyChord,
   HotkeyKeys,
   type Hotkeys,
   HotkeysPatch,
@@ -31,6 +32,7 @@ import {
   HotkeyState,
   type HotkeyStatus,
   Key,
+  TOGGLE_KEYS,
   MAX_WIDGETS,
   Monitors,
   MonitorsReport,
@@ -542,8 +544,12 @@ export class LayoutStore {
       const p = check(HotkeysPatch, patch)
       const current = readHotkeys(readSync(tx, 'hotkeys'))
       const value: Hotkeys = { bar: p.bar ?? current.bar, finding: p.finding ?? current.finding }
-      if (value.bar.toLowerCase() === value.finding.toLowerCase()) {
+      const chords = [hotkeyChord(value.bar), hotkeyChord(value.finding)]
+      if (chords[0] === chords[1]) {
         throw new LayoutError('The command bar and the finding box need different keys.')
+      }
+      if (chords.includes(hotkeyChord(TOGGLE_KEYS))) {
+        throw new LayoutError(TOGGLE_KEYS + ' shows and hides the widgets: pick other keys.')
       }
       const updatedAt = at.toISOString()
       writeSync(tx, 'hotkeys', value, updatedAt)

@@ -81,6 +81,7 @@ export function findingOf(text: string): string | null {
   return commandName(t) === '/finding' ? t.replace(/^\S+\s*/, '').trim() : null
 }
 
+const SAVED = 'Saved as a finding.'
 const FINDING_USAGE =
   'Usage: /finding &lt;text&gt; — or start a message with "Clunky:". Saves a finding about the app.'
 
@@ -509,6 +510,14 @@ export class TelegramDispatch {
     after: Reply[],
     got: { bytes: number },
   ): Promise<Reply> {
+    // A finding in the caption (#505) is saved as typed words, before anything is fetched: the
+    // photo isn't kept, and no claim or Silas sees it.
+    const finding = this.#findings === null ? null : findingOf(sent.caption)
+    if (finding !== null) {
+      name.command = '/finding'
+      const reply = await this.#saveFinding(finding, late)
+      return reply.text === SAVED ? { text: `${SAVED} The photo wasn't kept.` } : reply
+    }
     if (late !== null) {
       // Nothing old acts unasked, and nothing is fetched or paid for until the owner says so.
       const what = `${lateLead(late)}: ${photoShown(sent)}.`
@@ -773,7 +782,7 @@ export class TelegramDispatch {
     const finding = this.#findings === null ? null : findingOf(trimmed)
     if (finding !== null) {
       name.command = '/finding'
-      return await this.#saveFinding(finding)
+      return await this.#saveFinding(finding, late)
     }
     if (!trimmed.startsWith('/')) {
       // A plugin may take the whole message (a keyword of its own), so it never costs AI.
@@ -870,14 +879,22 @@ export class TelegramDispatch {
     }
   }
 
-  /** Saves a finding from Telegram with no capture (#505); the reply never repeats its words. */
-  async #saveFinding(words: string): Promise<Reply> {
+  /**
+   * Saves a finding from Telegram with no capture (#505), at once even when late (it changes
+   * nothing but the list), timed when it was sent; the reply never repeats its words.
+   */
+  async #saveFinding(words: string, late: Late | null): Promise<Reply> {
     if (this.#findings === null || words === '') return { text: FINDING_USAGE }
     if (findingText(words) === null) {
       return { text: `A finding is at most ${String(MAX_FINDING_CHARS)} characters.` }
     }
-    await this.#findings.add({ text: words, source: 'telegram' })
-    return { text: 'Saved as a finding.' }
+    const at = late?.sentAt ?? undefined
+    await this.#findings.add({
+      text: words,
+      source: 'telegram',
+      ...(at === undefined ? {} : { at }),
+    })
+    return { text: SAVED }
   }
 
   /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */

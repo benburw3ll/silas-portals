@@ -5,7 +5,16 @@
 // core's blob folder is one no portal can have.
 import { defineCommand, defineManifest, definePlugin, PLUGIN_ID, SDK_API_VERSION } from '@silas/sdk'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import {
+  link as hardLink,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pino } from 'pino'
@@ -88,6 +97,23 @@ describe('Telegram (#505)', () => {
     // Anything else still goes to the portal's claim.
     await dispatch.message(4242, 'clunky without a colon', signal)
     expect(client.sent.at(-1)?.text).toBe('Greedy ran.')
+
+    // A photo captioned as a finding: saved as words before anything is fetched or claimed.
+    const sizes = [{ file_id: 'zorbulon-photo', width: 1, height: 1 }]
+    await dispatch.photo(4242, { sizes, caption: 'Clunky: Example photo finding' }, signal)
+    expect(client.sent.at(-1)?.text).toBe("Saved as a finding. The photo wasn't kept.")
+    expect(client.calls.some((c) => c.method === 'getFile')).toBe(false)
+
+    // A late one is saved at once, timed when it was sent.
+    const sentAt = new Date('2030-01-01T06:00:00Z')
+    await dispatch.message(4242, '/finding Example late finding', signal, 'text', undefined, {
+      sentAt,
+      ageMs: 3_600_000,
+    })
+    expect(t.findings.list().find((f) => f.text === 'Example late finding')?.createdAt).toBe(
+      sentAt.toISOString(),
+    )
+    expect(t.fakeAi.requests).toEqual([])
   })
 })
 
@@ -159,6 +185,23 @@ describe('cli findings (#505)', () => {
     await symlink(join(home, 'blobs'), join(out, 'captures'), 'junction')
     await expect(exportFindings(config, out)).rejects.toThrow(CliError)
     expect(await readdir(join(home, 'blobs'))).toEqual([CORE_BLOBS])
+
+    // A network path can name the home's disk another way: refused before anything is read.
+    if (process.platform === 'win32') {
+      await expect(exportFindings(config, '\\\\localhost\\zorbulon\\x')).rejects.toThrow(
+        /network or device path/,
+      )
+    }
+
+    // A file already there that is a hard link to one in the home is replaced, not written through.
+    const kept = join(home, 'zorbulon-note.txt')
+    await writeFile(kept, 'Zorbulon note')
+    const plain = join(root, 'plain')
+    await mkdir(plain)
+    await hardLink(kept, join(plain, 'findings-2030-01-03.md'))
+    await exportFindings(config, plain, new Date('2030-01-03T12:00:00Z'))
+    expect(await readFile(kept, 'utf8')).toBe('Zorbulon note')
+    expect(await readFile(join(plain, 'findings-2030-01-03.md'), 'utf8')).toContain('# Findings')
   })
 })
 
