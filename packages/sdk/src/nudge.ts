@@ -65,9 +65,10 @@ export interface PluginNudges {
   /**
    * Starts one of this portal's own nudges now (`<id>.<name>`), with a key of 1 to
    * MAX_NUDGE_KEY_CHARS characters that tells its runs apart (one run per nudge, key and owner
-   * day). It runs as a timed start does: the owner's switch, the master's values, its want's `met`,
-   * quiet hours and the budget. Throws for another portal's nudge or a key out of range (a bug).
-   * Log the key's length, never the key.
+   * day; a bare day, "YYYY-MM-DD", is a timed run's key and is refused). It runs as a timed start
+   * does: the owner's switch, the master's values, its want's `met`, quiet hours and the budget.
+   * Throws for another portal's nudge or a key out of range (a bug). Log the key's length, never
+   * the key.
    */
   start(nudge: string, key: string): Promise<NudgeStartAnswer>
 }

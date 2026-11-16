@@ -49,7 +49,11 @@ const portal = (id: string, nudges: MasterNudge[], extra: object = {}) =>
   })
 const zorbulon = portal(
   'zorbulon',
-  [nudge('zorbulon.water', { resolveOn: { topic: ding.topic } }), nudge('zorbulon.stand')],
+  [
+    nudge('zorbulon.water', { resolveOn: { topic: ding.topic } }),
+    // A day-long window: only its day's end can end it unsent.
+    nudge('zorbulon.stand', { window: 1440 }),
+  ],
   { learns: { memory: false, outcomes: ['zorbulon.stand'] } },
 )
 const glim = portal('glim', [nudge('glim.blink')])

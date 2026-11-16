@@ -6,6 +6,7 @@
 // that action is checked again before each call (stepActionFits). A step that isn't allowed, or
 // whose action is missing or refused, is skipped and logged by name. Logs hold nudge names,
 // steps and statuses: never the text, a key or a room.
+import { createHash } from 'node:crypto'
 import type { AlertButton, AlertDef, AlertMessage, AlertStatus, MasterNudge } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
@@ -29,10 +30,19 @@ export interface StepRow {
   name: string
   portal: string
   key: string
+  day: string
 }
 
-/** The key a nudge's lock goes by: "<nudge name>:<key>", the key being its day. */
-export const lockKey = (row: StepRow): string => `${row.name}:${row.key}`
+/**
+ * The key a nudge's lock goes by: "<nudge name>:<key>", the key being its day. A run a portal or
+ * an automation started (#525) has a key of its own, which may hold anything: its lock goes by a
+ * hash of it instead, the same every time, so the lock and its release match, the key never
+ * reaches the lights, and the lock key stays an id the lights' contract takes.
+ */
+export const lockKey = (row: StepRow): string =>
+  row.key === row.day
+    ? `${row.name}:${row.key}`
+    : `${row.name}:k${createHash('sha256').update(row.key).digest('hex').slice(0, 32)}`
 
 /** Where a lock goes: the action and room recorded on the row when it was asked for. */
 export interface LockTarget {

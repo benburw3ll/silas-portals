@@ -111,12 +111,16 @@ export class NudgeTracking {
     return changed.length > 0
   }
 
-  /** A step that went (a message sent, a cue or a lock answered): the first sets the hour. */
+  /**
+   * A step that went (a message sent, a cue or a lock answered): the first sets the hour, and a
+   * run that went is no longer held (#525: a started run's first step waited, then went).
+   */
   sent(tx: Tx, run: number, at: Date): boolean {
     return (
       tx
         .update(nudgeOutcomes)
         .set({
+          held: null,
           steps: sql`${nudgeOutcomes.steps} + 1`,
           firstSentAt: sql`COALESCE(${nudgeOutcomes.firstSentAt}, ${at.toISOString()})`,
           hour: sql`COALESCE(${nudgeOutcomes.hour}, ${hourOf(at, this.#timeZone())})`,

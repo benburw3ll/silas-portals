@@ -194,11 +194,13 @@ function portalProposals(
 /**
  * ctx.nudges for one portal (#525, ADR-0033): it starts only its own nudges, always as itself.
  * The engine is read when a start comes, as core makes it after the host. A key out of range, or
- * another portal's nudge, throws: a bug in the portal, as with emit.
+ * another portal's nudge, throws: a bug in the portal, as with emit. The start runs in the
+ * context's chain, which a dodge's event carries on, as ctx.emit's does.
  */
 function portalNudges(
   engine: () => Pick<NudgeEngine, 'startRun'> | undefined,
   pluginId: string,
+  chain: Cause,
 ): PluginNudges {
   return {
     start: async (nudge, key) => {
@@ -207,7 +209,7 @@ function portalNudges(
       }
       const running = engine()
       if (running === undefined) throw new Error('Nudges are not running in this core.')
-      return await running.startRun(nudge, key, { portal: pluginId })
+      return await running.startRun(nudge, key, { portal: pluginId }, chain)
     },
   }
 }
@@ -433,7 +435,8 @@ export class PluginHost {
         this.#proposals === null
           ? unavailable('proposals')
           : portalProposals(this.#proposals, pluginId),
-      nudges: this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId),
+      nudges:
+        this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId, chain),
       dataHome: this.#home,
     }
   }

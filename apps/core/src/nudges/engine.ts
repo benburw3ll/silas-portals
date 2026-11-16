@@ -23,6 +23,8 @@ import {
   windowOf,
   type AlertAnswer,
   type AlertDef,
+  MAX_NAME_LENGTH,
+  QUALIFIED_NAME,
   type MasterNudge,
   type NudgeStartAnswer,
   type PluginDef,
@@ -33,7 +35,7 @@ import type { AlertService } from '../alerts/service.ts'
 import type { Db } from '../db/client.ts'
 import { nudges } from '../db/schema/core.ts'
 import type { EventBus } from '../events/bus.ts'
-import { freshCause } from '../events/cause.ts'
+import { freshCause, type Cause } from '../events/cause.ts'
 import { NUDGE_DODGED, NUDGE_ENDED, NUDGE_STARTED } from '../events/core-events.ts'
 import type { Logger } from '../log.ts'
 import { hook, nudgeOff, wantsOf, type MasterStore, type NudgeValues } from '../masters/masters.ts'
@@ -60,7 +62,28 @@ const MAX_RUN_KEY_CHARS = 128
 /** Who starts a run outside the job (#525): a portal's own code, or an owner's automation. */
 export type NudgeStarter = { readonly portal: string } | { readonly automation: string }
 
+/** A run that holds a place in the day's budget. */
+interface Spent {
+  readonly name: string
+  readonly portal: string
+}
+
+/** Which budget a run would go over with `used` spent: the owner's day, its portal's, its own. */
+function overBy(
+  used: readonly Spent[],
+  run: Spent,
+  share: number | null,
+  s: NudgeSettings,
+): 'daily' | 'portal' | 'share' | null {
+  if (used.length >= s.daily) return 'daily'
+  if (used.filter((u) => u.portal === run.portal).length >= s.perPortal) return 'portal'
+  const own = used.filter((u) => u.name === run.name).length
+  return share !== null && own >= Math.ceil(share * s.daily) ? 'share' : null
+}
+
 const RUNNING = { started: false, reason: 'running' } as const
+/** A timed run's key: its owner day. */
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/
 
 /** A nudge a running portal declares, with its portal. */
 export interface Declared {
@@ -313,16 +336,27 @@ export class NudgeEngine {
    * Starts a run now (#525) with the key given: from a portal's code only one of its own nudges
    * (another portal's throws, a bug in the caller); from an automation any declared nudge. Either
    * way only a nudge the owner switched on. One run per nudge, key and owner day; a key whose run
-   * is open, on any day, answers `running`. Logs hold the key's length, never the key.
+   * is open, on any day, answers `running`. A bare day is refused: it is a timed run's key. A
+   * dodge's event goes out in the caller's chain (`cause`), so a listener that starts a nudge on
+   * it stops at the chain's depth limit. Logs hold the key's length, never the key.
    */
-  async startRun(name: string, key: string, by: NudgeStarter): Promise<NudgeStartAnswer> {
-    if (key.length < 1 || key.length > MAX_RUN_KEY_CHARS) {
-      throw new RangeError(`A nudge's key is 1 to ${String(MAX_RUN_KEY_CHARS)} characters.`)
+  async startRun(
+    name: string,
+    key: string,
+    by: NudgeStarter,
+    cause?: Cause,
+  ): Promise<NudgeStartAnswer> {
+    if (key.length < 1 || key.length > MAX_RUN_KEY_CHARS || DAY_KEY.test(key)) {
+      const most = String(MAX_RUN_KEY_CHARS)
+      throw new RangeError(`A nudge's key is 1 to ${most} characters, and not a bare day.`)
     }
     const who = 'portal' in by ? { portal: by.portal } : { automation: by.automation }
     const d = this.#declared().get(name)
     if (d === undefined) {
-      this.#log.info({ nudge: name, ...who }, 'nudge start: no portal here declares it')
+      // The caller's string: logged only when it is name-shaped.
+      const named = QUALIFIED_NAME.test(name) && name.length <= MAX_NAME_LENGTH
+      const asked = named ? { nudge: name } : { nameLength: name.length }
+      this.#log.info({ ...asked, ...who }, 'nudge start: no portal here declares it')
       return { started: false, reason: 'unknown' }
     }
     const owner = d.plugin.manifest.id
@@ -340,7 +374,7 @@ export class NudgeEngine {
       const s = await this.#settings.get()
       answer =
         (await this.#seen(name, key, day)) ??
-        (await this.#begin(d, values, key, day, s, now, 'event')) ??
+        (await this.#begin(d, values, key, day, s, now, cause ?? freshCause('job'))) ??
         RUNNING
     }
     const result = answer.started ? (answer.held ?? 'started') : answer.reason
@@ -370,8 +404,9 @@ export class NudgeEngine {
    * The one insert path of a switched-on nudge (#525: a timed start and a started run can't
    * drift): its want's `met` for the day (dodged when met), quiet hours, the budget, then the run
    * and its tracking in one write. A timed start (`time`) that can't go yet answers null and is
-   * tried again on the next tick. A started run (`event`) whose `met` doesn't answer starts (its
-   * buttons end it), and one held back is inserted open and uncounted, its first step waiting.
+   * tried again on the next tick. A started run (its caller's chain) whose `met` doesn't answer
+   * starts (its buttons end it), and one held back is inserted open and uncounted, its first step
+   * waiting.
    */
   async #begin(
     d: Declared,
@@ -380,7 +415,7 @@ export class NudgeEngine {
     day: string,
     s: NudgeSettings,
     now: Date,
-    from: 'time' | 'event',
+    from: 'time' | Cause,
   ): Promise<NudgeStartAnswer | null> {
     const { nudge } = d
     const portal = d.plugin.manifest.id
@@ -408,7 +443,8 @@ export class NudgeEngine {
       const run = this.#insert({ ...base, state: 'ended', outcome: 'dodged', at: now, held: null })
       if (run === undefined) return await taken()
       this.#log.info({ nudge: nudge.name }, 'nudge dodged: its want was already met')
-      this.#publish(NUDGE_DODGED.topic, { nudge: nudge.name, portal, day, lock: locks, at: now })
+      const payload = { nudge: nudge.name, portal, day, lock: locks, at: now }
+      this.#publish(NUDGE_DODGED.topic, payload, from === 'time' ? undefined : from)
       return { started: false, reason: 'dodged' }
     }
     let held: Hold | null = null
@@ -505,7 +541,7 @@ export class NudgeEngine {
    * Which budget holds a nudge back, or null: the owner's daily total, its portal's share, or its
    * own share of the day. A nudge counts from its first step; one open and not yet counted holds
    * its place, so two can't start into the last slot. Before the first step of the run `before`
-   * (#525), only the open runs inserted ahead of it hold a place: the first in, the first to go.
+   * (#525), only the open runs inserted ahead of it count: the first in, the first to go.
    */
   async #overBudget(
     d: Declared,
@@ -514,21 +550,27 @@ export class NudgeEngine {
     day: string,
     before?: number,
   ): Promise<'daily' | 'portal' | 'share' | null> {
-    const open =
-      before === undefined
-        ? eq(nudges.state, 'open')
-        : and(eq(nudges.state, 'open'), lt(nudges.id, before))
-    const used = await this.#db.orm
-      .select({ name: nudges.name, portal: nudges.portal })
+    const runs = await this.#db.orm
+      .select({ id: nudges.id, name: nudges.name, portal: nudges.portal, counted: nudges.counted })
       .from(nudges)
-      .where(and(eq(nudges.day, day), or(eq(nudges.counted, true), open)))
-    if (used.length >= s.daily) return 'daily'
-    if (used.filter((u) => u.portal === d.plugin.manifest.id).length >= s.perPortal) {
-      return 'portal'
+      .where(and(eq(nudges.day, day), or(eq(nudges.counted, true), eq(nudges.state, 'open'))))
+      .orderBy(nudges.id)
+    const used: Spent[] = runs.filter((r) => r.counted)
+    // An open run not yet counted holds a place only when it fits itself, in the order they came
+    // in (#525): a run the budget holds back never holds another back, however many there are.
+    const declared = this.#declared()
+    for (const r of runs) {
+      if (r.counted || (before !== undefined && r.id >= before)) continue
+      const other = declared.get(r.name)
+      const share = other === undefined ? null : this.#shareOf(other, this.#values(other))
+      if (other === undefined || overBy(used, r, share, s) === null) used.push(r)
     }
-    const share = values.share ?? d.nudge.share ?? null
-    const own = used.filter((u) => u.name === d.nudge.name).length
-    return share !== null && own >= Math.ceil(share * s.daily) ? 'share' : null
+    const self = { name: d.nudge.name, portal: d.plugin.manifest.id }
+    return overBy(used, self, this.#shareOf(d, values), s)
+  }
+
+  #shareOf(d: Declared, values: NudgeValues): number | null {
+    return values.share ?? d.nudge.share ?? null
   }
 
   /** One open nudge on a tick: its end paths first, then a lock to send again, then its steps. */
@@ -544,13 +586,20 @@ export class NudgeEngine {
       return
     }
     // `untilQuiet` runs to quiet hours, and never past the nudge's own day (no quiet hours set).
-    // A run whose first step never went ends with its day too (#525): it was held all day.
+    // A run a portal or an automation started (#525: its key isn't its day) and not yet counted
+    // waits through quiet hours; one whose first step fell due on its day and never went ends
+    // with that day. A timed run goes on as before.
+    const tz = this.#timeZone()
+    const dayOver = dayKey(now, tz) !== row.day
+    const waiting = row.key !== row.day && !row.counted
+    const firstDue = waiting && row.dueAt !== null && Date.parse(row.dueAt) <= now.getTime()
+    const heldAllDay =
+      dayOver && firstDue && row.dueAt !== null && dayKey(new Date(row.dueAt), tz) === row.day
     const window = windowOf(d.nudge)
-    const dayOver = dayKey(now, this.#timeZone()) !== row.day
     const over =
       window === 'untilQuiet'
-        ? quiet || dayOver
-        : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 || (dayOver && !row.counted)
+        ? (quiet && !waiting) || dayOver
+        : now.getTime() >= Date.parse(row.startedAt) + window * 60_000 || heldAllDay
     if (over) {
       await this.#end(row, 'expired', 'window', now)
       return
@@ -565,18 +614,16 @@ export class NudgeEngine {
       }
       this.#lockAnswered(row, locked)
     }
-    // A run not yet counted (#525: one started by an event, or its first step still ahead) waits
-    // for quiet hours and the budget as a timed start does, the reason on its tracking row.
+    // A started run whose first step is due and not yet gone waits for quiet hours and the
+    // budget, as a timed start does before its insert, the reason on its tracking row.
     if (quiet) {
-      if (!row.counted) this.#held(d, row.day, 'quiet', row.id)
+      if (firstDue) this.#held(d, row.day, 'quiet', row.id)
       return
     }
     if (row.snoozedUntil !== null && Date.parse(row.snoozedUntil) > now.getTime()) return
-    if (!row.counted && row.dueAt !== null && Date.parse(row.dueAt) <= now.getTime()) {
-      if ((await this.#overBudget(d, values, s, row.day, row.id)) !== null) {
-        this.#held(d, row.day, 'budget', row.id)
-        return
-      }
+    if (firstDue && (await this.#overBudget(d, values, s, row.day, row.id)) !== null) {
+      this.#held(d, row.day, 'budget', row.id)
+      return
     }
     let current: Row | null = row
     while (current?.dueAt != null && Date.parse(current.dueAt) <= now.getTime()) {
@@ -830,11 +877,12 @@ export class NudgeEngine {
     }
   }
 
-  #publish(topic: string, payload: Record<string, unknown> & { at: Date }): void {
+  /** A nudge event, in the chain of the start that caused it (#525) or a fresh one of the job. */
+  #publish(topic: string, payload: Record<string, unknown> & { at: Date }, cause?: Cause): void {
     this.#bus.publish(
       topic,
       { ...payload, at: payload.at.toISOString() },
-      { retain: false, cause: freshCause('job') },
+      { retain: false, cause: cause ?? freshCause('job') },
     )
   }
 }
