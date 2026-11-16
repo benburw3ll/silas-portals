@@ -15,7 +15,10 @@ function setup() {
   const bridge = fakeBridge()
   const plugin = huePlugin({ fetch: bridge.fetch, sleep: () => Promise.resolve() })
   const db = testDb(plugin.migrations)
-  const make = () => fakeContext({ now: T0, secrets: secrets(), db })
+  /** The poll's clock: T0 plus this many seconds. */
+  const clock = { seconds: 0 }
+  const make = () =>
+    fakeContext({ now: new Date(T0.getTime() + clock.seconds * 1000), secrets: secrets(), db })
   const job = plugin.jobs.find((j) => j.name === 'hue.poll')
   /** One poll; answers every event it sent. */
   const run = async () => {
@@ -27,7 +30,7 @@ function setup() {
   const poll = async () =>
     (await run()).filter((e) => e.topic === 'hue.motion' || e.topic === 'hue.buttonPressed')
   const sensor = (id: string): FakeSensor => {
-    const s = bridge.state.sensors[id]
+    const s = bridge.state.sensors?.[id]
     if (s === undefined) throw new Error(`no sensor ${id}`)
     return s
   }
@@ -41,7 +44,7 @@ function setup() {
     if (a === undefined) throw new Error(`no action ${name}`)
     return a
   }
-  return { bridge, run, poll, report, make, action }
+  return { bridge, clock, run, poll, report, make, action }
 }
 
 describe('the poll reads the sensors (#511)', () => {
@@ -100,18 +103,28 @@ describe('the poll reads the sensors (#511)', () => {
     expect(await poll()).toEqual([])
   })
 
-  it('updates the lights when the /sensors read fails', async () => {
-    const { bridge, run, poll, report } = setup()
+  it('updates the lights when the /sensors read fails, and sends no old news after a gap', async () => {
+    const { bridge, clock, run, poll, report } = setup()
+    expect(await poll()).toEqual([])
     bridge.sensorsDown = true
+    clock.seconds = 10
     await run()
     // A light switched on elsewhere: the next poll still sends it, with no error.
     bridge.light('2').state.on = true
+    clock.seconds = 20
     const updates = (await run()).filter((e) => e.topic === 'hue.updated')
     expect(updates.map((e) => e.payload)).toMatchObject([{ error: null, lightsOn: 3 }])
-    // Back again: the first good read only records, so nothing old is sent.
+    // Back after more than a minute: a press from during the gap is only kept.
     bridge.sensorsDown = false
-    report('11', '12:00:03', { buttonevent: 3002 })
+    report('11', '12:01:03', { buttonevent: 3002 })
+    clock.seconds = 70
     expect(await poll()).toEqual([])
+    // The next press is news again.
+    report('11', '12:01:15', { buttonevent: 4002 })
+    clock.seconds = 80
+    expect((await poll()).map((e) => e.payload)).toEqual([
+      { sensorId: '11', button: 4, at: '2026-03-01T12:01:15.000Z' },
+    ])
   })
 
   it('hue.sensors answers the motion sensors and buttons, filtered by kind', async () => {

@@ -320,7 +320,9 @@ export type SensorEvent =
  * usually shows as its release: a `ZLLSwitch` publishes once per press, on the first poll that
  * sees any code of it. A newer code continues the same press (nothing published) when the last
  * one was that button's initial press or hold repeat and the new one is its hold repeat or a
- * release; anything else is a new press. A `ZGPSwitch` sends one code per press.
+ * release; anything else is a new press. A `ZGPSwitch` sends one code per press. The bridge's
+ * time has whole seconds, so a button's other code in the same second is news too. A time that
+ * went back (the bridge's clock set) is only kept.
  */
 export function sensorStep(
   type: string,
@@ -334,11 +336,10 @@ export function sensorStep(
   const code = typeof state.buttonevent === 'number' ? state.buttonevent : null
   const seen: SensorSeen = { lastupdated: state.lastupdated, code }
   const at = bridgeTime(state.lastupdated)
-  if (before === undefined || at === null || state.lastupdated === before.lastupdated) {
-    return { seen, event: null }
-  }
+  if (before === undefined || at === null) return { seen, event: null }
   const was = bridgeTime(before.lastupdated)
-  if (was !== null && at <= was) return { seen, event: null }
+  const otherCode = sensorKind(type) === 'button' && code !== null && code !== before.code
+  if (was !== null && (at < was || (at === was && !otherCode))) return { seen, event: null }
   const iso = new Date(at).toISOString()
   if (sensorKind(type) === 'motion') {
     return { seen, event: state.presence === true ? { kind: 'motion', at: iso } : null }

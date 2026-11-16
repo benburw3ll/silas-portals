@@ -75,6 +75,8 @@ import { holds, onSince } from './schema.ts'
 
 /** A sensor's bridge id, as the v1 API numbers them. */
 const SENSOR_ID = /^\d{1,4}$/
+/** A sensor read this long after the last good one sends no news, only keeps (#511). */
+const SENSOR_GAP_MS = 60_000
 /** How long the scene list and swatches are kept before the bridge is asked again. */
 const SCENES_MS = 10 * 60_000
 /** A dashboard younger than this is answered from memory. */
@@ -172,6 +174,8 @@ export function huePlugin(opts: HueOptions = {}) {
   let sensorsFailure: string | null = null
   /** Sensors whose unknown button code was logged, once each. */
   const unknownCodes = new Set<string>()
+  /** When `/sensors` was last read (ctx.now() ms): after a longer gap, the next read only keeps. */
+  let sensorsReadAt = -Infinity
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
   const roomLocks = createLocks(bridgeFor)
@@ -180,6 +184,8 @@ export function huePlugin(opts: HueOptions = {}) {
    * The poll's sensor part (#511), after the lights and in its own try: a failed `/sensors` read
    * is logged once per kind of failure and leaves the lights and the locks as the poll left them.
    * Each sensor's news goes out as hue.motion or hue.buttonPressed, with its id, never its name.
+   * A read more than SENSOR_GAP_MS after the last good one (the PC slept, the bridge was away)
+   * only keeps what the sensors last did, as the first read after start does: no old news.
    */
   async function readSensors(ctx: PluginContext): Promise<void> {
     let list: Awaited<ReturnType<HueBridge['sensors']>>
@@ -192,6 +198,9 @@ export function huePlugin(opts: HueOptions = {}) {
       return
     }
     sensorsFailure = null
+    const now = ctx.now().getTime()
+    if (now - sensorsReadAt > SENSOR_GAP_MS) sensorsSeen.clear()
+    sensorsReadAt = now
     let motions = 0
     let presses = 0
     for (const [id, sensor] of Object.entries(list)) {
@@ -858,8 +867,9 @@ export function huePlugin(opts: HueOptions = {}) {
         timeoutMs: 60_000,
         run: async (ctx) => {
           await refresh(ctx)
-          // Only the poll reads the sensors: an action's re-read sends no sensor events.
-          await readSensors(ctx)
+          // Only the poll reads the sensors: an action's re-read sends no sensor events. Not
+          // when the lights' read just failed: the bridge is away, and a second wait helps none.
+          if (lastFailure === null) await readSensors(ctx)
         },
       }),
     ],

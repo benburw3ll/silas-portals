@@ -123,7 +123,10 @@ export function fakeBridgeState() {
   return { lights, groups, scenes, sensors }
 }
 
-export type FakeBridgeState = ReturnType<typeof fakeBridgeState>
+/** A test may leave the sensors out: the bridge then has none (#511). */
+export type FakeBridgeState = Omit<ReturnType<typeof fakeBridgeState>, 'sensors'> & {
+  sensors?: Record<string, FakeSensor>
+}
 
 export interface FakeBridge {
   state: FakeBridgeState
@@ -144,7 +147,7 @@ export interface FakeBridge {
   light(id: string): FakeLight
 }
 
-export function fakeBridge(state = fakeBridgeState()): FakeBridge {
+export function fakeBridge(state: FakeBridgeState = fakeBridgeState()): FakeBridge {
   const fb: FakeBridge = {
     state,
     calls: [],
@@ -191,7 +194,7 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
           if (fb.sensorsDown) {
             return json([{ error: { type: 901, description: 'Internal error, 500' } }])
           }
-          return json(state.sensors)
+          return json(state.sensors ?? {})
         }
         if (path === '/scenes') {
           return json(
