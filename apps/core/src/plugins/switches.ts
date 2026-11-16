@@ -1,6 +1,7 @@
 // Which portals are on in this home (#201). The owner's choices are `settings` rows (owner
 // "portals", key = the plugin's id, value { on }). A portal nobody switched is on, unless it's
-// devOnly: those are off until switched on for the home, or while SILAS_DEV_PLUGINS is set.
+// devOnly: those are off until switched on for the home, or while SILAS_DEV_PLUGINS is set; or
+// offByDefault: those are off in every home, dev ones included, until switched on.
 //
 // Core reads the switches once, as it starts, and loads only the portals that are on: an off one
 // gets no jobs, tools, commands, alerts, events, routes or widget window. A change made while
@@ -48,9 +49,12 @@ export class PortalSwitchError extends Error {
   }
 }
 
-/** Whether a portal no one has switched is on: all are, but devOnly ones only in dev. */
+/**
+ * Whether a portal no one has switched is on: all are, but devOnly ones only in dev, and
+ * offByDefault ones never (ADR-0034 decision 4).
+ */
 export const onByDefault = (def: PluginDef, devPlugins: boolean): boolean =>
-  def.manifest.devOnly !== true || devPlugins
+  def.manifest.offByDefault !== true && (def.manifest.devOnly !== true || devPlugins)
 
 /**
  * The owner's choices by plugin id. None before core's first start has made the settings table,
