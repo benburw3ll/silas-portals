@@ -1,5 +1,5 @@
-// Three pages: hub.html (the hub window), widget.html#/<plugin> (every widget window) and
-// scene.html (the desktop scene's window, ADR-0030). In the
+// Four pages: hub.html (the hub window), widget.html#/<plugin> (every widget window), bar.html
+// (the command bar, #504) and scene.html (the desktop scene's window, ADR-0030). In the
 // app the shell injects window.__WB__ (core's address and the window's token) before any script
 // runs. In dev there is no shell, so /__wb/boot serves the same from the dev core's core.json
 // and SILAS_BOOTSTRAP_TOKEN; see README.md.
@@ -64,6 +64,7 @@ export default defineConfig({
         hub: join(import.meta.dirname, 'hub.html'),
         widget: join(import.meta.dirname, 'widget.html'),
         scene: join(import.meta.dirname, 'scene.html'),
+        bar: join(import.meta.dirname, 'bar.html'),
       },
     },
   },
