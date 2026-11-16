@@ -102,6 +102,10 @@ function paramLabels(input: unknown, spec: AutomationSpec): string[] {
 export function summarize(spec: AutomationSpec, targets: Targets): string {
   const conditions = spec.conditions.map((c) => condition(c, spec))
   const actions = spec.actions.map((a) => {
+    if ('nudge' in a) {
+      const title = targets.nudge(a.nudge.name)?.title
+      return `start the nudge ${title === undefined ? a.nudge.name : `"${title}"`}`
+    }
     if (!('call' in a)) return 'send an alert'
     const label = targets.action(a.call)?.contract.label
     const params = paramLabels(a.input, spec)

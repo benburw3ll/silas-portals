@@ -46,12 +46,15 @@ import { targetsFor } from '../catalog/targets.ts'
 import type { Delivery } from '../events/delivery.ts'
 import { LATE_AFTER_MS } from '../jobs/scheduler.ts'
 import type { Logger } from '../log.ts'
+import type { NudgeEngine } from '../nudges/engine.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
+import { dayKey } from '../time.ts'
 import {
   AutomationError,
   effectiveParams,
   fillInput,
+  foreignNudges,
   keptParams,
   loopWarnings,
   refusedAction,
@@ -78,6 +81,19 @@ import { conditionsHold, nextTime, readCondition, type Latest, type Situation } 
 export const MAX_CALLS_PER_MINUTE = 30
 /** Loop stops in an hour that switch an automation off (#158). */
 export const LOOP_STRIKES = 3
+
+/** What a `nudge` action (#525) needs of the nudge engine. */
+export type AutomationNudges = Pick<NudgeEngine, 'startRun' | 'switchedOn'>
+
+/**
+ * The nudge action's outcomes that fail the run: a nudge that is off, unknown here, or refused.
+ * `running`, `ended` and `dodged` don't: the day's run is already there.
+ */
+const NUDGE_FAILS: ReadonlySet<string> = new Set(['nudge_off', 'nudge_unknown', 'nudge_failed'])
+
+/** An action as the run log names it: the call's or the nudge's name, or "alert". */
+const actionName = (a: Spec['actions'][number]): string =>
+  'call' in a ? a.call : 'nudge' in a ? a.nudge.name : 'alert'
 const HOUR_MS = 3_600_000
 const MINUTE_MS = 60_000
 
@@ -146,6 +162,8 @@ export interface DryRun {
         automatable: boolean
       }
     | { at: string; alert: string }
+    /** A nudge to start (#525): whether a running portal declares it, and whether it is on. */
+    | { at: string; nudge: string; known: boolean; on: boolean }
   )[]
   verdict: { fires: boolean; reason?: string; warnings: string[] }
 }
@@ -243,6 +261,7 @@ export class AutomationEngine {
   readonly #store: AutomationStore
   readonly #registry: PluginRegistry
   readonly #host: Pick<PluginHost, 'call'>
+  readonly #nudges: () => AutomationNudges | undefined
   readonly #alerts: AlertService
   readonly #bus: EventBus
   readonly #profile: () => OwnerProfile
@@ -284,6 +303,8 @@ export class AutomationEngine {
     db: Db
     registry: PluginRegistry
     host: Pick<PluginHost, 'call'>
+    /** The nudge engine (#525), made after this one; a `nudge` action fails without it. */
+    nudges?: () => AutomationNudges | undefined
     alerts: AlertService
     bus: EventBus
     profile: () => OwnerProfile
@@ -293,6 +314,7 @@ export class AutomationEngine {
     this.#store = new AutomationStore(deps.db)
     this.#registry = deps.registry
     this.#host = deps.host
+    this.#nudges = deps.nudges ?? (() => undefined)
     this.#alerts = deps.alerts
     this.#bus = deps.bus
     this.#profile = deps.profile
@@ -325,7 +347,10 @@ export class AutomationEngine {
       shipped.add(def.id)
       const row = rows.get(def.id)
       const { missing } = effectiveParams(def.spec, row?.params ?? {})
-      const problems = specProblems(def.spec, effectiveParams(def.spec, {}).values, this.targets)
+      const problems = [
+        ...specProblems(def.spec, effectiveParams(def.spec, {}).values, this.targets),
+        ...foreignNudges(def.spec, pluginId),
+      ]
       if (problems.length > 0) {
         this.#log.warn({ automation: def.id, problems }, 'a default automation can not run here')
       }
@@ -402,6 +427,7 @@ export class AutomationEngine {
       row.owner === 'core' || this.#registry.plugins.some((p) => p.manifest.id === row.owner)
     if (!portal) problems.push(`owner: the "${row.owner}" portal is off`)
     problems.push(...specProblems(row.spec, values, this.targets))
+    problems.push(...foreignNudges(row.spec, row.owner))
     return { spec: row.spec, values, problems }
   }
 
@@ -845,9 +871,22 @@ export class AutomationEngine {
       const a0 = performance.now()
       const ms = () => Math.round(performance.now() - a0)
       if (this.#stop.signal.aborted) {
-        done.push({ name: 'call' in action ? action.call : 'alert', outcome: 'aborted', ms: 0 })
+        done.push({ name: actionName(action), outcome: 'aborted', ms: 0 })
         outcome = 'failed'
         break
+      }
+      if ('nudge' in action) {
+        const result = await this.#startNudge(action.nudge, id, now, cause)
+        done.push({ name: action.nudge.name, outcome: result, ms: ms() })
+        if (NUDGE_FAILS.has(result)) {
+          this.#log.warn(
+            { automation: id, step: i, nudge: action.nudge.name, error: result },
+            'automation nudge refused; the run stops',
+          )
+          outcome = 'failed'
+          break
+        }
+        continue
       }
       if ('alert' in action) {
         try {
@@ -914,6 +953,35 @@ export class AutomationEngine {
       outcome,
       actions: done,
     })
+  }
+
+  /**
+   * A `nudge` action (#525): starts the nudge through the nudge engine, as this automation, in
+   * the run's chain, only when the owner switched it on. Answers the run log's outcome: `ok` once
+   * started (held or not), the engine's reason when it didn't start, `nudge_failed` when it threw.
+   */
+  async #startNudge(
+    a: { name: string; key?: string | undefined },
+    id: string,
+    now: Date,
+    cause: Cause,
+  ): Promise<string> {
+    const engine = this.#nudges()
+    if (engine === undefined) return 'nudge_failed'
+    const key = a.key ?? `${id}:${dayKey(now, this.#profile().timeZone)}`
+    try {
+      const answer = await engine.startRun(a.name, key, { automation: id }, cause)
+      if (answer.started) return 'ok'
+      return answer.reason === 'off' || answer.reason === 'unknown'
+        ? `nudge_${answer.reason}`
+        : answer.reason
+    } catch (err) {
+      this.#log.warn(
+        { automation: id, nudge: a.name, error: (err as Error).name },
+        "automation couldn't start a nudge",
+      )
+      return 'nudge_failed'
+    }
   }
 
   /** One automation's newest runs first (#158). */
@@ -1032,6 +1100,11 @@ export class AutomationEngine {
     const actions: DryRun['actions'] = spec.actions.map((a, i) => {
       const where = `actions.${String(i)}`
       if ('alert' in a) return { at: where, alert: a.alert.text }
+      if ('nudge' in a) {
+        const { name } = a.nudge
+        const known = this.targets.nudge(name) !== undefined
+        return { at: where, nudge: name, known, on: this.#nudges()?.switchedOn(name) ?? false }
+      }
       const action = this.#registry.action(a.call)
       const filled = fillInput(a.input, spec, values)
       const parsed =
@@ -1070,6 +1143,10 @@ export class AutomationEngine {
     if (reason === undefined) {
       const bad = actions.find((a) => 'call' in a && (!a.fits || !a.loaded || !a.automatable))
       if (bad !== undefined) reason = `${bad.at} can't run`
+    }
+    if (reason === undefined) {
+      const off = actions.find((a) => 'nudge' in a && !(a.known && a.on))
+      if (off !== undefined) reason = `${off.at} can't run: its nudge isn't switched on`
     }
     return {
       id: row?.id ?? null,

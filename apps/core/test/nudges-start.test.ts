@@ -1,6 +1,6 @@
-// A nudge started by a portal's code (#525, ADR-0033) on a fake clock: it climbs its ladder as a
-// timed run does, one run per key, only the portal's own nudges, only switched on, and quiet
-// hours and the budget hold it back. Synthetic portals, keys and times only.
+// A nudge started by a portal's code or an owner's automation (#525, ADR-0033) on a fake clock: it
+// climbs its ladder as a timed run does, one run per key, only the portal's own nudges, only
+// switched on, and quiet hours and the budget hold it back. Synthetic portals, keys and times only.
 import {
   defineEvent,
   defineManifest,
@@ -58,8 +58,11 @@ const zorbulon = portal(
 )
 const glim = portal('glim', [nudge('glim.blink')])
 
-async function setup(settings: NudgeSettingsPatch = {}): Promise<TestApp> {
-  const t = await testApp({ plugins: [zorbulon, glim], nudges: true, now: () => clock })
+async function setup(
+  settings: NudgeSettingsPatch = {},
+  opts: { automations?: boolean } = {},
+): Promise<TestApp> {
+  const t = await testApp({ plugins: [zorbulon, glim], nudges: true, now: () => clock, ...opts })
   await t.telegramStore.update({ mode: 'on', chatId: 7 })
   await t.nudgeSettings?.update(settings, stepActionFits(t.host), clock)
   await t.masters.update(zorbulon, {
@@ -154,5 +157,45 @@ describe('ctx.nudges.start', () => {
       .where(eq(nudgeOutcomes.name, 'zorbulon.stand'))
     expect(tracked).toMatchObject({ day: DAY, held: 'budget', outcome: null, steps: 0 })
     expect(sent(budget)).toHaveLength(1)
+  })
+})
+
+describe("an automation's nudge action", () => {
+  it('starts a switched-on nudge once a day, and fails the run for one that is off', async () => {
+    const t = await setup({}, { automations: true })
+    const make = async (slug: string, name: string) =>
+      (
+        await t.automations?.create({
+          slug,
+          title: 'Zorb start',
+          on: true,
+          spec: {
+            trigger: { event: ding.topic },
+            actions: [{ nudge: { name } }],
+            cooldownSeconds: 0,
+          },
+        })
+      )?.id ?? ''
+    const on = await make('zorbOn', 'zorbulon.stand')
+    const off = await make('zorbOff', 'glim.blink')
+    for (let i = 0; i < 2; i++) {
+      t.bus.publish(ding.topic, {}, { retain: false })
+      await t.delivery?.idle()
+      await t.automations?.idle()
+    }
+    // One run for the day, keyed by the automation's id and the day; the second answered running.
+    expect(await runs(t)).toMatchObject([
+      { name: 'zorbulon.stand', key: `${on}:${DAY}`, state: 'open' },
+    ])
+    const log = async (id: string) =>
+      (await t.automations?.runs(id))?.map((r) => [
+        r.outcome,
+        r.actions.map((a) => `${a.name} ${a.outcome}`),
+      ])
+    expect(await log(on)).toEqual([
+      ['done', ['zorbulon.stand running']],
+      ['done', ['zorbulon.stand ok']],
+    ])
+    expect((await log(off))?.[0]).toEqual(['failed', ['glim.blink nudge_off']])
   })
 })

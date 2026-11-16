@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import { ALERT_BUTTON_ID } from './alert.ts'
 import { assertQualifiedName, MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
+import { MAX_NUDGE_KEY_CHARS } from './nudge.ts'
 
 /** A time of day, 24-hour "HH:MM", read in the owner's time zone. */
 export const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -123,6 +124,13 @@ const Input = z
     `must be at most ${String(MAX_AUTOMATION_INPUT_CHARS)} characters as JSON`,
   )
 
+/** A nudge action's own key: 1 to MAX_NUDGE_KEY_CHARS characters, never a bare day. */
+const NudgeKey = z
+  .string()
+  .min(1)
+  .max(MAX_NUDGE_KEY_CHARS)
+  .refine((k) => !/^\d{4}-\d{2}-\d{2}$/.test(k), "can't be a bare day, a timed run's key")
+
 /** In order; the first that fails stops the rest. */
 export const AutomationAction = z.union([
   /**
@@ -137,6 +145,12 @@ export const AutomationAction = z.union([
   z.strictObject({
     alert: z.strictObject({ text: z.string().trim().min(1).max(MAX_AUTOMATION_ALERT_CHARS) }),
   }),
+  /**
+   * Starts any portal's nudge (#525), only one the owner switched on; one off fails the run. One
+   * run per nudge, key and owner day: the key defaults to the automation's id and the day, so an
+   * automation that fires twice a day starts one run.
+   */
+  z.strictObject({ nudge: z.strictObject({ name: Name, key: NudgeKey.optional() }) }),
 ])
 export type AutomationAction = z.output<typeof AutomationAction>
 
@@ -461,6 +475,17 @@ export const AUTOMATION_KINDS = {
       description: "A core alert with fixed text: it never holds a payload's values.",
       fields: { alert: field('{ text: string }', 'The text, at most 500 characters.') },
       example: { alert: { text: 'It happened.' } },
+    },
+    {
+      kind: 'nudge',
+      description: "Starts a portal's nudge, only one the owner switched on.",
+      fields: {
+        nudge: field(
+          '{ name: name, key?: string }',
+          'The nudge, "<portal>.<name>"; the key (1 to 64 characters) is the automation id and the day by default.',
+        ),
+      },
+      example: { nudge: { name: 'example.due' } },
     },
   ],
   params: [

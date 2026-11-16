@@ -136,8 +136,10 @@ export function formatDryRun(d: DryRun): string[] {
     ...d.actions.map((a) =>
       'alert' in a
         ? `  ${a.at}: alert`
-        : `  ${a.at}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
-          `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
+        : 'nudge' in a
+          ? `  ${a.at}: nudge ${a.nudge}, ${!a.known ? 'not declared here' : a.on ? 'on' : 'off'}`
+          : `  ${a.at}: ${a.call} ${show(a.input)}; ${a.fits ? 'fits' : `doesn't fit (${a.issues.join('; ')})`}, ` +
+            `${a.loaded ? 'loaded' : 'not loaded'}, ${a.automatable ? 'may be automated' : 'may not be automated'}`,
     ),
   ]
 }

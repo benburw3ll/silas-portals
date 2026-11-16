@@ -548,8 +548,11 @@ export const ProposalsView = z.object({
 /** What PATCH /v1/proposals/<id> and the approve and reject routes answer. */
 export const ProposalAnswer = z.object({ proposal: ProposalView })
 
-/** One of an automation's params, as its spec defines it (packages/sdk's `AutomationParam`). */
-export const AutomationParamDef = z.object({
+/**
+ * One of an automation's params, as its spec defines it (packages/sdk's `AutomationParam`). Loose,
+ * so a spec sent back whole (the nudge picker's PATCH { spec }, #525) keeps its other fields.
+ */
+export const AutomationParamDef = z.looseObject({
   type: z.enum(['number', 'boolean', 'time', 'choice']),
   label: z.string(),
   min: z.number().optional(),
@@ -581,6 +584,8 @@ export const AutomationView = z.object({
     .looseObject({
       trigger: z.record(z.string(), z.unknown()),
       conditions: z.array(z.record(z.string(), z.unknown())).optional(),
+      /** Each action as stored: a call, an alert or a nudge to start (#525). */
+      actions: z.array(z.record(z.string(), z.unknown())).optional(),
       params: z.record(z.string(), AutomationParamDef),
     })
     .nullable(),

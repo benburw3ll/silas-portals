@@ -66,6 +66,7 @@ function conditionWords(c: Spec['conditions'][number], values: Values): string {
 
 function actionWords(a: Spec['actions'][number], values: Values): string {
   if ('alert' in a) return `an alert ${JSON.stringify(a.alert.text)}`
+  if ('nudge' in a) return `start the nudge ${a.nudge.name}`
   const input = Object.entries(a.input)
     .map(([k, v]) => `${k} ${valueText(v, values)}`)
     .join(', ')

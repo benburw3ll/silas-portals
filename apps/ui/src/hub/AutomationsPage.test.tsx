@@ -65,6 +65,25 @@ function fakeCore(automations: AutomationView[], opts: { refuse?: boolean } = {}
         }),
       )
     }
+    if (path === '/v1/nudges') {
+      const lock = { on: false, room: null }
+      const nudge = (name: string, title: string, on: boolean) => ({
+        ...{ name, title, portal: 'zorbulon', on, share: null, lock, lockStep: false },
+        ...{ next: null, nextStart: null },
+      })
+      const settings = {
+        ...{ quietHours: null, daily: 5, perPortal: 2, snoozeMinutes: 30, cueOn: false },
+        ...{ cueAction: 'zorbulon.cue', cueRoom: null, lockAction: 'zorbulon.lock' },
+        ...{ unlockAction: 'zorbulon.unlock', unlockAllAction: 'zorbulon.unlockAll' },
+        ...{ fadeMinutes: 10, colour: '#ff0000' },
+      }
+      const nudges = [
+        nudge('zorbulon.water', 'Water', true),
+        nudge('zorbulon.stand', 'Stand', true),
+        nudge('zorbulon.nap', 'Nap', false),
+      ]
+      return Promise.resolve(json({ nudges, settings }))
+    }
     if (path === '/v1/actions/zorbulon.rooms' && method === 'POST') {
       return Promise.resolve(
         json({
@@ -216,6 +235,40 @@ describe('the Automations page', () => {
       expect(core.sent('PATCH').map((c) => c.body)).toEqual([{ params: { room: 'r2' } }])
     })
     expect(await screen.findByText('Saved')).toBeTruthy()
+  })
+
+  it("offers the switched-on nudges for a nudge action and saves the owner's pick", async () => {
+    // The spec goes back whole: a param's default and the other actions stay as they were.
+    const params = { when: { type: 'time', label: 'When', default: '07:00' } } as const
+    const alert = { alert: { text: 'Zorb.' } }
+    const core = show([
+      auto({
+        ...{ n: 2, id: 'core.zorb', owner: 'core', source: 'owner', title: 'My zorb' },
+        spec: {
+          trigger: { event: 'zorbulon.rang' },
+          conditions: [],
+          actions: [alert, { nudge: { name: 'zorbulon.water' } }],
+          params,
+        },
+      }),
+    ])
+    await open('My zorb')
+    const pick = await screen.findByRole('combobox', { name: 'Starts the nudge' })
+    await screen.findByRole('option', { name: 'Stand' })
+    expect(screen.queryByRole('option', { name: /Nap/ })).toBeNull()
+    fireEvent.change(pick, { target: { value: 'zorbulon.stand' } })
+    await waitFor(() => {
+      expect(core.sent('PATCH').map((c) => c.body)).toEqual([
+        {
+          spec: {
+            trigger: { event: 'zorbulon.rang' },
+            conditions: [],
+            actions: [alert, { nudge: { name: 'zorbulon.stand' } }],
+            params,
+          },
+        },
+      ])
+    })
   })
 
   it('shows the dry run after the click, and the run log only on demand', async () => {

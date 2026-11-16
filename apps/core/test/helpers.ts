@@ -412,6 +412,7 @@ export async function testApp(
       db,
       registry,
       host,
+      nudges: () => nudges,
       alerts,
       bus,
       profile: () => profile.get(),

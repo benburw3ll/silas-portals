@@ -4,9 +4,13 @@
 import type { AlertDef } from '@silas/sdk'
 import { refusedAction, type Targets } from '../automations/checks.ts'
 import { coreEvent } from '../events/core-events.ts'
+import { declaredNudges } from '../nudges/engine.ts'
 import type { PluginRegistry } from '../plugins/registry.ts'
 
-/** The running portals' events (aliases resolved) and core's, their actions, and the alerts. */
+/**
+ * The running portals' events (aliases resolved) and core's, their actions, the alerts and the
+ * nudges (#525).
+ */
 export function targetsFor(
   registry: PluginRegistry,
   alerts: { def(name: string): AlertDef | undefined },
@@ -15,6 +19,7 @@ export function targetsFor(
     event: (topic) => registry.event(registry.resolveTopic(topic)) ?? coreEvent(topic),
     action: (name) => registry.action(name),
     alert: (name) => alerts.def(name),
+    nudge: (name) => declaredNudges(registry.plugins).get(name)?.nudge,
   }
 }
 

@@ -219,6 +219,12 @@ export class NudgeEngine {
     return this.#masters.values(d.plugin.manifest.id).nudges[d.nudge.name] ?? nudgeOff()
   }
 
+  /** Whether a running portal declares this nudge and the owner has it on (#525: a dry run). */
+  switchedOn(name: string): boolean {
+    const d = this.#declared().get(name)
+    return d !== undefined && this.#values(d).on
+  }
+
   /** Follows every nudge's `resolveOn` event. A clean stop ends no nudge. */
   start(): void {
     const topics = [...this.#declared().values()].flatMap((d) => d.nudge.resolveOn?.topic ?? [])
