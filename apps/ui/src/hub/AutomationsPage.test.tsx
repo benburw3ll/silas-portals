@@ -238,14 +238,17 @@ describe('the Automations page', () => {
   })
 
   it("offers the switched-on nudges for a nudge action and saves the owner's pick", async () => {
+    // The spec goes back whole: a param's default and the other actions stay as they were.
+    const params = { when: { type: 'time', label: 'When', default: '07:00' } } as const
+    const alert = { alert: { text: 'Zorb.' } }
     const core = show([
       auto({
         ...{ n: 2, id: 'core.zorb', owner: 'core', source: 'owner', title: 'My zorb' },
         spec: {
           trigger: { event: 'zorbulon.rang' },
           conditions: [],
-          actions: [{ nudge: { name: 'zorbulon.water' } }],
-          params: {},
+          actions: [alert, { nudge: { name: 'zorbulon.water' } }],
+          params,
         },
       }),
     ])
@@ -260,8 +263,8 @@ describe('the Automations page', () => {
           spec: {
             trigger: { event: 'zorbulon.rang' },
             conditions: [],
-            actions: [{ nudge: { name: 'zorbulon.stand' } }],
-            params: {},
+            actions: [alert, { nudge: { name: 'zorbulon.stand' } }],
+            params,
           },
         },
       ])

@@ -138,6 +138,19 @@ const payloadSchema = (event: EventContract): JsonSchema =>
   z.toJSONSchema(event.payload, { io: 'output', reused: 'inline' })
 
 /**
+ * A portal's default starts only its own nudges (#525), as the portal's code does: one naming
+ * another portal's never runs. The owner's own (`core`) may start any switched-on nudge.
+ */
+export function foreignNudges(spec: AutomationSpec, owner: string): string[] {
+  if (owner === 'core') return []
+  return spec.actions.flatMap((a, i) =>
+    'nudge' in a && ownerOf(a.nudge.name) !== owner
+      ? [`actions.${String(i)}.nudge.name: "${a.nudge.name}" isn't the "${owner}" portal's own`]
+      : [],
+  )
+}
+
+/**
  * Warnings that don't stop a save (#158): a call to an action of the portal whose event triggers
  * the automation may trigger it again. The loop guard and the rate limits stop such a loop; the
  * owner is told here and in the dry run.

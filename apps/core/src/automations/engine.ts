@@ -54,6 +54,7 @@ import {
   AutomationError,
   effectiveParams,
   fillInput,
+  foreignNudges,
   keptParams,
   loopWarnings,
   refusedAction,
@@ -346,7 +347,10 @@ export class AutomationEngine {
       shipped.add(def.id)
       const row = rows.get(def.id)
       const { missing } = effectiveParams(def.spec, row?.params ?? {})
-      const problems = specProblems(def.spec, effectiveParams(def.spec, {}).values, this.targets)
+      const problems = [
+        ...specProblems(def.spec, effectiveParams(def.spec, {}).values, this.targets),
+        ...foreignNudges(def.spec, pluginId),
+      ]
       if (problems.length > 0) {
         this.#log.warn({ automation: def.id, problems }, 'a default automation can not run here')
       }
@@ -423,6 +427,7 @@ export class AutomationEngine {
       row.owner === 'core' || this.#registry.plugins.some((p) => p.manifest.id === row.owner)
     if (!portal) problems.push(`owner: the "${row.owner}" portal is off`)
     problems.push(...specProblems(row.spec, values, this.targets))
+    problems.push(...foreignNudges(row.spec, row.owner))
     return { spec: row.spec, values, problems }
   }
 
@@ -962,7 +967,7 @@ export class AutomationEngine {
     cause: Cause,
   ): Promise<string> {
     const engine = this.#nudges()
-    if (engine === undefined) return 'nudge_off'
+    if (engine === undefined) return 'nudge_failed'
     const key = a.key ?? `${id}:${dayKey(now, this.#profile().timeZone)}`
     try {
       const answer = await engine.startRun(a.name, key, { automation: id }, cause)

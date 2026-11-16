@@ -266,7 +266,9 @@ function RunHistory({ id }: { id: string }) {
     <ul className={own.runs} aria-label="Run history">
       {runs.data.runs.slice(0, RUNS_SHOWN).map((r, i) => {
         const o = OUTCOME[r.outcome]
-        const failed = r.actions.find((x) => x.outcome !== 'done' && x.outcome !== 'ok')
+        // A run stops at the action that failed, so it is the last (a nudge's `running` before
+        // it is no failure, #525).
+        const failed = r.actions.at(-1)
         const why =
           OUTCOME_REASON[r.outcome] ??
           (r.outcome === 'failed' && failed !== undefined ? `${failed.name} ${failed.outcome}` : '')
