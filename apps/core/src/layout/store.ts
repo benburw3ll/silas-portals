@@ -18,11 +18,18 @@ import {
   Coordinate,
   DEFAULT_COMPACT,
   DEFAULT_DOCK,
+  DEFAULT_HOTKEYS,
   DEFAULT_SCENE,
   Dock,
   Focus,
   FocusOpen,
   Gate,
+  HotkeyKeys,
+  type Hotkeys,
+  HotkeysPatch,
+  HotkeysReport,
+  HotkeyState,
+  type HotkeyStatus,
   Key,
   MAX_WIDGETS,
   Monitors,
@@ -73,6 +80,8 @@ type SettingKey =
   | 'scene.belt'
   | 'scene.slots'
   | 'scene.focus'
+  | 'hotkeys'
+  | 'hotkeys.status'
 
 /** A PATCH of a scene part: the fields given replace the saved ones, the rest stay. */
 export const GatePatch = Gate.partial()
@@ -202,6 +211,20 @@ const readSlots = (raw: unknown): Slots => {
 const readFocus = (raw: unknown): Focus => ({
   open: field(FocusOpen, fields(raw).open, DEFAULT_SCENE.focus.open),
 })
+
+// The hotkeys (#504), field by field too: a key a later build adds reads as its default here.
+const readHotkeys = (raw: unknown): Hotkeys => ({
+  bar: field(HotkeyKeys, fields(raw).bar, DEFAULT_HOTKEYS.bar),
+})
+
+const readHotkeyStatus = (raw: unknown): HotkeyStatus => {
+  const row = fields(raw)
+  return {
+    bar: field(HotkeyState.nullable(), row.bar, null),
+    toggle: field(HotkeyState.nullable(), row.toggle, null),
+    updatedAt: field(z.string().nullable(), row.updatedAt, null),
+  }
+}
 
 export class LayoutStore {
   readonly #db: Db
@@ -493,6 +516,44 @@ export class LayoutStore {
     return this.#run((tx) => {
       const value = check(Focus, focus)
       writeSync(tx, 'scene.focus', value, at.toISOString())
+      return value
+    })
+  }
+
+  /** The command bar's keys (#504); Super+Shift+Space until the owner picks others. */
+  hotkeys(): Promise<Hotkeys> {
+    return this.#run((tx) => readHotkeys(readSync(tx, 'hotkeys')))
+  }
+
+  /** What the shell last reported about each hotkey. */
+  hotkeyStatus(): Promise<HotkeyStatus> {
+    return this.#run((tx) => readHotkeyStatus(readSync(tx, 'hotkeys.status')))
+  }
+
+  /**
+   * Merges the keys given into the saved ones, refusing what the shell couldn't parse. New keys
+   * for the bar make its last report unknown, in the same transaction, until the shell reports.
+   */
+  setHotkeys(patch: unknown, at = new Date()): Promise<Hotkeys> {
+    return this.#run((tx) => {
+      const p = check(HotkeysPatch, patch)
+      const current = readHotkeys(readSync(tx, 'hotkeys'))
+      const value: Hotkeys = { bar: p.bar ?? current.bar }
+      const updatedAt = at.toISOString()
+      writeSync(tx, 'hotkeys', value, updatedAt)
+      if (value.bar !== current.bar) {
+        const status = readHotkeyStatus(readSync(tx, 'hotkeys.status'))
+        writeSync(tx, 'hotkeys.status', { ...status, bar: null }, updatedAt)
+      }
+      return value
+    })
+  }
+
+  /** The shell's report: whether each hotkey registered, or another app holds it. */
+  setHotkeyStatus(report: unknown, at = new Date()): Promise<HotkeyStatus> {
+    return this.#run((tx) => {
+      const value = { ...check(HotkeysReport, report), updatedAt: at.toISOString() }
+      writeSync(tx, 'hotkeys.status', value, value.updatedAt)
       return value
     })
   }

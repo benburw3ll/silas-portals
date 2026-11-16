@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { hasScope } from '../src/auth/scopes.ts'
 import { TokenRegistry, TOKEN_PREFIX } from '../src/auth/tokens.ts'
+import { listenedTopics, topicScope } from '../src/http/routes/events.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { randomToken, testApp, type TestApp } from './helpers.ts'
 
@@ -17,6 +18,34 @@ describe('hasScope', () => {
     expect(hasScope(['plugin:usage'], 'plugin:hue')).toBe(false)
     expect(hasScope(['plugin:usage'], 'admin')).toBe(false)
     expect(hasScope([], 'plugin:usage')).toBe(false)
+  })
+
+  it('matches the command bar\'s "commands" exactly, never by a wildcard (#504)', () => {
+    expect(hasScope(['commands'], 'commands')).toBe(true)
+    expect(hasScope(['admin'], 'commands')).toBe(true)
+    for (const other of ['plugin:*', 'plugin:example', 'scene', 'catalog']) {
+      expect(hasScope([other], 'commands'), other).toBe(false)
+    }
+    for (const needed of ['admin', 'plugin:example', 'scene', 'catalog']) {
+      expect(hasScope(['commands'], needed), needed).toBe(false)
+    }
+  })
+})
+
+describe('a commands token (#504)', () => {
+  it('may subscribe to no event and call no action', async () => {
+    const bar = (await t.tokens.create('bar', ['commands'])).token
+    // /v1/events refuses each topic it isn't granted: none is, and it listens to nothing.
+    expect(listenedTopics(['commands'], t.host.registry).size).toBe(0)
+    expect(hasScope(['commands'], topicScope('example.heartbeat'))).toBe(false)
+    expect(hasScope(['commands'], topicScope('*'))).toBe(false)
+    const listed = await t.call('GET', '/v1/actions', { token: bar })
+    expect(await listed.json()).toEqual({ actions: [] })
+    for (const name of ['example.ping', 'assistant.ask', 'assistant.reset']) {
+      const res = await t.call('POST', `/v1/actions/${name}`, { token: bar, body: {} })
+      expect(res.status, name).toBe(403)
+    }
+    expect((await t.call('GET', '/v1/layout', { token: bar })).status).toBe(403)
   })
 })
 

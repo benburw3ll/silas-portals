@@ -13,6 +13,12 @@ export const CATALOG = 'catalog'
  */
 export const SCENE = 'scene'
 
+/**
+ * The command bar's window (#504): GET /v1/commands, POST /v1/commands/run and
+ * POST /v1/commands/ask, and nothing else. It has no colon, so no wildcard grants it.
+ */
+export const COMMANDS = 'commands'
+
 export const Scope = z
   .string()
   .regex(/^(admin|[a-z][a-z0-9-]*(:([a-z0-9][a-z0-9.-]*|\*))*)$/, 'invalid scope')

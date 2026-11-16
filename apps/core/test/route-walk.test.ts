@@ -118,3 +118,31 @@ describe('the scene token (#387, ADR-0030)', () => {
     expect(await send('PATCH', '/v1/layout/scene/gate', t.admin)).toBe(200)
   })
 })
+
+describe('the commands token (#504)', () => {
+  const BAR = ['GET /v1/commands', 'POST /v1/commands/run', 'POST /v1/commands/ask']
+
+  it('reaches the three /v1/commands routes and is refused everywhere else', async () => {
+    const bar = (await t.tokens.create('bar', ['commands'])).token
+    const wrong: string[] = []
+    for (const { method, path, key } of walked) {
+      const status = await send(method, path, bar)
+      // The three answer (an empty body is a 400 to the two POSTs); the rest refuse it.
+      const ok = BAR.includes(key) ? status !== 403 : status === (TOKEN_ONLY[key]?.status ?? 403)
+      if (!ok) wrong.push(`${key} -> ${String(status)}`)
+    }
+    expect(wrong).toEqual([])
+    expect(walked.map((r) => r.key)).toEqual(expect.arrayContaining(BAR))
+  })
+
+  it('is the only narrow scope /v1/commands lets in', async () => {
+    const scene = (await t.tokens.create('scene', ['scene'])).token
+    const widget = (await t.tokens.create('example', ['plugin:example'])).token
+    for (const tok of [scene, widget]) {
+      for (const key of BAR) {
+        const [method = '', path = ''] = key.split(' ')
+        expect(await send(method, path, tok), key).toBe(403)
+      }
+    }
+  })
+})

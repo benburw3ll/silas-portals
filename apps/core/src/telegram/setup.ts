@@ -12,7 +12,7 @@ import type { Scrubber } from '../secrets/scrubber.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import type { AutomationsDoor } from './automations.ts'
 import { TELEGRAM_KEY_SECRETS, telegramClient, type TelegramClient } from './client.ts'
-import { PluginCommands } from './commands.ts'
+import type { PluginCommands } from './commands.ts'
 import { TelegramDispatch, type AlertButtons } from './dispatch.ts'
 import { FakeTelegramClient } from './fake-client.ts'
 import { TelegramJournal } from './journal.ts'
@@ -41,6 +41,8 @@ export function createTelegram(deps: {
   log: Logger
   /** The plugins, whose Telegram commands core answers (ADR-0014). */
   host: PluginHost
+  /** The plugins' commands, built once by core and shared with the command bar (#504). */
+  commands: PluginCommands
   /** A client a test drives; otherwise the config decides. */
   client?: TelegramClient
   /** The state store, shared with the alerts; a new one when not given. */
@@ -98,7 +100,7 @@ export function createTelegram(deps: {
       client,
       assistant: deps.assistant,
       log: deps.log,
-      commands: new PluginCommands(deps.host, deps.log),
+      commands: deps.commands,
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
       ...(deps.daily === undefined ? {} : { daily: deps.daily }),
       ...(deps.automations === undefined ? {} : { automations: deps.automations }),

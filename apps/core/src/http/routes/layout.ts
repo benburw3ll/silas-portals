@@ -9,6 +9,7 @@ import {
   CompactValue,
   DEFAULT_CLUSTERS,
   Dock,
+  HotkeysReport,
   MAX_WIDGETS,
   MonitorsReport,
   ScenePart,
@@ -103,8 +104,29 @@ export function layoutRoutes(
       compact: await store.compact(),
       // #387: the desktop scene, as GET /scene answers it, with which slots hold a card (ADR-0032).
       scene: await sceneWithCards(),
+      // #504: the command bar's keys, and whether the shell could register each hotkey.
+      hotkeys: await store.hotkeys(),
+      hotkeyStatus: await store.hotkeyStatus(),
     }),
   )
+
+  // #504: the owner's keys for the command bar (the hub), and the shell's report of each hotkey.
+  r.patch('/hotkeys', async (c) => {
+    try {
+      return c.json({ hotkeys: await store.setHotkeys(await c.req.json().catch(() => null)) })
+    } catch (err) {
+      if (err instanceof LayoutError) {
+        return c.json({ error: 'invalid_request', issues: [{ message: err.message }] }, 400)
+      }
+      throw err
+    }
+  })
+
+  r.put('/hotkeys/status', async (c) => {
+    const body = HotkeysReport.safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
+    return c.json({ status: await store.setHotkeyStatus(body.data) })
+  })
 
   /**
    * The scene plus `cards`: per slot on the rail, whether its chosen view is a `card` a portal

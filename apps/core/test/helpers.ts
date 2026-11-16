@@ -54,6 +54,7 @@ import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
+import { PluginCommands } from '../src/telegram/commands.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import type { TelegramService } from '../src/telegram/service.ts'
 import { createTelegram } from '../src/telegram/setup.ts'
@@ -422,6 +423,8 @@ export async function testApp(
     )
   }
   const layout = new LayoutStore(db)
+  // One for the bot and the command bar, as core builds it (#504).
+  const commands = new PluginCommands(host, log)
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
     db,
@@ -430,6 +433,7 @@ export async function testApp(
     assistant,
     log,
     host,
+    commands,
     client: fakeTelegram,
     store: telegramStore,
     alerts,
@@ -453,6 +457,7 @@ export async function testApp(
     profile,
     layout,
     assistant,
+    commands,
     telegram,
     alerts,
     masters,

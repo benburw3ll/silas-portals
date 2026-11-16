@@ -21,6 +21,7 @@ import { AssistantStore } from './assistant/store.ts'
 import { registerRuleChange } from './assistant/rule-change.ts'
 import { ConfirmService } from './confirm/service.ts'
 import type { TelegramClient } from './telegram/client.ts'
+import { PluginCommands } from './telegram/commands.ts'
 import type { TelegramService } from './telegram/service.ts'
 import { syncMenu, type MenuSync } from './telegram/menu.ts'
 import { createTelegram, createTelegramClient } from './telegram/setup.ts'
@@ -186,6 +187,7 @@ async function startLocked(
   let plugins: PluginHost
   let assistant: Assistant
   let telegram: TelegramService
+  let commands: PluginCommands
   let telegramClient: TelegramClient
   let alerts: AlertService
   let masters: MasterStore
@@ -390,6 +392,8 @@ async function startLocked(
       log,
       profile: () => profile.get(),
     })
+    // Once, for the bot and the command bar (#504), so a home with no bot still has the bar.
+    commands = new PluginCommands(plugins, log)
     telegram = createTelegram({
       config,
       db,
@@ -398,6 +402,7 @@ async function startLocked(
       assistant,
       log,
       host: plugins,
+      commands,
       client: telegramClient,
       store: telegramStore,
       alerts,
@@ -499,6 +504,7 @@ async function startLocked(
     profile,
     layout,
     assistant,
+    commands,
     telegram,
     alerts,
     masters,
