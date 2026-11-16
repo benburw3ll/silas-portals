@@ -83,6 +83,27 @@ export const BridgeScene = z
   .loose()
 export type BridgeScene = z.output<typeof BridgeScene>
 
+/**
+ * A sensor (#511): a motion sensor (`ZLLPresence`), a button or dimmer switch (`ZLLSwitch`,
+ * `ZGPSwitch`), or one the portal doesn't use (daylight, temperature, the bridge's own). Only
+ * the fields the poll reads; `lastupdated` is the bridge's UTC time without a zone, or "none".
+ */
+export const BridgeSensor = z
+  .object({
+    type: z.string(),
+    name: z.string(),
+    state: z
+      .object({
+        lastupdated: z.string().optional().catch(undefined),
+        presence: z.boolean().optional().catch(undefined),
+        buttonevent: z.number().nullable().optional().catch(undefined),
+      })
+      .loose()
+      .catch({}),
+  })
+  .loose()
+export type BridgeSensor = z.output<typeof BridgeSensor>
+
 /** Entries that don't parse are left out, so one odd device can't hide the rest. */
 function records<T>(schema: z.ZodType<T>, raw: unknown): Record<string, T> {
   const out: Record<string, T> = {}
@@ -113,6 +134,8 @@ export interface HueBridge {
   scene(id: string): Promise<BridgeScene | null>
   group(id: string): Promise<BridgeGroup | null>
   light(id: string): Promise<BridgeLight | null>
+  /** Every sensor (#511): motion sensors, buttons and the rest. */
+  sensors(): Promise<Record<string, BridgeSensor>>
   /** A PUT; answers the bridge's first error, or null when it worked. */
   put(path: string, body: Record<string, unknown>): Promise<string | null>
 }
@@ -190,6 +213,7 @@ export async function openBridge(ctx: PluginContext, fetchFn: Fetch): Promise<Hu
     scene: (id) => one(BridgeScene, `/scenes/${encodeURIComponent(id)}`),
     group: (id) => one(BridgeGroup, `/groups/${encodeURIComponent(id)}`),
     light: (id) => one(BridgeLight, `/lights/${encodeURIComponent(id)}`),
+    sensors: async () => records(BridgeSensor, await call('GET', '/sensors')),
     put: async (path, body) => bridgeError(await call('PUT', path, body)),
   }
 }

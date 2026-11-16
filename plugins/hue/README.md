@@ -56,6 +56,7 @@ A lock holds a room or zone in a colour until its caller ends it: the nudge engi
 | `hue.apply`     | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                     |
 | `hue.lightFor`  | no   | For automations: a room or zone on for 1–120 minutes (brightness optional), held in `hue_holds`; a room already on is left alone.  |
 | `hue.rooms`     | no   | The rooms and zones as `{ choices: [{ id, label }] }`, for an automation's room setting.                                           |
+| `hue.sensors`   | no   | The motion sensors and buttons as `{ choices: [{ id, label }] }`, for an automation's sensor setting; `kind` keeps one.            |
 | `hue.lock`      | no   | Holds a room or zone in a colour, light by light, until `hue.unlock` (see "Locks"); `may: ask` until the owner says `auto`.        |
 | `hue.unlock`    | no   | Ends one lock by its key; the room's last one puts every light back from its snapshot. An unknown key changes nothing.             |
 | `hue.unlockAll` | no   | Ends every lock and puts every locked room back: the kill switch.                                                                  |
@@ -71,9 +72,19 @@ Silas's tools never call AI (#138): Silas picks the colours itself and sets them
   - `hue.roomOnAtSunset`: at sunset plus `offset` minutes (−15 by default), `hue.apply` turns the chosen `room` on, if the latest `hue.updated` has every light off. The room is a required choice from `hue.rooms` with no default.
 - **`hue.roomSwitched`** (a named event, ADR-0026; not retained): the poll saw a room or zone go from all off to on, or back to all off. `{ roomId, type, on, at }`: the bridge's group id (never its name), `Room` or `Zone`, whether it's on now, and when the poll saw it. The first poll on a new home reports every room that is already on.
 - **`hue.lockChanged`** (a named event; not retained): a room's first lock started, or its last lock ended and the room is back. `{ roomId, locked, at }`: the bridge's group id, never its name, a lock's key or its snapshot.
-- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert.
+- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert, and last reads the sensors (see "Sensors and buttons").
 - **`/hue`:** `on`, `off` or a scene name, as v0.1's. With nothing after it, it offers On, Off and up to 12 scenes as buttons.
 - **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Assistant page and in `cli alerts`.
+
+## Sensors and buttons
+
+The poll reads `/sensors` after the lights (#511), in a try of its own: a failed read is logged once and leaves the lights and the locks as the poll left them. It keeps each sensor's last `lastupdated` and button code in memory only, and the first poll after core starts only records them, so a restart never replays an old press or motion.
+
+- **`hue.motion`** (a named event; not retained): a motion sensor (`ZLLPresence`) reported motion since the last poll. `{ sensorId, at }`: the sensor's bridge id (never its name) and the bridge's time of it, in UTC.
+- **`hue.buttonPressed`** (a named event; not retained): a button of a dimmer switch or smart button (`ZLLSwitch`) or a Hue tap (`ZGPSwitch`) was pressed. `{ sensorId, button, at }`: the bridge id, the button's number (1 to 4, from `buttonevent`: a `ZLLSwitch` sends `<button>00<phase>`, the tap 34, 16, 17 and 18) and the bridge's time of it.
+- **About 10 seconds:** the bridge is polled, so a press or motion is seen within about 10 seconds, and the poll sees only each sensor's latest code. A press is sent once, on the first poll that sees any code of it; a hold seen over several polls is one press. Two presses within one poll are seen as one.
+- **`hue.sensors`** lists the motion sensors and buttons by their bridge names, for an automation's setting in the hub; `{ kind: "motion" }` or `{ kind: "button" }` keeps one kind. No automation ships for them.
+- The v2 event stream would see each press at once; it stays a later call, for the reasons below.
 
 ## Polling, not the v2 event stream
 

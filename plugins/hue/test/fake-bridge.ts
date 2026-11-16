@@ -1,5 +1,6 @@
-// A Hue bridge in memory, answering the v1 calls the plugin makes: GETs of groups, lights and
-// scenes, and PUTs that change them the way a bridge does. Synthetic rooms and lights only.
+// A Hue bridge in memory, answering the v1 calls the plugin makes: GETs of groups, lights, scenes
+// and sensors, and PUTs that change them the way a bridge does. Synthetic rooms, lights and
+// sensors only.
 import type { Fetch } from '../server/bridge.ts'
 
 export interface FakeLight {
@@ -36,6 +37,13 @@ export interface FakeScene {
   group?: string
   lastupdated?: string
   lightstates?: Record<string, FakeLight['state']>
+}
+
+/** A sensor (#511): its `lastupdated` is the bridge's UTC time with no zone, or "none". */
+export interface FakeSensor {
+  name: string
+  type: 'ZLLPresence' | 'ZLLSwitch' | 'ZGPSwitch' | 'ZLLLightLevel'
+  state: { lastupdated: string; presence?: boolean; buttonevent?: number | null }
 }
 
 export const KEY = 'synthetic-user-key-0123456789'
@@ -90,10 +98,35 @@ export function fakeBridgeState() {
     s3: { name: 'Relax', type: 'GroupScene', group: '2', lastupdated: '2026-01-01T00:00:00' },
     s4: { name: 'Wake up', type: 'LightScene' },
   }
-  return { lights, groups, scenes }
+  const sensors: Record<string, FakeSensor> = {
+    '10': {
+      name: 'Example Motion 1',
+      type: 'ZLLPresence',
+      state: { lastupdated: '2026-03-01T11:00:00', presence: false },
+    },
+    '11': {
+      name: 'Example Button 1',
+      type: 'ZLLSwitch',
+      state: { lastupdated: '2026-03-01T11:00:00', buttonevent: 1002 },
+    },
+    '12': {
+      name: 'Example Tap 1',
+      type: 'ZGPSwitch',
+      state: { lastupdated: 'none', buttonevent: null },
+    },
+    '13': {
+      name: 'Example Light Level 1',
+      type: 'ZLLLightLevel',
+      state: { lastupdated: '2026-03-01T11:00:00' },
+    },
+  }
+  return { lights, groups, scenes, sensors }
 }
 
-export type FakeBridgeState = ReturnType<typeof fakeBridgeState>
+/** A test may leave the sensors out: the bridge then has none (#511). */
+export type FakeBridgeState = Omit<ReturnType<typeof fakeBridgeState>, 'sensors'> & {
+  sensors?: Record<string, FakeSensor>
+}
 
 export interface FakeBridge {
   state: FakeBridgeState
@@ -101,6 +134,8 @@ export interface FakeBridge {
   calls: { method: string; path: string; body?: unknown }[]
   /** Answer every call as if the bridge were off the network. */
   down: boolean
+  /** Answer `/sensors` with an error, the rest as usual (#511). */
+  sensorsDown: boolean
   /** PUTs the bridge accepts but doesn't carry out. */
   ignorePuts: boolean
   /**
@@ -112,11 +147,12 @@ export interface FakeBridge {
   light(id: string): FakeLight
 }
 
-export function fakeBridge(state = fakeBridgeState()): FakeBridge {
+export function fakeBridge(state: FakeBridgeState = fakeBridgeState()): FakeBridge {
   const fb: FakeBridge = {
     state,
     calls: [],
     down: false,
+    sensorsDown: false,
     ignorePuts: false,
     refuse: new Set(),
     light: (id) => {
@@ -154,6 +190,12 @@ export function fakeBridge(state = fakeBridgeState()): FakeBridge {
           )
         }
         if (path === '/lights') return json(state.lights)
+        if (path === '/sensors') {
+          if (fb.sensorsDown) {
+            return json([{ error: { type: 901, description: 'Internal error, 500' } }])
+          }
+          return json(state.sensors ?? {})
+        }
         if (path === '/scenes') {
           return json(
             Object.fromEntries(
