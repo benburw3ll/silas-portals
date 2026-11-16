@@ -1,0 +1,68 @@
+/* The Findings card (#505): a row per finding, a thumbnail that opens the capture in the card. */
+.list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+  font-size: 13px;
+}
+
+.row:first-child {
+  border-top: none;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thumbButton {
+  flex: none;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.thumbButton:focus-visible {
+  box-shadow: var(--wb-focus);
+  outline: none;
+}
+
+.thumb {
+  display: block;
+  width: 96px;
+  height: 54px;
+  border-radius: 5px;
+  object-fit: contain;
+}
+
+.full {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}

@@ -7,16 +7,22 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it } from 'vitest'
 import { HotkeysCard } from './SettingsPage.tsx'
 
-function fakeCore(status: { bar: 'ok' | 'taken' | null; toggle: 'ok' | 'taken' | null }) {
-  let hotkeys = { bar: 'Super+Shift+Space' }
+type State = 'ok' | 'taken' | null
+
+function fakeCore(
+  status: { bar: State; toggle: State; finding?: State },
+  keys: { bar: string; finding?: string } = { bar: 'Super+Shift+Space' },
+) {
+  let hotkeys: Record<string, string> = keys
   const patches: unknown[] = []
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
   const fetch: typeof globalThis.fetch = (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname
     if (path === '/v1/layout/hotkeys' && typeof init?.body === 'string') {
-      hotkeys = JSON.parse(init.body) as typeof hotkeys
-      patches.push(hotkeys)
+      const patch = JSON.parse(init.body) as typeof hotkeys
+      patches.push(patch)
+      hotkeys = { ...hotkeys, ...patch }
       return Promise.resolve(json({ hotkeys }))
     }
     return Promise.resolve(
@@ -66,5 +72,26 @@ describe('the Settings page hotkeys', () => {
     )
     const line = await screen.findByText('Win+Shift+W')
     expect(line.parentElement?.textContent).toContain('Taken by another app')
+  })
+
+  it("saves the finding box's keys and says when they're taken (#505)", async () => {
+    const core = fakeCore(
+      { bar: 'ok', toggle: 'ok', finding: 'taken' },
+      { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
+    )
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const field = await screen.findByRole('textbox', { name: /Save a finding/ })
+    expect((field as HTMLInputElement).value).toBe('Super+Shift+F')
+    expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
+    fireEvent.change(field, { target: { value: 'Ctrl+Alt+F' } })
+    const buttons = screen.getAllByRole('button', { name: 'Use these keys' })
+    fireEvent.click(buttons[1] as HTMLElement)
+    await waitFor(() => {
+      expect(core.patches).toEqual([{ finding: 'Ctrl+Alt+F' }])
+    })
   })
 })
