@@ -20,7 +20,7 @@ import { startCore, type RunningCore } from '../src/core.ts'
 import { EventBus } from '../src/events/bus.ts'
 import { PluginHost, SERVICE_BROKEN_CAUSE } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
-import { checkStatus } from '../src/plugins/status.ts'
+import { checkStatus, PortalStatuses } from '../src/plugins/status.ts'
 import { switchPlugins } from '../src/ops/plugins.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { fakeAi, randomToken, silentLogger, tempHome, testConfig, testProfile } from './helpers.ts'
@@ -167,6 +167,27 @@ describe('PluginHost services', () => {
     )
     await told.startServices(new Set(['echo']))
     expect(told.serviceStatus('echo')).toEqual({ state: 'failing', cause: 'Port 5540 is in use.' })
+  })
+
+  it('shows a start that failed at once, not a cached state from before', async () => {
+    let fail: (err: Error) => void = () => undefined
+    const host = hostOf(
+      portal({
+        start: () =>
+          new Promise((_resolve, reject) => {
+            fail = reject
+          }),
+      }),
+    )
+    const statuses = new PortalStatuses({ host, log: silentLogger() })
+    const started = host.startServices(new Set(['echo']))
+    expect((await statuses.all()).get('echo')).toEqual({ state: 'ready' })
+    fail(new Error('boom'))
+    await started
+    expect((await statuses.all()).get('echo')).toEqual({
+      state: 'failing',
+      cause: SERVICE_BROKEN_CAUSE,
+    })
   })
 
   it('stops within its limit, and still stops a start that returns after the limit', async () => {

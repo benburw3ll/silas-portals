@@ -138,8 +138,11 @@ export class PortalStatuses {
   }
 
   #of(plugin: PluginDef): Promise<PortalStatus> {
-    if (plugin.status === null && plugin.service === null) return Promise.resolve(READY)
     const id = plugin.manifest.id
+    // A service that didn't start (ADR-0034) shows at once, never a cached state from before.
+    const held = this.#host.serviceStatus?.(id) ?? null
+    if (held !== null) return Promise.resolve(held)
+    if (plugin.status === null) return Promise.resolve(READY)
     const known = this.#known.get(id)
     const gen = this.#gen(id)
     if (known?.gen === gen && this.#now() - known.at < STATUS_FRESH_MS) {
