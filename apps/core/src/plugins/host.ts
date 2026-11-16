@@ -446,9 +446,10 @@ export class PluginHost {
   }
 
   /**
-   * What refuses a portal's or an automation's call before it runs (ADR-0026), or null: past
-   * the depth limit, `loop`; a portal's write in a chain a job or a listener began, `needs_ok`;
-   * otherwise the target's `may`: `never` refuses, `ask` runs only in a chain the owner started.
+   * What refuses a portal's, an automation's or a nudge's call before it runs (ADR-0026), or
+   * null: past the depth limit, `loop`; a portal's write in a chain a job or a listener began,
+   * `needs_ok`; otherwise the target's `may`: `never` refuses, `ask` runs only in a chain the
+   * owner started, and never for an automation or a nudge.
    */
   async #guard(action: ActionImpl, caller: Caller, cause: Cause): Promise<ActionOutcome | null> {
     const { name, mutates } = action.contract

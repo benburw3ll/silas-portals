@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { startCore } from '../src/core.ts'
 import { EventBus } from '../src/events/bus.ts'
+import { freshCause } from '../src/events/cause.ts'
 import { CORE_EVENT_CONTRACTS } from '../src/events/core-events.ts'
 import { cleanValues } from '../src/masters/masters.ts'
 import { formatMaster, parseMasterArgs, setMaster } from '../src/ops/masters.ts'
@@ -92,6 +93,7 @@ describe('masterProblems on nudges', () => {
     expect(problems({ ladder: [lock, lock] })).toMatch(/at most one lock/)
     expect(problems({ startAt: { want: 'nope' } })).toMatch(/startAt names "nope", not one/)
     expect(problems({ startAt: { want: 'count' } })).toMatch(/not a time-of-day want/)
+    expect(problems({ name: 'zorbulon.ready.lock' })).toMatch(/the name is "<plugin>.<name>"/)
     expect(problems({ resolveOn: { topic: 'zorbulon.logged', want: 'nope' } })).toMatch(
       /resolveOn names "nope", not one of its wants/,
     )
@@ -194,7 +196,7 @@ describe('the nudge caller kind', () => {
       description: 'test',
       apiVersion: 1,
     }),
-    actions: ['lamp.glow', 'lamp.fade'].map((name) =>
+    actions: ['lamp.glow', 'lamp.fade', 'lamp.blink'].map((name) =>
       implement(
         defineAction({
           name,
@@ -226,14 +228,24 @@ describe('the nudge caller kind', () => {
       ai,
       profile: () => testProfile(),
       audit,
-      ownerMay: (name) => Promise.resolve(name === 'lamp.glow' ? 'auto' : undefined),
+      ownerMay: (name) =>
+        Promise.resolve(({ 'lamp.glow': 'auto', 'lamp.blink': 'never' } as const)[name]),
     })
     const caller = { caller: { kind: 'nudge' as const, id: 'zorbulon.ready' } }
     expect(await host.call('lamp.glow', {}, caller)).toEqual({ ok: true, output: { ok: true } })
     expect(await host.call('lamp.fade', {}, caller)).toMatchObject({ ok: false, error: 'needs_ok' })
+    // Even in a chain the owner's click began, a nudge's ask write waits, as an automation's does.
+    for (const kind of ['http', 'command'] as const) {
+      const clicked = { ...caller, cause: freshCause(kind) }
+      expect(await host.call('lamp.fade', {}, clicked)).toMatchObject({ error: 'needs_ok' })
+    }
+    expect(await host.call('lamp.blink', {}, caller)).toMatchObject({ error: 'not_allowed' })
     expect(rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
       ['nudge', 'zorbulon.ready', 'lamp.glow', 'ok'],
       ['nudge', 'zorbulon.ready', 'lamp.fade', 'needs_ok'],
+      ['nudge', 'zorbulon.ready', 'lamp.fade', 'needs_ok'],
+      ['nudge', 'zorbulon.ready', 'lamp.fade', 'needs_ok'],
+      ['nudge', 'zorbulon.ready', 'lamp.blink', 'not_allowed'],
     ])
   })
 })

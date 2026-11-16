@@ -4,6 +4,7 @@
 // closes or quiet hours start. Every nudge ships off; the owner switches each one on, and a
 // light step also needs its action at `may: auto`. This file is data and checks only.
 import { isNamedEvent } from './event.ts'
+import { MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
 
 /**
  * One rung of a nudge's ladder, `afterMinutes` after the nudge started. A `message` goes to
@@ -98,9 +99,10 @@ function stepProblem(s: NudgeStep): string | null {
 }
 
 /**
- * Problems with one declared nudge (not its name, which masterProblems checks for every nudge):
- * its text, its wants (a start time must be a time-of-day want), its event (one of the portal's
- * own named events, and one it declares when `events` is given), its window and its ladder.
+ * Problems with one declared nudge (masterProblems checks its prefix and that it is listed once):
+ * its name (a qualified name like an action's, so it fits an event's id and has one dot), its
+ * text, its wants (a start time must be a time-of-day want), its event (one of the portal's own
+ * named events, and one it declares when `events` is given), its window and its ladder.
  */
 export function nudgeProblems(
   id: string,
@@ -115,6 +117,9 @@ export function nudgeProblems(
 ): string[] {
   const problems: string[] = []
   const say = (p: string) => problems.push(`nudge "${n.name}": ${p}`)
+  if (!QUALIFIED_NAME.test(n.name) || n.name.length > MAX_NAME_LENGTH) {
+    say(`the name is "<plugin>.<name>", ${String(MAX_NAME_LENGTH)} characters at most`)
+  }
   if (!line(n.description, maxLine)) {
     say(`the description is one line, ${String(maxLine)} characters at most`)
   }

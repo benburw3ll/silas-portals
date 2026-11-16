@@ -92,9 +92,13 @@ const value = (raw: string): unknown => {
   return raw !== '' && Number.isFinite(n) ? n : raw
 }
 
+/** What takes a nudge's room back out. */
+const NO_ROOM: ReadonlySet<string> = new Set(['none', 'null', 'default'])
+
 /**
  * A nudge's own setting in "nudge.<plugin>.<name>.lock" or "….room" (#145); a key with one dot
- * left, such as "nudge.example.lock", is the nudge named "example.lock" itself.
+ * left, such as "nudge.example.lock", is the nudge named "example.lock" itself. A nudge's name has
+ * exactly one dot (masterProblems), so the two can't be confused.
  */
 function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' } {
   const m = /^(.+\..+)\.(lock|room)$/.exec(key)
@@ -107,7 +111,10 @@ function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' } 
  * change; "null" or "default" takes the owner's value back out.
  */
 export function parseMasterArgs(args: readonly string[]): MasterPatch {
-  type NudgeChange = { on?: unknown; lock?: { on?: unknown; room?: unknown } }
+  interface NudgeChange {
+    on?: unknown
+    lock?: { on?: unknown; room?: unknown }
+  }
   const patch: {
     wants?: Record<string, unknown>
     may?: Record<string, unknown>
@@ -130,7 +137,7 @@ export function parseMasterArgs(args: readonly string[]): MasterPatch {
           ? { ...was, on: value(raw) }
           : field === 'lock'
             ? { ...was, lock: { ...was.lock, on: value(raw) } }
-            : { ...was, lock: { ...was.lock, room: raw === 'none' ? null : raw } }
+            : { ...was, lock: { ...was.lock, room: NO_ROOM.has(raw) ? null : raw } }
       patch.nudges = { ...patch.nudges, [name]: change }
     }
   }
