@@ -69,7 +69,7 @@ export interface BridgeOptions {
   port?: number
   /** The adapter the owner pinned (decision 9); null or left out for every adapter. */
   pin?: Pin | null
-  /** Tests only: fake adapters and sockets for the bridge's OnLinkNetwork. */
+  /** The adapters its OnLinkNetwork reads (the portal's reader), and tests' fake sockets. */
   adapters?: OnLinkOptions['adapters']
   socket?: OnLinkOptions['socket']
   /** Runs `run` after `ms`, answering what cancels it: the hub's window timer. */
