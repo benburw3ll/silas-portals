@@ -1,0 +1,195 @@
+// The lock nudges the portals ship (#490): the weigh-in nudge on core's engine with a fake clock
+// and the example's stand-in lights (never the lights portal), the kill switch's setting, and
+// `cli nudges release`. Synthetic portals, rooms, weights and an invented time only.
+import { defineAction, defineManifest, definePlugin, implement, SDK_API_VERSION } from '@silas/sdk'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { fakeLights } from '../../../plugins/example/server/lights.ts'
+import { cue, lock, unlock, unlockAll } from '../../../plugins/hue/contract.ts'
+import { weightPlugin } from '../../../plugins/weight/server/index.ts'
+import { startCore } from '../src/core.ts'
+import { nudges } from '../src/db/schema/core.ts'
+import {
+  NudgeSettingsStore,
+  releaseActionFits,
+  stepActionFits,
+  STEP_INPUTS,
+} from '../src/nudges/settings.ts'
+import { withDatabase } from '../src/ops/database.ts'
+import { releaseLocks } from '../src/ops/nudges.ts'
+import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
+
+const DAY = '2030-01-02'
+let clock = new Date(`${DAY}T07:00:00.000Z`)
+const at = (hhmm: string) => {
+  clock = new Date(`${DAY}T${hhmm}:00.000Z`)
+}
+
+/** A stand-in kill switch: records each call, answers a count. */
+const released: unknown[] = []
+const zorbLights = definePlugin({
+  manifest: defineManifest({
+    id: 'zorblights',
+    name: 'Zorblights',
+    version: '0.1.0',
+    description: 'A test portal with a kill switch.',
+    apiVersion: SDK_API_VERSION,
+  }),
+  actions: [
+    implement(
+      defineAction({
+        name: 'zorblights.releaseAll',
+        description: 'Ends every stand-in lock.',
+        input: z.object({}),
+        output: z.object({ released: z.int().min(0) }),
+        mutates: true,
+        tool: false,
+      }),
+      (input) => {
+        released.push(input)
+        return { released: 2 }
+      },
+    ),
+  ],
+})
+
+beforeEach(() => {
+  fakeLights.reset()
+  released.length = 0
+  at('07:00')
+})
+
+describe('the weigh-in nudge', () => {
+  const setup = async () => {
+    const weight = weightPlugin()
+    const t = await testApp({ plugins: [examplePlugin, weight], nudges: true, now: () => clock })
+    await t.nudgeSettings?.update(
+      { lockAction: 'example.fakeLock', unlockAction: 'example.fakeUnlock' },
+      stepActionFits(t.host),
+      clock,
+    )
+    await t.masters.update(examplePlugin, { may: { 'example.fakeLock': 'auto' } })
+    const row = async () =>
+      (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'weight.weighIn')))[0]
+    return { t, weight, row }
+  }
+
+  it('ships off: with only its time set, nothing starts and nothing locks', async () => {
+    const { t, weight, row } = await setup()
+    await t.masters.update(weight, { wants: { weighInBy: '07:30' } })
+    at('07:30')
+    await t.nudges?.tick()
+    expect(await row()).toBeUndefined()
+    expect(fakeLights.calls).toEqual([])
+    // On, with its lock still off: it starts, and still locks nothing.
+    await t.masters.update(weight, { nudges: { 'weight.weighIn': { on: true } } })
+    await t.nudges?.tick()
+    expect(await row()).toMatchObject({ state: 'open', lockOpen: false })
+    expect(fakeLights.calls).toEqual([])
+  })
+
+  it('locks at its time and ends with acted when weight.logged arrives for that day', async () => {
+    const { t, weight, row } = await setup()
+    await t.masters.update(weight, {
+      wants: { weighInBy: '07:30' },
+      nudges: { 'weight.weighIn': { on: true, lock: { on: true, room: '1' } } },
+    })
+    await t.nudges?.tick()
+    expect(fakeLights.calls).toEqual([])
+    at('07:30')
+    await t.nudges?.tick()
+    expect(fakeLights.calls).toEqual([
+      {
+        action: 'lock',
+        input: { room: '1', key: `weight.weighIn:${DAY}`, fadeMinutes: 10, colour: '#ff0000' },
+      },
+    ])
+    expect(await row()).toMatchObject({ day: DAY, state: 'open', lockOpen: true })
+    at('07:41')
+    expect((await t.host.call('weight.log', { weight: 123.4 })).ok).toBe(true)
+    await vi.waitFor(async () => {
+      expect(await row()).toMatchObject({ state: 'ended', outcome: 'acted', endedBy: 'event' })
+    })
+    expect(fakeLights.calls.at(-1)).toEqual({
+      action: 'unlock',
+      input: { key: `weight.weighIn:${DAY}` },
+    })
+  })
+})
+
+describe('the step and kill-switch actions', () => {
+  /** A write that takes no input and answers a count beside something else: not a kill switch. */
+  const wipe = defineAction({
+    name: 'zorblights.wipe',
+    description: 'Wipes stand-in rows.',
+    input: z.object({}),
+    output: z.object({ released: z.int(), wiped: z.int() }),
+    mutates: true,
+    tool: false,
+  })
+  const lights = { lock, unlock, cue, unlockAll, wipe } as const
+  const host = {
+    action: (name: string) => {
+      const contract = Object.values(lights).find((c) => c.name === name)
+      return contract === undefined ? undefined : ({ contract } as never)
+    },
+  }
+
+  it('takes the lights portal’s own lock, unlock and cue for their steps', () => {
+    const fits = stepActionFits(host)
+    expect(fits('hue.lock', STEP_INPUTS.lockAction)).toBe(true)
+    expect(fits('hue.unlock', STEP_INPUTS.unlockAction)).toBe(true)
+    expect(fits('hue.cue', STEP_INPUTS.cueAction)).toBe(true)
+  })
+
+  it('takes only a write with no input that answers a count as the kill switch', async () => {
+    const fits = releaseActionFits(host)
+    expect(fits('hue.unlockAll')).toBe(true)
+    for (const name of ['hue.unlock', 'hue.lock', 'hue.cue', 'zorblights.wipe', 'core.unknown']) {
+      expect(fits(name)).toBe(false)
+    }
+    const t = await testApp({ plugins: [examplePlugin, zorbLights], nudges: true })
+    const patch = (body: unknown) =>
+      t.call('PATCH', '/v1/nudges/settings', { token: t.admin, body })
+    for (const unlockAllAction of ['example.fakeUnlock', 'example.echo', 'example.addNote']) {
+      expect((await patch({ unlockAllAction })).status).toBe(400)
+    }
+    const res = await patch({ unlockAllAction: 'zorblights.releaseAll' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ unlockAllAction: 'zorblights.releaseAll' })
+  })
+})
+
+describe('cli nudges release', () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+  })
+
+  it('runs the named kill switch once, and refuses one that isn’t running', async () => {
+    const home = await tempHome()
+    cleanup = home.cleanup
+    const config = testConfig(home.home, { devPlugins: true })
+    const plugins = [examplePlugin, zorbLights]
+    const core = await startCore(config, { stdout: false, plugins })
+    await core.stop('test')
+    // The default, hue.unlockAll, isn't in this home.
+    await expect(releaseLocks(config, plugins)).rejects.toThrow(/hue\.unlockAll/)
+    expect(released).toEqual([])
+    await withDatabase(config, (db) =>
+      new NudgeSettingsStore(db).update(
+        { unlockAllAction: 'zorblights.releaseAll' },
+        () => true,
+        clock,
+        () => true,
+      ),
+    )
+    expect(await releaseLocks(config, plugins)).toEqual({
+      action: 'zorblights.releaseAll',
+      released: 2,
+    })
+    expect(released).toEqual([{}])
+  })
+})

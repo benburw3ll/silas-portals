@@ -1,8 +1,22 @@
-// The weight portal's daily line (ADR-0025): whether the owner weighed in on the day, from its
-// own table only.
-import type { PluginContext } from '@silas/sdk'
-import { desc, lte } from 'drizzle-orm'
+// The weight portal's daily line and `met` (ADR-0025): whether the owner weighed in on the day,
+// from its own table only.
+import type { PluginContext, PortalKnows } from '@silas/sdk'
+import { desc, eq, lte } from 'drizzle-orm'
 import { entries } from './schema.ts'
+
+/**
+ * Whether a goal is met on `day`: `weighInBy` (the nudge `weight.weighIn`, #490) once that day
+ * has a weigh-in. The asked day's row, never today's state.
+ */
+export const met: NonNullable<PortalKnows['met']> = async (want, day, ctx) => {
+  if (want.name !== 'weighInBy' || typeof want.value !== 'string') return false
+  const [row] = await ctx.db
+    .select({ day: entries.day })
+    .from(entries)
+    .where(eq(entries.day, day))
+    .limit(1)
+  return row !== undefined
+}
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const [last] = await ctx.db

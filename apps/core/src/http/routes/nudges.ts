@@ -9,6 +9,7 @@ import { nudgeOff, wantsOf, type MasterStore } from '../../masters/masters.ts'
 import { declaredNudges } from '../../nudges/engine.ts'
 import {
   NudgeSettingError,
+  releaseActionFits,
   stepActionFits,
   type NudgeSettings,
   type NudgeSettingsStore,
@@ -172,7 +173,10 @@ export function nudgeRoutes(
     }
     try {
       const now = deps.now?.() ?? new Date()
-      return c.json(await deps.settings.update(body, stepActionFits(deps.host), now))
+      const { host } = deps
+      return c.json(
+        await deps.settings.update(body, stepActionFits(host), now, releaseActionFits(host)),
+      )
     } catch (err) {
       if (err instanceof NudgeSettingError) {
         return c.json({ error: 'invalid_value', message: err.message }, 400)

@@ -353,6 +353,7 @@ describe('the Ring plugin', () => {
     } finally {
       api.disconnect()
     }
-    // ring-client-api loads cold here: on a busy CI runner that alone has passed 5 s.
-  }, 30_000)
+    // ring-client-api loads cold here: on a busy CI runner that alone has passed 5 s, and 30 s
+    // with every runner on the machine busy (PR #526).
+  }, 60_000)
 })

@@ -13,7 +13,7 @@ import { asc } from 'drizzle-orm'
 import { dashboard, history, log, logged, updated } from '../contract.ts'
 import { WEIGHT_TREND_VIEW, weightTrend } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { dailyLine } from './daily.ts'
+import { dailyLine, met } from './daily.ts'
 import { LOG_FILE, renderLog, type WeightRow } from './csv.ts'
 import { entries } from './schema.ts'
 import * as stats from './stats.ts'
@@ -81,7 +81,7 @@ export function weightPlugin() {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine },
+    knows: { dailyLine, met },
     // The 30-day trend (#388), as the widget's sparkline draws it.
     glance: async (viewId, ctx) =>
       viewId === WEIGHT_TREND_VIEW ? weightTrend(await dashboardOf(ctx)) : null,

@@ -1,7 +1,22 @@
-// The gratitude portal's daily line (ADR-0025): how many entries the day has, from its own table.
-import type { PluginContext } from '@silas/sdk'
+// The gratitude portal's daily line and `met` (ADR-0025): how many entries the day has, from its
+// own table.
+import type { PluginContext, PortalKnows } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
 import { entries } from './schema.ts'
+
+/**
+ * Whether a goal is met on `day`: `entryBy` (the nudge `gratitude.entry`, #490) once that day
+ * has at least one entry. The asked day's rows, never today's state.
+ */
+export const met: NonNullable<PortalKnows['met']> = async (want, day, ctx) => {
+  if (want.name !== 'entryBy' || typeof want.value !== 'string') return false
+  const [row] = await ctx.db
+    .select({ id: entries.id })
+    .from(entries)
+    .where(eq(entries.day, day))
+    .limit(1)
+  return row !== undefined
+}
 
 export async function dailyLine(day: string, ctx: PluginContext): Promise<string | null> {
   const n = (

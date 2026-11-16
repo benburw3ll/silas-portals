@@ -23,7 +23,7 @@ import {
 } from './ops/alerts.ts'
 import { automationsCommand } from './ops/automations.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
-import { formatNudge, listNudges, switchNudge } from './ops/nudges.ts'
+import { formatNudge, listNudges, releaseLocks, switchNudge } from './ops/nudges.ts'
 import {
   backupFolder,
   backupNow,
@@ -122,6 +122,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        nudge.<name>.room=<room id>|none, memory=on|off|default.
   nudges list                          Each nudge: its switch, its lock and room, its next start.
   nudges on|off <name>                 Switch a nudge on or off (its lights still need may auto).
+  nudges release                       End every lock and put the rooms back: the nudge settings'
+                                       unlockAllAction (hue.unlockAll). Prints how many it ended.
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
@@ -395,6 +397,11 @@ async function run(args: readonly string[]): Promise<number> {
     const views = await listNudges(config)
     if (views.length === 0) console.log('No portal has a nudge.')
     for (const v of views) console.log(formatNudge(v))
+    return 0
+  }
+  if (command === 'nudges' && sub === 'release' && rest.length === 0) {
+    const { action, released } = await releaseLocks(config)
+    console.log(`${action}: ${String(released)} ${released === 1 ? 'lock' : 'locks'} released`)
     return 0
   }
   const [nudgeName] = rest
