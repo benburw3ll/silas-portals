@@ -1,0 +1,30 @@
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+
+export const manifest = defineManifest({
+  id: 'activity',
+  name: 'PC activity',
+  version: '0.1.0',
+  description:
+    "What the PC is used for: time in the owner's own app groups, lock and idle, as events.",
+  apiVersion: SDK_API_VERSION,
+  keywords: [],
+  scene: { glyph: 'generic' },
+  master: defineMaster({
+    // A sense (ADR-0036): its view, its app list, its switches and its delete are the owner's
+    // alone, in the widget. No portal, automation, nudge or Silas reaches them; the shell's
+    // samples come through core's internal call.
+    may: {
+      'activity.today': 'never',
+      'activity.apps': 'never',
+      'activity.saveApp': 'never',
+      'activity.deleteApp': 'never',
+      'activity.saveGroup': 'never',
+      'activity.deleteGroup': 'never',
+      'activity.setPaused': 'never',
+      'activity.setSettings': 'never',
+      'activity.forget': 'never',
+    },
+  }),
+  // Off in every home, dev ones included, until the owner switches it on (decision 1).
+  offByDefault: true,
+})
