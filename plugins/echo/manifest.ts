@@ -10,12 +10,14 @@ export const manifest = defineManifest({
   keywords: ['switch', 'voice'],
   scene: { glyph: 'generic' },
   master: defineMaster({
-    // Every write waits for the owner's OK; the status (with the codes, later) is the widget's.
+    // Every write waits for the owner's OK; the codes and the pairing are the owner's, in the widget.
     may: {
       'echo.addSwitch': 'ask',
       'echo.removeSwitch': 'ask',
       'echo.setSwitch': 'ask',
       'echo.status': 'never',
+      'echo.pair': 'never',
+      'echo.forgetPairing': 'never',
     },
   }),
   // Off until ADR-0034's conditions all hold (docs/security/echo-bridge.md): the owner switches it

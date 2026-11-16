@@ -9,6 +9,9 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p ui/tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {
+    "@matter/general": "0.18.0",
+    "@matter/main": "0.18.0",
+    "@matter/nodejs": "0.18.0",
     "@silas/sdk": "workspace:*",
     "@silas/ui": "workspace:*",
     "drizzle-orm": "catalog:",
