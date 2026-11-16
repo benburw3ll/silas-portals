@@ -25,6 +25,8 @@ export const Score = z.object({
   bulbs: z.array(z.object({ day: z.iso.date(), bulb: Bulb, spark: z.boolean() })).length(7),
   /** Finished weeks with every bulb warm or grey and at least three warm. */
   cleanWeeks: Count,
+  /** Whether any lock nudge has been counted yet: until then the portal shows nothing. */
+  anyRuns: z.boolean(),
   /**
    * Now, whatever the week asked: whether a light is red, since when, and whether a lock run is
    * open to hint at. `portals` is filled only once the owner asked for a hint.

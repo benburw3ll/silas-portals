@@ -67,6 +67,9 @@ describe('red-light on the server', () => {
     const { ctx } = t.at(THU)
     expect(await t.plugin.status?.(ctx)).toEqual({ state: 'ready' })
     expect(await t.plugin.knows?.dailyLine('2026-11-19', ctx)).toBeNull()
+    // Nothing on the scene until a lock nudge has counted once.
+    expect(await t.plugin.glance?.('line', ctx)).toBeNull()
+    expect((await t.scoreAt()).anyRuns).toBe(false)
   })
 
   it('scores this week and last from synthetic nudge events', async () => {
@@ -127,11 +130,14 @@ describe('red-light on the server', () => {
     const t = setup()
     await t.start(A, '2026-11-19', '09:00:00')
     await t.start(A, '2026-11-19', '09:30:00')
+    expect((await t.scoreAt()).red?.since).toBe('2026-11-19T09:00:00.000Z') // the first start
     await t.end(A, '2026-11-19', 'acted', 240)
     await t.end(A, '2026-11-19', 'expired', 999)
     await t.dodge(A, '2026-11-19')
+    await t.dodge(B, '2026-11-19')
+    await t.dodge(B, '2026-11-19')
     expect(await t.scoreAt()).toMatchObject({
-      dodged: 0,
+      dodged: 1,
       fixed: 1,
       gaveUp: 0,
       redMinutes: 4,
@@ -192,8 +198,18 @@ describe('red-light on the server', () => {
     const room = { roomId: '7' }
     await t.send('hue.lockChanged', { ...room, locked: true, at: '2026-11-19T11:48:00.000Z' })
     expect((await t.scoreAt()).red?.since).toBe('2026-11-19T11:48:00.000Z')
+    // A day later with no "back" event (lost), the lock no longer counts; nor does the open run.
+    expect((await t.scoreAt(new Date('2026-11-20T12:00:00.000Z'))).red).toBeNull()
     await t.send('hue.lockChanged', { ...room, locked: false, at: '2026-11-19T11:59:00.000Z' })
     expect((await t.scoreAt()).red).toBeNull()
+  })
+
+  it('opens a run older than a day no more', async () => {
+    const t = setup()
+    await t.start(B, '2026-11-19', '11:40:00')
+    const later = new Date('2026-11-20T12:00:00.000Z')
+    expect((await t.scoreAt(later)).red).toBeNull()
+    expect(await t.action(hint).run({}, t.at(later).ctx)).toEqual({ portals: [] })
   })
 
   it('gives the line and the daily line their shapes', async () => {

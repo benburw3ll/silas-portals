@@ -71,7 +71,7 @@ export function weekOf(
   rows: readonly Run[],
   monday: string,
   today: string,
-): Omit<Score, 'red' | 'cleanWeeks' | 'at'> {
+): Omit<Score, 'red' | 'cleanWeeks' | 'anyRuns' | 'at'> {
   const sunday = addDays(monday, 6)
   const week = rows.filter((r) => r.day >= monday && r.day <= sunday)
   const lastMonday = addDays(monday, -7)

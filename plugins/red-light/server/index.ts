@@ -56,7 +56,11 @@ export function redLightPlugin() {
 
   const redNow = async (ctx: PluginContext): Promise<Score['red']> => {
     const open = await openRuns(ctx)
-    const starts = seenLock ? [...locked.values()] : open.map((r) => r.startedAt ?? '')
+    // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
+    const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    const starts = seenLock
+      ? [...locked.values()].filter((since) => since >= cutoff)
+      : open.map((r) => r.startedAt ?? '')
     const since = starts.sort()[0]
     if (since === undefined) return null
     const hinted = open.filter((r) => r.hinted)
@@ -74,13 +78,18 @@ export function redLightPlugin() {
     return {
       ...weekOf(rows, mondayOf(week ?? today), today),
       cleanWeeks: cleanWeeksOf(rows, today),
+      anyRuns: rows.length > 0,
       red: await redNow(ctx),
       at: ctx.now().toISOString(),
     }
   }
 
-  const glance: GlanceHook = async (viewId, ctx) =>
-    viewId === 'line' ? { ...scoreLine(await scoreOf(ctx), ctx.now()), state: '' } : null
+  /** Nothing until a lock nudge has counted once or a light is red: it ships with nothing on. */
+  const glance: GlanceHook = async (viewId, ctx) => {
+    if (viewId !== 'line') return null
+    const s = await scoreOf(ctx)
+    return s.anyRuns || s.red !== null ? { ...scoreLine(s, ctx.now()), state: '' } : null
+  }
 
   return definePlugin({
     manifest,
