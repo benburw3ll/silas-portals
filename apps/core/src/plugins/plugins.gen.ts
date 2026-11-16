@@ -2,6 +2,7 @@
 // Do not edit: run `pnpm gen:plugins` after adding or removing a plugin (pnpm check fails while
 // it is stale).
 import type { PluginDef } from '@silas/sdk'
+import echoPlugin from '../../../../plugins/echo/server/index.ts'
 import examplePlugin from '../../../../plugins/example/server/index.ts'
 import gratitudePlugin from '../../../../plugins/gratitude/server/index.ts'
 import huePlugin from '../../../../plugins/hue/server/index.ts'
@@ -14,7 +15,7 @@ import usagePlugin from '../../../../plugins/usage/server/index.ts'
 import weightPlugin from '../../../../plugins/weight/server/index.ts'
 import whoopPlugin from '../../../../plugins/whoop/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [examplePlugin, gratitudePlugin, huePlugin, mealPlugin, physiquePlugin, quitThatPlugin, redLightPlugin, ringPlugin, usagePlugin, weightPlugin, whoopPlugin]
+export const PLUGINS: readonly PluginDef[] = [echoPlugin, examplePlugin, gratitudePlugin, huePlugin, mealPlugin, physiquePlugin, quitThatPlugin, redLightPlugin, ringPlugin, usagePlugin, weightPlugin, whoopPlugin]
 
 /** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
-export const WIDGET_IDS: ReadonlySet<string> = new Set(['example', 'gratitude', 'hue', 'meal', 'physique', 'quit-that', 'red-light', 'ring', 'usage', 'weight', 'whoop'])
+export const WIDGET_IDS: ReadonlySet<string> = new Set(['echo', 'example', 'gratitude', 'hue', 'meal', 'physique', 'quit-that', 'red-light', 'ring', 'usage', 'weight', 'whoop'])

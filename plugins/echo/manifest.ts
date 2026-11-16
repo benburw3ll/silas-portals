@@ -1,0 +1,24 @@
+import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+
+export const manifest = defineManifest({
+  id: 'echo',
+  name: 'Echo',
+  version: '0.1.0',
+  description:
+    'A Matter bridge an Echo pairs with, and named switches a voice can turn on and off.',
+  apiVersion: SDK_API_VERSION,
+  keywords: ['switch', 'voice'],
+  scene: { glyph: 'generic' },
+  master: defineMaster({
+    // Every write waits for the owner's OK; the status (with the codes, later) is the widget's.
+    may: {
+      'echo.addSwitch': 'ask',
+      'echo.removeSwitch': 'ask',
+      'echo.setSwitch': 'ask',
+      'echo.status': 'never',
+    },
+  }),
+  // Off until ADR-0034's conditions all hold (docs/security/echo-bridge.md): the owner switches it
+  // on for the home, and only that switch, never a dev default, starts the bridge.
+  devOnly: true,
+})
