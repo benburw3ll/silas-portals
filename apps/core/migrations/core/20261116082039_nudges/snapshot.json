@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "75a32170-b05e-43f8-9e07-5c83d7ac590d",
+  "id": "c685f6c6-f373-4d70-bb3c-0173c90005a4",
   "prevIds": [
     "af683a01-2101-434a-8ae0-08882f3c7739"
   ],
@@ -1133,6 +1133,26 @@
       "name": "unlock_owed",
       "type": "integer",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "nudges",
+      "name": "lock_action",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "nudges",
+      "name": "lock_room",
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,

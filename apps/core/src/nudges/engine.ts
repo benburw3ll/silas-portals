@@ -112,6 +112,7 @@ export class NudgeEngine {
   readonly #now: () => Date
   readonly #steps: NudgeSteps
   #unsubscribe: (() => void) | null = null
+  #ticking = false
 
   constructor(deps: {
     db: Db
@@ -170,23 +171,52 @@ export class NudgeEngine {
     this.#unsubscribe = null
   }
 
-  /** The `core.nudges` job, every minute: owed unlocks, ends, starts, then due steps. */
+  /**
+   * The `core.nudges` job, every minute: owed unlocks first, then ends, starts and due steps. One
+   * tick at a time; one nudge's failure is logged and never stops another's release.
+   */
   async tick(): Promise<void> {
-    const now = this.#now()
-    await this.#masters.refresh()
-    const s = await this.#settings.get()
-    const declared = this.#declared()
-    for (const row of await this.#rows(eq(nudges.unlockOwed, true))) await this.#unlock(row)
-    await this.#startDue(declared, s, now)
-    for (const row of await this.#rows(eq(nudges.state, 'open'))) {
-      await this.#check(row, declared.get(row.name), s, now)
+    if (this.#ticking) return
+    this.#ticking = true
+    try {
+      const now = this.#now()
+      // An ended nudge whose lock call never answered (core stopped mid-call): it owes a release.
+      await this.#db.orm
+        .update(nudges)
+        .set({ lockPending: false, unlockOwed: true })
+        .where(and(eq(nudges.state, 'ended'), eq(nudges.lockPending, true)))
+      for (const row of await this.#rows(eq(nudges.unlockOwed, true))) {
+        await this.#guarded(row.name, () => this.#unlock(row))
+      }
+      await this.#masters.refresh()
+      const s = await this.#settings.get()
+      const declared = this.#declared()
+      await this.#guarded('start', () => this.#startDue(declared, s, now))
+      for (const row of await this.#rows(eq(nudges.state, 'open'))) {
+        await this.#guarded(row.name, () => this.#check(row, declared.get(row.name), s, now))
+      }
+      const before = new Date(now.getTime() - NUDGE_KEEP_DAYS * 86_400_000).toISOString()
+      await this.#db.orm
+        .delete(nudges)
+        .where(
+          and(
+            eq(nudges.state, 'ended'),
+            eq(nudges.unlockOwed, false),
+            lt(nudges.updatedAt, before),
+          ),
+        )
+    } finally {
+      this.#ticking = false
     }
-    const before = new Date(now.getTime() - NUDGE_KEEP_DAYS * 86_400_000).toISOString()
-    await this.#db.orm
-      .delete(nudges)
-      .where(
-        and(eq(nudges.state, 'ended'), eq(nudges.unlockOwed, false), lt(nudges.updatedAt, before)),
-      )
+  }
+
+  async #guarded(what: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run()
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.error({ nudge: what, error }, 'a nudge could not be moved on')
+    }
   }
 
   #rows(where: ReturnType<typeof eq>): Promise<Row[]> {
@@ -219,7 +249,7 @@ export class NudgeEngine {
     const answer = await hook(this.#host, this.#log, d.plugin.manifest.id, 'met', (ctx) =>
       met({ name: want, value }, day, ctx),
     )
-    return answer === null ? null : answer === true
+    return answer
   }
 
   async #startDue(declared: Map<string, Declared>, s: NudgeSettings, now: Date): Promise<void> {
@@ -333,18 +363,22 @@ export class NudgeEngine {
       await this.#end(row, 'expired', 'quiet', now)
       return
     }
+    // `untilQuiet` runs to quiet hours, and never past the nudge's own day (no quiet hours set).
     const window = windowOf(d.nudge)
     const over =
-      window === 'untilQuiet' ? quiet : now.getTime() >= Date.parse(row.startedAt) + window * 60_000
+      window === 'untilQuiet'
+        ? quiet || dayKey(now, this.#timeZone()) !== row.day
+        : now.getTime() >= Date.parse(row.startedAt) + window * 60_000
     if (over) {
       await this.#end(row, 'expired', 'window', now)
       return
     }
     if (row.lockPending) {
-      // A lock asked for before a restart: the lock action is idempotent per key.
+      // A lock asked for before a restart, sent again to the action and room it was asked of
+      // (idempotent per key), while it is still allowed.
       const refused = await this.#steps.lockRefusal(values, row.locks, s)
-      if (refused === null && values.lock.room !== null) {
-        await this.#steps.lock(row, values.lock.room, s)
+      if (refused === null && row.lockAction !== null && row.lockRoom !== null) {
+        await this.#steps.lock(row, { action: row.lockAction, room: row.lockRoom }, s)
       }
       await this.#lockAnswered(row)
     }
@@ -377,16 +411,22 @@ export class NudgeEngine {
         ? null
         : new Date(now.getTime() + (next.afterMinutes - step.afterMinutes) * 60_000).toISOString()
     const refused = step?.kind === 'lock' ? await this.#steps.lockRefusal(values, row.locks, s) : ''
-    const locking = step?.kind === 'lock' && refused === null
+    const room = values.lock.room
+    const target = step?.kind === 'lock' && refused === null && room !== null ? room : null
+    // The lock is on record before its action is called: every end path releases it.
+    const lockOn =
+      target === null
+        ? {}
+        : {
+            lockOpen: true,
+            lockPending: true,
+            lockAction: s.lockAction,
+            lockRoom: target,
+            unlockAction: s.unlockAction,
+          }
     const [written] = await this.#db.orm
       .update(nudges)
-      .set({
-        step: i + 1,
-        dueAt,
-        counted: true,
-        ...(locking ? { lockOpen: true, lockPending: true, unlockAction: s.unlockAction } : {}),
-        updatedAt: now.toISOString(),
-      })
+      .set({ step: i + 1, dueAt, counted: true, ...lockOn, updatedAt: now.toISOString() })
       .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, i)))
       .returning()
     if (written === undefined) return null
@@ -400,8 +440,8 @@ export class NudgeEngine {
       await this.#steps.message(row, this.#defs.get(row.name), d.nudge, step, first)
     } else if (step.kind === 'cue') {
       await this.#steps.cue(row, step.strength, s)
-    } else if (locking && values.lock.room !== null) {
-      await this.#steps.lock(row, values.lock.room, s)
+    } else if (target !== null) {
+      await this.#steps.lock(row, { action: s.lockAction, room: target }, s)
       await this.#lockAnswered(row)
     } else {
       this.#steps.skip(row, 'lock', refused ?? 'refused')
@@ -450,7 +490,16 @@ export class NudgeEngine {
       .returning()
     if (ended === undefined) return false
     this.#log.info({ nudge: row.name, outcome, by }, 'nudge ended')
-    if (ended.unlockOwed) await this.#unlock(ended)
+    // A lock call still out is released once it answers (#lockAnswered, then the next tick). A
+    // press doesn't wait for the release: it answers inside the alerts' queue, and the release
+    // goes on beside it; a failed one stays owed for the job.
+    if (ended.unlockOwed && !ended.lockPending) {
+      const release = this.#unlock(ended).catch((err: unknown) => {
+        const error = err instanceof Error ? err.name : typeof err
+        this.#log.warn({ nudge: row.name, error }, 'a nudge release failed; the job tries again')
+      })
+      if (opts.pressed !== true) await release
+    }
     const def = this.#defs.get(row.name)
     if (opts.pressed !== true && def !== undefined) {
       const text = by === 'event' ? { text: '✅ Done' } : undefined
@@ -475,7 +524,11 @@ export class NudgeEngine {
   async #unlock(row: Row): Promise<void> {
     const action = row.unlockAction ?? (await this.#settings.get()).unlockAction
     if (await this.#steps.unlock(row, action)) {
-      await this.#db.orm.update(nudges).set({ unlockOwed: false }).where(eq(nudges.id, row.id))
+      // Not while a lock call is still out: its answer owes this release again.
+      await this.#db.orm
+        .update(nudges)
+        .set({ unlockOwed: false })
+        .where(and(eq(nudges.id, row.id), eq(nudges.lockPending, false)))
     }
   }
 
@@ -496,12 +549,22 @@ export class NudgeEngine {
     if (button !== 'snooze') return { text: `⚠️ ${title}: that button is unknown.` }
     const { snoozeMinutes } = await this.#settings.get()
     const until = new Date(now.getTime() + snoozeMinutes * 60_000).toISOString()
-    // The ladder picks up from the same step once the snooze is over; a lock stays on.
-    const due = row.dueAt === null || row.dueAt > until ? row.dueAt : until
+    // The ladder picks up from the same step once the snooze is over; a lock stays on. With no
+    // message left on it, its last message goes again then, so Done and Not today come back.
+    const ladder = ladderOf(this.#declared().get(name)?.nudge ?? {})
+    const ahead = ladder.slice(row.step).some((x) => x.kind === 'message')
+    const last = ladder.map((x) => x.kind).lastIndexOf('message')
+    const again = !ahead && last >= 0
+    const due = again || row.dueAt === null || row.dueAt < until ? until : row.dueAt
     await this.#db.orm
       .update(nudges)
-      .set({ snoozedUntil: until, dueAt: due, updatedAt: now.toISOString() })
-      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open')))
+      .set({
+        snoozedUntil: until,
+        dueAt: row.dueAt === null && !again ? null : due,
+        ...(again ? { step: last } : {}),
+        updatedAt: now.toISOString(),
+      })
+      .where(and(eq(nudges.id, row.id), eq(nudges.state, 'open'), eq(nudges.step, row.step)))
     this.#log.info({ nudge: name, button }, 'nudge snoozed')
     return { text: `💤 Snoozed for ${String(snoozeMinutes)} minutes: ${title}` }
   }

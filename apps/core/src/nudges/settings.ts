@@ -137,6 +137,10 @@ export class NudgeSettingsStore {
       }
     }
     const value = { ...(await this.get()), ...stripUndefined(parsed.data) }
+    // A lock is released by its own portal: the unlock action must be the lock action's neighbour.
+    if (ownerOf(value.unlockAction) !== ownerOf(value.lockAction)) {
+      throw new NudgeSettingError('"unlockAction": it must be in the same portal as "lockAction".')
+    }
     const updatedAt = at.toISOString()
     await this.#db.orm
       .insert(settings)
@@ -150,8 +154,8 @@ const stripUndefined = (o: Record<string, unknown>): Partial<NudgeSettings> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
 
 /**
- * Whether a setting may name this action for a step (ADR-0033): a running portal's write, never
- * core's own, whose input takes the step's sample input.
+ * Whether a setting may name this action for a step (ADR-0033): a running portal's write an
+ * automation may call, never core's own, whose input declares and takes the step's sample input.
  */
 export const stepActionFits =
   (host: Pick<PluginHost, 'action'>) =>
@@ -160,7 +164,19 @@ export const stepActionFits =
     return (
       action !== undefined &&
       action.contract.mutates &&
+      action.contract.automatable !== false &&
       !RESERVED_IDS.has(ownerOf(name)) &&
-      action.contract.input.safeParse(input).success
+      declares(action.contract.input, input)
     )
   }
+
+/**
+ * Whether an input schema declares and takes every field of the sample, and refuses an empty
+ * input: a zod object drops unknown keys, so an action that takes `{}` would take anything.
+ */
+function declares(schema: z.ZodType, sample: unknown): boolean {
+  const parsed = schema.safeParse(sample)
+  if (!parsed.success || schema.safeParse({}).success) return false
+  const out = parsed.data as Record<string, unknown>
+  return Object.keys(sample as object).every((k) => k in out)
+}

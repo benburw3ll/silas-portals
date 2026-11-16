@@ -97,8 +97,7 @@ async function setup(
     fits,
     clock,
   )
-  const example = t.host.registry.plugins.find((p) => p.manifest.id === 'example')
-  await t.masters.update(example as PluginDef, {
+  await t.masters.update(examplePlugin, {
     wants: { noteBy: '10:00' },
     may: { 'example.fakeLock': 'auto', 'example.fakeCue': 'auto' },
     nudges: { 'example.noteDue': { on: true, lock: { on: true, room: 'room-1' } } },
@@ -174,7 +173,7 @@ describe('the default ladder', () => {
     expect(lights('cue')).toEqual([{ room: 'room-2', strength: 'short' }])
     at('10:00')
     await tick(t)
-    expect(sent(t).filter((m) => /stretch/.test(m.text))).toHaveLength(2)
+    expect(sent(t).filter((m) => m.text.includes('stretch'))).toHaveLength(2)
     await press('done')
     expect(await row(t, 'zorbulon.stretch')).toMatchObject({ state: 'ended', outcome: 'acted' })
     expect(sent(t).at(-1)?.text).toMatch(/Done: Stretch/)
@@ -194,11 +193,14 @@ describe('the lock ladder', () => {
     return { t, seen }
   }
   const ended = async (t: TestApp, outcome: string, by: string) => {
-    expect(await row(t, 'example.noteDue')).toMatchObject({
-      state: 'ended',
-      outcome,
-      endedBy: by,
-      unlockOwed: false,
+    // A press doesn't wait for the release: it goes on beside the answer.
+    await vi.waitFor(async () => {
+      expect(await row(t, 'example.noteDue')).toMatchObject({
+        state: 'ended',
+        outcome,
+        endedBy: by,
+        unlockOwed: false,
+      })
     })
     expect(lights('unlock')).toEqual([{ key: `example.noteDue:${DAY}` }])
   }
@@ -251,7 +253,8 @@ describe('the lock ladder', () => {
       fakeLights.reset()
       const { t } = await started()
       const answer = await t.nudges?.press('example.noteDue', DAY, button)
-      expect(answer).toMatchObject({ resolve: true, text: expect.stringMatching(says) })
+      expect(answer?.resolve).toBe(true)
+      expect(answer?.text).toMatch(says)
       await ended(t, outcome, 'button')
     }
   })
@@ -305,6 +308,9 @@ describe('the lock ladder', () => {
     const { t } = await started()
     fakeLights.failUnlocks = 2
     await t.nudges?.press('example.noteDue', DAY, 'not')
+    await vi.waitFor(() => {
+      expect(fakeLights.failUnlocks).toBe(1)
+    })
     expect(await row(t, 'example.noteDue')).toMatchObject({ state: 'ended', unlockOwed: true })
     await t.masters.update(examplePlugin, { nudges: { 'example.noteDue': { on: false } } })
     at('10:01')
@@ -325,7 +331,7 @@ describe('the lock ladder', () => {
     at('10:45')
     await engineOver(t).tick()
     await engineOver(t).tick()
-    expect(sent(t).filter((m) => /a note/.test(m.text))).toHaveLength(1)
+    expect(sent(t).filter((m) => m.text.includes('a note'))).toHaveLength(1)
     expect(await row(t, 'example.noteDue')).toMatchObject({ state: 'open', step: 2 })
     // A crash between the lock's write and its call: the row says so, and the next core asks
     // again (the lock action is idempotent per key).
@@ -350,13 +356,15 @@ describe('the lock ladder', () => {
       expect(await row(t, 'example.noteDue')).toMatchObject({ state: 'open', lockOpen: false })
     }
     // The cue: off, no room, or not auto.
-    for (const settings of [
-      { cueOn: false, cueRoom: 'room-2' },
-      { cueOn: true, cueRoom: null },
-    ]) {
+    for (const [settings, may] of [
+      [{ cueOn: false, cueRoom: 'room-2' }, 'auto'],
+      [{ cueOn: true, cueRoom: null }, 'auto'],
+      [{ cueOn: true, cueRoom: 'room-2' }, 'ask'],
+    ] as const) {
       fakeLights.reset()
       at('09:00')
       const t = await setup({ settings })
+      await t.masters.update(examplePlugin, { may: { 'example.fakeCue': may } })
       await t.masters.update(zorbulon, {
         wants: { stretchBy: '09:00' },
         nudges: { 'zorbulon.stretch': { on: true } },
@@ -421,6 +429,18 @@ describe('starting', () => {
     await tick(t)
     expect(await row(t, 'example.noteDue')).toMatchObject({ outcome: 'expired', endedBy: 'window' })
     expect(lights('unlock')).toEqual([])
+    // With no quiet hours, a lock's window still ends with the nudge's day.
+    fakeLights.reset()
+    at('10:00')
+    const open = await setup({ settings: { quietHours: null } })
+    await tick(open)
+    at('23:59')
+    await tick(open)
+    expect(await row(open, 'example.noteDue')).toMatchObject({ state: 'open' })
+    at('00:00', '2030-01-03')
+    await tick(open)
+    expect(await row(open, 'example.noteDue')).toMatchObject({ endedBy: 'window' })
+    expect(lights('unlock')).toEqual([{ key: `example.noteDue:${DAY}` }])
   })
 
   it('the global and the per-portal budgets hold a nudge back', async () => {

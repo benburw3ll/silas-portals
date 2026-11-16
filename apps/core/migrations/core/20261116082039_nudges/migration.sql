@@ -14,6 +14,8 @@ CREATE TABLE `nudges` (
 	`lock_open` integer NOT NULL,
 	`lock_pending` integer NOT NULL,
 	`unlock_owed` integer NOT NULL,
+	`lock_action` text,
+	`lock_room` text,
 	`unlock_action` text,
 	`outcome` text,
 	`ended_by` text,

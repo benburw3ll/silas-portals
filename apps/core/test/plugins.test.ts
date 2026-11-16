@@ -133,6 +133,9 @@ describe('PluginRegistry', () => {
       'example.addNote',
       'example.notes',
       'example.nudge',
+      'example.fakeCue',
+      'example.fakeLock',
+      'example.fakeUnlock',
     ])
     expect(r.event('example.echoed')).toBe(echoed)
     expect(r.jobs.map((j) => j.name)).toEqual(['example.heartbeat'])
