@@ -46,6 +46,33 @@ export interface MasterNudge {
   quietHours?: { from: string; to: string }
 }
 
+/** The longest key a start may give (`ctx.nudges.start`, #525). */
+export const MAX_NUDGE_KEY_CHARS = 64
+
+/**
+ * What a start answers (#525). `held`: quiet hours or the budget hold its first step back, as
+ * they hold a timed start; a run still held when its day ends ends with nothing sent. `off`: the
+ * owner has the nudge off, so nothing starts. `running`: a run with this key is open. `ended`: a
+ * run with this key already ended today. `dodged`: its want is already met, so the run was
+ * recorded dodged and nothing is sent. `unknown`: no running portal declares the nudge.
+ */
+export type NudgeStartAnswer =
+  | { started: true; held?: 'quiet' | 'budget' }
+  | { started: false; reason: 'off' | 'running' | 'ended' | 'dodged' | 'unknown' }
+
+/** A portal's nudges, as core hands them to its code (`ctx.nudges`). */
+export interface PluginNudges {
+  /**
+   * Starts one of this portal's own nudges now (`<id>.<name>`), with a key of 1 to
+   * MAX_NUDGE_KEY_CHARS characters that tells its runs apart (one run per nudge, key and owner
+   * day; a bare day, "YYYY-MM-DD", is a timed run's key and is refused). It runs as a timed start
+   * does: the owner's switch, the master's values, its want's `met`, quiet hours and the budget.
+   * Throws for another portal's nudge or a key out of range (a bug). Log the key's length, never
+   * the key.
+   */
+  start(nudge: string, key: string): Promise<NudgeStartAnswer>
+}
+
 /** The most steps a declared ladder may have. */
 export const MAX_LADDER_STEPS = 3
 /** A nudge's window when it declares none and its ladder has no lock step. */

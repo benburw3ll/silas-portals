@@ -7,6 +7,7 @@ import type { PluginBlobs } from './blobs.ts'
 import type { EventContract } from './event.ts'
 import type { PluginExports } from './exports.ts'
 import type { PluginLoopback } from './loopback.ts'
+import type { PluginNudges } from './nudge.ts'
 import type { OwnerInfo } from './profile.ts'
 import type { PluginProposals } from './proposals.ts'
 import type { PluginSecrets } from './secrets.ts'
@@ -88,6 +89,8 @@ export interface PluginContext {
   readonly alerts: PluginAlerts
   /** Suggestions for the owner's inbox (#148): nothing applies until the owner approves. */
   readonly proposals: PluginProposals
+  /** Starts the portal's own nudges when something happens (#525, ADR-0033). */
+  readonly nudges: PluginNudges
   /**
    * Core's data home, for reading files that tools outside core leave there, like the Claude
    * statusline's claude-limits.json; null only in tests that don't give one. Keep the plugin's

@@ -19,7 +19,9 @@ export function pluginSecrets(store: SecretStore, id: string): PluginSecrets {
   return {
     get: async (name) => store.get(named(name)),
     has: async (name) => store.has(named(name)),
-    set: async (name, value) => store.set(named(name), value),
+    // The scrubber keys a replace by the full name: one portal's never reaches another's or core's.
+    set: async (name, value, options) =>
+      store.set(named(name), value, { replace: options?.replace === true }),
     delete: async (name) => store.delete(named(name)),
     rotate: async (name, refresh) => store.rotate(named(name), refresh),
   }
