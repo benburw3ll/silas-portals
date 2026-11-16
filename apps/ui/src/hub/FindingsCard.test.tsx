@@ -72,6 +72,21 @@ describe('the Findings card', () => {
     expect(screen.getByText('Example Portal felt slow')).toBeTruthy()
   })
 
+  it('shows the newest 20, and says when a capture is unavailable', async () => {
+    const many = Array.from({ length: 22 }, (_, i): Finding => ({
+      id: 22 - i,
+      text: `Zorbulon note ${String(22 - i)}`,
+      source: 'hotkey',
+      createdAt: at,
+      hasCapture: i === 0,
+    }))
+    renderCard(many, () => Promise.resolve(null))
+    expect(await screen.findByText('Capture unavailable')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /^Delete/ })).toHaveLength(20)
+    expect(screen.queryByText('Zorbulon note 2')).toBeNull()
+    expect(screen.getByText(/^2 older ones:/)).toBeTruthy()
+  })
+
   it('says when there are none', async () => {
     renderCard([], () => Promise.resolve(null))
     expect(await screen.findByText('No findings yet.')).toBeTruthy()

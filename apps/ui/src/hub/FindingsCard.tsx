@@ -25,6 +25,8 @@ const Findings = z.object({ findings: z.array(Finding) })
 const Deleted = z.object({ deleted: z.boolean() })
 
 const FROM: Record<Finding['source'], string> = { hotkey: 'Hotkey', telegram: 'Telegram' }
+/** The newest shown, each fetching its capture: the rest are a line away in the CLI. */
+export const SHOWN = 20
 
 /** A capture's PNG, or null when there is none to show. */
 export type CaptureFetch = (id: number) => Promise<Blob | null>
@@ -46,7 +48,8 @@ export function FindingsCard({ capture = fetchCapture }: { capture?: CaptureFetc
     mutationFn: (id) => client.request('DELETE', `/v1/findings/${String(id)}`, Deleted),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey('/v1/findings') }),
   })
-  const findings = list.data?.findings ?? []
+  const all = list.data?.findings ?? []
+  const findings = all.slice(0, SHOWN)
   return (
     <Card title="Findings" accent="info">
       <p className={styles.muted}>
@@ -73,6 +76,11 @@ export function FindingsCard({ capture = fetchCapture }: { capture?: CaptureFetc
           ))}
         </ul>
       )}
+      {all.length > SHOWN && (
+        <p className={styles.muted}>
+          {String(all.length - SHOWN)} older ones: <code>cli findings list</code> shows them all.
+        </p>
+      )}
       {remove.error !== null && <p className={styles.error}>{remove.error.message}</p>}
     </Card>
   )
@@ -95,7 +103,7 @@ function FindingRow({
   return (
     <li className={css.row}>
       <div className={css.head}>
-        {src !== null && (
+        {src !== null && src !== MISSING && (
           <button
             type="button"
             className={css.thumbButton}
@@ -113,19 +121,25 @@ function FindingRow({
             {new Date(finding.createdAt).toLocaleString()} · {FROM[finding.source]}
           </span>
           <p className={css.text}>{finding.text}</p>
+          {src === MISSING && <span className={styles.muted}>Capture unavailable</span>}
         </div>
         <Button disabled={deleting} aria-label={`Delete ${name}`} onClick={onDelete}>
           Delete
         </Button>
       </div>
-      {open && src !== null && (
+      {open && src !== null && src !== MISSING && (
         <img className={css.full} src={src} alt={`The capture of ${name}`} />
       )}
     </li>
   )
 }
 
-/** The capture as an object URL while the row shows; null without one, or until it loads. */
+const MISSING = 'missing'
+
+/**
+ * The capture as an object URL while the row shows, revoked when it goes; null without one or
+ * until it loads; MISSING when it couldn't be read.
+ */
 function useCapture(finding: Finding, capture: CaptureFetch): string | null {
   const [src, setSrc] = useState<string | null>(null)
   useEffect(() => {
@@ -134,12 +148,13 @@ function useCapture(finding: Finding, capture: CaptureFetch): string | null {
     let stopped = false
     capture(finding.id).then(
       (blob) => {
-        if (stopped || blob === null) return
-        url = URL.createObjectURL(blob)
-        setSrc(url)
+        if (stopped) return
+        url = blob === null ? null : URL.createObjectURL(blob)
+        setSrc(url ?? MISSING)
       },
       (err: unknown) => {
         console.error('A capture could not be read', err)
+        if (!stopped) setSrc(MISSING)
       },
     )
     return () => {

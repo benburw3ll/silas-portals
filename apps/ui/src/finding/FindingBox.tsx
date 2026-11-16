@@ -30,10 +30,9 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
     if (line === '') return
     setBusy(true)
     setError(null)
+    // Saved, it stays busy until the shell closes the box, so a second Enter saves nothing.
     shell.save(line).then(
-      () => {
-        setBusy(false)
-      },
+      () => undefined,
       (err: unknown) => {
         // The box keeps its words; the shell's command answers why with a line of text.
         setBusy(false)
@@ -52,7 +51,8 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
         maxLength={MAX_FINDING_CHARS}
         spellCheck
         autoFocus
-        disabled={busy}
+        // Read-only, not disabled, while it saves: the field keeps the focus, so Escape works.
+        readOnly={busy}
         onChange={(e) => {
           setText(e.currentTarget.value)
         }}

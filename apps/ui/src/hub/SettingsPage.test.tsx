@@ -3,7 +3,7 @@
 // app holds the bar's keys, and a change saves through PATCH /v1/layout/hotkeys.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HotkeysCard } from './SettingsPage.tsx'
 
@@ -88,8 +88,8 @@ describe('the Settings page hotkeys', () => {
     expect((field as HTMLInputElement).value).toBe('Super+Shift+F')
     expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
     fireEvent.change(field, { target: { value: 'Ctrl+Alt+F' } })
-    const buttons = screen.getAllByRole('button', { name: 'Use these keys' })
-    fireEvent.click(buttons[1] as HTMLElement)
+    const form = field.closest('form') as HTMLElement
+    fireEvent.click(within(form).getByRole('button', { name: 'Use these keys' }))
     await waitFor(() => {
       expect(core.patches).toEqual([{ finding: 'Ctrl+Alt+F' }])
     })

@@ -35,6 +35,11 @@ describe('the finding box', () => {
     await waitFor(() => {
       expect(s.saved).toEqual(['Zorbulon orb hides the gate'])
     })
+    // Saved: a second Enter before the shell closes the box saves nothing more.
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await Promise.resolve()
+    expect(s.saved).toHaveLength(1)
+    expect(document.activeElement).toBe(field)
     fireEvent.keyDown(field, { key: 'Escape' })
     expect(s.closed()).toBe(1)
   })
