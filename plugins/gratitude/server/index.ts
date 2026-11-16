@@ -22,7 +22,7 @@ import {
   updated,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
-import { dailyLine } from './daily.ts'
+import { dailyLine, met } from './daily.ts'
 import { promptsRequest, PromptsReply, reflectionRequest, ReflectionReply } from './ai.ts'
 import {
   appendReflection,
@@ -124,7 +124,7 @@ export function gratitudePlugin(opts: { random?: () => number } = {}) {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine },
+    knows: { dailyLine, met },
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [
