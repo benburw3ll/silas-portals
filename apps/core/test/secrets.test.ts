@@ -182,6 +182,13 @@ describe('a replace write (condition 7)', () => {
     expect(masked(states[0] ?? '')).toBe(states[0])
   })
 
+  it('masks the base64-wrapped state as one value, never a label inside it', async () => {
+    const label = 'Zorbulon Lamp'
+    const wrapped = Buffer.from(JSON.stringify({ node: { nodeLabel: label } })).toString('base64')
+    await pluginSecrets(store, 'echo').set('matter-state', wrapped, { replace: true })
+    expect(masked(`switch ${label}`, wrapped)).toBe(`switch ${label} [secret]`)
+  })
+
   it("never unmasks a value another portal's secret or a token still has", async () => {
     const [shared, unnamed, sameShortName] = [state(), state(), state()]
     await pluginSecrets(store, 'zorbulon').set('matter-state', sameShortName)

@@ -35,8 +35,10 @@ const OUTSIDE = {
   CODEX_HOME: 'codex',
 } as const
 
-/** The mix: every other regular portal off, and every dev-only one on. */
-const regular = PLUGINS.filter((p) => p.manifest.devOnly !== true).map((p) => p.manifest.id)
+/** The mix: every other regular portal off, and every dev-only one on. offByDefault ones stay off. */
+const regular = PLUGINS.filter(
+  (p) => p.manifest.devOnly !== true && p.manifest.offByDefault !== true,
+).map((p) => p.manifest.id)
 const OFF = regular.filter((_, i) => i % 2 === 1)
 // A portal with a service listens on the home network (ADR-0034): this test never switches one on,
 // so a run on the hub PC never binds it; the portal's own tests bind an ephemeral port.

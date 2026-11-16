@@ -22,6 +22,11 @@ export interface PluginManifest {
    */
   devOnly?: boolean
   /**
+   * Off in every home until the owner switches it on, dev homes included; for portals whose
+   * service talks to the network (the Echo bridge, ADR-0034 decision 4).
+   */
+  offByDefault?: boolean
+  /**
    * Fixed loopback ports for OAuth callbacks (`ctx.loopback`, ADR-0016), such as 8767 for
    * WHOOP's registered redirect URI. Each port belongs to one plugin.
    */
