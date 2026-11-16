@@ -99,7 +99,7 @@ The first time the bridge binds on the home network, Windows may ask whether the
 
 ## What #493 must do
 
-The portal stays `devOnly` until each of these is in the code with a test (or, where it says so, a check):
+The portal stayed `devOnly` until each of these was in the code with a test (or, where it says so, a check); since #539 all are:
 
 1. **Configure matter.js before it loads, and load it late:** `matter-env.ts` turns off argv, environment, config file, signal traps, exit codes, filesystem and file storage, gives matter.js a root folder that is never created, and replaces its console destination; `service.start` loads `@matter/main` with a dynamic `import()`. Tests: with the portal off, no `@matter/*` module is loaded; with the bridge running, no new SIGINT, SIGTERM, SIGABRT or `uncaughtExceptionMonitor` listener, and no `%APPDATA%\matter`.
 2. **React to switch changes only, in a job's chain:** the only code a Matter message runs in the portal publishes `echo.switched`; no `ctx.call`, no other effect, and the service's context carries `freshCause('job')`. Tests: a controller's label write changes no hub label; an `ask` write through the service's context answers `needs_ok`.

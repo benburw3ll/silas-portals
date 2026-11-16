@@ -128,7 +128,7 @@ describe('the Echo portal without its bridge', () => {
       'echo.setSwitch',
       'echo.switches',
     ])
-    expect(manifest.devOnly).toBe(true)
+    expect(manifest.devOnly).toBeUndefined()
   })
 
   it('loads no matter.js until the service starts (condition 1)', () => {

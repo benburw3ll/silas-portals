@@ -21,7 +21,6 @@ export const manifest = defineManifest({
       'echo.setAdapter': 'never',
     },
   }),
-  // Off until ADR-0034's conditions all hold (docs/security/echo-bridge.md): the owner switches it
-  // on for the home, and only that switch, never a dev default, starts the bridge.
-  devOnly: true,
+  // ADR-0034's conditions all hold (docs/security/echo-bridge.md). Only the home's own switch for
+  // the portal, never a default, starts the bridge (condition 12).
 })
