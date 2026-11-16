@@ -226,6 +226,14 @@ export {
   type OwnerInfo,
 } from './profile.ts'
 export { SECRET_NAME, type PluginSecrets } from './secrets.ts'
+export {
+  mayRunService,
+  SERVICE_PORTALS,
+  SERVICE_STOP_TIMEOUT_MS,
+  type PortalService,
+  type ServiceHandle,
+  type ServicePortal,
+} from './service.ts'
 export type {
   PluginProposals,
   ProposalInput,

@@ -8,6 +8,7 @@ import type { GlanceHook } from './glance.ts'
 import type { JobDef } from './job.ts'
 import type { ListenerDef } from './listener.ts'
 import type { PluginManifest } from './manifest.ts'
+import type { PortalService } from './service.ts'
 import type { PortalStatusHook } from './status.ts'
 
 /**
@@ -50,6 +51,11 @@ export interface PluginDef {
    * within GLANCE_TIMEOUT_MS; core cuts its text and serves it as a bounded projection.
    */
   readonly glance: GlanceHook | null
+  /**
+   * What the portal runs for as long as it is on and core runs (ADR-0034), if anything. Only a
+   * portal on SERVICE_PORTALS may have one (`pnpm check`).
+   */
+  readonly service: PortalService | null
 }
 
 /**
@@ -97,6 +103,7 @@ export function definePlugin(def: {
   knows?: PortalKnows
   status?: PortalStatusHook
   glance?: GlanceHook
+  service?: PortalService
 }): PluginDef {
   return {
     manifest: def.manifest,
@@ -112,5 +119,6 @@ export function definePlugin(def: {
     knows: def.knows ?? null,
     status: def.status ?? null,
     glance: def.glance ?? null,
+    service: def.service ?? null,
   }
 }

@@ -7,6 +7,7 @@ import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
+import { mayRunService } from '../../packages/sdk/src/service.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const NODE_MODULES: ReadonlySet<string> = new Set(builtinModules)
@@ -312,6 +313,7 @@ export interface LoadedPlugin {
   knows?: { dailyLine?: unknown } | null
   status?: unknown
   glance?: unknown
+  service?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
   actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
@@ -496,6 +498,19 @@ export function scenePresenceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * A `service` runs for as long as core does, and is how a portal listens on the network
+ * (ADR-0034): only a portal on SERVICE_PORTALS may have one, so a new listener needs its own ADR.
+ */
+export function serviceProblems(def: LoadedPlugin): string[] {
+  if (def.service === undefined || def.service === null) return []
+  const id = String(def.manifest?.id)
+  if (mayRunService(id)) return []
+  return [
+    `definePlugin() has a \`service\`, but "${id}" is not on SERVICE_PORTALS (packages/sdk/src/service.ts): a service listens on the network, so a new one needs its own ADR first (ADR-0034)`,
+  ]
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -520,6 +535,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...statusPresenceProblems(def))
   problems.push(...namedEventPresenceProblems(def))
   problems.push(...scenePresenceProblems(def))
+  problems.push(...serviceProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }
