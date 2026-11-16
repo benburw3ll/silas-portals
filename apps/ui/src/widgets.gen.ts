@@ -9,6 +9,7 @@ export interface WidgetModule {
 }
 
 export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
+  'echo': () => import('../../../plugins/echo/ui/index.tsx'),
   'example': () => import('../../../plugins/example/ui/index.tsx'),
   'gratitude': () => import('../../../plugins/gratitude/ui/index.tsx'),
   'hue': () => import('../../../plugins/hue/ui/index.tsx'),
@@ -26,6 +27,7 @@ export const WIDGETS: Readonly<Record<string, () => Promise<WidgetModule>>> = {
 export const SCENES: Readonly<
   Record<string, { glyph: string; glance: readonly { id: string; label: string; shape: string }[] }>
 > = {
+  'echo': {"glyph":"generic","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'example': {"glyph":"generic","glance":[{"id":"today","label":"Notes today","shape":"line"},{"id":"picture","label":"An invented picture","shape":"still"},{"id":"week","label":"Notes this week","shape":"graph"},{"id":"next","label":"Next chore","shape":"due"},{"id":"tally","label":"Tally","shape":"card"}]},
   'gratitude': {"glyph":"jar","glance":[{"id":"line","label":"At a glance","shape":"line"}]},
   'hue': {"glyph":"lamp","glance":[{"id":"line","label":"At a glance","shape":"line"},{"id":"rooms","label":"Room switches","shape":"card"}]},

@@ -1,0 +1,139 @@
+// The Echo portal without its bridge running: the switches, the example automation, the daily
+// line, what its contract may carry, and that the portal's code loads no matter.js. Synthetic
+// labels only ("Switch A").
+import { AutomationSpec, type PluginContext } from '@silas/sdk'
+import { fakeContext } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import {
+  addSwitch,
+  removeSwitch,
+  setSwitch,
+  status,
+  switched,
+  switches,
+  updated,
+} from '../contract.ts'
+import { manifest } from '../manifest.ts'
+import { switchAlert } from '../server/automations.ts'
+import plugin from '../server/index.ts'
+
+const NOW = new Date('2026-01-02T03:04:05.000Z')
+const action = (contract: { name: string }) => {
+  const found = plugin.actions.find((a) => a.contract.name === contract.name)
+  if (found === undefined) throw new Error('no such action')
+  return found
+}
+/** Runs an action and parses its answer with the contract, as core does. */
+const call = async <C extends { name: string; output: z.ZodType }>(
+  contract: C,
+  input: object,
+  ctx: PluginContext,
+): Promise<z.output<C['output']>> =>
+  contract.output.parse(await action(contract).run(input, ctx)) as z.output<C['output']>
+const home = () => fakeContext({ now: NOW, db: testDb(plugin.migrations) })
+
+describe('the Echo portal without its bridge', () => {
+  it('keeps switches: ids it makes, labels 1 to 40 characters, at most 20', async () => {
+    const { ctx, emitted } = home()
+    const added = await call(addSwitch, { label: 'Switch A' }, ctx)
+    const [first] = added.choices
+    expect(first).toMatchObject({ label: 'Switch A' })
+    expect(first?.id).toMatch(/^sw-[a-z]{8}$/)
+    expect(added.on).toEqual({ [first?.id ?? '']: false })
+    expect(emitted).toContainEqual({
+      topic: updated.topic,
+      payload: { switches: 1, controllers: 0 },
+    })
+    expect(addSwitch.input.safeParse({ label: '' }).success).toBe(false)
+    expect(addSwitch.input.safeParse({ label: 'x'.repeat(41) }).success).toBe(false)
+    for (let i = 1; i < 20; i++) await call(addSwitch, { label: `Switch ${String(i)}` }, ctx)
+    await expect(call(addSwitch, { label: 'Switch B' }, ctx)).rejects.toMatchObject({
+      code: 'too_many',
+    })
+  })
+
+  it("sets and removes a switch, and publishes no echo.switched for the hub's own change", async () => {
+    const { ctx, emitted } = home()
+    const { choices } = await call(addSwitch, { label: 'Switch A' }, ctx)
+    const switchId = choices[0]?.id ?? ''
+    expect(await call(setSwitch, { switchId, on: true }, ctx)).toEqual({ switchId, on: true })
+    expect((await call(switches, {}, ctx)).on).toEqual({ [switchId]: true })
+    expect(emitted.some((e) => e.topic === switched.topic)).toBe(false)
+    expect((await call(removeSwitch, { switchId }, ctx)).choices).toEqual([])
+    await expect(call(removeSwitch, { switchId }, ctx)).rejects.toMatchObject({
+      code: 'unknown_switch',
+    })
+  })
+
+  it('says the bridge is stopped until it runs', async () => {
+    const { ctx } = home()
+    expect(await call(status, {}, ctx)).toEqual({
+      state: 'stopped',
+      controllers: 0,
+      paired: [],
+      switches: 0,
+    })
+    expect(await plugin.status?.(ctx)).toMatchObject({ state: 'needs-setup' })
+  })
+
+  it('counts the switches that changed on a day, or says nothing', async () => {
+    const { ctx } = home()
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBeNull()
+    await call(addSwitch, { label: 'Switch A' }, ctx)
+    await call(addSwitch, { label: 'Switch B' }, ctx)
+    expect(await plugin.knows?.dailyLine(ctx.dayOf(), ctx)).toBe('2 Echo switches changed.')
+  })
+
+  it('ships echo.switchAlert off, its choice listing the switches', async () => {
+    expect(plugin.automations).toEqual([switchAlert])
+    const spec = AutomationSpec.parse(switchAlert.spec)
+    expect(spec.trigger).toEqual({ event: 'echo.switched' })
+    expect(spec.params.switch).toMatchObject({ type: 'choice', from: switches.name })
+    const { ctx } = home()
+    await call(addSwitch, { label: 'Switch A' }, ctx)
+    const listed = await call(switches, {}, ctx)
+    expect(listed.choices.map((c) => c.label)).toEqual(['Switch A'])
+    // Off: an automation a portal ships has no switch of its own; core stores it off (#109).
+    expect(JSON.stringify(switchAlert)).not.toMatch(/"on"\s*:\s*true|"enabled"/)
+  })
+
+  it('keeps codes out of every event and every tool, and its writes ask first (conditions 2, 9)', () => {
+    expect(Object.keys(switched.payload.shape)).toEqual(['switchId', 'on', 'at'])
+    expect(Object.keys(updated.payload.shape)).toEqual(['switches', 'controllers'])
+    for (const owner of [status]) {
+      expect(owner.tool).toBe(false)
+      expect(owner.automatable).toBe(false)
+      expect(manifest.master?.may?.[owner.name]).toBe('never')
+    }
+    for (const write of [addSwitch, removeSwitch, setSwitch]) {
+      expect(manifest.master?.may?.[write.name]).toBe('ask')
+    }
+    const tools = plugin.actions.filter((a) => a.contract.tool).map((a) => a.contract.name)
+    expect(tools.sort()).toEqual([
+      'echo.addSwitch',
+      'echo.removeSwitch',
+      'echo.setSwitch',
+      'echo.switches',
+    ])
+    expect(manifest.devOnly).toBe(true)
+  })
+
+  it('loads no matter.js until the service starts (condition 1)', () => {
+    const entry = fileURLToPath(new URL('../server/index.ts', import.meta.url))
+    const probe = [
+      "import { registerHooks } from 'node:module'",
+      'const seen = []',
+      'registerHooks({ resolve: (s, c, next) => { if (s.startsWith("@matter/")) seen.push(s); return next(s, c) } })',
+      `await import(${JSON.stringify(new URL(`file:///${entry.replaceAll('\\', '/')}`).href)})`,
+      'console.log(JSON.stringify(seen))',
+    ].join('\n')
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', probe], {
+      encoding: 'utf8',
+    })
+    expect(JSON.parse(out.trim().split('\n').at(-1) ?? 'null')).toEqual([])
+  })
+})
