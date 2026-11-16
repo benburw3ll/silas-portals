@@ -69,11 +69,29 @@ describe('/v1/nudges', () => {
         share: null,
         lock: { on: true, room: 'room-1' },
         lockStep: true,
-        // 08:30 has passed today: tomorrow.
-        next: { day: '2030-01-03', time: '08:30' },
-        nextStart: '2030-01-03T08:30:00.000Z',
+        // 08:30 has passed, but its window (to quiet hours) is open and it hasn't run: today.
+        next: { day: '2030-01-02', time: '08:30' },
+        nextStart: '2030-01-02T08:30:00.000Z',
       },
     ])
+    // Once it has run today: tomorrow.
+    await t.nudges?.tick()
+    const ran = (await (await t.call('GET', '/v1/nudges', { token: t.admin })).json()) as {
+      nudges: { next: unknown }[]
+    }
+    expect(ran.nudges[0]?.next).toEqual({ day: '2030-01-03', time: '08:30' })
+    // In the owner's zone (+05:45): 16:00 there, tomorrow (it ran today), is 10:15 UTC; off, none.
+    await t.profile.update({ timeZone: 'Asia/Kathmandu' })
+    await t.masters.update(examplePlugin, { wants: { noteBy: '16:00' } })
+    const zoned = async () =>
+      (
+        (await (await t.call('GET', '/v1/nudges', { token: t.admin })).json()) as {
+          nudges: { nextStart: string | null }[]
+        }
+      ).nudges[0]?.nextStart
+    expect(await zoned()).toBe('2030-01-03T10:15:00.000Z')
+    await t.masters.update(examplePlugin, { nudges: { 'example.noteDue': { on: false } } })
+    expect(await zoned()).toBeNull()
     expect(body.settings).toMatchObject({
       quietHours: { start: '22:00', end: '07:00' },
       daily: 5,
@@ -127,5 +145,9 @@ describe('cli nudges', () => {
     expect(await lines()).toEqual(['example.noteDue=on  lock off, room none  (A note is due)'])
     await switchNudge(config, 'example.noteDue', false, [examplePlugin])
     expect((await listNudges(config, [examplePlugin], clock))[0]?.on).toBe(false)
+    // Its name only: never its lock or room.
+    await expect(
+      switchNudge(config, 'example.noteDue.lock', true, [examplePlugin]),
+    ).rejects.toThrow(/isn't a nudge's name/)
   })
 })

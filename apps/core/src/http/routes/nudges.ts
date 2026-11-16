@@ -1,7 +1,6 @@
-import { hasLockStep, type PluginDef } from '@silas/sdk'
+import { hasLockStep, windowOf, type PluginDef } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { inQuietHours } from '../../alerts/delivery.ts'
 import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
 import type { Db } from '../../db/client.ts'
 import { nudges } from '../../db/schema/core.ts'
@@ -103,9 +102,14 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
         .select({ id: nudges.id })
         .from(nudges)
         .where(and(eq(nudges.name, nudge.name), eq(nudges.day, today)))
-      // Past its time today ("quiet" from the want's time to midnight), or already run: tomorrow.
-      const past = want !== '00:00' && inQuietHours({ start: want, end: '00:00' }, now, tz)
-      next = { day: seen !== undefined || past ? addDays(today, 1) : today, time: want }
+      // Today until its start window closes, as the engine starts it (engine.ts #inStartWindow);
+      // once it has run today, or its window has closed, tomorrow.
+      const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
+      const window = windowOf(nudge)
+      const start = minutes(want)
+      const end = window === 'untilQuiet' ? 24 * 60 : Math.min(start + window, 24 * 60)
+      const open = minutes(clockOf(now, tz)) < end
+      next = { day: seen === undefined && open ? today : addDays(today, 1), time: want }
     }
     views.push({
       name: nudge.name,

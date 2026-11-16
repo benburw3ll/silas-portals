@@ -1,7 +1,7 @@
 // `cli nudges list|on|off` (#145, ADR-0033): each nudge with its switch, lock and next start, and
 // a nudge's switch, the same value PATCH /v1/masters/<id> changes. Only the owner runs these; the
 // running core's `core.nudges` job reads a change at its next minute.
-import { ownerOf, type PluginDef } from '@silas/sdk'
+import { ownerOf, QUALIFIED_NAME, type PluginDef } from '@silas/sdk'
 import { pino } from 'pino'
 import type { Config } from '../config.ts'
 import { nudgeViews, type NudgeView } from '../http/routes/nudges.ts'
@@ -9,7 +9,7 @@ import { MasterStore } from '../masters/masters.ts'
 import { PLUGINS } from '../plugins/plugins.gen.ts'
 import { PortalSwitches } from '../plugins/switches.ts'
 import { ProfileStore } from '../profile/store.ts'
-import { withDatabase } from './database.ts'
+import { CliError, withDatabase } from './database.ts'
 import { setMaster } from './masters.ts'
 
 export function listNudges(
@@ -38,6 +38,8 @@ export async function switchNudge(
   on: boolean,
   plugins: readonly PluginDef[] = PLUGINS,
 ): Promise<void> {
+  // A nudge's name only ("<plugin>.<name>"), so this can't reach its lock or room.
+  if (!QUALIFIED_NAME.test(name)) throw new CliError(`"${name}" isn't a nudge's name.`)
   await setMaster(config, ownerOf(name), [`nudge.${name}=${on ? 'on' : 'off'}`], plugins)
 }
 
