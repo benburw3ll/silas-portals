@@ -538,7 +538,7 @@ export class LayoutStore {
     return this.#run((tx) => {
       const p = check(HotkeysPatch, patch)
       const current = readHotkeys(readSync(tx, 'hotkeys'))
-      const value = { ...current, ...p }
+      const value: Hotkeys = { bar: p.bar ?? current.bar }
       const updatedAt = at.toISOString()
       writeSync(tx, 'hotkeys', value, updatedAt)
       if (value.bar !== current.bar) {
