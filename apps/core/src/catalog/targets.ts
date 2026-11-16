@@ -9,7 +9,7 @@ import type { PluginRegistry } from '../plugins/registry.ts'
 
 /**
  * The running portals' events (aliases resolved) and core's, their actions, the alerts and the
- * nudges (#525).
+ * nudges (#525). An internal action is no target: it reads as one that isn't here (ADR-0036).
  */
 export function targetsFor(
   registry: PluginRegistry,
@@ -17,7 +17,10 @@ export function targetsFor(
 ): Targets {
   return {
     event: (topic) => registry.event(registry.resolveTopic(topic)) ?? coreEvent(topic),
-    action: (name) => registry.action(name),
+    action: (name) => {
+      const action = registry.action(name)
+      return action?.contract.internal === true ? undefined : action
+    },
     alert: (name) => alerts.def(name),
     nudge: (name) => declaredNudges(registry.plugins).get(name)?.nudge,
   }

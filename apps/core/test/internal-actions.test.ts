@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { refusedAction } from '../src/automations/checks.ts'
 import { startCore } from '../src/core.ts'
 import { EventBus } from '../src/events/bus.ts'
+import { freshCause } from '../src/events/cause.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
 import { PluginHost, type Caller } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
@@ -41,7 +42,7 @@ const zorb = definePlugin({
         name: 'zorb.feed',
         description: 'test',
         input: z.object({ n: z.number() }).strict(),
-        output: z.object({ fed: z.number(), relayed: z.string() }),
+        output: z.object({ fed: z.number(), relayed: z.string(), ai: z.string() }),
         mutates: true,
         internal: true,
       }),
@@ -52,7 +53,14 @@ const zorb = definePlugin({
           () => 'ran',
           (err: unknown) => (err as { code?: string }).code ?? 'threw',
         )
-        return { fed: n, relayed }
+        // A sense's context gets no AI (ADR-0036 decision 1).
+        const ai = await ctx.ai
+          .ask({ maxTokens: 5, messages: [{ role: 'user', content: 'hi' }] })
+          .then(
+            () => 'ran',
+            (err: unknown) => (err as { code?: string }).code ?? 'threw',
+          )
+        return { fed: n, relayed, ai }
       },
     ),
     implement(
@@ -179,16 +187,32 @@ describe('PluginHost.call() and an internal action', () => {
     expect(fed).toEqual([])
   })
 
-  it("runs for core's own call, in a chain no owner started", async () => {
+  it("runs for core's own call, in a chain no owner started and with no AI", async () => {
     const { host } = setup()
     const { input, read } = watchedInput()
-    expect(await host.call('zorb.feed', input, { caller: { kind: 'core', id: 'shell' } })).toEqual({
-      ok: true,
-      output: { fed: 3, relayed: 'needs_ok' },
-    })
+    const core: Caller = { kind: 'core', id: 'shell' }
+    const ran = { ok: true, output: { fed: 3, relayed: 'needs_ok', ai: 'no_ai' } }
+    expect(await host.call('zorb.feed', input, { caller: core })).toEqual(ran)
     expect(read()).toBe(true)
-    expect(fed).toEqual([3])
+    // Even when the owner's own chain brought it (a Telegram message, say).
+    expect(
+      await host.call('zorb.feed', input, { caller: core, cause: freshCause('command') }),
+    ).toEqual(ran)
+    expect(fed).toEqual([3, 3])
     fed.length = 0
+  })
+
+  it('takes the core kind to internal actions only', async () => {
+    const { host } = setup()
+    const { input, read } = watchedInput()
+    expect(
+      await host.call('zorb.plain', input, { caller: { kind: 'core', id: 'shell' } }),
+    ).toMatchObject({
+      ok: false,
+      status: 409,
+      error: 'not_allowed',
+    })
+    expect(read()).toBe(false)
   })
 
   it("refuses another portal's ctx.call as unknown, and audits it as one", async () => {
@@ -235,7 +259,7 @@ describe('/v1/actions and an internal action', () => {
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
       })
-      return { status: res.status, body: (await res.json()) as unknown }
+      return { status: res.status, body: await res.json() }
     }
     try {
       for (const token of [admin, widget]) {
@@ -251,6 +275,15 @@ describe('/v1/actions and an internal action', () => {
       const names = catalog.portals.flatMap((p) => p.actions.map((a) => a.name))
       expect(names).toContain('zorb.plain')
       expect(names).not.toContain('zorb.feed')
+      // An automation's dry run tells an internal name what it tells a name nothing declares.
+      const dry = async (call: string) => {
+        const spec = { trigger: { at: '07:00' }, actions: [{ call, input: { n: 1 } }] }
+        const run = await api('/automations/dry-run', admin, { spec })
+        expect(run.status).toBe(200)
+        expect(JSON.stringify(run.body)).toContain('runs here')
+        return JSON.stringify(run).replaceAll(call, '<name>')
+      }
+      expect(await dry('zorb.feed')).toBe(await dry('zorb.nothing'))
       expect(fed).toEqual([])
     } finally {
       await core.stop('test done')

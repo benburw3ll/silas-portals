@@ -11,9 +11,15 @@ describe('scanCoreCaller', () => {
       '  kind:',
       '    `core`,',
       '}',
+      `const c = { 'kind': 'core' }`,
+      'const d = { "kind": "core" }',
     ].join('\n')
-    expect(scanCoreCaller('apps/core/src/zorbulon.ts', text).map((f) => f.line)).toEqual([1, 2, 5])
+    expect(scanCoreCaller('apps/core/src/zorbulon.ts', text).map((f) => f.line)).toEqual([
+      1, 2, 5, 8, 9,
+    ])
     expect(scanCoreCaller('plugins/zorbulon/server/index.ts', "{ kind: 'core' }")).toHaveLength(1)
+    // A test's fixtures and helpers aren't tests: they may run as a live core.
+    expect(scanCoreCaller('apps/core/test/helpers.ts', "{ kind: 'core' }")).toHaveLength(1)
   })
 
   it('passes other kinds, comparisons, comments, readonly fields, tests and the allow-list', () => {
@@ -24,6 +30,7 @@ describe('scanCoreCaller', () => {
       " * so may a doc comment: kind: 'core'",
       "  readonly kind: 'core'",
       "  readonly kind = 'core'",
+      "/** kind: 'core' in a doc comment's first line */",
     ].join('\n')
     expect(scanCoreCaller('apps/core/src/zorbulon.ts', text)).toEqual([])
     const caller = "{ kind: 'core', id: 'shell' }"

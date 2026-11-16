@@ -96,9 +96,10 @@ const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation',
 
 /**
  * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
- * `may: auto`, and their chains get no AI.
+ * `may: auto`, and their chains get no AI. Core's own call to an internal action is one too: a
+ * sense's context gets no AI (ADR-0036 decision 1).
  */
-const UNATTENDED_CALLERS: ReadonlySet<CallerKind> = new Set(['automation', 'nudge'])
+const UNATTENDED_CALLERS: ReadonlySet<CallerKind> = new Set(['automation', 'nudge', 'core'])
 
 /** Chains whose contexts get no AI (ADR-0026): Silas or an automation does the thinking. */
 const NO_AI_CHAINS: ReadonlySet<CauseKind> = new Set(['assistant', 'mcp', 'automation'])
@@ -467,11 +468,12 @@ export class PluginHost {
     const { caller } = opts
     const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
     // The chain the call runs in, as the guard, the target and the audit row all see it. Core's
-    // own call has no owner behind it: a job's chain, so nothing it calls counts as a click.
+    // own call has no owner behind it, whatever chain brought it: a job's, so nothing the action
+    // calls counts as the owner's click.
     const cause = portal
       ? chainOf(caller, opts.cause)
       : caller?.kind === 'core'
-        ? (opts.cause ?? freshCause('job'))
+        ? { ...(opts.cause ?? freshCause('job')), kind: 'job' as const }
         : opts.cause
     const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
     if (portal) {
@@ -498,6 +500,16 @@ export class PluginHost {
     // An internal action answers anyone but core's own code (no caller is no one's) exactly as
     // an unknown one, before its input is read, so a probe can't tell it is there (ADR-0036).
     const action = found?.contract.internal === true && caller?.kind !== 'core' ? undefined : found
+    // The core kind is the key to internal actions and nothing more: it skips the guard, so it
+    // never reaches an action any other caller may call.
+    if (caller?.kind === 'core' && action !== undefined && action.contract.internal !== true) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'not_allowed',
+        message: `"${name}" isn't internal: core calls it as a door does.`,
+      }
+    }
     if (action === undefined) {
       // A portal switched off in this home (#201) refuses plainly, whoever calls.
       const off = this.registry.offPlugin(ownerOf(name))
