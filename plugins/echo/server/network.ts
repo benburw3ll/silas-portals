@@ -1,14 +1,22 @@
 // On-link senders only (ADR-0034 decision 4, condition 13). matter.js's Matter socket accepts any
-// sender on every IPv6 address of every adapter, VPNs included; its mDNS socket already drops
-// off-link ones. This network wraps every socket but mDNS's, and drops a datagram unless its
-// sender is this machine, link-local, or inside one of the adapters' own IPv6 prefixes. Import
-// "./matter-env.ts" before this module.
+// sender on every IPv6 address of every adapter, VPNs included; its mDNS socket drops off-link
+// ones by itself, but only while it isn't tied to one adapter. This network wraps every socket
+// but an unpinned mDNS one, and drops a datagram unless its sender is this machine, link-local,
+// or inside one of the adapters' own IPv6 prefixes. Pinning an adapter (decision 9) binds every
+// socket to it and narrows on-link to that adapter's link and prefixes. Import "./matter-env.ts"
+// before this module.
 import { NodeJsNetwork } from '@matter/nodejs'
-import type { UdpSocket, UdpSocketOptions } from '@matter/main'
+import type {
+  NetworkInterface,
+  NetworkInterfaceDetails,
+  UdpSocket,
+  UdpSocketOptions,
+} from '@matter/main'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
+import type { Adapters, Pin } from './adapters.ts'
 
-/** mDNS's port: its socket drops off-link senders by itself. */
-const MDNS_PORT = 5353
+/** mDNS's port: unpinned, its socket drops off-link senders by itself. */
+export const MDNS_PORT = 5353
 /** How long the adapters' prefixes are kept before they are read again. */
 const ADAPTERS_EVERY_MS = 10_000
 
@@ -35,14 +43,22 @@ export function ipv6Bits(address: string): bigint | null {
 const LINK_LOCAL = ipv6Bits('fe80::') ?? 0n
 const LOOPBACK = 1n
 
-/** Whether a sender is on-link: this machine, link-local, or in one of the adapters' prefixes. */
+/**
+ * Whether a sender is on-link: this machine, link-local, or in one of the adapters' prefixes.
+ * With a `zone` (a pinned adapter's), a link-local sender counts only from that adapter's link:
+ * Node writes the zone after a link-local sender's address ("fe80::1%12").
+ */
 export function isOnLink(
   sender: string,
   adapters: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+  zone?: string,
 ): boolean {
   const bits = ipv6Bits(sender)
   if (bits === null) return false
-  if (bits === LOOPBACK || bits >> 118n === LINK_LOCAL >> 118n) return true
+  if (bits === LOOPBACK) return true
+  if (bits >> 118n === LINK_LOCAL >> 118n) {
+    return zone === undefined || sender.slice(sender.indexOf('%') + 1) === zone
+  }
   for (const infos of Object.values(adapters)) {
     for (const info of infos ?? []) {
       if (info.family !== 'IPv6' || info.cidr === null) continue
@@ -67,30 +83,84 @@ export function onLinkOnly(socket: UdpSocket, onDrop: () => void, onLink = isOnL
   return socket
 }
 
-/** matter.js's Node network, with every socket but mDNS's on-link only. */
+/** What the network takes: the pin, and the tests' fake adapters and sockets. */
+export interface OnLinkOptions {
+  /** The adapter the bridge is pinned to; null or left out for every adapter. */
+  pin?: Pin | null
+  /** Reads the adapters: os.networkInterfaces() unless a test gives fake ones. */
+  adapters?: () => Adapters
+  /** Makes a socket from its final options: matter.js's Node socket unless a test gives a fake. */
+  socket?: (options: UdpSocketOptions) => Promise<UdpSocket>
+}
+
+/**
+ * matter.js's Node network, with every socket but an unpinned mDNS one on-link only. Pinned
+ * (decision 9), every socket is the pinned adapter's: mDNS's on that adapter, the Matter socket
+ * bound to its link-local address, the advert publishing that address alone, and on-link meaning
+ * that adapter's link and prefixes only, for mDNS too.
+ */
 export class OnLinkNetwork extends NodeJsNetwork {
   /** Datagrams dropped since the bridge started: off-link senders. */
   dropped = 0
-  #adapters: { at: number; list: NodeJS.Dict<NetworkInterfaceInfo[]> } | null = null
+  readonly #pin: Pin | null
+  readonly #read: () => Adapters
+  readonly #make: ((options: UdpSocketOptions) => Promise<UdpSocket>) | undefined
+  #adapters: { at: number; list: Adapters } | null = null
 
-  /** The adapters, read again at most every ADAPTERS_EVERY_MS: a flood costs no system call. */
+  constructor(options: OnLinkOptions = {}) {
+    super()
+    this.#pin = options.pin ?? null
+    this.#read = options.adapters ?? (() => networkInterfaces())
+    this.#make = options.socket
+  }
+
+  /** The adapters (the pinned one only), read again at most every ADAPTERS_EVERY_MS. */
   #adaptersNow(): NodeJS.Dict<NetworkInterfaceInfo[]> {
     const now = Date.now()
     if (this.#adapters === null || now - this.#adapters.at >= ADAPTERS_EVERY_MS) {
-      this.#adapters = { at: now, list: networkInterfaces() }
+      this.#adapters = { at: now, list: this.#read() }
     }
-    return this.#adapters.list
+    const all = this.#adapters.list
+    return this.#pin === null ? all : { [this.#pin.name]: all[this.#pin.name] }
+  }
+
+  /** A socket's options, pinned: mDNS's on the adapter, every other on its link-local address. */
+  bound(options: UdpSocketOptions): UdpSocketOptions {
+    const pin = this.#pin
+    if (pin === null) return options
+    if (options.listeningPort === MDNS_PORT) return { ...options, netInterface: pin.name }
+    return { ...options, listeningAddress: pin.address, netInterface: pin.name }
   }
 
   override async createUdpSocket(options: UdpSocketOptions): Promise<UdpSocket> {
-    const socket = await super.createUdpSocket(options)
-    if (options.listeningPort === MDNS_PORT) return socket
+    const bound = this.bound(options)
+    const socket =
+      this.#make === undefined ? await super.createUdpSocket(bound) : await this.#make(bound)
+    const pin = this.#pin
+    // Pinned, matter.js tags every mDNS datagram with the pin's zone, so its own off-link drop
+    // never fires: this one drops them instead.
+    if (bound.listeningPort === MDNS_PORT && pin === null) return socket
     return onLinkOnly(
       socket,
       () => {
         this.dropped++
       },
-      (sender) => isOnLink(sender, this.#adaptersNow()),
+      (sender) => isOnLink(sender, this.#adaptersNow(), pin?.zone),
     )
+  }
+
+  override getNetInterfaces(configuration?: NetworkInterface[]): NetworkInterface[] {
+    const all = super.getNetInterfaces(configuration)
+    const pin = this.#pin
+    return pin === null ? all : all.filter((i) => i.name === pin.name)
+  }
+
+  /** Pinned, the advert publishes the address the Matter socket is bound to, and nothing else. */
+  override getIpMac(name: string): NetworkInterfaceDetails | undefined {
+    const pin = this.#pin
+    if (pin === null) return super.getIpMac(name)
+    if (name !== pin.name) return undefined
+    const mac = this.#adaptersNow()[name]?.[0]?.mac ?? '00:00:00:00:00:00'
+    return { mac, ipV4: [], ipV6: [pin.linkLocal] }
   }
 }
