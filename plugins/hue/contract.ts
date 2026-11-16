@@ -274,6 +274,22 @@ export const rooms = defineAction({
   tool: false,
 })
 
+/** A sensor's bridge id (#511). */
+const SensorId = z.string().regex(/^\d{1,4}$/)
+
+export const sensors = defineAction({
+  name: 'hue.sensors',
+  description:
+    "The bridge's motion sensors and buttons, as choices for an automation's sensor setting; `kind` keeps one of the two.",
+  input: z.object({
+    kind: z.enum(['motion', 'button']).optional().describe('Only motion sensors, or only buttons'),
+  }),
+  output: z.object({
+    choices: z.array(z.object({ id: SensorId, label: z.string() })).max(200),
+  }),
+  tool: false,
+})
+
 /** The caller's id for a lock: the nudge engine passes "<nudge name>:<day>". */
 const LockKey = z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/)
 
@@ -361,6 +377,34 @@ export const roomSwitched = defineEvent({
     type: z.enum(['Room', 'Zone']),
     /** True: some of its lights came on. False: all of them are off now. */
     on: z.boolean(),
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const motion = defineEvent({
+  topic: 'hue.motion',
+  description:
+    'Sent when the poll sees a motion sensor report motion since the last poll. Carries its bridge id, never its name.',
+  payload: z.object({
+    /** The sensor's bridge id: hue.sensors' choice id. */
+    sensorId: EventId,
+    /** When the bridge saw it (its `lastupdated`, UTC). */
+    at: z.iso.datetime(),
+  }),
+  retain: false,
+})
+
+export const buttonPressed = defineEvent({
+  topic: 'hue.buttonPressed',
+  description:
+    "Sent once per press of a button or dimmer switch's button, seen by the poll within about 10 seconds. Carries its bridge id and the button's number, never its name.",
+  payload: z.object({
+    /** The sensor's bridge id: hue.sensors' choice id. */
+    sensorId: EventId,
+    /** Which of its buttons, 1 to 4. */
+    button: z.int().min(1).max(4),
+    /** When the bridge saw it (its `lastupdated`, UTC). */
     at: z.iso.datetime(),
   }),
   retain: false,

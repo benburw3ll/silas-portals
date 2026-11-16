@@ -4,7 +4,9 @@
 // - The poll keeps the on-for times, and raises hue.onTooLong for a room that has been on
 //   longer than the owner's hours (ADR-0015).
 // - Room locks (#489) live in lock.ts: the poll keeps each locked room in its colour.
-// Logs carry counts and states only, never room or light names.
+// - Sensors (#511): the poll reads motion sensors and buttons after the lights, and sends
+//   hue.motion and hue.buttonPressed for what is new since the last poll.
+// Logs carry counts, states and sensor ids only, never room, light or sensor names.
 import {
   ActionError,
   defineAlert,
@@ -23,15 +25,18 @@ import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import {
   apply,
+  buttonPressed,
   cue,
   dashboard,
   lightFor,
   lock,
   lockChanged,
   mood,
+  motion,
   paint,
   rooms,
   roomSwitched,
+  sensors,
   set,
   status,
   unlock,
@@ -57,7 +62,10 @@ import {
   moodSystem,
   onFor,
   roomNames,
+  sensorKind,
+  sensorStep,
   statusOf,
+  type SensorSeen,
   type Groups,
   type Lights,
   type Scenes,
@@ -65,6 +73,10 @@ import {
 import { miredsFor, xyFor } from './paint.ts'
 import { holds, onSince } from './schema.ts'
 
+/** A sensor's bridge id, as the v1 API numbers them. */
+const SENSOR_ID = /^\d{1,4}$/
+/** A sensor read this long after the last good one sends no news, only keeps (#511). */
+const SENSOR_GAP_MS = 60_000
 /** How long the scene list and swatches are kept before the bridge is asked again. */
 const SCENES_MS = 10 * 60_000
 /** A dashboard younger than this is answered from memory. */
@@ -156,9 +168,58 @@ export function huePlugin(opts: HueOptions = {}) {
   let lastEmitAt = -Infinity
   /** The code of the last read's failure, or null when it worked (for the portal's state). */
   let lastFailure: string | null = null
+  /** Each sensor's last `lastupdated` and button code (#511), in memory: a restart replays none. */
+  const sensorsSeen = new Map<string, SensorSeen>()
+  /** The last `/sensors` failure's code, so each kind of failure is logged once. */
+  let sensorsFailure: string | null = null
+  /** Sensors whose unknown button code was logged, once each. */
+  const unknownCodes = new Set<string>()
+  /** When `/sensors` was last read (ctx.now() ms): after a longer gap, the next read only keeps. */
+  let sensorsReadAt = -Infinity
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
   const roomLocks = createLocks(bridgeFor)
+
+  /**
+   * The poll's sensor part (#511), after the lights and in its own try: a failed `/sensors` read
+   * is logged once per kind of failure and leaves the lights and the locks as the poll left them.
+   * Each sensor's news goes out as hue.motion or hue.buttonPressed, with its id, never its name.
+   * A read more than SENSOR_GAP_MS after the last good one (the PC slept, the bridge was away)
+   * only keeps what the sensors last did, as the first read after start does: no old news.
+   */
+  async function readSensors(ctx: PluginContext): Promise<void> {
+    let list: Awaited<ReturnType<HueBridge['sensors']>>
+    try {
+      list = await (await bridgeFor(ctx)).sensors()
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      if (sensorsFailure !== err.code) ctx.log.warn({ error: err.code }, "sensors couldn't be read")
+      sensorsFailure = err.code
+      return
+    }
+    sensorsFailure = null
+    const now = ctx.now().getTime()
+    if (now - sensorsReadAt > SENSOR_GAP_MS) sensorsSeen.clear()
+    sensorsReadAt = now
+    let motions = 0
+    let presses = 0
+    for (const [id, sensor] of Object.entries(list)) {
+      if (!SENSOR_ID.test(id) || sensorKind(sensor.type) === null) continue
+      const { seen, event } = sensorStep(sensor.type, sensorsSeen.get(id), sensor.state)
+      sensorsSeen.set(id, seen)
+      if (event?.kind === 'motion') {
+        ctx.emit(motion, { sensorId: id, at: event.at })
+        motions++
+      } else if (event?.kind === 'button') {
+        ctx.emit(buttonPressed, { sensorId: id, button: event.button, at: event.at })
+        presses++
+      } else if (event?.kind === 'unknownCode' && !unknownCodes.has(id)) {
+        unknownCodes.add(id)
+        ctx.log.warn({ sensor: id }, 'a button sent a code the portal does not know')
+      }
+    }
+    if (motions + presses > 0) ctx.log.info({ motions, presses }, 'sensors seen')
+  }
 
   /** The scene list, with each room scene's light states for its swatches; cached. */
   async function readScenes(ctx: PluginContext, bridge: HueBridge, force: boolean) {
@@ -771,8 +832,21 @@ export function huePlugin(opts: HueOptions = {}) {
             })),
         }
       }),
+      // The motion sensors and buttons by their bridge names (#511), for an automation's setting.
+      implement(sensors, async ({ kind }, ctx) => {
+        const list = await (await bridgeFor(ctx)).sensors()
+        return {
+          choices: Object.entries(list)
+            .filter(([id, s]) => {
+              const k = sensorKind(s.type)
+              return SENSOR_ID.test(id) && k !== null && (kind === undefined || k === kind)
+            })
+            .slice(0, 200)
+            .map(([id, s]) => ({ id, label: s.name.trim() })),
+        }
+      }),
     ],
-    events: [updated, roomSwitched, lockChanged],
+    events: [updated, roomSwitched, lockChanged, motion, buttonPressed],
     automations,
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.
@@ -785,13 +859,17 @@ export function huePlugin(opts: HueOptions = {}) {
     jobs: [
       defineJob({
         name: 'hue.poll',
-        description: 'Reads the lights every 10 seconds, keeps on-for times and alerts.',
+        description:
+          'Reads the lights every 10 seconds, keeps on-for times and alerts, then reads the motion sensors and buttons.',
         schedule: '*/10 * * * * *',
         catchUp: false,
         quiet: true,
         timeoutMs: 60_000,
         run: async (ctx) => {
           await refresh(ctx)
+          // Only the poll reads the sensors: an action's re-read sends no sensor events. Not
+          // when the lights' read just failed: the bridge is away, and a second wait helps none.
+          if (lastFailure === null) await readSensors(ctx)
         },
       }),
     ],
