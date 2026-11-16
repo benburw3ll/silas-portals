@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+// The Settings page's hotkeys (#504) against an in-memory core: the shell's report says another
+// app holds the bar's keys, and a change saves through PATCH /v1/layout/hotkeys.
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { HotkeysCard } from './SettingsPage.tsx'
+
+function fakeCore(status: { bar: 'ok' | 'taken' | null; toggle: 'ok' | 'taken' | null }) {
+  let hotkeys = { bar: 'Super+Shift+Space' }
+  const patches: unknown[] = []
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    if (path === '/v1/layout/hotkeys' && typeof init?.body === 'string') {
+      hotkeys = JSON.parse(init.body) as typeof hotkeys
+      patches.push(hotkeys)
+      return Promise.resolve(json({ hotkeys }))
+    }
+    return Promise.resolve(
+      json({
+        widgets: [],
+        dock: { monitor: 'primary', edge: 'right', gap: 0 },
+        monitors: null,
+        defaultClusters: {},
+        hotkeys,
+        hotkeyStatus: { ...status, updatedAt: null },
+      }),
+    )
+  }
+  return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), patches }
+}
+
+afterEach(cleanup)
+
+describe('the Settings page hotkeys', () => {
+  it("says the bar's keys are taken, and saves new ones", async () => {
+    const core = fakeCore({ bar: 'taken', toggle: 'ok' })
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const field = await screen.findByRole('textbox', { name: /Command bar/ })
+    expect((field as HTMLInputElement).value).toBe('Super+Shift+Space')
+    expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
+    expect(screen.getByText('Win+Shift+W')).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'Ctrl+Alt+K' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Use these keys' }))
+    await waitFor(() => {
+      expect(core.patches).toEqual([{ bar: 'Ctrl+Alt+K' }])
+    })
+    // Read again after the save: the shell's report still says taken, and the page says so.
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+    expect(screen.getAllByText('Taken by another app')).toHaveLength(1)
+  })
+
+  it('says so for Win+Shift+W too', async () => {
+    const core = fakeCore({ bar: 'ok', toggle: 'taken' })
+    render(
+      <CoreProvider client={core.client}>
+        <HotkeysCard />
+      </CoreProvider>,
+    )
+    const line = await screen.findByText('Win+Shift+W')
+    expect(line.parentElement?.textContent).toContain('Taken by another app')
+  })
+})

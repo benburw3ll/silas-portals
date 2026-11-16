@@ -14,6 +14,7 @@
 //   SILAS_SHARED_RENDERER  "0" gives each window its own renderer process
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bar;
 mod config;
 mod core_api;
 mod core_proc;
@@ -103,7 +104,8 @@ fn main() {
             scene::scene_collection,
             scene::scene_enter,
             scene::hub_leave,
-            scene::slot_expand
+            scene::slot_expand,
+            shortcuts::hotkeys_changed
         ])
         .setup(move |app| {
             if quit {

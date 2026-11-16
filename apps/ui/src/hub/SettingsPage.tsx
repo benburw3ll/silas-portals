@@ -2,13 +2,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { OwnerProfile } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
-import type { z } from 'zod'
-import { coreKey, Profile, useCoreGet } from './api.ts'
+import { z } from 'zod'
+import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
+const HotkeysSaved = z.object({ hotkeys: Hotkeys })
 
 export function SettingsPage() {
   const profile = useCoreGet('/v1/profile', Profile)
@@ -26,12 +28,92 @@ export function SettingsPage() {
           foldersInUse={profile.data.exportFoldersInUse ?? []}
         />
       )}
+      <HotkeysCard />
       <Card title="Connections" accent="info">
         <p className={styles.muted}>
           Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
         </p>
       </Card>
     </>
+  )
+}
+
+/**
+ * Asks the shell to register the saved keys now and report them; it reads them from core, never
+ * from the page. Outside the app there is no shell.
+ */
+const shellSync = (): Promise<unknown> =>
+  isTauri()
+    ? invoke('hotkeys_changed').catch((err: unknown) => {
+        console.error('The shell refused hotkeys_changed', err)
+      })
+    : Promise.resolve()
+
+/** The widgets' hotkey: the shell's own, not a setting (apps/desktop shortcuts.rs). */
+const TOGGLE_KEYS = 'Win+Shift+W'
+const TAKEN = 'Taken by another app'
+
+/**
+ * The hotkeys (#504): the command bar's keys, which the owner changes here, and the widgets'
+ * Win+Shift+W, each with "Taken by another app" when the shell couldn't register it.
+ */
+export function HotkeysCard() {
+  const layout = useCoreGet('/v1/layout', Layout)
+  const hotkeys = layout.data?.hotkeys
+  if (hotkeys === undefined) return null
+  const status = layout.data?.hotkeyStatus
+  return (
+    <Card title="Hotkeys" accent="info">
+      <HotkeyForm initial={hotkeys.bar} taken={status?.bar === 'taken'} />
+      <p>
+        Show or hide widgets: <code>{TOGGLE_KEYS}</code>
+        {status?.toggle === 'taken' && <span className={styles.error}> {TAKEN}</span>}
+      </p>
+    </Card>
+  )
+}
+
+function HotkeyForm({ initial, taken }: { initial: string; taken: boolean }) {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const [keys, setKeys] = useState(initial)
+  const save = useMutation<z.output<typeof HotkeysSaved>, CoreError, string>({
+    mutationFn: (bar) =>
+      client.request('PATCH', '/v1/layout/hotkeys', HotkeysSaved, { body: { bar } }),
+    // The shell's report lands before the page reads the layout again.
+    onSuccess: async () => {
+      await shellSync()
+      await queryClient.invalidateQueries({ queryKey: coreKey('/v1/layout') })
+    },
+  })
+  return (
+    <form
+      className={styles.form}
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate(keys.trim())
+      }}
+    >
+      <label className={styles.field}>
+        Command bar (Super is the Windows key; Super, Ctrl or Alt, then a key)
+        <input
+          value={keys}
+          maxLength={64}
+          spellCheck={false}
+          onChange={(e) => {
+            setKeys(e.currentTarget.value)
+          }}
+        />
+      </label>
+      <div className={styles.actions}>
+        <Button type="submit" variant="primary" disabled={save.isPending}>
+          Use these keys
+        </Button>
+        {taken && <span className={styles.error}>{TAKEN}</span>}
+        {save.isSuccess && <span className={styles.ok}>Saved.</span>}
+        {save.error !== null && <SaveError error={save.error} />}
+      </div>
+    </form>
   )
 }
 

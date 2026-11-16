@@ -45,6 +45,7 @@ The Silas Portals Windows app: a thin Tauri 2 shell (ADR-0001, ADR-0010). It own
 - **WebView2:** every window shares one renderer process (`--renderer-process-limit=1`). If a renderer crashes, its windows reload; if the browser process goes, they're reopened. The profile lives in `<home>\webview2`.
 - **Tray:** core's status, the layout mode (Arrange widgets and Tidy widgets are greyed in scene mode), Open hub, Show/hide widgets, Arrange widgets (edit mode), Tidy widgets, Start with Windows (only on the real data home), Restart core, Quit.
 - **Hotkey:** Win+Shift+W shows or hides every widget (in scene mode, the scene's windows). If another app holds it, the shell logs that and the tray still works.
+- **Command bar** (#504, `bar.rs`): its keys come from core's `hotkeys` setting, registered at each core start and when the hub saves new ones (`hotkeys_changed`); the shell reports each hotkey `ok` or `taken`. The `bar` window holds a token with only the `commands` scope, revoked when it closes; its capability grants nothing, and the page asks for room or to close through its title. Escape, the keys again or losing the focus closes it.
 
 ## Run it
 

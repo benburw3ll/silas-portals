@@ -11,7 +11,10 @@ pub mod subclass;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
-use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON,
+    SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
 
 pub type Hwnd = isize;
 
@@ -33,6 +36,17 @@ pub fn error_box(title: &str, text: &str) {
             title.as_ptr(),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+/// Makes a window a tool window, out of the taskbar and Alt+Tab, once it is shown (the command
+/// bar, #504). Main thread only. Whether it took.
+pub fn tool_window(hwnd: Hwnd) -> bool {
+    unsafe {
+        let ex = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32;
+        let tool = (ex | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+        SetWindowLongPtrW(h(hwnd), GWL_EXSTYLE, tool as isize);
+        GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
     }
 }
 

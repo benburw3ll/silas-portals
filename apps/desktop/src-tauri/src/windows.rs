@@ -39,6 +39,7 @@ use crate::core_api::{Core, WidgetLayout};
 use crate::layout::{self, Edge, Placement, Rect};
 use crate::log::{error, info, warn};
 use crate::scene;
+use crate::shortcuts;
 use crate::tray;
 use crate::win::subclass::Event;
 use crate::win::{self, Hwnd};
@@ -164,6 +165,9 @@ pub fn core_ready(app: &AppHandle, core: Core) {
     report_monitors(&core);
     let layout = core.layout();
     let scene_settings = layout.as_ref().map(|l| l.scene.clone()).unwrap_or_default();
+    // The command bar's keys (#504), registered and reported against this core.
+    let bar_keys = layout.as_ref().ok().and_then(|l| l.bar_keys.clone());
+    shortcuts::sync_bar(app, &core, bar_keys.as_deref());
     {
         let mut s = state(app);
         s.core = Some(core.clone());

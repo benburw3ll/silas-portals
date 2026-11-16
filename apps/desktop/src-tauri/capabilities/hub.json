@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "hub",
-  "description": "The hub window talks to core, and has one shell command (ADR-0030): hub_leave, which leaves the hub screen when it is the scene's hub (ADR-0031) and does nothing in the plain hub window. Grant another only when a hub feature needs it.",
+  "description": "The hub window talks to core, and has two shell commands: hub_leave (ADR-0030), which leaves the hub screen when it is the scene's hub (ADR-0031) and does nothing in the plain hub window, and hotkeys_changed (#504), which makes the shell read the command bar's keys from core again. Grant another only when a hub feature needs it.",
   "windows": ["hub"],
-  "permissions": ["allow-hub-leave"]
+  "permissions": ["allow-hub-leave", "allow-hotkeys-changed"]
 }

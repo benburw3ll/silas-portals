@@ -1,0 +1,7 @@
+# The hub's command for the command bar's keys (shortcuts.rs, #504), written by hand rather than
+# listed in build.rs, as scene.toml explains. capabilities/hub.json grants it.
+
+[[permission]]
+identifier = "allow-hotkeys-changed"
+description = "Enables the hotkeys_changed command: the hub saved new keys, so the shell reads them from core and registers them."
+commands.allow = ["hotkeys_changed"]
