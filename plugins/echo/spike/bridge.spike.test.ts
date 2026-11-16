@@ -96,6 +96,15 @@ function ourUdp(): string[] {
     .filter((l) => l.endsWith(` ${pid}`) && /:(5540|5353) /.test(l))
 }
 
+/** Every TCP port this process listens on (matter.js's TCP transport is off by default). */
+function ourTcpListeners(): string[] {
+  const pid = String(process.pid)
+  return ['TCP', 'TCPv6']
+    .flatMap((p) => execFileSync('netstat', ['-ano', '-p', p], { encoding: 'utf8' }).split(/\r?\n/))
+    .map((l) => l.trim().replace(/\s+/g, ' '))
+    .filter((l) => l.endsWith(` ${pid}`) && l.includes('LISTENING'))
+}
+
 /** Keeps the kind of each address, never the address itself. */
 function addressKinds(addresses: readonly { ip?: string; port?: number }[] | undefined): string {
   return (addresses ?? [])
@@ -176,6 +185,8 @@ describe('spike #492: a Matter bridge from the hub', () => {
           `pairing window=${windowOf(bridge.node)}`,
       )
       for (const line of ourUdp()) say(`  netstat (running): ${line}`)
+      const tcp = ourTcpListeners()
+      say(`  TCP ports this process listens on (running): ${tcp.length ? tcp.join(' | ') : 'none'}`)
 
       const plugChanges: boolean[] = []
       bridge.plug.events.onOff.onOff$Changed.on((on: boolean) => {
