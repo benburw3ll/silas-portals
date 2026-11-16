@@ -46,7 +46,7 @@ export function realHomes(localAppData: string | null, userHome: string = homedi
 }
 
 /** A path as the file system has it, links and junctions followed, for the part that exists. */
-function canonical(path: string): string {
+export function canonical(path: string): string {
   let head = resolve(path)
   const tail: string[] = []
   for (;;) {
@@ -62,7 +62,7 @@ function canonical(path: string): string {
 }
 
 /** Whether `path` is `root` or inside it, ignoring case (Windows paths). */
-function within(path: string, root: string): boolean {
+export function within(path: string, root: string): boolean {
   const rel = relative(canonical(root).toLowerCase(), canonical(path).toLowerCase())
   return rel === '' || (rel.split(/[\\/]/)[0] !== '..' && !isAbsolute(rel))
 }

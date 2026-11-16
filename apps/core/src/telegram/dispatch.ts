@@ -30,6 +30,7 @@ import { cancelText, earlyEndText, type HeldCall, type ToolRun } from '../assist
 import { HELD_KIND, heldLines, heldPayload } from '../confirm/held.ts'
 import { CONFIRM_CALLBACK, type ConfirmService } from '../confirm/service.ts'
 import type { DailySummary } from '../daily/summary.ts'
+import { findingText, MAX_FINDING_CHARS, type FindingsStore } from '../findings/store.ts'
 import type { Logger } from '../log.ts'
 import { addDays, ago, dayName, isDayKey } from '../time.ts'
 import type { TelegramClient, TgMessage, TgUpdate, TgVoice } from './client.ts'
@@ -68,6 +69,20 @@ import {
 } from './voice.ts'
 
 export { CORE_CALLBACK }
+
+/**
+ * A finding sent by text (#505): "Clunky: <text>" (any case) or "/finding <text>". Its words, ''
+ * when there are none, or null when the message isn't one.
+ */
+export function findingOf(text: string): string | null {
+  const t = text.trim()
+  const clunky = /^clunky:([\s\S]*)$/i.exec(t)
+  if (clunky !== null) return (clunky[1] ?? '').trim()
+  return commandName(t) === '/finding' ? t.replace(/^\S+\s*/, '').trim() : null
+}
+
+const FINDING_USAGE =
+  'Usage: /finding &lt;text&gt; — or start a message with "Clunky:". Saves a finding about the app.'
 
 /** Core's commands that run a turn or change its chat memory, so they wait their turn (#194). */
 const TURN_COMMANDS: ReadonlySet<string> = new Set(['/ask', '/think', '/reset'])
@@ -127,6 +142,7 @@ Commands:
 /proposals — what I suggest, waiting for your yes
 /day [YYYY-MM-DD] — how a day went, a line from each portal
 /automations — see your automations and switch them
+/finding &lt;text&gt; — save a finding about the app (or start with "Clunky:")
 /reset — clear our conversation memory
 /help — this list`
 
@@ -222,6 +238,8 @@ export interface DispatchDeps {
   proposals?: ProposalTelegram | null
   /** The automations (#159), which /automations lists and switches; without them it is unknown. */
   automations?: { door: AutomationsDoor; timeZone: () => string } | null
+  /** The owner's findings (#505), which "Clunky:" and /finding save; without them, neither. */
+  findings?: FindingsStore | null
 }
 
 export class TelegramDispatch {
@@ -235,6 +253,7 @@ export class TelegramDispatch {
   readonly #drafts: DraftOptions
   readonly #proposals: ProposalTelegram | null
   readonly #automations: { door: AutomationsDoor; timeZone: () => string } | null
+  readonly #findings: FindingsStore | null
   /** Off once Telegram refuses a draft, until core starts again (#210). */
   readonly #draftSwitch: DraftSwitch = { off: false }
 
@@ -251,6 +270,7 @@ export class TelegramDispatch {
     // A proposal's Approve, Edit and Decline (#148) are questions of their own kind.
     if (this.#confirms !== null) this.#proposals?.attach(this.#confirms)
     this.#automations = deps.automations ?? null
+    this.#findings = deps.findings ?? null
     // Run on a late command: the command, now, with its answer as a message of its own.
     this.#confirms?.on(COMMAND_KIND, async (payload, _button, { chat, signal }) => {
       const { command, arg } = CommandPayload.parse(payload)
@@ -363,6 +383,8 @@ export class TelegramDispatch {
    */
   needsTurn(text: string): boolean {
     const t = text.trim()
+    // A finding touches no chat memory and calls no AI: saved at once (#505).
+    if (this.#findings !== null && findingOf(t) !== null) return false
     return !t.startsWith('/') || TURN_COMMANDS.has(commandName(t))
   }
 
@@ -747,6 +769,12 @@ export class TelegramDispatch {
   ): Promise<Reply> {
     const trimmed = text.trim()
     const commands = this.#commands
+    // A finding (#505) is saved before any portal's claim or Silas sees it, with no AI.
+    const finding = this.#findings === null ? null : findingOf(trimmed)
+    if (finding !== null) {
+      name.command = '/finding'
+      return await this.#saveFinding(finding)
+    }
     if (!trimmed.startsWith('/')) {
       // A plugin may take the whole message (a keyword of its own), so it never costs AI.
       const claimed = commands === null ? null : await commands.claim(trimmed, signal)
@@ -840,6 +868,16 @@ export class TelegramDispatch {
         return { text: esc(commands?.off(cmd.slice(1)) ?? UNKNOWN_COMMAND) }
       }
     }
+  }
+
+  /** Saves a finding from Telegram with no capture (#505); the reply never repeats its words. */
+  async #saveFinding(words: string): Promise<Reply> {
+    if (this.#findings === null || words === '') return { text: FINDING_USAGE }
+    if (findingText(words) === null) {
+      return { text: `A finding is at most ${String(MAX_FINDING_CHARS)} characters.` }
+    }
+    await this.#findings.add({ text: words, source: 'telegram' })
+    return { text: 'Saved as a finding.' }
   }
 
   /** The question for a late command: "This came in 3 h ago: /x. Run it now?" (#86). */

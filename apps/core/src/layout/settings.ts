@@ -200,18 +200,24 @@ export const HotkeyKeys = z
   // Shift alone would take a capital letter from every app.
   .refine((s) => /(^|\+)(super|ctrl|control|alt)\+/i.test(s), 'Super, Ctrl or Alt, and a key')
 
-export const Hotkeys = z.strictObject({ bar: HotkeyKeys })
+export const Hotkeys = z.strictObject({ bar: HotkeyKeys, finding: HotkeyKeys })
 export type Hotkeys = z.infer<typeof Hotkeys>
 export const HotkeysPatch = Hotkeys.partial()
-export const DEFAULT_HOTKEYS: Hotkeys = { bar: 'Super+Shift+Space' }
+export const DEFAULT_HOTKEYS: Hotkeys = { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' }
 
 /** What the shell reports for each: registered, or held by another app. */
 export const HotkeyState = z.enum(['ok', 'taken'])
 export type HotkeyState = z.infer<typeof HotkeyState>
-export const HotkeysReport = z.strictObject({ bar: HotkeyState, toggle: HotkeyState })
+// The finding box's (#505) is optional, so a shell from before it still reports.
+export const HotkeysReport = z.strictObject({
+  bar: HotkeyState,
+  toggle: HotkeyState,
+  finding: HotkeyState.optional(),
+})
 /** null: not reported yet, or the keys changed since the shell last did. */
 export interface HotkeyStatus {
   bar: HotkeyState | null
   toggle: HotkeyState | null
+  finding: HotkeyState | null
   updatedAt: string | null
 }

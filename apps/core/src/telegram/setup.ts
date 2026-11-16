@@ -3,6 +3,7 @@
 import type { Assistant } from '../assistant/assistant.ts'
 import type { Config } from '../config.ts'
 import type { DailySummary } from '../daily/summary.ts'
+import type { FindingsStore } from '../findings/store.ts'
 import { HELD_KIND, heldHandler } from '../confirm/held.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
@@ -59,6 +60,8 @@ export function createTelegram(deps: {
   confirms?: ConfirmService
   /** The automations, which /automations lists and switches (#159). */
   automations?: { door: AutomationsDoor; timeZone: () => string }
+  /** The owner's findings (#505), which "Clunky:" and /finding save. */
+  findings?: FindingsStore
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -104,6 +107,7 @@ export function createTelegram(deps: {
       ...(deps.alerts === undefined ? {} : { alerts: deps.alerts }),
       ...(deps.daily === undefined ? {} : { daily: deps.daily }),
       ...(deps.automations === undefined ? {} : { automations: deps.automations }),
+      ...(deps.findings === undefined ? {} : { findings: deps.findings }),
       confirms,
       proposals,
     }),
