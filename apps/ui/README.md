@@ -9,6 +9,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
   - `#/assistant`: the assistant (ADR-0011): its rules, tool switches, limits and model, Telegram's state, the exact prompt and tools, and a "Try it" box (real AI calls through core);
   - `#/settings`: the owner profile, with Connections still a stub;
   - `#/gallery`: the design system.
+- **`bar.html`:** the command bar (#504): the portals' commands by typing, Silas on Ctrl+Enter.
 - **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 
 ## Boot

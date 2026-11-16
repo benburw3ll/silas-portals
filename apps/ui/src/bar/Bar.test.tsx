@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+// The command bar (#504) against a mock core: invented portals and words only.
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Bar, matching, NO_MATCH, type BarShell, type Command } from './Bar.tsx'
+
+const COMMANDS: Command[] = [
+  {
+    command: 'glow',
+    description: 'Glows the zorbulon.',
+    portal: 'zorb',
+    portalName: 'Example Portal',
+  },
+  { command: 'zap', description: 'Glows nothing, zaps.', portal: 'zap', portalName: 'Example Lab' },
+  { command: 'aglow', description: 'Says hello.', portal: 'zap', portalName: 'Example Lab' },
+]
+
+function mockCore() {
+  const calls: { path: string; body: unknown }[] = []
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    if (path === '/v1/commands') return Promise.resolve(json({ commands: COMMANDS }))
+    calls.push({ path, body })
+    if (path === '/v1/commands/run') {
+      const { arg } = body as { arg: string }
+      return Promise.resolve(
+        json({
+          text: `**Glowing** ${arg}\n- \`one\`\n<b>raw</b>`,
+          buttons: [[{ text: 'Dim', command: '/glow dim 2' }]],
+          photo: null,
+        }),
+      )
+    }
+    return Promise.resolve(json({ text: 'Purple, mostly.', usd: 0.0021, asks: 0 }))
+  }
+  return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
+}
+
+function show() {
+  const core = mockCore()
+  const asked: string[] = []
+  const shell: BarShell = {
+    grow: (open) => asked.push(open ? 'open' : 'small'),
+    close: () => asked.push('close'),
+  }
+  render(
+    <CoreProvider client={core.client}>
+      <Bar shell={shell} />
+    </CoreProvider>,
+  )
+  return { ...core, asked, field: screen.getByRole('textbox', { name: 'Command' }) }
+}
+
+const type = (field: HTMLElement, value: string) => {
+  fireEvent.change(field, { target: { value } })
+}
+
+afterEach(cleanup)
+
+describe('matching', () => {
+  it('ranks name prefix, name substring, description prefix, then description substring', () => {
+    expect(matching(COMMANDS, '/glo').map((c) => c.command)).toEqual(['glow', 'aglow', 'zap'])
+    expect(matching(COMMANDS, 'says hi').map((c) => c.command)).toEqual(['aglow'])
+    expect(matching(COMMANDS, '  ')).toEqual([])
+  })
+})
+
+describe('the command bar', () => {
+  it('lists matches as the owner types and runs the picked one on Enter, with the arg', async () => {
+    const t = show()
+    expect(t.field.getAttribute('placeholder')).toContain('Ctrl+Enter asks Silas')
+    type(t.field, 'glo  zorbulon')
+    const list = await screen.findByRole('list', { name: 'Matching commands' })
+    expect(list.textContent).toContain('Example Portal')
+    expect(t.asked.at(-1)).toBe('open')
+    fireEvent.keyDown(t.field, { key: 'ArrowDown' })
+    fireEvent.keyDown(t.field, { key: 'ArrowUp' })
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    await waitFor(() => {
+      expect(t.calls).toEqual([
+        { path: '/v1/commands/run', body: { command: 'glow', arg: 'zorbulon' } },
+      ])
+    })
+    // Light Markdown as text: bold and code drawn, raw HTML shown as written.
+    expect((await screen.findByText('Glowing')).tagName).toBe('STRONG')
+    expect(screen.getByText('one').tagName).toBe('CODE')
+    expect(screen.getByText('<b>raw</b>')).toBeTruthy()
+    expect(document.querySelector('b')).toBeNull()
+
+    // A reply's button runs its slash line.
+    fireEvent.click(screen.getByRole('button', { name: 'Dim' }))
+    await waitFor(() => {
+      expect(t.calls.at(-1)).toEqual({
+        path: '/v1/commands/run',
+        body: { command: 'glow', arg: 'dim 2' },
+      })
+    })
+  })
+
+  it('asks Silas only on Ctrl+Enter, and Enter with no match says so', async () => {
+    const t = show()
+    type(t.field, 'zorbulon colour?')
+    fireEvent.keyDown(t.field, { key: 'Enter' })
+    expect(await screen.findByText(NO_MATCH)).toBeTruthy()
+    expect(t.calls).toEqual([])
+    fireEvent.keyDown(t.field, { key: 'Enter', ctrlKey: true })
+    expect(await screen.findByText('Purple, mostly.')).toBeTruthy()
+    expect(screen.getByText('Silas · $0.0021')).toBeTruthy()
+    expect(t.calls).toEqual([{ path: '/v1/commands/ask', body: { text: 'zorbulon colour?' } }])
+    fireEvent.keyDown(t.field, { key: 'Escape' })
+    expect(t.asked.at(-1)).toBe('close')
+  })
+})
