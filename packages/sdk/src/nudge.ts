@@ -1,0 +1,178 @@
+// Nudges (#145, ADR-0033): a timed cue a portal master declares and core runs, with no AI. A
+// nudge starts at one of the portal's wants' times (or from the portal's code), climbs a short
+// ladder of typed steps, and ends when its event resolves it, a button is pressed, its window
+// closes or quiet hours start. Every nudge ships off; the owner switches each one on, and a
+// light step also needs its action at `may: auto`. This file is data and checks only.
+import { isNamedEvent } from './event.ts'
+import { MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
+
+/**
+ * One rung of a nudge's ladder, `afterMinutes` after the nudge started. A `message` goes to
+ * Telegram with Done, Snooze and Not today buttons; a `cue` is a breath of light that changes no
+ * light's state; a `lock` holds a room's lights in one colour until the nudge ends, and every way
+ * a nudge ends releases it.
+ */
+export type NudgeStep =
+  | { kind: 'message'; afterMinutes: number; silent?: boolean }
+  | { kind: 'cue'; afterMinutes: number; strength: 'short' | 'long' }
+  | { kind: 'lock'; afterMinutes: number }
+
+/** A nudge as a portal master declares it, beside its check-ins. */
+export interface MasterNudge {
+  /** "<plugin id>.<name>". */
+  name: string
+  title: string
+  /** One line for the hub: what the nudge is for. */
+  description: string
+  /** The message's text, light Markdown, written by the plugin: never AI. */
+  text: string
+  /** Start at the time of day in this want (a "HH:MM" want), unless the want is already met. */
+  startAt?: { want: string }
+  /**
+   * The portal's own event that can resolve the nudge. With `want`, core then asks the master's
+   * `met(want, day)` for the nudge's own day, so a coarse event resolves it only once it is met.
+   */
+  resolveOn?: { topic: string; want?: string }
+  /**
+   * How long after the start acting still counts, in minutes, or until quiet hours start. The
+   * default is DEFAULT_WINDOW_MINUTES, and `untilQuiet` for a ladder with a lock step.
+   */
+  window?: 'untilQuiet' | number
+  /** At most MAX_LADDER_STEPS steps and one lock; DEFAULT_LADDER when not given. */
+  ladder?: readonly NudgeStep[]
+  /** The most of the daily budget this nudge may use, from 0 to 1; the owner's value wins. */
+  share?: number
+  /** The portal's own quiet hours ("HH:MM"), kept on top of the owner's global ones. */
+  quietHours?: { from: string; to: string }
+}
+
+/** The most steps a declared ladder may have. */
+export const MAX_LADDER_STEPS = 3
+/** A nudge's window when it declares none and its ladder has no lock step. */
+export const DEFAULT_WINDOW_MINUTES = 120
+/** The longest a declared window may be: a day. */
+export const MAX_WINDOW_MINUTES = 1_440
+/** The longest message text. */
+export const MAX_NUDGE_TEXT_CHARS = 600
+
+/**
+ * Core's ladder for a nudge that declares none: a quiet message at once, a short cue at 20
+ * minutes, then at 45 the message again with sound and a long cue. It is core's, so it may hold
+ * the two steps at 45 that a declared ladder couldn't.
+ */
+export const DEFAULT_LADDER: readonly NudgeStep[] = [
+  { kind: 'message', afterMinutes: 0, silent: true },
+  { kind: 'cue', afterMinutes: 20, strength: 'short' },
+  { kind: 'message', afterMinutes: 45 },
+  { kind: 'cue', afterMinutes: 45, strength: 'long' },
+]
+
+/** A nudge's ladder as core runs it. */
+export const ladderOf = (n: Pick<MasterNudge, 'ladder'>): readonly NudgeStep[] =>
+  n.ladder ?? DEFAULT_LADDER
+
+/** Whether a nudge's ladder has a lock step. */
+export const hasLockStep = (n: Pick<MasterNudge, 'ladder'>): boolean =>
+  ladderOf(n).some((s) => s.kind === 'lock')
+
+/** A nudge's window as core runs it. */
+export const windowOf = (n: Pick<MasterNudge, 'ladder' | 'window'>): 'untilQuiet' | number =>
+  n.window ?? (hasLockStep(n) ? 'untilQuiet' : DEFAULT_WINDOW_MINUTES)
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+const minutes = (v: unknown, max: number): boolean =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max
+const line = (s: unknown, max: number): boolean =>
+  typeof s === 'string' && s.trim() !== '' && s.length <= max && !/[\r\n]/.test(s)
+
+/** A step's problem, or null. */
+function stepProblem(s: NudgeStep): string | null {
+  const step = s as { kind?: unknown; afterMinutes?: unknown; strength?: unknown }
+  if (!minutes(step.afterMinutes, MAX_WINDOW_MINUTES)) {
+    return `afterMinutes is a whole number from 0 to ${String(MAX_WINDOW_MINUTES)}`
+  }
+  if (step.kind === 'message' || step.kind === 'lock') return null
+  if (step.kind === 'cue') {
+    return step.strength === 'short' || step.strength === 'long' ? null : 'a cue is short or long'
+  }
+  return 'a step is a message, a cue or a lock'
+}
+
+/**
+ * Problems with one declared nudge (masterProblems checks its prefix and that it is listed once):
+ * its name (a qualified name like an action's, so it fits an event's id and has one dot), its
+ * text, its wants (a start time must be a time-of-day want), its event (one of the portal's own
+ * named events, and one it declares when `events` is given), its window and its ladder.
+ */
+export function nudgeProblems(
+  id: string,
+  n: MasterNudge,
+  own: {
+    /** The master's wants by field, with their kinds. */
+    wants: ReadonlyMap<string, string | null>
+    /** The portal's own event topics; without them only the prefix is checked. */
+    events?: readonly string[]
+  },
+  maxLine: number,
+): string[] {
+  const problems: string[] = []
+  const say = (p: string) => problems.push(`nudge "${n.name}": ${p}`)
+  if (!QUALIFIED_NAME.test(n.name) || n.name.length > MAX_NAME_LENGTH) {
+    say(`the name is "<plugin>.<name>", ${String(MAX_NAME_LENGTH)} characters at most`)
+  }
+  if (!line(n.description, maxLine)) {
+    say(`the description is one line, ${String(maxLine)} characters at most`)
+  }
+  if (typeof n.text !== 'string' || n.text.trim() === '' || n.text.length > MAX_NUDGE_TEXT_CHARS) {
+    say(`the text is ${String(MAX_NUDGE_TEXT_CHARS)} characters at most, and not empty`)
+  }
+  if (n.startAt !== undefined) {
+    const kind = own.wants.get(n.startAt.want)
+    if (kind === undefined) say(`startAt names "${n.startAt.want}", not one of its wants`)
+    else if (kind !== 'time') say(`startAt names "${n.startAt.want}", not a time-of-day want`)
+  }
+  if (n.resolveOn !== undefined) {
+    const { topic, want } = n.resolveOn
+    const mine = topic.startsWith(`${id}.`) && isNamedEvent(topic)
+    if (!mine || (own.events !== undefined && !own.events.includes(topic))) {
+      say(`resolveOn names "${topic}", not one of its own named events`)
+    }
+    if (want !== undefined && !own.wants.has(want)) {
+      say(`resolveOn names "${want}", not one of its wants`)
+    }
+  }
+  if (
+    n.window !== undefined &&
+    n.window !== 'untilQuiet' &&
+    !minutes(n.window, MAX_WINDOW_MINUTES)
+  ) {
+    say(
+      `the window is "untilQuiet" or a whole number of minutes up to ${String(MAX_WINDOW_MINUTES)}`,
+    )
+  }
+  if (n.window === 0) say('the window is at least a minute')
+  if (n.ladder !== undefined) {
+    if (!Array.isArray(n.ladder) || n.ladder.length === 0) say('the ladder has at least one step')
+    else if (n.ladder.length > MAX_LADDER_STEPS) {
+      say(`the ladder has at most ${String(MAX_LADDER_STEPS)} steps`)
+    }
+    const steps: readonly NudgeStep[] = Array.isArray(n.ladder) ? n.ladder : []
+    if (steps.filter((s) => s.kind === 'lock').length > 1) say('the ladder has at most one lock')
+    steps.forEach((s, i) => {
+      const p = stepProblem(s)
+      if (p !== null) say(`step ${String(i + 1)}: ${p}`)
+      const before = steps[i - 1]
+      if (before !== undefined && s.afterMinutes < before.afterMinutes) {
+        say(`step ${String(i + 1)} comes before the step above it`)
+      }
+    })
+  }
+  if (n.share !== undefined && !(typeof n.share === 'number' && n.share >= 0 && n.share <= 1)) {
+    say('the share is from 0 to 1')
+  }
+  const q = n.quietHours
+  if (q !== undefined && !(TIME.test(q.from) && TIME.test(q.to) && q.from !== q.to)) {
+    say('quietHours are two different times of day, "HH:MM"')
+  }
+  return problems
+}

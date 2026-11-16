@@ -4,6 +4,7 @@
 // calls AI and never talks to another master. The plugin ships defaults; the owner's values
 // (wants, `may`, nudge and memory switches) live in the home's settings, never here.
 import { z } from 'zod'
+import { nudgeProblems, type MasterNudge } from './nudge.ts'
 
 /** The owner's permission for one action, on top of its `mutates`. */
 export const MAY_LEVELS = ['auto', 'ask', 'never'] as const
@@ -20,7 +21,8 @@ export const MAX_MASTER_ITEMS = 20
 
 /**
  * An end-of-day check-in: it never sends on its own; the evening wrap-up offers it as a button
- * (#147) that runs one of the plugin's own Telegram commands (ADR-0014). #145 adds nudges.
+ * (#147) that runs one of the plugin's own Telegram commands (ADR-0014). Nudges (#145) sit
+ * beside them in `nudges` (nudge.ts).
  */
 export interface MasterCheckIn {
   /** "<plugin id>.<name>". */
@@ -28,6 +30,9 @@ export interface MasterCheckIn {
   title: string
   checkIn: { label: string; command: string }
 }
+
+/** Whether an entry of a master's `nudges` is an end-of-day check-in rather than a nudge. */
+export const isCheckIn = (n: MasterCheckIn | MasterNudge): n is MasterCheckIn => 'checkIn' in n
 
 export interface PortalMaster {
   /** What the portal knows besides its daily line: catalog entries (#106). */
@@ -40,7 +45,7 @@ export interface PortalMaster {
   /** Default automations in #109's shape, each one off. Empty until #109 lands. */
   watches?: readonly []
   /** Nudges (#145) and end-of-day check-ins, shipped off; the owner switches them on. */
-  nudges?: readonly MasterCheckIn[]
+  nudges?: readonly (MasterCheckIn | MasterNudge)[]
   /**
    * The plugin's own actions: `auto` runs, `ask` waits for the owner's OK in a turn Silas starts,
    * `never` is never offered or run. Unlisted: a read is `auto`, a write `ask`. A write never
@@ -100,8 +105,9 @@ const oneLine = (s: unknown): boolean =>
 
 /**
  * Problems with a master, for core's startup check and `pnpm check`: `may` names only the
- * plugin's own actions and ships no write as `auto`; nudges carry the plugin's prefix and run one
- * of its commands; watches stay empty; every want is described and defaults to no goal.
+ * plugin's own actions and ships no write as `auto`; nudges and check-ins carry the plugin's
+ * prefix, a check-in runs one of its commands and a nudge passes nudgeProblems(); watches stay
+ * empty; every want is described and defaults to no goal.
  */
 export function masterProblems(
   id: string,
@@ -109,6 +115,8 @@ export function masterProblems(
   own: {
     actions: readonly { name: string; mutates: boolean }[]
     commands: readonly string[]
+    /** The plugin's own event topics, for a nudge's `resolveOn`; else only its prefix is checked. */
+    events?: readonly string[]
   },
 ): string[] {
   const problems: string[] = []
@@ -127,10 +135,25 @@ export function masterProblems(
   const nudges = master.nudges ?? []
   if (nudges.length > MAX_MASTER_ITEMS) problems.push('master "nudges" lists too many')
   const names = new Set<string>()
+  const shape = (master.wants instanceof z.ZodObject ? master.wants.shape : {}) as Record<
+    string,
+    z.ZodType
+  >
+  const wantKinds = new Map(Object.entries(shape).map(([f, s]) => [f, wantKind(s)?.kind ?? null]))
   for (const n of nudges) {
     if (!n.name.startsWith(`${id}.`)) problems.push(`nudge "${n.name}" must start with "${id}."`)
     if (names.has(n.name)) problems.push(`nudge "${n.name}" is listed twice`)
     names.add(n.name)
+    if (!isCheckIn(n)) {
+      if (!oneLine(n.title)) {
+        problems.push(
+          `nudge "${n.name}": the title is one line, ${String(MAX_MASTER_TEXT_CHARS)} characters at most`,
+        )
+      }
+      const events = own.events === undefined ? {} : { events: own.events }
+      problems.push(...nudgeProblems(id, n, { wants: wantKinds, ...events }, MAX_MASTER_TEXT_CHARS))
+      continue
+    }
     if (!oneLine(n.title) || !oneLine(n.checkIn.label)) {
       problems.push(
         `nudge "${n.name}": title and label are one line, ${String(MAX_MASTER_TEXT_CHARS)} characters at most`,
@@ -154,7 +177,6 @@ export function masterProblems(
   if (!(wants instanceof z.ZodObject)) return [...problems, 'master "wants" must be a z.object()']
   const shipped = wants.safeParse({})
   if (!shipped.success) problems.push('master "wants": every field needs a default')
-  const shape = wants.shape as Record<string, z.ZodType>
   for (const [field, schema] of Object.entries(shape)) {
     if (!oneLine(describedAs(schema))) {
       problems.push(

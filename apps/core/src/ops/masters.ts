@@ -92,15 +92,33 @@ const value = (raw: string): unknown => {
   return raw !== '' && Number.isFinite(n) ? n : raw
 }
 
+/** What takes a nudge's room back out. */
+const NO_ROOM: ReadonlySet<string> = new Set(['none', 'null', 'default'])
+
 /**
- * "want.<field>=<value>", "may.<action>=auto|ask|never|default", "nudge.<name>=on|off" and
- * "memory=on|off|default" as a change; "null" or "default" takes the owner's value back out.
+ * A nudge's own setting in "nudge.<plugin>.<name>.lock" or "….room" (#145); a key with one dot
+ * left, such as "nudge.example.lock", is the nudge named "example.lock" itself. A nudge's name has
+ * exactly one dot (masterProblems), so the two can't be confused.
+ */
+function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' } {
+  const m = /^(.+\..+)\.(lock|room)$/.exec(key)
+  return m === null ? { name: key, field: 'on' } : { name: m[1] ?? key, field: m[2] as 'lock' }
+}
+
+/**
+ * "want.<field>=<value>", "may.<action>=auto|ask|never|default", "nudge.<name>=on|off",
+ * "nudge.<name>.lock=on|off", "nudge.<name>.room=<id>|none" and "memory=on|off|default" as a
+ * change; "null" or "default" takes the owner's value back out.
  */
 export function parseMasterArgs(args: readonly string[]): MasterPatch {
+  interface NudgeChange {
+    on?: unknown
+    lock?: { on?: unknown; room?: unknown }
+  }
   const patch: {
     wants?: Record<string, unknown>
     may?: Record<string, unknown>
-    nudges?: Record<string, { on: unknown }>
+    nudges?: Record<string, NudgeChange>
     memory?: unknown
   } = {}
   for (const arg of args) {
@@ -111,7 +129,17 @@ export function parseMasterArgs(args: readonly string[]): MasterPatch {
     if (memory !== undefined) patch.memory = value(memoryRaw)
     else if (part === 'want') patch.wants = { ...patch.wants, [key]: value(raw) }
     else if (part === 'may') patch.may = { ...patch.may, [key]: raw === 'default' ? null : raw }
-    else patch.nudges = { ...patch.nudges, [key]: { on: value(raw) } }
+    else {
+      const { name, field } = nudgeKey(key)
+      const was = patch.nudges?.[name] ?? {}
+      const change: NudgeChange =
+        field === 'on'
+          ? { ...was, on: value(raw) }
+          : field === 'lock'
+            ? { ...was, lock: { ...was.lock, on: value(raw) } }
+            : { ...was, lock: { ...was.lock, room: NO_ROOM.has(raw) ? null : raw } }
+      patch.nudges = { ...patch.nudges, [name]: change }
+    }
   }
   return patch as MasterPatch
 }
@@ -127,6 +155,14 @@ export function formatMaster(v: MasterView, full = false): string[] {
     head,
     ...v.wants.map((w) => `  want.${w.field}=${String(w.value)}  (${w.describe})`),
     ...v.may.map((a) => `  may.${a.action}=${a.may}${a.mutates ? '  (writes)' : ''}`),
-    ...v.nudges.map((n) => `  nudge.${n.name}=${n.on ? 'on' : 'off'}  (${n.title})`),
+    ...v.nudges.flatMap((n) => [
+      `  nudge.${n.name}=${n.on ? 'on' : 'off'}  (${n.title})`,
+      ...(n.lockStep
+        ? [
+            `  nudge.${n.name}.lock=${n.lock.on ? 'on' : 'off'}`,
+            `  nudge.${n.name}.room=${n.lock.room ?? 'none'}`,
+          ]
+        : []),
+    ]),
   ]
 }

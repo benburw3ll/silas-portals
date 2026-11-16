@@ -183,6 +183,7 @@ export {
   defaultMay,
   defineMaster,
   describedAs,
+  isCheckIn,
   MASTER_HOOK_TIMEOUT_MS,
   masterProblems,
   MAX_DAILY_LINE_CHARS,
@@ -194,6 +195,19 @@ export {
   type May,
   type PortalMaster,
 } from './master.ts'
+export {
+  DEFAULT_LADDER,
+  DEFAULT_WINDOW_MINUTES,
+  hasLockStep,
+  ladderOf,
+  MAX_LADDER_STEPS,
+  MAX_NUDGE_TEXT_CHARS,
+  MAX_WINDOW_MINUTES,
+  nudgeProblems,
+  windowOf,
+  type MasterNudge,
+  type NudgeStep,
+} from './nudge.ts'
 export {
   assertQualifiedName,
   MAX_NAME_LENGTH,
