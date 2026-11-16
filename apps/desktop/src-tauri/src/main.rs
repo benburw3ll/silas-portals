@@ -18,6 +18,7 @@ mod bar;
 mod config;
 mod core_api;
 mod core_proc;
+mod finding;
 mod layout;
 mod legacy_home;
 mod log;
@@ -105,7 +106,8 @@ fn main() {
             scene::scene_enter,
             scene::hub_leave,
             scene::slot_expand,
-            shortcuts::hotkeys_changed
+            shortcuts::hotkeys_changed,
+            finding::finding_save
         ])
         .setup(move |app| {
             if quit {

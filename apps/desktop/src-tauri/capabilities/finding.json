@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "finding",
+  "description": "The finding box (#505) has one shell command, finding_save, which hands its line to the shell to save with the capture the shell took before the box opened. The box holds no core token and reaches nothing else; it asks to close through its page title.",
+  "windows": [
+    "finding"
+  ],
+  "permissions": [
+    "allow-finding-save"
+  ]
+}

@@ -1,0 +1,7 @@
+# The finding box's one command (finding.rs, #505), written by hand rather than listed in build.rs,
+# as scene.toml explains. capabilities/finding.json grants it.
+
+[[permission]]
+identifier = "allow-finding-save"
+description = "Enables the finding_save command: the finding box hands its line to the shell, which saves it with its capture."
+commands.allow = ["finding_save"]

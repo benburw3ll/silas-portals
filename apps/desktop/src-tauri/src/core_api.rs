@@ -148,19 +148,28 @@ impl Core {
             dock: dock(&v["dock"]),
             scene: scene(&v["scene"]),
             bar_keys: v["hotkeys"]["bar"].as_str().map(String::from),
+            finding_keys: v["hotkeys"]["finding"].as_str().map(String::from),
         })
     }
 
-    /// Tells core whether each hotkey registered (#504): "ok", or "taken" by another app.
-    pub fn report_hotkeys(&self, bar: &str, toggle: &str) -> Result<(), String> {
-        let body = json!({ "bar": bar, "toggle": toggle });
+    /// Tells core whether each hotkey registered (#504): "ok", or "taken" by another app; the
+    /// finding box's (#505) only when core has its keys.
+    pub fn report_hotkeys(
+        &self,
+        bar: &str,
+        toggle: &str,
+        finding: Option<&str>,
+    ) -> Result<(), String> {
+        let mut body = json!({ "bar": bar, "toggle": toggle });
+        if let Some(finding) = finding {
+            body["finding"] = json!(finding);
+        }
         self.call("PUT", "/v1/layout/hotkeys/status", Some(&body), 200)
             .map(|_| ())
     }
 
     /// Saves a finding from the box (#505): its words, and the capture as a base64 PNG. Its id,
     /// and whether core kept the capture.
-    #[allow(dead_code)] // The finding box (finding.rs) calls it from #505's next part.
     pub fn save_finding(&self, text: &str, png: Option<&[u8]>) -> Result<(i64, bool), String> {
         let mut body = json!({ "text": text });
         if let Some(png) = png {
@@ -244,6 +253,8 @@ pub struct Layout {
     pub scene: SceneSettings,
     /// The command bar's keys (#504), as the global shortcut parses them; None from an older core.
     pub bar_keys: Option<String>,
+    /// The finding box's keys (#505); None from a core before them.
+    pub finding_keys: Option<String>,
 }
 
 /// The desktop scene's settings (#387, apps/core/src/layout/settings.ts), as far as the shell
