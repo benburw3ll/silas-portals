@@ -16,9 +16,13 @@ The portal ships `devOnly`: it stays off until the owner switches it on for the 
 - **`echo_switches`** (class `general`): id (`sw-` and eight random letters), label (1 to 40 characters), on, `created_at`, `updated_at`. At most 20. Labels never appear in a log or an event.
 - **The secret `echo.matter-state`**: matter.js's commissioning state (fabrics, sessions, counters, the passcode), base64-wrapped JSON, written whole with one `ctx.secrets.set()` at most once a second and once on stop. A failed write keeps the last good one. It is encrypted in the database and sealed by every backup; matter.js gets no files.
 
+## The widget
+
+Before pairing, **Pair** opens the window, then the widget shows the QR code (drawn as SVG) and the manual code with one line of steps until it closes. Once paired: the paired controllers (fabric label and vendor id), the switches with their toggles (`echo.setSwitch`), add and remove, and **Forget pairing**, which first says the Echo will have to pair again. Folded, it shows how many switches are on.
+
 ## Actions
 
-- `echo.status` (widget only: no tool, `may: never`): `{ state, pairing?, controllers, paired, switches }`; `pairing` holds the manual code and the QR text (`MT:...`) only while the owner's window is open and no controller is paired.
+- `echo.status` (widget only: no tool, `may: never`): `{ state, pairing?, controllers, paired, switches, cause? }`; `pairing` holds the manual code, the QR text (`MT:...`) and its 21 rows of modules (from matter.js's own encoder) only while the owner's window is open and no controller is paired; `cause` says why it is failing.
 - `echo.switches`: `{ choices: [{ id, label }], on }`, for automations' `choice` params.
 - `echo.addSwitch { label }`, `echo.removeSwitch { switchId }`, `echo.setSwitch { switchId, on }`: writes, `may: ask`. `echo.setSwitch` sets the bridged plug so the controller's app shows it, and sends no `echo.switched`.
 - `echo.pair` and `echo.forgetPairing` (the owner's buttons: no tool, not automatable, `may: never`).

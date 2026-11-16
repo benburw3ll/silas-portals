@@ -32,11 +32,17 @@ export const Status = z.object({
       code: z.string().describe('The manual pairing code.'),
       qr: z.string().startsWith('MT:').describe("The QR code's payload text."),
       closesAt: z.iso.datetime(),
+      modules: z
+        .array(z.string().regex(/^[01]{21}$/))
+        .length(21)
+        .describe("The QR code's 21 rows, '1' for a dark module: matter.js's own encoder."),
     })
     .optional(),
   controllers: z.int().min(0),
   paired: z.array(Controller),
   switches: z.int().min(0),
+  /** Why the bridge is failing, in one line ("Port 5540 is in use."). */
+  cause: z.string().max(140).optional(),
 })
 export type Status = z.output<typeof Status>
 

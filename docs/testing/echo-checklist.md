@@ -20,7 +20,9 @@ You need: the hub, your phone with the Echo's companion app, on the same home Wi
 
 - [ ] In the Echo portal, add a switch and give it a short, easy name. It appears in the companion app as a plug (rename it there if the app named it differently).
 - [ ] Say "turn on" and the switch's name. Within a few seconds the switch shows **on** in the hub. Say "turn off": it shows **off**.
-- [ ] If you made an automation on that switch, it ran (the Automations page shows its last run).
+- [ ] On the Automations page, switch on **When a switch turns on, send an alert** and pick that switch. Say "turn on" and its name: the alert comes on Telegram, and the Automations page shows the run.
+- [ ] In the Echo portal, turn the switch off with its toggle: the companion app shows it off too, and no alert comes.
+- [ ] The Echo portal lists the paired controller (its name and vendor number) and no pairing code.
 
 ## 4. One saying (the hub makes the Echo speak)
 

@@ -1,24 +1,324 @@
-// The Echo widget, a first cut: the bridge's state and the number of switches. The pairing code,
-// the switches and "Forget pairing" come with the full widget (#493, part 3).
-import { useQuery } from '@silas/sdk/react'
-import { Card, WidgetFrame } from '@silas/ui'
-import { status, updated } from '../contract.ts'
+// The Echo widget (ADR-0034, #493). Before pairing: a "Pair" button, then the QR (drawn as SVG
+// from the modules the server's matter.js encoder made) and the manual code with one line of
+// steps, while the owner's 15-minute window is open. Once paired: the paired controllers, the
+// switches with their toggles, add and remove, and "Forget pairing" behind a confirmation.
+import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
+import {
+  Button,
+  Card,
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  StaleBadge,
+  Toggle,
+  useWidgetPage,
+  WidgetFrame,
+  type CompactLine,
+} from '@silas/ui'
+import { useState, type CSSProperties } from 'react'
+import {
+  addSwitch,
+  forgetPairing,
+  Label,
+  MAX_SWITCHES,
+  pair,
+  removeSwitch,
+  setSwitch,
+  status,
+  switches,
+  updated,
+  type Status,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
 
-const STATE_TEXT = {
+const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
+const muted: CSSProperties = { color: 'var(--wb-text-muted)' }
+const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
+const name: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+
+/** The QR code: dark modules on a light ground, with a quiet zone, from 21 rows of "0"/"1". */
+export function QrCode({ modules, size = 168 }: { modules: readonly string[]; size?: number }) {
+  const n = modules.length
+  const quiet = 4
+  return (
+    <svg
+      role="img"
+      aria-label="Pairing QR code"
+      width={size}
+      height={size}
+      viewBox={`0 0 ${String(n + 2 * quiet)} ${String(n + 2 * quiet)}`}
+      shapeRendering="crispEdges"
+      style={{ display: 'block', borderRadius: 4 }}
+    >
+      <rect width="100%" height="100%" fill="var(--wb-text)" />
+      {modules.flatMap((r, y) =>
+        r
+          .split('')
+          .map((bit, x) =>
+            bit === '1' ? (
+              <rect
+                key={`${String(x)}-${String(y)}`}
+                x={x + quiet}
+                y={y + quiet}
+                width={1}
+                height={1}
+                fill="var(--wb-control-primary-text)"
+              />
+            ) : null,
+          ),
+      )}
+    </svg>
+  )
+}
+
+const STATE_TEXT: Record<Status['state'], string> = {
   stopped: 'Not running',
-  'needs-setup': 'Waiting to pair',
+  'needs-setup': 'Not paired',
   ready: 'Paired',
   failing: 'Not responding',
-} as const
+}
 
-export default function Widget() {
-  const { data } = useQuery(status, {}, { refreshOn: [updated] })
+function compactOf(data: Status | undefined, onCount: number, offline: boolean): CompactLine {
+  if (offline) {
+    return { value: '--', state: COMPACT_STATE_TEXT.offline, tone: COMPACT_STATE_TONE.offline }
+  }
+  if (data === undefined) return { value: '--', state: 'Loading', tone: 'neutral' }
+  if (data.state === 'failing') {
+    return { value: '--', state: COMPACT_STATE_TEXT.failing, tone: COMPACT_STATE_TONE.failing }
+  }
+  if (data.state === 'needs-setup') {
+    return {
+      value: '--',
+      state: COMPACT_STATE_TEXT.needsSetup,
+      tone: COMPACT_STATE_TONE.needsSetup,
+    }
+  }
+  if (data.state === 'stopped') return { value: '--', state: 'Not running', tone: 'neutral' }
+  return {
+    value: `${String(onCount)}/${String(data.switches)}`,
+    state: 'Switches on',
+    tone: 'good',
+  }
+}
+
+export default function EchoWidget() {
+  const offline = useConnection() === 'offline'
+  const { page } = useWidgetPage()
+  const timeZone = useOwner()?.timeZone
+  const bridge = useQuery(status, {}, { refreshOn: [updated] })
+  const list = useQuery(switches, {}, { refreshOn: [updated] })
+  const refresh = { invalidates: [status, switches] }
+  const pairNow = useAction(pair, refresh)
+  const forget = useAction(forgetPairing, refresh)
+  const add = useAction(addSwitch, refresh)
+  const remove = useAction(removeSwitch, refresh)
+  const set = useAction(setSwitch, refresh)
+  const [label, setLabel] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  // The last change that failed, in one line (core answers with words for the owner).
+  const failed = [pairNow, forget, add, remove, set].find((m) => m.isError)?.error
+
+  const data = bridge.data
+  const choices = list.data?.choices ?? []
+  const on = list.data?.on ?? {}
+  const onCount = choices.filter((c) => on[c.id] === true).length
+  const labelOk = Label.safeParse(label).success
+  const closes =
+    data?.pairing === undefined
+      ? ''
+      : new Date(data.pairing.closesAt).toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone,
+        })
+
   return (
-    <WidgetFrame family="glass" title={manifest.name} width={300}>
+    <WidgetFrame
+      family="glass"
+      title={manifest.name}
+      subtitle={data === undefined ? undefined : STATE_TEXT[data.state]}
+      compact={compactOf(data, onCount, offline)}
+      width={320}
+      page={page ? 'wide' : undefined}
+      actions={
+        <StaleBadge
+          updatedAt={bridge.dataUpdatedAt > 0 ? new Date(bridge.dataUpdatedAt) : null}
+          staleAfterMs={Number.POSITIVE_INFINITY}
+          offline={offline}
+        />
+      }
+    >
       <Card title="Bridge">
-        <p>{data === undefined ? 'Loading…' : STATE_TEXT[data.state]}</p>
-        <p>{data === undefined ? '' : `${String(data.switches)} switches`}</p>
+        {data === undefined ? (
+          <p style={line}>Loading…</p>
+        ) : data.state === 'needs-setup' && data.pairing !== undefined ? (
+          <div data-testid="echo-pairing">
+            <QrCode modules={data.pairing.modules} />
+            <p style={{ ...line, marginTop: 8 }}>
+              In the Echo&apos;s app: Devices, +, Add Device, Matter, then scan this code or type{' '}
+              <strong style={{ fontFamily: 'var(--wb-font-number)' }}>{data.pairing.code}</strong>.
+              Open until {closes}.
+            </p>
+          </div>
+        ) : data.state === 'needs-setup' ? (
+          <>
+            <p style={line}>Not paired yet. Pair, then scan the code in the Echo&apos;s app.</p>
+            <Button
+              variant="primary"
+              disabled={pairNow.isPending || offline}
+              onClick={() => {
+                pairNow.mutate({})
+              }}
+            >
+              Pair
+            </Button>
+          </>
+        ) : data.state === 'ready' ? (
+          <>
+            <p style={line}>
+              Paired with{' '}
+              {data.controllers === 1 ? '1 controller' : `${String(data.controllers)} controllers`}.
+            </p>
+            <ul data-testid="echo-controllers" style={{ margin: '0 0 8px', paddingLeft: 18 }}>
+              {data.paired.map((c, i) => (
+                <li key={`${String(i)}-${c.label}`} style={row}>
+                  <span style={name}>{c.label === '' ? 'A controller' : c.label}</span>
+                  <span style={muted}>vendor {String(c.vendorId)}</span>
+                </li>
+              ))}
+            </ul>
+            {confirming ? (
+              <div
+                role="alertdialog"
+                aria-label="Forget pairing"
+                aria-describedby="echo-forget-why"
+              >
+                <p id="echo-forget-why" style={line}>
+                  The Echo will have to pair again. Forget pairing?
+                </p>
+                <div style={row}>
+                  <Button
+                    disabled={forget.isPending || offline}
+                    onClick={() => {
+                      forget.mutate(
+                        {},
+                        {
+                          onSettled: () => {
+                            setConfirming(false)
+                          },
+                        },
+                      )
+                    }}
+                  >
+                    Forget pairing
+                  </Button>
+                  <Button
+                    autoFocus
+                    onClick={() => {
+                      setConfirming(false)
+                    }}
+                  >
+                    Keep
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                onClick={() => {
+                  setConfirming(true)
+                }}
+              >
+                Forget pairing
+              </Button>
+            )}
+          </>
+        ) : data.state === 'failing' ? (
+          <p style={line}>{data.cause ?? "The bridge isn't working."}</p>
+        ) : (
+          <p style={line}>
+            The bridge isn&apos;t running. It starts when the Echo portal is switched on for this
+            home.
+          </p>
+        )}
+      </Card>
+      {failed == null ? null : (
+        <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
+          That didn&apos;t work: {failed.message}
+        </p>
+      )}
+      <Card title="Switches">
+        {choices.length === 0 ? <p style={line}>No switches yet.</p> : null}
+        <ul data-testid="echo-switches" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {choices.map((c) => (
+            <li key={c.id} style={{ ...row, marginBottom: 6 }}>
+              <span style={name}>{c.label}</span>
+              <Toggle
+                checked={on[c.id] === true}
+                label={c.label}
+                disabled={offline}
+                onChange={(next) => {
+                  set.mutate({ switchId: c.id, on: next })
+                }}
+              />
+              <Button
+                aria-label={`Remove ${c.label}`}
+                disabled={offline}
+                onClick={() => {
+                  remove.mutate({ switchId: c.id })
+                }}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {choices.length < MAX_SWITCHES ? (
+          <form
+            style={{ ...row, marginTop: 8 }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!labelOk) return
+              add.mutate(
+                { label: label.trim() },
+                {
+                  onSuccess: () => {
+                    setLabel('')
+                  },
+                },
+              )
+            }}
+          >
+            <input
+              aria-label="New switch name"
+              placeholder="A short name to say"
+              value={label}
+              maxLength={40}
+              onChange={(e) => {
+                setLabel(e.currentTarget.value)
+              }}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                padding: '6px 10px',
+                border: '1px solid var(--wb-control-border)',
+                borderRadius: 12,
+                background: 'var(--wb-control-bg)',
+                color: 'inherit',
+                font: 'inherit',
+              }}
+            />
+            <Button type="submit" disabled={!labelOk || add.isPending || offline}>
+              Add
+            </Button>
+          </form>
+        ) : (
+          <p style={{ ...line, marginTop: 8 }}>{`${String(MAX_SWITCHES)} switches is the most.`}</p>
+        )}
       </Card>
     </WidgetFrame>
   )

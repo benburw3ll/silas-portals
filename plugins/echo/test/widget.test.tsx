@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+// The Echo widget (#493): before pairing, Pair and then the QR with the manual code; once paired,
+// the controllers, the switches with their toggles, add and remove, and "Forget pairing" behind a
+// confirmation; its compact line; tokens only, no colour values. Invented values only.
+import { CoreProvider } from '@silas/sdk/react'
+import { MockCore } from '@silas/sdk/testing'
+import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { z } from 'zod'
+import {
+  addSwitch,
+  forgetPairing,
+  pair,
+  removeSwitch,
+  setSwitch,
+  status,
+  switches,
+  type Status,
+} from '../contract.ts'
+import Widget from '../ui/index.tsx'
+
+afterEach(() => {
+  cleanup()
+})
+
+/** 21 rows of "0"/"1", a finder pattern in the corner; not a real code. */
+const MODULES = Array.from({ length: 21 }, (_, y) =>
+  y === 0 ? '1111111' + '0'.repeat(14) : '1' + '0'.repeat(19) + '1',
+)
+const unpaired: Status = { state: 'needs-setup', controllers: 0, paired: [], switches: 0 }
+const pairing: Status = {
+  ...unpaired,
+  pairing: {
+    code: '0000-000-0000',
+    qr: 'MT:EXAMPLE000000000000',
+    closesAt: '2026-01-02T03:19:05.000Z',
+    modules: MODULES,
+  },
+}
+const paired: Status = {
+  state: 'ready',
+  controllers: 1,
+  paired: [{ label: 'Example controller', vendorId: 65521 }],
+  switches: 2,
+}
+
+function show(core: MockCore, wrap: (n: ReactNode) => ReactNode = (n) => n) {
+  return render(
+    <CoreProvider client={core.client({ plugin: 'echo' })}>{wrap(<Widget />)}</CoreProvider>,
+  )
+}
+
+const list = (on: Record<string, boolean>): z.input<typeof switches.output> => ({
+  choices: [
+    { id: 'sw-aaaaaaaa', label: 'Switch A' },
+    { id: 'sw-bbbbbbbb', label: 'Switch B' },
+  ].filter((c) => c.id in on),
+  on,
+})
+
+describe('the Echo widget', () => {
+  it('before pairing: Pair, then the QR drawn as SVG and the manual code', async () => {
+    let now = unpaired
+    const core = new MockCore()
+      .handle(status, () => now)
+      .handle(switches, () => list({}))
+      .handle(pair, () => {
+        now = pairing
+        return now
+      })
+    const { container } = show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Pair' }))
+    await screen.findByRole('img', { name: 'Pairing QR code' })
+    expect(screen.getByText('0000-000-0000')).toBeTruthy()
+    expect(screen.getByText(/Add Device, Matter, then scan this code/)).toBeTruthy()
+    expect(core.calls.filter((c) => c.action === pair.name)).toHaveLength(1)
+    // Dark modules only: 7 in the first row, 2 in each of the other 20.
+    expect(container.querySelectorAll('svg rect').length).toBe(1 + 7 + 20 * 2)
+    expect(screen.queryByRole('button', { name: 'Forget pairing' })).toBeNull()
+  })
+
+  it('once paired: the controllers, the switches with toggles, add and remove', async () => {
+    const on = { 'sw-aaaaaaaa': true, 'sw-bbbbbbbb': false }
+    const core = new MockCore()
+      .handle(status, () => paired)
+      .handle(switches, () => list(on))
+      .handle(setSwitch, ({ switchId, on: next }) => ({ switchId, on: next }))
+      .handle(addSwitch, () => list(on))
+      .handle(removeSwitch, () => list(on))
+    show(core)
+    await screen.findByText('Example controller')
+    expect(screen.getByText(/Paired with 1 controller/)).toBeTruthy()
+    expect(screen.queryByRole('img', { name: 'Pairing QR code' })).toBeNull()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Switch B' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === setSwitch.name)?.input).toEqual({
+        switchId: 'sw-bbbbbbbb',
+        on: true,
+      })
+    })
+    fireEvent.change(screen.getByLabelText('New switch name'), { target: { value: 'Switch C' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === addSwitch.name)?.input).toEqual({
+        label: 'Switch C',
+      })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Switch A' }))
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === removeSwitch.name)?.input).toEqual({
+        switchId: 'sw-aaaaaaaa',
+      })
+    })
+  })
+
+  it('asks before "Forget pairing", saying the Echo will have to pair again', async () => {
+    const core = new MockCore()
+      .handle(status, () => paired)
+      .handle(switches, () => list({}))
+      .handle(forgetPairing, () => unpaired)
+    show(core)
+    fireEvent.click(await screen.findByRole('button', { name: 'Forget pairing' }))
+    expect(screen.getByText('The Echo will have to pair again. Forget pairing?')).toBeTruthy()
+    expect(core.calls.some((c) => c.action === forgetPairing.name)).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(screen.queryByText(/will have to pair again/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Forget pairing' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Forget pairing' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.action === forgetPairing.name)).toHaveLength(1)
+    })
+  })
+
+  it('folds to one line: the switches on, or the state', async () => {
+    const core = new MockCore()
+      .handle(status, () => paired)
+      .handle(switches, () => list({ 'sw-aaaaaaaa': true, 'sw-bbbbbbbb': false }))
+    const { container } = show(core, (n) => (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {n}
+      </WidgetCompactContext.Provider>
+    ))
+    await screen.findByText('1/2')
+    expect(screen.getByText('Switches on')).toBeTruthy()
+    expect(container.querySelector('svg')).toBeNull()
+  })
+
+  it('says why the bridge is failing', async () => {
+    const core = new MockCore()
+      .handle(status, () => ({
+        ...unpaired,
+        state: 'failing' as const,
+        cause: 'Port 5540 is in use.',
+      }))
+      .handle(switches, () => list({}))
+    show(core)
+    await screen.findByText('Port 5540 is in use.')
+  })
+
+  it('folds to the setup state before pairing, and uses tokens only, no colour values', async () => {
+    const core = new MockCore().handle(status, () => unpaired).handle(switches, () => list({}))
+    show(core, (n) => (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {n}
+      </WidgetCompactContext.Provider>
+    ))
+    await screen.findByText(COMPACT_STATE_TEXT.needsSetup)
+    const source = readFileSync(join(import.meta.dirname, '..', 'ui', 'index.tsx'), 'utf8')
+    expect(source).not.toMatch(/['"`](#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i)
+  })
+})

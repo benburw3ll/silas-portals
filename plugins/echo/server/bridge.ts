@@ -21,6 +21,7 @@ import { BridgedDeviceBasicInformationServer } from '@matter/main/behaviors/brid
 import { OnOffPlugInUnitDevice } from '@matter/main/devices/on-off-plug-in-unit'
 import { AdministratorCommissioning } from '@matter/main/clusters/administrator-commissioning'
 import { AggregatorEndpoint } from '@matter/main/endpoints/aggregator'
+import { QrCode } from '@matter/main/types'
 import { DeviceCommissioner, MdnsService } from '@matter/main/protocol'
 import type { PluginLogger, PluginSecrets } from '@silas/sdk'
 import { logMatterTo } from './matter-env.ts'
@@ -76,7 +77,7 @@ export interface BridgeView {
   commissioned: boolean
   controllers: { label: string; vendorId: number }[]
   /** While the owner's window is open: the codes and when it closes. */
-  window: { code: string; qr: string; closesAt: string } | null
+  window: { code: string; qr: string; closesAt: string; modules: string[] } | null
 }
 
 const nodeLabel = (label: string) => label.slice(0, NODE_LABEL_CHARS)
@@ -189,6 +190,7 @@ export class Bridge {
               code: codes.manualPairingCode,
               qr: codes.qrPairingCode,
               closesAt: this.#window.closesAt.toISOString(),
+              modules: qrModules(codes.qrPairingCode),
             },
     }
   }
@@ -305,4 +307,30 @@ const defaultAfter = (ms: number, run: () => void): (() => void) => {
   return () => {
     clearTimeout(timer)
   }
+}
+
+/**
+ * The QR code's modules, from matter.js's own encoder (version 1, 21 by 21): its text form draws
+ * two rows per line in half blocks, a filled half being a light module. Each row here is 21
+ * characters, "1" for a dark module, so the widget can draw it as SVG.
+ */
+export function qrModules(payload: string): string[] {
+  const lines = QrCode.get(payload)
+    .split('\n')
+    .filter((l) => l.length > 0)
+    .slice(1, -1)
+    .map((l) => l.split('').slice(1, -1))
+  const light: Record<string, readonly [boolean, boolean]> = {
+    '\u2588': [true, true],
+    '\u2580': [true, false],
+    '\u2584': [false, true],
+    '\u2800': [false, false],
+  }
+  const rows: string[] = []
+  for (const cells of lines) {
+    const pairs = cells.map((c) => light[c] ?? [false, false])
+    rows.push(pairs.map(([top]) => (top ? '0' : '1')).join(''))
+    rows.push(pairs.map(([, bottom]) => (bottom ? '0' : '1')).join(''))
+  }
+  return rows.slice(0, 21)
 }
