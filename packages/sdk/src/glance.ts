@@ -9,9 +9,13 @@ import type { PluginContext } from './context.ts'
 import { MASTER_HOOK_TIMEOUT_MS } from './master.ts'
 import type { PortalStatus } from './status.ts'
 
-/** The orbs' silhouettes (the designer's ten, 2026-11-08); `generic` for a portal with none. */
+/**
+ * The orbs' silhouettes (the designer's ten, 2026-11-08, and `bulb` for Red Light, #491);
+ * `generic` for a portal with none.
+ */
 export const GLYPHS = [
   'lamp',
+  'bulb',
   'door',
   'dish',
   'scale',
