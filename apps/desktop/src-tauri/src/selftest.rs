@@ -27,6 +27,10 @@
 // scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
 // (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot window of its own
 // (slot_card_check).
+// In both modes, finding (#505): the finding hotkey's capture is the gate monitor's work area in
+// size and shows the shell's windows, the box it opens is never in a capture, only the box's save
+// is taken and it carries the capture to core (the self-test's own finding, deleted after) and
+// closes the box, and the hotkey again closes a box and drops its capture.
 // `pnpm desktop dev --selftest` runs the shell once in each mode (scripts/desktop.ts).
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
@@ -42,12 +46,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWin
 
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
+use crate::finding::{self, FINDING};
 use crate::layout::scene::{self as geo, SLOT_FRAME, scene_physical};
 use crate::layout::{self, Edge, Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
 use crate::ui::{self, Served};
-use crate::win::{Hwnd, focus, monitors, probe, region, subclass};
+use crate::win::{Hwnd, capture, focus, monitors, probe, region, subclass};
 use crate::windows::{self, HUB, WIDGET_PREFIX, hwnd, on_main, widget_windows};
 
 /// How long core may take to come back after a crash (the desktop checklist's bar).
@@ -115,6 +120,8 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let served_from_core = widget_windows(app)
         .iter()
         .all(|w| ui::served(w.label()) == Some(Served::Core));
+    let finding = finding_check(app, user_app);
+    let finding_ok = finding["ok"] == true;
 
     for _ in 0..3 {
         windows::toggle_widgets(app);
@@ -251,7 +258,9 @@ fn checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     json!({
         "mode": "windows",
         "pass": windows_ok && focus_ok && restart_ok && places_kept && swap_ok
-            && served_from_core && fallback_ok && places_tidy && places_tidy_kept && compact_ok,
+            && served_from_core && fallback_ok && places_tidy && places_tidy_kept && compact_ok
+            && finding_ok,
+        "finding": finding,
         "placesTidy": places_tidy,
         "compactFit": compact_ok,
         "placesTidyKept": places_tidy_kept,
@@ -438,6 +447,180 @@ fn tidy_check(app: &AppHandle) -> Value {
         "widgets": rects.len(),
         "outsideWorkArea": outside,
         "overlapping": overlapping,
+    })
+}
+
+/// finding (#505), the finding hotkey's way from the shell's side. The box opens after its capture,
+/// which is the gate monitor's work area in size (found here from Win32's own rects: the scene
+/// window's monitor, else the one holding most widgets) and shows the shell's windows; a second
+/// capture taken while the box shows is the same inside the box's rectangle, so the box is never
+/// in one. The box's own save (another window's is refused) carries the capture to core (the
+/// self-test's own finding, deleted after), closes the box and drops the capture; a second box
+/// closes on the hotkey again and drops its capture. A focus view is closed first.
+fn finding_check(app: &AppHandle, user_app: Hwnd) -> Value {
+    if scene::scene_mode(app) {
+        scene::close_focus_view(app);
+        sleep(Duration::from_millis(500));
+    }
+    let expected = expected_area(app);
+    let opened = finding::open(app);
+    let shown = wait_box(app, true);
+    let shot = finding::pending_shot();
+    let area = shot.as_ref().and_then(|s| s.area);
+    let png = shot.as_ref().and_then(|s| s.png.clone());
+    let canvas = png.as_deref().and_then(decode_png);
+    let box_rect = shown.as_ref().and_then(|w| rect_of(hwnd(w)));
+    let size_ok = area.is_some()
+        && area == expected
+        && matches!((area, &canvas), (Some(a), Some(c))
+            if i64::from(c.width) == i64::from(a.width) && i64::from(c.height) == i64::from(a.height));
+    let shows = canvas.as_ref().is_some_and(capture::Canvas::shows_anything);
+    // The box shows now: a capture taken now must still not hold it.
+    let again = finding::take(app);
+    let again = again.png.as_deref().and_then(decode_png);
+    let in_box = |c: &capture::Canvas, a: Rect, b: Rect| -> Vec<u8> {
+        let (x0, y0) = ((b.x - a.x).max(0) as u32, (b.y - a.y).max(0) as u32);
+        let x1 = ((b.x - a.x + b.width).max(0) as u32).min(c.width);
+        let y1 = ((b.y - a.y + b.height).max(0) as u32).min(c.height);
+        (y0..y1)
+            .flat_map(|y| {
+                let at = ((y * c.width + x0) * 4) as usize;
+                c.rgba[at..at + ((x1.saturating_sub(x0)) * 4) as usize].to_vec()
+            })
+            .collect()
+    };
+    let box_out = match (area, box_rect, &canvas, &again) {
+        (Some(a), Some(b), Some(first), Some(second)) => {
+            in_box(first, a, b) == in_box(second, a, b)
+        }
+        _ => false,
+    };
+    // Only the box may save; the box's save closes it and drops its capture.
+    let refused = widget_windows(app)
+        .first()
+        .or(app.get_webview_window(SCENE).as_ref())
+        .is_some_and(|w| finding::save_from(app, w, "Self-test finding").is_err());
+    let saved = shown
+        .as_ref()
+        .map(|w| finding::save_from(app, w, "Self-test finding"));
+    if let (Some(core), Some(Ok((id, _)))) = (windows::core(app), &saved) {
+        let _ = core.delete_finding(*id);
+    }
+    let saved_ok = matches!(saved, Some(Ok((_, true))));
+    let closed_on_save = wait_box(app, false).is_none();
+    let dropped_on_save = capture_dropped();
+    // A second box: the hotkey again closes it and drops its capture.
+    let reopened = finding::open(app).is_ok() && wait_box(app, true).is_some();
+    finding::toggle(app);
+    let closed_on_hotkey = wait_box(app, false).is_none();
+    let dropped_on_hotkey = capture_dropped();
+    // The box took the focus: the owner's app gets it back for the stages after this one (a
+    // closed window can leave no foreground for a moment, so it is asked again until it holds).
+    let t = Instant::now();
+    let focus_back = user_app == 0
+        || loop {
+            let back = on_main(app, move || focus::force_foreground(user_app)).unwrap_or(false);
+            if back || t.elapsed() > Duration::from_secs(3) {
+                break back;
+            }
+            sleep(Duration::from_millis(200));
+        };
+    sleep(Duration::from_millis(300));
+    json!({
+        "ok": opened.is_ok() && shown.is_some() && size_ok && shows && box_out && refused
+            && saved_ok && closed_on_save && dropped_on_save && reopened && closed_on_hotkey
+            && dropped_on_hotkey,
+        "openError": opened.err(),
+        "area": area.map(|a| [a.x, a.y, a.width, a.height]),
+        "gateWorkArea": expected.map(|a| [a.x, a.y, a.width, a.height]),
+        "captureSize": canvas.as_ref().map(|c| [c.width, c.height]),
+        "captureBytes": png.as_ref().map(Vec::len),
+        "windows": shot.as_ref().map(|s| s.windows),
+        "sizeOk": size_ok,
+        "showsWindows": shows,
+        "boxRect": box_rect.map(|b| [b.x, b.y, b.width, b.height]),
+        "boxNotInCapture": box_out,
+        "otherWindowRefused": refused,
+        "savedWithCapture": saved_ok,
+        "saveError": saved.and_then(Result::err),
+        "closedOnSave": closed_on_save,
+        "captureDroppedOnSave": dropped_on_save,
+        "closedOnHotkey": closed_on_hotkey,
+        "captureDroppedOnHotkey": dropped_on_hotkey,
+        "focusBackToTheApp": focus_back,
+    })
+}
+
+/// The box once it shows (`open`), or None once it is gone from the app (`!open`); waits up to
+/// 10 s.
+fn wait_box(app: &AppHandle, open: bool) -> Option<tauri::WebviewWindow> {
+    let t = Instant::now();
+    loop {
+        let w = app.get_webview_window(FINDING);
+        let done = if open {
+            w.as_ref().is_some_and(|w| w.is_visible().unwrap_or(false))
+        } else {
+            w.is_none()
+        };
+        if done || t.elapsed() > Duration::from_secs(10) {
+            return w;
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether no capture is pending, within 2 s (the closed box's event drops it).
+fn capture_dropped() -> bool {
+    let t = Instant::now();
+    while finding::pending_shot().is_some() && t.elapsed() < Duration::from_secs(2) {
+        sleep(Duration::from_millis(20));
+    }
+    finding::pending_shot().is_none()
+}
+
+/// The gate monitor's work area from Win32's own rects: the scene window's monitor, else the one
+/// holding the centres of most widget windows.
+fn expected_area(app: &AppHandle) -> Option<Rect> {
+    let ms = monitors::all();
+    let holds = |m: &Monitor, r: Rect| {
+        let (x, y) = (r.x + r.width / 2, r.y + r.height / 2);
+        x >= m.bounds.x
+            && x < m.bounds.x + m.bounds.width
+            && y >= m.bounds.y
+            && y < m.bounds.y + m.bounds.height
+    };
+    if let Some(scene) = app
+        .get_webview_window(SCENE)
+        .and_then(|w| rect_of(hwnd(&w)))
+    {
+        return ms.iter().find(|m| holds(m, scene)).map(|m| m.work);
+    }
+    let rects: Vec<Rect> = widget_windows(app)
+        .iter()
+        .filter_map(|w| rect_of(hwnd(w)))
+        .collect();
+    ms.iter()
+        .map(|m| (rects.iter().filter(|r| holds(m, **r)).count(), m))
+        .filter(|&(n, _)| n > 0)
+        .max_by_key(|&(n, m)| (n, m.primary))
+        .map(|(_, m)| m.work)
+}
+
+/// A PNG's pixels as RGBA, for the finding check; None when it isn't an 8-bit RGBA PNG.
+fn decode_png(png: &[u8]) -> Option<capture::Canvas> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut rgba).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    rgba.truncate(info.buffer_size());
+    Some(capture::Canvas {
+        width: info.width,
+        height: info.height,
+        rgba,
     })
 }
 
@@ -700,6 +883,8 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     s["rects"] = kept_rects;
     snaps.push(s);
 
+    let finding = finding_check(app, user_app);
+    let finding_ok = finding["ok"] == true;
     let renderer = renderer_killed(app);
     let refused = page_refused(app);
     let recovered = renderer["ok"] == true && refused["ok"] == true;
@@ -717,7 +902,9 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
 
     json!({
         "mode": "scene",
-        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && to_windows_ok,
+        "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && to_windows_ok
+            && finding_ok,
+        "finding": finding,
         "windowsFallback": to_windows,
         "portals": widgets.len(),
         "belt": belt.len(),
