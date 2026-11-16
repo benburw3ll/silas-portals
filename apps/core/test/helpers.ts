@@ -456,6 +456,14 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
     findings,
   })
+  // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
+  const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
+  const findings = new FindingsStore({
+    db,
+    blobs: new BlobService({ dir: findingBlobs, log }).forCore(),
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const app = createApp({
     log,
     tokens,
