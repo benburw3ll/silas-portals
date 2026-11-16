@@ -34,6 +34,12 @@ export const manifest = defineManifest({
         .describe('No notes after this time of day'),
       shortNotes: z.boolean().default(false).describe('Keep notes short'),
       tone: z.enum(['plain', 'cheerful']).nullable().default(null).describe('The notes’ tone'),
+      noteBy: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .nullable()
+        .default(null)
+        .describe('A note written by this time of day'),
     }),
     watches: [],
     nudges: [
@@ -41,6 +47,20 @@ export const manifest = defineManifest({
         name: 'example.evening',
         title: 'An evening note',
         checkIn: { label: 'Echo a note', command: 'echo' },
+      },
+      // A dev-only nudge for core's tests (#145, ADR-0033): a lock ladder that holds a room from
+      // `noteBy` until a note is written; resolved by an echo once `met` says the day has one.
+      {
+        name: 'example.noteDue',
+        title: 'A note is due',
+        description: 'Holds a room until a note is written.',
+        text: 'Time to write **a note**.',
+        startAt: { want: 'noteBy' },
+        resolveOn: { topic: 'example.echoed', want: 'noteBy' },
+        ladder: [
+          { kind: 'lock', afterMinutes: 0 },
+          { kind: 'message', afterMinutes: 45 },
+        ],
       },
     ],
     may: { 'example.echo': 'auto', 'example.addNote': 'ask', 'example.nudge': 'never' },

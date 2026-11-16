@@ -1,0 +1,182 @@
+// The owner's nudge settings (#145, ADR-0033): one `settings` row (owner "nudges", key
+// "settings"), read leniently on every tick so a change reaches a running core at once. Quiet
+// hours, the daily budget and each portal's share, the snooze, the cue, and the lock's actions,
+// fade and colour. The cue and every lock ship off; the actions they name must be declared
+// writes whose input fits the step's shape (`actionFits`), never core's own.
+import { ownerOf } from '@silas/sdk'
+import { and, eq } from 'drizzle-orm'
+import { z } from 'zod'
+import type { QuietHours } from '../alerts/delivery.ts'
+import type { Db } from '../db/client.ts'
+import { settings } from '../db/schema/core.ts'
+import type { PluginHost } from '../plugins/host.ts'
+import { RESERVED_IDS } from '../plugins/registry.ts'
+
+const ROW = { owner: 'nudges', key: 'settings' } as const
+
+export interface NudgeSettings {
+  /** The owner's quiet hours for nudges: nothing is sent and no lock runs in them. */
+  quietHours: QuietHours | null
+  /** The most nudges started in a day, across every portal. */
+  daily: number
+  /** The most one portal's nudges may start in a day. */
+  perPortal: number
+  snoozeMinutes: number
+  /** The cue step's switch, action and room (an id from the lights portal). */
+  cueOn: boolean
+  cueAction: string
+  cueRoom: string | null
+  lockAction: string
+  unlockAction: string
+  fadeMinutes: number
+  colour: string
+}
+
+export const NUDGE_DEFAULTS: NudgeSettings = {
+  quietHours: { start: '22:00', end: '07:00' },
+  daily: 5,
+  perPortal: 2,
+  snoozeMinutes: 30,
+  cueOn: false,
+  cueAction: 'hue.cue',
+  cueRoom: null,
+  lockAction: 'hue.lock',
+  unlockAction: 'hue.unlock',
+  fadeMinutes: 10,
+  colour: '#ff0000',
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+const Action = z.string().regex(/^[a-z][a-z0-9-]*\.[a-zA-Z][a-zA-Z0-9_]*$/)
+const Room = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/)
+
+export const NudgeSettingsPatch = z.strictObject({
+  quietHours: z
+    .strictObject({ start: z.string().regex(HHMM), end: z.string().regex(HHMM) })
+    .refine((q) => q.start !== q.end, 'quiet hours start and end at different times')
+    .nullable()
+    .optional(),
+  daily: z.int().min(0).max(50).optional(),
+  perPortal: z.int().min(0).max(50).optional(),
+  snoozeMinutes: z.int().min(5).max(240).optional(),
+  cueOn: z.boolean().optional(),
+  cueAction: Action.optional(),
+  cueRoom: Room.nullable().optional(),
+  lockAction: Action.optional(),
+  unlockAction: Action.optional(),
+  fadeMinutes: z.int().min(0).max(60).optional(),
+  colour: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+})
+export type NudgeSettingsPatch = z.output<typeof NudgeSettingsPatch>
+
+/** The sample input each step's action must take, so a setting can't name an unrelated action. */
+export const STEP_INPUTS = {
+  cueAction: { room: 'room-1', strength: 'short' },
+  lockAction: {
+    room: 'room-1',
+    key: 'example.nudge:2030-01-01',
+    fadeMinutes: 10,
+    colour: '#ff0000',
+  },
+  unlockAction: { key: 'example.nudge:2030-01-01' },
+} as const
+
+/** A change that doesn't fit: the message names the setting. */
+export class NudgeSettingError extends Error {
+  override name = 'NudgeSettingError'
+}
+
+export class NudgeSettingsStore {
+  readonly #db: Db
+
+  constructor(db: Db) {
+    this.#db = db
+  }
+
+  async get(): Promise<NudgeSettings> {
+    const [row] = await this.#db.orm
+      .select({ value: settings.value })
+      .from(settings)
+      .where(and(eq(settings.owner, ROW.owner), eq(settings.key, ROW.key)))
+    const value: NudgeSettings = { ...NUDGE_DEFAULTS }
+    const saved = (typeof row?.value === 'object' && row.value !== null ? row.value : {}) as Record<
+      string,
+      unknown
+    >
+    for (const [field, schema] of Object.entries(NudgeSettingsPatch.shape)) {
+      const v = schema.safeParse(saved[field])
+      if (v.success && v.data !== undefined) Object.assign(value, { [field]: v.data })
+    }
+    return value
+  }
+
+  /**
+   * Checks a change, then saves it. `actionFits` says whether a named action is a declared,
+   * running write (not core's own) whose input takes that step's sample input.
+   */
+  async update(
+    patch: unknown,
+    actionFits: (name: string, input: unknown) => boolean,
+    at: Date,
+  ): Promise<NudgeSettings> {
+    const parsed = NudgeSettingsPatch.safeParse(patch)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      const field = issue?.path.join('.') ?? ''
+      throw new NudgeSettingError(`"${field}": ${issue?.message ?? 'invalid'}.`)
+    }
+    for (const field of ['cueAction', 'lockAction', 'unlockAction'] as const) {
+      const name = parsed.data[field]
+      if (name !== undefined && !actionFits(name, STEP_INPUTS[field])) {
+        throw new NudgeSettingError(
+          `"${field}": "${name}" isn't a portal's write that takes this step's input.`,
+        )
+      }
+    }
+    const value = { ...(await this.get()), ...stripUndefined(parsed.data) }
+    // A lock is released by its own portal: the unlock action must be the lock action's neighbour.
+    if (ownerOf(value.unlockAction) !== ownerOf(value.lockAction)) {
+      throw new NudgeSettingError('"unlockAction": it must be in the same portal as "lockAction".')
+    }
+    const updatedAt = at.toISOString()
+    await this.#db.orm
+      .insert(settings)
+      .values({ ...ROW, value, updatedAt })
+      .onConflictDoUpdate({ target: [settings.owner, settings.key], set: { value, updatedAt } })
+    return value
+  }
+}
+
+const stripUndefined = (o: Record<string, unknown>): Partial<NudgeSettings> =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+
+/**
+ * Whether a setting may name this action for a step (ADR-0033): a running portal's write an
+ * automation may call, never core's own, whose input declares and takes the step's sample input.
+ */
+export const stepActionFits =
+  (host: Pick<PluginHost, 'action'>) =>
+  (name: string, input: unknown): boolean => {
+    const action = host.action(name)
+    return (
+      action !== undefined &&
+      action.contract.mutates &&
+      action.contract.automatable !== false &&
+      !RESERVED_IDS.has(ownerOf(name)) &&
+      declares(action.contract.input, input)
+    )
+  }
+
+/**
+ * Whether an input schema declares and takes every field of the sample, and refuses an empty
+ * input: a zod object drops unknown keys, so an action that takes `{}` would take anything.
+ */
+function declares(schema: z.ZodType, sample: unknown): boolean {
+  const parsed = schema.safeParse(sample)
+  if (!parsed.success || schema.safeParse({}).success) return false
+  const out = parsed.data as Record<string, unknown>
+  return Object.keys(sample as object).every((k) => k in out)
+}

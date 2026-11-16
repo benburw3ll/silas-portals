@@ -9,6 +9,8 @@ import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
+import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
+import { NudgeSettingsStore } from './nudges/settings.ts'
 import { automationKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
 import { ProposalStore } from './proposals/store.ts'
@@ -188,6 +190,7 @@ async function startLocked(
   let daily: DailySummary
   let audit: CallAudit
   let automations: AutomationEngine
+  let nudgeEngine: NudgeEngine
   let proposals: ProposalService
   let confirms: ConfirmService
   let telegramStore: TelegramStore
@@ -281,8 +284,16 @@ async function startLocked(
       owner: async () => (await telegramStore.get()).chatId,
     })
     registerRuleChange(confirms, assistantStore, log)
+    // Each nudge's message is a hidden alert (#145, ADR-0033), its presses answered by the engine.
+    const nudgeDefs = nudgeAlerts(
+      registry.plugins,
+      new Set(registry.alerts.map((a) => a.name)),
+      log,
+      () => nudgeEngine,
+    )
     alerts = new AlertService({
-      defs: [...registry.alerts, BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
+      defs: [...registry.alerts, ...nudgeDefs, BACK_ALERT, AUTOMATION_ALERT, AUTOMATION_STOPPED],
+      hidden: nudgeDefs.map((d) => d.name),
       db,
       telegram: telegramStore,
       client: telegramClient,
@@ -338,6 +349,19 @@ async function startLocked(
       profile: () => profile.get(),
       log,
     })
+    // Nudges (#145): every lock and every nudge ships off; the job moves the switched-on ones.
+    nudgeEngine = new NudgeEngine({
+      db,
+      plugins: () => registry.plugins,
+      host: plugins,
+      alerts,
+      defs: nudgeDefs,
+      bus,
+      masters,
+      settings: new NudgeSettingsStore(db),
+      timeZone,
+      log,
+    })
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
     proposals.register('rule', ruleKind(assistantStore))
     proposals.register(
@@ -374,7 +398,18 @@ async function startLocked(
     })
 
     const own = [
-      ...coreJobs({ db, paths, key: masterKey, log, daily, audit, automations, logs, proposals }),
+      ...coreJobs({
+        db,
+        paths,
+        key: masterKey,
+        log,
+        daily,
+        audit,
+        automations,
+        logs,
+        proposals,
+        nudges: nudgeEngine,
+      }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),
     ]
@@ -400,6 +435,7 @@ async function startLocked(
     retained: (topic) => registry.event(topic)?.retain ?? false,
   })
   for (const listener of plugins.listeners()) delivery.subscribe(listener)
+  nudgeEngine.start()
   // A failure here leaves automations stopped (none run, the safe side); core still starts.
   await automations.start(delivery).catch((err: unknown) => {
     log.error({ error: err instanceof Error ? err.name : typeof err }, "automations didn't start")
@@ -566,6 +602,8 @@ async function startLocked(
       unwatch()
       unwatchScene()
       automations.stop()
+      // A clean stop ends no nudge and no lock: the rows stay and the next start picks them up.
+      nudgeEngine.stop()
       delivery.stop()
       backStop.abort()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,

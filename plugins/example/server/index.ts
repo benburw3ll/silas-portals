@@ -1,10 +1,23 @@
 import { ActionError, defineCommand, defineJob, definePlugin, implement, READY } from '@silas/sdk'
 import { desc } from 'drizzle-orm'
-import { addNote, ask, convert, echo, echoed, heartbeat, listNotes, nudge } from '../contract.ts'
+import {
+  addNote,
+  ask,
+  convert,
+  echo,
+  echoed,
+  fakeCue,
+  fakeLock,
+  fakeUnlock,
+  heartbeat,
+  listNotes,
+  nudge,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { knows } from './daily.ts'
 import { reminder } from './alerts.ts'
 import { glance } from './glance.ts'
+import { recordLight } from './lights.ts'
 import { notes } from './schema.ts'
 
 const KG_PER_LB = 0.45359237
@@ -60,6 +73,18 @@ export default definePlugin({
         ],
       })
       return { status }
+    }),
+    implement(fakeCue, (input) => {
+      recordLight('cue', input)
+      return { cued: true }
+    }),
+    implement(fakeLock, (input) => {
+      recordLight('lock', input)
+      return { locked: true }
+    }),
+    implement(fakeUnlock, (input) => {
+      recordLight('unlock', input)
+      return { released: true }
     }),
   ],
   alerts: [reminder],

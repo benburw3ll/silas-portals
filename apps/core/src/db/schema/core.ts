@@ -402,3 +402,54 @@ export const proposalEvents = sqliteTable(
   },
   (t) => [index('proposal_events_proposal').on(t.proposal)],
 )
+
+/**
+ * Nudges (#145, ADR-0033): one row per nudge started (or dodged) for a key on the owner's day.
+ * `step` is the next step of its ladder and `dueAt` when it is due; a step is advanced in the
+ * same write that dispatches it, so a restart never repeats one. `lockOpen` is set before a lock
+ * action is called and `lockPending` until it answers; every end sets `unlockOwed` when a lock
+ * was open, and the `core.nudges` job calls the unlock action until it answers. Names, ids,
+ * times and states only: never a nudge's text.
+ */
+export const NUDGE_STATES = ['open', 'ended'] as const
+export const NUDGE_OUTCOMES = ['acted', 'dismissed', 'expired', 'dodged'] as const
+export const NUDGE_ENDS = ['event', 'button', 'window', 'quiet', 'off'] as const
+
+export const nudges = sqliteTable(
+  'nudges',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** "<plugin>.<nudge>". */
+    name: text('name').notNull(),
+    portal: text('portal').notNull(),
+    /** An id, as an alert's key: the day for a nudge started at its want's time. */
+    key: text('key').notNull(),
+    /** The owner's day it started on, which `met` is asked about. */
+    day: text('day').notNull(),
+    state: text('state', { enum: NUDGE_STATES }).notNull(),
+    step: integer('step').notNull(),
+    dueAt: text('due_at'),
+    startedAt: text('started_at').notNull(),
+    /** After Snooze: no step before this time. */
+    snoozedUntil: text('snoozed_until'),
+    /** Its first step ran, so it counts toward the budget and its events went out. */
+    counted: integer('counted', { mode: 'boolean' }).notNull(),
+    /** Its ladder has a lock step and the owner's lock was on when it started. */
+    locks: integer('locks', { mode: 'boolean' }).notNull(),
+    lockOpen: integer('lock_open', { mode: 'boolean' }).notNull(),
+    lockPending: integer('lock_pending', { mode: 'boolean' }).notNull(),
+    unlockOwed: integer('unlock_owed', { mode: 'boolean' }).notNull(),
+    /** The actions and room a lock was asked of: a resend goes there, its release to the unlock. */
+    lockAction: text('lock_action'),
+    lockRoom: text('lock_room'),
+    unlockAction: text('unlock_action'),
+    outcome: text('outcome', { enum: NUDGE_OUTCOMES }),
+    endedBy: text('ended_by', { enum: NUDGE_ENDS }),
+    endedAt: text('ended_at'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('nudges_name_key_day').on(t.name, t.key, t.day),
+    index('nudges_state').on(t.state),
+  ],
+)
