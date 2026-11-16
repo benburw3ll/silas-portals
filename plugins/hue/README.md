@@ -20,6 +20,7 @@ The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a car
 - **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, JSON with `bridge` and `username`, stored with `cli secrets set hue.bridge` (the value on stdin); the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.
 - **On-for times:** `hue_onsince` (room id, name, since). The poll keeps it: a room seen on gets a time, kept until the room is seen off.
 - **Holds:** `hue_holds` (room id, end time, and the lights `hue.lightFor` turned on with their brightness, as the bridge showed them right after). Ids and numbers only. They survive a restart.
+- **Locks:** `hue_locks` and `hue_lock_rooms` (below). Ids, times, numbers and the lights' own states only.
 
 ## Holds (`hue.lightFor`, #160)
 
@@ -27,6 +28,21 @@ The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a car
 - Otherwise it turns the room on (at `brightness` % when given) and stores a hold until now plus `minutes`. A second call while the room still shows what the hold set extends it, never shortens it.
 - Each poll compares the room with what its hold set. A room someone changed since (a light switched on or off, the brightness moved) loses its hold at once and stays as they left it. A due hold whose room is unchanged is turned off; a refused turn-off keeps the hold, and the next poll tries again.
 - If storing the hold fails, the room is put back off and the call fails, so nothing is left on with no hold to end it.
+
+## Locks (#489)
+
+A lock holds a room or zone in a colour until its caller ends it: the nudge engine (#145) locks a room red when a goal is missed by its time, and unlocks it when the goal is met. Every lock action ships `may: ask`, so nothing locks a room until the owner sets `hue.lock` to `auto`.
+
+- **`hue.lock { room, key, fadeMinutes = 10, colour = "#ff0000" }`** reads the room's lights from the bridge and stores their states (`hue_lock_rooms`, one snapshot per room) with the lock's row (`hue_locks`, one per key) in one write, before any light changes. Then the lights turn one by one, spread evenly over `fadeMinutes` in the bridge's order (the first at once; 0 is all at once), with a 3-second transition. A light that was off comes on at 40%; a light that was on keeps its brightness. A light that shows only whites or brightness is dimmed to its lowest level if it was on, and left off if it was off. An unreachable light is tried again each poll. The room shows the colour of its oldest lock.
+  - The same key again changes nothing. A second key on a locked room adds its row and changes nothing; the room is put back only when its last lock ends.
+  - A group sharing a light with another locked group (a room and a zone) is refused: `{ locked: false }`.
+  - The key is 1–120 of `A–Z a–z 0–9 . _ : -`, the room a room or zone the bridge knows, the colour `#rrggbb` (not black), `fadeMinutes` a whole number from 0 to 60.
+- **Each poll** (after the holds, before the on-for times) sets back every due light that doesn't show the lock's colour (within 0.02 of its xy) or its dimmed level, including a room switched off, so `hue.set`, `hue.apply`, `hue.paint` and `hue.mood` still run but don't last. A light already showing it isn't written again, and one that doesn't take it after three accepted writes (a gamut the bridge doesn't report) is left as it is until its state changes. The fade is worked out from the rows, so a restart picks up where it was.
+- **`hue.unlock { key }`** marks the lock `restoring` first (if that write fails, the lock holds and the caller tries again). When it was the room's last lock, every light that isn't back is sent its snapshot state, with a 2-second transition: on lights their brightness and their colour mode's own fields, off lights off (with those fields, so they come on later as they were). Each poll sends it again to a light that still shows the lock, or whose write failed, or that was unreachable; a light the owner changed after its restore is left alone. The poll gives up 10 minutes after the unlock, but only once it has tried three times, so a bridge or core that was down meanwhile still gets its tries. Then the rows go and `hue.lockChanged` says so. An unknown key answers `{ released: false }`, so a retry is always safe.
+- **A lock lasts at most 20 hours.** The poll ends an older one as `hue.unlock` would, in case its caller never does.
+- **`hue.cue { room, strength }`** makes a room breathe once (`short`, the bridge's `select`) or for 15 seconds (`long`, `lselect`), and sends no state: no light changes. A room under a lock isn't cued (`{ cued: false }`).
+- **Next to a lock:** `hue.onTooLong` doesn't ask about a room under one; a `hue.lightFor` hold on it (or on a group sharing its lights) goes when the lock starts, and `hue.lightFor` answers `{ changed: false }`.
+- **Ending every lock:** `hue.unlockAll` ends them all and puts every room back, for the hub's kill switch and `cli` (both come with the nudge engine, #145; the hub calls it as the owner). With core stopped or the portal switched off (the hub's Widgets page), nothing holds the lights: they stay as they are and the Hue app changes them. The rows stay, so the lock picks up again when the portal is back, until its 20 hours are up.
 
 ## Actions
 
@@ -40,6 +56,10 @@ The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a car
 | `hue.apply`     | no   | The widget's changes to one room or light: on/off, brightness, colour (hue and saturation), white, or a scene.                     |
 | `hue.lightFor`  | no   | For automations: a room or zone on for 1–120 minutes (brightness optional), held in `hue_holds`; a room already on is left alone.  |
 | `hue.rooms`     | no   | The rooms and zones as `{ choices: [{ id, label }] }`, for an automation's room setting.                                           |
+| `hue.lock`      | no   | Holds a room or zone in a colour, light by light, until `hue.unlock` (see "Locks"); `may: ask` until the owner says `auto`.        |
+| `hue.unlock`    | no   | Ends one lock by its key; the room's last one puts every light back from its snapshot. An unknown key changes nothing.             |
+| `hue.unlockAll` | no   | Ends every lock and puts every locked room back: the kill switch.                                                                  |
+| `hue.cue`       | no   | One breath (`short`) or 15 seconds (`long`) of the bridge's alert on a room, with no state change; not on a room under a lock.     |
 
 Silas's tools never call AI (#138): Silas picks the colours itself and sets them with `hue.paint`, and `hue.mood` serves the widget's mood box only. `hue.paint` turns `#rrggbb` into CIE xy (sRGB gamma, then Philips' wide-gamut D65 matrix, the inverse of the widget's) and moves a colour the light can't show to the nearest point of its gamut: the corners the bridge reports, else its gamut type (A, B or C), else Gamut C. Kelvin becomes mireds (1,000,000 / K) within the light's white range. It refuses a colour for a light that shows only whites or brightness, checks every light before changing any, skips unreachable ones and reads the result back.
 
@@ -50,7 +70,8 @@ Silas's tools never call AI (#138): Silas picks the colours itself and sets them
   - `hue.allOffLate`: at `time` (23:30 by default), `hue.set` turns every light off, if the latest `hue.updated` (at most 5 minutes old) has a light on.
   - `hue.roomOnAtSunset`: at sunset plus `offset` minutes (−15 by default), `hue.apply` turns the chosen `room` on, if the latest `hue.updated` has every light off. The room is a required choice from `hue.rooms` with no default.
 - **`hue.roomSwitched`** (a named event, ADR-0026; not retained): the poll saw a room or zone go from all off to on, or back to all off. `{ roomId, type, on, at }`: the bridge's group id (never its name), `Room` or `Zone`, whether it's on now, and when the poll saw it. The first poll on a new home reports every room that is already on.
-- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert.
+- **`hue.lockChanged`** (a named event; not retained): a room's first lock started, or its last lock ended and the room is back. `{ roomId, locked, at }`: the bridge's group id, never its name, a lock's key or its snapshot.
+- **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert.
 - **`/hue`:** `on`, `off` or a scene name, as v0.1's. With nothing after it, it offers On, Off and up to 12 scenes as buttons.
 - **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Assistant page and in `cli alerts`.
 
