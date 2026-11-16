@@ -372,6 +372,40 @@ export const MasterView = z.object({
 export type MasterView = z.output<typeof MasterView>
 export const MastersView = z.object({ masters: z.array(MasterView) })
 
+/** One nudge with the owner's values (GET /v1/nudges, admins only, #145): never its text. */
+export const NudgeView = z.object({
+  name: z.string(),
+  title: z.string(),
+  portal: z.string(),
+  on: z.boolean(),
+  share: z.number().nullable(),
+  lock: z.object({ on: z.boolean(), room: z.string().nullable() }),
+  /** Whether its ladder has a lock step. */
+  lockStep: z.boolean(),
+  /** Its next start by its want's time, in the owner's day and time; null with no time set. */
+  next: z.object({ day: z.string(), time: z.string() }).nullable(),
+  nextStart: z.string().nullable(),
+})
+export type NudgeView = z.output<typeof NudgeView>
+
+/** The nudge settings (#145, #490); PATCH /v1/nudges/settings answers them too. */
+export const NudgeSettings = z.object({
+  quietHours: z.object({ start: z.string(), end: z.string() }).nullable(),
+  daily: z.number(),
+  perPortal: z.number(),
+  snoozeMinutes: z.number(),
+  cueOn: z.boolean(),
+  cueAction: z.string(),
+  cueRoom: z.string().nullable(),
+  lockAction: z.string(),
+  unlockAction: z.string(),
+  unlockAllAction: z.string(),
+  fadeMinutes: z.number(),
+  colour: z.string(),
+})
+export type NudgeSettings = z.output<typeof NudgeSettings>
+export const NudgesView = z.object({ nudges: z.array(NudgeView), settings: NudgeSettings })
+
 /** A portal's state (#206): ready, needs setup with the one step, or failing with a cause. */
 export const PortalStatus = z.discriminatedUnion('state', [
   z.object({ state: z.literal('ready') }),

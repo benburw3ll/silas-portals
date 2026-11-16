@@ -14,6 +14,7 @@ import {
   namedEventPresenceProblems,
   placeholderDescription,
   scenePresenceProblems,
+  serviceProblems,
   snapshotChainProblems,
   syncDbCalls,
   toolProblems,
@@ -216,6 +217,28 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
+  })
+})
+
+describe('serviceProblems', () => {
+  const service = { start: () => ({ stop: () => undefined }) }
+  const refused: unknown = expect.stringMatching(
+    /^definePlugin\(\) has a `service`, but "zorbulon" is not on SERVICE_PORTALS/,
+  )
+
+  it('takes a service only in a portal on SERVICE_PORTALS (ADR-0034)', () => {
+    expect(serviceProblems({ manifest: { id: 'echo' }, service })).toEqual([])
+    expect(serviceProblems({ manifest: { id: 'zorbulon' } })).toEqual([])
+    expect(serviceProblems({ manifest: { id: 'zorbulon' }, service: null })).toEqual([])
+    expect(serviceProblems({ manifest: { id: 'zorbulon' }, service })).toEqual([refused])
+  })
+
+  it('refuses a fixture portal whose definition has a service', async () => {
+    await write(
+      'server/index.ts',
+      "export default { manifest: { id: 'zorbulon' }, status: () => ({ state: 'ready' }), service: { start: () => ({ stop: () => undefined }) } }",
+    )
+    expect(await checkDefinition(dir, 'zorbulon')).toContainEqual(refused)
   })
 })
 

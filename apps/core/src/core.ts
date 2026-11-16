@@ -96,6 +96,8 @@ export interface RunningCore {
   back: Promise<Awaited<ReturnType<typeof sayBack>>>
   /** What this start did about the bot's profile and menu (#203), once done; it never rejects. */
   menu: Promise<MenuSync>
+  /** Every portal service's start (ADR-0034), once each has settled; it never rejects. */
+  servicesStarted: Promise<void>
   /** Stops listening, closes the database and removes core.json. Safe to call more than once. */
   stop: (reason: string) => Promise<void>
 }
@@ -197,6 +199,7 @@ async function startLocked(
   let telegramStore: TelegramStore
   let assistantName: () => string
   let switches: PortalSwitches
+  let switchedOn: ReadonlySet<string>
   let registry: PluginRegistry
   let pluginIds: string[]
   let masterKey: Buffer
@@ -205,7 +208,13 @@ async function startLocked(
     // Only the portals switched on in this home run (#201). An off one's migrations wait too:
     // its tables stay as they are until it's switched on, and that start migrates them.
     switches = new PortalSwitches(db, compiled, config.devPlugins)
-    const on = await switches.on()
+    // Read once: the registry and the services (ADR-0034) follow the same switches.
+    const states = await switches.list()
+    const onIds = new Set(states.filter((s) => s.on).map((s) => s.id))
+    const on = compiled.filter((p) => onIds.has(p.manifest.id))
+    // A service starts only for a portal the home's own switch turned on, never one
+    // SILAS_DEV_PLUGINS alone did.
+    switchedOn = new Set(states.filter((s) => s.chosen === true).map((s) => s.id))
     registry = new PluginRegistry(
       on,
       compiled.filter((p) => !on.includes(p)),
@@ -597,6 +606,11 @@ async function startLocked(
     },
   })
 
+  // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch
+  // turned on. Not awaited: a slow or failing start never holds core up, and one that throws
+  // leaves its portal failing.
+  const servicesStarted = plugins.startServices(switchedOn)
+
   let stopping: Promise<void> | undefined
   const stop = (reason: string): Promise<void> => {
     stopping ??= (async () => {
@@ -608,6 +622,9 @@ async function startLocked(
       nudgeEngine.stop()
       delivery.stop()
       backStop.abort()
+      // The services stop alongside Telegram and the jobs, two seconds at most, and are awaited
+      // before the database closes, so their last state write lands (ADR-0034).
+      const servicesStopped = plugins.stopServices()
       // Telegram's stop lets a running answer finish (3 s at most, #202), and the jobs wind down,
       // while the back line gets its time: together well inside the shell's 5 seconds.
       const telegramStopped = telegram.stop()
@@ -633,6 +650,7 @@ async function startLocked(
           resolve()
         })
       })
+      await servicesStopped
       db.close()
       await removeCoreFile(paths.coreFile, process.pid)
       homeLock.release()
@@ -660,6 +678,7 @@ async function startLocked(
     build,
     back,
     menu,
+    servicesStarted,
     stop,
   }
 }
