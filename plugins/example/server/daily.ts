@@ -13,8 +13,13 @@ export const knows: PortalKnows = {
     const n = await notesOn(day, ctx)
     return n === 0 ? null : `${String(n)} ${n === 1 ? 'note' : 'notes'} written.`
   },
-  met: async (want, day, ctx) =>
-    want.name === 'notesPerDay' && typeof want.value === 'number'
-      ? (await notesOn(day, ctx)) >= want.value
-      : false,
+  met: async (want, day, ctx) => {
+    if (want.name === 'notesPerDay' && typeof want.value === 'number') {
+      return (await notesOn(day, ctx)) >= want.value
+    }
+    // A note by a time of day (the nudge `example.noteDue`, #145): met once the day has one.
+    if (want.name === 'noteBy' && typeof want.value === 'string')
+      return (await notesOn(day, ctx)) > 0
+    return false
+  },
 }

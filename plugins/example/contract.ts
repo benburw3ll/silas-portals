@@ -80,3 +80,40 @@ export const nudge = defineAction({
   output: z.object({ status: z.string() }),
   tool: false,
 })
+
+// Stand-ins for a lights portal's cue, lock and unlock (#145), for core's nudge tests only: they
+// record their calls (server/lights.ts) and change nothing. Writes, shipped `ask` like any.
+const Room = z.string().min(1).max(64).describe("A room's id.")
+const LockKey = z.string().min(1).max(128).describe("The lock's key.")
+
+export const fakeCue = defineAction({
+  name: 'example.fakeCue',
+  description: 'Records a cue for a room and changes nothing. For testing nudges.',
+  input: z.object({ room: Room, strength: z.enum(['short', 'long']) }),
+  output: z.object({ cued: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const fakeLock = defineAction({
+  name: 'example.fakeLock',
+  description: 'Records a lock of a room and changes nothing. For testing nudges.',
+  input: z.object({
+    room: Room,
+    key: LockKey,
+    fadeMinutes: z.int().min(0).max(60),
+    colour: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  }),
+  output: z.object({ locked: z.boolean() }),
+  mutates: true,
+  tool: false,
+})
+
+export const fakeUnlock = defineAction({
+  name: 'example.fakeUnlock',
+  description: 'Records the end of a lock and changes nothing. For testing nudges.',
+  input: z.object({ key: LockKey }),
+  output: z.object({ released: z.boolean() }),
+  mutates: true,
+  tool: false,
+})

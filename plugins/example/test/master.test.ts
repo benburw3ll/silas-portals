@@ -25,6 +25,7 @@ describe('the example master', () => {
       quietAfter: null,
       shortNotes: false,
       tone: null,
+      noteBy: null,
     })
   })
 

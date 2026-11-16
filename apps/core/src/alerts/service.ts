@@ -151,6 +151,7 @@ export class AlertService implements AlertButtons {
   readonly #off: (id: string) => PluginDef | undefined
   readonly #noteSent: ((chat: number, note: SentNote) => Promise<void>) | null
   readonly #bus: Pick<EventBus, 'publish'> | null
+  readonly #hidden: ReadonlySet<string>
   /** Raises and presses run one at a time, so two for one key can't both send. */
   #queue: Promise<unknown> = Promise.resolve()
   /** After a summary surely didn't land: not again before this time (epoch ms). */
@@ -180,8 +181,14 @@ export class AlertService implements AlertButtons {
     noteSent?: (chat: number, note: SentNote) => Promise<void>
     /** Where `core.alertAnswered` is published after a press is answered (#109); none if unset. */
     bus?: Pick<EventBus, 'publish'>
+    /**
+     * Nudges' messages (#145, ADR-0033): kept off the Alerts card and its switches, since their
+     * switch is the nudge's own; core's nudge engine is the only one that raises them.
+     */
+    hidden?: readonly string[]
   }) {
     this.#bus = deps.bus ?? null
+    this.#hidden = new Set(deps.hidden ?? [])
     this.#off = deps.off ?? (() => undefined)
     this.#noteSent = deps.noteSent ?? null
     this.#timeZone = deps.timeZone ?? systemTimeZone
@@ -262,6 +269,35 @@ export class AlertService implements AlertButtons {
     if (chat === null) return this.#logged(def, 'no-telegram')
     await this.#outbox.load()
     return this.#deliver(def, key, message, chat, { since: this.#now().getTime() })
+  }
+
+  /**
+   * A nudge's repeat step (#145): sends the message again for a key whose alert is still open or
+   * answered, its buttons on the same row, so a press still reaches the nudge. With no such row
+   * (the first message never went) it raises afresh. The nudge engine records the step before it
+   * calls this, so a restart never sends it twice.
+   */
+  again(alert: AlertDef, key: string, message: AlertMessage): Promise<AlertStatus> {
+    return this.#serial(async () => {
+      const def = this.#defs.get(alert.name)
+      if (def !== alert || !this.#hidden.has(def.name)) {
+        throw new AlertMisuse(`"${alert.name}" isn't a nudge's message.`)
+      }
+      const row = await this.#store.find(def.name, key)
+      if (row === undefined || row.state === 'resolved') return this.#raise(def, key, message)
+      const chat = await this.#chat()
+      if (chat === null) return this.#logged(def, 'no-telegram')
+      try {
+        await this.#send(chat, row.id, message)
+      } catch (err) {
+        if (!mayHaveLanded(err)) {
+          this.#log.warn({ alert: def.name, ...sendFailure(err) }, 'a nudge repeat was not sent')
+          return this.#logged(def, 'failed')
+        }
+      }
+      await this.#notedAlert(chat, def, 'alert', message)
+      return this.#logged(def, 'sent')
+    })
   }
 
   /** Core's chat, while its Telegram is on; else null. */
@@ -854,6 +890,7 @@ export class AlertService implements AlertButtons {
     const active = await this.#store.active()
     const alerts: AlertView[] = []
     for (const def of this.#defs.values()) {
+      if (this.#hidden.has(def.name)) continue
       alerts.push(await this.#viewOf(def, active.get(def.name) ?? 0))
     }
     await this.#outbox.load()
@@ -885,7 +922,7 @@ export class AlertService implements AlertButtons {
   /** PATCH /v1/alerts/<name>: switches it, changes some of its options or its quiet hours. */
   async update(name: string, patch: AlertPatch): Promise<AlertView | null> {
     const def = this.#defs.get(name)
-    if (def === undefined) return null
+    if (def === undefined || this.#hidden.has(name)) return null
     await this.#settings.update(def, patch, this.#now())
     this.#log.info(
       { alert: name, on: patch.on, options: Object.keys(patch.options ?? {}), quiet: patch.quiet },

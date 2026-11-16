@@ -328,6 +328,8 @@ export class PluginRegistry {
         const problems = masterProblems(id, manifest.master, {
           actions: actions.map((a) => ({ name: a.contract.name, mutates: a.contract.mutates })),
           commands: commands.map((c) => c.command),
+          // A nudge's `resolveOn` names one of the portal's own declared events (#145).
+          events: events.map((e) => e.topic),
         })
         if (problems.length > 0) fail(problems.join('; '))
       }

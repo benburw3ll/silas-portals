@@ -14,6 +14,8 @@ import { AiService } from '../src/ai/service.ts'
 import { FakeTranscriber } from '../src/ai/fake-transcribe.ts'
 import { VoiceStore } from '../src/ai/transcribe.ts'
 import { AlertService } from '../src/alerts/service.ts'
+import { NudgeEngine, nudgeAlerts } from '../src/nudges/engine.ts'
+import { NudgeSettingsStore } from '../src/nudges/settings.ts'
 import { AssistantActions } from '../src/assistant/actions.ts'
 import { Assistant } from '../src/assistant/assistant.ts'
 import { ChatMemory } from '../src/assistant/memory.ts'
@@ -207,6 +209,10 @@ export interface TestApp {
   alerts: AlertService
   /** The automations engine and its delivery, when the test asked for them (#109). */
   automations?: AutomationEngine
+  /** The nudge engine (#145), when the test asked for it: no job ticks it, the test does. */
+  nudges?: NudgeEngine
+  nudgeSettings?: NudgeSettingsStore
+  masters: MasterStore
   delivery?: Delivery
   /** Core's questions (#86, #290), on the test's clock. */
   confirms: ConfirmService
@@ -240,6 +246,8 @@ export async function testApp(
     now?: () => Date
     /** Starts the automations engine (#109), whose clock is `now` too. */
     automations?: boolean
+    /** Wires the nudge engine (#145) and its hidden alerts; its clock and the plugins' are `now`. */
+    nudges?: boolean
     /** Where core logs; silent by default. */
     log?: Logger
     /** The plugins with a widget; the example plugin's alone by default. */
@@ -288,11 +296,23 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
   })
   registerRuleChange(confirms, assistantStore, log)
+  let nudges: NudgeEngine | undefined
+  const nudgeDefs =
+    opts.nudges === true
+      ? nudgeAlerts(
+          registry.plugins,
+          new Set(registry.alerts.map((a) => a.name)),
+          log,
+          () => nudges,
+        )
+      : []
   const alerts: AlertService = new AlertService({
-    defs:
-      opts.automations === true
-        ? [...registry.alerts, AUTOMATION_ALERT, AUTOMATION_STOPPED]
-        : registry.alerts,
+    defs: [
+      ...registry.alerts,
+      ...nudgeDefs,
+      ...(opts.automations === true ? [AUTOMATION_ALERT, AUTOMATION_STOPPED] : []),
+    ],
+    hidden: nudgeDefs.map((d) => d.name),
     ...(opts.automations === true
       ? { closeOnSend: [AUTOMATION_ALERT.name, AUTOMATION_STOPPED.name] }
       : {}),
@@ -338,9 +358,28 @@ export async function testApp(
       return masters.values(ownerOf(action)).may[action]
     },
     // An automations test's plugins read its clock too (ctx.now()).
-    ...(opts.automations === true && opts.now !== undefined ? { now: opts.now } : {}),
+    ...((opts.automations === true || opts.nudges === true) && opts.now !== undefined
+      ? { now: opts.now }
+      : {}),
   })
   const daily = new DailySummary({ db, host, log, timeZone, bus })
+  const nudgeSettings = opts.nudges === true ? new NudgeSettingsStore(db) : undefined
+  if (nudgeSettings !== undefined) {
+    nudges = new NudgeEngine({
+      db,
+      plugins: () => registry.plugins,
+      host,
+      alerts,
+      defs: nudgeDefs,
+      bus,
+      masters,
+      settings: nudgeSettings,
+      timeZone,
+      log,
+      ...(opts.now === undefined ? {} : { now: opts.now }),
+    })
+    nudges.start()
+  }
   const assistant: Assistant = new Assistant({
     store: assistantStore,
     masters,
@@ -460,6 +499,9 @@ export async function testApp(
     alerts,
     ...(automations === undefined ? {} : { automations }),
     ...(delivery === undefined ? {} : { delivery }),
+    ...(nudges === undefined ? {} : { nudges }),
+    ...(nudgeSettings === undefined ? {} : { nudgeSettings }),
+    masters,
     proposals,
     confirms,
     fakeTelegram,

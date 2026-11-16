@@ -25,6 +25,8 @@ export function coreJobs(deps: {
   logs?: { run(): Promise<unknown> }
   /** The proposals inbox (#148): expiry and the audit trim; no job without it. */
   proposals?: { expireDue(): Promise<unknown[]>; trim(): Promise<number> }
+  /** The nudge engine (#145), ticked every minute; no job without it. */
+  nudges?: { tick(): Promise<void> }
 }): ScheduledJob[] {
   return [
     {
@@ -62,6 +64,7 @@ export function coreJobs(deps: {
     ...automationJobs(deps.automations),
     ...logJobs(deps.logs),
     ...proposalJobs(deps.proposals, deps.log),
+    ...nudgeJobs(deps.nudges),
   ]
 }
 
@@ -175,6 +178,29 @@ function automationJobs(engine: { tick(): Promise<void> } | undefined): Schedule
       name: 'core.automations',
       description:
         'Runs the automations whose time came: schedules, set times, sunrise and sunset.',
+      schedule: '* * * * *',
+      catchUp: false,
+      timeoutMs: 50_000,
+      quiet: true,
+      run: async () => {
+        await engine.tick()
+      },
+    },
+  ]
+}
+
+/**
+ * Moves the nudges on (#145, ADR-0033): owed unlocks, ends, starts at a want's time, and due
+ * steps. Every minute, quiet, no catch-up: a restart picks the open nudges up from their rows.
+ */
+function nudgeJobs(engine: { tick(): Promise<void> } | undefined): ScheduledJob[] {
+  if (engine === undefined) return []
+  return [
+    {
+      name: 'core.nudges',
+      description:
+        'Moves the nudges on: starts them at their time, climbs their ladders, ends them and ' +
+        'releases their lights.',
       schedule: '* * * * *',
       catchUp: false,
       timeoutMs: 50_000,
