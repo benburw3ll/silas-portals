@@ -63,6 +63,11 @@ fn pending() -> std::sync::MutexGuard<'static, Option<(u64, Shot)>> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The open box's capture, for the self-test.
+pub fn pending_shot() -> Option<Shot> {
+    pending().as_ref().map(|(_, s)| s.clone())
+}
+
 /// Drops box `n`'s capture, if it is still the pending one.
 fn drop_capture(n: u64) {
     let mut p = pending();

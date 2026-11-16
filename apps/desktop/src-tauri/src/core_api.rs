@@ -183,6 +183,12 @@ impl Core {
         }
     }
 
+    /// Deletes a finding and its capture (the self-test's own, #505).
+    pub fn delete_finding(&self, id: i64) -> Result<(), String> {
+        self.call("DELETE", &format!("/v1/findings/{id}"), None, 200)
+            .map(|_| ())
+    }
+
     /// Tells core the monitors there are now (logical pixels; keys are hashes, nothing else
     /// about a monitor goes), so it can tidy and the hub can list them. Moves nothing.
     pub fn save_monitors(&self, setup: &str, monitors: &[Monitor]) -> Result<(), String> {
