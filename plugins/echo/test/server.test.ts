@@ -15,6 +15,7 @@ import {
   pair,
   removeSaying,
   removeSwitch,
+  say,
   setAdapter,
   setSwitch,
   status,
@@ -120,7 +121,8 @@ describe('the Echo portal without its bridge', () => {
     }
     for (const owner of [status, setAdapter])
       expect(manifest.master?.may?.[owner.name]).toBe('never')
-    for (const write of [addSwitch, removeSwitch, setSwitch, addSaying, removeSaying]) {
+    // echo.say ships `ask` too (#494): an automation or a nudge runs it only once the owner sets auto.
+    for (const write of [addSwitch, removeSwitch, setSwitch, addSaying, removeSaying, say]) {
       expect(write.mutates).toBe(true)
       expect(manifest.master?.may?.[write.name]).toBe('ask')
     }
@@ -130,6 +132,7 @@ describe('the Echo portal without its bridge', () => {
       'echo.addSwitch',
       'echo.removeSaying',
       'echo.removeSwitch',
+      'echo.say',
       'echo.sayings',
       'echo.setSwitch',
       'echo.switches',

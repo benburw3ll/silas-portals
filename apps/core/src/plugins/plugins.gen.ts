@@ -9,6 +9,7 @@ import gratitudePlugin from '../../../../plugins/gratitude/server/index.ts'
 import huePlugin from '../../../../plugins/hue/server/index.ts'
 import mealPlugin from '../../../../plugins/meal/server/index.ts'
 import physiquePlugin from '../../../../plugins/physique/server/index.ts'
+import presencePlugin from '../../../../plugins/presence/server/index.ts'
 import quitThatPlugin from '../../../../plugins/quit-that/server/index.ts'
 import redLightPlugin from '../../../../plugins/red-light/server/index.ts'
 import ringPlugin from '../../../../plugins/ring/server/index.ts'
@@ -16,7 +17,7 @@ import usagePlugin from '../../../../plugins/usage/server/index.ts'
 import weightPlugin from '../../../../plugins/weight/server/index.ts'
 import whoopPlugin from '../../../../plugins/whoop/server/index.ts'
 
-export const PLUGINS: readonly PluginDef[] = [activityPlugin, echoPlugin, examplePlugin, gratitudePlugin, huePlugin, mealPlugin, physiquePlugin, quitThatPlugin, redLightPlugin, ringPlugin, usagePlugin, weightPlugin, whoopPlugin]
+export const PLUGINS: readonly PluginDef[] = [activityPlugin, echoPlugin, examplePlugin, gratitudePlugin, huePlugin, mealPlugin, physiquePlugin, presencePlugin, quitThatPlugin, redLightPlugin, ringPlugin, usagePlugin, weightPlugin, whoopPlugin]
 
 /** Plugins with a widget UI: the shell opens a widget window for each one core loads. */
 export const WIDGET_IDS: ReadonlySet<string> = new Set(['echo', 'example', 'gratitude', 'hue', 'meal', 'physique', 'quit-that', 'red-light', 'ring', 'usage', 'weight', 'whoop'])

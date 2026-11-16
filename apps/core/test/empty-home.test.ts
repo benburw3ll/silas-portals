@@ -36,8 +36,8 @@ const OUTSIDE = {
 } as const
 
 /**
- * The mix: every other regular portal off, and every dev-only one on. offByDefault ones are off in
- * the first start and switched on for the second, as an owner would, unless they listen.
+ * The mix: every other regular portal off, and every dev-only and offByDefault one on, unless it
+ * has a service.
  */
 const regular = PLUGINS.filter(
   (p) => p.manifest.devOnly !== true && p.manifest.offByDefault !== true,
