@@ -17,6 +17,7 @@ import {
 } from '@silas/sdk'
 import { asc, eq } from 'drizzle-orm'
 import { randomInt } from 'node:crypto'
+import { networkInterfaces } from 'node:os'
 import { z } from 'zod'
 import {
   addSwitch,
@@ -24,6 +25,7 @@ import {
   MAX_SWITCHES,
   pair,
   removeSwitch,
+  setAdapter,
   setSwitch,
   status,
   switched,
@@ -32,15 +34,19 @@ import {
   type Status,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { linkLocalAdapters, pinOf, type Adapters } from './adapters.ts'
 import { automations } from './automations.ts'
 import type { Bridge, BridgeOptions, SwitchRow } from './bridge.ts'
 import { realTimers, SwitchRate, type Timers } from './rate.ts'
-import { STATE_SECRET, switches } from './schema.ts'
+import { settings, SETTINGS_ROW, STATE_SECRET, switches } from './schema.ts'
 
 /** The one step until a controller paired (#206). */
 export const PAIR_STEP =
   "Pair the bridge: press Pair in the Echo portal, then scan its code in the Echo's app."
 const STOPPED_STEP = 'The Echo bridge is not running yet.'
+/** The pinned adapter is gone (decision 4 of #539's design): never every adapter instead. */
+export const MISSING_STEP =
+  'The network adapter the Echo bridge is pinned to is missing: pick another in the Echo portal.'
 const BROKEN = "The Echo bridge didn't start; core's log has the error's name."
 
 /** What the owner hears about the bridge: never a code, an id or an address. */
@@ -79,12 +85,25 @@ const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof er
 /** Whether core is stopping the service this context belongs to. */
 const stopping = (ctx: PluginContext): boolean => ctx.signal.aborted
 
-/** What tests change: the port, the timers, and whether stop releases mDNS. */
+/** The adapter the owner pinned the bridge to; null for every adapter. */
+const pinnedAdapter = async (ctx: PluginContext): Promise<string | null> =>
+  (
+    await ctx.db
+      .select({ adapter: settings.adapter })
+      .from(settings)
+      .where(eq(settings.id, SETTINGS_ROW))
+  )[0]?.adapter ?? null
+
+/** What tests change: the port, the timers, whether stop releases mDNS, the adapters, the sockets. */
 export interface EchoOptions {
   port?: number
   timers?: Timers
   after?: BridgeOptions['after']
   releaseMdns?: boolean
+  /** Reads the network adapters: os.networkInterfaces() unless a test gives fake ones. */
+  adapters?: () => Adapters
+  /** Makes the bridge's sockets: matter.js's unless a test gives fake ones. */
+  socket?: BridgeOptions['socket']
   /** Told the bridge's port once it runs (a test's ephemeral one), and whether any window is open. */
   onStarted?: (info: { port: number; windowOpen: () => boolean }) => void
 }
@@ -96,6 +115,24 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
   let serviceCtx: PluginContext | null = null
   let rate: SwitchRate | null = null
   let failure: string | null = null
+  /** The last start found the pinned adapter missing, so the bridge stayed stopped. */
+  let skipped = false
+  /**
+   * The start, restart or stop running now: the next waits for it, so two bridges never hold
+   * 5540 and a new socket never binds before the old one closed (decision 6).
+   */
+  let restarting: Promise<void> = Promise.resolve()
+  const inTurn = (run: () => Promise<void>): Promise<void> => {
+    const mine = restarting.catch(() => undefined).then(run)
+    restarting = mine
+    return mine
+  }
+  const readAdapters = options.adapters ?? (() => networkInterfaces())
+  /** The adapters the owner can pin: a link-local address, and a zone to bind it with. */
+  const pinnable = (): string[] => {
+    const all = readAdapters()
+    return linkLocalAdapters(all).filter((name) => pinOf(name, all) !== null)
+  }
 
   const emitUpdated = async (ctx: PluginContext) => {
     const count = (await rows(ctx)).length
@@ -106,8 +143,19 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       ctx.log.warn({ error: errorName(err) }, 'echo.updated not sent')
     })
 
+  /**
+   * The adapters the widget lists, and the pin: missing while it can't be pinned now, or while
+   * the bridge stays stopped because it couldn't be at the last start.
+   */
+  const networkOf = async (ctx: PluginContext): Promise<Status['network']> => {
+    const pinned = await pinnedAdapter(ctx)
+    const gone = pinned !== null && pinOf(pinned, readAdapters()) === null
+    return { adapters: pinnable(), pinned, missing: pinned !== null && (gone || skipped) }
+  }
+
   const view = async (ctx: PluginContext): Promise<Status> => {
     const count = (await rows(ctx)).length
+    const network = await networkOf(ctx)
     if (bridge === null) {
       return {
         state: failure === null ? 'stopped' : 'failing',
@@ -115,6 +163,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         controllers: 0,
         paired: [],
         switches: count,
+        network,
       }
     }
     const now = bridge.view()
@@ -126,11 +175,15 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       controllers: paired.length,
       paired,
       switches: count,
+      network,
     }
   }
 
   const portalStatus = (): PortalStatus => {
-    if (bridge === null) return failure === null ? needsSetup(STOPPED_STEP) : failing(failure)
+    if (bridge === null && failure === null) {
+      return needsSetup(skipped ? MISSING_STEP : STOPPED_STEP)
+    }
+    if (bridge === null) return failing(failure ?? BROKEN)
     return bridge.view().commissioned ? READY : needsSetup(PAIR_STEP)
   }
 
@@ -161,6 +214,19 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
   }
 
   const startBridge = async (ctx: PluginContext): Promise<void> => {
+    // The owner's pin (decision 9). A pinned adapter that's gone starts nothing: never every
+    // adapter instead. The log gets a count, never a name or an address.
+    const pinned = await pinnedAdapter(ctx)
+    const pin = pinned === null ? null : pinOf(pinned, readAdapters())
+    skipped = pinned !== null && pin === null
+    if (skipped) {
+      failure = null
+      ctx.log.warn(
+        { adapters: pinnable().length },
+        'echo bridge not started: pinned adapter missing',
+      )
+      return
+    }
     // Loaded here only: an off portal never loads matter.js (condition 1).
     const { Bridge, PortInUseError } = await import('./bridge.ts')
     const gate = new SwitchRate((switchId, on) => {
@@ -186,6 +252,9 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
             })
         },
         now: () => ctx.now(),
+        pin,
+        adapters: readAdapters,
+        ...(options.socket === undefined ? {} : { socket: options.socket }),
         ...(options.port === undefined ? {} : { port: options.port }),
         ...(options.after === undefined ? {} : { after: options.after }),
         ...(options.releaseMdns === undefined ? {} : { releaseMdns: options.releaseMdns }),
@@ -202,7 +271,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       throw err
     }
     const started = bridge
-    ctx.log.info({ port: started.port }, 'echo bridge started')
+    ctx.log.info({ port: started.port, pinned: pin !== null }, 'echo bridge started')
     options.onStarted?.({ port: started.port, windowOpen: () => started.windowOpen() })
   }
 
@@ -213,6 +282,34 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     bridge = null
     await was?.stop()
   }
+
+  /**
+   * Stops the bridge, runs `between`, and starts it again, in turn with every other start and
+   * stop. It starts again only while core runs the service, only once the old node closed, and
+   * with `ifRunning` only a bridge that ran: never one from a failed start or while core stops.
+   */
+  const restart = (ctx: PluginContext, between: () => Promise<void>, ifRunning: boolean) =>
+    inTurn(async () => {
+      const sctx = serviceCtx
+      const again = sctx !== null && !stopping(sctx) && (!ifRunning || bridge !== null)
+      let closed = false
+      try {
+        await stopBridge()
+        closed = true
+        await between()
+      } finally {
+        if (!closed) {
+          // A node that didn't close may still hold its sockets: nothing new binds beside it.
+          failure = BROKEN
+        } else if (again && serviceCtx === sctx && !stopping(sctx)) {
+          // Read again after the awaits: core may have begun to stop meanwhile. A start that
+          // fails here leaves the portal failing with its cause.
+          await startBridge(sctx).catch((err: unknown) => {
+            ctx.log.warn({ error: errorName(err) }, 'echo bridge did not start again')
+          })
+        }
+      }
+    })
 
   return definePlugin({
     manifest,
@@ -241,7 +338,8 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       start: async (ctx) => {
         serviceCtx = ctx
         try {
-          await startBridge(ctx)
+          // In turn: a pick or a forget made while this start runs waits for it.
+          await inTurn(() => startBridge(ctx))
         } catch (err) {
           // Core holds no handle for a start that failed: nothing may start a bridge from it.
           serviceCtx = null
@@ -249,8 +347,10 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         }
         return {
           stop: async () => {
-            await stopBridge()
+            // No restart starts a bridge after this, and the stop waits its turn: the bridge of
+            // a restart in flight is the one it stops.
             serviceCtx = null
+            await inTurn(stopBridge)
           },
         }
       },
@@ -322,25 +422,37 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         return view(ctx)
       }),
       implement(forgetPairing, async (_input, ctx) => {
-        // Only a bridge core started, and still owns, comes back: never one from a failed start
-        // or while core stops (its handle then stops whatever runs).
-        const sctx = serviceCtx
-        const restart = bridge !== null && sctx !== null && !stopping(sctx)
-        try {
-          await stopBridge()
-          // Every fabric, session and the passcode go with the state; a new passcode comes next.
-          await ctx.secrets.delete(STATE_SECRET)
-          ctx.log.info({}, 'echo pairing forgotten')
-        } finally {
-          // Read again after the awaits: core may have begun to stop meanwhile.
-          if (restart && serviceCtx === sctx && !stopping(sctx)) {
-            // A start that fails here leaves the portal failing with its cause, and the
-            // owner's answer says so; the pairing is gone either way.
-            await startBridge(sctx).catch((err: unknown) => {
-              ctx.log.warn({ error: errorName(err) }, 'echo bridge did not start again')
-            })
-          }
+        // Only a bridge that ran comes back; the pairing is gone either way.
+        await restart(
+          ctx,
+          async () => {
+            // Every fabric, session and the passcode go with the state; a new passcode comes next.
+            await ctx.secrets.delete(STATE_SECRET)
+            ctx.log.info({}, 'echo pairing forgotten')
+          },
+          true,
+        )
+        await tellWidget(ctx)
+        return view(ctx)
+      }),
+      implement(setAdapter, async ({ adapter }, ctx) => {
+        const adapters = pinnable()
+        if (adapter !== null && !adapters.includes(adapter)) {
+          throw new ActionError(
+            'unknown_adapter',
+            'That network adapter has no IPv6 link-local address on this machine.',
+            404,
+          )
         }
+        const at = ctx.now().toISOString()
+        // The row first: a restart that fails leaves the pick, which the next start applies.
+        await ctx.db
+          .insert(settings)
+          .values({ id: SETTINGS_ROW, adapter, updatedAt: at })
+          .onConflictDoUpdate({ target: settings.id, set: { adapter, updatedAt: at } })
+        ctx.log.info({ pinned: adapter !== null, adapters: adapters.length }, 'echo adapter set')
+        // A running bridge, or one a missing adapter kept stopped, starts again with the pick.
+        await restart(ctx, () => Promise.resolve(), false)
         await tellWidget(ctx)
         return view(ctx)
       }),
