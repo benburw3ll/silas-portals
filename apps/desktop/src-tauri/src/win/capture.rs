@@ -3,8 +3,6 @@
 // content), clipped to its window region, onto one transparent canvas the size of a work area,
 // bottom of the z-order first. Only the handles it is given are read: never the screen, never a
 // window of another app. Call it before the finding box opens, so the box is not in it.
-// The finding box (finding.rs) calls it from #505's next part; until then nothing does.
-#![allow(dead_code)]
 
 use std::ffi::c_void;
 

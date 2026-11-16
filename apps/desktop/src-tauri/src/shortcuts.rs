@@ -1,7 +1,8 @@
-// The global hotkeys: Win+Shift+W shows or hides every widget, and the command bar's keys (#504,
+// The global hotkeys: Win+Shift+W shows or hides every widget, the command bar's keys (#504,
 // core's `hotkeys` setting, Super+Shift+Space unless the owner picks others) open or close the
-// bar. A key another app holds is logged and reported to core, never fatal: the hub's Settings
-// page says so, and the tray still shows and hides widgets.
+// bar, and the finding box's (#505, Super+Shift+F unless changed) capture the shell's windows and
+// open the box, or close it. A key another app holds is logged and reported to core, never fatal:
+// the hub's Settings page says so, and the tray still shows and hides widgets.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,6 +14,7 @@ use tauri_plugin_global_shortcut::{
 
 use crate::bar;
 use crate::core_api::Core;
+use crate::finding;
 use crate::log::{info, warn};
 use crate::windows;
 
@@ -24,7 +26,9 @@ static TOGGLE_OK: AtomicBool = AtomicBool::new(false);
 /// The bar's keys while they are registered. The hotkey handler reads it on the main thread, so
 /// nothing holds it while waiting for that thread.
 static BAR_KEYS: Mutex<Option<Shortcut>> = Mutex::new(None);
-/// One change of the bar's keys at a time (core_ready, hotkeys_changed).
+/// The finding box's keys while they are registered, read the same way.
+static FINDING_KEYS: Mutex<Option<Shortcut>> = Mutex::new(None);
+/// One change of the keys at a time (core_ready, hotkeys_changed).
 static SYNCING: Mutex<()> = Mutex::new(());
 
 /// SUPER is the Windows key (MOD_WIN to RegisterHotKey).
@@ -32,12 +36,12 @@ fn toggle() -> Shortcut {
     Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyW)
 }
 
-fn bar_keys() -> Option<Shortcut> {
-    *BAR_KEYS.lock().unwrap_or_else(|e| e.into_inner())
+fn held(slot: &Mutex<Option<Shortcut>>) -> Option<Shortcut> {
+    *slot.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn set_bar_keys(keys: Option<Shortcut>) {
-    *BAR_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = keys;
+fn set_held(slot: &Mutex<Option<Shortcut>>, keys: Option<Shortcut>) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = keys;
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
@@ -48,8 +52,10 @@ pub fn plugin() -> TauriPlugin<Wry> {
             }
             if *shortcut == toggle() {
                 windows::toggle_widgets(app);
-            } else if bar_keys() == Some(*shortcut) {
+            } else if held(&BAR_KEYS) == Some(*shortcut) {
                 bar::toggle(app);
+            } else if held(&FINDING_KEYS) == Some(*shortcut) {
+                finding::toggle(app);
             }
         })
         .build()
@@ -69,53 +75,67 @@ pub fn register(app: &AppHandle) {
     TOGGLE_OK.store(ok, Ordering::SeqCst);
 }
 
-/// Registers the bar's keys from core's setting in place of the ones before, and tells core
-/// whether each hotkey is registered. At core_ready and when the hub saves new keys; never on the
-/// main thread. `keys` is None from a core without the setting: no bar then, and no report.
-pub fn sync_bar(app: &AppHandle, core: &Core, keys: Option<&str>) {
+/// Registers the bar's keys and the finding box's from core's setting in place of the ones before,
+/// and tells core whether each hotkey is registered. At core_ready and when the hub saves new
+/// keys; never on the main thread. `bar` is None from a core without the setting: no bar then, and
+/// no report; `finding` is None from a core before the finding box (#505): no box then.
+pub fn sync_keys(app: &AppHandle, core: &Core, bar: Option<&str>, finding: Option<&str>) {
     let _one = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(keys) = keys else {
+    let Some(bar) = bar else {
         return;
     };
-    let wanted = keys.parse::<Shortcut>();
-    let held = bar_keys();
-    let ok = match wanted {
-        Ok(s) if held == Some(s) => true,
-        Ok(s) => {
-            if let Some(old) = held {
-                set_bar_keys(None);
-                let _ = app.global_shortcut().unregister(old);
-            }
-            match app.global_shortcut().register(s) {
-                Ok(()) => {
-                    set_bar_keys(Some(s));
-                    info!("the command bar's hotkey is {keys}");
-                    true
-                }
-                Err(e) => {
-                    warn!("the command bar's hotkey {keys} is taken ({e})");
-                    false
-                }
-            }
-        }
-        Err(e) => {
-            // The owner's keys are new ones: the old keys don't stay behind them.
-            if let Some(old) = held {
-                set_bar_keys(None);
-                let _ = app.global_shortcut().unregister(old);
-            }
-            warn!("the command bar's hotkey {keys} can't be read ({e})");
-            false
-        }
-    };
+    // Every key that changes is let go before any is taken, so the two can swap keys in one save.
+    release(app, &BAR_KEYS, bar.parse().ok());
+    if let Some(keys) = finding {
+        release(app, &FINDING_KEYS, keys.parse().ok());
+    }
+    let bar_ok = claim(app, &BAR_KEYS, bar, "the command bar's");
+    let finding_ok = finding.map(|keys| claim(app, &FINDING_KEYS, keys, "the finding box's"));
     let state = |ok: bool| if ok { "ok" } else { "taken" };
-    if let Err(e) = core.report_hotkeys(state(ok), state(TOGGLE_OK.load(Ordering::SeqCst))) {
+    let toggle = state(TOGGLE_OK.load(Ordering::SeqCst));
+    if let Err(e) = core.report_hotkeys(state(bar_ok), toggle, finding_ok.map(state)) {
         warn!("could not report the hotkeys to core: {e}");
     }
 }
 
-/// The hub saved new keys for the bar (#504): the shell reads them from core, never from the page,
-/// registers them and reports, before it answers.
+/// Lets go of the keys `slot` holds unless they are the ones wanted: the owner's keys are new
+/// ones, and the old keys don't stay behind them.
+fn release(app: &AppHandle, slot: &Mutex<Option<Shortcut>>, wanted: Option<Shortcut>) {
+    if let Some(old) = held(slot)
+        && Some(old) != wanted
+    {
+        set_held(slot, None);
+        let _ = app.global_shortcut().unregister(old);
+    }
+}
+
+/// Registers `keys` into `slot` unless it holds them already; whether they are registered.
+fn claim(app: &AppHandle, slot: &Mutex<Option<Shortcut>>, keys: &str, whose: &str) -> bool {
+    let s = match keys.parse::<Shortcut>() {
+        Ok(s) => s,
+        Err(e) => {
+            warn!("{whose} hotkey {keys} can't be read ({e})");
+            return false;
+        }
+    };
+    if held(slot) == Some(s) {
+        return true;
+    }
+    match app.global_shortcut().register(s) {
+        Ok(()) => {
+            set_held(slot, Some(s));
+            info!("{whose} hotkey is {keys}");
+            true
+        }
+        Err(e) => {
+            warn!("{whose} hotkey {keys} is taken ({e})");
+            false
+        }
+    }
+}
+
+/// The hub saved new keys for the bar (#504) or the finding box (#505): the shell reads them from
+/// core, never from the page, registers them and reports, before it answers.
 #[tauri::command]
 pub async fn hotkeys_changed(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     if window.label() != windows::HUB {
@@ -123,8 +143,9 @@ pub async fn hotkeys_changed(app: AppHandle, window: WebviewWindow) -> Result<()
     }
     let core = windows::core(&app).ok_or("core is not running")?;
     tauri::async_runtime::spawn_blocking(move || {
-        let keys = core.layout()?.bar_keys;
-        sync_bar(&app, &core, keys.as_deref());
+        let layout = core.layout()?;
+        let (bar, finding) = (layout.bar_keys, layout.finding_keys);
+        sync_keys(&app, &core, bar.as_deref(), finding.as_deref());
         Ok(())
     })
     .await
@@ -153,6 +174,7 @@ mod tests {
             "super+shift+digit1",
             "Alt+F12",
             "Ctrl+Backquote",
+            "Super+Shift+F",
         ] {
             assert!(keys.parse::<Shortcut>().is_ok(), "{keys}");
         }
