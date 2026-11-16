@@ -1,0 +1,31 @@
+{
+  "name": "@silas/plugin-presence",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Whether the owner is home, from a named device seen on the home network.",
+  "type": "module",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
+  },
+  "dependencies": {
+    "@silas/sdk": "workspace:*",
+    "@silas/ui": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "react": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@silas/tsconfig": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "jsdom": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,62 @@
+# Presence
+
+Whether the owner is home, from a named device seen on the home network (#508). It is the first of Silas's senses and follows their rules ([ADR-0036](../../docs/adr/0036-what-silas-may-sense.md)): off until the owner switches it on, no AI at run time, raw readings kept a day at most, and every part of it can be seen, deleted and paused. Silas gets no tool from it until #112 lands.
+
+## Setup
+
+1. Switch the portal on for the home: the hub's Widgets page, or `cli plugins enable presence`. It ships off in every home.
+2. Name the devices that mean "home" in the secret `presence.devices`: JSON, a list of 1 to 8 devices, stored with `cli secrets set presence.devices` (the value on stdin):
+
+   ```json
+   [{ "id": "Device A", "mac": "00-00-5E-00-53-01", "ip": "192.0.2.10" }]
+   ```
+
+   - `id`: a short name of your own (letters, digits, spaces, `-` and `_`, up to 32). It is all the portal's tables and logs ever say about a device.
+   - `mac`: the device's hardware (MAC) address, six hex pairs with `-` or `:`. On a phone, use the private address it shows for the home network, not its own: on an iPhone, Settings, Wi-Fi, the network's (i), "Wi-Fi Address" (with "Private Wi-Fi Address" on and set to fixed, not rotating); on Android, Wi-Fi, the network's settings, "MAC address" (with "Use randomized MAC" set per network). The router's list of connected devices shows the same address.
+   - `ip` (optional, recommended): the address the router gives the device, ideally reserved for it in the router. The check pings it each minute so Windows asks for the device's hardware address again, which a sleeping phone still answers. Without it the check reads only what Windows already has in its table, and a phone that left can look present for longer.
+
+Until the secret holds at least one device that reads this way, the portal's state is `needs-setup` with that step, and the check looks for nothing. A secret that doesn't read as such a list says so, without its contents.
+
+## The check
+
+`presence.check` runs every minute (quiet, no catch-up). It asks the probe which named devices answer: one sighting makes the owner **home**; no sighting for the away time (`awayAfterMinutes`, default 12, 1 to 180) makes the owner **away**, which rides out a phone that sleeps its Wi-Fi. The away time counts only while it looks: a restart, a pause or a failed look starts it again, so time it couldn't look is never "no sighting". A departure is dated at the last sighting. While the portal is paused, the check doesn't run the probe; it reads the pause again before each write and each publish, so a reading that comes back after a pause is dropped, not kept. The SDK gives a portal no way to read its own switch, so switching the portal off takes effect with the restart it brings (a few seconds).
+
+**The probe** (`server/probe.ts`) runs as the owner's user with no admin rights, no driver and no service: `PING.EXE -n 1 -w 500 <ip>` for each device with an `ip`, then `ARP.EXE -a`, both from `%SystemRoot%\System32`, each with an argument array and never through a shell. It looks up only the named hardware addresses in the table; every other entry (the router, a guest's phone) is dropped as it is read. `ip` and `mac` are checked when the secret is read (a plain IPv4 address, six hex pairs), so nothing else reaches a command line. Windows only: elsewhere the check reports the portal as failing. ARP is unauthenticated: a device on the home network can answer for a named hardware address, so `presence.arrived` must never unlock anything.
+
+## Events
+
+- `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts (from the stored arrivals and departures) and on every change. While the portal is paused it stays as it was. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
+- `presence.arrived` `{ at }` and `presence.left` `{ at }` (not retained): named events for automations and other portals. `presence.state` is sent first, so a condition on it already sees the change.
+- `presence.updated` `{ at }` (not retained): for the widget, when the state or what is kept changes.
+
+No event, log line or answer holds a device's address, only ids, counts, switches and times.
+
+## Actions
+
+None is a tool for Silas (ADR-0036 decision 2).
+
+- `presence.status`: home or away, since when, the pause, the away time, and the setup step while there is one.
+- `presence.kept`: what is kept: the sightings as a count and their oldest and newest times, never their values; the arrivals and departures as a count with their times, and the newest 20 of them (kind and time).
+- `presence.forget`: deletes every sighting and every arrival and departure, and drops `presence.state` from the bus; the devices and the settings stay. The next sighting starts afresh with an arrival.
+- `presence.setPaused { paused }` and `presence.setSettings { awayAfterMinutes }`.
+
+`presence.kept`, `presence.forget`, `presence.setPaused` and `presence.setSettings` are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
+
+## Jobs
+
+- `presence.check`: every minute, above.
+- `presence.prune`: every hour, deletes sightings older than 24 hours and arrivals and departures older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
+
+## Widget
+
+The widget comes with #508's last part. The portal has no daily line yet, so the daily summary holds nothing of it.
+
+## Data
+
+Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0020):
+
+- `presence_sightings`: raw, the last time each device id was seen (`device_id`, `seen_at`); pruned after 24 hours.
+- `presence_changes`: derived, each arrival and departure (`kind`, `at`, `day`); pruned after 400 days.
+- `presence_settings`: one row, `away_after_minutes` and `paused`.
+
+The devices' addresses live only in the secret `presence.devices`.
