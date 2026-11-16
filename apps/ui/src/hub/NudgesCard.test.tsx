@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The hub's Nudges card (#490) against an in-memory core: its rows save through
-// PATCH /v1/masters/<id>, and the lights portal off holds the locks. Synthetic rooms and an
-// invented time only.
+// The hub's Nudges card (#490) against an in-memory core: the rows save through
+// PATCH /v1/masters/<id>, the settings through PATCH /v1/nudges/settings, and Release every lock
+// runs the settings' release-all action. Synthetic rooms and an invented time only.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -45,6 +45,7 @@ function fakeCore(lights = true) {
       next: { day: '2030-01-02', time: '07:30' },
     },
   ]
+  let settings = { ...SETTINGS }
   const calls: { method: string; path: string; body: unknown }[] = []
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -62,7 +63,11 @@ function fakeCore(lights = true) {
     const method = init?.method ?? 'GET'
     const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     if (method !== 'GET') calls.push({ method, path, body })
-    if (path === '/v1/nudges') return Promise.resolve(json({ nudges, settings: SETTINGS }))
+    if (path === '/v1/nudges') return Promise.resolve(json({ nudges, settings }))
+    if (path === '/v1/nudges/settings') {
+      settings = { ...settings, ...(body as object) }
+      return Promise.resolve(json(settings))
+    }
     if (path === '/v1/plugins/switches') {
       return Promise.resolve(
         json({
@@ -91,6 +96,8 @@ function fakeCore(lights = true) {
     if (path === '/v1/actions/hue.rooms') {
       return Promise.resolve(json({ output: { choices: [{ id: '1', label: 'Room A' }] } }))
     }
+    if (path === '/v1/actions/hue.unlockAll')
+      return Promise.resolve(json({ output: { released: 2 } }))
     if (path.startsWith('/v1/masters/') && method === 'PATCH') {
       const id = path.slice('/v1/masters/'.length)
       return Promise.resolve(
@@ -160,7 +167,54 @@ describe('the Nudges card', () => {
     expect(screen.getByText(/is Ask now/)).toBeTruthy()
   })
 
-  it('disables the locks and their rooms while the lights portal is off', async () => {
+  it('saves the global settings through PATCH /v1/nudges/settings', async () => {
+    const core = show()
+    // Each field waits while a save runs, so each change goes once the last one is in.
+    const edit = async (label: string, value: string) => {
+      const input = await screen.findByLabelText(label)
+      await waitFor(() => {
+        expect(input.hasAttribute('disabled')).toBe(false)
+      })
+      fireEvent.change(input, { target: { value } })
+      fireEvent.blur(input)
+    }
+    await edit('Most nudges a day', '3')
+    await edit('To', '06:30')
+    await edit('Fade minutes', '0')
+    await edit('Lock colour', '#00ff00')
+    // The same value again sends nothing.
+    await edit('Snooze minutes', '30')
+    await waitFor(() => {
+      expect(core.writes('/v1/nudges/settings')).toHaveLength(4)
+    })
+    fireEvent.change(screen.getByLabelText('Lock action'), { target: { value: 'zorb.lock' } })
+    fireEvent.change(screen.getByLabelText('Unlock action'), { target: { value: 'zorb.unlock' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save actions' }))
+    await waitFor(() => {
+      expect(core.writes('/v1/nudges/settings').map((w) => w.body)).toEqual([
+        { daily: 3 },
+        { quietHours: { start: '22:00', end: '06:30' } },
+        { fadeMinutes: 0 },
+        { colour: '#00ff00' },
+        { lockAction: 'zorb.lock', unlockAction: 'zorb.unlock' },
+      ])
+    })
+    expect(core.writes('/v1/masters/')).toEqual([])
+  })
+
+  it('asks, then releases every lock through the settings’ action and shows the count', async () => {
+    const core = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Release every lock' }))
+    expect(core.writes('/v1/actions/hue.unlockAll')).toEqual([])
+    const ask = screen.getByRole('group', { name: 'Release every lock?' })
+    fireEvent.click(within(ask).getByRole('button', { name: 'Yes, release them' }))
+    expect((await screen.findByRole('status')).textContent).toBe('Released 2 locks.')
+    expect(core.writes('/v1/actions/hue.unlockAll')).toEqual([
+      { path: '/v1/actions/hue.unlockAll', body: {} },
+    ])
+  })
+
+  it('disables the locks, their rooms and the release while the lights portal is off', async () => {
     const core = show(false)
     expect(await screen.findByText(/Lights portal is off/)).toBeTruthy()
     const row = screen.getByRole('group', { name: 'Weigh-in' })
@@ -168,6 +222,9 @@ describe('the Nudges card', () => {
       within(row).getByRole('switch', { name: 'Weigh-in lock' }).hasAttribute('disabled'),
     ).toBe(true)
     expect(within(row).getByLabelText('Room').hasAttribute('disabled')).toBe(true)
+    expect(
+      screen.getByRole('button', { name: 'Release every lock' }).hasAttribute('disabled'),
+    ).toBe(true)
     // The rest works: the nudge's own switch saves.
     fireEvent.click(within(row).getByRole('switch', { name: 'Weigh-in nudge' }))
     await waitFor(() => {
