@@ -10,6 +10,7 @@ import {
   createdNames,
   experimentalProblems,
   importsOf,
+  internalUses,
   MIN_TOOL_DESCRIPTION_WORDS,
   namedEventPresenceProblems,
   placeholderDescription,
@@ -191,6 +192,25 @@ describe('snapshotChainProblems', () => {
     ])
     await snapshot('0003_two', 'c', 'b')
     expect(await snapshotChainProblems(dir)).toEqual([])
+  })
+})
+
+describe('internalUses', () => {
+  it('refuses a uses name that is an internal action or its alias, and passes the rest', () => {
+    const action = (name: string, internal: boolean, aliases: string[] = []) => ({
+      contract: { name, internal, aliases },
+    })
+    const defs = [
+      {
+        manifest: { id: 'zorb' },
+        actions: [action('zorb.feed', true, ['zorb.eat']), action('zorb.look', false)],
+      },
+      { manifest: { id: 'blip', uses: ['zorb.feed', 'zorb.eat', 'zorb.look'] }, actions: [] },
+    ]
+    expect(internalUses(defs).map((p) => [p.plugin, p.problem, p.fatal])).toEqual([
+      ['blip', '"uses" names "zorb.feed", which only core may call (internal)', true],
+      ['blip', '"uses" names "zorb.eat", which only core may call (internal)', true],
+    ])
   })
 })
 

@@ -607,5 +607,38 @@ export async function listensAcross(
         }
       : { plugin, problem: `"uses" names "${action}", which no plugin declares`, fatal: true },
   )
-  return [...listens, ...uses]
+  return [...listens, ...uses, ...internalUses(defs)]
+}
+
+interface UsesDef {
+  manifest?: { id?: string; uses?: readonly string[] }
+  actions?: readonly {
+    contract?: { name?: string; internal?: boolean; aliases?: readonly string[] }
+  }[]
+}
+
+/**
+ * Each `uses` name that is an internal action, or one of its aliases: only core's own code calls
+ * one (ADR-0036 decision 6), so no portal may name it.
+ */
+export function internalUses(
+  defs: readonly unknown[],
+): { plugin: string; problem: string; fatal: boolean }[] {
+  const internal = new Set<string>()
+  for (const def of defs as UsesDef[]) {
+    for (const { contract } of def.actions ?? []) {
+      if (contract?.internal !== true || contract.name === undefined) continue
+      internal.add(contract.name)
+      for (const alias of contract.aliases ?? []) internal.add(alias)
+    }
+  }
+  return (defs as UsesDef[]).flatMap(({ manifest }) =>
+    (manifest?.uses ?? [])
+      .filter((name) => internal.has(name))
+      .map((name) => ({
+        plugin: String(manifest?.id),
+        problem: `"uses" names "${name}", which only core may call (internal)`,
+        fatal: true,
+      })),
+  )
 }

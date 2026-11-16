@@ -171,7 +171,9 @@ export function loopWarnings(spec: AutomationSpec): string[] {
 /** Why an automation may not call this action, or null. */
 export function refusedAction(action: ActionImpl | undefined, name: string): string | null {
   if (RESERVED_IDS.has(ownerOf(name))) return `"${name}" is core's or Silas's own`
-  if (action === undefined) return `no action "${name}" runs here`
+  // An internal action is answered as one that isn't here (ADR-0036 decision 6).
+  if (action === undefined || action.contract.internal === true)
+    return `no action "${name}" runs here`
   if (action.contract.automatable === false) return `"${name}" is marked automatable: false`
   return null
 }

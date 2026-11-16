@@ -67,10 +67,13 @@ export interface CallSite {
 
 /**
  * Who makes an action call (#157): a portal's ctx.call, an automation (#109), a nudge's light
- * step (#145), or a door. Calls from a portal, an automation or a nudge are checked against the
- * chain and `may`, and audited.
+ * step (#145), a door, or core's own code handing a portal what only core may (`core`, ADR-0036
+ * decision 6). Calls from a portal, an automation or a nudge are checked against the chain and
+ * `may`, and audited. Only `core` reaches an internal action; `pnpm check` allows `kind: 'core'`
+ * in core's allow-listed files alone (scripts/lib/core-caller.ts).
  */
-export type CallerKind = 'plugin' | 'automation' | 'nudge' | 'http' | 'assistant' | 'telegram'
+export type CallerKind =
+  'plugin' | 'automation' | 'nudge' | 'http' | 'assistant' | 'telegram' | 'core'
 
 export interface Caller {
   readonly kind: CallerKind
@@ -341,12 +344,24 @@ export class PluginHost {
     this.#now = deps.now ?? (() => new Date())
   }
 
-  /** Every action: the plugins', then each source's in turn. */
+  /**
+   * Every action a door, the assistant or a setting may see: the plugins', then each source's in
+   * turn. An internal one is left out, as if it weren't there (ADR-0036 decision 6).
+   */
   actions(): readonly ActionImpl[] {
-    return [...this.registry.actions, ...this.#extra.flatMap((s) => s.actions)]
+    return [...this.registry.actions, ...this.#extra.flatMap((s) => s.actions)].filter(
+      (a) => a.contract.internal !== true,
+    )
   }
 
+  /** An action by name, as everyone but core's own code sees it: never an internal one. */
   action(name: string): ActionImpl | undefined {
+    const found = this.#find(name)
+    return found?.contract.internal === true ? undefined : found
+  }
+
+  /** An action by name, internal ones too: for call() alone. */
+  #find(name: string): ActionImpl | undefined {
     return (
       this.registry.action(name) ??
       this.#extra.map((s) => s.action(name)).find((a) => a !== undefined)
@@ -451,8 +466,13 @@ export class PluginHost {
     const t0 = performance.now()
     const { caller } = opts
     const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
-    // The chain the call runs in, as the guard, the target and the audit row all see it.
-    const cause = portal ? chainOf(caller, opts.cause) : opts.cause
+    // The chain the call runs in, as the guard, the target and the audit row all see it. Core's
+    // own call has no owner behind it: a job's chain, so nothing it calls counts as a click.
+    const cause = portal
+      ? chainOf(caller, opts.cause)
+      : caller?.kind === 'core'
+        ? (opts.cause ?? freshCause('job'))
+        : opts.cause
     const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
     if (portal) {
       const writes = this.action(name)?.contract.mutates ?? false
@@ -473,7 +493,11 @@ export class PluginHost {
   }
 
   async #call(name: string, input: unknown, opts: CallOptions): Promise<ActionOutcome> {
-    const action = this.action(name)
+    const { caller, cause } = opts
+    const found = this.#find(name)
+    // An internal action answers anyone but core's own code (no caller is no one's) exactly as
+    // an unknown one, before its input is read, so a probe can't tell it is there (ADR-0036).
+    const action = found?.contract.internal === true && caller?.kind !== 'core' ? undefined : found
     if (action === undefined) {
       // A portal switched off in this home (#201) refuses plainly, whoever calls.
       const off = this.registry.offPlugin(ownerOf(name))
@@ -482,7 +506,6 @@ export class PluginHost {
         : { ok: false, status: 409, error: 'portal_off', message: portalOffMessage(off) }
     }
     const { contract } = action
-    const { caller, cause } = opts
     if (caller !== undefined && cause !== undefined && PORTAL_CALLERS.has(caller.kind)) {
       const refused = await this.#guard(action, caller, cause)
       if (refused !== null) return refused

@@ -1105,7 +1105,9 @@ export class AutomationEngine {
         const known = this.targets.nudge(name) !== undefined
         return { at: where, nudge: name, known, on: this.#nudges()?.switchedOn(name) ?? false }
       }
-      const action = this.#registry.action(a.call)
+      // An internal action is answered as one that isn't here (ADR-0036 decision 6).
+      const found = this.#registry.action(a.call)
+      const action = found?.contract.internal === true ? undefined : found
       const filled = fillInput(a.input, spec, values)
       const parsed =
         filled === null || action === undefined ? null : action.contract.input.safeParse(filled)

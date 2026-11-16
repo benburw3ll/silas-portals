@@ -35,6 +35,13 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    * an automation's inputs are stored as plain JSON.
    */
   readonly automatable?: boolean
+  /**
+   * Core-only (ADR-0036, decision 6): only core's own code calls it, with caller kind `core`,
+   * to hand a portal what no door, portal, automation, nudge or Silas may send it. Every other
+   * call is answered as an unknown action, before its input is read. Never a tool, never
+   * automatable, never in `uses`, never listed. False unless set.
+   */
+  readonly internal?: boolean
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -48,15 +55,21 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   timeoutMs?: number
   aliases?: readonly string[]
   automatable?: boolean
+  internal?: boolean
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
   for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)
+  const internal = def.internal ?? false
+  if (internal && (def.tool === true || def.automatable === true)) {
+    throw new Error(`Action "${def.name}" is internal: it can't be a tool or automatable.`)
+  }
   return {
     ...def,
     mutates: def.mutates ?? false,
-    tool: def.tool ?? true,
+    tool: internal ? false : (def.tool ?? true),
     timeoutMs: def.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
-    automatable: def.automatable ?? true,
+    automatable: internal ? false : (def.automatable ?? true),
+    internal,
   }
 }
 
