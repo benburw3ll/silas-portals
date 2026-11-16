@@ -25,6 +25,7 @@ describe('the prototypes', () => {
   it('are not a build input', () => {
     expect(Object.keys(config.build?.rolldownOptions?.input ?? {}).sort()).toEqual([
       'bar',
+      'finding',
       'hub',
       'scene',
       'widget',
