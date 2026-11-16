@@ -1,0 +1,207 @@
+// Red Light on the server (#491): listeners that record core's lock nudges and the lights portal's
+// locks, the score and the hint. It writes only its own table and calls no other portal.
+import {
+  defineListener,
+  definePlugin,
+  EventId,
+  implement,
+  READY,
+  type GlanceHook,
+  type PluginContext,
+} from '@silas/sdk'
+import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
+import { z } from 'zod'
+import { hint, score, updated, type Score } from '../contract.ts'
+import { scoreLine } from '../line.ts'
+import { manifest } from '../manifest.ts'
+import { runs } from './schema.ts'
+import { cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.ts'
+
+/** A run longer than a nudge's longest window is no longer open, so a lost end can't hang on. */
+const OPEN_FOR_MS = 86_400_000
+
+// Core's nudge events and the lights portal's lock event, parsed with Red Light's own schemas.
+const Nudge = z.object({
+  nudge: EventId,
+  portal: EventId,
+  day: z.iso.date(),
+  lock: z.boolean(),
+  at: z.iso.datetime(),
+})
+const Ended = Nudge.extend({
+  outcome: z.enum(['acted', 'dismissed', 'expired']),
+  seconds: z.int().min(0),
+})
+const LockChanged = z.object({ roomId: EventId, locked: z.boolean(), at: z.iso.datetime() })
+
+/** A fresh Red Light, with its own memory of which rooms are locked. */
+export function redLightPlugin() {
+  /** Locked rooms (bridge id → since), from hue.lockChanged since core started. */
+  const locked = new Map<string, string>()
+  /** Whether a hue.lockChanged came since core started; until then the open runs stand in. */
+  let seenLock = false
+
+  const touched = (ctx: PluginContext) => {
+    ctx.emit(updated, { at: ctx.now().toISOString() })
+  }
+
+  /** Lock runs started within a day and not yet ended. */
+  const openRuns = async (ctx: PluginContext) => {
+    const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    return ctx.db
+      .select({ portal: runs.portal, startedAt: runs.startedAt, hinted: runs.hinted })
+      .from(runs)
+      .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
+  }
+
+  const redNow = async (ctx: PluginContext): Promise<Score['red']> => {
+    const open = await openRuns(ctx)
+    // A lock older than a day is a lost "back" event, like a lost end: it no longer counts.
+    const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+    const starts = seenLock
+      ? [...locked.values()].filter((since) => since >= cutoff)
+      : open.map((r) => r.startedAt ?? '')
+    const since = starts.sort()[0]
+    if (since === undefined) return null
+    const hinted = open.filter((r) => r.hinted)
+    return {
+      since,
+      open: open.length > 0,
+      hinted: hinted.length > 0,
+      portals: [...new Set(hinted.map((r) => r.portal))],
+    }
+  }
+
+  const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
+    const today = ctx.dayOf()
+    const rows = await ctx.db.select().from(runs)
+    return {
+      ...weekOf(rows, mondayOf(week ?? today), today),
+      cleanWeeks: cleanWeeksOf(rows, today),
+      anyRuns: rows.length > 0,
+      red: await redNow(ctx),
+      at: ctx.now().toISOString(),
+    }
+  }
+
+  /** Nothing until a lock nudge has counted once or a light is red: it ships with nothing on. */
+  const glance: GlanceHook = async (viewId, ctx) => {
+    if (viewId !== 'line') return null
+    const s = await scoreOf(ctx)
+    return s.anyRuns || s.red !== null ? { ...scoreLine(s, ctx.now()), state: '' } : null
+  }
+
+  return definePlugin({
+    manifest,
+    status: () => READY,
+    knows: {
+      dailyLine: async (day, ctx) =>
+        dailyLineOf(await ctx.db.select().from(runs).where(eq(runs.day, day)), day),
+    },
+    glance,
+    actions: [
+      implement(score, (input, ctx) => scoreOf(ctx, input.week)),
+      implement(hint, async (_input, ctx) => {
+        const open = await openRuns(ctx)
+        if (open.length === 0) return { portals: [] }
+        const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
+        await ctx.db
+          .update(runs)
+          .set({ hinted: true, updatedAt: ctx.now().toISOString() })
+          .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
+        touched(ctx)
+        return { portals: [...new Set(open.map((r) => r.portal))] }
+      }),
+    ],
+    listeners: [
+      defineListener({
+        topic: 'core.nudgeDodged',
+        description: 'Records a lock nudge whose goal was met before its time: a dodge.',
+        run: async (event, ctx) => {
+          const e = Nudge.parse(event.payload)
+          if (!e.lock) return
+          const now = ctx.now().toISOString()
+          await ctx.db
+            .insert(runs)
+            .values({
+              day: e.day,
+              nudge: e.nudge,
+              portal: e.portal,
+              outcome: 'dodged',
+              endedAt: e.at,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing()
+          touched(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'core.nudgeStarted',
+        description: 'Opens a run for a lock nudge that started.',
+        run: async (event, ctx) => {
+          const e = Nudge.parse(event.payload)
+          if (!e.lock) return
+          const now = ctx.now().toISOString()
+          await ctx.db
+            .insert(runs)
+            .values({
+              day: e.day,
+              nudge: e.nudge,
+              portal: e.portal,
+              startedAt: e.at,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing()
+          touched(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'core.nudgeEnded',
+        description: 'Closes a lock nudge run as fixed or given up, with its red seconds.',
+        run: async (event, ctx) => {
+          const e = Ended.parse(event.payload)
+          if (!e.lock) return
+          const now = ctx.now().toISOString()
+          const outcome = e.outcome === 'acted' ? 'fixed' : 'gave_up'
+          const closed = { outcome, endedAt: e.at, seconds: e.seconds, updatedAt: now } as const
+          // An end with no open row (Red Light was off when it started) inserts a closed one; a
+          // repeated end leaves a closed row as it is.
+          const startedAt = new Date(Date.parse(e.at) - e.seconds * 1000).toISOString()
+          await ctx.db
+            .insert(runs)
+            .values({
+              day: e.day,
+              nudge: e.nudge,
+              portal: e.portal,
+              startedAt,
+              createdAt: now,
+              ...closed,
+            })
+            .onConflictDoUpdate({
+              target: [runs.nudge, runs.day],
+              set: closed,
+              setWhere: isNull(runs.outcome),
+            })
+          touched(ctx)
+        },
+      }),
+      defineListener({
+        topic: 'hue.lockChanged',
+        description: "Keeps whether a room is locked red, and since when, for the widget's timer.",
+        run: (event, ctx) => {
+          const e = LockChanged.parse(event.payload)
+          seenLock = true
+          if (!e.locked) locked.delete(e.roomId)
+          else if (!locked.has(e.roomId)) locked.set(e.roomId, e.at)
+          touched(ctx)
+        },
+      }),
+    ],
+    events: [updated],
+    migrations: new URL('../migrations/', import.meta.url),
+  })
+}
+
+export default redLightPlugin()

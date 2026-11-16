@@ -1,6 +1,6 @@
 // The orb glyphs (#394, docs/design/desktop-scene.md section 11): one silhouette for each of the
-// manifest's ten names (GLYPHS in @silas/sdk), re-authored from the designer's 48 px study of
-// 2026-11-08. One colour (currentColor), no status colour, main marks 3.5 to 5 px on the 48 grid.
+// manifest's names (GLYPHS in @silas/sdk), re-authored from the designer's 48 px study of
+// 2026-11-08; `bulb` (#491) is drawn in the lamp's style. One colour (currentColor), no status colour, main marks 3.5 to 5 px on the 48 grid.
 // Any use under 40 px draws the separate simplified 24 grid drawing, never a shrink.
 import type { Glyph } from '@silas/sdk'
 import type { ReactNode } from 'react'
@@ -22,6 +22,13 @@ const FULL: Record<Glyph, ReactNode> = {
       <path d="M17 10h14l6 15H11z" />
       <rect x="22" y="25" width="4" height="10" rx="1" />
       <path d="M17 35h14l3 5H14z" />
+    </g>
+  ),
+  bulb: (
+    <g {...F}>
+      <path d="M24 5A14 14 0 0 0 16 30.5V33h16v-2.5A14 14 0 0 0 24 5z" />
+      <rect x="17" y="35" width="14" height="3.5" rx="1.75" />
+      <rect x="19" y="40" width="10" height="3.5" rx="1.75" />
     </g>
   ),
   door: (
@@ -93,6 +100,12 @@ const SMALL: Record<Glyph, ReactNode> = {
     <g {...F}>
       <path d="M8 4h8l4 9H4z" />
       <path d="M11 13h2v5h-2zM7 18h10l1.5 3h-13z" />
+    </g>
+  ),
+  bulb: (
+    <g {...F}>
+      <path d="M12 2A7.5 7.5 0 0 0 7.5 15.5V17h9v-1.5A7.5 7.5 0 0 0 12 2z" />
+      <rect x="8.5" y="18.5" width="7" height="3" rx="1.5" />
     </g>
   ),
   door: (

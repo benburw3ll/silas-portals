@@ -1,0 +1,237 @@
+// Red Light on the server (#491), with synthetic nudges of an invented portal and synthetic days.
+import { LinePayload } from '@silas/sdk'
+import { fakeContext, fakeEvent } from '@silas/sdk/testing'
+import { testDb } from '@silas/sdk/testing/db'
+import { describe, expect, it } from 'vitest'
+import { hint, score, Score } from '../contract.ts'
+import { redLightPlugin } from '../server/index.ts'
+
+const PORTAL = 'example-portal'
+const A = 'example-portal.goalA'
+const B = 'example-portal.goalB'
+/** Thursday of the week from Monday 2026-11-16, at noon UTC. */
+const THU = new Date('2026-11-19T12:00:00.000Z')
+
+function setup() {
+  const plugin = redLightPlugin()
+  const db = testDb(plugin.migrations)
+  const at = (now: Date) => fakeContext({ now, db, owner: { timeZone: 'UTC' } })
+  const send = async (topic: string, payload: object, now = THU) => {
+    const listener = plugin.listeners.find((l) => l.topic === topic)
+    if (listener === undefined) throw new Error(`no listener for ${topic}`)
+    const fake = at(now)
+    await listener.run(fakeEvent(topic, payload), fake.ctx)
+    return fake.emitted
+  }
+  const action = (contract: unknown) => {
+    const found = plugin.actions.find((a) => a.contract === contract)
+    if (found === undefined) throw new Error('no such action')
+    return found
+  }
+  const scoreAt = async (now = THU, week?: string) =>
+    Score.parse(await action(score).run(week === undefined ? {} : { week }, at(now).ctx))
+  const base = (nudge: string, day: string, lock = true) => ({ nudge, portal: PORTAL, day, lock })
+  const dodge = (nudge: string, day: string, lock = true) =>
+    send('core.nudgeDodged', { ...base(nudge, day, lock), at: `${day}T09:00:00.000Z` })
+  const start = (nudge: string, day: string, time = '09:00:00', lock = true) =>
+    send('core.nudgeStarted', { ...base(nudge, day, lock), at: `${day}T${time}.000Z` })
+  const end = (nudge: string, day: string, outcome: string, seconds: number, lock = true) =>
+    send('core.nudgeEnded', {
+      ...base(nudge, day, lock),
+      outcome,
+      by: 'event',
+      seconds,
+      at: `${day}T10:00:00.000Z`,
+    })
+  return { plugin, at, send, action, scoreAt, dodge, start, end }
+}
+
+/** Last week: 690 red seconds; this week: three dodges, a fix, a give-up and one still open. */
+async function twoWeeks(t: ReturnType<typeof setup>, lock = true) {
+  await t.start(A, '2026-11-09', '09:00:00', lock)
+  await t.end(A, '2026-11-09', 'acted', 600, lock)
+  await t.end(A, '2026-11-10', 'expired', 90, lock) // an end whose start Red Light never saw
+  await t.dodge(A, '2026-11-16', lock)
+  await t.start(A, '2026-11-17', '09:00:00', lock)
+  await t.end(A, '2026-11-17', 'acted', 300, lock)
+  await t.dodge(B, '2026-11-17', lock)
+  await t.start(A, '2026-11-18', '09:00:00', lock)
+  await t.end(A, '2026-11-18', 'dismissed', 120, lock)
+  await t.dodge(A, '2026-11-19', lock)
+  await t.start(B, '2026-11-19', '11:48:00', lock)
+}
+
+describe('red-light on the server', () => {
+  it('reports ready, and has no line for a day with no runs', async () => {
+    const t = setup()
+    const { ctx } = t.at(THU)
+    expect(await t.plugin.status?.(ctx)).toEqual({ state: 'ready' })
+    expect(await t.plugin.knows?.dailyLine('2026-11-19', ctx)).toBeNull()
+    // Nothing on the scene until a lock nudge has counted once.
+    expect(await t.plugin.glance?.('line', ctx)).toBeNull()
+    expect((await t.scoreAt()).anyRuns).toBe(false)
+  })
+
+  it('scores this week and last from synthetic nudge events', async () => {
+    const t = setup()
+    await twoWeeks(t)
+    const s = await t.scoreAt()
+    expect(s).toMatchObject({
+      week: '2026-11-16',
+      dodged: 3,
+      fixed: 1,
+      gaveUp: 1,
+      fastestFixSeconds: 300,
+      redMinutes: 7,
+      lastWeekRedMinutes: 12,
+      cleanWeeks: 0,
+      red: { since: '2026-11-19T11:48:00.000Z', open: true, hinted: false, portals: [] },
+    })
+    expect(s.bulbs.map((b) => b.bulb)).toEqual([
+      'warm', // a dodge, no red
+      'red', // fixed after 5 minutes
+      'red', // given up
+      'red', // still open
+      'grey', // not yet
+      'grey',
+      'grey',
+    ])
+    expect(s.bulbs.map((b) => b.spark)).toEqual([false, true, false, false, false, false, false])
+    // Last week, asked for by any of its days.
+    expect(await t.scoreAt(THU, '2026-11-12')).toMatchObject({
+      week: '2026-11-09',
+      dodged: 0,
+      fixed: 1,
+      gaveUp: 1,
+      fastestFixSeconds: 600,
+      redMinutes: 12,
+      lastWeekRedMinutes: 0,
+    })
+  })
+
+  it('changes nothing for events whose lock is off', async () => {
+    const t = setup()
+    await twoWeeks(t, false)
+    expect(await t.dodge(B, '2026-11-20', false)).toEqual([]) // and nothing is announced
+    const s = await t.scoreAt()
+    expect(s).toMatchObject({
+      dodged: 0,
+      fixed: 0,
+      gaveUp: 0,
+      fastestFixSeconds: null,
+      redMinutes: 0,
+      lastWeekRedMinutes: 0,
+      red: null,
+    })
+    expect(s.bulbs.every((b) => b.bulb === 'grey')).toBe(true)
+  })
+
+  it('keeps one row per nudge and day through repeated events', async () => {
+    const t = setup()
+    await t.start(A, '2026-11-19', '09:00:00')
+    await t.start(A, '2026-11-19', '09:30:00')
+    expect((await t.scoreAt()).red?.since).toBe('2026-11-19T09:00:00.000Z') // the first start
+    await t.end(A, '2026-11-19', 'acted', 240)
+    await t.end(A, '2026-11-19', 'expired', 999)
+    await t.dodge(A, '2026-11-19')
+    await t.dodge(B, '2026-11-19')
+    await t.dodge(B, '2026-11-19')
+    expect(await t.scoreAt()).toMatchObject({
+      dodged: 1,
+      fixed: 1,
+      gaveUp: 0,
+      redMinutes: 4,
+      red: null,
+    })
+  })
+
+  it('counts a clean week only once it has finished, with at least three warm days', async () => {
+    const t = setup()
+    // The week of 2026-11-09: two warm days only.
+    await t.dodge(A, '2026-11-09')
+    await t.dodge(A, '2026-11-10')
+    // This week: three warm days; a fix with no red seconds doesn't turn its day red.
+    await t.dodge(A, '2026-11-16')
+    await t.dodge(A, '2026-11-17')
+    await t.dodge(A, '2026-11-18')
+    await t.end(B, '2026-11-18', 'acted', 0)
+    expect((await t.scoreAt()).cleanWeeks).toBe(0)
+    const nextMonday = new Date('2026-11-23T08:00:00.000Z')
+    expect((await t.scoreAt(nextMonday)).cleanWeeks).toBe(1)
+    // A red day spoils a week, however many are warm.
+    await t.dodge(A, '2026-11-23', true)
+    await t.dodge(A, '2026-11-24')
+    await t.dodge(A, '2026-11-25')
+    await t.end(A, '2026-11-26', 'expired', 30)
+    expect((await t.scoreAt(new Date('2026-12-01T08:00:00.000Z'))).cleanWeeks).toBe(1)
+  })
+
+  it('takes the week in the owner’s time zone', async () => {
+    const t = setup()
+    const sundayUtc = new Date('2026-11-15T12:00:00.000Z') // Monday the 16th at UTC+14
+    const { ctx } = fakeContext({
+      now: sundayUtc,
+      db: testDb(t.plugin.migrations),
+      owner: { timeZone: 'Etc/GMT-14' },
+    })
+    expect(Score.parse(await t.action(score).run({}, ctx)).week).toBe('2026-11-16')
+  })
+
+  it('marks the open run hinted, so its fix earns no spark', async () => {
+    const t = setup()
+    expect(await t.action(hint).run({}, t.at(THU).ctx)).toEqual({ portals: [] })
+    await t.start(B, '2026-11-19', '11:48:00')
+    const hinted = t.at(THU)
+    expect(await t.action(hint).run({}, hinted.ctx)).toEqual({ portals: [PORTAL] })
+    expect(hinted.emitted.map((e) => e.topic)).toEqual(['red-light.updated'])
+    expect((await t.scoreAt()).red).toMatchObject({ open: true, hinted: true, portals: [PORTAL] })
+    await t.end(B, '2026-11-19', 'acted', 60)
+    const s = await t.scoreAt()
+    expect(s.bulbs[3]).toEqual({ day: '2026-11-19', bulb: 'red', spark: false })
+    expect(s.red).toBeNull()
+  })
+
+  it('follows the lights portal’s lock for the red state and its start', async () => {
+    const t = setup()
+    await t.start(B, '2026-11-19', '11:40:00')
+    expect((await t.scoreAt()).red?.since).toBe('2026-11-19T11:40:00.000Z') // no lock event yet
+    const room = { roomId: '7' }
+    await t.send('hue.lockChanged', { ...room, locked: true, at: '2026-11-19T11:48:00.000Z' })
+    expect((await t.scoreAt()).red?.since).toBe('2026-11-19T11:48:00.000Z')
+    // A day later with no "back" event (lost), the lock no longer counts; nor does the open run.
+    expect((await t.scoreAt(new Date('2026-11-20T12:00:00.000Z'))).red).toBeNull()
+    await t.send('hue.lockChanged', { ...room, locked: false, at: '2026-11-19T11:59:00.000Z' })
+    expect((await t.scoreAt()).red).toBeNull()
+  })
+
+  it('opens a run older than a day no more', async () => {
+    const t = setup()
+    await t.start(B, '2026-11-19', '11:40:00')
+    const later = new Date('2026-11-20T12:00:00.000Z')
+    expect((await t.scoreAt(later)).red).toBeNull()
+    expect(await t.action(hint).run({}, t.at(later).ctx)).toEqual({ portals: [] })
+  })
+
+  it('gives the line and the daily line their shapes', async () => {
+    const t = setup()
+    await twoWeeks(t)
+    const { ctx } = t.at(THU)
+    expect(LinePayload.parse(await t.plugin.glance?.('line', ctx))).toEqual({
+      value: 'Red light · 12 min',
+      state: '',
+      tone: 'warn',
+    })
+    await t.end(B, '2026-11-19', 'acted', 720)
+    expect(LinePayload.parse(await t.plugin.glance?.('line', t.at(THU).ctx))).toEqual({
+      value: '3 dodged · 19 red min',
+      state: '',
+      tone: 'neutral',
+    })
+    expect(await t.plugin.knows?.dailyLine('2026-11-17', ctx)).toBe(
+      'Red lights: 1 dodged, 1 fixed, 5 minutes red.',
+    )
+    expect(await t.plugin.knows?.dailyLine('2026-11-16', ctx)).toBe(
+      'Red lights: 1 dodged, 0 fixed, 0 minutes red.',
+    )
+  })
+})
