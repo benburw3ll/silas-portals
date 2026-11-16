@@ -184,3 +184,32 @@ export const DEFAULT_SCENE = {
 /** The part a `PATCH /v1/layout/scene/<part>` or `cli layout scene set <part>` names. */
 export const ScenePart = z.enum(['mode', 'gate', 'belt', 'slots', 'focus'])
 export type ScenePart = z.infer<typeof ScenePart>
+
+// --- Hotkeys (#504): one row, `hotkeys`, an object a later key joins with its own default (the
+// findings box, #505), so a row saved before it still reads. The toggle's Win+Shift+W is the
+// shell's own and isn't a setting; the shell reports whether each one registered.
+
+/** Modifiers, then one key, as the shell's global shortcut parses them ("Super" is Windows). */
+export const HotkeyKeys = z
+  .string()
+  .max(64)
+  .regex(
+    /^((super|shift|ctrl|control|alt)\+){1,4}(space|[a-z0-9]|key[a-z]|digit[0-9]|f([1-9]|1[0-9]|2[0-4])|backquote|minus|equal|comma|period|slash|semicolon|quote)$/i,
+    'modifiers and a key, such as Super+Shift+Space',
+  )
+
+export const Hotkeys = z.strictObject({ bar: HotkeyKeys })
+export type Hotkeys = z.infer<typeof Hotkeys>
+export const HotkeysPatch = Hotkeys.partial()
+export const DEFAULT_HOTKEYS: Hotkeys = { bar: 'Super+Shift+Space' }
+
+/** What the shell reports for each: registered, or held by another app. */
+export const HotkeyState = z.enum(['ok', 'taken'])
+export type HotkeyState = z.infer<typeof HotkeyState>
+export const HotkeysReport = z.strictObject({ bar: HotkeyState, toggle: HotkeyState })
+/** null: not reported yet, or the keys changed since the shell last did. */
+export interface HotkeyStatus {
+  bar: HotkeyState | null
+  toggle: HotkeyState | null
+  updatedAt: string | null
+}

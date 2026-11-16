@@ -111,6 +111,8 @@ describe('/v1/layout', () => {
       defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
       compact: { default: 'on', widgets: {} },
       scene: expect.objectContaining({ mode: 'windows' }) as object,
+      hotkeys: { bar: 'Super+Shift+Space' },
+      hotkeyStatus: { bar: null, toggle: null, updatedAt: null },
     })
   })
 
@@ -441,5 +443,48 @@ describe('the scene on a dev home', () => {
     } finally {
       await home.cleanup()
     }
+  })
+})
+
+describe('/v1/layout/hotkeys (#504)', () => {
+  it('saves the bar keys, takes the shell report, and forgets the bar report on new keys', async () => {
+    const t = await testApp()
+    const read = async () =>
+      (await (await t.call('GET', '/v1/layout', { token: t.admin })).json()) as {
+        hotkeys: unknown
+        hotkeyStatus: unknown
+      }
+    expect(await read()).toMatchObject({
+      hotkeys: { bar: 'Super+Shift+Space' },
+      hotkeyStatus: { bar: null, toggle: null, updatedAt: null },
+    })
+    const report = { bar: 'taken', toggle: 'ok' }
+    const put = await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: report })
+    expect(put.status).toBe(200)
+    expect((await read()).hotkeyStatus).toMatchObject(report)
+
+    for (const body of [{ bar: 'Win+Q' }, { bar: 'Space' }, { bar: 'Super+Shift' }, { x: 1 }]) {
+      const res = await t.call('PATCH', '/v1/layout/hotkeys', { token: t.admin, body })
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+    const res = await t.call('PATCH', '/v1/layout/hotkeys', {
+      token: t.admin,
+      body: { bar: 'Ctrl+Alt+K' },
+    })
+    expect(await res.json()).toEqual({ hotkeys: { bar: 'Ctrl+Alt+K' } })
+    expect(await read()).toMatchObject({
+      hotkeys: { bar: 'Ctrl+Alt+K' },
+      hotkeyStatus: { bar: null, toggle: 'ok' },
+    })
+    // Only admins: a widget's token, and the shell's report body is checked.
+    const widget = (await t.tokens.create('example', ['plugin:example'])).token
+    const body = { bar: 'ok', toggle: 'ok' }
+    expect((await t.call('PUT', '/v1/layout/hotkeys/status', { token: widget, body })).status).toBe(
+      403,
+    )
+    const bad = { bar: 'maybe', toggle: 'ok' }
+    expect(
+      (await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: bad })).status,
+    ).toBe(400)
   })
 })

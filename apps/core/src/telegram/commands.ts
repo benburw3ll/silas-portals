@@ -138,7 +138,15 @@ export class PluginCommands {
 
   /** Runs a command under its time limit; its reply as a Telegram message. */
   async run(command: PluginCommand, arg: string, signal: AbortSignal): Promise<Reply> {
-    return await this.#run(command, signal, (ctx) => command.def.run(arg, ctx))
+    return this.#telegram(command, await this.reply(command, arg, signal))
+  }
+
+  /**
+   * Runs a command as `run` does and answers its plain reply: the command bar's (#504), which
+   * draws the Markdown itself and joins no conversation.
+   */
+  async reply(command: PluginCommand, arg: string, signal: AbortSignal): Promise<CommandReply> {
+    return await this.#answer(command, signal, (ctx) => command.def.run(arg, ctx))
   }
 
   /** Runs a command on the photo it claimed (#211), as `run` does with text. */
@@ -150,14 +158,15 @@ export class PluginCommands {
   ): Promise<Reply> {
     const handler = command.def.photo
     if (handler === undefined) throw new Error(`/${command.def.command} takes no photos`)
-    return await this.#run(command, signal, (ctx) => handler.run(arg, photo, ctx))
+    const reply = await this.#answer(command, signal, (ctx) => handler.run(arg, photo, ctx))
+    return this.#telegram(command, reply)
   }
 
-  async #run(
+  async #answer(
     command: PluginCommand,
     signal: AbortSignal,
     answer: (ctx: PluginContext) => Promise<CommandReply>,
-  ): Promise<Reply> {
+  ): Promise<CommandReply> {
     const { def, pluginId } = command
     const limited = AbortSignal.any([AbortSignal.timeout(def.timeoutMs), signal])
     let reply: CommandReply
@@ -174,7 +183,11 @@ export class PluginCommands {
       }
       throw err
     }
-    // Once sent, it joins the owner's conversation as a note (#208).
+    return reply
+  }
+
+  /** The reply as a Telegram message; once sent, it joins the owner's conversation (#208). */
+  #telegram({ def, pluginId }: PluginCommand, reply: CommandReply): Reply {
     const note: SentNote = {
       kind: 'reply',
       portal: pluginId,
@@ -198,5 +211,17 @@ export class PluginCommands {
       ].join('\n'),
     )
     return portals.length === 0 ? null : `<b>Portals</b>\n${portals.join('\n\n')}`
+  }
+
+  /** Every running portal's commands, from the source /help reads: the command bar's (#504). */
+  list(): { command: string; description: string; portal: string; portalName: string }[] {
+    return this.#host.registry.plugins.flatMap(({ manifest, commands }) =>
+      commands.map((c) => ({
+        command: c.command,
+        description: c.description,
+        portal: manifest.id,
+        portalName: manifest.name,
+      })),
+    )
   }
 }

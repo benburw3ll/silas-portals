@@ -7,6 +7,7 @@ import type { TokenRegistry } from '../auth/tokens.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { EventBus } from '../events/bus.ts'
 import type { Scheduler } from '../jobs/scheduler.ts'
+import type { PluginCommands } from '../telegram/commands.ts'
 import type { TelegramService } from '../telegram/service.ts'
 import type { LayoutStore } from '../layout/store.ts'
 import { errFields, type Logger } from '../log.ts'
@@ -30,6 +31,7 @@ import { assistantRoutes } from './routes/assistant.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { automationRoutes } from './routes/automations.ts'
 import { catalogRoutes } from './routes/catalog.ts'
+import { commandRoutes } from './routes/commands.ts'
 import { CatalogService } from '../catalog/service.ts'
 import { proposalRoutes } from './routes/proposals.ts'
 import { confirmRoutes } from './routes/confirms.ts'
@@ -79,6 +81,8 @@ export interface AppDeps {
   /** Core's questions (#290); without them, no /v1/confirms. */
   confirms?: ConfirmService
   assistant: Assistant
+  /** The portals' commands, shared with the bot: the command bar runs them (#504). */
+  commands: PluginCommands
   telegram: TelegramService
   alerts: AlertService
   /** Which portals are on in this home (#201). */
@@ -164,6 +168,7 @@ export function createApp(deps: AppDeps): Hono {
     }),
   )
   v1.route('/assistant', assistantRoutes(deps.assistant))
+  v1.route('/commands', commandRoutes({ commands: deps.commands, host: deps.host, log: deps.log }))
   v1.route('/telegram', telegramRoutes(deps.telegram))
   v1.route('/alerts', alertRoutes(deps.alerts))
   v1.route('/portals', portalRoutes(deps.assistant.portals, glance))
