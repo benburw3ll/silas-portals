@@ -44,7 +44,7 @@ const name: CSSProperties = {
 /** The QR code: dark modules on a light ground, with a quiet zone, from 21 rows of "0"/"1". */
 export function QrCode({ modules, size = 168 }: { modules: readonly string[]; size?: number }) {
   const n = modules.length
-  const quiet = 2
+  const quiet = 4
   return (
     <svg
       role="img"
@@ -120,6 +120,8 @@ export default function EchoWidget() {
   const set = useAction(setSwitch, refresh)
   const [label, setLabel] = useState('')
   const [confirming, setConfirming] = useState(false)
+  // The last change that failed, in one line (core answers with words for the owner).
+  const failed = [pairNow, forget, add, remove, set].find((m) => m.isError)?.error
 
   const data = bridge.data
   const choices = list.data?.choices ?? []
@@ -184,15 +186,21 @@ export default function EchoWidget() {
             </p>
             <ul data-testid="echo-controllers" style={{ margin: '0 0 8px', paddingLeft: 18 }}>
               {data.paired.map((c, i) => (
-                <li key={`${String(i)}-${c.label}`} style={name}>
-                  {c.label === '' ? 'A controller' : c.label}{' '}
-                  <span style={muted}>· vendor {String(c.vendorId)}</span>
+                <li key={`${String(i)}-${c.label}`} style={row}>
+                  <span style={name}>{c.label === '' ? 'A controller' : c.label}</span>
+                  <span style={muted}>vendor {String(c.vendorId)}</span>
                 </li>
               ))}
             </ul>
             {confirming ? (
-              <div role="alertdialog" aria-label="Forget pairing">
-                <p style={line}>The Echo will have to pair again. Forget pairing?</p>
+              <div
+                role="alertdialog"
+                aria-label="Forget pairing"
+                aria-describedby="echo-forget-why"
+              >
+                <p id="echo-forget-why" style={line}>
+                  The Echo will have to pair again. Forget pairing?
+                </p>
                 <div style={row}>
                   <Button
                     disabled={forget.isPending || offline}
@@ -207,9 +215,10 @@ export default function EchoWidget() {
                       )
                     }}
                   >
-                    Forget
+                    Forget pairing
                   </Button>
                   <Button
+                    autoFocus
                     onClick={() => {
                       setConfirming(false)
                     }}
@@ -237,6 +246,11 @@ export default function EchoWidget() {
           </p>
         )}
       </Card>
+      {failed == null ? null : (
+        <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
+          That didn&apos;t work: {failed.message}
+        </p>
+      )}
       <Card title="Switches">
         {choices.length === 0 ? <p style={line}>No switches yet.</p> : null}
         <ul data-testid="echo-switches" style={{ listStyle: 'none', margin: 0, padding: 0 }}>

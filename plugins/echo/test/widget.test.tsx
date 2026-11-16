@@ -4,7 +4,7 @@
 // confirmation; its compact line; tokens only, no colour values. Invented values only.
 import { CoreProvider } from '@silas/sdk/react'
 import { MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
+import { COMPACT_STATE_TEXT, WidgetCompactContext } from '@silas/ui'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -129,7 +129,7 @@ describe('the Echo widget', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
     expect(screen.queryByText(/will have to pair again/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Forget pairing' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Forget' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Forget pairing' }))
     await waitFor(() => {
       expect(core.calls.filter((c) => c.action === forgetPairing.name)).toHaveLength(1)
     })
@@ -151,7 +151,7 @@ describe('the Echo widget', () => {
     expect(container.querySelector('svg')).toBeNull()
   })
 
-  it('says why the bridge is failing, and uses tokens only', async () => {
+  it('says why the bridge is failing', async () => {
     const core = new MockCore()
       .handle(status, () => ({
         ...unpaired,
@@ -161,6 +161,18 @@ describe('the Echo widget', () => {
       .handle(switches, () => list({}))
     show(core)
     await screen.findByText('Port 5540 is in use.')
+  })
+
+  it('folds to the setup state before pairing, and uses tokens only, no colour values', async () => {
+    const core = new MockCore().handle(status, () => unpaired).handle(switches, () => list({}))
+    show(core, (n) => (
+      <WidgetCompactContext.Provider
+        value={{ setting: 'on', defaultOn: true, expanded: false, reducedMotion: true }}
+      >
+        {n}
+      </WidgetCompactContext.Provider>
+    ))
+    await screen.findByText(COMPACT_STATE_TEXT.needsSetup)
     const source = readFileSync(join(import.meta.dirname, '..', 'ui', 'index.tsx'), 'utf8')
     expect(source).not.toMatch(/['"`](#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i)
   })
