@@ -7,6 +7,7 @@ import {
   checkPayload,
   cleanStatus,
   failing,
+  MAX_NUDGE_KEY_CHARS,
   needsSetup,
   ownerOf,
   mayRunService,
@@ -17,6 +18,7 @@ import {
   type OwnerProfile,
   type PluginAi,
   type PluginContext,
+  type PluginNudges,
   type PluginProposals,
   type PluginDb,
   type PortalStatus,
@@ -39,6 +41,7 @@ import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
 import { mayOf } from '../masters/masters.ts'
+import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
 import { dayKey } from '../time.ts'
@@ -189,6 +192,27 @@ function portalProposals(
 }
 
 /**
+ * ctx.nudges for one portal (#525, ADR-0033): it starts only its own nudges, always as itself.
+ * The engine is read when a start comes, as core makes it after the host. A key out of range, or
+ * another portal's nudge, throws: a bug in the portal, as with emit.
+ */
+function portalNudges(
+  engine: () => Pick<NudgeEngine, 'startRun'> | undefined,
+  pluginId: string,
+): PluginNudges {
+  return {
+    start: async (nudge, key) => {
+      if (key.length < 1 || key.length > MAX_NUDGE_KEY_CHARS) {
+        throw new Error(`A nudge's key is 1 to ${String(MAX_NUDGE_KEY_CHARS)} characters.`)
+      }
+      const running = engine()
+      if (running === undefined) throw new Error('Nudges are not running in this core.')
+      return await running.startRun(nudge, key, { portal: pluginId })
+    },
+  }
+}
+
+/**
  * ctx.ai for a listener and anything down its chain, and for a chain the assistant, MCP or an
  * automation began (ADR-0026): no AI, answered as an ActionError so the caller can catch it.
  * Nothing is reserved or sent. Reading the usage stays allowed.
@@ -248,6 +272,7 @@ export class PluginHost {
   readonly #loopback: LoopbackService | null
   readonly #alerts: AlertService | null
   readonly #proposals: Pick<ProposalService, 'propose'> | null
+  readonly #nudges: (() => Pick<NudgeEngine, 'startRun'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
   readonly #ownerMay: (action: string) => Promise<May | undefined>
@@ -283,6 +308,8 @@ export class PluginHost {
       alerts?: AlertService
       /** The proposals inbox (#148); ctx.proposals is unavailable when not given. */
       proposals?: Pick<ProposalService, 'propose'>
+      /** The nudge engine (#525), made after the host; ctx.nudges is unavailable when not given. */
+      nudges?: () => Pick<NudgeEngine, 'startRun'> | undefined
       /** Actions from outside the compiled-in plugins: the v0.1 bridge and the assistant. */
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
@@ -305,6 +332,7 @@ export class PluginHost {
     this.#loopback = deps.loopback ?? null
     this.#alerts = deps.alerts ?? null
     this.#proposals = deps.proposals ?? null
+    this.#nudges = deps.nudges ?? null
     this.#extra = deps.extraActions ?? []
     this.#audit = deps.audit ?? null
     this.#ownerMay = deps.ownerMay ?? (() => Promise.resolve(undefined))
@@ -405,6 +433,7 @@ export class PluginHost {
         this.#proposals === null
           ? unavailable('proposals')
           : portalProposals(this.#proposals, pluginId),
+      nudges: this.#nudges === null ? unavailable('nudges') : portalNudges(this.#nudges, pluginId),
       dataHome: this.#home,
     }
   }

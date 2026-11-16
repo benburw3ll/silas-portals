@@ -46,22 +46,47 @@ export class NudgeTracking {
     return plugin.manifest.master?.learns?.outcomes.includes(name) ?? false
   }
 
-  /** A run's row at its start or its dodge, in the start's own write; a held row becomes it. */
-  started(tx: Tx, run: Run): boolean {
+  /**
+   * A run's row at its start or its dodge, in the start's own write; a held row becomes it. A
+   * started run whose first step waits (#525) keeps the reason (`held`) until a step goes. The
+   * day's first run keeps the row: a later run of the nudge that day (another key) isn't tracked.
+   */
+  started(tx: Tx, run: Run, held: NudgeHold | null = null): boolean {
     // A held row has sent nothing: only what a start knows changes.
     const values = {
       run: run.id,
       portal: run.portal,
       weekday: weekdayOf(run.day),
       outcome: run.outcome === 'dodged' ? ('dodged' as const) : null,
-      held: null,
+      held,
       lockedSeconds: run.locks ? 0 : null,
     }
     return (
       tx
         .insert(nudgeOutcomes)
         .values({ name: run.name, day: run.day, ...values })
-        .onConflictDoUpdate({ target: [nudgeOutcomes.name, nudgeOutcomes.day], set: values })
+        .onConflictDoUpdate({
+          target: [nudgeOutcomes.name, nudgeOutcomes.day],
+          set: values,
+          setWhere: sql`${nudgeOutcomes.run} IS NULL`,
+        })
+        .run().changes > 0
+    )
+  }
+
+  /** A started run's first step held back (#525): the latest reason, until a step goes. */
+  heldRun(tx: Tx, run: number, reason: NudgeHold): boolean {
+    return (
+      tx
+        .update(nudgeOutcomes)
+        .set({ held: reason })
+        .where(
+          and(
+            eq(nudgeOutcomes.run, run),
+            eq(nudgeOutcomes.steps, 0),
+            sql`${nudgeOutcomes.held} IS NOT ${reason}`,
+          ),
+        )
         .run().changes > 0
     )
   }

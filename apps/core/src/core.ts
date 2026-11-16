@@ -336,6 +336,8 @@ async function startLocked(
       loopback: new LoopbackService({ log, open: opts.openUrl ?? openInBrowser }),
       alerts,
       proposals,
+      // ctx.nudges (#525): the one engine, made below, read when a portal starts a nudge.
+      nudges: () => nudgeEngine,
       extraActions: [
         new AssistantActions({
           store: assistantStore,

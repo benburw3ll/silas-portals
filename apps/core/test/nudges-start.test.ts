@@ -1,0 +1,154 @@
+// A nudge started by a portal's code (#525, ADR-0033) on a fake clock: it climbs its ladder as a
+// timed run does, one run per key, only the portal's own nudges, only switched on, and quiet
+// hours and the budget hold it back. Synthetic portals, keys and times only.
+import {
+  defineEvent,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  SDK_API_VERSION,
+  type MasterNudge,
+} from '@silas/sdk'
+import { eq } from 'drizzle-orm'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
+import { stepActionFits, type NudgeSettingsPatch } from '../src/nudges/settings.ts'
+import { testApp, type TestApp } from './helpers.ts'
+
+const DAY = '2030-01-02'
+let clock = new Date(`${DAY}T09:00:00.000Z`)
+const at = (hhmm: string, day = DAY) => {
+  clock = new Date(`${day}T${hhmm}:00.000Z`)
+}
+
+const nudge = (name: string, extra: Partial<MasterNudge> = {}): MasterNudge => ({
+  name,
+  title: 'Zorb',
+  description: 'A synthetic nudge.',
+  text: 'Time to **zorb**.',
+  ...extra,
+})
+const ding = defineEvent({
+  topic: 'zorbulon.ding',
+  description: 'It dinged.',
+  payload: z.object({}),
+})
+const portal = (id: string, nudges: MasterNudge[], extra: object = {}) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name: 'Example Portal',
+      version: '0.1.0',
+      description: 'A test portal.',
+      apiVersion: SDK_API_VERSION,
+      master: defineMaster({ nudges, ...extra }),
+    }),
+    ...(id === 'zorbulon' ? { events: [ding] } : {}),
+    knows: { dailyLine: () => null },
+  })
+const zorbulon = portal(
+  'zorbulon',
+  [nudge('zorbulon.water', { resolveOn: { topic: ding.topic } }), nudge('zorbulon.stand')],
+  { learns: { memory: false, outcomes: ['zorbulon.stand'] } },
+)
+const glim = portal('glim', [nudge('glim.blink')])
+
+async function setup(settings: NudgeSettingsPatch = {}): Promise<TestApp> {
+  const t = await testApp({ plugins: [zorbulon, glim], nudges: true, now: () => clock })
+  await t.telegramStore.update({ mode: 'on', chatId: 7 })
+  await t.nudgeSettings?.update(settings, stepActionFits(t.host), clock)
+  await t.masters.update(zorbulon, {
+    nudges: { 'zorbulon.water': { on: true }, 'zorbulon.stand': { on: true } },
+  })
+  return t
+}
+const ctxOf = (t: TestApp, id = 'zorbulon') => t.host.context(id, new AbortController().signal)
+const tick = (t: TestApp) => t.nudges?.tick() ?? Promise.reject(new Error('no engine'))
+const runs = (t: TestApp) => t.db.orm.select().from(nudges).orderBy(nudges.id)
+const sent = (t: TestApp) => t.fakeTelegram.delivered
+
+beforeEach(() => {
+  at('09:00')
+})
+
+describe('ctx.nudges.start', () => {
+  it('starts a run that climbs its ladder like a timed one; the same key answers running', async () => {
+    const t = await setup()
+    const { nudges: own } = ctxOf(t)
+    expect(await own.start('zorbulon.water', 'zorb-1')).toEqual({ started: true })
+    expect(await own.start('zorbulon.water', 'zorb-1')).toEqual({
+      started: false,
+      reason: 'running',
+    })
+    await tick(t)
+    expect(sent(t)).toHaveLength(1)
+    expect(JSON.stringify(sent(t)[0])).toMatch(/Done.*Snooze.*Not today/)
+    for (const hhmm of ['09:20', '09:45']) {
+      at(hhmm)
+      await tick(t)
+    }
+    expect(sent(t)).toHaveLength(2)
+    await t.nudges?.resolveBy(ding.topic)
+    expect(await runs(t)).toMatchObject([
+      { key: 'zorb-1', day: DAY, state: 'ended', outcome: 'acted', endedBy: 'event' },
+    ])
+    // One run per key and day: a key that already ran today answers so and starts nothing.
+    expect(await own.start('zorbulon.water', 'zorb-1')).toEqual({ started: false, reason: 'ended' })
+    expect(await runs(t)).toHaveLength(1)
+  })
+
+  it("refuses another portal's nudge", async () => {
+    const t = await setup()
+    await t.masters.update(glim, { nudges: { 'glim.blink': { on: true } } })
+    await expect(ctxOf(t).nudges.start('glim.blink', 'zorb-1')).rejects.toThrow(
+      /can't start "glim.blink"/,
+    )
+    expect(await runs(t)).toEqual([])
+  })
+
+  it('answers off for a nudge the owner has off, and inserts and sends nothing', async () => {
+    const t = await setup()
+    expect(await ctxOf(t, 'glim').nudges.start('glim.blink', 'zorb-1')).toEqual({
+      started: false,
+      reason: 'off',
+    })
+    await tick(t)
+    expect(await runs(t)).toEqual([])
+    expect(sent(t)).toEqual([])
+  })
+
+  it('quiet hours and the budget hold a started run back; one held all day ends unsent', async () => {
+    const quiet = await setup({ quietHours: { start: '09:00', end: '10:00' } })
+    at('09:30')
+    expect(await ctxOf(quiet).nudges.start('zorbulon.water', 'zorb-1')).toEqual({
+      started: true,
+      held: 'quiet',
+    })
+    await tick(quiet)
+    expect(sent(quiet)).toEqual([])
+    at('10:00')
+    await tick(quiet)
+    expect(sent(quiet)).toHaveLength(1)
+
+    at('09:00')
+    const budget = await setup({ daily: 1, quietHours: null })
+    const { nudges: own } = ctxOf(budget)
+    expect(await own.start('zorbulon.water', 'zorb-1')).toEqual({ started: true })
+    await tick(budget)
+    expect(await own.start('zorbulon.stand', 'zorb-2')).toEqual({ started: true, held: 'budget' })
+    at('10:00')
+    await tick(budget)
+    expect(sent(budget)).toHaveLength(1)
+    at('00:00', '2030-01-03')
+    await tick(budget)
+    const [, held] = await runs(budget)
+    expect(held).toMatchObject({ state: 'ended', endedBy: 'window', counted: false })
+    const [tracked] = await budget.db.orm
+      .select()
+      .from(nudgeOutcomes)
+      .where(eq(nudgeOutcomes.name, 'zorbulon.stand'))
+    expect(tracked).toMatchObject({ day: DAY, held: 'budget', outcome: null, steps: 0 })
+    expect(sent(budget)).toHaveLength(1)
+  })
+})

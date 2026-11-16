@@ -344,6 +344,7 @@ export async function testApp(
     secrets,
     alerts,
     proposals,
+    ...(opts.nudges === true ? { nudges: () => nudges } : {}),
     ...(opts.blobsDir === undefined ? {} : { blobs: new BlobService({ dir: opts.blobsDir, log }) }),
     extraActions: [
       new AssistantActions({

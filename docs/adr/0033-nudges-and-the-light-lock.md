@@ -23,6 +23,7 @@ On 2026-11-16 the owner asked for a stronger step: if a goal isn't met by its ti
 ## Consequences
 
 - One engine owns every way a nudge ends, so "the room stays red" can only come from a row the job still sees, never from a lock nothing remembers.
+- Two more starts go through the timed start's own insert (#525): a portal's code starts one of its own nudges (`ctx.nudges.start(nudge, key)`), and an owner's automation starts one the owner switched on (the `nudge` action), each with the switch, `met`, quiet hours, the budget and the ladder.
 - The lights portal has to make `hue.lock` idempotent per key and `hue.unlock` safe for an unknown key, so a re-dispatch after a restart changes nothing.
 - A portal that keeps a score (the Red Light portal, #491) listens to the three core events; it never ends a lock itself. They are in `CORE_EVENT_CONTRACTS`, so any portal may listen: every portal can learn when another portal's nudge started and ended, and how long it took. That is deliberate (the score needs it), and the events carry names and times only.
 - The owner sees a nudge's name, switch, share, lock and room in `GET /v1/nudges` and `cli nudges list`, and changes the global settings with `PATCH /v1/nudges/settings` (admin).
