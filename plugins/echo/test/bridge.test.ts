@@ -2,11 +2,13 @@
 // ephemeral port (condition 12: CI runs several runners on one machine, so a fixed 5540 would
 // collide). Proves pairing only through the owner's window, a controller's switch reaching the
 // hub as one echo.switched, the hub's own change reaching the controller and not the hub's
-// events, a restart without pairing again, "Forget pairing", the port free after stop, and no
-// code, passcode or fabric id in the portal's log or on stderr. Invented names only.
+// events, a controller's label write changing no hub label (condition 2), the alert for a window a
+// controller opened (condition 6), a restart without pairing again, no window after the last
+// controller leaves (condition 4), "Forget pairing", the port free after stop, and no code,
+// passcode or fabric id in the portal's log or on stderr. Invented names only.
 import '../server/matter-env.ts'
 
-import { ControllerBehavior, Environment, ServerNode } from '@matter/main'
+import { ControllerBehavior, Environment, Seconds, ServerNode } from '@matter/main'
 import { MdnsService } from '@matter/main/protocol'
 import { QrPairingCodeCodec } from '@matter/main/types'
 import type { PluginContext, PluginLogger } from '@silas/sdk'
@@ -18,7 +20,15 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
-import { addSwitch, forgetPairing, pair, setSwitch, status, switched } from '../contract.ts'
+import {
+  addSwitch,
+  forgetPairing,
+  pair,
+  setSwitch,
+  status,
+  switched,
+  switches,
+} from '../contract.ts'
 import { echoPlugin, PAIR_STEP } from '../server/index.ts'
 import { STATE_SECRET } from '../server/schema.ts'
 import { homeFor, installSecretsStorage } from '../server/storage.ts'
@@ -44,9 +54,13 @@ const capture = (): PluginLogger => {
 /** What reached stderr (and console.warn/error) while the bridge ran. */
 const stderr: string[] = []
 
-async function waitFor(what: string, ok: () => boolean, ms = 30_000): Promise<void> {
+async function waitFor(
+  what: string,
+  ok: () => boolean | Promise<boolean>,
+  ms = 30_000,
+): Promise<void> {
   const until = Date.now() + ms
-  while (!ok()) {
+  while (!(await ok())) {
     if (Date.now() > until) throw new Error(`timed out waiting for ${what}`)
     await new Promise((r) => setTimeout(r, 25))
   }
@@ -235,6 +249,38 @@ describe('the Echo bridge and a Matter controller', () => {
     expect(switchedEvents()).toHaveLength(1)
   })
 
+  it("keeps the hub's label when a controller writes one inside Matter (condition 2)", async () => {
+    const before = switchedEvents().length
+    await client?.endpoints
+      .require(2)
+      .setStateOf('bridgedDeviceBasicInformation', { nodeLabel: 'Zorbulon' })
+    // The write reached the bridge: its saved state holds the new label.
+    await waitFor('the label in the state', () =>
+      Buffer.from(secrets.get(STATE_SECRET) ?? '', 'base64')
+        .toString('utf8')
+        .includes('Zorbulon'),
+    )
+    const listed = await call(switches, {}, home.ctx)
+    expect(listed.choices).toEqual([{ id: switchId, label: 'Switch A' }])
+    expect(switchedEvents()).toHaveLength(before)
+    expect(logged.join('\n')).not.toContain('Zorbulon')
+  })
+
+  it('alerts the owner when a controller opens a window the hub did not open, with no code (condition 6)', async () => {
+    const alerts = () =>
+      home.raised.filter((r) => r.message.text.includes('opened a pairing window'))
+    const codes = await client?.openEnhancedCommissioningWindow(Seconds(180))
+    if (codes === undefined) throw new Error('no window')
+    secretsSeen.push(codes.manualPairingCode, codes.qrPairingCode)
+    await waitFor('the window alert', () => alerts().length > 0)
+    expect(windowOpen()).toBe(true)
+    expect((await call(status, {}, home.ctx)).pairing).toBeUndefined()
+    for (const r of alerts()) {
+      expect(r.alert).toBe('echo.watch')
+      expect(r.message.text).not.toContain(codes.manualPairingCode)
+    }
+  })
+
   it('stops, frees its port, and comes back paired from the same secrets', async () => {
     await handle?.stop()
     handle = undefined
@@ -256,6 +302,21 @@ describe('the Echo bridge and a Matter controller', () => {
     await waitFor('a second echo.switched', () => switchedEvents().length === 2, 60_000)
     expect(controller?.peers.commissioned.length).toBe(1)
   }, 90_000)
+
+  it('keeps the window closed after the last controller leaves (condition 4)', async () => {
+    await client?.decommission()
+    client = undefined
+    await waitFor(
+      'no controller on the bridge',
+      async () => (await call(status, {}, home.ctx)).controllers === 0,
+    )
+    // matter.js would open a window by itself here; give it time to try.
+    await new Promise((r) => setTimeout(r, 2_000))
+    const now = await call(status, {}, home.ctx)
+    expect(now).toMatchObject({ state: 'needs-setup', controllers: 0 })
+    expect(now.pairing).toBeUndefined()
+    expect(windowOpen()).toBe(false)
+  }, 30_000)
 
   it('forgets the pairing: the state goes, and status is needs-setup again with no window', async () => {
     const stored = secrets.get(STATE_SECRET)
