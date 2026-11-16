@@ -128,7 +128,11 @@ describe('the Echo portal without its bridge', () => {
       'echo.setSwitch',
       'echo.switches',
     ])
-    expect(manifest.devOnly).toBe(true)
+  })
+
+  it('is off in every home until the owner switches it on, and no longer dev only', () => {
+    expect(manifest.devOnly).toBeUndefined()
+    expect(manifest.offByDefault).toBe(true)
   })
 
   it('loads no matter.js until the service starts (condition 1)', () => {

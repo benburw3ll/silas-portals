@@ -1,12 +1,14 @@
 // Portals switch on and off per home (#201): an off portal runs nothing and answers plainly, its
-// data stays for when it's back, a devOnly one is switched on for one home only, and a switch
-// made while core runs restarts it. Temp homes, the fake AI and a fake Telegram client only.
+// data stays for when it's back, a devOnly one is switched on for one home only, an offByDefault
+// one is off until switched on (dev homes too), and a switch made while core runs restarts it.
+// Temp homes, the fake AI and a fake Telegram client only.
 import type { PluginDef } from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
 import { listPlugins, switchPlugins } from '../src/ops/plugins.ts'
 import { resolvePaths } from '../src/paths.ts'
+import { portalStates } from '../src/plugins/switches.ts'
 import type { TgUpdate } from '../src/telegram/client.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
@@ -183,6 +185,23 @@ describe('portal switches', () => {
     })
     const inB = await start(b, [examplePlugin])
     expect(inB.core.plugins.registry.plugins).toEqual([])
+  })
+
+  it('an offByDefault portal is off until switched on, with and without SILAS_DEV_PLUGINS', () => {
+    const quiet: PluginDef = {
+      ...examplePlugin,
+      manifest: { ...examplePlugin.manifest, devOnly: false, offByDefault: true },
+    }
+    for (const devPlugins of [false, true]) {
+      expect(portalStates([quiet], new Map(), devPlugins)).toMatchObject([
+        { id: 'example', on: false, chosen: null },
+      ])
+      expect(portalStates([quiet], new Map([['example', true]]), devPlugins)).toMatchObject([
+        { id: 'example', on: true, chosen: true },
+      ])
+    }
+    // devOnly's own dev rule is unchanged.
+    expect(portalStates([examplePlugin], new Map(), true)).toMatchObject([{ on: true }])
   })
 
   it('a switch made while core runs restarts it once it settles, and switching back none', async () => {

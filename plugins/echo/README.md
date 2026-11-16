@@ -2,7 +2,7 @@
 
 A Matter bridge on the home network that an Echo (or any Matter controller) pairs with once, and named switches the owner's voice turns on and off (ADR-0034). Each change a controller makes is an event an automation can start from; nothing else of the hub is reachable from Matter. No AI runs in it.
 
-The portal ships `devOnly`: it stays off until the owner switches it on for the home, and only that switch starts the bridge (never a dev default), until every condition of `docs/security/echo-bridge.md` holds.
+Every condition of `docs/security/echo-bridge.md` holds (#539). The portal is `offByDefault`: off in every home, dev ones included, until the owner switches it on, and only that switch starts the bridge.
 
 ## What it listens on
 
