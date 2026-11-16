@@ -148,9 +148,10 @@ export class NudgeEngine {
   }
 
   /** `core.auditTrim`: the tracked runs (#146) past their 400 days go. */
-  trimOutcomes(): Promise<number> {
+  // Async, so a failed delete is a rejection core.auditTrim settles beside the other prunes.
+  async trimOutcomes(): Promise<number> {
     const today = dayKey(this.#now(), this.#timeZone())
-    return Promise.resolve(this.#db.orm.transaction((tx) => this.#tracking.trim(tx, today)))
+    return await Promise.resolve(this.#db.orm.transaction((tx) => this.#tracking.trim(tx, today)))
   }
 
   // A tracking write (#146) in a savepoint of `tx`, or its own transaction: one that fails is

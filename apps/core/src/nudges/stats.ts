@@ -23,7 +23,7 @@ export const NudgeStat = z.object({
   outcomes: Counts,
   held: z.object(Object.fromEntries(NUDGE_HOLDS.map((h) => [h, count]))),
   medianSecondsToAct: z.number().nullable(),
-  /** Runs whose lock action answered: their locked seconds in all, and the median. */
+  /** Ended runs whose lock action answered: their locked seconds in all, and the median. */
   locked: z.object({ runs: count, seconds: count, medianSeconds: z.number().nullable() }),
   /** Outcomes by weekday ("Mon" to "Sun") and by the hour of the first send ("00" to "23"). */
   byWeekday: z.record(z.string(), Counts),
@@ -105,7 +105,9 @@ export class NudgeStatsReader {
         const hour = (byHour[String(r.hour).padStart(2, '0')] ??= zero())
         hour[r.outcome] = (hour[r.outcome] ?? 0) + 1
       }
-      const locks = mine.filter((r) => r.lockedAt !== null).map((r) => r.lockedSeconds ?? 0)
+      // Only ended runs: an open one's room is still locked, its seconds not yet counted.
+      const ended = mine.filter((r) => r.outcome !== null || r.held !== null)
+      const locks = ended.filter((r) => r.lockedAt !== null).map((r) => r.lockedSeconds ?? 0)
       const acts = mine.flatMap((r) =>
         r.outcome === 'acted' && r.seconds !== null ? [r.seconds] : [],
       )

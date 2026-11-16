@@ -17,7 +17,6 @@ import { z } from 'zod'
 import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
 import { coreJobs } from '../src/jobs/core-jobs.ts'
 import { stepActionFits, type NudgeSettingsPatch } from '../src/nudges/settings.ts'
-import { hourOf } from '../src/nudges/tracking.ts'
 import { fakeLights } from '../../../plugins/example/server/lights.ts'
 import { examplePlugin, silentLogger, testApp, type TestApp } from './helpers.ts'
 
@@ -225,14 +224,20 @@ describe('outcomes', () => {
   })
   it('runs time to act from the first send, not the start, in the owner’s hour', async () => {
     const t = await setup()
-    await on(t, 'later')
+    // Three hours ahead of the clock's UTC: 09:00 on the clock is 12:00 for the owner.
+    await t.profile.update({ timeZone: 'Etc/GMT-3' })
+    await on(t, 'later', '12:00')
     await tick(t)
     at('09:30')
     await tick(t)
     at('09:40')
     await press(t, 'zorbtrack.later', 'done')
-    expect(await outcome(t, 'zorbtrack.later')).toMatchObject({ outcome: 'acted', seconds: 600 })
-    expect(hourOf(new Date(`${DAY}T09:30:00.000Z`), 'Etc/GMT-3')).toBe(12)
+    expect(await outcome(t, 'zorbtrack.later')).toMatchObject({
+      outcome: 'acted',
+      seconds: 600,
+      hour: 12,
+      firstSentAt: `${DAY}T09:30:00.000Z`,
+    })
   })
 })
 
