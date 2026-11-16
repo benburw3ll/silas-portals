@@ -4,6 +4,7 @@ import {
   ActionError,
   defineAction,
   defineManifest,
+  defineMaster,
   definePlugin,
   implement,
   SDK_API_VERSION,
@@ -35,6 +36,7 @@ const manifest = (id: string, uses: string[]) =>
     description: 'test',
     apiVersion: SDK_API_VERSION,
     uses,
+    master: defineMaster({}),
   })
 
 const question = { maxTokens: 50, messages: [{ role: 'user' as const, content: 'hi' }] }
@@ -267,6 +269,42 @@ describe('/v1/actions and /v1/audit with uses (#157)', () => {
       await api('/actions/alpha.relay', widget, relay('beta.save', { n: 1 }))
       const audit = (await (await api('/audit?limit=5', admin)).json()) as { rows: AuditRow[] }
       expect(audit.rows).toMatchObject([{ action: 'beta.save', outcome: 'ok', callerId: 'alpha' }])
+    } finally {
+      await core.stop('test done')
+      await home.cleanup()
+    }
+  })
+
+  it("refuses a used action the owner set to Never, and leaves a portal's own widget be (#565)", async () => {
+    const home = await tempHome()
+    const admin = randomToken()
+    const core = await startCore(testConfig(home.home, { bootstrapToken: admin }), {
+      stdout: false,
+      plugins: [alpha, beta, gamma],
+    })
+    const alphaWidget = randomToken()
+    const betaWidget = randomToken()
+    core.tokens.addEphemeral(alphaWidget, 'widget', ['plugin:alpha'])
+    core.tokens.addEphemeral(betaWidget, 'widget', ['plugin:beta'])
+    const api = (path: string, token: string, body: object, method = 'POST') =>
+      fetch(`http://127.0.0.1:${String(core.port)}/v1${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const setMay = async (may: string) => {
+      const res = await api('/masters/beta', admin, { may: { 'beta.save': may } }, 'PATCH')
+      expect(res.status).toBe(200)
+    }
+    try {
+      await setMay('never')
+      const refused = await api('/actions/beta.save', alphaWidget, { n: 1 })
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toMatchObject({ error: 'not_allowed' })
+      // The owner's own portal widget is the owner's hub: its own Never action still runs.
+      expect((await api('/actions/beta.save', betaWidget, { n: 1 })).status).toBe(200)
+      await setMay('ask')
+      expect((await api('/actions/beta.save', alphaWidget, { n: 1 })).status).toBe(200)
     } finally {
       await core.stop('test done')
       await home.cleanup()
