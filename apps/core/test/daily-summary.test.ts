@@ -130,7 +130,8 @@ describe('the nightly job', () => {
       { plugin: 'failing', err: 'Error' },
       expect.objectContaining({ plugin: 'late' }),
     ])
-    expect(info.mock.calls[0]?.[0]).toMatchObject({ day: '2030-03-03', lines: 1, of: 3 })
+    // Three portals, and core's own nudges line (#146), which has nothing that day.
+    expect(info.mock.calls[0]?.[0]).toMatchObject({ day: '2030-03-03', lines: 1, of: 4 })
     expect(JSON.stringify([warn.mock.calls, info.mock.calls])).not.toMatch(/private|All good/)
   })
 })

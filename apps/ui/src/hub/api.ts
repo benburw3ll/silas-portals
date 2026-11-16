@@ -406,6 +406,18 @@ export const NudgeSettings = z.object({
 export type NudgeSettings = z.output<typeof NudgeSettings>
 export const NudgesView = z.object({ nudges: z.array(NudgeView), settings: NudgeSettings })
 
+/** Each tracked nudge's counts (GET /v1/nudges/stats, admins only, #146): the card's line. */
+export const NudgeStatsView = z.object({
+  nudges: z.array(
+    z.object({
+      name: z.string(),
+      outcomes: z.record(z.string(), z.number()),
+      held: z.record(z.string(), z.number()),
+    }),
+  ),
+})
+export type NudgeStatsView = z.output<typeof NudgeStatsView>
+
 /** What the release-all action answers through POST /v1/actions/<name> (#490). */
 export const ReleasedOutput = z.object({ output: z.object({ released: z.number() }) })
 
