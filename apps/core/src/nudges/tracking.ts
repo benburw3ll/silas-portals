@@ -4,10 +4,11 @@
 // or its release. A start held by quiet hours or the budget is one row a day, which the run takes
 // over if it starts later. Names, days, hours, counts and seconds: never text, a key or a room.
 import type { PluginDef } from '@silas/sdk'
-import { and, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, lt, sql } from 'drizzle-orm'
 import type { NodeSQLiteDatabase } from 'drizzle-orm/node-sqlite'
 import { nudgeOutcomes, type NUDGE_HOLDS, type NUDGE_RESULTS } from '../db/schema/core.ts'
 import type { nudges } from '../db/schema/core.ts'
+import { addDays } from '../time.ts'
 
 /** A write inside one of the engine's transactions. */
 export type Tx = Parameters<Parameters<NodeSQLiteDatabase['transaction']>[0]>[0]
@@ -24,6 +25,9 @@ export const hourOf = (at: Date, timeZone: string): number =>
   Number(
     new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(at),
   )
+
+/** Rows are kept this many days, then pruned by `core.auditTrim`. */
+export const OUTCOME_KEEP_DAYS = 400
 
 /** What a run's end recorded: its outcome, or why it was held. */
 type Recorded = Pick<typeof nudgeOutcomes.$inferSelect, 'outcome' | 'held' | 'steps' | 'snoozes'>
@@ -185,5 +189,11 @@ export class NudgeTracking {
     }
     tx.update(nudgeOutcomes).set(values).where(eq(nudgeOutcomes.id, row.id)).run()
     return { outcome: result, held, steps, snoozes }
+  }
+
+  /** `core.auditTrim`: drops the rows of days more than OUTCOME_KEEP_DAYS before `today`. */
+  trim(tx: Tx, today: string): number {
+    const before = addDays(today, -OUTCOME_KEEP_DAYS)
+    return Number(tx.delete(nudgeOutcomes).where(lt(nudgeOutcomes.day, before)).run().changes)
   }
 }

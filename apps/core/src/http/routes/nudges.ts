@@ -14,8 +14,9 @@ import {
   type NudgeSettings,
   type NudgeSettingsStore,
 } from '../../nudges/settings.ts'
+import { NudgeStatsReader, StatsRangeError } from '../../nudges/stats.ts'
 import type { PluginHost } from '../../plugins/host.ts'
-import { addDays, dayKey } from '../../time.ts'
+import { addDays, dayKey, isDayKey } from '../../time.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
 /** One nudge as the hub and `cli nudges list` see it (#145). Ids and switches, never its text. */
@@ -133,6 +134,8 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
  * token whose manifest listens to `core.nudgeStarted` gets the glance only (NudgeGlance), so its
  * widget can name which portals hold a lock; any other token is refused. Each nudge's own
  * switch, share, lock and room are its portal master's values (PATCH /v1/masters/<id>).
+ * GET /stats?from&to (admins only, #146) answers the tracked runs' counts and medians, by default
+ * for the last 30 days: a portal's token gets 403 there, never a reduced view.
  */
 export function nudgeRoutes(
   deps: NudgesDeps & { settings: NudgeSettingsStore; host: Pick<PluginHost, 'action'> },
@@ -162,6 +165,21 @@ export function nudgeRoutes(
       nextStart: v.nextStart,
     }))
     return c.json({ nudges: glance })
+  })
+
+  r.get('/stats', requireScope(ADMIN), async (c) => {
+    const stats = new NudgeStatsReader(deps)
+    const to = c.req.query('to') ?? stats.today()
+    // A `to` that isn't a day is refused by range(), with the default `from` too.
+    const from = c.req.query('from') ?? (isDayKey(to) ? addDays(to, -29) : to)
+    try {
+      return c.json(await stats.range(from, to))
+    } catch (err) {
+      if (err instanceof StatsRangeError) {
+        return c.json({ error: 'invalid_range', message: err.message }, 400)
+      }
+      throw err
+    }
   })
 
   r.patch('/settings', requireScope(ADMIN), async (c) => {
