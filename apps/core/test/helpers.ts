@@ -430,6 +430,14 @@ export async function testApp(
   const layout = new LayoutStore(db)
   // One for the bot and the command bar, as core builds it (#504).
   const commands = new PluginCommands(host, log)
+  // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
+  const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
+  const findings = new FindingsStore({
+    db,
+    blobs: new BlobService({ dir: findingBlobs, log }).forCore(),
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const telegram = createTelegram({
     config: testConfig('/nowhere'),
     db,
@@ -447,14 +455,7 @@ export async function testApp(
     confirms,
     ...(opts.now === undefined ? {} : { now: opts.now }),
     ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
-  })
-  // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
-  const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
-  const findings = new FindingsStore({
-    db,
-    blobs: new BlobService({ dir: findingBlobs, log }).forCore(),
-    log,
-    ...(opts.now === undefined ? {} : { now: opts.now }),
+    findings,
   })
   const app = createApp({
     log,

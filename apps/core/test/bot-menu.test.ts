@@ -13,7 +13,7 @@ import { TelegramStore } from '../src/telegram/store.ts'
 import { examplePlugin, tempHome, testConfig } from './helpers.ts'
 
 const CHAT = 4242
-const CORE_MENU = ['ask', 'think', 'rules', 'day', 'automations', 'reset', 'help']
+const CORE_MENU = ['ask', 'think', 'rules', 'day', 'automations', 'finding', 'reset', 'help']
 
 /** The example portal, as one that isn't devOnly: on until the owner switches it off. */
 const regular: PluginDef = {

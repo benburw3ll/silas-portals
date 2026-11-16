@@ -23,6 +23,7 @@ const CORE_MENU: readonly BotCommand[] = [
   { command: 'rules', description: 'The rules I follow' },
   { command: 'day', description: 'How a day went: a line from each portal' },
   { command: 'automations', description: 'Your automations: see and switch them' },
+  { command: 'finding', description: 'Save a finding about the app' },
   { command: 'reset', description: 'Clear our conversation memory' },
   { command: 'help', description: 'What I can do' },
 ]

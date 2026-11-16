@@ -111,8 +111,8 @@ describe('/v1/layout', () => {
       defaultClusters: expect.objectContaining({ hue: 'home', usage: 'mind' }) as object,
       compact: { default: 'on', widgets: {} },
       scene: expect.objectContaining({ mode: 'windows' }) as object,
-      hotkeys: { bar: 'Super+Shift+Space' },
-      hotkeyStatus: { bar: null, toggle: null, updatedAt: null },
+      hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
+      hotkeyStatus: { bar: null, toggle: null, finding: null, updatedAt: null },
     })
   })
 
@@ -471,7 +471,7 @@ describe('/v1/layout/hotkeys (#504)', () => {
       token: t.admin,
       body: { bar: 'Ctrl+Alt+K' },
     })
-    expect(await res.json()).toEqual({ hotkeys: { bar: 'Ctrl+Alt+K' } })
+    expect(await res.json()).toEqual({ hotkeys: { bar: 'Ctrl+Alt+K', finding: 'Super+Shift+F' } })
     expect(await read()).toMatchObject({
       hotkeys: { bar: 'Ctrl+Alt+K' },
       hotkeyStatus: { bar: null, toggle: 'ok' },
@@ -486,5 +486,38 @@ describe('/v1/layout/hotkeys (#504)', () => {
     expect(
       (await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: bad })).status,
     ).toBe(400)
+  })
+
+  it('saves the finding box keys (#505), forgets only its report, and refuses the bar keys', async () => {
+    const t = await testApp()
+    const patch = async (body: unknown) =>
+      await t.call('PATCH', '/v1/layout/hotkeys', { token: t.admin, body })
+    const status = async () =>
+      (
+        (await (await t.call('GET', '/v1/layout', { token: t.admin })).json()) as {
+          hotkeyStatus: unknown
+        }
+      ).hotkeyStatus
+    // A shell from before the finding box reports no finding: it reads as unknown.
+    const old = { bar: 'ok', toggle: 'ok' }
+    expect(
+      (await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: old })).status,
+    ).toBe(200)
+    expect(await status()).toMatchObject({ finding: null })
+    const report = { bar: 'ok', toggle: 'ok', finding: 'taken' }
+    await t.call('PUT', '/v1/layout/hotkeys/status', { token: t.admin, body: report })
+    expect(await status()).toMatchObject(report)
+
+    // The bar's keys however written, the widgets' own toggle, or no Super, Ctrl or Alt.
+    for (const finding of ['super+shift+space', 'Shift+Super+Space', 'Super+Shift+W', 'Shift+F']) {
+      expect((await patch({ finding })).status, finding).toBe(400)
+    }
+    expect((await patch({ bar: 'Ctrl+Alt+KeyF', finding: 'Control+Alt+F' })).status).toBe(400)
+    expect((await patch({ bar: 'Shift+Super+KeyW' })).status).toBe(400)
+    const res = await patch({ finding: 'Ctrl+Alt+F' })
+    expect(await res.json()).toEqual({
+      hotkeys: { bar: 'Super+Shift+Space', finding: 'Ctrl+Alt+F' },
+    })
+    expect(await status()).toMatchObject({ bar: 'ok', toggle: 'ok', finding: null })
   })
 })

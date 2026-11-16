@@ -24,6 +24,7 @@ import {
   Focus,
   FocusOpen,
   Gate,
+  hotkeyChord,
   HotkeyKeys,
   type Hotkeys,
   HotkeysPatch,
@@ -31,6 +32,7 @@ import {
   HotkeyState,
   type HotkeyStatus,
   Key,
+  TOGGLE_KEYS,
   MAX_WIDGETS,
   Monitors,
   MonitorsReport,
@@ -215,6 +217,7 @@ const readFocus = (raw: unknown): Focus => ({
 // The hotkeys (#504), field by field too: a key a later build adds reads as its default here.
 const readHotkeys = (raw: unknown): Hotkeys => ({
   bar: field(HotkeyKeys, fields(raw).bar, DEFAULT_HOTKEYS.bar),
+  finding: field(HotkeyKeys, fields(raw).finding, DEFAULT_HOTKEYS.finding),
 })
 
 const readHotkeyStatus = (raw: unknown): HotkeyStatus => {
@@ -222,6 +225,7 @@ const readHotkeyStatus = (raw: unknown): HotkeyStatus => {
   return {
     bar: field(HotkeyState.nullable(), row.bar, null),
     toggle: field(HotkeyState.nullable(), row.toggle, null),
+    finding: field(HotkeyState.nullable(), row.finding, null),
     updatedAt: field(z.string().nullable(), row.updatedAt, null),
   }
 }
@@ -520,7 +524,7 @@ export class LayoutStore {
     })
   }
 
-  /** The command bar's keys (#504); Super+Shift+Space until the owner picks others. */
+  /** The command bar's keys (#504) and the finding box's (#505), each its default until changed. */
   hotkeys(): Promise<Hotkeys> {
     return this.#run((tx) => readHotkeys(readSync(tx, 'hotkeys')))
   }
@@ -531,19 +535,34 @@ export class LayoutStore {
   }
 
   /**
-   * Merges the keys given into the saved ones, refusing what the shell couldn't parse. New keys
-   * for the bar make its last report unknown, in the same transaction, until the shell reports.
+   * Merges the keys given into the saved ones, refusing what the shell couldn't parse and the same
+   * keys for both. New keys for one make its last report unknown, in the same transaction, until
+   * the shell reports.
    */
   setHotkeys(patch: unknown, at = new Date()): Promise<Hotkeys> {
     return this.#run((tx) => {
       const p = check(HotkeysPatch, patch)
       const current = readHotkeys(readSync(tx, 'hotkeys'))
-      const value: Hotkeys = { bar: p.bar ?? current.bar }
+      const value: Hotkeys = { bar: p.bar ?? current.bar, finding: p.finding ?? current.finding }
+      const chords = [hotkeyChord(value.bar), hotkeyChord(value.finding)]
+      if (chords[0] === chords[1]) {
+        throw new LayoutError('The command bar and the finding box need different keys.')
+      }
+      if (chords.includes(hotkeyChord(TOGGLE_KEYS))) {
+        throw new LayoutError(TOGGLE_KEYS + ' shows and hides the widgets: pick other keys.')
+      }
       const updatedAt = at.toISOString()
       writeSync(tx, 'hotkeys', value, updatedAt)
-      if (value.bar !== current.bar) {
+      const bar = value.bar !== current.bar
+      const finding = value.finding !== current.finding
+      if (bar || finding) {
         const status = readHotkeyStatus(readSync(tx, 'hotkeys.status'))
-        writeSync(tx, 'hotkeys.status', { ...status, bar: null }, updatedAt)
+        const forgot = {
+          ...status,
+          ...(bar ? { bar: null } : {}),
+          ...(finding ? { finding: null } : {}),
+        }
+        writeSync(tx, 'hotkeys.status', forgot, updatedAt)
       }
       return value
     })
@@ -552,7 +571,8 @@ export class LayoutStore {
   /** The shell's report: whether each hotkey registered, or another app holds it. */
   setHotkeyStatus(report: unknown, at = new Date()): Promise<HotkeyStatus> {
     return this.#run((tx) => {
-      const value = { ...check(HotkeysReport, report), updatedAt: at.toISOString() }
+      const r = check(HotkeysReport, report)
+      const value = { ...r, finding: r.finding ?? null, updatedAt: at.toISOString() }
       writeSync(tx, 'hotkeys.status', value, value.updatedAt)
       return value
     })

@@ -22,6 +22,7 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { automationsCommand } from './ops/automations.ts'
+import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import {
   formatNudge,
@@ -134,6 +135,11 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   nudges stats [--from YYYY-MM-DD] [--to YYYY-MM-DD]
                                        Each tracked nudge's outcomes, held days, time to act and
                                        locked time, from its tracked runs (the last 30 days).
+  findings list                        The findings saved from the hotkey or Telegram, newest
+                                       first: id, time, where from and the first 60 characters.
+  findings export <folder>             Write them as findings-<date>.md, with the captures in
+                                       captures\\, into a folder you name outside the data home.
+                                       Deletes nothing.
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
@@ -403,6 +409,20 @@ async function run(args: readonly string[]): Promise<number> {
   }
 
   if (command === 'automations') return await automationsCommand(config, sub, rest)
+  if (command === 'findings' && sub === 'list' && rest.length === 0) {
+    const { findings, timeZone } = await listFindings(config)
+    if (findings.length === 0) console.log('No findings yet.')
+    for (const f of findings) console.log(formatFinding(f, timeZone))
+    return 0
+  }
+  if (command === 'findings' && sub === 'export' && rest.length === 1 && rest[0] !== undefined) {
+    const r = await exportFindings(config, rest[0])
+    const lost = r.missing === 0 ? '' : `; ${String(r.missing)} captures were missing`
+    console.log(
+      `${String(r.findings)} findings and ${String(r.captures)} captures written to ${r.file}${lost}`,
+    )
+    return 0
+  }
   if (command === 'nudges' && sub === 'list' && rest.length === 0) {
     const views = await listNudges(config)
     if (views.length === 0) console.log('No portal has a nudge.')
