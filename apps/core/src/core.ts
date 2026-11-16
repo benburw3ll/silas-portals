@@ -191,6 +191,7 @@ async function startLocked(
   let audit: CallAudit
   let automations: AutomationEngine
   let nudgeEngine: NudgeEngine
+  const nudgeSettings = new NudgeSettingsStore(db)
   let proposals: ProposalService
   let confirms: ConfirmService
   let telegramStore: TelegramStore
@@ -358,7 +359,7 @@ async function startLocked(
       defs: nudgeDefs,
       bus,
       masters,
-      settings: new NudgeSettingsStore(db),
+      settings: nudgeSettings,
       timeZone,
       log,
     })
@@ -492,6 +493,7 @@ async function startLocked(
     telegram,
     alerts,
     masters,
+    nudges: { settings: nudgeSettings, db, timeZone: () => profile.timeZone() },
     daily,
     audit,
     automations,

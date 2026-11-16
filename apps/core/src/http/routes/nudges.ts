@@ -1,0 +1,181 @@
+import { hasLockStep, type PluginDef } from '@silas/sdk'
+import { and, eq } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { inQuietHours } from '../../alerts/delivery.ts'
+import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import type { Db } from '../../db/client.ts'
+import { nudges } from '../../db/schema/core.ts'
+import { NUDGE_STARTED } from '../../events/core-events.ts'
+import { nudgeOff, wantsOf, type MasterStore } from '../../masters/masters.ts'
+import { declaredNudges } from '../../nudges/engine.ts'
+import {
+  NudgeSettingError,
+  stepActionFits,
+  type NudgeSettings,
+  type NudgeSettingsStore,
+} from '../../nudges/settings.ts'
+import type { PluginHost } from '../../plugins/host.ts'
+import { addDays, dayKey } from '../../time.ts'
+import { requireScope, type AuthVariables } from '../middleware/auth.ts'
+
+/** One nudge as the hub and `cli nudges list` see it (#145). Ids and switches, never its text. */
+export interface NudgeView {
+  name: string
+  title: string
+  portal: string
+  on: boolean
+  share: number | null
+  lock: { on: boolean; room: string | null }
+  /** Whether its ladder has a lock step. */
+  lockStep: boolean
+  /** When it next starts by its want's time, in the owner's day and time; null with no time set. */
+  next: { day: string; time: string } | null
+  /** The same, as an instant; null when it has no want time or is off. */
+  nextStart: string | null
+}
+
+/**
+ * One nudge as a portal that listens to the nudge events sees it (the Red Light widget, #491):
+ * its portal by glyph and display name, whether a lock is on, its next start. Nothing else.
+ */
+export interface NudgeGlance {
+  name: string
+  portal: string
+  glyph: string
+  title: string
+  lock: boolean
+  nextStart: string | null
+}
+
+export interface NudgesDeps {
+  db: Db
+  plugins: () => readonly PluginDef[]
+  masters: Pick<MasterStore, 'refresh' | 'values'>
+  timeZone: () => string
+  now?: () => Date
+}
+
+const clocks = new Map<string, Intl.DateTimeFormat>()
+/** "HH:MM" of `at` in `timeZone`. */
+function clockOf(at: Date, timeZone: string): string {
+  let f = clocks.get(timeZone)
+  if (f === undefined) {
+    f = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    clocks.set(timeZone, f)
+  }
+  return f.format(at)
+}
+
+/** The instant whose day and time in `timeZone` are `day` and `time`. */
+function zoned(day: string, time: string, timeZone: string): Date {
+  const want = Date.parse(`${day}T${time}:00.000Z`)
+  let t = want
+  for (let i = 0; i < 2; i++) {
+    const at = new Date(t)
+    t += want - Date.parse(`${dayKey(at, timeZone)}T${clockOf(at, timeZone)}:00.000Z`)
+  }
+  return new Date(t)
+}
+
+/** Every running portal's nudges with the owner's values and their next start. */
+export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
+  await deps.masters.refresh()
+  const now = deps.now?.() ?? new Date()
+  const tz = deps.timeZone()
+  const today = dayKey(now, tz)
+  const views: NudgeView[] = []
+  for (const { nudge, plugin } of declaredNudges(deps.plugins()).values()) {
+    const portal = plugin.manifest.id
+    const values = deps.masters.values(portal)
+    const v = values.nudges[nudge.name] ?? nudgeOff()
+    const want =
+      nudge.startAt === undefined
+        ? undefined
+        : wantsOf(plugin.manifest.master, values)[nudge.startAt.want]
+    let next: NudgeView['next'] = null
+    if (typeof want === 'string') {
+      const [seen] = await deps.db.orm
+        .select({ id: nudges.id })
+        .from(nudges)
+        .where(and(eq(nudges.name, nudge.name), eq(nudges.day, today)))
+      // Past its time today ("quiet" from the want's time to midnight), or already run: tomorrow.
+      const past = want !== '00:00' && inQuietHours({ start: want, end: '00:00' }, now, tz)
+      next = { day: seen !== undefined || past ? addDays(today, 1) : today, time: want }
+    }
+    views.push({
+      name: nudge.name,
+      title: nudge.title,
+      portal,
+      on: v.on,
+      share: v.share,
+      lock: v.lock,
+      lockStep: hasLockStep(nudge),
+      next,
+      nextStart: next === null || !v.on ? null : zoned(next.day, next.time, tz).toISOString(),
+    })
+  }
+  return views
+}
+
+/**
+ * /v1/nudges (#145, ADR-0033). An admin gets each nudge with its switch, share, lock, room and
+ * next start, and the nudge settings; PATCH /settings (admins) changes the settings. A portal's
+ * token whose manifest listens to `core.nudgeStarted` gets the glance only (NudgeGlance), so its
+ * widget can name which portals hold a lock; any other token is refused. Each nudge's own
+ * switch, share, lock and room are its portal master's values (PATCH /v1/masters/<id>).
+ */
+export function nudgeRoutes(
+  deps: NudgesDeps & { settings: NudgeSettingsStore; host: Pick<PluginHost, 'action'> },
+): Hono<{ Variables: AuthVariables }> {
+  const r = new Hono<{ Variables: AuthVariables }>()
+
+  r.get('/', async (c) => {
+    const { scopes } = c.get('auth')
+    if (hasScope(scopes, ADMIN)) {
+      const settings: NudgeSettings = await deps.settings.get()
+      return c.json({ nudges: await nudgeViews(deps), settings })
+    }
+    const plugins = deps.plugins()
+    const listening = plugins.some(
+      (p) =>
+        (p.manifest.listens ?? []).includes(NUDGE_STARTED.topic) &&
+        hasScope(scopes, pluginScope(p.manifest.id)),
+    )
+    if (!listening) return c.json({ error: 'forbidden', scope: ADMIN }, 403)
+    const byId = new Map(plugins.map((p) => [p.manifest.id, p.manifest]))
+    const glance: NudgeGlance[] = (await nudgeViews(deps)).map((v) => ({
+      name: v.name,
+      portal: v.portal,
+      glyph: byId.get(v.portal)?.scene?.glyph ?? 'generic',
+      title: byId.get(v.portal)?.name ?? v.portal,
+      lock: v.on && v.lock.on && v.lockStep,
+      nextStart: v.nextStart,
+    }))
+    return c.json({ nudges: glance })
+  })
+
+  r.patch('/settings', requireScope(ADMIN), async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    try {
+      const now = deps.now?.() ?? new Date()
+      return c.json(await deps.settings.update(body, stepActionFits(deps.host), now))
+    } catch (err) {
+      if (err instanceof NudgeSettingError) {
+        return c.json({ error: 'invalid_value', message: err.message }, 400)
+      }
+      throw err
+    }
+  })
+
+  return r
+}

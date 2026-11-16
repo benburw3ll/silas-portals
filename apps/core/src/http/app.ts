@@ -21,6 +21,9 @@ import { actionRoutes } from './routes/actions.ts'
 import { aiRoutes } from './routes/ai.ts'
 import { alertRoutes } from './routes/alerts.ts'
 import { masterRoutes } from './routes/masters.ts'
+import { nudgeRoutes } from './routes/nudges.ts'
+import type { NudgeSettingsStore } from '../nudges/settings.ts'
+import type { Db } from '../db/client.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import type { CallAudit } from '../plugins/audit.ts'
 import { assistantRoutes } from './routes/assistant.ts'
@@ -63,6 +66,8 @@ export interface AppDeps {
   layout: LayoutStore
   /** The owner's values for the portal masters (ADR-0025); without it, no /v1/masters. */
   masters?: MasterStore
+  /** The nudge settings and what the view reads (#145); with `masters`, /v1/nudges. */
+  nudges?: { settings: NudgeSettingsStore; db: Db; timeZone: () => string; now?: () => Date }
   /** The daily summary (#108); without it, no /v1/daily. */
   daily?: DailySummary
   /** The call audit (#157); without it, no /v1/audit. */
@@ -195,6 +200,17 @@ export function createApp(deps: AppDeps): Hono {
         },
       }),
     )
+    if (deps.nudges !== undefined) {
+      v1.route(
+        '/nudges',
+        nudgeRoutes({
+          ...deps.nudges,
+          plugins: () => deps.host.registry.plugins,
+          masters,
+          host: deps.host,
+        }),
+      )
+    }
   }
   app.route('/v1', v1)
   // The UI's pages and files, for every GET outside /v1, without a token (ui.ts).

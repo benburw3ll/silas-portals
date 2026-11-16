@@ -1,0 +1,131 @@
+// The nudges' views (#145): GET /v1/nudges, PATCH /v1/nudges/settings and `cli nudges`. The
+// example's dev-only nudge and stand-in lights; synthetic rooms and times only.
+import { defineManifest, definePlugin, SDK_API_VERSION } from '@silas/sdk'
+import { afterEach, describe, expect, it } from 'vitest'
+import { startCore } from '../src/core.ts'
+import { formatNudge, listNudges, switchNudge } from '../src/ops/nudges.ts'
+import { examplePlugin, tempHome, testApp, testConfig } from './helpers.ts'
+
+const clock = new Date('2030-01-02T09:00:00.000Z')
+
+/** A portal that keeps a score: it listens to the nudge events, so its widget may glance. */
+const scorer = definePlugin({
+  manifest: defineManifest({
+    id: 'zorbscore',
+    name: 'Zorbscore',
+    version: '0.1.0',
+    description: 'A test portal that keeps a score.',
+    apiVersion: SDK_API_VERSION,
+    listens: ['core.nudgeStarted'],
+  }),
+})
+
+describe('/v1/nudges', () => {
+  it('gives a listening portal the glance only, and refuses any other portal', async () => {
+    const t = await testApp({ plugins: [examplePlugin, scorer], nudges: true, now: () => clock })
+    await t.masters.update(examplePlugin, {
+      wants: { noteBy: '10:00' },
+      nudges: { 'example.noteDue': { on: true, lock: { on: true, room: 'room-1' } } },
+    })
+    const token = async (id: string) =>
+      (await t.tokens.create(`widget:${id}`, [`plugin:${id}`])).token
+    const res = await t.call('GET', '/v1/nudges', { token: await token('zorbscore') })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      nudges: [
+        {
+          name: 'example.noteDue',
+          portal: 'example',
+          glyph: 'generic',
+          title: 'Example',
+          lock: true,
+          nextStart: '2030-01-02T10:00:00.000Z',
+        },
+      ],
+    })
+    const other = await token('example')
+    expect((await t.call('GET', '/v1/nudges', { token: other })).status).toBe(403)
+    const settings = { token: await token('zorbscore'), body: { daily: 1 } }
+    expect((await t.call('PATCH', '/v1/nudges/settings', settings)).status).toBe(403)
+  })
+
+  it('lists each nudge with its switch, lock, room and next start, for admins only', async () => {
+    const t = await testApp({ nudges: true, now: () => clock })
+    const widget = (await t.tokens.create('widget:example', ['plugin:example'])).token
+    expect((await t.call('GET', '/v1/nudges', { token: widget })).status).toBe(403)
+    await t.masters.update(examplePlugin, {
+      wants: { noteBy: '08:30' },
+      nudges: { 'example.noteDue': { on: true, lock: { on: true, room: 'room-1' } } },
+    })
+    const res = await t.call('GET', '/v1/nudges', { token: t.admin })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { nudges: unknown[]; settings: unknown }
+    expect(body.nudges).toEqual([
+      {
+        name: 'example.noteDue',
+        title: 'A note is due',
+        portal: 'example',
+        on: true,
+        share: null,
+        lock: { on: true, room: 'room-1' },
+        lockStep: true,
+        // 08:30 has passed today: tomorrow.
+        next: { day: '2030-01-03', time: '08:30' },
+        nextStart: '2030-01-03T08:30:00.000Z',
+      },
+    ])
+    expect(body.settings).toMatchObject({
+      quietHours: { start: '22:00', end: '07:00' },
+      daily: 5,
+      perPortal: 2,
+      cueOn: false,
+      lockAction: 'hue.lock',
+    })
+  })
+
+  it('takes only step actions that fit: a portal’s write with the step’s input, unlock beside lock', async () => {
+    const t = await testApp({ nudges: true, now: () => clock })
+    const patch = (body: unknown) =>
+      t.call('PATCH', '/v1/nudges/settings', { token: t.admin, body })
+    for (const body of [
+      { lockAction: 'example.echo' }, // a read
+      { lockAction: 'example.addNote' }, // a write without the lock's input
+      { unlockAction: 'example.nudge' }, // takes `{ key }`, but a read
+      { cueAction: 'core.unknown' },
+      { lockAction: 'example.fakeLock' }, // its unlock (hue.unlock) is in another portal
+      { daily: -1 },
+    ]) {
+      expect((await patch(body)).status).toBe(400)
+    }
+    const res = await patch({
+      lockAction: 'example.fakeLock',
+      unlockAction: 'example.fakeUnlock',
+      cueAction: 'example.fakeCue',
+      quietHours: null,
+    })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ lockAction: 'example.fakeLock', quietHours: null })
+  })
+})
+
+describe('cli nudges', () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+  })
+
+  it('lists each nudge with its switch and switches one on and off', async () => {
+    const home = await tempHome()
+    cleanup = home.cleanup
+    const config = testConfig(home.home, { devPlugins: true })
+    const core = await startCore(config, { stdout: false, plugins: [examplePlugin] })
+    await core.stop('test')
+    const lines = async () => (await listNudges(config, [examplePlugin], clock)).map(formatNudge)
+    expect(await lines()).toEqual(['example.noteDue=off  lock off, room none  (A note is due)'])
+    await switchNudge(config, 'example.noteDue', true, [examplePlugin])
+    expect(await lines()).toEqual(['example.noteDue=on  lock off, room none  (A note is due)'])
+    await switchNudge(config, 'example.noteDue', false, [examplePlugin])
+    expect((await listNudges(config, [examplePlugin], clock))[0]?.on).toBe(false)
+  })
+})
