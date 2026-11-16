@@ -3,6 +3,7 @@
 //   anything the widget shows has changed. Scenes, with their swatches, are read every 10 minutes.
 // - The poll keeps the on-for times, and raises hue.onTooLong for a room that has been on
 //   longer than the owner's hours (ADR-0015).
+// - Room locks (#489) live in lock.ts: the poll keeps each locked room in its colour.
 // Logs carry counts and states only, never room or light names.
 import {
   ActionError,
@@ -22,20 +23,26 @@ import { z } from 'zod'
 import { stateHex } from '../colour.ts'
 import {
   apply,
+  cue,
   dashboard,
   lightFor,
+  lock,
+  lockChanged,
   mood,
   paint,
   rooms,
   roomSwitched,
   set,
   status,
+  unlock,
+  unlockAll,
   updated,
   type Dashboard,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { dailyLine } from './daily.ts'
+import { createLocks } from './lock.ts'
 import { bridgeConfig, openBridge, type BridgeScene, type Fetch, type HueBridge } from './bridge.ts'
 import {
   dashboardOf,
@@ -151,6 +158,7 @@ export function huePlugin(opts: HueOptions = {}) {
   let lastFailure: string | null = null
 
   const bridgeFor = (ctx: PluginContext) => openBridge(ctx, fetchFn)
+  const roomLocks = createLocks(bridgeFor)
 
   /** The scene list, with each room scene's light states for its swatches; cached. */
   async function readScenes(ctx: PluginContext, bridge: HueBridge, force: boolean) {
@@ -219,8 +227,11 @@ export function huePlugin(opts: HueOptions = {}) {
     if (hours <= 0) return
     const limit = hours * 3_600_000
     const now = ctx.now().getTime()
+    const locked = await roomLocks.lockedTest(ctx)
     for (const row of await roomRows(ctx)) {
-      if (groups[row.room]?.type !== 'Room') continue
+      const g = groups[row.room]
+      // A room under a lock (#489) is meant to stay on.
+      if (g?.type !== 'Room' || locked(row.room, g.lights)) continue
       const age = now - Date.parse(row.since)
       if (age <= limit) continue
       await ctx.alerts.raise(onTooLong, row.room, {
@@ -294,6 +305,10 @@ export function huePlugin(opts: HueOptions = {}) {
       const bridge = await bridgeFor(ctx)
       let [g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       if (await endHolds(ctx, bridge, g, lights)) {
+        ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+      }
+      // Locked rooms (#489): each due light set back to the lock's colour, ended locks put back.
+      if (await roomLocks.step(ctx, bridge, g, lights)) {
         ;[g, lights] = await Promise.all([bridge.groups(), bridge.lights()])
       }
       groups = g
@@ -663,6 +678,10 @@ export function huePlugin(opts: HueOptions = {}) {
         if (g === undefined || (g.type !== 'Room' && g.type !== 'Zone')) {
           throw new ActionError('not_found', 'No such room or zone.', 404)
         }
+        // A room under a lock (#489) is the lock's.
+        if ((await roomLocks.lockedTest(ctx))(roomId, g.lights)) {
+          return { changed: false, extended: false, until: null }
+        }
         const [held] = await ctx.db.select().from(holds).where(eq(holds.room, roomId))
         const lit = onLights(g, lights)
         // Still as this plugin left it: a second call extends the hold, never shortens it.
@@ -728,6 +747,12 @@ export function huePlugin(opts: HueOptions = {}) {
         return { changed: true, extended: false, until }
       }),
 
+      // Room locks and cues (#489), for the nudge engine, the hub and cli: lock.ts.
+      implement(lock, (input, ctx) => roomLocks.lock(input, ctx)),
+      implement(unlock, ({ key }, ctx) => roomLocks.unlock(key, ctx)),
+      implement(unlockAll, (_input, ctx) => roomLocks.unlockAll(ctx)),
+      implement(cue, ({ room, strength }, ctx) => roomLocks.cue(room, strength, ctx)),
+
       implement(rooms, async (_input, ctx) => {
         const groups = await (await bridgeFor(ctx)).groups()
         return {
@@ -741,7 +766,7 @@ export function huePlugin(opts: HueOptions = {}) {
         }
       }),
     ],
-    events: [updated, roomSwitched],
+    events: [updated, roomSwitched, lockChanged],
     automations,
     // A message with a room or light name, as last read, gets these tools (#140). Of the scene
     // names, only those of two words or more: one-word ones ("Read", "Relax") are common words.

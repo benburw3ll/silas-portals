@@ -1,0 +1,541 @@
+// Room locks (#489): hue.lock turns a room to a colour light by light, each poll sets back what
+// was changed, and hue.unlock puts every light back from the snapshot taken before the first
+// change. hue.cue makes a room breathe without changing it.
+// - One snapshot per room, written with its first lock row in one batch before any light
+//   changes; a room is put back only when its last lock ends.
+// - Rows go only after the room is back (or the restore's time ran out), so a room is never left
+//   in the colour with no row for a later poll to end it.
+// - Every step that reads and writes these tables runs one at a time (`serial`), so a lock, an
+//   unlock and the poll never interleave between a read and the write that depends on it.
+// Logs and events carry room ids, light counts and times only: never names, keys or snapshots.
+import { ActionError, type PluginContext } from '@silas/sdk'
+import { and, eq, inArray, ne } from 'drizzle-orm'
+import { z } from 'zod'
+import { lockChanged } from '../contract.ts'
+import type { HueBridge, LightState } from './bridge.ts'
+import { kindOf, type Groups, type Lights } from './model.ts'
+import { xyFor } from './paint.ts'
+import { holds, lockRooms, locks, type SnapLight } from './schema.ts'
+
+/** A lock nobody ends ends by itself after this long: the net for a caller that never unlocks. */
+const LOCK_MAX_MS = 20 * 3_600_000
+/** How long the poll keeps trying to put a room back after its last lock ended. */
+const RESTORE_MS = 10 * 60_000
+/** A light that was off comes on at 40% (the bridge counts 1–254). */
+const OFF_LIGHT_BRI = Math.round(0.4 * 254)
+/** The bridge's lowest brightness: what a light that can't show a colour is dimmed to. */
+const LOWEST_BRI = 1
+/** Transition times, in the bridge's tenths of a second. */
+const LOCK_TT = 30
+const RESTORE_TT = 20
+/** The bridge rounds xy to 4 decimals and clamps it to the lamp's gamut. */
+const XY_TOLERANCE = 0.02
+
+type Lock = typeof locks.$inferSelect
+type RoomRow = typeof lockRooms.$inferSelect
+
+/** What a lock shows on one light; `none` for a light it leaves as it was. */
+type Target =
+  | { kind: 'colour'; xy: [number, number]; body: Record<string, unknown> }
+  | { kind: 'dim'; body: Record<string, unknown> }
+  | { kind: 'none' }
+
+const SnapLightSchema = z.object({
+  on: z.boolean(),
+  bri: z.number().optional(),
+  colormode: z.string().optional(),
+  xy: z.array(z.number()).length(2).optional(),
+  ct: z.number().optional(),
+  hue: z.number().optional(),
+  sat: z.number().optional(),
+})
+
+/** A light id as the bridge gives it: it goes into a bridge path. */
+const LIGHT_ID = /^\d{1,4}$/
+
+/** A room's snapshot as stored; a light that doesn't read is left out. */
+function snapshotOf(row: RoomRow): Record<string, SnapLight> {
+  const out: Record<string, SnapLight> = {}
+  const raw: unknown = row.snapshot
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [id, value] of Object.entries(raw)) {
+    const parsed = SnapLightSchema.safeParse(value)
+    if (LIGHT_ID.test(id) && parsed.success) out[id] = snapOf(parsed.data)
+  }
+  return out
+}
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v)))
+
+const has = (snapshot: Record<string, SnapLight>, id: string) => Object.hasOwn(snapshot, id)
+
+/** The fields a restore puts back, as a light reports them. */
+function snapOf(st: LightState): SnapLight {
+  const out: SnapLight = { on: st.on }
+  if (st.bri !== undefined) out.bri = st.bri
+  if (st.colormode !== undefined) out.colormode = st.colormode
+  if (st.xy?.length === 2) out.xy = st.xy
+  if (st.ct !== undefined) out.ct = st.ct
+  if (st.hue !== undefined) out.hue = st.hue
+  if (st.sat !== undefined) out.sat = st.sat
+  return out
+}
+
+/** The lock's lights in the bridge's order for the room, then any the room no longer lists. */
+function orderOf(snapshot: Record<string, SnapLight>, groups: Groups, room: string): string[] {
+  const listed = (groups[room]?.lights ?? []).filter((id) => has(snapshot, id))
+  return [...listed, ...Object.keys(snapshot).filter((id) => !listed.includes(id))]
+}
+
+/** When light `index` of `count` turns: spread evenly over the fade, the first at once. */
+function dueAt(index: number, count: number, rows: readonly Lock[]): number {
+  return Math.min(
+    ...rows.map(
+      (r) =>
+        Date.parse(r.startedAt) + (count > 1 ? (index * r.fadeMinutes * 60_000) / (count - 1) : 0),
+    ),
+  )
+}
+
+/** The room shows the colour of its oldest lock. */
+const oldest = (rows: readonly Lock[]) =>
+  rows.reduce((a, b) => (Date.parse(b.startedAt) < Date.parse(a.startedAt) ? b : a))
+
+function targetOf(snap: SnapLight, light: Lights[string], colour: string): Target {
+  if (kindOf(light) === 'color') {
+    const xy = xyFor(colour, light)
+    const bri = snap.on ? {} : { bri: OFF_LIGHT_BRI }
+    return { kind: 'colour', xy, body: { on: true, xy, ...bri, transitiontime: LOCK_TT } }
+  }
+  // Whites or brightness only: dimmed when it was on, left off when it was off.
+  if (!snap.on) return { kind: 'none' }
+  return { kind: 'dim', body: { on: true, bri: LOWEST_BRI, transitiontime: LOCK_TT } }
+}
+
+const near = (a: readonly number[] | undefined, b: readonly number[], tolerance: number) =>
+  a?.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? Number.NaN)) <= tolerance)
+
+/** Whether a light shows what the lock set on it. */
+function shows(st: LightState, t: Target): boolean {
+  if (t.kind === 'none' || !st.on) return false
+  if (t.kind === 'dim') return st.bri === LOWEST_BRI
+  return (st.colormode === undefined || st.colormode === 'xy') && near(st.xy, t.xy, XY_TOLERANCE)
+}
+
+const modeOf = (s: SnapLight) =>
+  s.colormode ?? (s.xy !== undefined ? 'xy' : s.ct !== undefined ? 'ct' : undefined)
+
+/** Whether a light is back as its snapshot has it. */
+function restored(st: LightState, s: SnapLight): boolean {
+  if (!s.on) return !st.on
+  if (!st.on) return false
+  if (s.bri !== undefined && !near([st.bri ?? -10], [s.bri], 2)) return false
+  const mode = modeOf(s)
+  // A light keeps reporting its other mode's fields: the mode it shows decides.
+  if (mode !== undefined && st.colormode !== undefined && st.colormode !== mode) return false
+  if (mode === 'xy' && s.xy !== undefined) return near(st.xy, s.xy, XY_TOLERANCE)
+  if (mode === 'ct' && s.ct !== undefined) return near([st.ct ?? -10], [s.ct], 5)
+  if (mode === 'hs') return near([st.hue ?? -1e3, st.sat ?? -10], [s.hue ?? 0, s.sat ?? 0], 3)
+  return true
+}
+
+/**
+ * The write that puts a light back: its colour mode's own fields and brightness. An off light
+ * gets them too as it turns off, so it comes on next time as it was, not in the lock's colour.
+ */
+function restoreBody(s: SnapLight): Record<string, unknown> {
+  const body: Record<string, unknown> = { on: s.on }
+  if (s.bri !== undefined) body.bri = clamp(s.bri, 1, 254)
+  const mode = modeOf(s)
+  const [x, y] = s.xy ?? []
+  if (mode === 'xy' && x !== undefined && y !== undefined) {
+    body.xy = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))]
+  } else if (mode === 'ct' && s.ct !== undefined) body.ct = clamp(s.ct, 153, 500)
+  else if (mode === 'hs' && s.hue !== undefined && s.sat !== undefined) {
+    body.hue = clamp(s.hue, 0, 65535)
+    body.sat = clamp(s.sat, 0, 254)
+  }
+  body.transitiontime = RESTORE_TT
+  return body
+}
+
+/** A light write; false when the bridge refused it or didn't answer. */
+async function put(bridge: HueBridge, id: string, body: Record<string, unknown>) {
+  try {
+    return (await bridge.put(`/lights/${id}/state`, body)) === null
+  } catch (err) {
+    if (!(err instanceof ActionError)) throw err
+    return false
+  }
+}
+
+export interface LockInput {
+  room: string
+  key: string
+  fadeMinutes: number
+  colour: string
+}
+
+export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge>) {
+  // One step at a time, per core process (core runs one of each plugin).
+  let queue: Promise<unknown> = Promise.resolve()
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => undefined)
+    return run
+  }
+
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  /** Each due light that doesn't show the lock's colour (or dim) is set to it. Answers the writes. */
+  async function keepRoom(
+    ctx: PluginContext,
+    bridge: HueBridge,
+    room: string,
+    snapshot: Record<string, SnapLight>,
+    rows: readonly Lock[],
+    groups: Groups,
+    lights: Lights,
+  ): Promise<number> {
+    const now = ctx.now().getTime()
+    const order = orderOf(snapshot, groups, room)
+    const { colour } = oldest(rows)
+    let set = 0
+    let failed = 0
+    let unreachable = 0
+    for (const [i, id] of order.entries()) {
+      const light = lights[id]
+      const snap = snapshot[id]
+      if (light === undefined || snap === undefined || dueAt(i, order.length, rows) > now) continue
+      const t = targetOf(snap, light, colour)
+      if (t.kind === 'none' || shows(light.state, t)) continue
+      // An unreachable light is tried again each poll.
+      if (light.state.reachable === false) unreachable++
+      else if (await put(bridge, id, t.body)) set++
+      else failed++
+    }
+    if (set > 0 || failed > 0) ctx.log.info({ room, set, failed }, 'lock kept')
+    if (unreachable > 0) ctx.log.debug({ room, unreachable }, 'lock waits for unreachable lights')
+    return set
+  }
+
+  /**
+   * Puts a room's lights back from its snapshot. A light that still shows the lock's state is
+   * sent its snapshot; one already back, or one someone changed to anything else, is left alone.
+   * Answers the lights sent back and those still waiting (sent now, or unreachable).
+   */
+  async function restoreRoom(
+    ctx: PluginContext,
+    bridge: HueBridge,
+    roomRow: RoomRow,
+    rows: readonly Lock[],
+    lights: Lights,
+  ): Promise<{ sent: number; waiting: number }> {
+    const snapshot = snapshotOf(roomRow)
+    const colour = rows.length > 0 ? oldest(rows).colour : null
+    let sent = 0
+    let waiting = 0
+    for (const [id, snap] of Object.entries(snapshot)) {
+      const light = lights[id]
+      if (light === undefined || restored(light.state, snap)) continue
+      // An orphaned room (no lock row: it can't happen) is put back whatever its lights show.
+      const t = colour === null ? null : targetOf(snap, light, colour)
+      if (t !== null && !shows(light.state, t)) continue
+      waiting++
+      if (light.state.reachable !== false && (await put(bridge, id, restoreBody(snap)))) sent++
+    }
+    if (waiting > 0) ctx.log.info({ room: roomRow.room, sent, waiting }, 'room being put back')
+    return { sent, waiting }
+  }
+
+  /** The room's rows go, once it is back or its restore's time ran out. */
+  async function finish(ctx: PluginContext, room: string, gaveUp: boolean): Promise<void> {
+    const [, gone] = await ctx.db.batch([
+      ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
+      ctx.db.delete(lockRooms).where(eq(lockRooms.room, room)).returning({ room: lockRooms.room }),
+    ])
+    if (!Array.isArray(gone) || gone.length === 0) return
+    if (gaveUp) ctx.log.warn({ room }, 'lock ended: the room was not all put back in time')
+    else ctx.log.info({ room }, 'lock ended: the room is back')
+    ctx.emit(lockChanged, { roomId: room, locked: false, at: ctx.now().toISOString() })
+  }
+
+  /**
+   * Ends one lock. With other locks on its room, its row goes and the room stays locked; else
+   * the row is marked restoring first, so a failed write changes nothing. Answers whether the
+   * room is now being put back.
+   */
+  async function release(ctx: PluginContext, row: Lock): Promise<boolean> {
+    const others = await ctx.db
+      .select({ key: locks.key })
+      .from(locks)
+      .where(and(eq(locks.room, row.room), ne(locks.key, row.key), ne(locks.state, 'restoring')))
+    if (others.length > 0) {
+      await ctx.db.delete(locks).where(eq(locks.key, row.key))
+      return false
+    }
+    await ctx.db
+      .update(locks)
+      .set({ state: 'restoring', restoreUntil: iso(ctx.now().getTime() + RESTORE_MS) })
+      .where(eq(locks.key, row.key))
+    return true
+  }
+
+  /** Sends each restoring room its snapshot once, now; the poll does the rest. */
+  async function restoreNow(ctx: PluginContext, rooms: readonly string[]): Promise<number> {
+    try {
+      const bridge = await bridgeFor(ctx)
+      const lights = await bridge.lights()
+      const rows = await ctx.db
+        .select()
+        .from(locks)
+        .where(inArray(locks.room, [...rooms]))
+      const roomRows = await ctx.db
+        .select()
+        .from(lockRooms)
+        .where(inArray(lockRooms.room, [...rooms]))
+      let sent = 0
+      for (const rr of roomRows) {
+        const mine = rows.filter((r) => r.room === rr.room)
+        if (mine.some((r) => r.state !== 'restoring')) continue
+        sent += (await restoreRoom(ctx, bridge, rr, mine, lights)).sent
+      }
+      return sent
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      // The rows are still there: the next poll puts the room back.
+      ctx.log.warn({ rooms: rooms.length }, 'room not put back yet: the bridge did not answer')
+      return 0
+    }
+  }
+
+  /** Which rooms or zones a lock holds a light of, as a test on a group's id and lights. */
+  async function lockedTest(ctx: PluginContext) {
+    const rows = await ctx.db.select().from(lockRooms)
+    const held = rows.map((r) => ({ room: r.room, snapshot: snapshotOf(r) }))
+    return (id: string, lights: readonly string[]) =>
+      held.some((h) => h.room === id || lights.some((l) => has(h.snapshot, l)))
+  }
+
+  return {
+    lockedTest,
+
+    /** One breath (`select`) or 15 seconds (`lselect`): the bridge's alert, and no state field. */
+    cue: async (room: string, strength: 'short' | 'long', ctx: PluginContext) => {
+      const bridge = await bridgeFor(ctx)
+      const g = (await bridge.groups())[room]
+      if (g === undefined || (g.type !== 'Room' && g.type !== 'Zone')) {
+        throw new ActionError('not_found', 'No such room or zone.', 404)
+      }
+      if ((await lockedTest(ctx))(room, g.lights)) return { cued: false }
+      const error = await bridge.put(`/groups/${room}/action`, {
+        alert: strength === 'long' ? 'lselect' : 'select',
+      })
+      if (error !== null) throw new ActionError('bridge_refused', error, 422)
+      ctx.log.info({ room, strength }, 'room cued')
+      return { cued: true }
+    },
+
+    lock: (input: LockInput, ctx: PluginContext) =>
+      serial(async (): Promise<{ locked: boolean; lights: number }> => {
+        const { room, key, fadeMinutes } = input
+        const colour = input.colour.toLowerCase()
+        if (colour === '#000000') {
+          throw new ActionError('black', "Black isn't a colour a light can show.")
+        }
+        const [existing] = await ctx.db.select().from(locks).where(eq(locks.key, key))
+        if (existing !== undefined && existing.state !== 'restoring') {
+          // The same key again (a caller's retry): nothing changes.
+          const [rr] = await ctx.db
+            .select()
+            .from(lockRooms)
+            .where(eq(lockRooms.room, existing.room))
+          return { locked: true, lights: rr === undefined ? 0 : Object.keys(snapshotOf(rr)).length }
+        }
+        if (existing !== undefined && existing.room !== room) {
+          throw new ActionError(
+            'key_busy',
+            'That key’s lock is still putting another room back; try again in a few minutes.',
+            409,
+          )
+        }
+        const bridge = await bridgeFor(ctx)
+        const [groups, lights] = await Promise.all([bridge.groups(), bridge.lights()])
+        const g = groups[room]
+        if (g === undefined || (g.type !== 'Room' && g.type !== 'Zone')) {
+          throw new ActionError('not_found', 'No such room or zone.', 404)
+        }
+        const roomRows = await ctx.db.select().from(lockRooms)
+        // Rooms and zones share lights: no light is ever in two snapshots.
+        const clash = roomRows.find(
+          (r) => r.room !== room && g.lights.some((l) => has(snapshotOf(r), l)),
+        )
+        if (clash !== undefined) {
+          ctx.log.warn(
+            { room, lockedRoom: clash.room },
+            'lock refused: it shares a light with a locked room',
+          )
+          return { locked: false, lights: 0 }
+        }
+        const now = ctx.now()
+        const row: Lock = {
+          key,
+          room,
+          startedAt: now.toISOString(),
+          fadeMinutes,
+          colour,
+          state: 'locking',
+          restoreUntil: null,
+        }
+        const mine = roomRows.find((r) => r.room === room)
+        if (mine !== undefined) {
+          const snapshot = snapshotOf(mine)
+          const lockRows = await ctx.db.select().from(locks).where(eq(locks.room, room))
+          if (lockRows.some((r) => r.state !== 'restoring')) {
+            // A second lock on a locked room adds its row and changes nothing.
+            await ctx.db.insert(locks).values(row)
+            ctx.log.info({ room, locks: lockRows.length + 1 }, 'room locked again')
+            return { locked: true, lights: Object.keys(snapshot).length }
+          }
+          // The room is being put back: its snapshot stays (never one of the colour), the
+          // restore stops, and the lock starts again.
+          await ctx.db.batch([
+            ctx.db.delete(locks).where(and(eq(locks.room, room), eq(locks.state, 'restoring'))),
+            ctx.db.insert(locks).values(row),
+          ])
+          ctx.log.info(
+            { room, lights: Object.keys(snapshot).length },
+            'room locked while being put back',
+          )
+          await keepRoom(ctx, bridge, room, snapshot, [row], groups, lights)
+          return { locked: true, lights: Object.keys(snapshot).length }
+        }
+        const snapshot: Record<string, SnapLight> = {}
+        for (const id of g.lights) {
+          const l = lights[id]
+          if (l !== undefined && LIGHT_ID.test(id)) snapshot[id] = snapOf(l.state)
+        }
+        const count = Object.keys(snapshot).length
+        if (count === 0) return { locked: false, lights: 0 }
+        // A hue.lightFor hold on the room, or on a group sharing its lights, goes: its turn-off
+        // would fight the lock.
+        const holdRooms = Object.entries(groups)
+          .filter(([id, other]) => id === room || other.lights.some((l) => has(snapshot, l)))
+          .map(([id]) => id)
+        // The snapshot and the lock row land together, before any light changes.
+        await ctx.db.batch([
+          ctx.db.delete(holds).where(inArray(holds.room, holdRooms)),
+          ctx.db.insert(lockRooms).values({ room, snapshot, takenAt: now.toISOString() }),
+          ctx.db.insert(locks).values(row),
+        ])
+        ctx.emit(lockChanged, { roomId: room, locked: true, at: now.toISOString() })
+        ctx.log.info({ room, lights: count, fadeMinutes }, 'room locked')
+        await keepRoom(ctx, bridge, room, snapshot, [row], groups, lights)
+        return { locked: true, lights: count }
+      }),
+
+    unlock: (key: string, ctx: PluginContext) =>
+      serial(async (): Promise<{ released: boolean; restored: number }> => {
+        const [row] = await ctx.db.select().from(locks).where(eq(locks.key, key))
+        // Unknown, or ended already: a retry is always safe.
+        if (row === undefined || row.state === 'restoring') return { released: false, restored: 0 }
+        if (!(await release(ctx, row))) {
+          ctx.log.info({ room: row.room }, 'lock ended; the room has another')
+          return { released: true, restored: 0 }
+        }
+        return { released: true, restored: await restoreNow(ctx, [row.room]) }
+      }),
+
+    unlockAll: (ctx: PluginContext) =>
+      serial(async (): Promise<{ released: number }> => {
+        const ended = await ctx.db
+          .update(locks)
+          .set({ state: 'restoring', restoreUntil: iso(ctx.now().getTime() + RESTORE_MS) })
+          .where(ne(locks.state, 'restoring'))
+          .returning({ room: locks.room })
+        if (ended.length === 0) return { released: 0 }
+        const rooms = [...new Set(ended.map((r) => r.room))]
+        ctx.log.info({ locks: ended.length, rooms: rooms.length }, 'every lock ended')
+        await restoreNow(ctx, rooms)
+        return { released: ended.length }
+      }),
+
+    /**
+     * The poll's step, after the holds and before the on-for times: ends locks older than 20
+     * hours, keeps each locked room's due lights, and puts back each room whose last lock ended.
+     * Answers whether it changed a light.
+     */
+    step: (ctx: PluginContext, bridge: HueBridge, groups: Groups, lights: Lights) =>
+      serial(async (): Promise<boolean> => {
+        const roomRows = await ctx.db.select().from(lockRooms)
+        if (roomRows.length === 0) return false
+        const now = ctx.now().getTime()
+        let rows = await ctx.db.select().from(locks)
+        const old = rows.filter(
+          (r) => r.state !== 'restoring' && now - Date.parse(r.startedAt) >= LOCK_MAX_MS,
+        )
+        for (const r of old) {
+          await release(ctx, r)
+          const hours = Math.floor((now - Date.parse(r.startedAt)) / 3_600_000)
+          ctx.log.warn({ room: r.room, hours }, 'lock ended: nobody ended it in 20 hours')
+        }
+        if (old.length > 0) rows = await ctx.db.select().from(locks)
+        let changed = false
+        for (const rr of roomRows) {
+          const mine = rows.filter((r) => r.room === rr.room)
+          const active = mine.filter((r) => r.state !== 'restoring')
+          if (active.length > 0) {
+            // A restoring row beside a lock is no longer the room's last: it just goes.
+            if (active.length < mine.length) {
+              await ctx.db
+                .delete(locks)
+                .where(and(eq(locks.room, rr.room), eq(locks.state, 'restoring')))
+            }
+            const snapshot = snapshotOf(rr)
+            if ((await keepRoom(ctx, bridge, rr.room, snapshot, active, groups, lights)) > 0) {
+              changed = true
+            }
+            const faded = active.filter(
+              (r) =>
+                r.state === 'locking' && now >= Date.parse(r.startedAt) + r.fadeMinutes * 60_000,
+            )
+            if (faded.length > 0) {
+              await ctx.db
+                .update(locks)
+                .set({ state: 'held' })
+                .where(
+                  and(
+                    inArray(
+                      locks.key,
+                      faded.map((r) => r.key),
+                    ),
+                    eq(locks.state, 'locking'),
+                  ),
+                )
+            }
+            continue
+          }
+          const until =
+            mine.length === 0
+              ? Date.parse(rr.takenAt) + LOCK_MAX_MS + RESTORE_MS
+              : Math.max(
+                  ...mine.map((r) =>
+                    r.restoreUntil === null
+                      ? Date.parse(r.startedAt) + LOCK_MAX_MS + RESTORE_MS
+                      : Date.parse(r.restoreUntil),
+                  ),
+                )
+          if (now >= until) {
+            await finish(ctx, rr.room, true)
+            continue
+          }
+          const { sent, waiting } = await restoreRoom(ctx, bridge, rr, mine, lights)
+          if (sent > 0) changed = true
+          if (waiting === 0) await finish(ctx, rr.room, false)
+        }
+        return changed
+      }),
+  }
+}
+
+export type Locks = ReturnType<typeof createLocks>
