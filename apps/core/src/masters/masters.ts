@@ -7,6 +7,9 @@
 import {
   defaultMay,
   describedAs,
+  EventId,
+  hasLockStep,
+  isCheckIn,
   MASTER_HOOK_TIMEOUT_MS,
   MAX_DAILY_LINE_CHARS,
   MAY_LEVELS,
@@ -39,13 +42,34 @@ export interface MasterValues {
   wants: Record<string, unknown>
   /** Overrides of the shipped `may`. */
   may: Record<string, May>
-  /** Nudge and check-in switches, and their budget shares (#145). */
-  nudges: Record<string, { on: boolean; share: number | null }>
+  /** Nudge and check-in switches, their budget shares and a lock nudge's lock (#145). */
+  nudges: Record<string, NudgeValues>
   /** The memory switch (#150); null leaves the plugin's choice. */
   memory: boolean | null
 }
 
+/**
+ * The owner's values for one nudge or check-in (#145, ADR-0033). `lock` is the light lock of a
+ * nudge whose ladder has a lock step: its switch and its room, an id from `hue.rooms` (never a
+ * name). Everything ships off.
+ */
+export interface NudgeValues {
+  on: boolean
+  share: number | null
+  lock: { on: boolean; room: string | null }
+}
+
 export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, memory: null })
+
+/** A nudge the owner never touched: off, no share of its own, its lock off with no room. */
+export const nudgeOff = (): NudgeValues => ({
+  on: false,
+  share: null,
+  lock: { on: false, room: null },
+})
+
+/** A room id as the owner picks it: an id, so it can't hold a name or a sentence. */
+const RoomId = EventId
 
 const Saved = z.object({
   wants: z.record(z.string(), z.unknown()).catch({}),
@@ -63,10 +87,18 @@ export function cleanValues(raw: unknown): MasterValues {
     if ((MAY_LEVELS as readonly unknown[]).includes(v)) may[k] = v as May
   }
   const nudges: MasterValues['nudges'] = {}
+  const obj = (v: unknown): Record<string, unknown> =>
+    typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
   for (const [k, v] of Object.entries(s.data.nudges)) {
-    const n = (typeof v === 'object' && v !== null ? v : {}) as { on?: unknown; share?: unknown }
+    const n = obj(v)
     const share = typeof n.share === 'number' && n.share >= 0 && n.share <= 1 ? n.share : null
-    nudges[k] = { on: n.on === true, share }
+    const lock = obj(n.lock)
+    const room = RoomId.safeParse(lock.room)
+    nudges[k] = {
+      on: n.on === true,
+      share,
+      lock: { on: lock.on === true, room: room.success ? room.data : null },
+    }
   }
   return { wants: s.data.wants, may, nudges, memory: s.data.memory }
 }
@@ -127,6 +159,9 @@ export const MasterPatch = z.strictObject({
       z.strictObject({
         on: z.boolean().optional(),
         share: z.number().min(0).max(1).nullable().optional(),
+        lock: z
+          .strictObject({ on: z.boolean().optional(), room: RoomId.nullable().optional() })
+          .optional(),
       }),
     )
     .optional(),
@@ -148,7 +183,16 @@ export interface MasterView {
     options?: string[]
   }[]
   may: { action: string; may: May; mutates: boolean }[]
-  nudges: { name: string; title: string; on: boolean; share: number | null }[]
+  nudges: {
+    name: string
+    title: string
+    on: boolean
+    share: number | null
+    /** The lock's switch and room; only a nudge whose ladder has a lock step can use them. */
+    lock: { on: boolean; room: string | null }
+    /** Whether its ladder has a lock step. */
+    lockStep: boolean
+  }[]
   memory: boolean
   catalog: readonly string[]
 }
@@ -213,12 +257,17 @@ export class MasterStore {
           toolOff: toolsOff.has(c.name),
         }),
       })),
-      nudges: (master.nudges ?? []).map((n) => ({
-        name: n.name,
-        title: n.title,
-        on: values.nudges[n.name]?.on ?? false,
-        share: values.nudges[n.name]?.share ?? null,
-      })),
+      nudges: (master.nudges ?? []).map((n) => {
+        const v = values.nudges[n.name] ?? nudgeOff()
+        return {
+          name: n.name,
+          title: n.title,
+          on: v.on,
+          share: v.share,
+          lock: v.lock,
+          lockStep: !isCheckIn(n) && hasLockStep(n),
+        }
+      }),
       memory: values.memory ?? master.learns?.memory ?? false,
       catalog: master.knows?.catalog ?? [],
     }
@@ -251,13 +300,21 @@ export class MasterStore {
       next.may = without(next.may, action)
       if (level !== null) next.may[action] = level
     }
-    const nudges = new Set((master.nudges ?? []).map((n) => n.name))
+    const nudges = new Map((master.nudges ?? []).map((n) => [n.name, n]))
     for (const [name, change] of Object.entries(patch.nudges ?? {})) {
-      if (!nudges.has(name)) throw new MasterSettingError(`"${name}" isn't one of its nudges`)
-      const was = next.nudges[name] ?? { on: false, share: null }
+      const nudge = nudges.get(name)
+      if (nudge === undefined) throw new MasterSettingError(`"${name}" isn't one of its nudges`)
+      if (change.lock !== undefined && (isCheckIn(nudge) || !hasLockStep(nudge))) {
+        throw new MasterSettingError(`"${name}" has no lock step`)
+      }
+      const was = next.nudges[name] ?? nudgeOff()
       next.nudges[name] = {
         on: change.on ?? was.on,
         share: change.share === undefined ? was.share : change.share,
+        lock: {
+          on: change.lock?.on ?? was.lock.on,
+          room: change.lock?.room === undefined ? was.lock.room : change.lock.room,
+        },
       }
     }
     if (patch.memory !== undefined) next.memory = patch.memory
@@ -309,7 +366,9 @@ export function renderMaster(input: {
       `  Wait for the owner's OK unless they asked in this message: ${input.asks.join(', ')}`,
     )
   }
-  const checkIns = (master.nudges ?? []).filter((n) => values.nudges[n.name]?.on === true)
+  const checkIns = (master.nudges ?? []).filter(
+    (n) => isCheckIn(n) && values.nudges[n.name]?.on === true,
+  )
   if (checkIns.length > 0) {
     lines.push(
       `  Evening check-ins (the wrap-up offers them): ${checkIns.map((n) => n.title).join('; ')}`,
