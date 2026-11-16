@@ -171,6 +171,13 @@ describe('the Echo bridge and a Matter controller', () => {
   it("opens a window only from Pair, for 15 minutes, and the hub's timer ends it", async () => {
     const opened = await call(pair, {}, home.ctx)
     expect(opened.pairing?.qr).toMatch(/^MT:/)
+    // The QR's modules, dark on light: the finder pattern in the top left corner.
+    expect(opened.pairing?.modules.slice(0, 4).map((r) => r.slice(0, 7))).toEqual([
+      '1111111',
+      '1000001',
+      '1011101',
+      '1011101',
+    ])
     expect(windowOpen()).toBe(true)
     expect(timers.map((t) => t.ms)).toEqual([15 * 60_000])
     timers[0]?.run()

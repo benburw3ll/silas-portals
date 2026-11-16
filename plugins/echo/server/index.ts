@@ -111,6 +111,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     if (bridge === null) {
       return {
         state: failure === null ? 'stopped' : 'failing',
+        ...(failure === null ? {} : { cause: failure }),
         controllers: 0,
         paired: [],
         switches: count,
