@@ -56,6 +56,12 @@ export interface PluginContext {
   /** Publishes one of this plugin's own events. The payload is checked against its schema. */
   emit<P extends z.ZodType>(event: EventContract<P>, payload: z.input<P>): void
   /**
+   * Drops one of this plugin's own retained events from core's bus, so no widget, listener or
+   * automation that asks later gets it (ADR-0036 decision 4: a sense's "Delete everything").
+   * Throws for an event that isn't the plugin's own, as `emit` does.
+   */
+  dropRetained(event: EventContract): void
+  /**
    * Calls another portal's action, one the manifest lists in `uses` (ADR-0026, #157), and
    * answers its output, already checked against the target's contract. Pass `opts.output`, the
    * caller's own zod schema, to parse and type it: never import the other plugin's contract.

@@ -5,7 +5,9 @@
 // events, a controller's label write changing no hub label (condition 2), the alert for a window a
 // controller opened (condition 6), a restart without pairing again, "Forget pairing", no window
 // after the last controller leaves (condition 4), the port free after stop, and no code,
-// passcode or fabric id in the portal's log or on stderr. Invented names only.
+// passcode or fabric id in the portal's log or on stderr. And a saying's sensor (#494) as the
+// controller reads it: open on echo.say, closed 5 seconds later on the portal's fake clock, and
+// closed again after a stop inside those 5 seconds. Invented names only.
 import '../server/matter-env.ts'
 
 import { ControllerBehavior, Environment, Seconds, ServerNode } from '@matter/main'
@@ -21,17 +23,21 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { z } from 'zod'
 import {
+  addSaying,
   addSwitch,
   forgetPairing,
   pair,
+  said,
+  say,
   setSwitch,
   status,
   switched,
   switches,
 } from '../contract.ts'
+import { Bridge } from '../server/bridge.ts'
 import { echoPlugin, PAIR_STEP } from '../server/index.ts'
 import { STATE_SECRET } from '../server/schema.ts'
-import { homeFor, installSecretsStorage } from '../server/storage.ts'
+import { homeFor, installSecretsStorage, openDrivers, unwrap } from '../server/storage.ts'
 
 /** Every line the portal logged, with its fields, as text. */
 const logged: string[] = []
@@ -82,7 +88,16 @@ const handlers = () => SIGNALS.map((s) => process.listenerCount(s))
 
 describe('the Echo bridge and a Matter controller', () => {
   const timers: { ms: number; run: () => void }[] = []
+  /** The sayings' closes, on the portal's fake clock (#494). */
+  const closes: { ms: number; run: () => void }[] = []
   const plugin = echoPlugin({
+    sayAfter: (ms, run) => {
+      const t = { ms, run }
+      closes.push(t)
+      return () => {
+        closes.splice(closes.indexOf(t), 1)
+      }
+    },
     port: 0,
     onStarted: (info) => {
       port = info.port
@@ -104,6 +119,7 @@ describe('the Echo bridge and a Matter controller', () => {
   let controller: ServerNode | undefined
   let client: Awaited<ReturnType<ServerNode['peers']['forDescriptor']>> | undefined
   let switchId = ''
+  let sayingId = ''
   let port = 0
   /** Whether matter.js has any pairing window open, whoever opened it. */
   let windowOpen = () => true
@@ -133,6 +149,12 @@ describe('the Echo bridge and a Matter controller', () => {
       client?.endpoints.require(2).commandsOf('onOff')[name] as (() => Promise<unknown>) | undefined
     )?.()
   const plugOn = () => client?.endpoints.require(2).stateOf('onOff').onOff as boolean | undefined
+  /** Whether the saying's sensor (endpoint 3) is open, as the controller reads it. */
+  const sensorOpen = () => {
+    const closed = client?.endpoints.require(3).stateOf('booleanState').stateValue as
+      boolean | undefined
+    return closed === undefined ? undefined : !closed
+  }
   const switchedEvents = () => home.emitted.filter((e) => e.topic === switched.topic)
   /** Presses Pair and pairs matter.js's controller by the QR; every code goes to secretsSeen. */
   const pairController = async () => {
@@ -171,6 +193,7 @@ describe('the Echo bridge and a Matter controller', () => {
     home = fakeContext({ db, secrets, log: capture() })
     const { choices } = await call(addSwitch, { label: 'Switch A' }, home.ctx)
     switchId = choices[0]?.id ?? ''
+    sayingId = (await call(addSaying, { label: 'Saying A' }, home.ctx)).choices[0]?.id ?? ''
     await start()
     // matter.js's own controller, its fabric kept in a secrets map of its own (the Echo's side).
     installSecretsStorage()
@@ -255,6 +278,27 @@ describe('the Echo bridge and a Matter controller', () => {
     expect(switchedEvents()).toHaveLength(1)
   })
 
+  it("flips a saying's sensor open, then closed after 5 seconds on the portal's clock, as the controller reads it", async () => {
+    expect(client?.endpoints.require(3).stateOf('bridgedDeviceBasicInformation').uniqueId).toBe(
+      sayingId,
+    )
+    expect(sensorOpen()).toBe(false)
+    expect(await call(say, { sayingId }, home.ctx)).toEqual({ said: true })
+    await waitFor('the controller to read open', () => sensorOpen() === true)
+    expect(closes.map((c) => c.ms)).toEqual([5_000])
+    // Inside the 30 seconds: no flip, no event.
+    expect(await call(say, { sayingId }, home.ctx)).toEqual({ said: false, retryInSeconds: 30 })
+    expect(closes).toHaveLength(1)
+    closes.shift()?.run()
+    await waitFor('the controller to read closed', () => sensorOpen() === false)
+    expect(home.emitted.filter((e) => e.topic === said.topic)).toEqual([
+      {
+        topic: said.topic,
+        payload: { sayingId, at: home.ctx.now().toISOString() },
+      },
+    ])
+  }, 30_000)
+
   it("keeps the hub's label when a controller writes one inside Matter (condition 2)", async () => {
     const eventsBefore = switchedEvents().length
     await client?.endpoints
@@ -289,9 +333,19 @@ describe('the Echo bridge and a Matter controller', () => {
     }
   }, 30_000)
 
-  it('stops, frees its port, and comes back paired from the same secrets', async () => {
+  it('stops, frees its port, and comes back paired from the same secrets, the saying closed', async () => {
+    // A stop inside a saying's 5 seconds closes it at once and leaves no timer behind.
+    const later = fakeContext({
+      db,
+      secrets,
+      log: capture(),
+      now: new Date(home.ctx.now().getTime() + 60_000),
+    }).ctx
+    expect(await call(say, { sayingId }, later)).toEqual({ said: true })
+    await waitFor('the controller to read open', () => sensorOpen() === true)
     await handle?.stop()
     handle = undefined
+    expect(closes).toEqual([])
     expect(secrets.get(STATE_SECRET)).toMatch(/^[A-Za-z0-9+/]+=*$/)
     // Nothing listens on the port the bridge used: a test binding it succeeds.
     await new Promise<void>((resolve, reject) => {
@@ -309,6 +363,7 @@ describe('the Echo bridge and a Matter controller', () => {
     await turn('on')
     await waitFor('a second echo.switched', () => switchedEvents().length === 2, 60_000)
     expect(controller?.peers.commissioned.length).toBe(1)
+    await waitFor('the controller to read the saying closed', () => sensorOpen() === false)
   }, 90_000)
 
   it('forgets the pairing: the state goes, and status is needs-setup again with no window', async () => {
@@ -342,6 +397,7 @@ describe('the Echo bridge and a Matter controller', () => {
   it('leaves no code, passcode or fabric id in its log or on stderr, and holds no TCP or IPv4 socket', () => {
     const text = [...logged, ...stderr].join('\n')
     for (const secret of secretsSeen) expect(secret.length > 0 && text.includes(secret)).toBe(false)
+    expect(text).not.toContain('Saying A')
     expect([...ours('TCP'), ...ours('TCPv6')].filter((l) => l.includes('LISTENING'))).toEqual([])
     expect(
       ours('UDP').filter(
@@ -396,5 +452,38 @@ describe('the Echo bridge and a Matter controller', () => {
     await started?.stop()
     expect([...ours('UDP', 5353), ...ours('UDPv6', 5353)]).toEqual([])
     expect(ours('UDPv6', ownPort)).toEqual([])
+  }, 30_000)
+
+  it('starts a saying closed after a crash inside its 5 seconds: no sensor state is saved (decision 2 of #494)', async () => {
+    const kept = new Map<string, string>()
+    const { ctx } = fakeContext({ secrets: kept, log: capture() })
+    const row = { id: 'sy-aaaaaaaa', label: 'Saying A' }
+    const opts = {
+      secrets: ctx.secrets,
+      log: ctx.log,
+      switches: [],
+      sayings: [row],
+      onSwitched: () => undefined,
+      onChange: () => undefined,
+      onWatch: () => undefined,
+      port: 0,
+    }
+    const first = await Bridge.start(opts)
+    await first.setSaying(row.id, true)
+    expect(first.sayingOpen(row.id)).toBe(true)
+    // What a crash now would leave: the state as last written, with the sensor open.
+    await openDrivers.get('echo-bridge')?.flush()
+    const crashed = kept.get(STATE_SECRET) ?? ''
+    const keys = Object.keys(unwrap(crashed))
+    expect(keys).toContain(`root.parts.aggregator.parts.${row.id}`)
+    expect(keys.some((k) => k.includes('booleanState'))).toBe(false)
+    await first.stop()
+    kept.set(STATE_SECRET, crashed)
+    const second = await Bridge.start(opts)
+    try {
+      expect(second.sayingOpen(row.id)).toBe(false)
+    } finally {
+      await second.stop()
+    }
   }, 30_000)
 })
