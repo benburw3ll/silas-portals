@@ -1,12 +1,12 @@
-// The hub's Nudges card (#490, ADR-0033): each nudge's switch, budget share, lock and room, and
-// whether the lock may run. A change saves at once, as `cli masters set` and `cli nudges` do. The
-// card never sets a `may`: a lock runs only once the owner makes its action Auto under Portal
-// masters. A want's time stays there.
+// The hub's Nudges card (#490, ADR-0033): each nudge's switch, budget share, lock and room, the
+// nudge settings, whether the lock may run, and the kill switch that ends every lock. A change
+// saves at once, as `cli masters set` and `cli nudges` do. The card never sets a `may`: a lock
+// runs only once the owner makes its action Auto under Portal masters. A want's time stays there.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ownerOf } from '@silas/sdk'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Card, Toggle } from '@silas/ui'
+import { Button, Card, Toggle } from '@silas/ui'
 import { useState } from 'react'
 import type { z } from 'zod'
 import {
@@ -14,8 +14,10 @@ import {
   coreKey,
   MastersView,
   MasterView,
+  NudgeSettings,
   NudgesView,
   PortalSwitches,
+  ReleasedOutput,
   useCoreGet,
   type NudgeView,
 } from './api.ts'
@@ -25,20 +27,26 @@ const NUDGES = '/v1/nudges'
 const MASTERS = '/v1/masters'
 /** The room choice: the lights portal's rooms and zones, by bridge id; only the id is saved. */
 const ROOMS = 'hue.rooms'
+/** The quiet hours a switch turns on, until the owner sets their own. */
+const NIGHT = { start: '22:00', end: '07:00' } as const
 const MAY_TEXT = { auto: 'Auto', ask: 'Ask', never: 'Never' } as const
 type Choice = z.output<typeof ChoicesOutput>['output']['choices'][number]
+/** Saves a settings change; answers whether core took it. */
+type Save = (body: Partial<NudgeSettings>) => Promise<boolean>
 
 /** A whole number from `min` to `max`, or undefined. */
 const whole = (min: number, max: number) => (t: string) => {
   const n = Number(t)
   return t !== '' && Number.isInteger(n) && n >= min && n <= max ? n : undefined
 }
+const time = (t: string) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : undefined)
+const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : undefined)
 
 /** A link to the Portal masters card, where wants and `may` are set. */
 function MastersLink() {
   return (
     <a
-      href="#assistant"
+      href="#/assistant"
       onClick={(e) => {
         e.preventDefault()
         document
@@ -79,9 +87,14 @@ export function NudgesCard() {
       await refresh()
     },
   })
+  const saveSettings = useMutation<NudgeSettings, CoreError, Partial<NudgeSettings>>({
+    mutationFn: (body) => client.request('PATCH', `${NUDGES}/settings`, NudgeSettings, { body }),
+    onSuccess: refresh,
+  })
   const may = masters.data?.masters
     .find((m) => m.id === lightsId)
     ?.may.find((a) => a.action === settings?.lockAction)?.may
+  const failed = saveNudge.error ?? saveSettings.error
   return (
     <Card title="Nudges" accent="warn">
       <p className={styles.muted}>
@@ -105,8 +118,8 @@ export function NudgesCard() {
       ))}
       {switches.data !== undefined && lightsId !== undefined && !lightsOn && (
         <p className={styles.setup}>
-          The {lights?.name ?? lightsId} portal is off, so the locks and their rooms wait until it
-          is on again (the Widgets page).
+          The {lights?.name ?? lightsId} portal is off, so the locks, their rooms and Release every
+          lock wait until it is on again (the Widgets page).
         </p>
       )}
       {rooms.error !== null && (
@@ -126,10 +139,29 @@ export function NudgesCard() {
           )}
         </p>
       )}
-      {saveNudge.error !== null && (
+      {settings !== undefined && (
+        <SettingsFields
+          settings={settings}
+          disabled={saveSettings.isPending}
+          onSave={(body) =>
+            saveSettings.mutateAsync(body).then(
+              () => true,
+              () => false,
+            )
+          }
+        />
+      )}
+      {failed !== null && (
         <p className={styles.error} role="alert">
-          Not saved: {saveNudge.error.message}
+          Not saved: {failed.message}
         </p>
+      )}
+      {settings !== undefined && (
+        <ReleaseLocks
+          action={settings.unlockAllAction}
+          disabled={portal(ownerOf(settings.unlockAllAction))?.running !== true}
+          onDone={refresh}
+        />
       )}
     </Card>
   )
@@ -225,6 +257,121 @@ function NudgeRow(props: {
   )
 }
 
+/** The settings' whole numbers, with core's bounds. */
+const NUMBERS = [
+  ['daily', 'Most nudges a day', 0, 50],
+  ['perPortal', 'Most a day per portal', 0, 50],
+  ['snoozeMinutes', 'Snooze minutes', 5, 240],
+  ['fadeMinutes', 'Fade minutes', 0, 60],
+] as const
+/** The lock's action names, saved together: core keeps the lock and its unlock in one portal. */
+const ACTIONS = [
+  ['lockAction', 'Lock action'],
+  ['unlockAction', 'Unlock action'],
+  ['unlockAllAction', 'Release-all action'],
+] as const
+
+/**
+ * The nudge settings (PATCH /v1/nudges/settings): each saves on its own, the actions together.
+ * Every field waits while a save runs, so a second change is built on the first.
+ */
+function SettingsFields(props: { settings: NudgeSettings; disabled: boolean; onSave: Save }) {
+  const { settings: s, disabled } = props
+  const onSave = (body: Partial<NudgeSettings>) => {
+    void props.onSave(body)
+  }
+  const q = s.quietHours
+  const [names, setNames] = useState<Partial<Record<(typeof ACTIONS)[number][0], string>>>({})
+  const changed = Object.fromEntries(
+    ACTIONS.flatMap(([f]) => {
+      const v = names[f]?.trim()
+      return v === undefined || v === s[f] ? [] : [[f, v]]
+    }),
+  )
+  return (
+    <div className={styles.group} role="group" aria-label="Nudge settings">
+      <label className={styles.line}>
+        <Toggle
+          checked={q !== null}
+          label="Nudge-free hours"
+          disabled={disabled}
+          onChange={(on) => {
+            onSave({ quietHours: on ? NIGHT : null })
+          }}
+        />
+        Quiet hours: no nudge starts and every lock ends
+      </label>
+      <div className={styles.row}>
+        {q !== null &&
+          (['start', 'end'] as const).map((end) => (
+            <Field
+              key={`${end}${q[end]}`}
+              label={end === 'start' ? 'From' : 'To'}
+              type="time"
+              value={q[end]}
+              parse={time}
+              disabled={disabled}
+              onSave={(t) => {
+                onSave({ quietHours: { ...q, [end]: t } })
+              }}
+            />
+          ))}
+        {NUMBERS.map(([field, label, min, max]) => (
+          <Field
+            key={`${field}${String(s[field])}`}
+            label={label}
+            type="number"
+            value={String(s[field])}
+            parse={whole(min, max)}
+            disabled={disabled}
+            onSave={(v) => {
+              onSave({ [field]: v })
+            }}
+          />
+        ))}
+        <Field
+          key={s.colour}
+          label="Lock colour"
+          type="color"
+          value={s.colour}
+          parse={colour}
+          disabled={disabled}
+          onSave={(c) => {
+            onSave({ colour: c })
+          }}
+        />
+      </div>
+      <div className={styles.row}>
+        {ACTIONS.map(([field, label]) => (
+          <label key={field} className={styles.field}>
+            {label}
+            <input
+              value={names[field] ?? s[field]}
+              spellCheck={false}
+              onChange={(e) => {
+                setNames({ ...names, [field]: e.currentTarget.value })
+              }}
+            />
+          </label>
+        ))}
+        <div className={styles.actions}>
+          <Button
+            disabled={disabled || Object.keys(changed).length === 0}
+            onClick={() => {
+              // The typed names stay until core takes them, so a refused name can be fixed.
+              void props.onSave(changed).then((ok) => {
+                if (ok) setNames({})
+              })
+            }}
+          >
+            Save actions
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /**
  * One input, saved once when it loses focus (Enter leaves it): `parse` gives the value, or
  * undefined to put the saved one back. The same value as saved sends nothing.
@@ -261,5 +408,70 @@ function Field<T>(props: {
         }}
       />
     </label>
+  )
+}
+
+/**
+ * The kill switch: asks first, then runs the settings' release-all action through core's action
+ * route, a chain the owner started, and says how many locks it ended.
+ */
+function ReleaseLocks(props: { action: string; disabled: boolean; onDone: () => Promise<void> }) {
+  const client = useCore()
+  const [asking, setAsking] = useState(false)
+  const release = useMutation<z.output<typeof ReleasedOutput>, CoreError>({
+    mutationFn: () =>
+      client.request('POST', `/v1/actions/${encodeURIComponent(props.action)}`, ReleasedOutput, {
+        body: {},
+      }),
+    onSuccess: async () => {
+      setAsking(false)
+      await props.onDone()
+    },
+  })
+  const n = release.data?.output.released
+  return (
+    <div className={styles.group}>
+      <div className={styles.actions}>
+        <Button
+          disabled={props.disabled || release.isPending}
+          onClick={() => {
+            release.reset()
+            setAsking(true)
+          }}
+        >
+          Release every lock
+        </Button>
+        {n !== undefined && (
+          <span className={styles.ok} role="status">
+            Released {n} {n === 1 ? 'lock' : 'locks'}.
+          </span>
+        )}
+      </div>
+      {asking && !props.disabled && (
+        <div className={styles.actions} role="group" aria-label="Release every lock?">
+          <span>Every locked room goes back to how it was. Release them?</span>
+          <Button
+            disabled={release.isPending}
+            onClick={() => {
+              release.mutate()
+            }}
+          >
+            Yes, release them
+          </Button>
+          <Button
+            onClick={() => {
+              setAsking(false)
+            }}
+          >
+            Keep them
+          </Button>
+        </div>
+      )}
+      {release.error !== null && (
+        <p className={styles.error} role="alert">
+          Not released: {release.error.message}
+        </p>
+      )}
+    </div>
   )
 }

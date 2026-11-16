@@ -406,6 +406,9 @@ export const NudgeSettings = z.object({
 export type NudgeSettings = z.output<typeof NudgeSettings>
 export const NudgesView = z.object({ nudges: z.array(NudgeView), settings: NudgeSettings })
 
+/** What the release-all action answers through POST /v1/actions/<name> (#490). */
+export const ReleasedOutput = z.object({ output: z.object({ released: z.number() }) })
+
 /** A portal's state (#206): ready, needs setup with the one step, or failing with a cause. */
 export const PortalStatus = z.discriminatedUnion('state', [
   z.object({ state: z.literal('ready') }),
