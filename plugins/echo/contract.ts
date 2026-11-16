@@ -16,6 +16,10 @@ export const SwitchId = z.string().regex(/^sw-[a-z]{8}$/)
 export const MAX_SAYINGS = 20
 /** A saying's id: the portal makes it, "sy-" and random letters. */
 export const SayingId = z.string().regex(/^sy-[a-z]{8}$/)
+/** How long `echo.say` keeps a saying's sensor open before it closes it. */
+export const SAY_OPEN_MS = 5_000
+/** The least time between two flips of one saying. */
+export const SAY_EVERY_MS = 30_000
 
 /** A network adapter's name, as the machine names it ("Example Adapter 1"). */
 export const AdapterName = z.string().min(1).max(256)
@@ -165,18 +169,26 @@ export const setAdapter = defineAction({
 })
 
 /**
- * The sayings, as an automation's `choice` param lists them. The words the Echo speaks are never
- * here: they live only in the owner's routine on the Echo's side.
+ * The sayings, as an automation's `choice` param lists them, and how many seconds each still
+ * waits before `echo.say` can flip it again (0 when it can now). The words the Echo speaks are
+ * never here: they live only in the owner's routine on the Echo's side.
  */
 export const Sayings = z.object({
   choices: z.array(z.object({ id: SayingId, label: Label })),
+  wait: z.record(
+    z.string(),
+    z
+      .int()
+      .min(0)
+      .max(SAY_EVERY_MS / 1_000),
+  ),
 })
 
 export const sayings = defineAction({
   name: 'echo.sayings',
   label: 'List the sayings',
   description:
-    "The owner's Echo sayings, each with its id and name. Call it when the owner asks about a saying.",
+    "The owner's Echo sayings, each with its id and name, and the seconds until each can be said again. Call it when the owner asks about a saying.",
   input: z.object({}),
   output: Sayings,
 })
@@ -203,6 +215,24 @@ export const removeSaying = defineAction({
   mutates: true,
 })
 
+export const say = defineAction({
+  name: 'echo.say',
+  label: 'Say it now',
+  description:
+    "Makes the Echo speak a saying: opens its sensor, then closes it 5 seconds later, so the owner's routine runs. At most once every 30 seconds per saying; a call inside them changes nothing and answers said false with the seconds to wait. Call echo_sayings first for the id.",
+  input: z.object({ sayingId: SayingId.describe('The id of the saying, from echo_sayings.') }),
+  output: z.object({
+    said: z.boolean(),
+    retryInSeconds: z
+      .int()
+      .min(1)
+      .max(SAY_EVERY_MS / 1_000)
+      .optional()
+      .describe('Only when said is false: the seconds until this saying can be said again.'),
+  }),
+  mutates: true,
+})
+
 /** For the portal's widget: counts only. */
 export const updated = defineEvent({
   topic: 'echo.updated',
@@ -219,5 +249,16 @@ export const switched = defineEvent({
   topic: 'echo.switched',
   description: 'Sent when the Echo (a paired controller) turns a switch on or off.',
   payload: z.object({ switchId: EventId, on: z.boolean(), at: z.iso.datetime() }),
+  retain: false,
+})
+
+/**
+ * A named event (ADR-0026): the hub flipped a saying (`echo.say`), so the owner's routine on the
+ * Echo's side speaks. The id and the time only: never the label, never the words.
+ */
+export const said = defineEvent({
+  topic: 'echo.said',
+  description: 'Sent when the hub flips a saying for the Echo to speak, with its id.',
+  payload: z.object({ sayingId: EventId, at: z.iso.datetime() }),
   retain: false,
 })

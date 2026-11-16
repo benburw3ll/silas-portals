@@ -6,8 +6,8 @@
 // controller opened (condition 6), a restart without pairing again, "Forget pairing", no window
 // after the last controller leaves (condition 4), the port free after stop, and no code,
 // passcode or fabric id in the portal's log or on stderr. And a saying's sensor (#494) as the
-// controller reads it: bridged under the saying's id, closed at rest and after a restart.
-// Invented names only.
+// controller reads it: open on echo.say, closed 5 seconds later on the portal's fake clock, and
+// closed again after a stop inside those 5 seconds. Invented names only.
 import '../server/matter-env.ts'
 
 import { ControllerBehavior, Environment, Seconds, ServerNode } from '@matter/main'
@@ -27,6 +27,8 @@ import {
   addSwitch,
   forgetPairing,
   pair,
+  said,
+  say,
   setSwitch,
   status,
   switched,
@@ -86,7 +88,16 @@ const handlers = () => SIGNALS.map((s) => process.listenerCount(s))
 
 describe('the Echo bridge and a Matter controller', () => {
   const timers: { ms: number; run: () => void }[] = []
+  /** The sayings' closes, on the portal's fake clock (#494). */
+  const closes: { ms: number; run: () => void }[] = []
   const plugin = echoPlugin({
+    sayAfter: (ms, run) => {
+      const t = { ms, run }
+      closes.push(t)
+      return () => {
+        closes.splice(closes.indexOf(t), 1)
+      }
+    },
     port: 0,
     onStarted: (info) => {
       port = info.port
@@ -267,12 +278,26 @@ describe('the Echo bridge and a Matter controller', () => {
     expect(switchedEvents()).toHaveLength(1)
   })
 
-  it("bridges a saying as a contact sensor under the saying's id, closed at rest", () => {
-    const sensor = client?.endpoints.require(3)
-    expect(sensor?.stateOf('bridgedDeviceBasicInformation').uniqueId).toBe(sayingId)
-    expect(sensor?.stateOf('bridgedDeviceBasicInformation').nodeLabel).toBe('Saying A')
+  it("flips a saying's sensor open, then closed after 5 seconds on the portal's clock, as the controller reads it", async () => {
+    expect(client?.endpoints.require(3).stateOf('bridgedDeviceBasicInformation').uniqueId).toBe(
+      sayingId,
+    )
     expect(sensorOpen()).toBe(false)
-  })
+    expect(await call(say, { sayingId }, home.ctx)).toEqual({ said: true })
+    await waitFor('the controller to read open', () => sensorOpen() === true)
+    expect(closes.map((c) => c.ms)).toEqual([5_000])
+    // Inside the 30 seconds: no flip, no event.
+    expect(await call(say, { sayingId }, home.ctx)).toEqual({ said: false, retryInSeconds: 30 })
+    expect(closes).toHaveLength(1)
+    closes.shift()?.run()
+    await waitFor('the controller to read closed', () => sensorOpen() === false)
+    expect(home.emitted.filter((e) => e.topic === said.topic)).toEqual([
+      {
+        topic: said.topic,
+        payload: { sayingId, at: home.ctx.now().toISOString() },
+      },
+    ])
+  }, 30_000)
 
   it("keeps the hub's label when a controller writes one inside Matter (condition 2)", async () => {
     const eventsBefore = switchedEvents().length
@@ -308,9 +333,19 @@ describe('the Echo bridge and a Matter controller', () => {
     }
   }, 30_000)
 
-  it('stops, frees its port, and comes back paired from the same secrets', async () => {
+  it('stops, frees its port, and comes back paired from the same secrets, the saying closed', async () => {
+    // A stop inside a saying's 5 seconds closes it at once and leaves no timer behind.
+    const later = fakeContext({
+      db,
+      secrets,
+      log: capture(),
+      now: new Date(home.ctx.now().getTime() + 60_000),
+    }).ctx
+    expect(await call(say, { sayingId }, later)).toEqual({ said: true })
+    await waitFor('the controller to read open', () => sensorOpen() === true)
     await handle?.stop()
     handle = undefined
+    expect(closes).toEqual([])
     expect(secrets.get(STATE_SECRET)).toMatch(/^[A-Za-z0-9+/]+=*$/)
     // Nothing listens on the port the bridge used: a test binding it succeeds.
     await new Promise<void>((resolve, reject) => {
@@ -328,6 +363,7 @@ describe('the Echo bridge and a Matter controller', () => {
     await turn('on')
     await waitFor('a second echo.switched', () => switchedEvents().length === 2, 60_000)
     expect(controller?.peers.commissioned.length).toBe(1)
+    await waitFor('the controller to read the saying closed', () => sensorOpen() === false)
   }, 90_000)
 
   it('forgets the pairing: the state goes, and status is needs-setup again with no window', async () => {

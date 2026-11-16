@@ -10,6 +10,7 @@ import {
   failing,
   implement,
   needsSetup,
+  NotSetUpError,
   READY,
   type PluginContext,
   type PluginDef,
@@ -28,6 +29,10 @@ import {
   pair,
   removeSaying,
   removeSwitch,
+  said,
+  SAY_EVERY_MS,
+  SAY_OPEN_MS,
+  say,
   sayings as listSayings,
   setAdapter,
   setSwitch,
@@ -84,13 +89,13 @@ const listOf = (all: readonly SwitchRow[]) => ({
   on: Object.fromEntries(all.map(({ id, on }) => [id, on])),
 })
 
-const sayingRows = (ctx: PluginContext): Promise<SayingRow[]> =>
+type SayingRowAt = SayingRow & { lastSaidAt: string | null }
+
+const sayingRows = (ctx: PluginContext): Promise<SayingRowAt[]> =>
   ctx.db
-    .select({ id: sayings.id, label: sayings.label })
+    .select({ id: sayings.id, label: sayings.label, lastSaidAt: sayings.lastSaidAt })
     .from(sayings)
     .orderBy(asc(sayings.createdAt), sql`rowid`)
-
-const sayingList = async (ctx: PluginContext) => ({ choices: await sayingRows(ctx) })
 
 const errorName = (err: unknown) => (err instanceof Error ? err.name : typeof err)
 
@@ -118,6 +123,10 @@ export interface EchoOptions {
   socket?: BridgeOptions['socket']
   /** Told the bridge's port once it runs (a test's ephemeral one), and whether any window is open. */
   onStarted?: (info: { port: number; windowOpen: () => boolean }) => void
+  /** Runs a saying's close after `ms`, answering what cancels it: real timers unless a test fakes them. */
+  sayAfter?: Timers['after']
+  /** Starts the bridge: matter.js's, unless a core test gives a fake (no matter.js loads then). */
+  startBridge?: (opts: BridgeOptions) => Promise<Bridge>
 }
 
 /** The Echo portal. Its bridge lives in the instance: one per core. */
@@ -139,6 +148,15 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     restarting = mine
     return mine
   }
+  /**
+   * When each saying last flipped, by ctx.now() (decision 3 of #494). `echo.say` reads and sets it
+   * with no await between, so two calls in one tick can't both flip; `last_said_at` carries it
+   * over a restart.
+   */
+  const lastSaid = new Map<string, number>()
+  /** Each open saying's close, by id: a stop closes them at once (decision 4 of #494). */
+  const closing = new Map<string, () => void>()
+  const sayAfter = options.sayAfter ?? realTimers.after
   const readAdapters = options.adapters ?? (() => networkInterfaces())
   /** The adapters the owner can pin: a link-local address, and a zone to bind it with. */
   const pinnable = (): string[] => {
@@ -206,6 +224,71 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     return bridge
   }
 
+  /** The bridge a saying flips on: running and paired, or the step the portal's status gives. */
+  const pairedBridge = (): Bridge => {
+    if (bridge === null) {
+      if (failure !== null) throw new ActionError('bridge_failing', failure, 503)
+      throw new NotSetUpError(skipped ? MISSING_STEP : STOPPED_STEP)
+    }
+    if (!bridge.view().commissioned) throw new NotSetUpError(PAIR_STEP)
+    return bridge
+  }
+
+  /**
+   * The milliseconds a saying still waits at `now`: from the hold, or its saved time after a
+   * restart. A time ahead of `now` (the clock went back) holds nothing, so no saying is stuck.
+   */
+  const holdLeft = (row: SayingRowAt, now: number): number => {
+    const saved = row.lastSaidAt === null ? Number.NEGATIVE_INFINITY : Date.parse(row.lastSaidAt)
+    // This core's own time first: a saved one is only what a restart left.
+    const last = lastSaid.get(row.id) ?? saved
+    return last > now ? 0 : last + SAY_EVERY_MS - now
+  }
+
+  const sayingList = async (ctx: PluginContext) => {
+    const all = await sayingRows(ctx)
+    const now = ctx.now().getTime()
+    return {
+      choices: all.map(({ id, label }) => ({ id, label })),
+      wait: Object.fromEntries(
+        all.map((r) => [r.id, Math.max(0, Math.ceil(holdLeft(r, now) / 1_000))]),
+      ),
+    }
+  }
+
+  /**
+   * One flip (decision 1 of #494): the saying's sensor opens now and closes SAY_OPEN_MS later, on
+   * the portal's own timer. ADR-0034's fallback changes only the bridge's device for a saying.
+   */
+  const flip = async (b: Bridge, sayingId: string, ctx: PluginContext): Promise<void> => {
+    await b.setSaying(sayingId, true)
+    if (bridge !== b) {
+      // A stop or restart came during the open: close now, and leave no timer behind it.
+      await b.setSaying(sayingId, false).catch(() => undefined)
+      return
+    }
+    closing.get(sayingId)?.()
+    closing.set(
+      sayingId,
+      sayAfter(SAY_OPEN_MS, () => {
+        closing.delete(sayingId)
+        b.setSaying(sayingId, false).catch((err: unknown) => {
+          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying not closed')
+        })
+      }),
+    )
+  }
+
+  /** Closes every open saying at once and drops its timer: the bridge stops (decision 4 of #494). */
+  const closeSayings = async (b: Bridge | null): Promise<void> => {
+    const open = [...closing.entries()]
+    closing.clear()
+    for (const [sayingId, cancel] of open) {
+      cancel()
+      await b?.setSaying(sayingId, false).catch(() => undefined)
+    }
+  }
+
   /**
    * A controller's change, one a second per switch at most (condition 5): the row follows, then
    * `echo.switched` and `echo.updated`. Nothing else a Matter message does reaches the hub.
@@ -240,13 +323,15 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
       return
     }
     // Loaded here only: an off portal never loads matter.js (condition 1).
-    const { Bridge, PortInUseError } = await import('./bridge.ts')
+    const begin =
+      options.startBridge ??
+      (async (opts: BridgeOptions) => (await import('./bridge.ts')).Bridge.start(opts))
     const gate = new SwitchRate((switchId, on) => {
       fromController(ctx, switchId, on)
     }, options.timers ?? realTimers)
     rate = gate
     try {
-      bridge = await Bridge.start({
+      bridge = await begin({
         secrets: ctx.secrets,
         log: ctx.log,
         switches: await rows(ctx),
@@ -276,7 +361,8 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     } catch (err) {
       gate.close()
       rate = null
-      if (err instanceof PortInUseError) {
+      // bridge.ts's PortInUseError, by name: this module never loads bridge.ts statically.
+      if (err instanceof Error && err.name === 'PortInUseError') {
         failure = err.message
         throw new ActionError('port_in_use', err.message, 409)
       }
@@ -293,6 +379,7 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
     rate = null
     const was = bridge
     bridge = null
+    await closeSayings(was)
     await was?.stop()
   }
 
@@ -327,12 +414,15 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
   return definePlugin({
     manifest,
     migrations: new URL('../migrations/', import.meta.url),
-    events: [updated, switched],
+    events: [updated, switched, said],
     alerts: [watch],
     automations,
     status: portalStatus,
     knows: {
-      /** How many switches changed on `day`, or null when none did (ADR-0025). */
+      /**
+       * How many switches changed and how many sayings were triggered on `day` (each by its last
+       * time), or null when none were (ADR-0025).
+       */
       dailyLine: async (day, ctx) => {
         const all = await ctx.db
           .select({ createdAt: switches.createdAt, updatedAt: switches.updatedAt })
@@ -341,10 +431,23 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         const changed = all.filter(
           (r) => r.updatedAt !== r.createdAt && ctx.dayOf(new Date(r.updatedAt)) === day,
         ).length
-        if (changed === 0) return null
-        return changed === 1
-          ? '1 Echo switch changed.'
-          : `${String(changed)} Echo switches changed.`
+        const times = await ctx.db.select({ at: sayings.lastSaidAt }).from(sayings)
+        const triggered = times.filter(
+          (r) => r.at !== null && ctx.dayOf(new Date(r.at)) === day,
+        ).length
+        const parts = [
+          changed === 0
+            ? null
+            : changed === 1
+              ? '1 Echo switch changed.'
+              : `${String(changed)} Echo switches changed.`,
+          triggered === 0
+            ? null
+            : triggered === 1
+              ? '1 Echo saying triggered.'
+              : `${String(triggered)} Echo sayings triggered.`,
+        ].filter((p) => p !== null)
+        return parts.length === 0 ? null : parts.join(' ')
       },
     },
     service: {
@@ -461,6 +564,9 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
           .where(eq(sayings.id, sayingId))
           .returning({ id: sayings.id })
         if (gone.length === 0) throw new ActionError('not_found', 'No such Echo saying.', 404)
+        closing.get(sayingId)?.()
+        closing.delete(sayingId)
+        lastSaid.delete(sayingId)
         // The row first: a sensor left behind is gone at the bridge's next start.
         await bridge?.removeSaying(sayingId).catch((err: unknown) => {
           ctx.log.warn({ sayingId, error: errorName(err) }, 'echo sensor not removed')
@@ -468,6 +574,41 @@ export function echoPlugin(options: EchoOptions = {}): PluginDef {
         ctx.log.info({ sayingId }, 'echo saying removed')
         await tellWidget(ctx)
         return sayingList(ctx)
+      }),
+      implement(say, async ({ sayingId }, ctx) => {
+        const row = (await sayingRows(ctx)).find((r) => r.id === sayingId)
+        if (row === undefined) throw new ActionError('not_found', 'No such Echo saying.', 404)
+        // From here to the hold nothing awaits, so two calls in one tick can't both flip.
+        const b = pairedBridge()
+        const now = ctx.now().getTime()
+        const left = holdLeft(row, now)
+        if (left > 0) return { said: false, retryInSeconds: Math.ceil(left / 1_000) }
+        const before = lastSaid.get(sayingId)
+        lastSaid.set(sayingId, now)
+        try {
+          await flip(b, sayingId, ctx)
+        } catch (err) {
+          // Nothing opened: the hold goes back, so the owner can try again.
+          if (lastSaid.get(sayingId) === now) {
+            if (before === undefined) lastSaid.delete(sayingId)
+            else lastSaid.set(sayingId, before)
+          }
+          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying not flipped')
+          throw new ActionError('not_said', "The Echo bridge couldn't flip that saying.", 503)
+        }
+        const at = new Date(now).toISOString()
+        ctx.emit(said, { sayingId, at })
+        ctx.log.info({ sayingId }, 'echo saying flipped')
+        // After the flip, whose close is timed already: a failed write leaves the hold in memory
+        // and costs only the wait after a restart and the daily line's count.
+        try {
+          await ctx.db.update(sayings).set({ lastSaidAt: at }).where(eq(sayings.id, sayingId))
+        } catch (err) {
+          ctx.log.warn({ sayingId, error: errorName(err) }, 'echo saying time not saved')
+        }
+        // The widget's wait and the daily line follow, whoever said it.
+        await tellWidget(ctx)
+        return { said: true }
       }),
       implement(pair, async (_input, ctx) => {
         const b = running()
