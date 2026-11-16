@@ -35,7 +35,7 @@ import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
 import { NudgeSteps } from './steps.ts'
-import { NudgeTracking } from './tracking.ts'
+import { NudgeTracking, type Tx } from './tracking.ts'
 
 type Row = typeof nudges.$inferSelect
 type Outcome = 'acted' | 'dismissed' | 'expired'
@@ -144,7 +144,20 @@ export class NudgeEngine {
     this.#log = deps.log.child({ component: 'nudges' })
     this.#now = deps.now ?? (() => new Date())
     this.#steps = new NudgeSteps({ host: deps.host, alerts: deps.alerts, log: this.#log })
-    this.#tracking = new NudgeTracking({ db: deps.db, timeZone: deps.timeZone })
+    this.#tracking = new NudgeTracking({ timeZone: deps.timeZone })
+  }
+
+  // A tracking write (#146) in a savepoint of `tx`, or its own transaction: one that fails is
+  // logged and undone alone, and never stops a run, its end or its release.
+  #track<T>(what: string, write: (tx: Tx) => T, tx?: Tx): T | null {
+    const sync = write as (tx: Tx) => never
+    try {
+      return tx === undefined ? this.#db.orm.transaction(sync) : tx.transaction(sync)
+    } catch (err) {
+      const error = err instanceof Error ? err.name : typeof err
+      this.#log.warn({ tracking: what, error }, 'a nudge outcome could not be recorded')
+      return null
+    }
   }
 
   /** The nudges that can run: declared by a running portal, with their hidden alert. */
@@ -283,13 +296,13 @@ export class NudgeEngine {
         continue
       }
       if (this.#quiet(nudge, s, now)) {
-        await this.#held(d, day, 'quiet')
+        this.#held(d, day, 'quiet')
         continue
       }
       const over = await this.#overBudget(d, values, s, day)
       if (over !== null) {
         this.#log.debug({ nudge: nudge.name, budget: over }, 'nudge held back by the budget')
-        await this.#held(d, day, 'budget')
+        this.#held(d, day, 'budget')
         continue
       }
       this.#insert({ ...base, state: 'open', outcome: null, locks, at: now, tracked })
@@ -298,8 +311,11 @@ export class NudgeEngine {
   }
 
   /** A tracked nudge held back at its time: one row for the day (#146), logged when it changes. */
-  async #held(d: Declared, day: string, reason: 'quiet' | 'budget'): Promise<void> {
-    if (await this.#tracking.held(d.plugin, d.nudge.name, day, reason)) {
+  #held(d: Declared, day: string, reason: 'quiet' | 'budget'): void {
+    const name = d.nudge.name
+    if (
+      this.#track('held', (tx) => this.#tracking.held(tx, d.plugin, name, day, reason)) === true
+    ) {
       this.#log.info({ nudge: d.nudge.name, held: reason }, 'nudge held')
     }
   }
@@ -343,7 +359,9 @@ export class NudgeEngine {
     this.#db.orm.transaction(
       (tx) => {
         const [run] = tx.insert(nudges).values(values).onConflictDoNothing().returning().all()
-        if (run !== undefined && r.tracked) this.#tracking.started(tx, run)
+        if (run !== undefined && r.tracked) {
+          this.#track('start', (sp) => this.#tracking.started(sp, run), tx)
+        }
       },
       { behavior: 'immediate' },
     )
@@ -464,7 +482,8 @@ export class NudgeEngine {
       const first = ladder.findIndex((x) => x.kind === 'message') === i
       const status = await this.#steps.message(row, this.#defs.get(row.name), d.nudge, step, first)
       went = status === 'sent'
-      if (status === 'no-telegram') await this.#tracking.noTelegram(row.id)
+      if (status === 'no-telegram')
+        this.#track('message', (tx) => this.#tracking.noTelegram(tx, row.id))
     } else if (step.kind === 'cue') {
       went = await this.#steps.cue(row, step.strength, s)
     } else if (target !== null) {
@@ -473,14 +492,13 @@ export class NudgeEngine {
     } else {
       this.#steps.skip(row, 'lock', refused ?? 'refused')
     }
-    if (went) await this.#tracking.sent(row.id, now)
+    if (went) this.#track('step', (tx) => this.#tracking.sent(tx, row.id, now))
     return written
   }
 
   /**
-   * The lock action answered (or refused): no longer pending, and, when it locked, the time the
-   * tracked room went (#146), in the same write. A nudge that ended while the call was out owes
-   * its unlock again, so a lock that landed after the release is released too.
+   * The lock action answered (or refused): no longer pending, and when it locked, the time (#146).
+   * A nudge that ended while the call was out owes its unlock again, as the lock may have landed.
    */
   #lockAnswered(row: Row, locked: boolean): void {
     const at = this.#now()
@@ -493,7 +511,7 @@ export class NudgeEngine {
           })
           .where(eq(nudges.id, row.id))
           .run()
-        if (locked) this.#tracking.locked(tx, row.id, at)
+        if (locked) this.#track('lock', (sp) => this.#tracking.locked(sp, row.id, at), tx)
       },
       { behavior: 'immediate' },
     )
@@ -511,7 +529,7 @@ export class NudgeEngine {
     now: Date,
     opts: { pressed?: boolean } = {},
   ): Promise<boolean> {
-    // The end and its tracked outcome (#146) are one write: neither is saved without the other.
+    // The end and its tracked outcome (#146) are one transaction; a failed outcome never stops it.
     const done = this.#db.orm.transaction(
       (tx) => {
         const [ended] = tx
@@ -529,7 +547,8 @@ export class NudgeEngine {
           .returning()
           .all()
         if (ended === undefined) return undefined
-        return { ended, recorded: this.#tracking.ended(tx, ended.id, outcome, by, now) }
+        const write = (sp: Tx) => this.#tracking.ended(sp, ended.id, outcome, by, now)
+        return { ended, recorded: this.#track('end', write, tx) }
       },
       { behavior: 'immediate' },
     )
@@ -581,7 +600,7 @@ export class NudgeEngine {
             .where(and(eq(nudges.id, row.id), eq(nudges.lockPending, false)))
             .run()
           // How long the tracked room was locked (#146): to this answer, the outcome untouched.
-          this.#tracking.unlocked(tx, row.id, at)
+          this.#track('unlock', (sp) => this.#tracking.unlocked(sp, row.id, at), tx)
         },
         { behavior: 'immediate' },
       )
@@ -626,7 +645,7 @@ export class NudgeEngine {
           .returning({ id: nudges.id })
           .all()
         // Counted with the snooze itself (#146): its run ends `snoozed`, not `ignored`.
-        if (moved.length > 0) this.#tracking.snoozed(tx, row.id)
+        if (moved.length > 0) this.#track('snooze', (sp) => this.#tracking.snoozed(sp, row.id), tx)
       },
       { behavior: 'immediate' },
     )

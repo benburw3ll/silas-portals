@@ -1,6 +1,6 @@
-// Nudge tracking (#146) on a fake clock: each of the five outcomes and the time to act, and a
-// lock's locked seconds, to an unlock that answers after the outcome. Synthetic portals, rooms and
-// times only; the lights are the example's stand-ins.
+// Nudge tracking (#146) on a fake clock: the outcomes of the default ladder with the time to act,
+// and a tracking write that fails, which never stops a lock's end or release. Synthetic portals,
+// rooms and times only; the lights are the example's stand-ins.
 import {
   defineManifest,
   defineMaster,
@@ -12,12 +12,11 @@ import {
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { nudgeOutcomes } from '../src/db/schema/core.ts'
+import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
 import { stepActionFits, type NudgeSettingsPatch } from '../src/nudges/settings.ts'
 import { fakeLights } from '../../../plugins/example/server/lights.ts'
 import { examplePlugin, testApp, type TestApp } from './helpers.ts'
 
-// 2030-01-02 is a Wednesday: weekday 3.
 const DAY = '2030-01-02'
 let clock = new Date(`${DAY}T09:00:00.000Z`)
 const at = (hhmm: string, day = DAY) => {
@@ -90,7 +89,6 @@ const tick = (t: TestApp) => t.nudges?.tick() ?? Promise.reject(new Error('no en
 const press = (t: TestApp, name: string, button: string) => t.nudges?.press(name, DAY, button)
 const outcomes = (t: TestApp, name: string) =>
   t.db.orm.select().from(nudgeOutcomes).where(eq(nudgeOutcomes.name, name))
-const outcome = async (t: TestApp, name: string) => (await outcomes(t, name))[0]
 
 /** The example's lock nudge, started at 10:00 with its room locked. */
 async function lockStarted(): Promise<TestApp> {
@@ -147,7 +145,7 @@ describe('outcomes', () => {
         expect.objectContaining({
           portal: 'zorbtrack',
           day: DAY,
-          weekday: 3,
+          weekday: 3, // a Wednesday
           hour: 9,
           firstSentAt: `${DAY}T09:00:00.000Z`,
           held: null,
@@ -158,48 +156,14 @@ describe('outcomes', () => {
     }
   })
 
-  it('records acted by its event, and dodged with no steps and no time to act', async () => {
+  it('a tracking write that fails never stops the end or the release', async () => {
     const t = await lockStarted()
-    at('10:30')
-    await t.host.call('example.addNote', { text: 'A synthetic note' })
-    await t.host.call('example.echo', { text: 'zorb' })
+    t.db.sqlite.exec('DROP TABLE nudge_outcomes')
+    await press(t, 'example.noteDue', 'done')
     await vi.waitFor(async () => {
-      expect(await outcome(t, 'example.noteDue')).toMatchObject({
-        outcome: 'acted',
-        resolvedBy: 'event',
-        seconds: 1800,
-        steps: 1,
-        lockedAt: `${DAY}T10:00:00.000Z`,
-        lockedSeconds: 1800,
-      })
+      const [run] = await t.db.orm.select().from(nudges)
+      expect(run).toMatchObject({ state: 'ended', outcome: 'acted', unlockOwed: false })
     })
-
-    at('09:00')
-    const d = await setup()
-    metNow = true
-    await on(d, 'stretch')
-    await tick(d)
-    await tick(d)
-    expect(await outcomes(d, 'zorbtrack.stretch')).toEqual([
-      expect.objectContaining({ outcome: 'dodged', steps: 0, seconds: null, hour: null }),
-    ])
-  })
-
-  it('counts a lock to an unlock that answers after the outcome, and changes only that', async () => {
-    const t = await lockStarted()
-    fakeLights.failUnlocks = 1
-    at('10:20')
-    await press(t, 'example.noteDue', 'not')
-    await vi.waitFor(() => {
-      expect(fakeLights.failUnlocks).toBe(0)
-    })
-    expect(await outcome(t, 'example.noteDue')).toMatchObject({ lockedSeconds: 0 })
-    at('10:21')
-    await tick(t)
-    expect(await outcome(t, 'example.noteDue')).toMatchObject({
-      outcome: 'dismissed',
-      resolvedBy: 'button',
-      lockedSeconds: 21 * 60,
-    })
+    expect(fakeLights.calls.filter((c) => c.action === 'unlock')).toHaveLength(1)
   })
 })

@@ -455,11 +455,10 @@ export const nudges = sqliteTable(
 )
 
 /**
- * Nudge tracking (#146): one row per run of a nudge its master lists in `learns.outcomes`, per
- * owner day, written with the run's start, steps, presses and end. `outcome` is set once, in the
- * same write as the run's end; a run that never sent has `held` instead and no outcome. Names,
- * days, hours, counts and seconds only: never a nudge's text, a key or a room. Kept 400 days
- * (`core.auditTrim`). Class `health` (habits, ADR-0020 rule 8).
+ * Nudge tracking (#146, nudges/tracking.ts): a row per owner day of each nudge its master lists in
+ * `learns.outcomes`. `outcome` is set once, with the run's end; a run that never sent has `held`
+ * instead. Names, days, hours, counts and seconds: never a nudge's text, a key or a room. Kept 400
+ * days (`core.auditTrim`). Class `health` (habits, ADR-0020 rule 8).
  */
 export const NUDGE_RESULTS = ['acted', 'snoozed', 'dismissed', 'ignored', 'dodged'] as const
 export const NUDGE_HOLDS = ['quiet', 'budget', 'off', 'no-telegram'] as const
