@@ -424,6 +424,7 @@ async function startLocked(
       proposals,
       confirms,
       automations: { door: automations, timeZone },
+      findings,
     })
 
     const own = [
