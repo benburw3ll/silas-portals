@@ -10,17 +10,15 @@ import {
 } from '../../findings/store.ts'
 import { requireScope, type AuthVariables } from '../middleware/auth.ts'
 
-/** The longest base64 of an 8 MB capture. */
-const MAX_CAPTURE_CHARS = Math.ceil(MAX_CAPTURE_BYTES / 3) * 4
-/** The largest POST body: that capture and the text, with room for JSON's escapes. */
-export const MAX_FINDING_BODY = MAX_CAPTURE_CHARS + 64 * 1024
+/** The largest POST body: an 8 MB capture in base64 and the text, with room for JSON's escapes. */
+export const MAX_FINDING_BODY = Math.ceil(MAX_CAPTURE_BYTES / 3) * 4 + 64 * 1024
 
 const Body = z.strictObject({
   text: z.string(),
-  // A base64 PNG, checked as base64 here and as a PNG by the store.
+  // A base64 PNG, checked as base64 here (its length by the body limit), as a PNG of at most
+  // 8 MB by the store. Empty is none.
   capture: z
     .string()
-    .max(MAX_CAPTURE_CHARS)
     .regex(/^[A-Za-z0-9+/]*={0,2}$/)
     .nullable()
     .optional(),
@@ -40,7 +38,9 @@ export const findingView = (f: Finding) => ({
 /**
  * /v1/findings (admins only, #505): the shell's POST from the finding box, with its capture as
  * base64; the list, newest first, without the images; one capture as a PNG; and a delete of the
- * row and its capture. The body limit applies before any of the body is read.
+ * row and its capture. The body limit refuses a body whose Content-Length is over it before any of
+ * it is read, and a chunked one as soon as it passes the limit; the token and admin checks come
+ * first.
  */
 export function findingRoutes(store: FindingsStore): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
@@ -55,12 +55,12 @@ export function findingRoutes(store: FindingsStore): Hono<{ Variables: AuthVaria
     async (c) => {
       const body = Body.safeParse(await c.req.json().catch(() => null))
       if (!body.success) return c.json({ error: 'invalid_request', issues: body.error.issues }, 400)
-      const capture = body.data.capture ?? null
+      const capture = body.data.capture ?? ''
       try {
         const saved = await store.add({
           text: body.data.text,
           source: 'hotkey',
-          capture: capture === null ? null : Buffer.from(capture, 'base64'),
+          capture: capture === '' ? null : Buffer.from(capture, 'base64'),
         })
         return c.json({ finding: findingView(saved) }, 201)
       } catch (err) {
@@ -81,6 +81,7 @@ export function findingRoutes(store: FindingsStore): Hono<{ Variables: AuthVaria
     return c.body(new Uint8Array(data), 200, {
       'content-type': 'image/png',
       'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
     })
   })
 

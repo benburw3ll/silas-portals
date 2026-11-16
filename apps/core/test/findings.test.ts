@@ -18,6 +18,7 @@ import { migrate } from '../src/db/migrate.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { FindingsStore, MAX_CAPTURE_BYTES } from '../src/findings/store.ts'
 import { ensureDirs, resolvePaths } from '../src/paths.ts'
+import { MAX_FINDING_BODY } from '../src/http/routes/findings.ts'
 import { BlobService } from '../src/plugins/blobs.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
@@ -95,13 +96,33 @@ describe('/v1/findings (#505)', () => {
     )
     expect(await post({ text: TEXT, capture: '%%%' })).toBe(400)
     expect(await post({ text: TEXT, source: 'telegram' })).toBe(400)
-    // Just over 8 MB of capture is refused by its check; well over, by the body limit before
-    // the JSON is parsed.
+    // Just over 8 MB of capture is refused by the store's check; well over, by the body limit
+    // while it streams, or from its Content-Length before any of it is read.
     const over = Buffer.alloc(MAX_CAPTURE_BYTES + 1024, 1).toString('base64')
-    expect(await post({ text: TEXT, capture: over })).toBe(400)
+    const res = await t.call('POST', '/v1/findings', {
+      token: t.admin,
+      body: { text: TEXT, capture: over },
+    })
+    expect(await res.json()).toMatchObject({ message: 'The capture is over 8 MB.' })
     const big = Buffer.alloc(MAX_CAPTURE_BYTES + 128 * 1024, 1).toString('base64')
     expect(await post({ text: TEXT, capture: big })).toBe(413)
-    expect(t.findings.list()).toHaveLength(1)
+    const declared = await t.call('POST', '/v1/findings', {
+      token: t.admin,
+      body: { text: TEXT },
+      headers: { 'content-length': String(MAX_FINDING_BODY + 1) },
+    })
+    expect(declared.status).toBe(413)
+    // An empty capture is none.
+    expect(await post({ text: 'Zorbulon, no picture', capture: '' })).toBe(201)
+    expect(t.findings.list()).toHaveLength(2)
+    // The store refuses an oversized capture itself too, whoever calls it.
+    await expect(
+      t.findings.add({
+        text: TEXT,
+        source: 'hotkey',
+        capture: Buffer.alloc(MAX_CAPTURE_BYTES + 1),
+      }),
+    ).rejects.toThrow('over 8 MB')
   })
 
   it('keeps a capture two findings share until the last of them is deleted', async () => {

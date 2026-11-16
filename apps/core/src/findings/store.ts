@@ -5,8 +5,8 @@
 import type { PluginBlobs } from '@silas/sdk'
 import { and, desc, eq, ne } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
-import { FINDING_SOURCES, findings } from '../db/schema/core.ts'
-import type { Logger } from '../log.ts'
+import { findings, type FINDING_SOURCES } from '../db/schema/core.ts'
+import { errFields, type Logger } from '../log.ts'
 
 export type FindingSource = (typeof FINDING_SOURCES)[number]
 export type Finding = typeof findings.$inferSelect
@@ -85,7 +85,15 @@ export class FindingsStore {
           .returning()
           .get()
       } catch (err) {
-        if (capture !== null && !this.#shared(capture, null)) await this.#blobs.delete(capture)
+        // The capture no row points at goes again; a failure here is logged, the insert's thrown.
+        if (capture !== null && !this.#shared(capture, null)) {
+          await this.#blobs.delete(capture).catch((e: unknown) => {
+            this.#log.warn(
+              { err: errFields(e) },
+              "a finding's capture was left after a failed save",
+            )
+          })
+        }
         throw err
       }
       this.#log.info(
@@ -114,11 +122,15 @@ export class FindingsStore {
     return this.#db.orm.select().from(findings).where(eq(findings.id, id)).get() ?? null
   }
 
-  /** A finding's capture as PNG bytes; null when it has none, or its file is gone. */
+  /**
+   * A finding's capture as PNG bytes; null when it has none, or its file is gone or isn't a PNG
+   * (a file of another type under its id is never served as one).
+   */
   async capture(id: number): Promise<Uint8Array | null> {
     const blob = this.get(id)?.capture ?? null
     if (blob === null) return null
-    return (await this.#blobs.get(blob))?.data ?? null
+    const kept = await this.#blobs.get(blob)
+    return kept?.type === 'image/png' ? kept.data : null
   }
 
   /**
