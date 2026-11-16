@@ -35,16 +35,9 @@ export function FindingBox({ shell }: { shell: FindingShell }) {
         setBusy(false)
       },
       (err: unknown) => {
-        // The box stays with its words, so nothing typed is lost; the shell says why (its
-        // command answers with a line of text).
+        // The box keeps its words; the shell's command answers why with a line of text.
         setBusy(false)
-        setError(
-          typeof err === 'string'
-            ? err
-            : err instanceof Error
-              ? err.message
-              : 'The shell could not save it.',
-        )
+        setError(err instanceof Error ? err.message : String(err))
       },
     )
   }

@@ -1,7 +1,5 @@
 /* The Findings card (#505): a row per finding, a thumbnail that opens the capture in the card. */
 .list {
-  display: grid;
-  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -52,17 +50,18 @@
   outline: none;
 }
 
-.thumb {
+.thumb,
+.full {
   display: block;
+  border-radius: 5px;
+}
+
+.thumb {
   width: 96px;
   height: 54px;
-  border-radius: 5px;
   object-fit: contain;
 }
 
 .full {
-  display: block;
   max-width: 100%;
-  height: auto;
-  border-radius: 6px;
 }
