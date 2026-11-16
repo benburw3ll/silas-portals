@@ -14,6 +14,7 @@ import {
   keyringProvider,
   MasterKeyError,
 } from '../src/secrets/key-provider.ts'
+import { pluginSecrets } from '../src/plugins/secrets.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretNameError, SecretStore } from '../src/secrets/store.ts'
 import { tempHome } from './helpers.ts'
@@ -159,6 +160,63 @@ describe('log scrubbing', () => {
     const fresh = new Scrubber()
     await SecretStore.open(db, key, fresh)
     expect(fresh.scrubText(`x ${value} y`)).toBe('x [secret] y')
+  })
+})
+
+describe('a replace write (condition 7)', () => {
+  /** A changing commissioning state, as the Echo portal writes it: one base64 string. */
+  const state = () => randomBytes(48).toString('base64')
+  const masked = (...values: string[]) => scrubber.scrubText(values.join(' '))
+
+  it('100 writes of a changing matter-state leave the scrubber where one left it; rotated values stay masked', async () => {
+    const [first, second] = [fakeKey(), fakeKey()]
+    await store.rotate('whoop.tokens', () => Promise.resolve(first))
+    await store.rotate('whoop.tokens', () => Promise.resolve(second))
+    const echo = pluginSecrets(store, 'echo')
+    const states = Array.from({ length: 100 }, state)
+    await echo.set('matter-state', states[0] ?? '', { replace: true })
+    const once = scrubber.size
+    for (const s of states.slice(1)) await echo.set('matter-state', s, { replace: true })
+    expect(scrubber.size).toBe(once)
+    expect(masked(states[99] ?? '', first, second)).toBe('[secret] [secret] [secret]')
+    expect(masked(states[0] ?? '')).toBe(states[0])
+  })
+
+  it("never unmasks a value another portal's secret or a token still has", async () => {
+    const [shared, unnamed, sameShortName] = [state(), state(), state()]
+    await pluginSecrets(store, 'zorbulon').set('matter-state', sameShortName)
+    await store.set('zorbulon.other', shared)
+    // Core's tokens register with no secret name (auth/tokens.ts).
+    scrubber.add(unnamed)
+    const echo = pluginSecrets(store, 'echo')
+    for (const s of [shared, unnamed, state()]) await echo.set('matter-state', s, { replace: true })
+    expect(masked(shared, unnamed, sameShortName)).toBe('[secret] [secret] [secret]')
+  })
+
+  it('keeps values masked while they wait behind a replace of the same name', async () => {
+    const echo = pluginSecrets(store, 'echo')
+    const [a, b, c] = [state(), state(), state()]
+    const seen: string[] = []
+    await Promise.all([
+      echo.set('matter-state', a, { replace: true }).then(() => seen.push(masked(b, c))),
+      echo.set('matter-state', b, { replace: true }),
+      echo.set('matter-state', c),
+    ])
+    expect(seen).toEqual(['[secret] [secret]'])
+    expect(masked(c)).toBe('[secret]')
+    expect(await echo.get('matter-state')).toBe(c)
+  })
+
+  it('keeps the stored value masked when the write fails', async () => {
+    const echo = pluginSecrets(store, 'echo')
+    const [stored, next] = [state(), state()]
+    await echo.set('matter-state', stored, { replace: true })
+    db.sqlite.exec(
+      "CREATE TRIGGER refuse BEFORE UPDATE ON secrets BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    await expect(echo.set('matter-state', next, { replace: true })).rejects.toThrow()
+    expect(masked(stored, next)).toBe('[secret] [secret]')
+    expect(await echo.get('matter-state')).toBe(stored)
   })
 })
 

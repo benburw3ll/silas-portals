@@ -14,6 +14,7 @@ import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
 import { automationKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
+import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
 import { AssistantActions } from './assistant/actions.ts'
 import { Assistant } from './assistant/assistant.ts'
@@ -198,6 +199,7 @@ async function startLocked(
   let nudgeEngine: NudgeEngine
   const nudgeSettings = new NudgeSettingsStore(db)
   let proposals: ProposalService
+  let findings: FindingsStore
   let confirms: ConfirmService
   let telegramStore: TelegramStore
   let assistantName: () => string
@@ -323,6 +325,12 @@ async function startLocked(
     })
     // Silas and the portals propose into it (#148); only the doors approve.
     proposals = new ProposalService({ store: new ProposalStore(db), log, timeZone })
+    // The owner's findings (#505), their captures in core's own blob folder.
+    findings = new FindingsStore({
+      db,
+      blobs: new BlobService({ dir: paths.blobs, log }).forCore(),
+      log,
+    })
     plugins = new PluginHost(registry, {
       bus,
       log,
@@ -520,6 +528,7 @@ async function startLocked(
     automations,
     proposals,
     confirms,
+    findings,
     switches,
     allowedOrigins: config.allowedOrigins,
     port: () => port,

@@ -65,6 +65,15 @@ const send = async (method: string, path: string, token?: string): Promise<numbe
 describe('the /v1 route walk', () => {
   it('finds every registered route, and at least the floor', () => {
     expect(walked.length).toBeGreaterThanOrEqual(FLOOR)
+    // #505: the findings routes are walked like the rest, so a narrow token gets 403 there.
+    expect(walked.map((r) => r.key)).toEqual(
+      expect.arrayContaining([
+        'POST /v1/findings',
+        'GET /v1/findings',
+        'GET /v1/findings/:id/capture',
+        'DELETE /v1/findings/:id',
+      ]),
+    )
     for (const key of Object.keys(TOKEN_ONLY)) {
       expect(
         walked.map((r) => r.key),
