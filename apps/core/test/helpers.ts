@@ -1,7 +1,8 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { ownerOf, type OwnerProfile, type PluginDef } from '@silas/sdk'
 import type { Hono } from 'hono'
 import { pino } from 'pino'
@@ -49,6 +50,7 @@ import { Scheduler } from '../src/jobs/scheduler.ts'
 import type { Logger } from '../src/log.ts'
 import { CallAudit } from '../src/plugins/audit.ts'
 import { BlobService } from '../src/plugins/blobs.ts'
+import { FindingsStore } from '../src/findings/store.ts'
 import { PluginHost } from '../src/plugins/host.ts'
 import { PluginRegistry } from '../src/plugins/registry.ts'
 import { PortalSwitches } from '../src/plugins/switches.ts'
@@ -217,6 +219,8 @@ export interface TestApp {
   delivery?: Delivery
   /** Core's questions (#86, #290), on the test's clock. */
   confirms: ConfirmService
+  /** The owner's findings (#505), their captures under `blobsDir` (a fresh temp path otherwise). */
+  findings: FindingsStore
   /** The proposals inbox (#148) on the test's clock: rules always, automations with the engine. */
   proposals: ProposalService
   /** The Telegram fake every test app talks to; its mode is off until a test switches it on. */
@@ -443,6 +447,14 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
   })
+  // Its folder is made only when a capture is kept: a test that keeps one passes blobsDir.
+  const findingBlobs = opts.blobsDir ?? join(tmpdir(), `silas-findings-${randomUUID()}`)
+  const findings = new FindingsStore({
+    db,
+    blobs: new BlobService({ dir: findingBlobs, log }).forCore(),
+    log,
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  })
   const app = createApp({
     log,
     tokens,
@@ -477,6 +489,7 @@ export async function testApp(
     ...(automations === undefined ? {} : { automations }),
     proposals,
     confirms,
+    findings,
     // Every test plugin is on, as if the owner had switched each one on.
     switches: new PortalSwitches(db, opts.plugins ?? [examplePlugin], true),
     allowedOrigins: [...APP_ORIGINS, ...(opts.extraOrigins ?? [])],
@@ -519,8 +532,36 @@ export async function testApp(
     masters,
     proposals,
     confirms,
+    findings,
     fakeTelegram,
     admin,
     call,
   }
+}
+
+const chunk = (type: string, data: Buffer): Buffer => {
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+  const head = Buffer.alloc(4)
+  head.writeUInt32BE(data.length)
+  const tail = Buffer.alloc(4)
+  tail.writeUInt32BE(crc32(body))
+  return Buffer.concat([head, body, tail])
+}
+
+/** A generated RGBA PNG of `width` by `height`, its pixels a pattern from `seed`. */
+export function pngOf(width: number, height: number, seed = 0): Buffer {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const stride = width * 4 + 1
+  const rows = Buffer.alloc(stride * height)
+  for (let i = 0; i < rows.length; i++) if (i % stride !== 0) rows[i] = (i * 31 + seed) & 0xff
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
 }

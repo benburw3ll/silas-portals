@@ -24,6 +24,9 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENO
 
 const refuse = (message: string) => new ActionError('invalid_blob', message, 400)
 
+/** Core's own folder in the blobs folder: a reserved plugin id, so never a portal's. */
+export const CORE_BLOBS = 'core'
+
 export class BlobService {
   readonly #dir: string
   readonly #log: Logger
@@ -35,8 +38,20 @@ export class BlobService {
   }
 
   forPlugin(id: string): PluginBlobs {
-    const dir = join(this.#dir, id)
-    const log = this.#log.child({ plugin: id })
+    return this.#folder(id, this.#log.child({ plugin: id }))
+  }
+
+  /**
+   * Core's own files (#505: the findings' captures), in `<home>\blobs\core\`. "core" is a
+   * reserved id (RESERVED_IDS), so no portal shares the folder, and backups carry it like a
+   * portal's.
+   */
+  forCore(): PluginBlobs {
+    return this.#folder(CORE_BLOBS, this.#log.child({ blobs: CORE_BLOBS }))
+  }
+
+  #folder(name: string, log: Logger): PluginBlobs {
+    const dir = join(this.#dir, name)
     const fileOf = (blob: string, type: BlobType) => join(dir, `${blob}.${blobExtension(type)}`)
     const find = async (blob: string): Promise<{ file: string; info: BlobInfo } | null> => {
       if (!BLOB_ID.test(blob)) return null
