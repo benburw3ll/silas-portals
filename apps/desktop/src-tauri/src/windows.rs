@@ -167,7 +167,8 @@ pub fn core_ready(app: &AppHandle, core: Core) {
     let scene_settings = layout.as_ref().map(|l| l.scene.clone()).unwrap_or_default();
     // The command bar's keys (#504), registered and reported against this core.
     let bar_keys = layout.as_ref().ok().and_then(|l| l.bar_keys.clone());
-    shortcuts::sync_bar(app, &core, bar_keys.as_deref());
+    let finding_keys = layout.as_ref().ok().and_then(|l| l.finding_keys.clone());
+    shortcuts::sync_keys(app, &core, bar_keys.as_deref(), finding_keys.as_deref());
     {
         let mut s = state(app);
         s.core = Some(core.clone());
