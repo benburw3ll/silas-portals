@@ -1,7 +1,8 @@
 // The Echo widget (ADR-0034, #493). Before pairing: a "Pair" button, then the QR (drawn as SVG
 // from the modules the server's matter.js encoder made) and the manual code with one line of
 // steps, while the owner's 15-minute window is open. Once paired: the paired controllers, the
-// switches with their toggles, add and remove, and "Forget pairing" behind a confirmation.
+// switches with their toggles, add and remove, and "Forget pairing" behind a confirmation. Always:
+// the network adapter the bridge is pinned to, or every adapter (ADR-0034 decision 9).
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -22,6 +23,7 @@ import {
   MAX_SWITCHES,
   pair,
   removeSwitch,
+  setAdapter,
   setSwitch,
   status,
   switches,
@@ -31,6 +33,16 @@ import {
 import { manifest } from '../manifest.ts'
 
 const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
+const field: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '6px 10px',
+  border: '1px solid var(--wb-control-border)',
+  borderRadius: 12,
+  background: 'var(--wb-control-bg)',
+  color: 'inherit',
+  font: 'inherit',
+}
 const muted: CSSProperties = { color: 'var(--wb-text-muted)' }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
 const name: CSSProperties = {
@@ -118,10 +130,11 @@ export default function EchoWidget() {
   const add = useAction(addSwitch, refresh)
   const remove = useAction(removeSwitch, refresh)
   const set = useAction(setSwitch, refresh)
+  const pin = useAction(setAdapter, refresh)
   const [label, setLabel] = useState('')
   const [confirming, setConfirming] = useState(false)
   // The last change that failed, in one line (core answers with words for the owner).
-  const failed = [pairNow, forget, add, remove, set].find((m) => m.isError)?.error
+  const failed = [pairNow, forget, add, remove, set, pin].find((m) => m.isError)?.error
 
   const data = bridge.data
   const choices = list.data?.choices ?? []
@@ -239,6 +252,11 @@ export default function EchoWidget() {
           </>
         ) : data.state === 'failing' ? (
           <p style={line}>{data.cause ?? "The bridge isn't working."}</p>
+        ) : data.network.missing ? (
+          <p style={line}>
+            The bridge is off: the network adapter it&apos;s pinned to isn&apos;t here. Pick another
+            under Network.
+          </p>
         ) : (
           <p style={line}>
             The bridge isn&apos;t running. It starts when the Echo portal is switched on for this
@@ -246,6 +264,33 @@ export default function EchoWidget() {
           </p>
         )}
       </Card>
+      {data === undefined ? null : (
+        <Card title="Network">
+          <select
+            aria-label="Network adapter"
+            style={{ ...field, width: '100%' }}
+            value={data.network.pinned ?? ''}
+            disabled={pin.isPending || offline}
+            onChange={(e) => {
+              const picked = e.currentTarget.value
+              pin.mutate({ adapter: picked === '' ? null : picked })
+            }}
+          >
+            <option value="">Every adapter</option>
+            {data.network.missing && data.network.pinned !== null ? (
+              <option value={data.network.pinned}>{`${data.network.pinned} (missing)`}</option>
+            ) : null}
+            {data.network.adapters.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+          <p style={{ ...line, marginTop: 8 }}>
+            The adapter the Echo finds the bridge on. Changing it restarts the bridge.
+          </p>
+        </Card>
+      )}
       {failed == null ? null : (
         <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
           That didn&apos;t work: {failed.message}
@@ -301,16 +346,7 @@ export default function EchoWidget() {
               onChange={(e) => {
                 setLabel(e.currentTarget.value)
               }}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                padding: '6px 10px',
-                border: '1px solid var(--wb-control-border)',
-                borderRadius: 12,
-                background: 'var(--wb-control-bg)',
-                color: 'inherit',
-                font: 'inherit',
-              }}
+              style={field}
             />
             <Button type="submit" disabled={!labelOk || add.isPending || offline}>
               Add

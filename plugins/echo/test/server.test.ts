@@ -13,6 +13,7 @@ import {
   forgetPairing,
   pair,
   removeSwitch,
+  setAdapter,
   setSwitch,
   status,
   switched,
@@ -78,6 +79,8 @@ describe('the Echo portal without its bridge', () => {
       controllers: 0,
       paired: [],
       switches: 0,
+      // This machine's adapters, unpinned.
+      network: { adapters: expect.any(Array) as string[], pinned: null, missing: false },
     })
     expect(await plugin.status?.(ctx)).toMatchObject({ state: 'needs-setup' })
   })
@@ -109,11 +112,12 @@ describe('the Echo portal without its bridge', () => {
   it('keeps codes out of every event and every tool, and its writes ask first (conditions 2, 9)', () => {
     expect(Object.keys(switched.payload.shape)).toEqual(['switchId', 'on', 'at'])
     expect(Object.keys(updated.payload.shape)).toEqual(['switches', 'controllers'])
-    for (const owner of [status, pair, forgetPairing]) {
+    for (const owner of [status, pair, forgetPairing, setAdapter]) {
       expect(owner.tool).toBe(false)
       expect(owner.automatable).toBe(false)
     }
-    expect(manifest.master?.may?.[status.name]).toBe('never')
+    for (const owner of [status, setAdapter])
+      expect(manifest.master?.may?.[owner.name]).toBe('never')
     for (const write of [addSwitch, removeSwitch, setSwitch]) {
       expect(manifest.master?.may?.[write.name]).toBe('ask')
     }

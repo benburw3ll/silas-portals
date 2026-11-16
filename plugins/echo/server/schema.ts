@@ -1,4 +1,4 @@
-// The Echo portal's table (ADR-0012), following the data rules (ADR-0020). Class: general. The
+// The Echo portal's tables (ADR-0012), following the data rules (ADR-0020). Class: general. The
 // commissioning state is never here: it is the secret `echo.matter-state` (ADR-0034).
 // After a change, run `pnpm --filter @silas/plugin-echo db:generate --name <what-changed>` and
 // commit the new folder under migrations/. Never edit a migration that has been merged.
@@ -14,6 +14,20 @@ export const switches = sqliteTable('echo_switches', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+/** The portal's one settings row (id 1, ADR-0034 decision 9). */
+export const settings = sqliteTable('echo_settings', {
+  id: integer('id').primaryKey(),
+  /**
+   * The network adapter the bridge is pinned to, by name; null for every adapter with an IPv6
+   * link-local address. Never logged.
+   */
+  adapter: text('adapter'),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/** The id of the settings row. */
+export const SETTINGS_ROW = 1
 
 /** The secret (short name) that holds matter.js's commissioning state: `echo.matter-state`. */
 export const STATE_SECRET = 'matter-state'

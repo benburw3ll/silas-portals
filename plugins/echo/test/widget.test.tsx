@@ -16,6 +16,7 @@ import {
   forgetPairing,
   pair,
   removeSwitch,
+  setAdapter,
   setSwitch,
   status,
   switches,
@@ -31,7 +32,19 @@ afterEach(() => {
 const MODULES = Array.from({ length: 21 }, (_, y) =>
   y === 0 ? '1111111' + '0'.repeat(14) : '1' + '0'.repeat(19) + '1',
 )
-const unpaired: Status = { state: 'needs-setup', controllers: 0, paired: [], switches: 0 }
+/** Every adapter, two to pick from: invented names. */
+const network: Status['network'] = {
+  adapters: ['Example Adapter 1', 'Example Adapter 2'],
+  pinned: null,
+  missing: false,
+}
+const unpaired: Status = {
+  state: 'needs-setup',
+  controllers: 0,
+  paired: [],
+  switches: 0,
+  network,
+}
 const pairing: Status = {
   ...unpaired,
   pairing: {
@@ -46,6 +59,7 @@ const paired: Status = {
   controllers: 1,
   paired: [{ label: 'Example controller', vendorId: 65521 }],
   switches: 2,
+  network,
 }
 
 function show(core: MockCore, wrap: (n: ReactNode) => ReactNode = (n) => n) {
@@ -149,6 +163,45 @@ describe('the Echo widget', () => {
     await screen.findByText('1/2')
     expect(screen.getByText('Switches on')).toBeTruthy()
     expect(container.querySelector('svg')).toBeNull()
+  })
+
+  it("lists the adapters, saves the owner's pick, and says when the pinned one is missing", async () => {
+    let now = paired
+    const core = new MockCore()
+      .handle(status, () => now)
+      .handle(switches, () => list({}))
+      .handle(setAdapter, ({ adapter }) => {
+        now = { ...paired, network: { ...network, pinned: adapter } }
+        return now
+      })
+    show(core)
+    const select = await screen.findByRole<HTMLSelectElement>('combobox', {
+      name: 'Network adapter',
+    })
+    expect([...select.options].map((o) => o.text)).toEqual([
+      'Every adapter',
+      'Example Adapter 1',
+      'Example Adapter 2',
+    ])
+    expect(select.value).toBe('')
+    fireEvent.change(select, { target: { value: 'Example Adapter 2' } })
+    await waitFor(() => {
+      expect(core.calls.find((c) => c.action === setAdapter.name)?.input).toEqual({
+        adapter: 'Example Adapter 2',
+      })
+    })
+    await waitFor(() => {
+      expect(select.value).toBe('Example Adapter 2')
+    })
+    cleanup()
+    const gone: Status = {
+      ...unpaired,
+      state: 'stopped',
+      network: { adapters: ['Example Adapter 1'], pinned: 'Example Adapter 2', missing: true },
+    }
+    show(new MockCore().handle(status, () => gone).handle(switches, () => list({})))
+    await screen.findByText(/pinned to isn't here/)
+    expect(screen.getByRole('option', { name: 'Example Adapter 2 (missing)' })).toBeTruthy()
   })
 
   it('says why the bridge is failing', async () => {
