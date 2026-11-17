@@ -19,6 +19,13 @@ export const SCENE = 'scene'
  */
 export const COMMANDS = 'commands'
 
+/**
+ * The shell's PC activity sampler (#510, ADR-0036): PUT /v1/activity/sample and nothing else. Its
+ * own token, minted at start; never a window's, a widget's or the admin's. No colon, so no
+ * wildcard grants it.
+ */
+export const ACTIVITY = 'activity'
+
 export const Scope = z
   .string()
   .regex(/^(admin|[a-z][a-z0-9-]*(:([a-z0-9][a-z0-9.-]*|\*))*)$/, 'invalid scope')
