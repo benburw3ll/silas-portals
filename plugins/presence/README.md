@@ -72,7 +72,7 @@ None is a tool for Silas (ADR-0036 decision 2).
 
 ## Widget
 
-`ui/index.tsx` (glass): home or away and since when, the pause switch, the away time, "What is kept" (from `presence.kept`: the counts and times, and the newest arrivals and departures) and "Delete everything" behind a confirmation. No address is ever on screen. It has no daily line yet, so the daily summary holds nothing of it.
+`ui/index.tsx` (glass): home or away and since when, the pause switch, the away time, "What is kept" (from `presence.kept`: the counts and times, and the newest arrivals and departures) and "Delete everything" behind a confirmation. Its Places card lists the owner's places (label, radius, home) with Change and Delete, and a form to add one: a label, a latitude and longitude, a radius and whether it counts as home. No device address or shared location is ever on screen. It has no daily line yet, so the daily summary holds nothing of it.
 
 ## Data
 
