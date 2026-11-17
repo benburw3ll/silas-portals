@@ -395,7 +395,8 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
     ;(window as { __WB__?: unknown }).__WB__ = b
   }, boot)
   await hub.goto('/hub.html#/widgets')
-  await hub.getByRole('button', { name: 'Unequip Example' }).click()
+  // The belt editor (#596): the orb is unequipped from the keyboard.
+  await hub.getByRole('button', { name: /^Example, place \d+ of/ }).press('Delete')
   await expect(orb).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()

@@ -181,43 +181,37 @@ describe('the Widgets page, the desktop (#387)', () => {
   })
 })
 
-describe('the Widgets page, the belt (#390)', () => {
-  it('equips, reorders and unequips, and an off portal cannot be equipped', async () => {
+describe('the Widgets page, the belt (#390, #596)', () => {
+  it('equips, unequips and grows the belt through its editor, and an off portal cannot be equipped', async () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
         <WidgetsPage />
       </CoreProvider>,
     )
-    const belt = await screen.findByRole('list', { name: 'On the belt' })
-    const rest = screen.getByRole('list', { name: 'In the collection only' })
+    const rest = await screen.findByRole('list', { name: 'In the collection only' })
     await within(rest).findByRole('button', { name: 'Equip Second Example' })
     // Off: shown, not equippable.
     expect(within(rest).queryByRole('button', { name: 'Equip Third Example' })).toBeNull()
     expect(within(rest).getByText('Off')).toBeTruthy()
 
     fireEvent.click(within(rest).getByRole('button', { name: 'Equip Second Example' }))
-    await within(belt).findByRole('button', { name: 'Move Second Example up' })
-    fireEvent.click(within(belt).getByRole('button', { name: 'Move Second Example up' }))
+    // Once saved and read back, unequipped from the keyboard.
+    await screen.findByText('Second Example equipped at place 2 of 6')
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Second Example, place 2 of 6' }), {
+      key: 'Delete',
+    })
     await waitFor(() => {
-      expect(within(belt).getAllByRole('listitem')[0]?.textContent).toMatch(/^Second Example/)
+      expect(screen.queryByRole('button', { name: /^Second Example, place/ })).toBeNull()
     })
-    fireEvent.click(within(belt).getByRole('button', { name: 'Unequip Example Portal' }))
-    await waitFor(() => {
-      expect(within(belt).getAllByRole('listitem')).toHaveLength(1)
-    })
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Orbs on the belt' }), {
-      target: { value: '4' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Save limit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'One socket more' }))
     await waitFor(() => {
       expect(
         core.calls.filter((c) => c.path === '/v1/layout/scene/belt').map((c) => [c.method, c.body]),
       ).toEqual([
         ['PATCH', { order: ['zorbulon', 'blarnik'] }],
-        ['PATCH', { order: ['blarnik', 'zorbulon'] }],
-        ['PATCH', { order: ['blarnik'] }],
-        ['PATCH', { limit: 4 }],
+        ['PATCH', { order: ['zorbulon'] }],
+        ['PATCH', { limit: 7 }],
       ])
     })
   })
