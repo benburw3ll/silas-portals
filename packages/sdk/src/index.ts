@@ -1,12 +1,16 @@
 // The plugin SDK. Contracts (manifest, actions, events) are plain data with zod schemas and no
 // Node imports, so widget UIs import the same contracts the server implements.
 export {
+  ACTION_RISK_WORDS,
+  ACTION_RISKS,
   ActionError,
   DEFAULT_ACTION_TIMEOUT_MS,
   defineAction,
   implement,
+  namesDeletion,
   type ActionContract,
   type ActionImpl,
+  type ActionRisk,
 } from './action.ts'
 export {
   ALERT_BUTTON_ID,

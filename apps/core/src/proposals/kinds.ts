@@ -8,10 +8,10 @@ import { OWNER_SLUG } from '../automations/engine.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
 /**
- * The kinds v1 has, `nudge` (ADR-0037) and `checkin` (#513, core's quiet check); the table is open
- * for `memory` and `goal`.
+ * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check) and `may`
+ * (#515); the table is open for `memory` and `goal`.
  */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin'] as const
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**
@@ -24,6 +24,14 @@ export const NudgePayload = z.strictObject({
   room: EventId,
 })
 export type NudgePayload = z.output<typeof NudgePayload>
+
+/** Let one action run without asking (#515): only ever ask → auto, for one named action. */
+export const MayPayload = z.strictObject({
+  action: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
+  from: z.literal('ask'),
+  to: z.literal('auto'),
+})
+export type MayPayload = z.output<typeof MayPayload>
 
 /** A rule: one line, cleaned as the rules store cleans it, so the stored text is what applies. */
 export const RulePayload = z.strictObject({

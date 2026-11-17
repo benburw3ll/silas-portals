@@ -14,7 +14,8 @@ import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
-import { automationKind, checkinKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
+import { MayTrust, type TrustChecks } from './coach/trust.ts'
+import { automationKind, checkinKind, mayKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
@@ -427,6 +428,22 @@ async function startLocked(
     // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
     proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
     await proposals.sweep()
+    // After repeated approvals, Silas asks to do it without asking (#515): the never-list reads
+    // the running portals, the owner's values and what Silas may do now.
+    const checks: TrustChecks = {
+      action: (name) => plugins.action(name),
+      plugin: (id) => registry.plugins.find((p) => p.manifest.id === id),
+      values: (id) => masters.values(id),
+      may: (name) => assistant.may(name),
+    }
+    proposals.register('may', mayKind({ checks, masters }))
+    const inbox = proposals
+    const trust = new MayTrust({
+      db,
+      log,
+      checks,
+      propose: (input) => inbox.propose(input, 'core'),
+    })
     assistant = new Assistant({
       store: assistantStore,
       masters,
@@ -458,6 +475,7 @@ async function startLocked(
       automations: { door: automations, timeZone },
       findings,
       bus,
+      trust,
     })
 
     const own = [
@@ -472,6 +490,7 @@ async function startLocked(
         logs,
         proposals,
         nudges: nudgeEngine,
+        trust,
         // One question for a portal gone quiet (#513), off until the owner switches it on.
         quiet: new QuietCheck({
           db,
