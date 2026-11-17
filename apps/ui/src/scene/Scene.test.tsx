@@ -22,8 +22,8 @@ function stubMotion(reduced: boolean) {
 }
 
 /** The classic gate (these tests are its); with no shell the page draws the door (Door.test). */
-function renderScene() {
-  const { client } = sceneCore()
+function renderScene(opts: Parameters<typeof sceneCore>[0] = {}) {
+  const { client, calls } = sceneCore(opts)
   const shell = { focus: vi.fn(), enter: vi.fn() }
   render(
     <CoreProvider client={client} queryClient={createQueryClient()}>
@@ -34,7 +34,7 @@ function renderScene() {
       />
     </CoreProvider>,
   )
-  return { shell }
+  return { shell, calls }
 }
 
 /** The orbs are the buttons that say whether their focus view is open. */
@@ -122,6 +122,38 @@ describe('the scene (#390)', () => {
     fireEvent.click(nth(tiles(), 0))
     expect(shell.focus).toHaveBeenLastCalledWith('portal-t')
     expect(screen.queryByRole('region', { name: 'All portals' })).toBeNull()
+  })
+
+  it('shows an off portal unlit, "Off", after the on ones, and offers the hub on its page (#617)', async () => {
+    stubMotion(false)
+    const { shell, calls } = renderScene({
+      off: [{ id: 'zorbulon', name: 'Zorbulon', glyph: 'lamp' }],
+    })
+    await waitFor(() => {
+      expect(orbs()).toHaveLength(6)
+    })
+    fireEvent.keyDown(window, { key: '/' })
+    const collection = screen.getByRole('region', { name: 'All portals' })
+    const tiles = within(within(collection).getByRole('group')).getAllByRole('button')
+    expect(tiles).toHaveLength(21)
+    const last = nth(tiles, 20)
+    expect(last.getAttribute('aria-label')).toBe('Zorbulon, Off')
+    expect(last.hasAttribute('data-off')).toBe(true)
+    expect(tiles.filter((t) => t.hasAttribute('data-off'))).toEqual([last])
+    // Its line is never read: an off portal has none.
+    expect(calls).not.toContain('GET /v1/portals/zorbulon/glance/line')
+
+    // Choosing it opens no body; it offers the hub on its page, with the keyboard on the offer.
+    fireEvent.click(last)
+    expect(shell.focus).not.toHaveBeenCalled()
+    expect(shell.enter).not.toHaveBeenCalled()
+    const offer = within(collection).getByRole('button', { name: 'Switch on in the hub' })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(offer)
+    })
+    fireEvent.click(offer)
+    expect(shell.enter).toHaveBeenCalledWith('portals/zorbulon')
+    expect(shell.focus).not.toHaveBeenCalled()
   })
 
   it('keeps one thing open: the collection, a body or the hub (#466)', async () => {

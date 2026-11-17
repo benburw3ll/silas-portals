@@ -17,6 +17,8 @@ export interface SceneCoreOptions {
   names?: Record<string, string>
   /** Each portal declares its line as a glance view, whose value names it. */
   views?: boolean
+  /** Portals switched off (#617), listed under `off`. */
+  off?: { id: string; name: string; glyph: string }[]
 }
 
 /** The client, the mock behind it, and every request it made as "METHOD /path". */
@@ -25,7 +27,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
   calls: string[]
   mock: MockCore
 } {
-  const { limit = 6, belt = IDS.length, names = {}, views = false } = opts
+  const { limit = 6, belt = IDS.length, names = {}, views = false, off = [] } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -43,6 +45,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
               glance: views ? [{ id: 'line', shape: 'line' }] : [],
             },
           })),
+          off,
         }),
       )
     }

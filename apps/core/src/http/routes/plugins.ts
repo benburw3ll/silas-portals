@@ -17,6 +17,10 @@ const Switch = z.strictObject({ on: z.boolean() })
  * Synthetic stand-ins (#395, dev homes only) follow, listed with the example's widget; they have
  * no switch, so /switches never lists them.
  *
+ * A `scene` token also gets `off` (#617): the compiled-in portals with a widget that
+ * are switched off, each with its id, name and glyph alone, so the scene's collection can show
+ * them unlit with the way to the hub. devOnly ones are listed only on a dev core.
+ *
  * /v1/plugins/switches (admins only, #201): every compiled-in portal with its switch for this
  * home, whether this core runs it, and whether core is about to restart to apply a change. PATCH
  * /switches/<id> { on } switches one; core restarts by itself a few seconds later.
@@ -40,9 +44,21 @@ export function pluginRoutes(
     running: running.has(s.id),
   })
 
-  r.get('/', (c) => {
+  r.get('/', async (c) => {
     const { scopes } = c.get('auth')
+    // The collection's off portals (#617): for the scene's own token alone (an admin reads
+    // /switches), and only id, name and glyph.
+    const off = scopes.includes(SCENE)
+      ? (await switches.off())
+          .filter(({ manifest: { id } }) => widgets.has(id) && !running.has(id))
+          .map(({ manifest: { id, name, scene } }) => ({
+            id,
+            name,
+            glyph: sceneOf(scene, false).glyph,
+          }))
+      : null
     return c.json({
+      ...(off === null ? {} : { off }),
       plugins: [
         ...plugins
           .filter(

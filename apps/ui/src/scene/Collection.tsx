@@ -3,7 +3,9 @@
 // tiles, Enter opens one; the current tile has the gold ring and a side preview. It fills the
 // place the shell gives it (#466), the outside stage's, which is in the scene window's region
 // while it is open: opaque, the grid scrolling inside, the preview column never cut. It writes
-// nothing: "Arrange in the hub" opens the Widgets page, where the belt is equipped (ADR-0030).
+// nothing: "Arrange in the hub" opens the Widgets page, where the belt is equipped (ADR-0030). A
+// portal that is off (#617) shows unlit, last; choosing it offers "Switch on in the hub", which
+// enters the hub on that portal's page, where its switch is. No body opens for it.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Portal } from './data.ts'
 import { GlyphIcon } from './glyphs.tsx'
@@ -33,6 +35,7 @@ export function Collection({
   arrived,
   rect,
   onOpen,
+  onSwitchOn,
   onArrange,
 }: {
   portals: readonly Portal[]
@@ -41,6 +44,8 @@ export function Collection({
   /** Its place: the shell's, or fallbackRects' with no shell. */
   rect: Rect
   onOpen: (id: string) => void
+  /** An off portal's way back: the hub on its page. */
+  onSwitchOn: (id: string) => void
   onArrange: () => void
 }) {
   const columns = columnsFor(rect.width)
@@ -53,6 +58,12 @@ export function Collection({
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const search = useRef<HTMLInputElement>(null)
+  const switchOn = useRef<HTMLButtonElement>(null)
+  // Each choice of an off portal moves the keyboard to its "Switch on in the hub".
+  const [offered, setOffered] = useState(0)
+  useEffect(() => {
+    if (offered > 0) switchOn.current?.focus()
+  }, [offered])
   const tiles = useRef<(HTMLButtonElement | null)[]>([])
   const q = query.trim().toLowerCase()
   const shown = portals.filter((p) => p.name.toLowerCase().includes(q))
@@ -132,14 +143,16 @@ export function Collection({
                 .filter((w) => w !== '')
                 .join(', ')}
               aria-current={i === index}
-              aria-disabled={p.state.off}
+              data-off={p.state.off || undefined}
               data-arrived={arrived.has(p.id) || undefined}
               onFocus={() => {
                 setCurrent(i)
               }}
               onClick={() => {
                 setCurrent(i)
-                if (!p.state.off) onOpen(p.id)
+                // Off: the preview's "Switch on in the hub" takes the keyboard; nothing opens.
+                if (p.state.off) setOffered((n) => n + 1)
+                else onOpen(p.id)
               }}
             >
               <GlyphIcon name={p.glyph} size={32} />
@@ -166,16 +179,28 @@ export function Collection({
             <span className={styles.muted}>
               {picked.state.word === '' ? '—' : picked.state.word}
             </span>
-            <button
-              type="button"
-              className={styles.entryButton}
-              disabled={picked.state.off}
-              onClick={() => {
-                onOpen(picked.id)
-              }}
-            >
-              Open
-            </button>
+            {picked.state.off ? (
+              <button
+                ref={switchOn}
+                type="button"
+                className={styles.entryButton}
+                onClick={() => {
+                  onSwitchOn(picked.id)
+                }}
+              >
+                Switch on in the hub
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.entryButton}
+                onClick={() => {
+                  onOpen(picked.id)
+                }}
+              >
+                Open
+              </button>
+            )}
           </>
         )}
         <button type="button" className={styles.linkButton} onClick={onArrange}>

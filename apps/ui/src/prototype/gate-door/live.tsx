@@ -1,6 +1,6 @@
 // The real scene page (apps/ui/src/scene/Scene.tsx) over a stand-in core, for page captures:
 // prototype.html?gate=live#style=door&frame=landscape&belt=9&state=idle (or style=classic,
-// state=body or offline). Dev only. The core answers the
+// state=body or offline; off=1 adds a portal that is off). Dev only. The core answers the
 // scene's own reads (the plugin list, the belt, each portal's glance) from the prototype's
 // synthetic portals (data.ts), and the rects are the shell's for the style asked for.
 import { CoreClient } from '@silas/sdk/client'
@@ -57,7 +57,11 @@ function answers(p: DoorPortal): { line: object; view: string; glance: object } 
   return { line, view: g.kind, glance }
 }
 
-function standIn(belt: number, limit: number): { client: CoreClient; mock: MockCore } {
+function standIn(
+  belt: number,
+  limit: number,
+  off: boolean,
+): { client: CoreClient; mock: MockCore } {
   const mock = new MockCore()
   const portals = PORTALS.slice(0, Math.max(belt, 9))
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -71,6 +75,8 @@ function standIn(belt: number, limit: number): { client: CoreClient; mock: MockC
             widget: true,
             scene: { glyph: p.glyph, glance: [{ id: answers(p).view, shape: answers(p).view }] },
           })),
+          // `off=1`: one invented portal switched off (#617), last in the collection.
+          ...(off ? { off: [{ id: 'zorbulon', name: 'Zorbulon', glyph: 'lamp' }] } : {}),
         }),
       )
     }
@@ -121,7 +127,8 @@ export function LiveScene() {
   const style = q.get('style') === 'classic' ? 'classic' : 'door'
   // `state`: idle, body (the fourth portal's body open in the doorway) or offline.
   const state = q.get('state') ?? 'idle'
-  const { client, mock } = useMemo(() => standIn(belt, limit), [belt, limit])
+  const off = q.get('off') === '1'
+  const { client, mock } = useMemo(() => standIn(belt, limit, off), [belt, limit, off])
   const queryClient = useMemo(() => createQueryClient(), [])
   const rects: Rects = useMemo(() => {
     const r = style === 'classic' ? fallbackRects(W, H, belt) : doorRects(W, H, belt, limit)

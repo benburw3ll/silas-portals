@@ -2,7 +2,7 @@
 // data stays for when it's back, a devOnly one is switched on for one home only, an offByDefault
 // one is off until switched on (dev homes too), and a switch made while core runs restarts it.
 // Temp homes, the fake AI and a fake Telegram client only.
-import type { PluginDef } from '@silas/sdk'
+import { definePlugin, defineManifest, SDK_API_VERSION, type PluginDef } from '@silas/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { startCore, type RunningCore } from '../src/core.ts'
 import { openDatabase } from '../src/db/client.ts'
@@ -158,6 +158,45 @@ describe('portal switches', () => {
       output: { notes: [{ text: 'kept' }] },
     })
     expect((await back.core.scheduler.list()).map((j) => j.name)).toContain('example.heartbeat')
+  })
+
+  it('lists an off portal under `off` for the scene with only its id, name and glyph (#617)', async () => {
+    const dir = await home()
+    await stop((await start(dir, [regular])).core)
+    // Invented portals with no tables: one off by the owner's choice, one devOnly (off, unlisted).
+    const portal = (id: string, name: string, devOnly: boolean): PluginDef =>
+      definePlugin({
+        manifest: defineManifest({
+          id,
+          name,
+          version: '0.1.0',
+          description: 'Not for the scene.',
+          apiVersion: SDK_API_VERSION,
+          devOnly,
+          experimental: 'Not for the scene either.',
+          scene: { glyph: 'lamp' },
+        }),
+        status: () => ({ state: 'ready' }),
+      })
+    const zorbulon = portal('zorbulon', 'Zorbulon', false)
+    const plugins = [regular, zorbulon, portal('quuxdev', 'Quux Dev', true)]
+    await switchPlugins(testConfig(dir), ['zorbulon'], false, plugins)
+    const { core } = await start(dir, plugins, {
+      widgets: new Set(['example', 'zorbulon', 'quuxdev']),
+    })
+    const get = async (scopes: string[]) => {
+      const { token } = await core.tokens.create(scopes.join(' '), scopes)
+      const res = await fetch(`http://127.0.0.1:${String(core.port)}/v1/plugins`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+      return (await res.json()) as { plugins: { id: string }[]; off?: unknown }
+    }
+    const scene = await get(['scene'])
+    expect(scene.off).toEqual([{ id: 'zorbulon', name: 'Zorbulon', glyph: 'lamp' }])
+    expect(scene.plugins.map((p) => p.id)).toEqual(['example'])
+    // A portal's own token, and an admin's, read nothing new.
+    expect(await get(['plugin:example'])).not.toHaveProperty('off')
+    expect(await get(['admin'])).not.toHaveProperty('off')
   })
 
   it('a devOnly portal is off until switched on for one home, and only that one', async () => {

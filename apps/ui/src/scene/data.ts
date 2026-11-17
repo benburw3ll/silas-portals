@@ -36,6 +36,8 @@ const Plugins = z.object({
         .optional(),
     }),
   ),
+  // The portals switched off (#617), for the collection; an older core sends none.
+  off: z.array(z.object({ id: z.string(), name: z.string(), glyph: z.string() })).optional(),
 })
 const SceneAnswer = z.object({
   scene: z.object({
@@ -80,6 +82,7 @@ export interface Portal {
 }
 
 const LOADING: PortalState = { word: '', tone: 'neutral', off: false }
+const OFF: PortalState = { word: STATE_WORDS.off, tone: 'neutral', off: true }
 
 /** A portal's state from its line view; offline while core can't be reached. */
 export function stateOf(
@@ -101,7 +104,7 @@ function useTopic(client: CoreClient, topic: string, onEvent: (message: EventMes
 }
 
 export interface SceneData {
-  /** Every portal with a widget: the collection. */
+  /** Every portal with a widget: the collection, the ones switched off last (#617). */
   portals: Portal[]
   /** The belt's portals, in order, at most its limit. */
   belt: Portal[]
@@ -156,6 +159,12 @@ export function useSceneData(): SceneData {
     state: stateOf(lines[i]?.data, online),
     views: p.scene?.glance ?? [],
   }))
+  // Off ones last, unlit: their line isn't read (an off portal has none) and they never equip.
+  const known = new Set(portals.map((p) => p.id))
+  for (const p of plugins.data?.off ?? []) {
+    if (known.has(p.id)) continue
+    portals.push({ id: p.id, name: p.name, glyph: p.glyph, state: OFF, views: [] })
+  }
   const byId = new Map(portals.map((p) => [p.id, p]))
   const limit = scene.data?.scene.belt.limit ?? 6
   // Core already filters the order to the portals on and cuts it; this keeps the page to its rule
