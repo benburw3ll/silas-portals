@@ -4,7 +4,8 @@ import type { Assistant } from '../assistant/assistant.ts'
 import type { Config } from '../config.ts'
 import type { DailySummary } from '../daily/summary.ts'
 import type { FindingsStore } from '../findings/store.ts'
-import { HELD_KIND, heldHandler } from '../confirm/held.ts'
+import type { MayTrust } from '../coach/trust.ts'
+import { registerHeld } from '../confirm/held.ts'
 import { ConfirmService } from '../confirm/service.ts'
 import type { Db } from '../db/client.ts'
 import type { EventBus } from '../events/bus.ts'
@@ -66,6 +67,8 @@ export function createTelegram(deps: {
   findings?: FindingsStore
   /** Core's bus, for `core.locationShared` (#509); none in a test that doesn't need it. */
   bus?: EventBus
+  /** Counts the owner's Run and Cancel on held calls per action (#515). */
+  trust?: Pick<MayTrust, 'answered'>
 }): TelegramService {
   const { config } = deps
   const client = deps.client ?? createTelegramClient(config, deps.secrets, deps.scrubber)
@@ -73,14 +76,12 @@ export function createTelegram(deps: {
   const now = deps.now === undefined ? {} : { now: deps.now }
   const confirms =
     deps.confirms ?? new ConfirmService({ db: deps.db, client, log: deps.log, ...now })
-  confirms.on(
-    HELD_KIND,
-    heldHandler({
-      host: deps.host,
-      may: (action) => deps.assistant.may(action),
-      log: deps.log,
-    }),
-  )
+  registerHeld(confirms, {
+    host: deps.host,
+    may: (action) => deps.assistant.may(action),
+    log: deps.log,
+    ...(deps.trust === undefined ? {} : { trust: deps.trust }),
+  })
   const store = deps.store ?? new TelegramStore(deps.db)
   const proposals =
     deps.proposals === undefined

@@ -42,6 +42,38 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    * automatable, never in `uses`, never listed. False unless set.
    */
   readonly internal?: boolean
+  /**
+   * What makes it risky (#515): it deletes, moves money or handles a secret. Silas never offers
+   * to let such an action run without asking. `pnpm check` wants `'delete'` on an action whose
+   * short name starts with a deleting word (ACTION_RISK_WORDS).
+   */
+  readonly risk?: ActionRisk
+}
+
+export const ACTION_RISKS = ['delete', 'money', 'secret'] as const
+export type ActionRisk = (typeof ACTION_RISKS)[number]
+
+/** Short names that delete: one starting with any of these (any case) needs `risk: 'delete'`. */
+export const ACTION_RISK_WORDS = [
+  'delete',
+  'remove',
+  'clear',
+  'archive',
+  'undo',
+  'reset',
+  'forget',
+  'purge',
+  'wipe',
+  'drop',
+  'erase',
+  'destroy',
+  'trash',
+] as const
+
+/** Whether an action's name says it deletes: its short name starts with a deleting word. */
+export function namesDeletion(name: string): boolean {
+  const short = name.slice(name.indexOf('.') + 1).toLowerCase()
+  return ACTION_RISK_WORDS.some((w) => short.startsWith(w))
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -56,6 +88,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   aliases?: readonly string[]
   automatable?: boolean
   internal?: boolean
+  risk?: ActionRisk
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
   for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)

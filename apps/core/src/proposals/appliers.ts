@@ -1,7 +1,7 @@
 // What each kind does on Approve (#148), registered in core.ts by the part that owns the kind.
 // Each writes once: a rule is one settings write, an automation one insert, so nothing is
 // half-applied. Neither calls AI.
-import type { May, PluginDef } from '@silas/sdk'
+import { ownerOf, type May, type PluginDef } from '@silas/sdk'
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { AssistantStore } from '../assistant/store.ts'
 import { AutomationError } from '../automations/checks.ts'
@@ -9,7 +9,8 @@ import type { AutomationEngine } from '../automations/engine.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
-import { AutomationPayload, NudgePayload, RulePayload } from './kinds.ts'
+import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
+import { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
 import type { ProposalKindDef } from './service.ts'
 
 /**
@@ -46,6 +47,32 @@ export function nudgeKind(deps: {
         wants: { [found.want ?? '']: time },
         nudges: { [nudge]: { on: true, lock: { on: true, room } } },
       })
+      return { reason: null }
+    },
+  }
+}
+
+/**
+ * Let one action run without asking (#515): taken only from core's own count (`from: core`), so
+ * no tool, portal or door can file one. On Approve it checks the never-list again as things are
+ * then (the action is still a running portal's write, still `ask`, not risky, not `never`),
+ * then writes the owner's `auto` through the masters store. Anything off fails with the reason
+ * and writes nothing.
+ */
+export function mayKind(deps: {
+  checks: TrustChecks
+  masters: Pick<MasterStore, 'update'>
+}): ProposalKindDef {
+  return {
+    schema: MayPayload,
+    takesFrom: (from) => from === MAY_FROM,
+    apply: async (payload) => {
+      const { action } = payload as MayPayload
+      const never = await neverReason(deps.checks, action)
+      if (never !== null) throw new Error(`${action} can't run without asking: ${never}`)
+      const plugin = deps.checks.plugin(ownerOf(action))
+      if (plugin === undefined) throw new Error(`${action} is not an action of a portal that is on`)
+      await deps.masters.update(plugin, { may: { [action]: 'auto' } })
       return { reason: null }
     },
   }

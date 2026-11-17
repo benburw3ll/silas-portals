@@ -8,7 +8,8 @@ import type { HeldCall } from '../assistant/loop.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import { esc } from '../telegram/format.ts'
-import type { ConfirmHandler } from './service.ts'
+import type { MayTrust } from '../coach/trust.ts'
+import { RUN_OR_CANCEL, type ConfirmHandler, type ConfirmService } from './service.ts'
 
 export const HELD_KIND = 'held'
 
@@ -34,16 +35,25 @@ export function heldLines(calls: readonly HeldCall[]): string[] {
   })
 }
 
+/** The actions a held question holds, for its Cancel (#515); none when it doesn't parse. */
+export function heldActions(payload: unknown): string[] {
+  const parsed = Payload.safeParse(payload)
+  return parsed.success ? parsed.data.calls.map((c) => c.action) : []
+}
+
 export function heldHandler(deps: {
   host: Pick<PluginHost, 'call'>
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
   may: (action: string) => Promise<May>
   log: Logger
+  /** Counts the owner's Run per distinct action that ran (#515); none in a test without it. */
+  answered?: (actions: readonly string[]) => Promise<void>
 }): ConfirmHandler {
   const log = deps.log.child({ component: 'confirm' })
   return async (payload, _button, { signal }) => {
     const { calls } = Payload.parse(payload)
     const lines: string[] = []
+    const ran: string[] = []
     let failed = 0
     for (const call of calls) {
       const label = esc(call.label)
@@ -52,6 +62,7 @@ export function heldHandler(deps: {
         lines.push(`⚠️ ${label}: not run, the owner set it to Never.`)
         continue
       }
+      ran.push(call.action)
       const outcome = await deps.host.call(call.action, call.input, {
         via: 'assistant',
         signal,
@@ -66,6 +77,38 @@ export function heldHandler(deps: {
     }
     // Names and counts only: the inputs are the owner's.
     log.info({ calls: calls.length, failed }, 'ran held calls')
+    // The owner's Run is their yes to each action it reached, once per action however many ran.
+    await deps.answered?.(ran)
     return ['▶ Ran what was held:', ...lines].join('\n')
   }
+}
+
+/**
+ * The held kind on core's questions: Run runs the calls, and with `trust` (#515) the owner's Run
+ * counts `ok` and Cancel `cancel` once per distinct action held. An expired question counts
+ * nothing: its press claims no row, so neither runs.
+ */
+export function registerHeld(
+  confirms: Pick<ConfirmService, 'on'>,
+  deps: {
+    host: Pick<PluginHost, 'call'>
+    may: (action: string) => Promise<May>
+    log: Logger
+    trust?: Pick<MayTrust, 'answered'>
+  },
+): void {
+  const { trust } = deps
+  confirms.on(
+    HELD_KIND,
+    heldHandler({
+      host: deps.host,
+      may: deps.may,
+      log: deps.log,
+      ...(trust === undefined ? {} : { answered: (actions) => trust.answered(actions, 'ok') }),
+    }),
+    RUN_OR_CANCEL,
+    trust === undefined
+      ? {}
+      : { cancelled: (payload) => trust.answered(heldActions(payload), 'cancel') },
+  )
 }

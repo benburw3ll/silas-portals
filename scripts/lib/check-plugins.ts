@@ -7,6 +7,7 @@ import { join, posix, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isNamedEvent } from '../../packages/sdk/src/event.ts'
 import { sceneProblems } from '../../packages/sdk/src/glance.ts'
+import { ACTION_RISKS, namesDeletion } from '../../packages/sdk/src/action.ts'
 import { mayRunService } from '../../packages/sdk/src/service.ts'
 
 const PLUGIN_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
@@ -316,7 +317,9 @@ export interface LoadedPlugin {
   service?: unknown
   events?: readonly { topic?: unknown }[]
   migrations?: URL | null
-  actions?: readonly { contract?: { name: string; description: string; tool: boolean } }[]
+  actions?: readonly {
+    contract?: { name: string; description: string; tool: boolean; risk?: unknown }
+  }[]
 }
 
 /**
@@ -511,6 +514,24 @@ export function serviceProblems(def: LoadedPlugin): string[] {
 }
 
 /**
+ * An action whose name says it deletes carries `risk: 'delete'`, so Silas never offers to let it
+ * run without asking (#515); a `risk` is one of ACTION_RISKS.
+ */
+export function riskProblems(def: LoadedPlugin): string[] {
+  return (def.actions ?? []).flatMap(({ contract }) => {
+    if (contract === undefined) return []
+    const { name, risk } = contract
+    if (risk !== undefined && !(ACTION_RISKS as readonly unknown[]).includes(risk)) {
+      return [`action "${name}": risk must be one of ${ACTION_RISKS.join(', ')}`]
+    }
+    if (namesDeletion(name) && risk !== 'delete') {
+      return [`action "${name}": its name says it deletes, so it needs risk: 'delete' (#515)`]
+    }
+    return []
+  })
+}
+
+/**
  * Problems with the plugin's definition: imports server/index.ts and manifest.ts, then runs
  * core's registry checks (names, prefixes, schemas) on it.
  */
@@ -536,6 +557,7 @@ export async function checkDefinition(dir: string, id: string): Promise<string[]
   problems.push(...namedEventPresenceProblems(def))
   problems.push(...scenePresenceProblems(def))
   problems.push(...serviceProblems(def))
+  problems.push(...riskProblems(def))
   if (def.migrations instanceof URL && !(await exists(def.migrations))) {
     problems.push('the migrations folder it names does not exist')
   }

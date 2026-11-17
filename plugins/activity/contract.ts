@@ -102,6 +102,7 @@ export const saveApp = defineAction({
 
 export const deleteApp = defineAction({
   name: 'activity.deleteApp',
+  risk: 'delete',
   label: 'Remove an app',
   description:
     'Removes a named app; its executables count as other from then on. Spans already kept stay.',
@@ -126,6 +127,7 @@ export const saveGroup = defineAction({
 
 export const deleteGroup = defineAction({
   name: 'activity.deleteGroup',
+  risk: 'delete',
   label: 'Remove a group',
   description: 'Removes a group; its apps stay, in no group. Spans already kept stay.',
   input: z.object({ id: EventId.describe('The group to remove.') }),
@@ -189,6 +191,7 @@ export const setSettings = defineAction({
 
 export const forget = defineAction({
   name: 'activity.forget',
+  risk: 'delete',
   label: 'Delete everything',
   description: 'Deletes every span and title kept; the app list, the groups and the settings stay.',
   input: z.object({}),

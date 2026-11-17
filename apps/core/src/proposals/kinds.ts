@@ -7,8 +7,11 @@ import { MAX_RULE_LEN, oneLine } from '../assistant/settings.ts'
 import { OWNER_SLUG } from '../automations/engine.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
-/** The kinds v1 has, and `nudge` (ADR-0037); the table is open for `memory` and `goal`. */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge'] as const
+/**
+ * The kinds v1 has, `nudge` (ADR-0037) and `may` (#515); the table is open for `memory` and
+ * `goal`.
+ */
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'may'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**
@@ -21,6 +24,14 @@ export const NudgePayload = z.strictObject({
   room: EventId,
 })
 export type NudgePayload = z.output<typeof NudgePayload>
+
+/** Let one action run without asking (#515): only ever ask → auto, for one named action. */
+export const MayPayload = z.strictObject({
+  action: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
+  from: z.literal('ask'),
+  to: z.literal('auto'),
+})
+export type MayPayload = z.output<typeof MayPayload>
 
 /** A rule: one line, cleaned as the rules store cleans it, so the stored text is what applies. */
 export const RulePayload = z.strictObject({

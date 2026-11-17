@@ -107,6 +107,7 @@ export const addSwitch = defineAction({
 
 export const removeSwitch = defineAction({
   name: 'echo.removeSwitch',
+  risk: 'delete',
   label: 'Remove a switch',
   description:
     'Removes one Echo switch by its id (from echo_switches), and returns the switches left. Call it when the owner no longer wants that switch.',
@@ -142,6 +143,7 @@ export const pair = defineAction({
 
 export const forgetPairing = defineAction({
   name: 'echo.forgetPairing',
+  risk: 'delete',
   label: 'Forget pairing',
   description:
     "Forgets every paired controller and makes a new pairing code: the Echo has to pair again. The owner's button only.",
@@ -207,6 +209,7 @@ export const addSaying = defineAction({
 
 export const removeSaying = defineAction({
   name: 'echo.removeSaying',
+  risk: 'delete',
   label: 'Remove a saying',
   description:
     'Removes one Echo saying by its id (from echo_sayings), and returns the sayings left. Call it when the owner no longer wants that saying.',
