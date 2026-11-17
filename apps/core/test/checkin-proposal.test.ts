@@ -243,4 +243,26 @@ describe('the checkin question in Telegram', () => {
     expect((await t.proposals.get(q.id))?.state).toBe('approved')
     expect(switches(t)).toEqual({ 'zorbulon.nightly': false, 'zorbulon.ping': false })
   })
+
+  it('Leave it from Telegram declines and changes nothing; Make it easier from the hub asks there', async () => {
+    const t = await setup(true)
+    const p = await ask(t)
+    await press(
+      t,
+      button(t.fakeTelegram.delivered[0], 'Leave it'),
+      (await t.proposals.get(p.id))?.message ?? 0,
+    )
+    expect((await t.proposals.get(p.id))?.state).toBe('rejected')
+    expect(switches(t)).toEqual({ 'zorbulon.nightly': true, 'zorbulon.ping': true })
+
+    clock = new Date(T0.getTime() + 31 * 24 * 60 * MIN)
+    const q = await ask(t)
+    await t.proposals.approve(q.id, 'hub', 'easier')
+    const edited = t.fakeTelegram.calls.filter((c) => c.method === 'editMessage').at(-1)
+    expect(edited?.body.text).toContain('What would make Example Portal easier?')
+    await text(t, 'Fewer steps.')
+    expect(JSON.stringify(t.fakeAi.requests.at(-1)?.messages)).toContain(
+      'the portal \\"zorbulon\\" easier',
+    )
+  })
 })

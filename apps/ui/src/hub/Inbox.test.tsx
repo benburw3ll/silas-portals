@@ -40,15 +40,17 @@ afterEach(cleanup)
 describe('the Inbox card', () => {
   it("shows a kind's own buttons, and a press sends its choice", async () => {
     const sent: { path: string; body: string }[] = []
-    const fetch: typeof globalThis.fetch = async (input, init) => {
+    const fetch: typeof globalThis.fetch = (input, init) => {
       const path = new URL(input instanceof Request ? input.url : String(input)).pathname
       if (init?.method === 'POST') {
-        sent.push({ path, body: String(init.body ?? '') })
-        return json({
-          proposal: { ...checkin, state: 'approved', reason: 'paused', buttons: undefined },
-        })
+        sent.push({ path, body: typeof init.body === 'string' ? init.body : '' })
+        return Promise.resolve(
+          json({
+            proposal: { ...checkin, state: 'approved', reason: 'paused', buttons: undefined },
+          }),
+        )
       }
-      return json({ pending: [checkin], history: [] })
+      return Promise.resolve(json({ pending: [checkin], history: [] }))
     }
     render(
       <QueryClientProvider client={new QueryClient()}>

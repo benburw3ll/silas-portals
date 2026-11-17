@@ -11,12 +11,7 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  CHECKIN_KIND,
-  QuietCheck,
-  quietVerdict,
-  QuietSwitch,
-} from '../src/coach/quiet.ts'
+import { CHECKIN_KIND, QuietCheck, quietVerdict, QuietSwitch } from '../src/coach/quiet.ts'
 import { addDays } from '../src/time.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 

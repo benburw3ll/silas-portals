@@ -130,7 +130,8 @@ export function checkinKind(deps: {
     apply: async (payload, { proposal, choice }) => {
       const { portal } = payload as CheckinPayload
       if (proposal.portal !== portal) throw new Error('it names another portal than its own')
-      if (choice === 'easier') return { reason: 'Silas asks what would make it easier' }
+      // The question goes to the owner's Telegram chat; the answer goes to Silas.
+      if (choice === 'easier') return { reason: 'Silas asks on Telegram what would make it easier' }
       if (choice !== 'pause') throw new Error('not one of its buttons')
       const plugin = deps.plugins().find((p) => p.manifest.id === portal)
       if (plugin === undefined) throw new Error('that portal is not running')

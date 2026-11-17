@@ -109,7 +109,9 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
       let choice: string | undefined
       if (decision === 'approve') {
         const text = await c.req.text()
-        let raw: unknown = {}
+        // A choice is a short id: a longer body is not one.
+        if (text.length > 1024) return c.json({ error: 'invalid_input' }, 400)
+        let raw: unknown
         try {
           raw = text.trim() === '' ? {} : (JSON.parse(text) as unknown)
         } catch {
