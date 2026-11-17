@@ -416,6 +416,12 @@ export function GateDoor() {
                   onMouseLeave={() => {
                     setPointed(null)
                   }}
+                  onFocus={() => {
+                    setPointed(i)
+                  }}
+                  onBlur={() => {
+                    setPointed(null)
+                  }}
                 >
                   <span className={s.socket}>
                     <span className={s.orb} style={{ borderColor: colour }}>
