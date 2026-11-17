@@ -171,10 +171,12 @@ async function runJobs(ids?: readonly string[]): Promise<JobState[]> {
     ((await (await api('GET', '/v1/jobs')).json()) as { jobs: JobState[] }).jobs.filter(
       (j) => ids === undefined || ids.some((id) => j.name.startsWith(`${id}.`)),
     )
-  const before = new Date().toISOString()
-  const names = (await list()).map((j) => j.name)
-  // 409: its schedule is running it already (Hue's every 10 seconds), which finishes after `before`.
-  for (const name of names) {
+  // Each job's last finish as core saw it before this run. Core's own times only: on Windows two
+  // processes' clocks can differ by over 10 ms, so a job that finished in 2 ms could look older
+  // than a time this process took before asking for it, and never settle.
+  const earlier = new Map((await list()).map((j) => [j.name, j.lastFinishedAt]))
+  // 409: its schedule is running it already (Hue's every 10 seconds), which finishes later still.
+  for (const name of earlier.keys()) {
     expect([202, 409]).toContain((await api('POST', `/v1/jobs/${name}/run`)).status)
   }
 
@@ -183,9 +185,9 @@ async function runJobs(ids?: readonly string[]): Promise<JobState[]> {
   const settled = (j: JobState) =>
     !j.running &&
     j.lastFinishedAt !== null &&
-    j.lastFinishedAt >= before &&
+    j.lastFinishedAt !== earlier.get(j.name) &&
     (j.lastStatus === 'ok' || logged().has(j.name))
-  // 120 s: on the self-hosted runners under load core.dailySummary has twice needed more than 60.
+  // 120 s, kept from #603, though the two slow runs were this clock skew, not a slow job.
   const deadline = Date.now() + 120_000
   let jobs = await list()
   while (!jobs.every(settled)) {

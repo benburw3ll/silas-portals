@@ -134,5 +134,6 @@ describe("The bot's menu follows the portals", { timeout: 30_000 }, () => {
     expect(help).toContain('/help — this list')
     expect(help).not.toContain('Example')
     expect(help).not.toContain('/echo')
-  })
+    // Two core starts and a stop: room for a busy self-hosted runner.
+  }, 20_000)
 })

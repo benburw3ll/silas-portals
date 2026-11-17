@@ -81,45 +81,91 @@ describe('doctor: disk encryption', () => {
   const manageBde = (state: string) =>
     `Volume Z: [Zorbulon]\n    Conversion Status:    Fully Encrypted\n    Protection Status:    Protection ${state}\n`
 
-  it('is ok when protection is on, and warns when it is off', async () => {
-    const on = fakeRunner(manageBde('On'))
+  it('reads the shell property first, without admin: 1, 3 and 5 are on, 2 is off', async () => {
+    for (const [value, detail] of [
+      ['1\r\n', /^BitLocker on$/],
+      ['3', /^BitLocker on$/],
+      ['5', /^BitLocker on$/],
+      ['2\r\n', /^BitLocker off: see docs/],
+    ] as const) {
+      const fake = fakeRunner(value)
+      expect(await disk(fake)).toMatchObject({ detail })
+      expect(fake.calls).toEqual([allowed[0]])
+    }
+  })
+
+  it('asks the admin probes when the property cannot tell', async () => {
+    for (const value of ['0', '', '4', '12', 'Zorbulon']) {
+      const fake = fakeRunner(value, manageBde('Off'))
+      expect(await disk(fake)).toMatchObject({ level: 'warn', detail: /^BitLocker off: see docs/ })
+      expect(fake.calls).toEqual([allowed[0], allowed[1]])
+    }
+  })
+
+  it('is ok when manage-bde says protection is on, and warns when it is off', async () => {
+    const on = fakeRunner('0', manageBde('On'))
     expect(await disk(on)).toEqual({ name: 'Disk encryption', level: 'ok', detail: 'BitLocker on' })
-    const off = fakeRunner(manageBde('Off'))
+    const off = fakeRunner('0', manageBde('Off'))
     expect(await disk(off)).toMatchObject({ level: 'warn', detail: /^BitLocker off: see docs/ })
-    expect([...on.calls, ...off.calls]).toEqual([allowed[0], allowed[0]])
   })
 
   it('falls back to the WMI status when manage-bde is missing, and keeps only the state', async () => {
-    const fake = fakeRunner(failure({ code: 'ENOENT' }), '1\r\n')
+    const fake = fakeRunner('0', failure({ code: 'ENOENT' }), '1\r\n')
     expect(await disk(fake)).toMatchObject({ level: 'ok', detail: 'BitLocker on' })
     expect(fake.calls).toEqual(allowed)
   })
 
   it('warns, never fails, when the runner fails, is denied or times out', async () => {
+    const missing = failure({ code: 'ENOENT' })
+    const killed = failure({ killed: true })
+    const denied = { code: 1, stdout: 'Access denied' }
     const cases: [ReturnType<typeof fakeRunner>, RegExp][] = [
-      [fakeRunner(failure({ code: 'ENOENT' }), failure({ code: 'ENOENT' })), /tool is missing/],
-      [fakeRunner(failure({ killed: true }), failure({ killed: true })), /timed out/],
-      [
-        fakeRunner({ code: 1, stdout: 'Access denied' }, { code: 1, stdout: 'Access denied' }),
-        /access denied/,
-      ],
-      [fakeRunner('Zorbulon says hello', 'Zorbulon'), /unreadable answer/],
+      [fakeRunner(missing, missing, missing), /tool is missing/],
+      [fakeRunner('0', killed, killed), /timed out/],
+      [fakeRunner(denied, denied, denied), /access denied/],
+      [fakeRunner('Zorbulon', 'Zorbulon says hello', 'Zorbulon'), /unreadable answer/],
     ]
     for (const [fake, reason] of cases) {
       const check = await disk(fake)
       expect(check?.level).toBe('warn')
       expect(check?.detail).toMatch(reason)
       expect(check?.detail).not.toMatch(/Zorbulon/)
-      expect(fake.calls).toHaveLength(2)
+      expect(fake.calls).toHaveLength(3)
       onlyStatusCommands(fake.calls)
     }
   })
 
+  it('keeps the most telling reason: access denied beats a later time-out', async () => {
+    const denied = { code: 1, stdout: 'Access denied' }
+    const killed = failure({ killed: true })
+    const missing = failure({ code: 'ENOENT' })
+    for (const answers of [
+      [denied, killed, killed],
+      [killed, denied, missing],
+      ['0', killed, denied],
+    ]) {
+      expect(await disk(fakeRunner(...answers))).toMatchObject({
+        detail: 'cannot tell (access denied): see docs/backups.md',
+      })
+    }
+    expect(await disk(fakeRunner(killed, missing, '0'))).toMatchObject({ detail: /timed out/ })
+  })
+
+  it('puts nothing but one letter and a colon into the fixed command text', () => {
+    for (const bad of ["Z:') ; Remove-Item Zorbulon ; ('", 'Z:\\', 'ZZ:', '', ':', 'Z:"']) {
+      expect(diskProbeCommands(bad, 'Z:\\Zorbulon')).toEqual([])
+    }
+    const text = (drive: string) =>
+      JSON.stringify(diskProbeCommands(drive, 'Q:\\Zorbulon')).replaceAll(drive, '<drive>')
+    expect(text('Y:')).toBe(text('Z:'))
+  })
+
   it('never runs anything but the read-only status commands', async () => {
     const fakes = [
-      fakeRunner(manageBde('On')),
-      fakeRunner(failure({ code: 'EPERM' }), '0'),
-      fakeRunner(failure({ killed: true }), failure({ code: 'ENOENT' })),
+      fakeRunner('1'),
+      fakeRunner('0', manageBde('On')),
+      fakeRunner('0', failure({ code: 'EPERM' }), '0'),
+      fakeRunner(failure({ killed: true }), failure({ killed: true }), failure({ code: 'ENOENT' })),
     ]
     for (const fake of fakes) await disk(fake)
     const calls = fakes.flatMap((f) => f.calls)
