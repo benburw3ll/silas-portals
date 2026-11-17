@@ -585,8 +585,7 @@ test('the gate opens the hub on its own screen, every page works, and Escape or 
   const nav = hub.getByRole('navigation', { name: 'Hub pages' })
   // The keyboard lands on the hub's navigation.
   await expect(nav.getByRole('link', { name: 'Widgets' })).toBeFocused()
-  // 'Design' is a developer's page (#587): the e2e runs the dev server, where it is listed.
-  for (const label of ['Usage', 'Automations', /^Assistant/, 'Design', 'Settings', 'Widgets']) {
+  for (const label of ['Usage', 'Automations', /^Assistant/, 'Settings', 'Widgets']) {
     const link = nav.getByRole('link', { name: label })
     await link.click()
     await expect(link).toHaveAttribute('aria-current', 'page')
@@ -620,10 +619,14 @@ test('an unknown widget says so', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('No widget called')
 })
 
-// Only the dev hub has the gallery (#587); playwright.config.ts serves the dev server.
-test('the design gallery is in the dev hub', async ({ page }) => {
+// The gallery is a developer's page (#587). scripts/dev.ts serves the e2e a production build
+// (SILAS_DEV_UI=served), so this is the installed hub: no Design link, #/gallery opens Widgets.
+test('the built hub has no Design page', async ({ page }) => {
   await page.goto('/hub.html#/gallery')
-  await expect(page.getByRole('heading', { name: 'Silas Portals design system' })).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Hub pages' })
+  await expect(nav.getByRole('link', { name: 'Widgets' })).toHaveAttribute('aria-current', 'page')
+  await expect(nav.getByRole('link', { name: 'Design' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Silas Portals design system' })).toHaveCount(0)
 })
 
 test('the Assistant tab shows the exact prompt, and “Try it” answers through core', async ({

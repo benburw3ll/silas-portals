@@ -40,5 +40,7 @@ describe('the hub Design page', () => {
   it('is in the dev hub', async () => {
     const nav = await renderHub(true)
     expect(nav.getByRole('link', { name: 'Design' }).getAttribute('aria-current')).toBe('page')
+    // The lazy gallery loads behind its Suspense.
+    expect(await screen.findByRole('heading', { name: 'Silas Portals design system' })).toBeTruthy()
   })
 })

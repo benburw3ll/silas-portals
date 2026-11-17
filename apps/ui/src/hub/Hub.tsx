@@ -25,7 +25,8 @@ const OWNER_PAGES = {
  * hub's `DEV` is the constant false, so the lazy import is dropped and its bundle leaves the
  * gallery's module out.
  */
-const PAGES: Record<string, { label: string; Page: ComponentType }> = import.meta.env.DEV
+type PageId = keyof typeof OWNER_PAGES | 'gallery'
+const PAGES: Partial<Record<PageId, { label: string; Page: ComponentType }>> = import.meta.env.DEV
   ? {
       ...OWNER_PAGES,
       gallery: {
@@ -34,7 +35,6 @@ const PAGES: Record<string, { label: string; Page: ComponentType }> = import.met
       },
     }
   : OWNER_PAGES
-type PageId = string
 
 /** Which build core runs, for bug reports: its commit, or "dev" from source (#191). */
 function Build() {
