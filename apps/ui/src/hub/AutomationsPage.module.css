@@ -1,8 +1,11 @@
 /* The Automations page (#159; docs/design/v1-screens.md, section 3). */
-@media (min-width: 900px) {
-  .page {
-    width: min(1180px, calc(100vw - 40px));
-  }
+.page {
+  display: grid;
+  gap: 14px;
+}
+
+.page > * {
+  margin: 0;
 }
 
 .head {

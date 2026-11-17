@@ -4,7 +4,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AssistantSettings, AssistantView } from './api.ts'
-import { AssistantPage } from './AssistantPage.tsx'
+import { SilasPage } from './AssistantPage.tsx'
 
 const SETTINGS: AssistantSettings = {
   name: 'Silas',
@@ -247,13 +247,35 @@ function show() {
   const core = fakeCore()
   render(
     <CoreProvider client={core.client}>
-      <AssistantPage />
+      <SilasPage />
     </CoreProvider>,
   )
   return core
 }
 
 const prompt = () => screen.getByLabelText('System prompt')
+
+describe('the Silas page', () => {
+  it('has the Assistant tab’s cards, and the inbox is on Automations now (#613)', async () => {
+    show()
+    await screen.findByRole('region', { name: 'Name, tone and voice' })
+    for (const name of [
+      'Your rules',
+      'Always follows',
+      'Limits and model',
+      'Telegram',
+      'Alerts',
+      'Nudges',
+      'Portal masters',
+      'Days',
+      'Exact prompt',
+      'Try it',
+    ]) {
+      expect(screen.getByRole('region', { name })).toBeTruthy()
+    }
+    expect(screen.queryByRole('region', { name: 'Waiting for your yes' })).toBeNull()
+  })
+})
 
 describe('the Assistant tab', () => {
   it('shows the last days in the Days card: today so far, and a day not built yet', async () => {

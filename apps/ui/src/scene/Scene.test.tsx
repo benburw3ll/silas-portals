@@ -66,7 +66,7 @@ describe('the scene (#390)', () => {
     })
     // The entry control is a real, named button.
     fireEvent.click(screen.getByRole('button', { name: 'Open the hub' }))
-    expect(shell.enter).toHaveBeenCalledWith('widgets', false)
+    expect(shell.enter).toHaveBeenCalledWith('portals', false)
     // An orb asks the shell for its focus view.
     fireEvent.click(nth(orbs(), 1))
     expect(shell.focus).toHaveBeenCalledWith('portal-b')
@@ -345,7 +345,7 @@ describe('the scene dressed (#394)', () => {
     fireEvent.click(control)
     const gate = screen.getByRole('region', { name: 'The gate' })
     expect(gate.style.transform).toBe('')
-    expect(shell.enter).toHaveBeenCalledWith('widgets', true)
+    expect(shell.enter).toHaveBeenCalledWith('portals', true)
     rerender(view(true))
     // The control again leaves the hub screen.
     fireEvent.click(control)

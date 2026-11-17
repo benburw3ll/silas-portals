@@ -1,3 +1,6 @@
+// The hub's Desktop page (docs/design/v1-screens.md, section 7, "Desktop"): how the desktop
+// stands, as cards in three columns from 1,280 px, two from 900 px, one under it, with the belt
+// across the foot. The cards came from the Widgets page unchanged in what they do (#613).
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
@@ -5,7 +8,6 @@ import { useCore } from '@silas/sdk/react'
 import { Button, Card, Toggle } from '@silas/ui'
 import { BeltEditor } from './BeltEditor.tsx'
 import {
-  Actions,
   type BeltPatch,
   type Cluster,
   CLUSTERS,
@@ -18,7 +20,6 @@ import {
   type Gate,
   type GatePatch,
   type GateStyle,
-  Jobs,
   Layout,
   Plugins,
   PortalSwitches,
@@ -26,148 +27,36 @@ import {
   SceneSaved,
   useCoreGet,
 } from './api.ts'
+import own from './DesktopPage.module.css'
 import { GlanceSlotsCard } from './GlanceSlotsCard.tsx'
 import styles from './Hub.module.css'
-import own from './WidgetsPage.module.css'
+import { SWITCHES } from './PortalsPage.tsx'
 
-const when = (iso: string | null) => (iso === null ? 'never' : new Date(iso).toLocaleString())
-
-/** What core has loaded, and the switch for each portal in this home. */
-export function WidgetsPage() {
-  const actions = useCoreGet('/v1/actions', Actions)
-  const jobs = useCoreGet('/v1/jobs', Jobs)
-  const loaded = useCoreGet('/v1/plugins', Plugins)
-  const experimental = new Map(
-    (loaded.data?.plugins ?? []).flatMap((p) =>
-      p.experimental === undefined ? [] : [[p.id, p.experimental] as const],
-    ),
-  )
-  const plugins = new Map<string, number>()
-  for (const a of actions.data?.actions ?? []) {
-    const id = a.name.slice(0, a.name.indexOf('.'))
-    plugins.set(id, (plugins.get(id) ?? 0) + 1)
-  }
+export function DesktopPage() {
+  const plugins = useCoreGet('/v1/plugins', Plugins)
+  const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   return (
     <>
-      <h1>Widgets</h1>
-      <p className={styles.lead}>
-        The plugins core has loaded. Each one with a widget gets its own window on the desktop.
-      </p>
-      <DesktopCard />
-      <GlanceSlotsCard />
-      <PortalsCard />
-      <div className={styles.grid}>
-        <ClustersCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
-        <DockCard />
-      </div>
-      <CompactCard names={new Map((loaded.data?.plugins ?? []).map((p) => [p.id, p.name]))} />
-      <div className={styles.grid}>
-        <Card title="Plugins" accent="info">
-          {actions.isPending && <p className={styles.muted}>Loading…</p>}
-          {actions.error !== null && <p className={styles.error}>{actions.error.message}</p>}
-          <ul className={styles.list}>
-            {[...plugins].map(([id, count]) => (
-              <li key={id}>
-                <span>
-                  {id}
-                  {experimental.has(id) && (
-                    <small className={styles.experimental}>
-                      experimental: {experimental.get(id)}
-                    </small>
-                  )}
-                </span>
-                <span className={styles.muted}>
-                  {count} action{count === 1 ? '' : 's'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <Card title="Scheduled jobs" accent="gold">
-          {jobs.error !== null && <p className={styles.error}>{jobs.error.message}</p>}
-          <ul className={styles.list}>
-            {(jobs.data?.jobs ?? []).map((j) => (
-              <li key={j.name} title={j.description}>
-                <span>{j.name}</span>
-                <span className={styles.muted}>next {when(j.nextRunAt)}</span>
-              </li>
-            ))}
-          </ul>
-        </Card>
+      <h1>Desktop</h1>
+      <p className={styles.lead}>How Silas stands on the desktop: the gate, the belt, the slots.</p>
+      <div className={own.board}>
+        <div className={own.first}>
+          <ModeCard />
+          <DockCard />
+          <CompactCard names={names} />
+        </div>
+        <div className={own.second}>
+          <GateCard />
+          <ClustersCard names={names} />
+        </div>
+        <div className={own.third}>
+          <GlanceSlotsCard />
+        </div>
+        <div className={own.foot}>
+          <BeltCard />
+        </div>
       </div>
     </>
-  )
-}
-
-const SWITCHES = '/v1/plugins/switches'
-
-/**
- * Each portal's switch in this home (#201), as `cli plugins enable|disable` sets it. Core runs
- * only the portals that are on; a change restarts it a few seconds later, so every door and the
- * widget windows follow. Switching back within those seconds restarts nothing.
- */
-function PortalsCard() {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const switches = useCoreGet(SWITCHES, PortalSwitches)
-  const save = useMutation<PortalSwitches, CoreError, { id: string; on: boolean }>({
-    mutationFn: ({ id, on }) =>
-      client.request('PATCH', `${SWITCHES}/${encodeURIComponent(id)}`, PortalSwitches, {
-        body: { on },
-      }),
-    onSuccess: (data) => {
-      queryClient.setQueryData(coreKey(SWITCHES), data)
-    },
-  })
-  const data = switches.data
-  return (
-    <Card title="Portals" accent="good">
-      {switches.error !== null && <p className={styles.error}>{switches.error.message}</p>}
-      <p className={styles.muted}>
-        A portal that's off runs nothing: no jobs, tools, commands, alerts or widget window. Its
-        data stays for when it's back on.
-      </p>
-      {data?.plugins.map((p) => (
-        <div key={p.id} className={styles.group}>
-          <label className={styles.line}>
-            <Toggle
-              checked={p.on}
-              label={p.name}
-              disabled={save.isPending}
-              onChange={(on) => {
-                save.mutate({ id: p.id, on })
-              }}
-            />
-            {p.name}
-            {p.devOnly && <span className={styles.muted}>dev only</span>}
-            <span className={styles.muted}>
-              {p.on === p.running
-                ? p.on
-                  ? 'on'
-                  : 'off'
-                : p.on
-                  ? 'on after the restart'
-                  : 'off after the restart'}
-            </span>
-          </label>
-          <p className={styles.muted}>{p.description}</p>
-          {p.experimental !== undefined && (
-            <small className={styles.experimental}>experimental: {p.experimental}</small>
-          )}
-        </div>
-      ))}
-      {data?.restarting === true && (
-        <p className={styles.ok} role="status">
-          Saved. Core restarts in a few seconds to apply it; the hub and the widget windows close
-          and open again.
-        </p>
-      )}
-      {save.error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {save.error.message}
-        </p>
-      )}
-    </Card>
   )
 }
 
@@ -344,35 +233,42 @@ const MODE_CHOICES: readonly { value: SceneMode; label: string }[] = [
   { value: 'scene', label: 'Scene' },
 ]
 
-/**
- * The desktop (#387, ADR-0030): today's widget windows or the scene, and the gate's monitor. A
- * new mode restarts core, and the shell opens the new mode's windows when it is back.
- */
-function DesktopCard() {
+/** A PATCH to the layout's scene settings, which then reads the layout again. */
+function useSceneSave<V>(part: 'mode' | 'gate' | 'belt') {
   const client = useCore()
   const queryClient = useQueryClient()
+  return useMutation<SceneSaved, CoreError, V>({
+    mutationFn: (body) => client.request('PATCH', `${LAYOUT}/scene/${part}`, SceneSaved, { body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
+  })
+}
+
+/** "Saved" or "Not saved: <why>" under a card's form. */
+function SaveLine({ ok, error }: { ok: boolean; error: CoreError | null }) {
+  if (error !== null) {
+    return (
+      <p className={styles.error} role="alert">
+        Not saved: {error.message}
+      </p>
+    )
+  }
+  return ok ? (
+    <p className={styles.ok} role="status">
+      Saved
+    </p>
+  ) : null
+}
+
+/**
+ * The desktop's mode (#387, ADR-0030): today's widget windows or the scene. A new mode restarts
+ * core, and the shell opens the new mode's windows when it is back.
+ */
+function ModeCard() {
   const layout = useCoreGet(LAYOUT, Layout)
-  const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
-  const saveMode = useMutation<SceneSaved, CoreError, SceneMode>({
-    mutationFn: (mode) =>
-      client.request('PATCH', `${LAYOUT}/scene/mode`, SceneSaved, { body: { mode } }),
-    onSuccess: done,
-  })
-  const saveGate = useMutation<SceneSaved, CoreError, GatePatch>({
-    mutationFn: (gate) =>
-      client.request('PATCH', `${LAYOUT}/scene/gate`, SceneSaved, { body: gate }),
-    onSuccess: done,
-  })
-  const switches = useCoreGet(SWITCHES, PortalSwitches)
-  const saveBelt = useMutation<SceneSaved, CoreError, BeltPatch>({
-    mutationFn: (belt) =>
-      client.request('PATCH', `${LAYOUT}/scene/belt`, SceneSaved, { body: belt }),
-    onSuccess: done,
-  })
+  const save = useSceneSave<{ mode: SceneMode }>('mode')
   const scene = layout.data?.scene
-  const error = saveMode.error ?? saveGate.error ?? saveBelt.error
   return (
-    <Card title="Desktop" accent="gold">
+    <Card title="Mode" accent="gold">
       {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
       {layout.isPending && <p className={styles.muted}>Loading…</p>}
       {scene !== undefined && (
@@ -382,9 +278,9 @@ function DesktopCard() {
               <Button
                 key={choice.value}
                 aria-pressed={scene.mode === choice.value}
-                disabled={saveMode.isPending}
+                disabled={save.isPending}
                 onClick={() => {
-                  if (scene.mode !== choice.value) saveMode.mutate(choice.value)
+                  if (scene.mode !== choice.value) save.mutate({ mode: choice.value })
                 }}
               >
                 {choice.label}
@@ -395,32 +291,54 @@ function DesktopCard() {
             Switching restarts core; the widgets come back in the new mode in a few seconds. The
             hotkey and the tray&apos;s Open hub keep working in both modes.
           </p>
-          <GateForm
-            key={JSON.stringify(scene.gate)}
-            gate={scene.gate}
-            monitors={layout.data?.monitors?.monitors ?? []}
-            saving={saveGate.isPending}
-            onSave={(patch) => {
-              saveGate.mutate(patch)
-            }}
-          />
-          {/* The belt on a small door (#596), whatever the gate's style. */}
-          <BeltEditor
-            belt={scene.belt}
-            portals={(switches.data?.plugins ?? []).filter((p) => p.widget)}
-            onSave={(patch) => saveBelt.mutateAsync(patch)}
-          />
         </>
       )}
-      {(saveMode.isSuccess || saveGate.isSuccess || saveBelt.isSuccess) && error === null && (
-        <p className={styles.ok} role="status">
-          Saved
-        </p>
+      <SaveLine ok={save.isSuccess} error={save.error} />
+    </Card>
+  )
+}
+
+/** The gate (#593): its monitor, its style and its size. */
+function GateCard() {
+  const layout = useCoreGet(LAYOUT, Layout)
+  const save = useSceneSave<GatePatch>('gate')
+  const gate = layout.data?.scene?.gate
+  return (
+    <Card title="Gate" accent="gold">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      {layout.isPending && <p className={styles.muted}>Loading…</p>}
+      {gate !== undefined && (
+        <GateForm
+          key={JSON.stringify(gate)}
+          gate={gate}
+          monitors={layout.data?.monitors?.monitors ?? []}
+          saving={save.isPending}
+          onSave={(patch) => {
+            save.mutate(patch)
+          }}
+        />
       )}
-      {error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {error.message}
-        </p>
+      <SaveLine ok={save.isSuccess} error={save.error} />
+    </Card>
+  )
+}
+
+/** The belt on a small door (#596), whatever the gate's style; its editor says what it saved. */
+function BeltCard() {
+  const layout = useCoreGet(LAYOUT, Layout)
+  const switches = useCoreGet(SWITCHES, PortalSwitches)
+  const save = useSceneSave<BeltPatch>('belt')
+  const belt = layout.data?.scene?.belt
+  return (
+    <Card title="Belt" accent="gold">
+      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
+      {layout.isPending && <p className={styles.muted}>Loading…</p>}
+      {belt !== undefined && (
+        <BeltEditor
+          belt={belt}
+          portals={(switches.data?.plugins ?? []).filter((p) => p.widget)}
+          onSave={(patch) => save.mutateAsync(patch)}
+        />
       )}
     </Card>
   )

@@ -8,6 +8,7 @@ import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Chip, Toggle } from '@silas/ui'
 import {
+  AssistantView,
   AutomationsView,
   type AutomationView,
   type Cluster,
@@ -32,6 +33,7 @@ import {
 } from './AutomationParts.tsx'
 import own from './AutomationsPage.module.css'
 import styles from './Hub.module.css'
+import { InboxCard } from './Inbox.tsx'
 
 /** The column headings: the widgets' clusters (section 2), then the owner's own. */
 const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
@@ -44,6 +46,8 @@ export function AutomationsPage() {
   const plugins = useCoreGet('/v1/plugins', Plugins)
   const layout = useCoreGet('/v1/layout', Layout)
   const profile = useCoreGet('/v1/profile', Profile)
+  // Silas's name, for the inbox's words; until it is read, "the assistant".
+  const assistant = useCoreGet('/v1/assistant', AssistantView)
   const [open, setOpen] = useState<string | null>(null)
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   // The same cluster a portal's widget sits in on the Widgets page.
@@ -87,6 +91,7 @@ export function AutomationsPage() {
         </p>
         <p className={styles.muted}>To add one, ask the assistant.</p>
       </div>
+      <InboxCard name={assistant.data?.settings.name ?? ''} />
       {list.isPending && <p className={styles.muted}>Loading…</p>}
       {list.error !== null && <p className={styles.error}>{list.error.message}</p>}
       {needsLocation && (

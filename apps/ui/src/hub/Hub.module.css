@@ -1,6 +1,24 @@
-/* v0.1's control panel (hub/panel/index.html): its colours, with the design system's cards. */
+/* The hub (docs/design/v1-screens.md, section 7): a rail of the pages down the left and the wall
+   beside it, where the page scrolls. The rail is the tower door's material: blackened iron, an
+   aged brass edge, brass sockets and the current page's socket lit violet. Its colours are the
+   art tokens' values (packages/ui/src/art/Art.module.css: iron, brass, brass light, violet,
+   ember), which are scoped to the art's own classes, so they are named again here; the gold is
+   the one primary action's (the inbox stud), as the design system's gold button. */
 .hub {
-  min-height: 100vh;
+  --hub-iron: #18141d;
+  --hub-iron-edge: #2d2533;
+  --hub-brass: #a8834a;
+  --hub-brass-light: #dcb46a;
+  --hub-violet: rgb(150 90 255 / 0.75);
+  --hub-violet-deep: #2a1050;
+  --hub-ember: #ff5a36;
+  --hub-gold: #ffd27a;
+  --hub-ink: #f6e9c8;
+  --hub-rail: 196px;
+
+  display: grid;
+  grid-template-columns: var(--hub-rail) minmax(0, 1fr);
+  height: 100vh;
   background: #141418;
   color: #eeeeee;
   font:
@@ -10,94 +28,323 @@
     sans-serif;
 }
 
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid #2c2c35;
-  background: #141418;
+/* A name kept for a screen reader only. */
+.hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
+/* The rail: iron with a brass edge on its right, the full height of the window. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100vh;
+  padding: 14px 12px 12px 10px;
+  overflow: hidden auto;
+  background:
+    linear-gradient(
+      270deg,
+      var(--hub-brass-light) 0,
+      var(--hub-brass) 2px,
+      #5b4424 5px,
+      transparent 6px
+    ),
+    linear-gradient(90deg, #100c15, var(--hub-iron) 70%, var(--hub-iron-edge));
+}
+
+/* The brand at the rail's head, after the door's gem. */
 .brand {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 40px;
+  color: var(--hub-ink);
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.brand h1 {
+  margin: 0;
+  font: inherit;
+}
+
+.brand i {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 11px;
+  transform: rotate(45deg);
+  border: 2px solid var(--hub-brass-light);
+  background: linear-gradient(135deg, #c9a6ff, var(--hub-violet) 55%, var(--hub-violet-deep));
+  box-shadow: 0 0 10px var(--hub-violet);
 }
 
 .nav {
+  position: relative;
   display: flex;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid #2c2c35;
-  border-radius: 10px;
-  background: #1d1d23;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* The brass rod the sockets are strung on, with an ember bead between two. */
+.nav::before {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 16px;
+  width: 8px;
+  border-radius: 4px;
+  background:
+    radial-gradient(circle, var(--hub-ember) 0 2px, rgb(255 90 54 / 0.35) 3px, transparent 5px) 0
+      19px / 8px 50px repeat-y,
+    linear-gradient(90deg, var(--hub-brass-light), var(--hub-brass) 40%, #4b381d);
+  box-shadow: 1px 0 0 #000;
+  content: '';
 }
 
 .nav a {
-  padding: 6px 14px;
-  border-radius: 7px;
-  color: #9a9aa8;
-  font-weight: 500;
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: 44px;
+  padding-right: 6px;
+  border: 1px solid transparent;
+  border-radius: 22px 8px 8px 22px;
+  color: var(--hub-ink);
+  font-size: 15px;
+  font-weight: 600;
   text-decoration: none;
 }
 
-.nav a:hover {
-  color: #eeeeee;
+.nav a:focus-visible {
+  outline: 2px solid var(--hub-gold);
+  outline-offset: 2px;
 }
 
-.nav a[aria-current='page'] {
-  background: #36363f;
+.socket {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #221a2c, #07050a 75%);
+  box-shadow:
+    inset 0 0 0 2px var(--hub-brass-light),
+    inset 0 0 0 4px #6a5130,
+    inset 0 0 0 5px #000,
+    0 2px 3px rgb(0 0 0 / 0.7);
+  color: #e6d6b0;
+}
+
+.navLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav a:hover .socket {
   color: #ffffff;
 }
 
-.nav a:focus-visible {
-  outline: 2px solid #5b8cff;
+.nav a[aria-current='page'] {
+  border-color: var(--hub-brass);
+  background: #2a2038;
+  color: #ffffff;
 }
 
-/* Which build core runs, at the far end of the top bar. */
+/* The current page's socket, lit violet; it breathes, still under reduced motion. */
+.nav a[aria-current='page'] .socket {
+  background: radial-gradient(circle at 50% 45%, #b993ff, #6a35d6 55%, var(--hub-violet-deep));
+  box-shadow:
+    inset 0 0 0 2px var(--hub-gold),
+    inset 0 0 0 4px #6a5130,
+    inset 0 0 0 5px #000,
+    0 0 14px var(--hub-violet);
+  color: #ffffff;
+  animation: breathe 3.6s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    box-shadow:
+      inset 0 0 0 2px var(--hub-gold),
+      inset 0 0 0 4px #6a5130,
+      inset 0 0 0 5px #000,
+      0 0 5px rgb(150 90 255 / 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav a[aria-current='page'] .socket {
+    animation: none;
+  }
+}
+
+/* The waiting count on the Automations link (#148): a gold stud with the number. */
+.stud {
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #fff0c4;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffe7ad, var(--hub-gold) 45%, #d9a441);
+  box-shadow: 0 1px 0 #6b4d14;
+  color: #241803;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The rail's foot: which build core runs, and on the hub screen the Leave control. */
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: auto;
+  padding-left: 6px;
+}
+
 .build {
-  margin-left: auto;
-  color: #9a9aa8;
-  font-size: 12px;
+  color: rgb(245 241 234 / 0.74);
+  font-size: 13px;
   white-space: nowrap;
+}
+
+.leave {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 2px 8px;
+  border: 1px solid var(--hub-brass);
+  border-radius: 7px;
+  background: var(--hub-iron);
+  color: var(--hub-ink);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.leave:focus-visible {
+  outline: 2px solid var(--hub-gold);
+  outline-offset: 2px;
+}
+
+/* The wall: the rest of the window, where the page scrolls and the rail stays. */
+.wall {
+  min-width: 0;
+  height: 100vh;
+  overflow-y: auto;
 }
 
 /* Telegram has failed for a while (#195): the phone can't say so, so every hub page does. */
 .notice {
-  margin: 12px 20px 0;
+  max-width: 1320px;
+  margin: 12px 28px 0;
   padding: 8px 12px;
   border: 1px solid #6b5a2a;
   border-radius: 8px;
   background: #2a2417;
   color: #f0d78c;
+  box-sizing: border-box;
 }
 
+/* A page: at most 1,320 px wide, 28 px sides (20 px under 1,100 px, 16 px under 900 px). */
 .main {
-  max-width: 760px;
-  padding: 20px;
+  box-sizing: border-box;
+  max-width: 1320px;
+  padding: 16px 28px 24px;
 }
 
 .main > h1 {
   margin: 0 0 4px;
-  font-size: 22px;
+  font-size: 24px;
+}
+
+/* A page of cards: columns of 320 px or more where the wall is wide, one column under 900 px. */
+.cards {
+  column-gap: 14px;
+}
+
+.hub .main .cards > * {
+  margin: 0 0 14px;
+  break-inside: avoid;
+}
+
+@media (min-width: 900px) {
+  .cards {
+    columns: 3 320px;
+  }
+}
+
+@media (max-width: 1099.98px) {
+  .main {
+    padding-inline: 20px;
+  }
+
+  .notice {
+    margin-inline: 20px;
+  }
+}
+
+/* Under 900 px the rail is 64 px of sockets; each link keeps its name for a screen reader and
+   its title. */
+@media (max-width: 899.98px) {
+  .hub {
+    --hub-rail: 64px;
+  }
+
+  .brand > :not(i),
+  .navLabel {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .build {
+    display: none;
+  }
+
+  .nav a {
+    padding-right: 0;
+    border-radius: 22px;
+  }
+
+  .nav .stud {
+    position: absolute;
+    top: -5px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 4px;
+  }
+
+  .main {
+    padding: 12px 16px 24px;
+  }
+
+  .notice {
+    margin-inline: 16px;
+  }
 }
 
 .lead {
   margin: 0 0 16px;
   color: #9a9aa8;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-}
-
-.grid > * + * {
-  margin-top: 0;
 }
 
 .list {
@@ -346,12 +593,6 @@
   align-items: start;
 }
 
-@media (min-width: 900px) {
-  .inboxCard {
-    width: min(1180px, calc(100vw - 40px));
-  }
-}
-
 @media (max-width: 899.98px) {
   .inbox {
     grid-template-columns: minmax(0, 1fr);
@@ -452,51 +693,4 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-/* How many proposals wait, after "Assistant" in the top bar (#148): gold, as the one action. */
-.navCount {
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #ffd27a;
-  color: #1a1a1e;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-/* On the hub screen (ADR-0031, hub.html#/<page>?scene=1): the shell opens the window as a
-   rectangle beside the gate, so the page is an opaque plate that fills it, with the thin scroll
-   bar, both shared with a portal's page (../screen.module.css, plate and scroll, #468). Inside
-   it the plain hub: the header in one row (heading, navigation, build, close control) and the
-   pages in its layout, scrolling under the header. */
-.hub[data-scene] {
-  height: 100vh;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.hub[data-scene] .top {
-  flex-wrap: wrap;
-  margin: 0;
-  background: var(--scene-iron);
-}
-
-.hub[data-scene] .brand {
-  margin: 0;
-}
-
-.leave {
-  padding: 2px 8px;
-  border: 1px solid #2c2c35;
-  border-radius: 7px;
-  background: #1d1d23;
-  color: #eeeeee;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.leave:focus-visible {
-  outline: 2px solid #5b8cff;
 }

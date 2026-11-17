@@ -52,7 +52,7 @@ const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : und
 function MastersLink() {
   return (
     <a
-      href="#/assistant"
+      href="#/silas"
       onClick={(e) => {
         e.preventDefault()
         document

@@ -155,9 +155,8 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
 
   return (
     <Card
-      title="Inbox"
+      title="Waiting for your yes"
       accent="gold"
-      className={styles.inboxCard ?? ''}
       aside={
         pending.length > 0 ? <Chip tone="good">{`${String(pending.length)} waiting`}</Chip> : null
       }

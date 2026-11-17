@@ -7,7 +7,6 @@ import { Button, Card } from '@silas/ui'
 import { useState, type SyntheticEvent } from 'react'
 import { z } from 'zod'
 import { coreKey, Hotkeys, Layout, Profile, useCoreGet } from './api.ts'
-import { FindingsCard } from './FindingsCard.tsx'
 import styles from './Hub.module.css'
 
 const TIME_ZONES = Intl.supportedValuesOf('timeZone')
@@ -22,20 +21,21 @@ export function SettingsPage() {
         Who you are, the same in every portal. Stored in core, never in code.
       </p>
       {profile.error !== null && <p className={styles.error}>{profile.error.message}</p>}
-      {/* The form starts from the first profile loaded and keeps its own edits from there. */}
-      {profile.data !== undefined && (
-        <ProfileForm
-          initial={profile.data.profile}
-          foldersInUse={profile.data.exportFoldersInUse ?? []}
-        />
-      )}
-      <HotkeysCard />
-      <FindingsCard />
-      <Card title="Connections" accent="info">
-        <p className={styles.muted}>
-          Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
-        </p>
-      </Card>
+      <div className={styles.cards}>
+        {/* The form starts from the first profile loaded and keeps its own edits from there. */}
+        {profile.data !== undefined && (
+          <ProfileForm
+            initial={profile.data.profile}
+            foldersInUse={profile.data.exportFoldersInUse ?? []}
+          />
+        )}
+        <HotkeysCard />
+        <Card title="Connections" accent="info">
+          <p className={styles.muted}>
+            Claude, Telegram, Hue, Ring and WHOOP get set up here once their plugins move over.
+          </p>
+        </Card>
+      </div>
     </>
   )
 }

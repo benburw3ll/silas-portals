@@ -1,4 +1,4 @@
-// The Assistant tab (ADR-0011), v0.1's Bot tab moved to core: the owner's rules, what the
+// The hub's Silas page (ADR-0011; the Assistant tab until #613), v0.1's Bot tab moved to core: the owner's rules, what the
 // assistant may do, its limits and model, Telegram's state, the exact prompt Claude gets, and a
 // "Try it" box. Edits are a draft until saved; the prompt shown is always the saved one.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -31,7 +31,6 @@ import {
   type QuietMode,
 } from './api.ts'
 import styles from './Hub.module.css'
-import { InboxCard } from './Inbox.tsx'
 import { NudgesCard } from './NudgesCard.tsx'
 
 const VIEW = '/v1/assistant'
@@ -45,7 +44,7 @@ const SOURCE: Record<AssistantSettings['rules'][number]['from'], string> = {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
-export function AssistantPage() {
+export function SilasPage() {
   const client = useCore()
   const queryClient = useQueryClient()
   // Rules taught over Telegram show up when the window comes back, as in v0.1's Bot tab.
@@ -82,14 +81,13 @@ export function AssistantPage() {
 
   return (
     <>
-      <h1>Assistant</h1>
+      <h1>Silas</h1>
       <p className={styles.lead}>
-        What the assistant follows and may do, in Telegram and in “Try it” below.
+        What Silas follows and may do, in Telegram and in “Try it” below.
       </p>
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && draft !== undefined && (
-        <>
-          <InboxCard name={view.data.settings.name} />
+        <div className={styles.cards}>
           <NameCard draft={draft} setDraft={setDraft} />
           <RulesCard draft={draft} setDraft={setDraft} coreRules={view.data.coreRules} />
           <LimitsCard draft={draft} setDraft={setDraft} />
@@ -100,7 +98,7 @@ export function AssistantPage() {
           <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />
           <TryCard />
-        </>
+        </div>
       )}
       {dirty && (
         <div className={styles.savebar} role="region" aria-label="Unsaved changes">
