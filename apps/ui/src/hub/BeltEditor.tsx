@@ -98,14 +98,24 @@ export function BeltEditor({
   const full = order.length >= belt.limit
   const place = (i: number) => `place ${String(i + 1)} of ${String(belt.limit)}`
 
+  // One save at a time: a change while one is on its way waits for it, so a refusal always puts
+  // the shelf back to what core holds and never undoes a later change.
+  const [busy, setBusy] = useState(false)
   const save = (patch: BeltPatchOut, done: string) => {
+    if (busy) {
+      say('Still saving the last change')
+      return
+    }
+    setBusy(true)
     if ('order' in patch) setLocal(patch.order)
     onSave(patch).then(
       () => {
+        setBusy(false)
         setLocal(null)
         say(done)
       },
       (err: unknown) => {
+        setBusy(false)
         setLocal(null)
         const why = err instanceof Error ? err.message : 'core refused it'
         say(`Not saved: ${why}. The shelf is back as it was.`)
@@ -118,7 +128,11 @@ export function BeltEditor({
     else save({ order: next }, `${nameOf(id)} moved to ${place(next.indexOf(id))}`)
   }
   const unequip = (id: string) => {
+    const i = order.indexOf(id)
+    const next = order[i + 1] ?? order[i - 1]
     save({ order: order.filter((o) => o !== id) }, `${nameOf(id)} unequipped`)
+    // The keyboard stays on the shelf: on the orb that takes its place, or the one before it.
+    if (next !== undefined) setTimeout(() => orbs.current.get(next)?.focus(), 0)
   }
   const equip = (id: string, index: number) => {
     if (full) {
@@ -146,6 +160,7 @@ export function BeltEditor({
 
   const begin = (e: ReactPointerEvent<HTMLElement>, id: string, from: Drag['from']) => {
     if (e.button !== 0) return
+    dragged.current = false
     const m = measure?.() ?? {
       shelf: box(shelfRef.current),
       sockets: [...(shelfRef.current?.querySelectorAll('[data-socket]') ?? [])].map(box),
@@ -168,6 +183,9 @@ export function BeltEditor({
     setDrag(null)
     // The click a drag ends in is not an equip of its own.
     dragged.current = drag.moved
+    setTimeout(() => {
+      dragged.current = false
+    }, 0)
     if (!drag.moved) return
     if (drag.from === 'belt') {
       if (drag.at === 'off') unequip(drag.id)
@@ -239,7 +257,7 @@ export function BeltEditor({
         <div className={styles.limit}>
           <Button
             aria-label="One socket fewer"
-            disabled={belt.limit <= 1 || full}
+            disabled={busy || belt.limit <= 1 || full}
             onClick={() => {
               setLimit(belt.limit - 1)
             }}
@@ -251,7 +269,7 @@ export function BeltEditor({
           </span>
           <Button
             aria-label="One socket more"
-            disabled={belt.limit >= MAX_BELT}
+            disabled={busy || belt.limit >= MAX_BELT}
             onClick={() => {
               setLimit(belt.limit + 1)
             }}
@@ -327,7 +345,7 @@ export function BeltEditor({
                 type="button"
                 className={styles.portal}
                 aria-label={`Equip ${p.name}`}
-                disabled={full}
+                disabled={busy || full}
                 onPointerDown={(e) => {
                   begin(e, p.id, 'list')
                 }}

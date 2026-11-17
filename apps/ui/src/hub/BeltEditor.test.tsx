@@ -17,10 +17,8 @@ const SHELF = { x: 0, y: 0, width: 600, height: 120 }
 const sockets = (n: number) =>
   Array.from({ length: n }, (_, i) => ({ x: i * 100, y: 0, width: 100, height: 120 }))
 
-function renderEditor(order: string[], limit = 6, refuse = false) {
-  const onSave = vi.fn((patch: BeltPatchOut) =>
-    refuse ? Promise.reject(new Error('Example refusal')) : Promise.resolve(patch),
-  )
+function renderEditor(order: string[], limit = 6) {
+  const onSave = vi.fn((patch: BeltPatchOut) => Promise.resolve(patch))
   const view = render(
     <BeltEditor
       belt={{ limit, order }}
@@ -61,7 +59,16 @@ describe('the belt editor (#596)', () => {
 
   it('equips a listed portal dropped on an empty socket, and unequips an orb dragged off', async () => {
     const { onSave } = renderEditor(['zorbulon'])
-    await drag(screen.getByRole('button', { name: 'Equip Third Example' }), 450, 60)
+    const listed = screen.getByRole('button', { name: 'Equip Third Example' })
+    fireEvent.pointerDown(listed, { button: 0, pointerId: 1, clientX: 50, clientY: 300 })
+    fireEvent.pointerMove(listed, { pointerId: 1, clientX: 450, clientY: 60 })
+    fireEvent.pointerUp(listed, { pointerId: 1, clientX: 450, clientY: 60 })
+    // The click a drag ends in, which follows its pointerup, equips nothing more.
+    fireEvent.click(listed)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(onSave).toHaveBeenCalledTimes(1)
     expect(onSave).toHaveBeenLastCalledWith({ order: ['zorbulon', 'quuxle'] })
     expect(said()).toBe('Third Example equipped at place 2 of 6')
     await drag(orb(/^Example Portal, place 1/), 250, 400)
@@ -115,18 +122,36 @@ describe('the belt editor (#596)', () => {
     expect(onSave).toHaveBeenLastCalledWith({ order: ['zorbulon', 'blarnik', 'quuxle', 'flomp'] })
   })
 
-  it('puts the shelf back and says why when a save is refused', async () => {
-    const { onSave } = renderEditor(['zorbulon', 'blarnik'], 6, true)
+  it('shows a change at once, and puts the shelf back and says why when it is refused', async () => {
+    let refuse: (err: Error) => void = () => undefined
+    const onSave = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject
+        }),
+    )
+    render(
+      <BeltEditor
+        belt={{ limit: 6, order: ['zorbulon', 'blarnik'] }}
+        portals={PORTALS}
+        onSave={onSave}
+        measure={() => ({ shelf: SHELF, sockets: sockets(6) })}
+      />,
+    )
+    const names = () =>
+      within(screen.getByRole('list', { name: 'On the belt' }))
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label'))
     await drag(orb(/^Example Portal, place 1/), 150, 60)
     expect(onSave).toHaveBeenCalledWith({ order: ['blarnik', 'zorbulon'] })
+    // While the save is on its way: moved, and the next change waits for it.
+    expect(names()).toEqual(['Second Example, place 1 of 6', 'Example Portal, place 2 of 6'])
+    expect(screen.getByRole('button', { name: 'One socket more' })).toHaveProperty('disabled', true)
     await act(async () => {
+      refuse(new Error('Example refusal'))
       await Promise.resolve()
     })
-    const shelf = screen.getByRole('list', { name: 'On the belt' })
-    const names = within(shelf)
-      .getAllByRole('button')
-      .map((b) => b.getAttribute('aria-label'))
-    expect(names).toEqual(['Example Portal, place 1 of 6', 'Second Example, place 2 of 6'])
+    expect(names()).toEqual(['Example Portal, place 1 of 6', 'Second Example, place 2 of 6'])
     expect(said()).toBe('Not saved: Example refusal. The shelf is back as it was.')
   })
 })

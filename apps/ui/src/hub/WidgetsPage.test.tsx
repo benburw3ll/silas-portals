@@ -201,8 +201,9 @@ describe('the Widgets page, the belt (#390, #596)', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Second Example, place 2 of 6' }), {
       key: 'Delete',
     })
+    expect(screen.queryByRole('button', { name: /^Second Example, place/ })).toBeNull()
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /^Second Example, place/ })).toBeNull()
+      expect(screen.getByText('Second Example unequipped')).toBeTruthy()
     })
     fireEvent.click(screen.getByRole('button', { name: 'One socket more' }))
     await waitFor(() => {
