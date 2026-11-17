@@ -274,8 +274,9 @@ describe('an action a portal no longer ships (#588)', () => {
     })
     const now = portal('zorblight', defineMaster({}))
     const before = definePlugin({
-      ...now,
+      manifest: now.manifest,
       actions: [...now.actions, implement(hint, () => ({ ok: true }))],
+      knows: { dailyLine: () => null },
     })
     const home = await tempHome()
     cleanup = home.cleanup
