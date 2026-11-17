@@ -1,5 +1,15 @@
 // The workshop wall's stand-in data (#582, direction B): invented portals, rooms, times and
 // rules. Dev only; nothing here is anyone's data, and nothing is read from core.
+// The packing and density rules are the hub's own (hub/wall.ts, #614), shared here.
+export {
+  columnsFor,
+  compactRows,
+  ROWS_PAST_COUNT,
+  ROWS_UNDER_HEIGHT,
+  shelfSpan,
+  TILE_GAP,
+} from '../../hub/wall.ts'
+
 export type Tone = 'good' | 'warn' | 'bad' | 'neutral'
 export type Cluster = 'home' | 'body' | 'mind' | 'none'
 export type Health = 'ready' | 'setup' | 'nodata' | 'failing'
@@ -93,18 +103,6 @@ export const MANY_PORTALS: readonly WallPortal[] = [
 
 /** The portals the page shows: the fourteen, or thirty with `many` in the hash. */
 export const portalsFor = (many: boolean): readonly WallPortal[] => (many ? MANY_PORTALS : PORTALS)
-
-/** Under this window height the Portals page shows compact rows instead of shelves of tiles. */
-export const ROWS_UNDER_HEIGHT = 700
-/** Past this many portals the Portals page shows compact rows instead of shelves of tiles. */
-export const ROWS_PAST_COUNT = 21
-
-/**
- * Compact rows or tiles: rows when the window is too short for a shelf of tall tiles to show
- * whole, or when there are more portals than three shelves of seven tiles hold.
- */
-export const compactRows = (height: number, count: number): boolean =>
-  height < ROWS_UNDER_HEIGHT || count > ROWS_PAST_COUNT
 
 /** The portal the mockup opens by default: it has nudges and automations. */
 export const FOCUS = 'example-portal-journal'
@@ -291,16 +289,3 @@ export const AUTOMATIONS = [
   last: string
   tone: Tone
 }[]
-
-/** The gap between two tiles, and between two shelves side by side. */
-export const TILE_GAP = 12
-
-/** How many tiles fit across a wall this wide: 150 px tiles or wider, 132 px on a narrow wall. */
-export function columnsFor(width: number): number {
-  const min = width < 800 ? 132 : 150
-  return Math.max(1, Math.floor((width + TILE_GAP) / (min + TILE_GAP)))
-}
-
-/** A shelf is as long as its portals, at least two tiles (its name must fit), at most the wall. */
-export const shelfSpan = (count: number, columns: number): number =>
-  Math.min(Math.max(count, 2), columns)

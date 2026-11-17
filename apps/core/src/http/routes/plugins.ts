@@ -22,7 +22,8 @@ const Switch = z.strictObject({ on: z.boolean() })
  * them unlit with the way to the hub. devOnly ones are listed only on a dev core.
  *
  * /v1/plugins/switches (admins only, #201): every compiled-in portal with its switch for this
- * home, whether this core runs it, and whether core is about to restart to apply a change. PATCH
+ * home, whether this core runs it, its orb's glyph (the hub's tiles, #614), and whether core is
+ * about to restart to apply a change. PATCH
  * /switches/<id> { on } switches one; core restarts by itself a few seconds later.
  */
 export function pluginRoutes(
@@ -40,6 +41,7 @@ export function pluginRoutes(
     devOnly: s.devOnly,
     ...(s.experimental === null ? {} : { experimental: s.experimental }),
     widget: widgets.has(s.id),
+    glyph: sceneOf(switches.portal(s.id).manifest.scene, false).glyph,
     on: s.on,
     running: running.has(s.id),
   })

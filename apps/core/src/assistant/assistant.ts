@@ -1,5 +1,5 @@
 // The assistant (ADR-0011): what it would be told right now, built from its settings, the owner
-// profile and every action core offers, and answering a message with it. The hub's Assistant tab
+// profile and every action core offers, and answering a message with it. The hub's Silas page
 // shows the prompt with every portal's tools; a message carries only the tools of the portals it
 // touches (select.ts, #140). Telegram and the hub's "Try it" box are channels; each chat in a
 // channel has its own memory, and the daily limit counts them all.

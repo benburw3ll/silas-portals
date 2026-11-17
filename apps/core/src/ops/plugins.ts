@@ -1,5 +1,5 @@
 // `cli plugins list|enable|disable` (#201): the compiled-in portals and their switches in this
-// data home, the same ones the hub's Widgets page shows. The command line only writes the
+// data home, the same ones the hub's Portals page shows. The command line only writes the
 // setting, safe while core runs (it never takes core's home lock); a running core sees it and
 // restarts by itself a few seconds later, and a stopped one applies it when it next starts.
 import type { PluginDef } from '@silas/sdk'

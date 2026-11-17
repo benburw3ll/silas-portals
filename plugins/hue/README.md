@@ -42,7 +42,7 @@ A lock holds a room or zone in a colour until its caller ends it: the nudge engi
 - **A lock lasts at most 20 hours.** The poll ends an older one as `hue.unlock` would, in case its caller never does.
 - **`hue.cue { room, strength }`** makes a room breathe once (`short`, the bridge's `select`) or for 15 seconds (`long`, `lselect`), and sends no state: no light changes. A room under a lock isn't cued (`{ cued: false }`).
 - **Next to a lock:** `hue.onTooLong` doesn't ask about a room under one; a `hue.lightFor` hold on it (or on a group sharing its lights) goes when the lock starts, and `hue.lightFor` answers `{ changed: false }`.
-- **Ending every lock:** `hue.unlockAll` ends them all and puts every room back, for the hub's kill switch and `cli` (both come with the nudge engine, #145; the hub calls it as the owner). With core stopped or the portal switched off (the hub's Widgets page), nothing holds the lights: they stay as they are and the Hue app changes them. The rows stay, so the lock picks up again when the portal is back, until its 20 hours are up.
+- **Ending every lock:** `hue.unlockAll` ends them all and puts every room back, for the hub's kill switch and `cli` (both come with the nudge engine, #145; the hub calls it as the owner). With core stopped or the portal switched off (the hub's Portals page), nothing holds the lights: they stay as they are and the Hue app changes them. The rows stay, so the lock picks up again when the portal is back, until its 20 hours are up.
 
 ## Actions
 
@@ -74,7 +74,7 @@ Silas's tools never call AI (#138): Silas picks the colours itself and sets them
 - **`hue.lockChanged`** (a named event; not retained): a room's first lock started, or its last lock ended and the room is back. `{ roomId, locked, at }`: the bridge's group id, never its name, a lock's key or its snapshot.
 - **`hue.poll`:** every 10 seconds (a quiet job: its runs log at debug). It reads `/groups` and `/lights`, ends due holds, keeps the locked rooms (and puts back ended ones), and reads the scene list every 10 minutes (each room scene's light states only when the scene changed). Then it keeps the on-for times and checks the alert, and last reads the sensors (see "Sensors and buttons").
 - **`/hue`:** `on`, `off` or a scene name, as v0.1's. With nothing after it, it offers On, Off and up to 12 scenes as buttons.
-- **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Assistant page and in `cli alerts`.
+- **`hue.onTooLong`** (ADR-0015): for each room (not zone) on longer than `hours` (3 by default; 0 never asks), one message: "💡 **Den** has been on for 3h 5m. Turn it off?", with Turn off, Snooze and "Keep on until I turn it off". Turn off resolves it; Snooze holds it back for `snoozeMinutes` (60 by default); Keep mutes it until the room is seen off. Its switch and options are on the hub's Silas page and in `cli alerts`.
 
 ## Sensors and buttons
 

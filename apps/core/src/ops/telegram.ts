@@ -131,7 +131,7 @@ export function setTelegramProfile(
 }
 
 /** Where the owner makes a pairing code while a running core can't take a request from here. */
-export const PAIR_IN_HUB = 'Make the code in the hub: Assistant page, Pair a chat.'
+export const PAIR_IN_HUB = 'Make the code in the hub: Silas page, Pair a chat.'
 
 /**
  * `cli telegram pair` (#297). The code lives in the running core's memory, so only that core can

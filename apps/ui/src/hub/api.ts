@@ -80,6 +80,8 @@ export const PortalSwitches = z.object({
       devOnly: z.boolean(),
       experimental: z.string().optional(),
       widget: z.boolean(),
+      /** The orb's glyph (#614); an older core sends none. */
+      glyph: z.string().default('generic'),
       on: z.boolean(),
       running: z.boolean(),
     }),
