@@ -180,6 +180,9 @@ describe('LayoutStore scene', () => {
     ['gate', { monitor: 'Zorbulon Display 1' }],
     ['gate', { monitor: 'mon-zz' }],
     ['gate', { idleSize: 640, extra: 1 }],
+    ['gate', { doorScale: 1.3 }],
+    ['gate', { doorScale: 0.75 }],
+    ['gate', { style: 'round' }],
     ['belt', { limit: 0 }],
     ['belt', { limit: 13 }],
     ['belt', { order: ['example', 'example'] }],
@@ -205,9 +208,13 @@ describe('LayoutStore scene', () => {
     expect(await store.setGate({ idleSize: 900, entryScale: 1.5, monitor: 'mon-a1' })).toEqual({
       monitor: 'mon-a1',
       corner: 'bottom-left',
+      style: 'door',
+      doorScale: 1,
       idleSize: 900,
       entryScale: 1.5,
     })
+    expect(await store.setGate({ doorScale: 0.8 })).toMatchObject({ doorScale: 0.8 })
+    expect(await store.setGate({ doorScale: 1.2 })).toMatchObject({ doorScale: 1.2 })
     expect(await store.setBelt({ limit: 1 })).toEqual({ limit: 1, order: null })
     expect(await store.setBelt({ limit: 12 })).toEqual({ limit: 12, order: null })
     expect(await store.setSlots({ count: 0 })).toEqual({ count: 0, views: [] })
@@ -295,6 +302,42 @@ describe('LayoutStore scene', () => {
     })
   })
 
+  it('reads a gate row saved before the style as the door, its classic numbers kept (#593)', async () => {
+    const { db, store } = await freshStore()
+    await writeRow(db, 'scene.gate', {
+      monitor: 'primary',
+      corner: 'bottom-left',
+      idleSize: 700,
+      entryScale: 1.2,
+    })
+    expect((await store.scene([])).gate).toEqual({
+      monitor: 'primary',
+      corner: 'bottom-left',
+      style: 'door',
+      doorScale: 1,
+      idleSize: 700,
+      entryScale: 1.2,
+    })
+  })
+
+  it('switches the style without touching the classic size, and back (#593)', async () => {
+    const { store } = await freshStore()
+    await store.setGate({ idleSize: 660, entryScale: 1.3 })
+    expect(await store.setGate({ style: 'classic' })).toMatchObject({
+      style: 'classic',
+      doorScale: 1,
+      idleSize: 660,
+      entryScale: 1.3,
+    })
+    await store.setGate({ style: 'door', doorScale: 0.9 })
+    expect((await store.scene([])).gate).toMatchObject({
+      style: 'door',
+      doorScale: 0.9,
+      idleSize: 660,
+      entryScale: 1.3,
+    })
+  })
+
   it('leaves places, locks, dock, clusters, compact and tidy as they are, in both modes', async () => {
     for (const mode of ['windows', 'scene'] as const) {
       const { store } = await freshStore()
@@ -371,11 +414,19 @@ describe('/v1/layout/scene', () => {
       }),
     ])
     expect(t.bus.retainedFor([SCENE_CHANGED.topic])).toHaveLength(1)
-    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
+    // The door's size (#593): answered and published like any other gate field.
+    const door = await patch('gate', { doorScale: 0.9 })
+    expect(await door.json()).toEqual({
+      gate: { ...DEFAULT_SCENE.gate, idleSize: 640, doorScale: 0.9 },
+    })
+    expect(seen.at(-1)).toMatchObject({ gate: { style: 'door', doorScale: 0.9 } })
+    expect((await patch('gate', { doorScale: 1.3 })).status).toBe(400)
     expect(seen).toHaveLength(2)
+    expect(await (await patch('mode', { mode: 'scene' })).json()).toEqual({ mode: 'scene' })
+    expect(seen).toHaveLength(3)
     expect((await patch('belt', { limit: 99 })).status).toBe(400)
     expect((await patch('zorbulon', {})).status).toBe(404)
-    expect(seen).toHaveLength(2)
+    expect(seen).toHaveLength(3)
     const all = await t.call('GET', '/v1/layout', { token: t.admin })
     expect(await all.json()).toMatchObject({
       scene: { mode: 'scene', belt: { order: ['example'] } },
@@ -440,6 +491,9 @@ describe('the scene on a dev home', () => {
       expect((await showScene(config)).mode).toBe('scene')
       await expect(setScene(config, 'gate', { idleSize: 2000 })).rejects.toThrow('Layout setting')
       expect((await showScene(config)).gate.idleSize).toBe(620)
+      // `cli layout scene set gate '{"style":"classic"}'` (#593).
+      await setScene(config, 'gate', { style: 'classic' })
+      expect((await showScene(config)).gate).toMatchObject({ style: 'classic', idleSize: 620 })
     } finally {
       await home.cleanup()
     }

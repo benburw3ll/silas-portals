@@ -154,6 +154,31 @@ describe('the Widgets page, the desktop (#387)', () => {
       ])
     })
   })
+
+  it('sizes the gate by its style, and saves only what changed (#593)', async () => {
+    const core = fakeCore()
+    render(
+      <CoreProvider client={core.client}>
+        <WidgetsPage />
+      </CoreProvider>,
+    )
+    // The fake core's gate row has no style, as a core from before #593 sends: it reads as the door.
+    const style = await screen.findByRole('combobox', { name: 'Gate style' })
+    expect((style as HTMLSelectElement).value).toBe('door')
+    const size = screen.getByRole('slider', { name: /Gate size/ })
+    expect([size.getAttribute('min'), size.getAttribute('max')]).toEqual(['0.8', '1.2'])
+    expect(screen.getByRole('button', { name: 'Save gate' })).toHaveProperty('disabled', true)
+    fireEvent.change(style, { target: { value: 'classic' } })
+    expect([size.getAttribute('min'), size.getAttribute('max')]).toEqual(['400', '900'])
+    expect((size as HTMLInputElement).value).toBe('620')
+    fireEvent.change(size, { target: { value: '700' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save gate' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => [c.path, c.body])).toEqual([
+        ['/v1/layout/scene/gate', { style: 'classic', idleSize: 700 }],
+      ])
+    })
+  })
 })
 
 describe('the Widgets page, the belt (#390)', () => {

@@ -119,12 +119,22 @@ export type SceneMode = z.infer<typeof SceneMode>
 export const MAX_BELT = 12
 export const MAX_SLOTS = 6
 
+/**
+ * How the gate is drawn (#593, docs/design/desktop-scene.md section 15): the tower door, or the
+ * classic ring as it was before 2026-11-16.
+ */
+export const GateStyle = z.enum(['door', 'classic'])
+export type GateStyle = z.infer<typeof GateStyle>
+
 export const Gate = z.strictObject({
   monitor: z.union([z.literal('primary'), Key]),
   corner: z.literal('bottom-left'),
-  /** Logical pixels. */
+  style: GateStyle,
+  /** The door's size, as a share of its 760 by 1000 logical px. The door style only. */
+  doorScale: z.number().min(0.8).max(1.2),
+  /** Logical pixels. The classic style only. */
   idleSize: z.number().int().min(400).max(900),
-  /** How much the gate grows when entered, about its bottom-left anchor. */
+  /** How much the gate grows when entered, about its bottom-left anchor. Classic only. */
   entryScale: z.number().min(1).max(1.5),
 })
 export type Gate = z.infer<typeof Gate>
@@ -169,7 +179,14 @@ export interface Scene {
 // Proposed by #385, confirmed in the design page (docs/design/desktop-scene.md, sections 4 and 13).
 export const DEFAULT_SCENE = {
   mode: 'windows',
-  gate: { monitor: 'primary', corner: 'bottom-left', idleSize: 620, entryScale: 1.11 },
+  gate: {
+    monitor: 'primary',
+    corner: 'bottom-left',
+    style: 'door',
+    doorScale: 1,
+    idleSize: 620,
+    entryScale: 1.11,
+  },
   belt: { limit: 6, order: null },
   slots: { count: 3, views: [null, null, null] },
   focus: { open: 'click' },

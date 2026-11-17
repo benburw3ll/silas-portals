@@ -106,8 +106,10 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
                                        A running shell shows it when it or core next starts.
   layout scene show                    The desktop scene's settings: the mode, gate, belt,
                                        slots and focus.
-  layout scene set <part> <json>       Change one part, such as gate '{"idleSize":640}'; a
-                                       value out of bounds is refused and nothing is saved.
+  layout scene set <part> <json>       Change one part, such as gate '{"style":"classic"}'
+                                       (style door or classic; doorScale 0.8 to 1.2 for the
+                                       door; idleSize 400 to 900 for classic); a value out of
+                                       bounds is refused and nothing is saved.
   layout mode windows | scene          Switch the desktop between today's widget windows and the
                                        scene. A running core restarts by itself to apply it.
   alerts list                          Each alert: on or off, its options, and how many are active.

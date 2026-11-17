@@ -184,6 +184,9 @@ const readGate = (raw: unknown): Gate => {
   return {
     monitor: field(Gate.shape.monitor, row.monitor, d.monitor),
     corner: d.corner,
+    // A row from before #593 has no style: it reads as the door, every home's default.
+    style: field(Gate.shape.style, row.style, d.style),
+    doorScale: field(Gate.shape.doorScale, row.doorScale, d.doorScale),
     idleSize: field(Gate.shape.idleSize, row.idleSize, d.idleSize),
     entryScale: field(Gate.shape.entryScale, row.entryScale, d.entryScale),
   }
