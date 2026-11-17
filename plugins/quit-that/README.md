@@ -94,6 +94,15 @@ Core answers these without the assistant, so they cost no AI unless a fresh take
 - **`/quit easing <name>`**, or **"how is <name> going"** sent alone (a name or an alias; case, spacing and end punctuation don't matter): that habit's full easing summary. **`/quit easing`:** every habit's easing line, with a button each. "how is it going" is not claimed: it goes to the assistant.
 - **The check-in's buttons:** ✅ Having one, ⏳ I'll wait, ✨ Fresh take, and ↩ Undo after a log. A habit with presets gets a second row, one button per preset (`/quit had <habit id> <check-in id> <preset index>`). They carry ids and indexes only (`/quit had <habit id> <check-in id>`, `/quit undo <entry id>`), never names.
 
+## A button check-in
+
+A press of a Hue switch's button can bring a habit's check-in to Telegram (#512), the same one `/quit <name>` sends, with ✅ Having one, ⏳ I'll wait and the presets. Its decision logs once per check-in, through the same code as `/quit`'s buttons; there is no ✨ Fresh take (an alert's answer drops its buttons, and an automation asks no AI), and no ↩ Undo button (undo in the widget).
+
+1. On the Automations page, open **A button starts a check-in** (it ships off), pick the **Switch** (every Hue sensor is listed: pick the switch), its **Button** (1 to 4; 1 is the top one) and the **Habit**, then switch it on. With no switch or habit picked it can't be switched on, so nothing runs.
+2. Under Portal masters, set **Quit That**'s `quit-that.startCheckIn` to **Auto**. It ships Ask, and an Ask step waits for your OK, so without Auto a press does nothing you see.
+
+The check-in arrives within about 10 seconds (the lights portal reads the buttons every 10 seconds). One is open per habit: a new press replaces a check-in left unanswered (whose buttons still log once), and a second press within a minute sends nothing more (the automation waits a minute between runs, and the alert keeps 30 seconds between two check-ins). The alert `quit-that.checkInPrompt` is the owner's to switch off like any alert.
+
 ## Research
 
 Each habit can have a library of researched findings (#444), so a check-in can say what is known for the time since the last one, with its source. There is no AI in it: the research runs outside the app, once per habit, in a Claude session with web search, and nothing is used until the owner approves it.
@@ -149,6 +158,8 @@ A fresh take that's refused (a cap reached), fails or takes over 10 seconds fall
 | `quit-that.freshTake { habit }`                                     | A fresh AI take, or a note. Not a tool.                                                                                                                                                                                                                          |
 | `quit-that.undo { entryId }`                                        | Removes an entry logged in the last 30 minutes. Not a tool.                                                                                                                                                                                                      |
 | `quit-that.dashboard {}`                                            | Everything the widget shows: 14 days of counts and `streakDays` per habit. Not a tool.                                                                                                                                                                           |
+| `quit-that.startCheckIn { habit }`                                  | Sends the habit's (by id) check-in to Telegram as the `quit-that.checkInPrompt` alert. Changes data; ships Ask. Not a tool.                                                                                                                                      |
+| `quit-that.habitChoices {}`                                         | The active habits as `{ choices: [{ id, label }] }`, for the automation's habit. Not a tool.                                                                                                                                                                     |
 | `quit-that.updated`                                                 | Sent on every change, with the habit's id and no names.                                                                                                                                                                                                          |
 | `quit-that.logged`                                                  | Named event (ADR-0026), not retained: a decision was logged (not again for a repeated check-in). `{ habitId, entryId, kind, day, at }`: the habit's id (never its name), the entry's id, `had` or `waited`, the owner's day it counts for, and when it happened. |
 

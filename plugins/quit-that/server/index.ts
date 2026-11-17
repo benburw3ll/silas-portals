@@ -15,6 +15,7 @@ import {
   draftBenefits,
   evidence,
   freshTake,
+  habitChoices,
   habits,
   history,
   importEvidence,
@@ -23,11 +24,14 @@ import {
   reviewEvidence,
   series,
   setBenefits,
+  startCheckIn,
   undo,
   updated,
   updateHabit,
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { automations } from './automations.ts'
+import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
 import { dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { addDays, daysBetween } from './days.ts'
@@ -81,6 +85,13 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         if (s.inspiration !== null && !row.freshAi) await rememberLine(ctx, row, s.inspiration.id)
         return { ...s, checkInId, freshAi: row.freshAi }
       }),
+
+      // A button's check-in (#512): the same check-in as /quit, as an alert an automation sends.
+      implement(startCheckIn, async ({ habit }, ctx) => startButtonCheckIn(ctx, habit)),
+
+      implement(habitChoices, async (_input, ctx) => ({
+        choices: (await active(ctx)).map((h) => ({ id: h.id, label: h.name })),
+      })),
 
       implement(log, async ({ habit, kind, at, checkInId, amount, method }, ctx) => {
         const row = await resolve(ctx, habit)
@@ -284,6 +295,9 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
       }),
     ],
     events: [updated, logged],
+    alerts: [checkInPrompt],
+    // Ships off, with no switch or habit picked (#512).
+    automations,
     // A message with a habit's name or alias gets this portal's tools (#140).
     terms: async (ctx) => (await active(ctx)).flatMap((h) => [h.name, ...h.aliases]),
     commands: [quitCommand({ freshTimeoutMs })],

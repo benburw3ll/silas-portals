@@ -8,6 +8,8 @@
 //   "/quit had <habit id> <check-in id> <preset index>" (an index, never the preset's name).
 // - Easing (#445): "/quit easing <name>" or "how is <name> going" sent alone gives the summary,
 //   "/quit easing" every habit's line; "how is it going" is left to the assistant.
+// - checkInMessage(), decisions() and decide() are shared with a button's check-in alert (#512,
+//   prompt.ts), so a check-in reads the same and logs once whichever way it came.
 import { defineCommand, type CommandButton, type PluginContext } from '@silas/sdk'
 import type { z } from 'zod'
 import type { Easing, Status } from '../contract.ts'
@@ -119,29 +121,94 @@ export function checkInText(
   return lines.join('\n')
 }
 
+/** One of a check-in's decisions, for either way it reaches the owner (#512). */
+export interface Decision {
+  text: string
+  verb: 'had' | 'wait' | 'fresh'
+  /** A preset's index, with "had". */
+  preset?: number
+}
+
+/** The check-in's decisions: Having one and I'll wait, a row of presets, then a fresh take. */
+export function decisions(withFresh: boolean, presets: readonly { name: string }[]): Decision[][] {
+  const rows: Decision[][] = [
+    [
+      { text: '✅ Having one', verb: 'had' },
+      { text: "⏳ I'll wait", verb: 'wait' },
+    ],
+  ]
+  if (presets.length > 0) {
+    rows.push(presets.map((p, i) => ({ text: p.name, verb: 'had', preset: i })))
+  }
+  if (withFresh) rows.push([{ text: '✨ Fresh take', verb: 'fresh' }])
+  return rows
+}
+
+/** The decisions as /quit's buttons: "/quit had <habit id> <check-in id> [<preset index>]". */
 function decisionButtons(
   habitId: string,
   checkInId: string,
   withFresh: boolean,
   presets: readonly { name: string }[],
 ): CommandButton[][] {
-  const rows: CommandButton[][] = [
-    [
-      { text: '✅ Having one', command: `/quit had ${habitId} ${checkInId}` },
-      { text: "⏳ I'll wait", command: `/quit wait ${habitId} ${checkInId}` },
-    ],
-  ]
-  if (presets.length > 0) {
-    rows.push(
-      presets.map((p, i) => ({
-        text: p.name,
-        command: `/quit had ${habitId} ${checkInId} ${String(i)}`,
-      })),
-    )
+  return decisions(withFresh, presets).map((row) =>
+    row.map((d) => ({
+      text: d.text,
+      command: `/quit ${d.verb} ${habitId} ${checkInId}${d.preset === undefined ? '' : ` ${String(d.preset)}`}`,
+    })),
+  )
+}
+
+/**
+ * A check-in's text, for /quit and a button's alert alike (#512): where things stand, and a fresh
+ * take when the habit's switch is on and `ai` allows one. A line shown is remembered (#446).
+ */
+export async function checkInMessage(
+  ctx: PluginContext,
+  row: HabitRow,
+  opts: { timeoutMs: number; ai: boolean; remember: boolean },
+): Promise<{ text: string; fresh: boolean; line: string | null }> {
+  const s = await statusOf(ctx, row)
+  const fresh = opts.ai && row.freshAi ? await freshTakeFor(ctx, s, opts.timeoutMs) : null
+  // Remembered only when shown: a fresh take replaces the line (#446). Without `remember`, the
+  // caller remembers `line` once the message went.
+  const line = fresh?.text == null && s.inspiration !== null ? s.inspiration.id : null
+  if (opts.remember && line !== null) await rememberLine(ctx, row, line)
+  return {
+    text: checkInText(s, ctx.owner().timeZone, fresh, row.easingLine),
+    fresh: fresh?.text != null,
+    line,
   }
-  if (withFresh)
-    rows.push([{ text: '✨ Fresh take', command: `/quit fresh ${habitId} ${checkInId}` }])
-  return rows
+}
+
+/**
+ * Logs a check-in's decision once, for /quit's buttons and a button's alert alike (#512): a second
+ * press for the same check-in, from either, logs nothing more. Answers what it means, and the
+ * entry's id when this press logged it.
+ */
+export async function decide(
+  ctx: PluginContext,
+  row: HabitRow,
+  kind: 'had' | 'waited',
+  checkInId: string,
+  presetIndex?: number,
+): Promise<{ text: string; entryId: number | null }> {
+  const preset = presetIndex === undefined ? undefined : row.presets[presetIndex]
+  if (presetIndex !== undefined && preset === undefined) {
+    return { text: "That preset isn't there any more.", entryId: null }
+  }
+  const saved = await logEntry(ctx, row, {
+    kind,
+    checkInId,
+    ...(preset === undefined ? {} : { method: preset.name }),
+  })
+  if (saved.alreadyLogged) {
+    const was = saved.kind === 'had' ? 'had one' : 'waited'
+    return { text: `Already logged from this check-in (${was}).`, entryId: null }
+  }
+  const s = await statusOf(ctx, row)
+  const text = loggedText(s, kind, saved.at, ctx.owner().timeZone, ctx.now())
+  return { text, entryId: saved.entryId }
 }
 
 /** What a logged decision means today. */
@@ -186,17 +253,8 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
   const tz = (ctx: PluginContext) => ctx.owner().timeZone
 
   async function checkIn(ctx: PluginContext, row: HabitRow) {
-    const s = await statusOf(ctx, row)
-    const id = newCheckInId()
-    const fresh = row.freshAi ? await freshTakeFor(ctx, s, timeoutMs) : null
-    // Remembered only when shown: a fresh take replaces the line (#446).
-    if (fresh?.text == null && s.inspiration !== null) {
-      await rememberLine(ctx, row, s.inspiration.id)
-    }
-    return {
-      text: checkInText(s, tz(ctx), fresh, row.easingLine),
-      buttons: decisionButtons(row.id, id, fresh?.text == null, row.presets),
-    }
+    const { text, fresh } = await checkInMessage(ctx, row, { timeoutMs, ai: true, remember: true })
+    return { text, buttons: decisionButtons(row.id, newCheckInId(), !fresh, row.presets) }
   }
 
   /** "/quit easing [name]": one habit's summary, or every habit's line; no AI either way. */
@@ -244,10 +302,10 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
       return row === undefined ? null : `c ${row.id}`
     },
     run: async (arg, ctx) => {
-      const decide = DECIDE.exec(arg)
+      const decision = DECIDE.exec(arg)
       // A preset index goes with "had" only.
-      if (decide !== null && (decide[4] === undefined || decide[1] === 'had')) {
-        const [, verb = '', habitId = '', checkInId = '', index] = decide
+      if (decision !== null && (decision[4] === undefined || decision[1] === 'had')) {
+        const [, verb = '', habitId = '', checkInId = '', index] = decision
         const row = await find(ctx, habitId)
         if (row === undefined) return GONE
         if (verb === 'fresh') {
@@ -259,24 +317,17 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
           }
         }
         const kind = verb === 'had' ? 'had' : 'waited'
-        const preset = index === undefined ? undefined : row.presets[Number(index)]
-        if (index !== undefined && preset === undefined) {
-          return { text: "That preset isn't there any more." }
-        }
-        const saved = await logEntry(ctx, row, {
+        const done = await decide(
+          ctx,
+          row,
           kind,
           checkInId,
-          ...(preset === undefined ? {} : { method: preset.name }),
-        })
-        if (saved.alreadyLogged) {
-          return {
-            text: `Already logged from this check-in (${saved.kind === 'had' ? 'had one' : 'waited'}).`,
-          }
-        }
-        const s = await statusOf(ctx, row)
+          index === undefined ? undefined : Number(index),
+        )
+        if (done.entryId === null) return { text: done.text }
         return {
-          text: loggedText(s, kind, saved.at, tz(ctx), ctx.now()),
-          buttons: [[{ text: '↩ Undo', command: `/quit undo ${String(saved.entryId)}` }]],
+          text: done.text,
+          buttons: [[{ text: '↩ Undo', command: `/quit undo ${String(done.entryId)}` }]],
         }
       }
       const undo = UNDO.exec(arg)
