@@ -82,7 +82,8 @@ function useNow(): Date {
 const SOON_MS = 30 * 60_000
 const DAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 const BULB_COLOUR: Record<Bulb, string> = {
-  warm: 'var(--wb-art-warm)',
+  // A global tone: `--wb-art-warm` lives only inside the art's own styles, so it drew nothing here.
+  warm: 'var(--wb-tone-good)',
   red: 'var(--wb-tone-bad)',
   grey: 'var(--wb-track)',
 }
@@ -100,7 +101,7 @@ const fastest = (seconds: number | null) =>
       ? `${String(seconds)} s`
       : duration(Math.ceil(seconds / 60))
 
-const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0 }
+const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
 const heading: CSSProperties = {
   color: 'var(--wb-text-secondary)',
@@ -123,11 +124,11 @@ function RedCard({
   return (
     <Card title="A light is red" accent="bad" aside={duration(elapsedMinutes(red.since, now))}>
       {goals.map((n) => (
-        <p key={n.name} style={{ ...row, margin: 0, overflowWrap: 'anywhere' }} data-goal="">
-          <span style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex' }}>
+        <p key={n.name} style={{ ...row, flexWrap: 'nowrap', margin: 0 }} data-goal="">
+          <span style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex', flex: 'none' }}>
             <OrbGlyph name={n.glyph} size={20} />
           </span>
-          <span>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             {n.title} · {n.goal}
           </span>
         </p>

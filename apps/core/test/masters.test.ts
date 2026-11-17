@@ -281,7 +281,8 @@ describe('an action a portal no longer ships (#588)', () => {
     cleanup = home.cleanup
     const config = testConfig(home.home)
     await (await startCore(config, { stdout: false, plugins: [before] })).stop('test')
-    await setMaster(config, 'zorblight', ['may.zorblight.hint=auto'], [before])
+    const saved = await setMaster(config, 'zorblight', ['may.zorblight.hint=auto'], [before])
+    expect(saved.may.find((m) => m.action === 'zorblight.hint')?.may).toBe('auto')
 
     const core = await startCore(config, { stdout: false, plugins: [now] })
     try {

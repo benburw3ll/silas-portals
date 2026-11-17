@@ -227,6 +227,9 @@ describe('red-light on the server', () => {
     expect(recordWeekOf(rows)).toEqual({ week: '2026-11-02', measure: 'dodged', count: 2 })
     expect(recordWeekOf(rows, 'fixed')).toEqual({ week: '2026-11-09', measure: 'fixed', count: 3 })
     expect(recordWeekOf([])).toBeNull()
+    // A tie goes to the earliest week, whatever order the rows come in.
+    const tie = [run('2026-11-16', 'dodged'), run('2026-11-17', 'dodged'), ...rows]
+    expect(recordWeekOf(tie)).toEqual({ week: '2026-11-02', measure: 'dodged', count: 2 })
   })
 
   it('follows the lights portal’s lock for the red state and its start', async () => {

@@ -165,7 +165,7 @@ export function nudgeRoutes(
     )
     if (!listening) return c.json({ error: 'forbidden', scope: ADMIN }, 403)
     const byId = new Map(plugins.map((p) => [p.manifest.id, p.manifest]))
-    const glance: NudgeGlance[] = (await nudgeViews(deps)).map((v) => ({
+    const glance: NudgeGlance[] = (await nudgeViews(deps)).map((v): NudgeGlance => ({
       name: v.name,
       portal: v.portal,
       glyph: byId.get(v.portal)?.scene?.glyph ?? 'generic',
