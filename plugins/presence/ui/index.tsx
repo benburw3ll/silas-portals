@@ -1,6 +1,7 @@
-// Presence's widget (#508): home or away and since when, the pause switch, what is kept (counts
-// and times from presence.kept) and "Delete everything" behind a confirmation. No device address
-// is ever here: the portal's answers hold none.
+// Presence's widget (#508): home or away and since when, the pause switch, the owner's places
+// (#509), what is kept (counts and times from presence.kept, and the arrivals and departures, a
+// place's by its label from presence.places) and "Delete everything" behind a confirmation. No
+// device address or shared location is ever here: the portal's answers hold none.
 import { useAction, useConnection, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
@@ -13,8 +14,18 @@ import {
   type CompactLine,
 } from '@silas/ui'
 import { useState, type CSSProperties } from 'react'
-import { forget, kept, setPaused, status, updated, type Kept, type Status } from '../contract.ts'
+import {
+  forget,
+  kept,
+  places,
+  setPaused,
+  status,
+  updated,
+  type Kept,
+  type Status,
+} from '../contract.ts'
 import { manifest } from '../manifest.ts'
+import { PlacesCard } from './places.tsx'
 
 const line: CSSProperties = { margin: '0 0 8px', color: 'var(--wb-text-secondary)' }
 const row: CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }
@@ -46,12 +57,12 @@ function compactOf(
   }
 }
 
-/** How a kept arrival or departure reads; a place by its kind only, never its label here. */
-const KIND_TEXT: Record<Kept['recent'][number]['kind'], string> = {
-  arrived: 'Arrived',
-  left: 'Left',
-  atPlace: 'At a place',
-  leftPlace: 'Left a place',
+/** How a kept arrival or departure reads; a place's by its label, or "a place" once it's gone. */
+function changeText(r: Kept['recent'][number], labels: ReadonlyMap<string, string>): string {
+  const place = (r.placeId === null ? undefined : labels.get(r.placeId)) ?? 'a place'
+  if (r.kind === 'atPlace') return `At ${place}`
+  if (r.kind === 'leftPlace') return `Left ${place}`
+  return r.kind === 'arrived' ? 'Arrived' : 'Left'
 }
 
 function heldLine(what: string, held: Kept['sightings'], time: (at: string) => string): string {
@@ -64,6 +75,8 @@ export default function PresenceWidget() {
   const timeZone = useOwner()?.timeZone
   const now = useQuery(status, {}, { refreshOn: [updated] })
   const held = useQuery(kept, {}, { refreshOn: [updated] })
+  const named = useQuery(places, {})
+  const labels = new Map((named.data?.places ?? []).map((p) => [p.id, p.label]))
   const refresh = { invalidates: [status, kept] }
   const pause = useAction(setPaused, refresh)
   const wipe = useAction(forget, refresh)
@@ -128,6 +141,7 @@ export default function PresenceWidget() {
           That didn&apos;t work: {failed.message}
         </p>
       )}
+      <PlacesCard offline={offline} />
       <Card title="What is kept">
         {held.data === undefined ? (
           <p style={line}>Loading…</p>
@@ -142,7 +156,7 @@ export default function PresenceWidget() {
               <ul data-testid="presence-recent" style={{ ...line, paddingLeft: 18 }}>
                 {held.data.recent.map((r) => (
                   <li key={`${r.kind}-${r.at}`}>
-                    {KIND_TEXT[r.kind]} {time(r.at)}
+                    {changeText(r, labels)} {time(r.at)}
                   </li>
                 ))}
               </ul>
