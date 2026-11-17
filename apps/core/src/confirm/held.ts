@@ -46,7 +46,7 @@ export function heldHandler(deps: {
   /** What the owner lets the action do now (ADR-0025); a stored tool switch-off is `never`. */
   may: (action: string) => Promise<May>
   log: Logger
-  /** Counts the owner's Run per distinct action that ran (#515); none in a test without it. */
+  /** Counts the owner's Run per distinct action that ran well (#515); none without it. */
   answered?: (actions: readonly string[]) => Promise<void>
 }): ConfirmHandler {
   const log = deps.log.child({ component: 'confirm' })
@@ -62,13 +62,13 @@ export function heldHandler(deps: {
         lines.push(`⚠️ ${label}: not run, the owner set it to Never.`)
         continue
       }
-      ran.push(call.action)
       const outcome = await deps.host.call(call.action, call.input, {
         via: 'assistant',
         signal,
         caller: { kind: 'assistant', id: 'held' },
       })
       if (outcome.ok) {
+        ran.push(call.action)
         lines.push(`✅ ${label}`)
       } else {
         failed++
@@ -77,7 +77,8 @@ export function heldHandler(deps: {
     }
     // Names and counts only: the inputs are the owner's.
     log.info({ calls: calls.length, failed }, 'ran held calls')
-    // The owner's Run is their yes to each action it reached, once per action however many ran.
+    // The owner's Run is their yes to each action that ran, once per action however many did; a
+    // call that failed counts nothing.
     await deps.answered?.(ran)
     return ['▶ Ran what was held:', ...lines].join('\n')
   }

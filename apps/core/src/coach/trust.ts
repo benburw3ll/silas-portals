@@ -107,9 +107,18 @@ export class MayTrust {
       await this.#db.orm
         .insert(mayAnswers)
         .values(distinct.map((action) => ({ action, answer, at })))
-      if (answer === 'ok') for (const action of distinct) await this.#offer(action)
     } catch (err) {
       this.#log.error({ actions: distinct.length, err }, "couldn't count the owner's answer")
+      return
+    }
+    if (answer !== 'ok') return
+    // Each on its own: one that fails leaves the others to be offered.
+    for (const action of distinct) {
+      try {
+        await this.#offer(action)
+      } catch (err) {
+        this.#log.warn({ action, err }, 'not offered')
+      }
     }
   }
 
@@ -130,18 +139,28 @@ export class MayTrust {
     const id = ownerOf(action)
     const name = this.#checks.plugin(id)?.manifest.name ?? id
     const label = this.#checks.action(action)?.contract.label ?? action
-    const row = await this.#propose({
-      kind: 'may',
-      portal: id,
-      from: MAY_FROM,
-      title: `Let ${name} do ${label} without asking`.slice(0, 120),
-      why: `You approved it the last ${String(TRUST_STREAK)} times and declined none in ${String(TRUST_DAYS)} days`,
-      payload: { action, from: 'ask', to: 'auto' },
-    })
-    // Kept in the table, so the once-in-30-days rule holds across a restart.
-    await this.#db.orm
+    // The offer is written first, so the once-in-30-days rule holds whatever comes next, a
+    // restart included; a proposal that isn't filed takes it back out.
+    const [offered] = await this.#db.orm
       .insert(mayAnswers)
       .values({ action, answer: 'offered', at: now.toISOString() })
+      .returning({ id: mayAnswers.id })
+    let row: { id: number }
+    try {
+      row = await this.#propose({
+        kind: 'may',
+        portal: id,
+        from: MAY_FROM,
+        title: `Let ${name} do ${label} without asking`.slice(0, 120),
+        why: `You approved it the last ${String(TRUST_STREAK)} times and declined none in ${String(TRUST_DAYS)} days`,
+        payload: { action, from: 'ask', to: 'auto' },
+      })
+    } catch (err) {
+      if (offered !== undefined) {
+        await this.#db.orm.delete(mayAnswers).where(eq(mayAnswers.id, offered.id))
+      }
+      throw err
+    }
     this.#log.info({ action, proposal: row.id }, 'offered to stop asking')
   }
 

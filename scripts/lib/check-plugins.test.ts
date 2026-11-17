@@ -254,6 +254,9 @@ describe('riskProblems (#515)', () => {
       'zorbulon.wipeAll',
       'zorbulon.dropThing',
       'zorbulon.ERASE',
+      'zorbulon.habitDelete',
+      'zorbulon.note_purge',
+      'zorbulon.unpairRemote',
     ]) {
       expect(riskProblems({ actions: [act(name)] })).toHaveLength(1)
     }

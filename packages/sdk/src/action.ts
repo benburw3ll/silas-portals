@@ -68,12 +68,27 @@ export const ACTION_RISK_WORDS = [
   'erase',
   'destroy',
   'trash',
+  'discard',
+  'prune',
+  'revoke',
+  'unlink',
+  'unpair',
+  'unset',
+  'disconnect',
 ] as const
 
-/** Whether an action's name says it deletes: its short name starts with a deleting word. */
+/**
+ * Whether an action's name says it deletes: a word of its short name (split at camelCase, `_`
+ * and `-`, any case) is a deleting word, so `deleteNote`, `note_delete` and `notesPurge` all do.
+ * A backstop for the author's `risk`, not the guarantee.
+ */
 export function namesDeletion(name: string): boolean {
-  const short = name.slice(name.indexOf('.') + 1).toLowerCase()
-  return ACTION_RISK_WORDS.some((w) => short.startsWith(w))
+  const short = name.slice(name.indexOf('.') + 1)
+  const words = short
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[\s_-]+/)
+  return ACTION_RISK_WORDS.some((w) => words.includes(w) || short.toLowerCase().startsWith(w))
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
