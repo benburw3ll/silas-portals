@@ -4,7 +4,7 @@ Whether the owner is home, from a named device seen on the home network (#508). 
 
 ## Setup
 
-1. Switch the portal on for the home: the hub's Widgets page, or `cli plugins enable presence`. It ships off in every home.
+1. Switch the portal on for the home: the hub's Portals page, or `cli plugins enable presence`. It ships off in every home.
 2. Name the devices that mean "home" in the secret `presence.devices`: JSON, a list of 1 to 8 devices, stored with `cli secrets set presence.devices` (the value on stdin):
 
    ```json

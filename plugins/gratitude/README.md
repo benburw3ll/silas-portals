@@ -23,7 +23,7 @@ It uses the Glass family. The entries are deeply personal: they reach the widget
 
 - **Want `entryBy`:** "Write an entry by", a time of day; no goal by default. `met` is true for a day once that day has at least one entry in `gratitude_entries`, for the day asked about, never today's state.
 - **Nudge `gratitude.entry`** (ADR-0033): at that time, if the day has no entry, a room's lights lock in one colour; 45 minutes later a message names the gratitude entry. It ends when `gratitude.added` arrives and `met` is true for the nudge's day, on Not today, or when quiet hours start (`window: 'untilQuiet'`). It ships off, and so does its lock.
-- **Switching it on:** set "Write an entry by" under Portal masters on the hub's Assistant page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
+- **Switching it on:** set "Write an entry by" under Portal masters on the hub's Silas page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
 
 ## Data and exports
 

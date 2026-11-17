@@ -3,7 +3,7 @@
 // tiles, Enter opens one; the current tile has the gold ring and a side preview. It fills the
 // place the shell gives it (#466), the outside stage's, which is in the scene window's region
 // while it is open: opaque, the grid scrolling inside, the preview column never cut. It writes
-// nothing: "Arrange in the hub" opens the Widgets page, where the belt is equipped (ADR-0030). A
+// nothing: "Arrange in the hub" enters the hub (the belt is equipped on its Desktop page, ADR-0030). A
 // portal that is off (#617) shows unlit, last; choosing it offers "Switch on in the hub", which
 // enters the hub at `portals/<id>`: that portal's page once the hub has one (#616); until then the
 // hub shows the page it falls back to, which has the switches. No body opens for it.

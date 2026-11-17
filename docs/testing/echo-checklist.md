@@ -6,7 +6,7 @@ You need: the hub, your phone with the Echo's companion app, on the same home Wi
 
 ## 1. Before pairing (once)
 
-- [ ] **Switch the portal on:** in the hub, open the Widgets page and switch on **Echo**. The hub restarts its core by itself.
+- [ ] **Switch the portal on:** in the hub, open the Portals page and switch on **Echo**. The hub restarts its core by itself.
 - [ ] **The firewall prompt:** if Windows asks whether Silas Portals (or Node.js) may communicate on networks, tick **Private networks** only, leave **Public networks** unticked, and choose Allow. If the prompt went away without an answer: Windows Security, Firewall & network protection, "Allow an app through firewall", then Silas Portals with Private ticked and Public not.
 - [ ] **IPv6 is on:** Settings, Network & internet, then Wi-Fi (or Ethernet), then your network's hardware properties: an "IPv6 address" or "Link-local IPv6 address" is listed. If none is, open Control Panel, Network Connections, right-click the adapter, Properties, and tick "Internet Protocol Version 6 (TCP/IPv6)".
 
@@ -55,4 +55,4 @@ If the routine never fires on the contact sensor, say so in that comment, with w
 
 ## To stop or start over
 
-In the Echo portal, **Forget pairing** (it asks first): the bridge forgets every controller and makes a new code. Then remove the bridge's devices in the companion app, or the app keeps them as unresponsive. Switching the portal off on the Widgets page closes the bridge on the network.
+In the Echo portal, **Forget pairing** (it asks first): the bridge forgets every controller and makes a new code. Then remove the bridge's devices in the companion app, or the app keeps them as unresponsive. Switching the portal off on the Portals page closes the bridge on the network.
