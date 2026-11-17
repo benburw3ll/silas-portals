@@ -119,18 +119,34 @@ export const execRunCommand: RunCommand = (file, args, { timeoutMs }) =>
   })
 
 /**
- * The only two commands the doctor ever runs for the disk: both read the status, nothing else.
+ * The only three commands the doctor ever runs for the disk: all read the status, nothing else.
  * Full paths under the system folder, so a same-named program in the current folder never runs.
+ * The text is fixed and the drive is its only variable; anything but one letter and a colon
+ * gets no commands at all, so it can never reach a command line.
  */
 export function diskProbeCommands(
   drive: string,
   systemRoot: string,
 ): { file: string; args: string[] }[] {
+  if (!/^[A-Za-z]:$/.test(drive)) return []
   const system32 = win32.join(systemRoot, 'System32')
+  const powershell = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   return [
+    // Explorer's own BitLocker property: it needs no admin rights and answers in milliseconds.
+    {
+      file: powershell,
+      args: [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `(New-Object -ComObject Shell.Application).NameSpace('${drive}').Self` +
+          ".ExtendedProperty('System.Volume.BitLockerProtection')",
+      ],
+    },
+    // These two need admin rights; an elevated run reads them when the property can't tell.
     { file: win32.join(system32, 'manage-bde.exe'), args: ['-status', drive] },
     {
-      file: win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      file: powershell,
       args: [
         '-NoProfile',
         '-NonInteractive',
@@ -143,6 +159,17 @@ export function diskProbeCommands(
 }
 
 type ProbeAnswer = { state: 'on' | 'off' } | { state: 'unknown'; reason: string }
+
+/**
+ * Microsoft does not document `System.Volume.BitLockerProtection`'s values. Widely used scripts
+ * read 1, 3 and 5 as protected and 2 as off; anything else (or nothing) is "cannot tell", and the
+ * next probe is asked. Only the number is ever looked at.
+ */
+function parseShellProperty(stdout: string): 'on' | 'off' | null {
+  const value = stdout.trim()
+  if (value === '1' || value === '3' || value === '5') return 'on'
+  return value === '2' ? 'off' : null
+}
 
 /** Only the protection state is read from the output; nothing else in it is kept. */
 function parseManageBde(stdout: string): 'on' | 'off' | null {
@@ -164,6 +191,11 @@ function reasonOf(err: unknown): string {
   return "the status tool didn't run"
 }
 
+/** The most telling reason is kept: "access denied" beats "timed out", which beats the rest. */
+function rankOf(reason: string): number {
+  return reason === 'access denied' ? 2 : reason === 'timed out' ? 1 : 0
+}
+
 /** Whether BitLocker protects the volume that holds `home`; read-only. */
 export async function probeDiskEncryption(
   home: string,
@@ -174,20 +206,22 @@ export async function probeDiskEncryption(
   if (platform !== 'win32') return { state: 'unknown', reason: 'not Windows' }
   const drive = win32.parse(win32.resolve(home)).root.replace(/[\\/]+$/, '')
   if (!/^[A-Za-z]:$/.test(drive)) return { state: 'unknown', reason: 'no drive letter' }
-  const parsers = [parseManageBde, parseProtectionStatus]
+  const parsers = [parseShellProperty, parseManageBde, parseProtectionStatus]
   let reason = 'unreadable answer'
   for (const [i, { file, args }] of diskProbeCommands(drive.toUpperCase(), systemRoot).entries()) {
+    let next: string
     try {
       const out = await run(file, args, { timeoutMs: PROBE_TIMEOUT_MS })
       const state = out.code === 0 ? (parsers[i]?.(out.stdout) ?? null) : null
       if (state !== null) return { state }
-      reason =
+      next =
         out.code !== 0 && /denied|administrator/i.test(out.stdout + out.stderr)
           ? 'access denied'
           : 'unreadable answer'
     } catch (err) {
-      reason = reasonOf(err)
+      next = reasonOf(err)
     }
+    if (rankOf(next) >= rankOf(reason)) reason = next
   }
   return { state: 'unknown', reason }
 }
