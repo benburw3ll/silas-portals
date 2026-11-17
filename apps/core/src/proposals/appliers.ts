@@ -6,12 +6,13 @@ import type { QuietHours } from '../alerts/delivery.ts'
 import type { AssistantStore } from '../assistant/store.ts'
 import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
+import { CheckinPayload } from '../coach/quiet.ts'
 import type { MasterStore } from '../masters/masters.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
 import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
 import { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
-import type { ProposalKindDef } from './service.ts'
+import type { ProposalButton, ProposalKindDef } from './service.ts'
 
 /**
  * A lock rule (ADR-0037 decision 1, conditions 6 and 7): taken only from a portal on the
@@ -127,6 +128,46 @@ export function automationKind(deps: {
         source: 'proposal',
       })
       return { reason }
+    },
+  }
+}
+
+/** The quiet check's buttons (#513), in the order both doors show them. */
+export const CHECKIN_BUTTONS: readonly ProposalButton[] = [
+  { id: 'easier', text: 'Make it easier', settles: 'approved' },
+  { id: 'pause', text: 'Pause it', settles: 'approved' },
+  { id: 'leave', text: 'Leave it', settles: 'rejected' },
+]
+
+/**
+ * The quiet check's question (#513), filed by core alone. Make it easier writes nothing (the door
+ * then asks what would help, and the owner's answer goes to Silas). Pause it switches every nudge
+ * and check-in of the portal's master off, in one masters write; a portal no longer running fails
+ * with that reason, writing nothing. Leave it declines. No AI.
+ */
+export function checkinKind(deps: {
+  plugins: () => readonly PluginDef[]
+  masters: Pick<MasterStore, 'update'>
+}): ProposalKindDef {
+  return {
+    schema: CheckinPayload,
+    buttons: CHECKIN_BUTTONS,
+    coreOnly: true,
+    takesFrom: (from) => from === 'silas',
+    apply: async (payload, { proposal, choice }) => {
+      const { portal } = payload as CheckinPayload
+      if (proposal.portal !== portal) throw new Error('it names another portal than its own')
+      // The question goes to the owner's Telegram chat; the answer goes to Silas.
+      if (choice === 'easier') return { reason: 'Silas asks on Telegram what would make it easier' }
+      if (choice !== 'pause') throw new Error('not one of its buttons')
+      const plugin = deps.plugins().find((p) => p.manifest.id === portal)
+      if (plugin === undefined) throw new Error('that portal is not running')
+      const names = (plugin.manifest.master?.nudges ?? []).map((n) => n.name)
+      if (names.length === 0) return { reason: 'it has no reminders to pause' }
+      await deps.masters.update(plugin, {
+        nudges: Object.fromEntries(names.map((n) => [n, { on: false }])),
+      })
+      return { reason: `paused its ${String(names.length)} reminders and check-ins` }
     },
   }
 }

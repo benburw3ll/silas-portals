@@ -1,0 +1,53 @@
+// The quiet check's switch (#513), off by default: with it on, a portal used most days that has
+// gone quiet for 5 days gets one question, at most once a month: make it easier, pause its
+// reminders, or leave it. It waits under Waiting for your yes, and in Telegram.
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { CoreError } from '@silas/sdk/client'
+import { useCore } from '@silas/sdk/react'
+import { Card, Toggle } from '@silas/ui'
+import { z } from 'zod'
+import { coreKey, useCoreGet } from './api.ts'
+import styles from './Hub.module.css'
+
+const QUIET = '/v1/coach/quiet'
+const QuietView = z.object({ on: z.boolean() })
+
+export function QuietCheckCard() {
+  const client = useCore()
+  const queryClient = useQueryClient()
+  const view = useCoreGet(QUIET, QuietView)
+  const save = useMutation<z.output<typeof QuietView>, CoreError, boolean>({
+    mutationFn: (on) => client.request('PATCH', QUIET, QuietView, { body: { on } }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(coreKey(QUIET), next)
+    },
+  })
+  return (
+    <Card title="A portal gone quiet" accent="info">
+      {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
+      {view.data !== undefined && (
+        <label className={styles.row}>
+          <span>Ask once when a portal I use most days goes quiet</span>
+          <Toggle
+            label="Ask once when a portal goes quiet"
+            checked={view.data.on}
+            disabled={save.isPending}
+            onChange={(on) => {
+              save.mutate(on)
+            }}
+          />
+        </label>
+      )}
+      <p className={styles.muted}>
+        Used on 10 of the last 28 days and none of the last 5: one question, at most once a month
+        per portal. Make it easier, pause its reminders, or leave it. Nothing changes until you
+        press one. No AI.
+      </p>
+      {save.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {save.error.message}
+        </p>
+      )}
+    </Card>
+  )
+}

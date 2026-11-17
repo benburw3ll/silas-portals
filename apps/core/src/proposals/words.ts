@@ -98,5 +98,9 @@ export function changeLine(kind: string, payload: unknown): string {
     return `Switch on ${p.nudge} at ${p.time}, with its lock on the lights portal's room ${JSON.stringify(p.room)}`
   }
   if (kind === 'may') return `${(payload as MayPayload).action}: ask → auto`
+  // Its own buttons (#513): what each one does, the same in both doors.
+  if (kind === 'checkin') {
+    return 'Make it easier: Silas asks what would help. Pause it: its reminders and check-ins switch off. Leave it: nothing changes.'
+  }
   return kind
 }

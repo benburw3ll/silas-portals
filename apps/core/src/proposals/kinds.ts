@@ -8,10 +8,10 @@ import { OWNER_SLUG } from '../automations/engine.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
 /**
- * The kinds v1 has, `nudge` (ADR-0037) and `may` (#515); the table is open for `memory` and
- * `goal`.
+ * The kinds v1 has, `nudge` (ADR-0037), `checkin` (#513, core's quiet check) and `may`
+ * (#515); the table is open for `memory` and `goal`.
  */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'may'] as const
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**
