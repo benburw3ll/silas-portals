@@ -185,7 +185,7 @@
 
 /* The lightning toward the hovered socket: a brightened copy of the ring, masked to a spot. */
 .spark {
-  filter: brightness(1.9) saturate(1.5);
+  filter: brightness(2.3) saturate(1.6);
   mix-blend-mode: screen;
 }
 

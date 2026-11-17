@@ -496,7 +496,7 @@ export function GateRingPrototype() {
       : (() => {
           const a = (hotSocket.angle * Math.PI) / 180
           const [x, y] = [50 + 43 * Math.cos(a), 50 - 43 * Math.sin(a)]
-          const mask = `radial-gradient(circle ${n(0.17 * d)}px at ${n(x)}% ${n(y)}%, #000 20%, transparent 100%)`
+          const mask = `radial-gradient(circle ${n(0.2 * d)}px at ${n(x)}% ${n(y)}%, #000 20%, transparent 100%)`
           return { ...at(plan.gate), maskImage: mask, WebkitMaskImage: mask }
         })()
 
