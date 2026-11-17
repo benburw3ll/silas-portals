@@ -46,6 +46,14 @@ function compactOf(
   }
 }
 
+/** How a kept arrival or departure reads; a place by its kind only, never its label here. */
+const KIND_TEXT: Record<Kept['recent'][number]['kind'], string> = {
+  arrived: 'Arrived',
+  left: 'Left',
+  atPlace: 'At a place',
+  leftPlace: 'Left a place',
+}
+
 function heldLine(what: string, held: Kept['sightings'], time: (at: string) => string): string {
   if (held.count === 0 || held.oldest === null || held.newest === null) return `${what}: none.`
   return `${what}: ${String(held.count)}, ${time(held.oldest)} to ${time(held.newest)}.`
@@ -127,11 +135,14 @@ export default function PresenceWidget() {
           <>
             <p style={line}>{heldLine('Sightings (a day at most)', held.data.sightings, time)}</p>
             <p style={line}>{heldLine('Arrivals and departures', held.data.changes, time)}</p>
+            <p style={line}>
+              {heldLine('Last shared location (a day at most)', held.data.fix, time)}
+            </p>
             {held.data.recent.length === 0 ? null : (
               <ul data-testid="presence-recent" style={{ ...line, paddingLeft: 18 }}>
                 {held.data.recent.map((r) => (
                   <li key={`${r.kind}-${r.at}`}>
-                    {r.kind === 'arrived' ? 'Arrived' : 'Left'} {time(r.at)}
+                    {KIND_TEXT[r.kind]} {time(r.at)}
                   </li>
                 ))}
               </ul>

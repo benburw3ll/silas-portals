@@ -5,7 +5,7 @@ What the PC is used for: time in the owner's own app groups, lock and idle, as e
 ## What the shell sends
 
 - A thread in the shell reads the PC every 15 seconds. It reads the foreground window's executable file name (no folder), whether the session is locked, and the seconds since the last input. While titles are on, it also reads the foreground window's title. It never reads keystrokes, input contents or the screen.
-- It sends `PUT /v1/activity/sample` with `{ at, exe?, locked?, idleSeconds?, title? }`, when something changed (another app, a lock or an unlock, input back after idle), plus one full sample a minute so core knows it is alive and sees idle start. Core works out when idle began from `idleSeconds`.
+- It sends `PUT /v1/activity/sample` with `{ at, exe?, locked?, idleSeconds?, title? }`, when something changed (another app, a lock or an unlock, input back after idle), plus one full sample a minute so core knows it is alive, and every reading while there has been no input for a minute or more, so core sees idle start within one reading. Core works out when idle began from `idleSeconds`.
 - Core answers `{ collect, titles }`. With `collect: false` (the portal off or paused) the shell reads nothing and sends only `{ at }`, once a minute. It reads titles only while `titles: true`.
 - The token: the shell mints its own, `shell:activity`, with the `activity` scope alone. The route takes no other token, the admin's included. Core passes the sample to `activity.sample`, an internal action only core's own code may call (decision 6). No door, portal, automation, nudge or Silas reaches it.
 
