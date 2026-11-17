@@ -396,7 +396,8 @@ pub mod scene {
         /// overlap the collection's place, since opening the hub closes the collection.
         pub screen: LRect,
         /// Under each slot, in the slots' order, the most a portal's body opened from it takes
-        /// (#472): the window is the body's own size within it, from its top-left.
+        /// (#472): the cap on its size. The window is the body's own size, placed by
+        /// `slot_body_at` (#585).
         pub slot_bodies: Vec<LRect>,
     }
 
@@ -408,8 +409,9 @@ pub mod scene {
     /// Where a portal's body opened from a slot goes (#472): under the slot, below its frame and
     /// 8 px more, from the slot's left edge (slid left only to stay inside the work area) and as
     /// wide as the outside stage's shape, since a regular body with its frame (400 px) is wider
-    /// than a slot; at most 560 px tall and never past the work area's bottom less 24. The
-    /// window takes the body's own size within it. Below the whole rail, so it meets no slot.
+    /// than a slot; at most 560 px tall and never past the work area's bottom less 24. It caps the
+    /// window's size; `slot_body_at` places the body by its own width. Below the whole rail, so
+    /// it meets no slot.
     pub fn slot_body_rect(work: &LRect, slot: &LRect) -> LRect {
         let width = shapes(work)
             .focus
@@ -422,6 +424,20 @@ pub mod scene {
             y,
             width,
             height: SLOT_BODY_MAX_H.min(work.bottom() - SCENE_PAD - y).max(0.0),
+        }
+    }
+
+    /// Where a body `width` wide goes under its slot (#585): at the slot's left edge, slid left
+    /// only as far as that width needs to stay inside the work area less 24 (never past its left
+    /// edge), at the cap's top and height. A body wider than the cap is capped first, so one as
+    /// wide as the cap lands where `slot_body_rect` is.
+    pub fn slot_body_at(work: &LRect, slot: &LRect, width: f64) -> LRect {
+        let cap = slot_body_rect(work, slot);
+        let width = width.min(cap.width).max(0.0);
+        LRect {
+            x: slot.x.min(work.right() - SCENE_PAD - width).max(work.x),
+            width,
+            ..cap
         }
     }
 
@@ -1350,6 +1366,24 @@ mod tests {
                             for other in &s.slots {
                                 assert!(!r.intersects(&other.grown(SLOT_FRAME)), "{at}");
                             }
+                            // A regular body, 400 px, narrower than the cap (#585): it hangs
+                            // from the slot's left edge whenever it fits there, else slides left
+                            // only as far as it must; inside, and clear of every slot.
+                            let b = slot_body_at(&wa, slot, 400.0);
+                            let at = format!("{at}, a 400 px body: {b:?}");
+                            assert_eq!([b.y, b.width, b.height], [r.y, 400.0, r.height], "{at}");
+                            if slot.x + 400.0 <= wa.right() - 24.0 {
+                                assert_eq!(b.x, slot.x, "{at}");
+                            } else {
+                                assert_eq!(b.right(), wa.right() - 24.0, "{at}");
+                            }
+                            assert!(b.inside(&wa), "{at} leaves {wa:?}");
+                            for other in &s.slots {
+                                assert!(!b.intersects(&other.grown(SLOT_FRAME)), "{at}");
+                            }
+                            // A body as wide as the cap, or wider, lands where the cap is.
+                            assert_eq!(slot_body_at(&wa, slot, r.width), *r, "{at}");
+                            assert_eq!(slot_body_at(&wa, slot, 5000.0), *r, "{at}");
                         }
                     }
                 }
@@ -1365,6 +1399,14 @@ mod tests {
         };
         let n = scene(narrow, 3);
         assert_eq!(n.slot_bodies[1].right(), 1000.0 - 24.0);
+        // Under that area's rightmost slot, a 400 px body starts at the slot's own left edge; one
+        // wider than the room left before the edge slides left by exactly the excess.
+        let last = n.slots[n.slots.len() - 1];
+        assert_eq!(slot_body_at(&narrow, &last, 400.0).x, last.x);
+        let room = narrow.right() - 24.0 - last.x;
+        let wide = room + 30.0;
+        assert!(wide < n.slot_bodies[1].width, "{room}");
+        assert_eq!(slot_body_at(&narrow, &last, wide).x, last.x - 30.0);
     }
 
     /// The orb zone with its labels, as the hub screen keeps clear of it.
