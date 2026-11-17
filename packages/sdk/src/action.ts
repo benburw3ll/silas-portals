@@ -42,6 +42,53 @@ export interface ActionContract<I extends z.ZodType = z.ZodType, O extends z.Zod
    * automatable, never in `uses`, never listed. False unless set.
    */
   readonly internal?: boolean
+  /**
+   * What makes it risky (#515): it deletes, moves money or handles a secret. Silas never offers
+   * to let such an action run without asking. `pnpm check` wants `'delete'` on an action whose
+   * short name starts with a deleting word (ACTION_RISK_WORDS).
+   */
+  readonly risk?: ActionRisk
+}
+
+export const ACTION_RISKS = ['delete', 'money', 'secret'] as const
+export type ActionRisk = (typeof ACTION_RISKS)[number]
+
+/** Short names that delete: one starting with any of these (any case) needs `risk: 'delete'`. */
+export const ACTION_RISK_WORDS = [
+  'delete',
+  'remove',
+  'clear',
+  'archive',
+  'undo',
+  'reset',
+  'forget',
+  'purge',
+  'wipe',
+  'drop',
+  'erase',
+  'destroy',
+  'trash',
+  'discard',
+  'prune',
+  'revoke',
+  'unlink',
+  'unpair',
+  'unset',
+  'disconnect',
+] as const
+
+/**
+ * Whether an action's name says it deletes: a word of its short name (split at camelCase, `_`
+ * and `-`, any case) is a deleting word, so `deleteNote`, `note_delete` and `notesPurge` all do.
+ * A backstop for the author's `risk`, not the guarantee.
+ */
+export function namesDeletion(name: string): boolean {
+  const short = name.slice(name.indexOf('.') + 1)
+  const words = short
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[\s_-]+/)
+  return ACTION_RISK_WORDS.some((w) => words.includes(w) || short.toLowerCase().startsWith(w))
 }
 
 export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -56,6 +103,7 @@ export function defineAction<I extends z.ZodType, O extends z.ZodType>(def: {
   aliases?: readonly string[]
   automatable?: boolean
   internal?: boolean
+  risk?: ActionRisk
 }): ActionContract<I, O> {
   assertQualifiedName('Action', def.name)
   for (const alias of def.aliases ?? []) assertQualifiedName('Action alias', alias)

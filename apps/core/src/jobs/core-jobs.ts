@@ -30,6 +30,8 @@ export function coreJobs(deps: {
    * pruned with the call audit.
    */
   nudges?: { tick(): Promise<void>; trimOutcomes(): Promise<number> }
+  /** The owner's answers to held calls (#515), kept 30 days: trimmed with the call audit. */
+  trust?: { trim(): Promise<number> }
   /** The quiet check (#513): one question for a portal gone quiet; no job without it. */
   quiet?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
 }): ScheduledJob[] {
@@ -65,7 +67,7 @@ export function coreJobs(deps: {
         await deps.daily.nightly(scheduledFor, signal)
       },
     },
-    ...auditJobs(deps.audit, deps.automations, deps.nudges, deps.log),
+    ...auditJobs(deps.audit, deps.automations, deps.nudges, deps.log, deps.trust),
     ...automationJobs(deps.automations),
     ...logJobs(deps.logs),
     ...proposalJobs(deps.proposals, deps.log),
@@ -168,6 +170,7 @@ function auditJobs(
   automations: { trimRuns(): Promise<number> } | undefined,
   nudges: { trimOutcomes(): Promise<number> } | undefined,
   log: Logger,
+  trust?: { trim(): Promise<number> },
 ): ScheduledJob[] {
   if (audit === undefined && automations === undefined && nudges === undefined) return []
   return [
@@ -181,10 +184,11 @@ function auditJobs(
       timeoutMs: 60_000,
       quiet: true,
       run: async () => {
-        const [audited, runs, outcomes] = await Promise.allSettled([
+        const [audited, runs, outcomes, answers] = await Promise.allSettled([
           audit?.trim(new Date()) ?? Promise.resolve(0),
           automations?.trimRuns() ?? Promise.resolve(0),
           nudges?.trimOutcomes() ?? Promise.resolve(0),
+          trust?.trim() ?? Promise.resolve(0),
         ])
         if (audited.status === 'fulfilled' && audited.value > 0) {
           log.info({ gone: audited.value }, 'call audit trimmed')
@@ -195,7 +199,10 @@ function auditJobs(
         if (outcomes.status === 'fulfilled' && outcomes.value > 0) {
           log.info({ gone: outcomes.value }, 'nudge outcomes trimmed')
         }
-        const failed = [audited, runs, outcomes].find((r) => r.status === 'rejected')
+        if (answers.status === 'fulfilled' && answers.value > 0) {
+          log.info({ gone: answers.value }, 'held-call answers trimmed')
+        }
+        const failed = [audited, runs, outcomes, answers].find((r) => r.status === 'rejected')
         if (failed !== undefined) throw failed.reason
       },
     },

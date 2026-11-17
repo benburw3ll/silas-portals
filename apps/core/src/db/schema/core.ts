@@ -518,3 +518,22 @@ export const findings = sqliteTable(
   },
   (t) => [index('findings_created').on(t.createdAt)],
 )
+
+/**
+ * The owner's answers to Silas's held calls (#515, coach/trust.ts): one row per distinct action a
+ * Run or Cancel press answered, and an `offered` row when core filed a `may` proposal for it. The
+ * action's name, the answer and the time: never an input, a label or a chat (ADR-0020). Kept 30
+ * days (`core.auditTrim`). Class `general`.
+ */
+export const MAY_ANSWERS = ['ok', 'cancel', 'offered'] as const
+
+export const mayAnswers = sqliteTable(
+  'may_answers',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    action: text('action').notNull(),
+    answer: text('answer', { enum: MAY_ANSWERS }).notNull(),
+    at: text('at').notNull(),
+  },
+  (t) => [index('may_answers_action_at').on(t.action, t.at), index('may_answers_at').on(t.at)],
+)

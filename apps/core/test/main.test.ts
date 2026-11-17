@@ -30,16 +30,22 @@ describe('core process', () => {
     const exited = new Promise<number | null>((resolve) => child.once('exit', resolve))
 
     const coreFile = join(home, 'core.json')
-    const info = await waitForCoreFile(coreFile, 10_000)
-    expect(info.pid).toBe(child.pid)
-    const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/health`)
-    expect(res.status).toBe(200)
+    try {
+      // A busy CI runner (several on one PC) has taken over 10 s to start core (2026-11-17).
+      const info = await waitForCoreFile(coreFile, 40_000)
+      expect(info.pid).toBe(child.pid)
+      const res = await fetch(`http://127.0.0.1:${String(info.port)}/v1/health`)
+      expect(res.status).toBe(200)
 
-    child.stdin.end()
-    expect(await exited).toBe(0)
-    expect(stderr).toBe('')
-    expect(await readCoreFile(coreFile)).toBeNull()
-  }, 20_000)
+      child.stdin.end()
+      expect(await exited).toBe(0)
+      expect(stderr).toBe('')
+      expect(await readCoreFile(coreFile)).toBeNull()
+    } finally {
+      // A failure above leaves no core holding the test home's lock for the cleanup.
+      if (child.exitCode === null) child.kill()
+    }
+  }, 60_000)
 
   it('refuses to start without a data home, with a clear message', async () => {
     const env = { ...process.env }

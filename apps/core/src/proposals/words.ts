@@ -5,7 +5,7 @@
 // #159 adds a richer `summary` sentence for automations; when it lands, that issue's PR switches
 // the automation line to it.
 import { isParamRef, type AutomationSpec } from '@silas/sdk'
-import type { AutomationPayload, NudgePayload, RulePayload } from './kinds.ts'
+import type { AutomationPayload, MayPayload, NudgePayload, RulePayload } from './kinds.ts'
 
 type Spec = AutomationSpec
 type Values = Readonly<Record<string, unknown>>
@@ -97,6 +97,7 @@ export function changeLine(kind: string, payload: unknown): string {
     const p = payload as NudgePayload
     return `Switch on ${p.nudge} at ${p.time}, with its lock on the lights portal's room ${JSON.stringify(p.room)}`
   }
+  if (kind === 'may') return `${(payload as MayPayload).action}: ask → auto`
   // Its own buttons (#513): what each one does, the same in both doors.
   if (kind === 'checkin') {
     return 'Make it easier: Silas asks what would help. Pause it: its reminders and check-ins switch off. Leave it: nothing changes.'

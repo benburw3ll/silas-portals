@@ -495,6 +495,7 @@ export const updateHabit = defineAction({
 
 export const archiveHabit = defineAction({
   name: 'quit-that.archiveHabit',
+  risk: 'delete',
   description: 'Quit That: stop tracking a habit. Its history stays in the database.',
   input: z.object({ habit: HabitRef }),
   output: z.object({ habitId: z.string() }),
@@ -581,6 +582,7 @@ export const freshTake = defineAction({
 
 export const undo = defineAction({
   name: 'quit-that.undo',
+  risk: 'delete',
   description: `Quit That: removes an entry logged in the last ${String(UNDO_MINUTES)} minutes.`,
   input: z.object({ entryId: z.number().int().min(1) }),
   output: z.object({ undone: z.boolean(), message: z.string() }),

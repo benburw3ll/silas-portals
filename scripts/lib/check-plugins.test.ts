@@ -14,6 +14,7 @@ import {
   MIN_TOOL_DESCRIPTION_WORDS,
   namedEventPresenceProblems,
   placeholderDescription,
+  riskProblems,
   scenePresenceProblems,
   serviceProblems,
   snapshotChainProblems,
@@ -237,6 +238,31 @@ describe('checkDefinition', () => {
     ])
     await write('server/index.ts', 'throw new Error("boom")')
     expect(await checkDefinition(dir, 'notes')).toEqual(["server/index.ts doesn't load: boom"])
+  })
+})
+
+describe('riskProblems (#515)', () => {
+  const act = (name: string, risk?: string) => ({
+    contract: { name, description: 'An invented action.', tool: true, ...(risk && { risk }) },
+  })
+  it("refuses an action named like a deletion without risk: 'delete', in any case", () => {
+    expect(riskProblems({ actions: [act('zorbulon.deleteX')] })).toEqual([
+      `action "zorbulon.deleteX": its name says it deletes, so it needs risk: 'delete' (#515)`,
+    ])
+    for (const name of [
+      'zorbulon.Purge',
+      'zorbulon.wipeAll',
+      'zorbulon.dropThing',
+      'zorbulon.ERASE',
+      'zorbulon.habitDelete',
+      'zorbulon.note_purge',
+      'zorbulon.unpairRemote',
+    ]) {
+      expect(riskProblems({ actions: [act(name)] })).toHaveLength(1)
+    }
+    expect(riskProblems({ actions: [act('zorbulon.deleteX', 'delete')] })).toEqual([])
+    expect(riskProblems({ actions: [act('zorbulon.glow')] })).toEqual([])
+    expect(riskProblems({ actions: [act('zorbulon.glow', 'maybe')] })).toHaveLength(1)
   })
 })
 

@@ -274,6 +274,7 @@ export const recent = defineAction({
 
 export const clearWeek = defineAction({
   name: 'meal.clear_week',
+  risk: 'delete',
   description:
     "Meal plan: untick everything in the week in progress. History isn't touched. Only when the owner asks to clear or reset the week.",
   input: z.object({}),

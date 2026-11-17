@@ -72,6 +72,7 @@ export const kept = defineAction({
 
 export const forget = defineAction({
   name: 'presence.forget',
+  risk: 'delete',
   label: 'Delete everything',
   description:
     "Deletes every sighting, every arrival and departure and the last location fix, and drops the home state from the bus. Keeps the devices, the places and the settings. The owner's only.",
@@ -200,6 +201,7 @@ export const savePlace = defineAction({
 
 export const deletePlace = defineAction({
   name: 'presence.deletePlace',
+  risk: 'delete',
   label: 'Delete a place',
   description:
     "Deletes one of the owner's named places; its arrivals and departures stay until they age out or everything is deleted. The owner's only.",

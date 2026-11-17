@@ -55,6 +55,8 @@ interface Kind {
   ttlMs: number
   /** How the hub shows a question of this kind; set only for kinds the hub may list and press. */
   describe: ((payload: unknown) => ConfirmDescription) | null
+  /** Told of a Cancel press on a row it claimed (#515); never on an expired question. */
+  cancelled: ((payload: unknown) => Promise<void>) | null
 }
 
 /** A question as the hub lists it (#290): a title and its change in one line. */
@@ -120,13 +122,19 @@ export class ConfirmService {
      * `hub`: how the hub lists a question of this kind (#290). Only a kind that gives it can be
      * listed and pressed from the hub; the others (an old command's, held calls) can't.
      */
-    opts: { ttlMs?: number; hub?: (payload: unknown) => ConfirmDescription } = {},
+    opts: {
+      ttlMs?: number
+      hub?: (payload: unknown) => ConfirmDescription
+      /** Called after a Cancel press claimed a question of this kind (#515). */
+      cancelled?: (payload: unknown) => Promise<void>
+    } = {},
   ) {
     this.#kinds.set(kind, {
       handler,
       buttons,
       ttlMs: opts.ttlMs ?? CONFIRM_TTL_MS,
       describe: opts.hub ?? null,
+      cancelled: opts.cancelled ?? null,
     })
   }
 
@@ -207,6 +215,7 @@ export class ConfirmService {
     const fields = { id, kind: row.kind, button, via: 'hub' }
     if (button === CANCEL) {
       this.#log.info(fields, 'question cancelled')
+      await this.#cancelled(kind, row.payload)
       return CANCELLED_LINE
     }
     const chat = (await this.#owner()) ?? 0
@@ -263,6 +272,7 @@ export class ConfirmService {
     const fields = { id, kind: row.kind, button, ageMs: now.getTime() - Date.parse(row.created) }
     if (button === CANCEL || kind === undefined) {
       this.#log.info(fields, 'question cancelled')
+      if (button === CANCEL && kind !== undefined) await this.#cancelled(kind, row.payload)
       await this.#edit(chat, message, CANCELLED_LINE)
       return
     }
@@ -277,6 +287,16 @@ export class ConfirmService {
     }
     this.#log.info({ ...fields, ok, ms: Math.round(performance.now() - t0) }, 'question answered')
     await this.#edit(chat, message, text)
+  }
+
+  /** A kind's cancel callback, on a row this press claimed. A failure is logged, never thrown. */
+  async #cancelled(kind: Kind, payload: string): Promise<void> {
+    if (kind.cancelled === null) return
+    try {
+      await kind.cancelled(JSON.parse(payload) as unknown)
+    } catch (err) {
+      this.#log.error({ err }, "a question's cancel callback failed")
+    }
   }
 
   /** Drops rows older than 7 days that have expired. Never throws. */

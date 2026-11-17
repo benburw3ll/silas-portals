@@ -156,6 +156,7 @@ export const addInspiration = defineAction({
 
 export const archiveInspiration = defineAction({
   name: 'physique.archiveInspiration',
+  risk: 'delete',
   description: 'Moves an inspiration image to the archive (it is never deleted).',
   input: z.object({ id: z.string() }),
   output: z.object({ archived: z.boolean() }),
