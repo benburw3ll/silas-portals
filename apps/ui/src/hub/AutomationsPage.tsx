@@ -172,7 +172,7 @@ function LastRun({ a }: { a: AutomationView }) {
   )
 }
 
-function AutomationRow({
+export function AutomationRow({
   a,
   open,
   onToggle,

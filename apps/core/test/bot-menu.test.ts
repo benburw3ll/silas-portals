@@ -72,7 +72,8 @@ async function telegramHome(): Promise<Config> {
   return config
 }
 
-describe("The bot's menu follows the portals", () => {
+// Each test starts core more than once: room for a busy CI runner, where 5 s ran out (#628).
+describe("The bot's menu follows the portals", { timeout: 30_000 }, () => {
   it('has a new command after the next start, with no manual step', async () => {
     const config = await telegramHome()
     // The assistant's settings were never saved: the name and descriptions stay the owner's.
