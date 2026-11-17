@@ -3,7 +3,13 @@
 // The components import CSS modules, so whatever compiles them needs Vite's types for those.
 /// <reference types="vite/client" />
 export { GLYPH_SMALL_BELOW, OrbGlyph } from './art/glyphs.tsx'
-export { SCENE_FRAMES, SCENE_LAYERS, type FrameLayer, type ImageLayer } from './art/layers.ts'
+export {
+  RING_BORDER,
+  SCENE_FRAMES,
+  SCENE_LAYERS,
+  type FrameLayer,
+  type ImageLayer,
+} from './art/layers.ts'
 export { useArtMotion } from './art/motion.ts'
 export {
   ART_SLOT_NAMES,

@@ -14,7 +14,6 @@
    is opaque (--wb-window-bg is glass), and a plate in the window's region must be, or the desktop
    and the clipped wall art show through it. */
 .gate,
-.label,
 .collection {
   --scene-iron: #18141d;
   --scene-iron-edge: #2d2533;
@@ -155,44 +154,32 @@
     0 1px 3px rgb(0 0 0 / 0.8);
 }
 
-.caption small,
-.label small {
+.caption small {
   color: var(--wb-text-muted);
   font-size: 11px;
 }
 
-/* An orb's label at the shell's rect beside it (#465): two lines at most, each cut with an
-   ellipsis, leaning away from its orb. A solid plate fills the whole rect, which the window's
-   region shows: without it, the clipped wall art would show through in patches. */
+/* An orb's label at the shell's rect beside it (#465): the name plate (Plate.tsx, #595) centred
+   in it, as wide as its words; two lines at most, each cut with an ellipsis. The rest of the rect
+   is clear: the wall is kept to the ring's circle (.wallClip), so only the desktop shows there. */
 .label {
   position: absolute;
   z-index: 1;
   display: grid;
-  align-content: center;
-  justify-items: center;
+  place-items: center;
   overflow: hidden;
   box-sizing: border-box;
-  padding: 0 6px;
-  border: 1px solid var(--scene-brass);
-  border-radius: 2px;
-  background: var(--scene-iron);
-  color: var(--wb-text);
-  font: 12px/16px var(--wb-font-ui);
-  text-align: center;
-  text-shadow:
-    0 0 2px rgb(0 0 0 / 0.95),
-    0 1px 3px rgb(0 0 0 / 0.8);
   cursor: pointer;
 }
 
-.label[data-align='start'] {
-  justify-items: start;
-  text-align: start;
-}
-
-.label[data-align='end'] {
-  justify-items: end;
-  text-align: end;
+/* The wall's place: the ring's circle, its border included, behind every other art layer. */
+.wallClip {
+  position: absolute;
+  z-index: -1;
+  inset: -14px;
+  overflow: hidden;
+  border-radius: 50%;
+  pointer-events: none;
 }
 
 .labelLine {

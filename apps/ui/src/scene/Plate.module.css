@@ -1,0 +1,116 @@
+/* An orb's name plate (#595), Plate.tsx: blackened iron in a brass edge with a brass rivet at
+   each corner, the name centred and semibold, the state line under it in its tone (set inline).
+   The art's iron and brass (Art.module.css), repeated because those tokens are scoped there. The
+   plate is opaque: the window's region shows it whole. */
+.plate {
+  --plate-brass: #8f703e;
+  --plate-rivet: #dcb46a;
+  --plate-ink: #f6e9c8;
+  --plate-rivet-at: 5px;
+
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 1px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--plate-brass);
+  border-radius: 5px;
+  background:
+    radial-gradient(
+      circle at var(--plate-rivet-at) var(--plate-rivet-at),
+      var(--plate-rivet) 0 1.4px,
+      transparent 2px
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--plate-rivet-at)) var(--plate-rivet-at),
+      var(--plate-rivet) 0 1.4px,
+      transparent 2px
+    ),
+    radial-gradient(
+      circle at var(--plate-rivet-at) calc(100% - var(--plate-rivet-at)),
+      var(--plate-rivet) 0 1.4px,
+      transparent 2px
+    ),
+    radial-gradient(
+      circle at calc(100% - var(--plate-rivet-at)) calc(100% - var(--plate-rivet-at)),
+      var(--plate-rivet) 0 1.4px,
+      transparent 2px
+    ),
+    linear-gradient(180deg, #2d2434, #17121c);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    inset 0 0 0 1px rgb(0 0 0 / 0.55);
+  color: var(--plate-ink);
+  font-family: var(--wb-font-ui);
+  text-align: center;
+  text-shadow: 0 1px 1px #000;
+}
+
+.name,
+.word {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.word:empty {
+  display: none;
+}
+
+.name {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* The classic gate's side plate: as wide as its words, at most the shell's label rect (104 by
+   34), at today's sizes, so the words read exactly as they did. */
+.plate[data-size='classic'] {
+  --plate-rivet-at: 3px;
+
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.plate[data-size='classic'] .word {
+  font-size: 11px;
+}
+
+/* The door's plate fills its rect on the shelf's track (128 by 48), as the prototype draws it. */
+.plate[data-size='door'] {
+  width: 100%;
+  height: 100%;
+  padding: 0 7px;
+}
+
+.plate[data-size='door'] .name {
+  font-size: 16px;
+  line-height: 1.2;
+}
+
+/* A name past 12 characters steps down to 14 px; past 16 (LONG_NAME) it wraps to two lines. */
+.plate[data-size='door'] .name[data-long='mid'],
+.plate[data-size='door'] .name[data-long='wrap'] {
+  font-size: 14px;
+}
+
+.plate[data-size='door'] .name[data-long='wrap'] {
+  display: -webkit-box;
+  line-height: 1.1;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.plate[data-size='door'] .word {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+}
