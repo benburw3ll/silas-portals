@@ -5,11 +5,12 @@ import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
 import type { Db } from '../../db/client.ts'
 import { nudges } from '../../db/schema/core.ts'
 import { NUDGE_STARTED } from '../../events/core-events.ts'
-import { nudgeOff, wantsOf, type MasterStore } from '../../masters/masters.ts'
+import { hasVoiceStep, nudgeOff, wantsOf, type MasterStore } from '../../masters/masters.ts'
 import { declaredNudges } from '../../nudges/engine.ts'
 import {
   NudgeSettingError,
   releaseActionFits,
+  sayActionFits,
   stepActionFits,
   type NudgeSettings,
   type NudgeSettingsStore,
@@ -29,6 +30,9 @@ export interface NudgeView {
   lock: { on: boolean; room: string | null }
   /** Whether its ladder has a lock step. */
   lockStep: boolean
+  /** Whether its ladder has a voice step (#495), and the saying's id the owner chose, or null. */
+  voiceStep: boolean
+  saying: string | null
   /** When it next starts by its want's time, in the owner's day and time; null with no time set. */
   next: { day: string; time: string } | null
   /** The same, as an instant; null when it has no want time or is off. */
@@ -121,6 +125,8 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
       share: v.share,
       lock: v.lock,
       lockStep: hasLockStep(nudge),
+      voiceStep: hasVoiceStep(nudge),
+      saying: v.saying,
       next,
       nextStart: next === null || !v.on ? null : zoned(next.day, next.time, tz).toISOString(),
     })
@@ -195,7 +201,13 @@ export function nudgeRoutes(
       const now = deps.now?.() ?? new Date()
       const { host } = deps
       return c.json(
-        await deps.settings.update(body, stepActionFits(host), now, releaseActionFits(host)),
+        await deps.settings.update(
+          body,
+          stepActionFits(host),
+          now,
+          releaseActionFits(host),
+          sayActionFits(host),
+        ),
       )
     } catch (err) {
       if (err instanceof NudgeSettingError) {

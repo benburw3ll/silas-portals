@@ -134,7 +134,9 @@ describe("the owner's lock and room for a nudge", () => {
       wants: {},
       may: {},
       memory: null,
-      nudges: { 'zorbulon.ready': { on: true, share: null, lock: { on: false, room: null } } },
+      nudges: {
+        'zorbulon.ready': { on: true, share: null, lock: { on: false, room: null }, saying: null },
+      },
     })
     const app = await testApp({ plugins: [portal] })
     const patch = (nudges: unknown) =>

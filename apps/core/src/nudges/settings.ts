@@ -1,8 +1,9 @@
 // The owner's nudge settings (#145, ADR-0033): one `settings` row (owner "nudges", key
 // "settings"), read leniently on every tick so a change reaches a running core at once. Quiet
-// hours, the daily budget and each portal's share, the snooze, the cue, and the lock's actions,
-// fade and colour. The cue and every lock ship off; the actions they name must be declared
-// writes whose input fits the step's shape (`actionFits`), never core's own.
+// hours, the daily budget and each portal's share, the snooze, the cue, the lock's actions, fade
+// and colour, and the voice step's say action (#495). The cue, every lock and every voice step
+// ship off; the actions they name must be declared writes whose input fits the step's shape
+// (`actionFits`), never core's own.
 import { ownerOf } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -33,6 +34,12 @@ export interface NudgeSettings {
    * `cli nudges release`, both in a chain the owner started.
    */
   unlockAllAction: string
+  /**
+   * The voice step's action (#495): a portal's write that takes `{ sayingId }` and answers
+   * `{ said }`, as `echo.say` does. It runs only at `may: auto`, with the saying the owner chose
+   * for the nudge.
+   */
+  sayAction: string
   fadeMinutes: number
   colour: string
 }
@@ -48,6 +55,7 @@ export const NUDGE_DEFAULTS: NudgeSettings = {
   lockAction: 'hue.lock',
   unlockAction: 'hue.unlock',
   unlockAllAction: 'hue.unlockAll',
+  sayAction: 'echo.say',
   fadeMinutes: 10,
   colour: '#ff0000',
 }
@@ -71,6 +79,7 @@ export const NudgeSettingsPatch = z.strictObject({
   lockAction: Action.optional(),
   unlockAction: Action.optional(),
   unlockAllAction: Action.optional(),
+  sayAction: Action.optional(),
   fadeMinutes: z.int().min(0).max(60).optional(),
   colour: z
     .string()
@@ -81,9 +90,11 @@ export type NudgeSettingsPatch = z.output<typeof NudgeSettingsPatch>
 
 /**
  * The sample input each step's action must take, so a setting can't name an unrelated action.
- * The room is a bridge's kind of id ("1"), which the lights portal's room pattern takes.
+ * The room is a bridge's kind of id ("1"), which the lights portal's room pattern takes; the
+ * saying is the Echo's kind of id ("sy-" and eight letters), which `echo.say` takes.
  */
 export const STEP_INPUTS = {
+  sayAction: { sayingId: 'sy-aaaaaaaa' },
   cueAction: { room: '1', strength: 'short' },
   lockAction: {
     room: '1',
@@ -126,13 +137,15 @@ export class NudgeSettingsStore {
   /**
    * Checks a change, then saves it. `actionFits` says whether a named action is a declared,
    * running write (not core's own) whose input takes that step's sample input; `releaseFits`,
-   * whether one is a kill switch (releaseActionFits). Without it, `unlockAllAction` is refused.
+   * whether one is a kill switch (releaseActionFits); `sayFits`, whether one is a say action
+   * (sayActionFits). Without them, `unlockAllAction` and `sayAction` are refused.
    */
   async update(
     patch: unknown,
     actionFits: (name: string, input: unknown) => boolean,
     at: Date,
     releaseFits: (name: string) => boolean = () => false,
+    sayFits: (name: string) => boolean = () => false,
   ): Promise<NudgeSettings> {
     const parsed = NudgeSettingsPatch.safeParse(patch)
     if (!parsed.success) {
@@ -152,6 +165,12 @@ export class NudgeSettingsStore {
     if (release !== undefined && !releaseFits(release)) {
       throw new NudgeSettingError(
         `"unlockAllAction": "${release}" isn't a portal's write that takes no input and answers how many locks it released.`,
+      )
+    }
+    const say = parsed.data.sayAction
+    if (say !== undefined && !sayFits(say)) {
+      throw new NudgeSettingError(
+        `"sayAction": "${say}" isn't a portal's write that takes { sayingId } and answers whether it said it.`,
       )
     }
     const value = { ...(await this.get()), ...stripUndefined(parsed.data) }
@@ -211,6 +230,24 @@ export const releaseActionFits =
       out.success &&
       typeof (out.data as { released?: unknown }).released === 'number' &&
       !output.safeParse({ released: true }).success
+    )
+  }
+
+/**
+ * Whether a setting may name this action for the voice step (#495): a step action (stepActionFits)
+ * that takes `{ sayingId }` and nothing more is needed, and whose output is an object that answers
+ * `said` as a switch, as `echo.say` does, so the step can tell a saying held back from one said.
+ */
+export const sayActionFits =
+  (host: Pick<PluginHost, 'action'>) =>
+  (name: string): boolean => {
+    if (!stepActionFits(host)(name, STEP_INPUTS.sayAction)) return false
+    const output = host.action(name)?.contract.output
+    if (!(output instanceof z.ZodObject) || !('said' in output.shape)) return false
+    return (
+      output.safeParse({ said: true }).success &&
+      output.safeParse({ said: false }).success &&
+      !output.safeParse({ said: 'yes' }).success
     )
   }
 

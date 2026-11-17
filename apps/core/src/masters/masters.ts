@@ -10,10 +10,12 @@ import {
   EventId,
   hasLockStep,
   isCheckIn,
+  ladderOf,
   MASTER_HOOK_TIMEOUT_MS,
   MAX_DAILY_LINE_CHARS,
   MAY_LEVELS,
   wantKind,
+  type MasterNudge,
   type May,
   type PluginDef,
   type PortalMaster,
@@ -51,25 +53,38 @@ export interface MasterValues {
 /**
  * The owner's values for one nudge or check-in (#145, ADR-0033). `lock` is the light lock of a
  * nudge whose ladder has a lock step: its switch and its room, an id from `hue.rooms` (never a
- * name). Everything ships off.
+ * name). `saying` is the saying a nudge whose ladder has a voice step speaks (#495): an id from
+ * the say action's portal (`echo.sayings`), never its label; null speaks nothing. Everything
+ * ships off.
  */
 export interface NudgeValues {
   on: boolean
   share: number | null
   lock: { on: boolean; room: string | null }
+  saying: string | null
 }
 
 export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, memory: null })
 
-/** A nudge the owner never touched: off, no share of its own, its lock off with no room. */
+/**
+ * A nudge the owner never touched: off, no share of its own, its lock off with no room, no
+ * saying.
+ */
 export const nudgeOff = (): NudgeValues => ({
   on: false,
   share: null,
   lock: { on: false, room: null },
+  saying: null,
 })
+
+/** Whether a nudge's ladder has a voice step (#495), so the owner can pick it a saying. */
+export const hasVoiceStep = (n: Pick<MasterNudge, 'ladder'>): boolean =>
+  ladderOf(n).some((s) => s.kind === 'voice')
 
 /** A room id as the owner picks it: an id, so it can't hold a name or a sentence. */
 const RoomId = EventId
+/** A saying id as the owner picks it (#495): an id too, never a label or the words. */
+const SayingRef = EventId
 
 const Saved = z.object({
   wants: z.record(z.string(), z.unknown()).catch({}),
@@ -94,10 +109,12 @@ export function cleanValues(raw: unknown): MasterValues {
     const share = typeof n.share === 'number' && n.share >= 0 && n.share <= 1 ? n.share : null
     const lock = obj(n.lock)
     const room = RoomId.safeParse(lock.room)
+    const saying = SayingRef.safeParse(n.saying)
     nudges[k] = {
       on: n.on === true,
       share,
       lock: { on: lock.on === true, room: room.success ? room.data : null },
+      saying: saying.success ? saying.data : null,
     }
   }
   return { wants: s.data.wants, may, nudges, memory: s.data.memory }
@@ -162,6 +179,7 @@ export const MasterPatch = z.strictObject({
         lock: z
           .strictObject({ on: z.boolean().optional(), room: RoomId.nullable().optional() })
           .optional(),
+        saying: SayingRef.nullable().optional(),
       }),
     )
     .optional(),
@@ -307,6 +325,9 @@ export class MasterStore {
       if (change.lock !== undefined && (isCheckIn(nudge) || !hasLockStep(nudge))) {
         throw new MasterSettingError(`"${name}" has no lock step`)
       }
+      if (change.saying !== undefined && (isCheckIn(nudge) || !hasVoiceStep(nudge))) {
+        throw new MasterSettingError(`"${name}" has no voice step`)
+      }
       const was = next.nudges[name] ?? nudgeOff()
       next.nudges[name] = {
         on: change.on ?? was.on,
@@ -315,6 +336,7 @@ export class MasterStore {
           on: change.lock?.on ?? was.lock.on,
           room: change.lock?.room === undefined ? was.lock.room : change.lock.room,
         },
+        saying: change.saying === undefined ? was.saying : change.saying,
       }
     }
     if (patch.memory !== undefined) next.memory = patch.memory

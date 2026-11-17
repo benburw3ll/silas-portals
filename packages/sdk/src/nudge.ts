@@ -10,12 +10,14 @@ import { MAX_NAME_LENGTH, QUALIFIED_NAME } from './names.ts'
  * One rung of a nudge's ladder, `afterMinutes` after the nudge started. A `message` goes to
  * Telegram with Done, Snooze and Not today buttons; a `cue` is a breath of light that changes no
  * light's state; a `lock` holds a room's lights in one colour until the nudge ends, and every way
- * a nudge ends releases it.
+ * a nudge ends releases it; a `voice` makes a speaker say the saying the owner chose for the
+ * nudge (#495), through the nudge settings' say action, and is skipped until the owner chose one.
  */
 export type NudgeStep =
   | { kind: 'message'; afterMinutes: number; silent?: boolean }
   | { kind: 'cue'; afterMinutes: number; strength: 'short' | 'long' }
   | { kind: 'lock'; afterMinutes: number }
+  | { kind: 'voice'; afterMinutes: number }
 
 /** A nudge as a portal master declares it, beside its check-ins. */
 export interface MasterNudge {
@@ -118,11 +120,11 @@ function stepProblem(s: NudgeStep): string | null {
   if (!minutes(step.afterMinutes, MAX_WINDOW_MINUTES)) {
     return `afterMinutes is a whole number from 0 to ${String(MAX_WINDOW_MINUTES)}`
   }
-  if (step.kind === 'message' || step.kind === 'lock') return null
+  if (step.kind === 'message' || step.kind === 'lock' || step.kind === 'voice') return null
   if (step.kind === 'cue') {
     return step.strength === 'short' || step.strength === 'long' ? null : 'a cue is short or long'
   }
-  return 'a step is a message, a cue or a lock'
+  return 'a step is a message, a cue, a lock or a voice'
 }
 
 /**

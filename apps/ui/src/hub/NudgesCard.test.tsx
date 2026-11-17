@@ -18,6 +18,8 @@ const nudge = (name: string, title: string, portal: string): NudgeView => ({
   share: null,
   lock: { on: false, room: null },
   lockStep: true,
+  voiceStep: false,
+  saying: null,
   next: null,
   nextStart: null,
 })
@@ -33,18 +35,25 @@ const SETTINGS: NudgeSettings = {
   lockAction: 'hue.lock',
   unlockAction: 'hue.unlock',
   unlockAllAction: 'hue.unlockAll',
+  sayAction: 'echo.say',
   fadeMinutes: 10,
   colour: '#ff0000',
 }
 
-/** The routes the card uses, in memory; `lights` says whether the lights portal runs. */
-function fakeCore(lights = true) {
+/**
+ * The routes the card uses, in memory; `lights` says whether the lights portal runs; `voice` adds
+ * a nudge with a voice step (#495), with the say portal's switch and `echo.say`'s may.
+ */
+function fakeCore(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
   const nudges = [
     nudge('weight.weighIn', 'Weigh-in', 'weight'),
     {
       ...nudge('gratitude.entry', 'Gratitude entry', 'gratitude'),
       next: { day: '2030-01-02', time: '07:30' },
     },
+    ...(voice === undefined
+      ? []
+      : [{ ...nudge('zorbulon.water', 'Water', 'zorbulon'), lockStep: false, voiceStep: true }]),
   ]
   let settings = { ...SETTINGS }
   const calls: { method: string; path: string; body: unknown }[] = []
@@ -84,6 +93,7 @@ function fakeCore(lights = true) {
             portal('hue', 'Lights', lights),
             portal('weight', 'Example Portal', true),
             portal('gratitude', 'Example Journal', true),
+            ...(voice === undefined ? [] : [portal('echo', 'Echo', voice.on)]),
           ],
           restarting: false,
         }),
@@ -100,15 +110,31 @@ function fakeCore(lights = true) {
         memory: false,
         catalog: [],
       }
-      return Promise.resolve(json({ masters: [master] }))
+      const echo = {
+        ...master,
+        id: 'echo',
+        name: 'Echo',
+        may: [{ action: 'echo.say', may: voice?.may ?? 'ask', mutates: true }],
+      }
+      return Promise.resolve(json({ masters: voice === undefined ? [master] : [master, echo] }))
     }
     if (path === '/v1/actions/hue.rooms') {
       return Promise.resolve(json({ output: { choices: [{ id: '1', label: 'Room A' }] } }))
+    }
+    if (path === '/v1/actions/echo.sayings') {
+      const choices = [{ id: 'sy-aaaaaaaa', label: 'Saying A' }]
+      return Promise.resolve(json({ output: { choices, wait: {} } }))
     }
     if (path === '/v1/actions/hue.unlockAll')
       return Promise.resolve(json({ output: { released: 2 } }))
     if (path.startsWith('/v1/masters/') && method === 'PATCH') {
       const id = path.slice('/v1/masters/'.length)
+      // The saying a voice nudge's row saves comes back on the next GET /v1/nudges.
+      const change = (body as { nudges?: Record<string, { saying?: string | null }> }).nudges
+      for (const n of nudges) {
+        const saying = change?.[n.name]?.saying
+        if (saying !== undefined) n.saying = saying
+      }
       return Promise.resolve(
         json({ id, name: id, wants: [], may: [], nudges: [], memory: false, catalog: [] }),
       )
@@ -121,8 +147,8 @@ function fakeCore(lights = true) {
   return { client, calls, writes, statsQuery: () => statsQuery }
 }
 
-function show(lights = true) {
-  const core = fakeCore(lights)
+function show(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
+  const core = fakeCore(lights, voice)
   render(
     <CoreProvider client={core.client}>
       <NudgesCard />
@@ -134,6 +160,45 @@ function show(lights = true) {
 afterEach(cleanup)
 
 describe('the Nudges card', () => {
+  it('picks a saying for a nudge with a voice step, and says "Voice off" with the one step that turns it on', async () => {
+    const core = show(true, { on: true, may: 'ask' })
+    const row = await screen.findByRole('group', { name: 'Water' })
+    expect(within(row).getByText('Voice off: pick a saying.')).toBeTruthy()
+    expect(within(row).queryByLabelText('Room')).toBeNull()
+    // The rows without a voice step have no picker.
+    const other = screen.getByRole('group', { name: 'Weigh-in' })
+    expect(within(other).queryByLabelText('Saying')).toBeNull()
+    await within(row).findByRole('option', { name: 'Saying A' })
+    fireEvent.change(within(row).getByLabelText('Saying'), { target: { value: 'sy-aaaaaaaa' } })
+    await waitFor(() => {
+      expect(core.writes('/v1/masters/')).toEqual([
+        {
+          path: '/v1/masters/zorbulon',
+          body: { nudges: { 'zorbulon.water': { saying: 'sy-aaaaaaaa' } } },
+        },
+      ])
+    })
+    // Chosen, but echo.say is Ask: the step is to make it Auto under Portal masters.
+    expect(await within(row).findByText(/Voice off: make/)).toBeTruthy()
+    expect(within(row).getByText('echo.say')).toBeTruthy()
+    cleanup()
+    show(true, { on: false, may: 'auto' })
+    const off = await screen.findByRole('group', { name: 'Water' })
+    expect(
+      await within(off).findByText('Voice off: switch the Echo portal on (the Widgets page).'),
+    ).toBeTruthy()
+    expect(within(off).getByLabelText<HTMLSelectElement>('Saying').disabled).toBe(true)
+  })
+
+  it('says "Voice on" once a saying is chosen and echo.say is Auto', async () => {
+    const core = show(true, { on: true, may: 'auto' })
+    const row = await screen.findByRole('group', { name: 'Water' })
+    await within(row).findByRole('option', { name: 'Saying A' })
+    fireEvent.change(within(row).getByLabelText('Saying'), { target: { value: 'sy-aaaaaaaa' } })
+    expect(await within(row).findByText('Voice on: the saying is said at its step.')).toBeTruthy()
+    expect(core.writes('/v1/masters/')).toHaveLength(1)
+  })
+
   it('shows each nudge’s last 14 days of tracked outcomes, counts only', async () => {
     const core = show()
     const row = await screen.findByRole('group', { name: 'Weigh-in' })

@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BackupFormatError,
   CHUNK_BYTES,
@@ -38,6 +38,9 @@ import { ProfileStore } from '../src/profile/store.ts'
 import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { examplePlugin, silentLogger, tempHome, testConfig } from './helpers.ts'
+
+// Real key derivation, sealing and database copies: past vitest's 5 seconds on a loaded CI runner.
+vi.setConfig({ testTimeout: 30_000 })
 
 /** Invented values that must never appear in a backup folder in the clear. */
 const NOTE = 'zebra-quartz-note-7731'

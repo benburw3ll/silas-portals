@@ -692,6 +692,9 @@ export class NudgeEngine {
         this.#track('message', (tx) => this.#tracking.noTelegram(tx, row.id))
     } else if (step.kind === 'cue') {
       went = await this.#steps.cue(row, step.strength, s)
+    } else if (step.kind === 'voice') {
+      // Skipped (no saying, not auto, not said) is not a failure: the ladder goes on.
+      went = await this.#steps.voice(row, values.saying, s)
     } else if (target !== null) {
       went = await this.#steps.lock(row, { action: s.lockAction, room: target }, s)
       this.#lockAnswered(row, went)

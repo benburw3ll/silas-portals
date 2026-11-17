@@ -399,6 +399,9 @@ export const NudgeView = z.object({
   lock: z.object({ on: z.boolean(), room: z.string().nullable() }),
   /** Whether its ladder has a lock step. */
   lockStep: z.boolean(),
+  /** Whether its ladder has a voice step (#495), and the saying's id the owner chose, or null. */
+  voiceStep: z.boolean(),
+  saying: z.string().nullable(),
   /** Its next start by its want's time, in the owner's day and time; null with no time set. */
   next: z.object({ day: z.string(), time: z.string() }).nullable(),
   nextStart: z.string().nullable(),
@@ -417,6 +420,8 @@ export const NudgeSettings = z.object({
   lockAction: z.string(),
   unlockAction: z.string(),
   unlockAllAction: z.string(),
+  /** The voice step's action (#495), `echo.say` by default. */
+  sayAction: z.string(),
   fadeMinutes: z.number(),
   colour: z.string(),
 })
