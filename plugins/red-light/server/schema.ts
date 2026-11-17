@@ -24,7 +24,7 @@ export const runs = sqliteTable(
     outcome: text('outcome', { enum: OUTCOMES }),
     /** The red seconds of a fixed or given-up run; null for a dodge or an open run. */
     seconds: integer('seconds'),
-    /** The owner asked for a hint while it was open. */
+    /** The owner asked for a hint while it was open. Unused since the hint went (#588); kept. */
     hinted: integer('hinted', { mode: 'boolean' }).notNull().default(false),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),

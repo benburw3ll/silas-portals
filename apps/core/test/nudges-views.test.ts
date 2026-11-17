@@ -38,6 +38,7 @@ describe('/v1/nudges', () => {
           portal: 'example',
           glyph: 'generic',
           title: 'Example',
+          goal: 'A note is due',
           lock: true,
           nextStart: '2030-01-02T10:00:00.000Z',
         },

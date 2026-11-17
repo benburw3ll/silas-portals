@@ -1,5 +1,5 @@
 // Red Light on the server (#491): listeners that record core's lock nudges and the lights portal's
-// locks, the score and the hint. It writes only its own table and calls no other portal.
+// locks, and the score. It writes only its own table and calls no other portal.
 import {
   defineListener,
   definePlugin,
@@ -11,11 +11,11 @@ import {
 } from '@silas/sdk'
 import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { hint, score, updated, type Score } from '../contract.ts'
+import { score, updated, type Score } from '../contract.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { runs } from './schema.ts'
-import { cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.ts'
+import { allTimeOf, cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.ts'
 
 /** A run longer than a nudge's longest window is no longer open, so a lost end can't hang on. */
 const OPEN_FOR_MS = 86_400_000
@@ -49,7 +49,7 @@ export function redLightPlugin() {
   const openRuns = async (ctx: PluginContext) => {
     const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
     return ctx.db
-      .select({ portal: runs.portal, startedAt: runs.startedAt, hinted: runs.hinted })
+      .select({ nudge: runs.nudge, startedAt: runs.startedAt })
       .from(runs)
       .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
   }
@@ -63,13 +63,7 @@ export function redLightPlugin() {
       : open.map((r) => r.startedAt ?? '')
     const since = starts.sort()[0]
     if (since === undefined) return null
-    const hinted = open.filter((r) => r.hinted)
-    return {
-      since,
-      open: open.length > 0,
-      hinted: hinted.length > 0,
-      portals: [...new Set(hinted.map((r) => r.portal))],
-    }
+    return { since, open: open.length > 0, nudges: [...new Set(open.map((r) => r.nudge))] }
   }
 
   const scoreOf = async (ctx: PluginContext, week?: string): Promise<Score> => {
@@ -79,6 +73,7 @@ export function redLightPlugin() {
       ...weekOf(rows, mondayOf(week ?? today), today),
       cleanWeeks: cleanWeeksOf(rows, today),
       anyRuns: rows.length > 0,
+      ...allTimeOf(rows),
       red: await redNow(ctx),
       at: ctx.now().toISOString(),
     }
@@ -99,20 +94,7 @@ export function redLightPlugin() {
         dailyLineOf(await ctx.db.select().from(runs).where(eq(runs.day, day)), day),
     },
     glance,
-    actions: [
-      implement(score, (input, ctx) => scoreOf(ctx, input.week)),
-      implement(hint, async (_input, ctx) => {
-        const open = await openRuns(ctx)
-        if (open.length === 0) return { portals: [] }
-        const cutoff = new Date(ctx.now().getTime() - OPEN_FOR_MS).toISOString()
-        await ctx.db
-          .update(runs)
-          .set({ hinted: true, updatedAt: ctx.now().toISOString() })
-          .where(and(isNull(runs.outcome), isNotNull(runs.startedAt), gte(runs.startedAt, cutoff)))
-        touched(ctx)
-        return { portals: [...new Set(open.map((r) => r.portal))] }
-      }),
-    ],
+    actions: [implement(score, (input, ctx) => scoreOf(ctx, input.week))],
     listeners: [
       defineListener({
         topic: 'core.nudgeDodged',

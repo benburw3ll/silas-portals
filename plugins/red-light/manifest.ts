@@ -14,6 +14,6 @@ export const manifest = defineManifest({
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',
   scene: { glyph: 'bulb', glance: [{ id: 'line', label: 'Red lights', shape: 'line' }] },
   // The portal master (ADR-0025): a daily line from its own table; no wants, nothing it may do
-  // outside itself. Its hint ships as `ask`, like every write.
+  // outside itself. It has no write action since the hint went (#588).
   master: defineMaster({}),
 })

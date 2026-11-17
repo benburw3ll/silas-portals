@@ -17,8 +17,10 @@ import type { FakeReply } from '../src/ai/fake-client.ts'
 import { pino } from 'pino'
 import { HELD_KIND, heldHandler } from '../src/confirm/held.ts'
 import type { Logger } from '../src/log.ts'
+import { startCore } from '../src/core.ts'
 import { MASTERS_CHARS, MasterStore, todayPart } from '../src/masters/masters.ts'
-import { testApp } from './helpers.ts'
+import { setMaster, showMaster } from '../src/ops/masters.ts'
+import { tempHome, testApp, testConfig } from './helpers.ts'
 
 let ran: string[] = []
 
@@ -252,5 +254,46 @@ describe('masters in the prompt', () => {
     const masters = system.slice(system.indexOf("What each portal's master holds"))
     expect(masters.length).toBeLessThan(MASTERS_CHARS + 200)
     expect(masters).toMatch(/Portal-f/)
+  })
+})
+
+describe('an action a portal no longer ships (#588)', () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterEach(async () => {
+    await cleanup?.()
+    cleanup = undefined
+  })
+
+  it('boots healthy with a saved may level for it, which is ignored and blocks no change', async () => {
+    const hint = defineAction({
+      name: 'zorblight.hint',
+      description: 'A write the portal shipped once and removed later.',
+      input: z.object({}),
+      output: z.object({ ok: z.boolean() }),
+      mutates: true,
+    })
+    const now = portal('zorblight', defineMaster({}))
+    const before = definePlugin({
+      ...now,
+      actions: [...now.actions, implement(hint, () => ({ ok: true }))],
+    })
+    const home = await tempHome()
+    cleanup = home.cleanup
+    const config = testConfig(home.home)
+    await (await startCore(config, { stdout: false, plugins: [before] })).stop('test')
+    await setMaster(config, 'zorblight', ['may.zorblight.hint=auto'], [before])
+
+    const core = await startCore(config, { stdout: false, plugins: [now] })
+    try {
+      const health = await fetch(`http://127.0.0.1:${String(core.port)}/v1/health`)
+      expect(health.status).toBe(200)
+      expect(await health.json()).toMatchObject({ ok: true })
+    } finally {
+      await core.stop('test')
+    }
+    const view = await showMaster(config, 'zorblight', [now])
+    expect(view.may.map((m) => m.action)).not.toContain('zorblight.hint')
+    const changed = await setMaster(config, 'zorblight', ['may.zorblight.set=never'], [now])
+    expect(changed.may.find((m) => m.action === 'zorblight.set')?.may).toBe('never')
   })
 })

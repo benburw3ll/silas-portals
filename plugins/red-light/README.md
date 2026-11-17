@@ -2,7 +2,7 @@
 
 Red Light keeps the score of the lock nudges (#145, #491): a goal missed by its time holds a room's lights red until it is done, and this portal counts how that went. It is counted, never judged: no AI runs in it.
 
-**It changes nothing outside itself.** Its manifest `uses` no action (no lock, unlock or nudge action), and its only write, the hint, touches its own table.
+**It changes nothing outside itself.** Its manifest `uses` no action (no lock, unlock or nudge action), and it writes only its own table, from the events it listens to.
 
 ## What it counts
 
@@ -18,15 +18,23 @@ It listens to core's `core.nudgeStarted`, `core.nudgeEnded` and `core.nudgeDodge
 - **Headline:** dodged this week, and red minutes this week against the seven days before its Monday (lower is better).
 - **Fixed** and **gave up** this week, and the **fastest fix** (the smallest red seconds of a fixed run).
 - **Red minutes:** the red seconds of fixed and given-up runs, in whole minutes rounded up, so a light that went red never counts as 0.
-- **The week's string of lights:** Monday to Sunday of the owner's week. Warm: a day with at least one dodge and no red time. Red: a day with red time, or a run still open. Grey: nothing due, or not yet. A day with a fix made without a hint carries a spark. It starts fresh every week.
+- **The week's string of lights:** Monday to Sunday of the owner's week. Warm: a day with at least one dodge and no red time. Red: a day with red time, or a run still open. Grey: nothing due, or not yet. It starts fresh every week.
 - **Clean weeks:** finished weeks with every bulb warm or grey and at least three warm. The current week never counts until it ends.
+- **All time:** lights turned off (fixed), lights dodged, and the **fastest fix ever**.
+- **Red over 4 hours:** how many lights stayed red over 4 hours before they were fixed or given up, all time. A plain count, never a warning; a light still red counts once it ends.
+- **The record week:** the week with the most dodged lights, the earliest on a tie, shown with this week's dodges beside it. One constant, `RECORD_MEASURE` in `server/score.ts`, picks the measure (`dodged` or `fixed`). A later week can pass the record; nothing takes it away.
 
-There are no rewards that can be lost and no long streak to break. Portals appear only by glyph and title, never with words about what their goal is.
+There are no rewards that can be lost and no long streak to break.
+
+## The widget
+
+While a light is red: the timer, and each goal that turned it red by its portal's glyph and name and the nudge's own title (`goal` in core's reduced `GET /v1/nudges` view). Then the score's panels, the week's bulbs, the next deadline's time (never its name), and a **Rules** section, empty for now: rules are made in the hub.
 
 ## Actions
 
-- `red-light.score { week? }` (a read): the numbers above for the week of `week` (this week when left out), the clean weeks, and whether a light is red now.
-- `red-light.hint` (`mutates`, ships `may: ask`): reveals which portal's open lock run turned the light red, and marks it hinted, so its fix earns no spark.
+- `red-light.score { week? }` (a read): the numbers above for the week of `week` (this week when left out), the clean weeks, the all-time numbers and the record week, and whether a light is red now (with the open runs' nudge names).
+
+`red-light.hint` went with the puzzle (#588): the red card names the goal at once. A home that saved a `may` level for it still starts; core ignores a level for an action a portal no longer ships.
 
 ## Events, views and the daily line
 
@@ -36,4 +44,4 @@ There are no rewards that can be lost and no long streak to break. Portals appea
 
 ## Data
 
-`red_light_runs`, one row per nudge and day: `day`, `nudge`, `portal`, `started_at`, `ended_at`, `outcome` (`dodged`, `fixed`, `gave_up`, or null while open), `seconds`, `hinted`, `created_at`, `updated_at`. Ids, days, times and numbers only (sensitivity: `general`).
+`red_light_runs`, one row per nudge and day: `day`, `nudge`, `portal`, `started_at`, `ended_at`, `outcome` (`dodged`, `fixed`, `gave_up`, or null while open), `seconds`, `hinted` (unused since #588, kept), `created_at`, `updated_at`. Ids, days, times and numbers only (sensitivity: `general`).
