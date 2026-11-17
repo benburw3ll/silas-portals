@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::layout::scene::GateStyle;
 use crate::layout::{Dock, Edge, Monitor, Saved};
 use crate::win::random;
 
@@ -271,9 +272,16 @@ pub struct SceneSettings {
     pub scene_mode: bool,
     /// The gate monitor's key; None for the primary.
     pub gate_monitor: Option<String>,
-    /// The gate's idle diameter and how much it grows on entry, in core's bounds.
+    /// How the gate is drawn (#593); a style the shell does not know, or none, reads as the door.
+    pub style: GateStyle,
+    /// The door's size (doorScale), in core's bounds (0.8 to 1.2). The door style only.
+    pub door_scale: f64,
+    /// The classic gate's idle diameter and how much it grows on entry, in core's bounds.
     pub idle_size: f64,
     pub entry_scale: f64,
+    /// The belt's limit (the door's sockets, the empty ones too), at most 12; 0 from a core
+    /// that does not say, which places one socket per portal on the belt.
+    pub sockets: usize,
     pub slots: usize,
     /// The portal each slot's chosen view is of, in the slots' order (None: an empty slot), so the
     /// shell knows which portal a slot may open under it (#472).
@@ -300,6 +308,13 @@ fn scene(v: &Value) -> SceneSettings {
             .as_str()
             .filter(|k| *k != "primary")
             .map(String::from),
+        style: if gate["style"] == "classic" {
+            GateStyle::Classic
+        } else {
+            GateStyle::Door
+        },
+        door_scale: gate["doorScale"].as_f64().unwrap_or(1.0).clamp(0.8, 1.2),
+        sockets: v["belt"]["limit"].as_u64().unwrap_or(0).min(12) as usize,
         idle_size: gate["idleSize"]
             .as_f64()
             .unwrap_or(620.0)
@@ -728,9 +743,33 @@ mod tests {
             assert_eq!(s.gate_monitor.as_deref(), Some("zorbulon"));
             assert_eq!((s.idle_size, s.entry_scale, s.slots), (900.0, 1.2, 2));
             assert_eq!(s.belt, ["example", "usage"]);
+            // No style from this core: the door, at its usual size.
+            assert_eq!(
+                (s.style, s.door_scale, s.sockets),
+                (GateStyle::Door, 1.0, 2)
+            );
             assert_eq!(s.slot_portals, [None, Some("example".to_string())]);
             assert_eq!(s.slot_cards, [None, None]);
         });
+    }
+
+    #[test]
+    fn reads_the_gate_style_and_the_doors_size_in_bounds() {
+        let read = |gate: &str| {
+            scene(
+                &serde_json::from_str(&format!(r#"{{"gate":{gate},"belt":{{"limit":40}}}}"#))
+                    .unwrap(),
+            )
+        };
+        let s = read(r#"{"style":"classic","doorScale":3}"#);
+        assert_eq!(
+            (s.style, s.door_scale, s.sockets),
+            (GateStyle::Classic, 1.2, 12)
+        );
+        let s = read(r#"{"style":"door","doorScale":0.1}"#);
+        assert_eq!((s.style, s.door_scale), (GateStyle::Door, 0.8));
+        // A style this shell does not know reads as the door.
+        assert_eq!(read(r#"{"style":"zorbulon"}"#).style, GateStyle::Door);
     }
 
     #[test]

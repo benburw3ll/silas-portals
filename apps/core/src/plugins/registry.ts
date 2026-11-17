@@ -48,6 +48,25 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'masters',
 ])
 
+/**
+ * Core's own actions a portal may name in `uses` (ADR-0037 decision 2): an exact action name →
+ * the ids of the portals that may name it. Fixed in code, never a setting; only an exact
+ * (name, portal) pair matches, never a prefix, a wildcard or an alias. Growing it takes an ADR,
+ * and a test pins it.
+ */
+export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['nudges.setTime', new Set(['red-light'])],
+  ['nudges.switchOff', new Set(['red-light'])],
+])
+
+/** Whether `portal` may name core's action `name`: an exact pair on PORTAL_CORE_ACTIONS. */
+export const mayNameCoreAction = (name: string, portal: string): boolean =>
+  PORTAL_CORE_ACTIONS.get(name)?.has(portal) === true
+
+/** Whether `portal` is on PORTAL_CORE_ACTIONS at all: only such a portal proposes a `nudge`. */
+export const onCoreAllowList = (portal: string): boolean =>
+  [...PORTAL_CORE_ACTIONS.values()].some((portals) => portals.has(portal))
+
 /** Telegram commands core answers itself (telegram/dispatch.ts), so no plugin may take them. */
 export const CORE_COMMANDS: ReadonlySet<string> = new Set([
   'start',

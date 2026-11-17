@@ -1,11 +1,11 @@
-// The one line each door shows for a proposal's change (#148): a rule's text, or an
-// automation's title with a short clause from its spec. Pure, so both doors say the same. A
+// The one line each door shows for a proposal's change (#148): a rule's text, an automation's
+// title with a short clause from its spec, or a lock rule's three values (ADR-0037). Pure, so both doors say the same. A
 // param shows the value that will apply (the payload's, else its default), and every string is
 // quoted, so no value can pass for more of the line.
 // #159 adds a richer `summary` sentence for automations; when it lands, that issue's PR switches
 // the automation line to it.
 import { isParamRef, type AutomationSpec } from '@silas/sdk'
-import type { AutomationPayload, RulePayload } from './kinds.ts'
+import type { AutomationPayload, NudgePayload, RulePayload } from './kinds.ts'
 
 type Spec = AutomationSpec
 type Values = Readonly<Record<string, unknown>>
@@ -92,6 +92,10 @@ export function changeLine(kind: string, payload: unknown): string {
   if (kind === 'automation') {
     const p = payload as AutomationPayload
     return `${p.title}: ${specLine(p.spec, p.params ?? {})}`
+  }
+  if (kind === 'nudge') {
+    const p = payload as NudgePayload
+    return `Switch on ${p.nudge} at ${p.time}, with its lock on the lights portal's room ${JSON.stringify(p.room)}`
   }
   return kind
 }

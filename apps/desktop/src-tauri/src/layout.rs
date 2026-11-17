@@ -358,16 +358,30 @@ pub mod scene {
         }
     }
 
+    /// How the gate is drawn (#593): the tower door, or the classic ring as it was before
+    /// 2026-11-16. Core's default is the door, and a style the shell does not know reads as it.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum GateStyle {
+        #[default]
+        Door,
+        Classic,
+    }
+
     /// What the scene is placed from: the work area and the scene's settings (GET /v1/layout).
     #[derive(Clone, Copy, Debug)]
     pub struct SceneInput {
         pub work: LRect,
-        /// The gate's idle diameter (the setting's idleSize).
+        pub style: GateStyle,
+        /// The classic gate's idle diameter (the setting's idleSize).
         pub gate: f64,
-        /// How much it grows on entry (entryScale).
+        /// How much the classic gate grows on entry (entryScale).
         pub cap: f64,
+        /// The door's size (doorScale, 0.8 to 1.2).
+        pub door_scale: f64,
         pub slots: usize,
         pub orbs: usize,
+        /// The belt's limit: the door's sockets, the empty ones too.
+        pub sockets: usize,
     }
 
     /// Where everything goes, in the same space as the input's work area.
@@ -736,7 +750,31 @@ pub mod scene {
         labels
     }
 
-    /// The whole placement rule.
+    /// The placement rule for the gate's style: the classic ring's `place_scene`, or the door's
+    /// `place_door` with its own parts. `style`, `door_scale` and `sockets` are the door's only.
+    pub fn place_gate(input: &SceneInput) -> (ScenePlan, Option<door::Door>) {
+        match input.style {
+            GateStyle::Classic => (place_scene(input), None),
+            GateStyle::Door => {
+                let d = door::place_door(&door::DoorInput {
+                    work: input.work,
+                    slots: input.slots,
+                    orbs: input.orbs,
+                    sockets: input.sockets,
+                    door_scale: input.door_scale,
+                });
+                (
+                    d.plan,
+                    Some(door::Door {
+                        scale: d.scale,
+                        parts: d.door,
+                    }),
+                )
+            }
+        }
+    }
+
+    /// The classic gate's placement rule.
     pub fn place_scene(input: &SceneInput) -> ScenePlan {
         let work = &input.work;
         let (slots, switched) = slot_rects(work, input.slots);
@@ -780,13 +818,9 @@ pub mod scene {
 
     /// The tower door (#594, docs/design/desktop-scene.md section 15): the gate's `door` style,
     /// ported from `placeDoor` in apps/ui/src/prototype/gate-door/geometry.ts line for line, so
-    /// its numbers hold here too. Pure functions only: part 2 of #594 wires them into
-    /// `place_scene`, `scene.rs`, the window region and the self-test.
+    /// its numbers hold here too. `place_gate` picks it by style; scene.rs sends its parts to the
+    /// page and sets the window region from `door_region`.
     pub mod door {
-        #![cfg_attr(
-            not(test),
-            expect(dead_code, reason = "wired into the scene by part 2 of #594")
-        )]
         use super::super::{Monitor, Rect};
         use super::{
             LRect, SCENE_PAD, SCREEN_MAX, SCREEN_MIN, SLOT_FRAME, ScenePlan, Shape, bounding,
@@ -870,6 +904,13 @@ pub mod scene {
             pub scale: f64,
             pub plan: ScenePlan,
             pub door: DoorParts,
+        }
+
+        /// What the shell keeps of a placed door beside its `ScenePlan`: its scale and parts.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct Door {
+            pub scale: f64,
+            pub parts: DoorParts,
         }
 
         /// Sockets per tier: one row while it fits the work area's width, else even rows.
@@ -1077,7 +1118,12 @@ pub mod scene {
         /// crown's ellipse, the jambs under the spring line and the shelf; then each slot with
         /// its frame and the stage while a body or the collection is open, as for the classic
         /// gate. In physical px from the window's top-left.
-        pub fn door_region(m: &Monitor, plan: &DoorPlan, stage_open: bool) -> Vec<Shape> {
+        pub fn door_region(
+            m: &Monitor,
+            plan: &ScenePlan,
+            door: &DoorParts,
+            stage_open: bool,
+        ) -> Vec<Shape> {
             let local = |r: &LRect| {
                 let p = scene_physical(m, r);
                 Rect {
@@ -1086,7 +1132,7 @@ pub mod scene {
                     ..p
                 }
             };
-            let (gate, door) = (&plan.plan.gate, &plan.door);
+            let gate = &plan.gate;
             let jambs = LRect {
                 y: door.opening.y,
                 height: gate.bottom() - door.opening.y,
@@ -1098,13 +1144,12 @@ pub mod scene {
                 Shape::Rect(local(&door.shelf)),
             ];
             shapes.extend(
-                plan.plan
-                    .slots
+                plan.slots
                     .iter()
                     .map(|s| Shape::Rect(local(&s.grown(SLOT_FRAME)))),
             );
             if stage_open {
-                shapes.push(Shape::Rect(local(&plan.plan.focus)));
+                shapes.push(Shape::Rect(local(&plan.focus)));
             }
             shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
             shapes
@@ -1503,14 +1548,21 @@ mod tests {
     /// A short landscape monitor: 1920 by 1080, whose work area at 150% is 1280 by 672.
     const SHORT_PX: (f64, f64, f64) = (1920.0, 1080.0, 1.0);
 
-    fn scene(work: LRect, slots: usize) -> ScenePlan {
-        place_scene(&SceneInput {
+    fn classic(work: LRect, slots: usize, orbs: usize) -> SceneInput {
+        SceneInput {
             work,
+            style: GateStyle::Classic,
             gate: 620.0,
             cap: 1.11,
+            door_scale: 1.0,
             slots,
-            orbs: 6,
-        })
+            orbs,
+            sockets: orbs,
+        }
+    }
+
+    fn scene(work: LRect, slots: usize) -> ScenePlan {
+        place_scene(&classic(work, slots, 6))
     }
 
     fn landscape() -> LRect {
@@ -1934,13 +1986,7 @@ mod tests {
                 for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
                     let wa = work_area((w, h), scale, bar);
                     for (slots, orbs) in [(0, 6), (3, 6), (5, 6), (3, 1), (3, 3), (3, 4)] {
-                        let s = place_scene(&SceneInput {
-                            work: wa,
-                            gate: 620.0,
-                            cap: 1.11,
-                            slots,
-                            orbs,
-                        });
+                        let s = place_scene(&classic(wa, slots, orbs));
                         let at = format!("{w}x{h} at {scale}, {bar:?}, {slots} slots, {orbs} orbs");
                         assert_eq!(s.labels.len(), orbs);
                         for (i, l) in s.labels.iter().enumerate() {
@@ -2257,14 +2303,38 @@ mod tests {
         for orbs in [0, 6, 9, 12] {
             // A belt as full as its limit: one tier of up to 10 sockets on this monitor, else two.
             let s = door(scene_work(&m), orbs, orbs.max(6), 1.0);
-            let shapes = door::door_region(&m, &s, false);
+            let shapes = door::door_region(&m, &s.plan, &s.door, false);
             assert!(matches!(
                 shapes[..3],
                 [Shape::Ellipse(_), Shape::Rect(_), Shape::Rect(_)]
             ));
             // Then only the three slots with their frames; the stage while it is open.
             assert_eq!(shapes.len(), 3 + 3);
-            assert_eq!(door::door_region(&m, &s, true).len(), 3 + 3 + 1);
+            assert_eq!(
+                door::door_region(&m, &s.plan, &s.door, true).len(),
+                3 + 3 + 1
+            );
+        }
+    }
+
+    #[test]
+    fn the_gate_is_placed_by_its_style_and_classic_is_todays_rule() {
+        for wa in [landscape(), portrait()] {
+            // Classic: exactly place_scene, and no door.
+            let input = classic(wa, 3, 6);
+            assert_eq!(place_gate(&input), (place_scene(&input), None));
+            // Door: exactly place_door, with its scale and parts kept.
+            let input = SceneInput {
+                style: GateStyle::Door,
+                door_scale: 1.2,
+                sockets: 10,
+                ..classic(wa, 3, 9)
+            };
+            let d = door(wa, 9, 10, 1.2);
+            let (plan, got) = place_gate(&input);
+            assert_eq!(plan, d.plan);
+            let got = got.unwrap();
+            assert_eq!((got.scale, got.parts), (d.scale, d.door));
         }
     }
 }
