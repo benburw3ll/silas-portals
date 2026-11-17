@@ -268,11 +268,16 @@ describe('the Rules section (ADR-0037)', () => {
     const looked = (i: HTMLInputElement) =>
       i.style.borderRadius === '8px' && i.style.background === 'var(--wb-track)'
     const buttons = () => [...(section?.querySelectorAll('button') ?? [])]
+    expect(section).not.toBeNull()
+    expect(buttons()).toHaveLength(3)
+    expect(fields()).toHaveLength(1)
     expect(buttons().every(isShared)).toBe(true)
     expect(fields().every(looked)).toBe(true)
-    // The one main action is Draft.
-    const draft = screen.getByRole('button', { name: 'Draft' })
-    expect(draft.className).not.toBe(screen.getByRole('button', { name: 'Delete' }).className)
+    // The one main action is Draft: the shared look and the primary one on top.
+    const draft = screen.getByRole('button', { name: 'Draft' }).className.split(' ')
+    const plain = screen.getByRole('button', { name: 'Delete' }).className.split(' ')
+    expect(plain.every((c) => draft.includes(c))).toBe(true)
+    expect(draft.length).toBeGreaterThan(plain.length)
     // The other modes too: Change time's field and buttons, Delete's ask.
     fireEvent.click(screen.getByRole('button', { name: 'Change time' }))
     expect(fields()).toHaveLength(2)
