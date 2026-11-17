@@ -29,6 +29,7 @@ import type { Db } from '../db/client.ts'
 import { settings } from '../db/schema/core.ts'
 import type { Logger } from '../log.ts'
 import type { PluginHost } from '../plugins/host.ts'
+import { mayNameCoreAction } from '../plugins/registry.ts'
 import { dayName } from '../time.ts'
 
 const OWNER = 'masters'
@@ -266,16 +267,24 @@ export class MasterStore {
         ...(wantKind(schema) ?? { kind: 'number' as const }),
       })),
       // Silas's tools, and what an automation may call (#109): the host reads `may` for both.
-      may: plugin.actions.filter(hasMay).map(({ contract: c }) => ({
-        action: c.name,
-        mutates: c.mutates,
-        may: mayOf({
+      // And core's actions it names (ADR-0037), writes whose Never the owner sets here.
+      may: [
+        ...plugin.actions.filter(hasMay).map(({ contract: c }) => ({
+          action: c.name,
           mutates: c.mutates,
-          shipped: master.may?.[c.name],
-          owner: values.may[c.name],
-          toolOff: toolsOff.has(c.name),
-        }),
-      })),
+          may: mayOf({
+            mutates: c.mutates,
+            shipped: master.may?.[c.name],
+            owner: values.may[c.name],
+            toolOff: toolsOff.has(c.name),
+          }),
+        })),
+        ...coreActionsOf(plugin).map((name) => ({
+          action: name,
+          mutates: true,
+          may: coreActionMay(values.may[name]),
+        })),
+      ],
       nudges: (master.nudges ?? []).map((n) => {
         const v = values.nudges[n.name] ?? nudgeOff()
         return {
@@ -333,6 +342,20 @@ export class MasterStore {
   }
 }
 
+/**
+ * Core's actions this portal names (ADR-0037): `nudges` has no master, so the owner's `may` for
+ * them (Never stops them) lives in the master of the portal on PORTAL_CORE_ACTIONS that names them.
+ */
+export const coreActionsOf = (plugin: PluginDef): string[] =>
+  (plugin.manifest.uses ?? []).filter((name) => mayNameCoreAction(name, plugin.manifest.id))
+
+/**
+ * The `may` of core's action a portal names (ADR-0037 decision 2): the owner's, else `auto`. They
+ * ship at `auto` (they change only what the owner already chose, on the owner's click), which
+ * no manifest can ship for a write; the owner's Never stops them.
+ */
+export const coreActionMay = (owner: May | undefined): May => owner ?? 'auto'
+
 /** `values` with `patch` applied, or a MasterSettingError naming what doesn't fit. */
 function patched(
   plugin: PluginDef,
@@ -351,7 +374,10 @@ function patched(
     next.wants = without(next.wants, field)
     if (value !== null) next.wants[field] = value
   }
-  const actions = new Set(plugin.actions.filter(hasMay).map((a) => a.contract.name))
+  const actions = new Set([
+    ...plugin.actions.filter(hasMay).map((a) => a.contract.name),
+    ...coreActionsOf(plugin),
+  ])
   for (const [action, level] of Object.entries(patch.may ?? {})) {
     if (!actions.has(action))
       throw new MasterSettingError(
