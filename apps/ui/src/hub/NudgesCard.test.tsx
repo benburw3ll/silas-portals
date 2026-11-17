@@ -8,6 +8,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { NudgeSettings, NudgeView } from './api.ts'
+import hubStyles from './Hub.module.css'
 import { NudgeRows, NudgesCard } from './NudgesCard.tsx'
 
 const nudge = (name: string, title: string, portal: string): NudgeView => ({
@@ -255,7 +256,7 @@ describe('the Nudges card', () => {
     const page = screen.getByRole('link', { name: /’s page$/ })
     expect(page.getAttribute('href')).toBe('#/portals/hue')
     // The hub's link look, never the browser's blue on the dark card.
-    expect(page.className).toMatch(/link/)
+    expect(page.className.split(/\s+/)).toContain(hubStyles.link)
   })
 
   it('saves the global settings through PATCH /v1/nudges/settings', async () => {

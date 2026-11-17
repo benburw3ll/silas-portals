@@ -32,18 +32,20 @@ it('has one name, and a click on its words or the switch saves once', async () =
   const toggle = await screen.findByRole('switch', { name })
   expect(screen.getAllByRole('switch')).toHaveLength(1)
 
+  /** Waits until the save is done and the switch shows it, then a moment more for a stray one. */
+  const settled = async (checked: string) => {
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe(checked)
+      expect((toggle as HTMLButtonElement).disabled).toBe(false)
+    })
+    await new Promise((r) => setTimeout(r, 50))
+  }
+
   fireEvent.click(screen.getByText(name))
-  await waitFor(() => {
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-  })
+  await settled('true')
   expect(patches).toEqual([{ on: true }])
 
-  await waitFor(() => {
-    expect((toggle as HTMLButtonElement).disabled).toBe(false)
-  })
   fireEvent.click(toggle)
-  await waitFor(() => {
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-  })
+  await settled('false')
   expect(patches).toEqual([{ on: true }, { on: false }])
 })
