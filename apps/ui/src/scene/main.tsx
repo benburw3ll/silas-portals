@@ -10,6 +10,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
+import { hubPageHash } from '../hub/route.ts'
 import { SCENE_CHANGED } from './data.ts'
 import { RectsAnswer } from './rects.ts'
 import { Scene, type Rects, type SceneShell } from './Scene.tsx'
@@ -55,9 +56,7 @@ const shell: SceneShell = {
     if (!isTauri()) {
       hubWindow?.close()
       hubWindow =
-        hubPage === null
-          ? null
-          : window.open(`hub.html#/${encodeURIComponent(hubPage)}?scene=1`, 'hub-gate')
+        hubPage === null ? null : window.open(`hub.html${hubPageHash(hubPage)}?scene=1`, 'hub-gate')
       return
     }
     return ask('scene_enter', { page: hubPage, keyboard })

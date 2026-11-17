@@ -51,6 +51,13 @@ export function hubRoute(hash: string, pages: readonly string[]): HubRoute {
   return { page: 'portals', portal: null, redirect: null }
 }
 
+/**
+ * The hash for a hub page the scene names (`portals` or `portals/<id>`), each segment encoded on
+ * its own so the slash survives for `hubRoute`.
+ */
+export const hubPageHash = (page: string): string =>
+  `#/${page.split('/').map(encodeURIComponent).join('/')}`
+
 /** A portal's page (#616), from a page at `hash`: the hub screen's `?scene=1` comes along. */
 export const portalHref = (id: string, hash: string): string =>
   `#/portals/${encodeURIComponent(id)}${/[?&]scene=1(&|$)/.test(hash) ? '?scene=1' : ''}`

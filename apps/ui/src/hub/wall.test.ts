@@ -1,6 +1,6 @@
 // The Portals page's pure rules (#614): packing, density and the state words, at their edges.
 import { describe, expect, it } from 'vitest'
-import { portalHref } from './route.ts'
+import { hubPageHash, hubRoute, portalHref } from './route.ts'
 import { columnsFor, compactRows, portalState, shelfSpan } from './wall.ts'
 
 describe('the Portals page rules', () => {
@@ -66,5 +66,12 @@ describe('the Portals page rules', () => {
   it('links a portal to its page, keeping the hub screen’s ?scene=1', () => {
     expect(portalHref('zorbulon', '#/portals')).toBe('#/portals/zorbulon')
     expect(portalHref('zorbulon', '#/portals?scene=1')).toBe('#/portals/zorbulon?scene=1')
+  })
+
+  it('keeps the slash of the scene’s portals/<id> page, so the dev hub opens the portal', () => {
+    const hash = hubPageHash('portals/zorb-lamp')
+    expect(hash).toBe('#/portals/zorb-lamp')
+    expect(hubRoute(`${hash}?scene=1`, ['portals']).portal).toBe('zorb-lamp')
+    expect(hubPageHash('portals')).toBe('#/portals')
   })
 })
