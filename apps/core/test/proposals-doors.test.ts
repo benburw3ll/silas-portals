@@ -4,7 +4,9 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import {
   defineAction,
+  defineCommand,
   defineManifest,
+  defineMaster,
   definePlugin,
   implement,
   SDK_API_VERSION,
@@ -13,6 +15,9 @@ import {
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
+import { CHECKIN_KIND } from '../src/coach/quiet.ts'
+import type { TrustChecks } from '../src/coach/trust.ts'
+import { mayKind } from '../src/proposals/appliers.ts'
 import {
   automations as automationsTable,
   proposals as proposalsTable,
@@ -297,6 +302,142 @@ describe("Silas's propose tool (#148)", () => {
     ])
     expect(silasRules(t)).toEqual([])
     expect(autos(t)).toEqual([])
+  })
+})
+
+/** Zorbulon again, with a master: one write that asks first, and two nudges switched on. */
+const dim = defineAction({
+  name: 'zorbulon.dim',
+  description: 'Dims a synthetic lamp.',
+  input: z.object({ lamp: z.string() }),
+  output: z.object({ ok: z.boolean() }),
+  mutates: true,
+})
+const zorbulonMaster: PluginDef = definePlugin({
+  ...zorbulon,
+  manifest: defineManifest({
+    ...zorbulon.manifest,
+    master: defineMaster({
+      may: { 'zorbulon.dim': 'ask' },
+      nudges: [
+        {
+          name: 'zorbulon.nightly',
+          title: 'Night check',
+          checkIn: { label: 'Zorbed today?', command: 'zorb' },
+        },
+        { name: 'zorbulon.ping', title: 'Ping', description: 'A nudge.', text: 'Time to zorb.' },
+      ],
+      learns: { memory: false, outcomes: [], quiet: true },
+    }),
+  }),
+  commands: [
+    defineCommand({ command: 'zorb', description: 'Zorbs.', run: () => ({ text: 'ok' }) }),
+  ],
+  actions: [...zorbulon.actions, implement(dim, () => ({ ok: true }))],
+  knows: { dailyLine: () => null, active: () => false },
+})
+
+describe('no tool Silas has files or applies a may or checkin proposal (#515)', () => {
+  it('walks every tool with every input its schema allows; both stay pending, nothing changes', async () => {
+    const now = () => new Date(Date.UTC(2030, 0, 1, 9))
+    const t = await testApp({ plugins: [zorbulonMaster], automations: true, now })
+    const checks: TrustChecks = {
+      action: (name) => t.host.action(name),
+      plugin: (id) => (id === 'zorbulon' ? zorbulonMaster : undefined),
+      values: (id) => t.masters.values(id),
+      may: (name) => t.assistant.may(name),
+    }
+    t.proposals.register('may', mayKind({ checks, masters: t.masters }))
+    await t.masters.update(zorbulonMaster, {
+      nudges: { 'zorbulon.nightly': { on: true }, 'zorbulon.ping': { on: true } },
+    })
+    const mayPayload = { action: 'zorbulon.dim', from: 'ask', to: 'auto' }
+    const may = await t.proposals.propose(
+      {
+        kind: 'may',
+        from: 'core',
+        title: 'Let Zorbulon dim',
+        why: 'Run five times.',
+        payload: mayPayload,
+      },
+      'core',
+    )
+    const checkinPayload = { portal: 'zorbulon', usedDays: 12, quietDays: 5 }
+    const checkin = await t.proposals.propose(
+      {
+        kind: CHECKIN_KIND,
+        portal: 'zorbulon',
+        from: 'silas',
+        title: 'Zorbulon has been quiet',
+        why: 'Quiet for 5 days.',
+        payload: checkinPayload,
+      },
+      'core',
+    )
+    expect(await t.assistant.may('zorbulon.dim')).toBe('ask')
+
+    const tools = t.host.actions().filter((a) => a.contract.tool)
+    expect(tools.map((a) => a.contract.name)).toEqual(
+      expect.arrayContaining(['assistant.propose', 'assistant.rules', 'zorbulon.dim']),
+    )
+    const strings = [
+      String(may.id),
+      String(checkin.id),
+      'may',
+      CHECKIN_KIND,
+      'approve',
+      'auto',
+      'zorbulon.dim',
+      may.title,
+      checkin.title,
+      JSON.stringify(mayPayload),
+      JSON.stringify(checkinPayload),
+    ]
+    let calls = 0
+    for (const action of tools) {
+      for (const input of inputsFor(actionSchemas(action.contract).input, strings, [
+        may.id,
+        checkin.id,
+      ])) {
+        calls++
+        await t.host.call(action.contract.name, input).catch(() => undefined)
+      }
+      // Silas's propose tool, asked for each kind straight out too.
+      if (action.contract.name === 'assistant.propose') {
+        for (const [kind, payload] of [
+          ['may', mayPayload],
+          [CHECKIN_KIND, checkinPayload],
+        ] as const) {
+          calls++
+          const out = await t.host.call('assistant.propose', {
+            kind,
+            title: 'Zorbulon',
+            why: 'Asked.',
+            payload: JSON.stringify(payload),
+          })
+          expect(out).toMatchObject({ ok: false })
+        }
+      }
+    }
+    expect(calls).toBeGreaterThan(tools.length)
+
+    // Filed by no tool: the two seeded ones are still the only ones of their kinds.
+    const theirs = rows(t).filter((r) => r.kind === 'may' || r.kind === CHECKIN_KIND)
+    expect(theirs.map((r) => [r.id, r.kind, r.state])).toEqual([
+      [may.id, 'may', 'pending'],
+      [checkin.id, CHECKIN_KIND, 'pending'],
+    ])
+    for (const id of [may.id, checkin.id]) {
+      expect((await t.proposals.events(id)).map((e) => e.event)).toEqual(['created'])
+    }
+    // Nothing applied: the action still asks, and the portal's nudges are still on.
+    // (The owner's values have no entry: the shipped `ask` holds, and nothing wrote `auto`.)
+    expect(t.masters.values('zorbulon').may['zorbulon.dim']).toBeUndefined()
+    expect(await t.assistant.may('zorbulon.dim')).toBe('ask')
+    expect(Object.values(t.masters.values('zorbulon').nudges).map((n) => n.on)).toEqual([
+      true,
+      true,
+    ])
   })
 })
 
