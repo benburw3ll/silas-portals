@@ -73,7 +73,7 @@ function SaveError({ error }: { error: CoreError | null }) {
 
 const offLine = (name: string, what: string) => `${name} is off: switch it on to set ${what}.`
 
-/** This portal's master, and the PATCH /v1/masters/<id> its fields send, as MastersCard's. */
+/** This portal's master, and its fields' PATCH /v1/masters/<id> (the Silas page's masters card's until #616). */
 function useMaster(id: string) {
   const client = useCore()
   const queryClient = useQueryClient()
@@ -141,7 +141,7 @@ export function GoalsSection(p: SectionProps) {
 
 /**
  * Nudges: the portal's nudge rows (NudgesCard's), then the master's own check-ins that are not
- * among them, each a switch with MastersCard's body.
+ * among them, each a switch sending { nudges: { <name>: { on } } }.
  */
 export function NudgesSection(p: SectionProps) {
   const { master, save } = useMaster(p.id)
@@ -342,8 +342,8 @@ const COMPACT_CHOICES: readonly { value: CompactValue | null; label: string }[] 
 ]
 
 /**
- * On the desktop: the widget's cluster and compact choice (the PATCHes ClustersCard and
- * CompactCard send) and whether it is on the belt (the belt's PATCH { order }).
+ * On the desktop: the widget's cluster and compact choice (PATCH /v1/layout/<id>/cluster and
+ * /compact, as the Desktop page sent them) and whether it is on the belt (the belt's { order }).
  */
 export function DesktopSection(p: SectionProps) {
   const client = useCore()

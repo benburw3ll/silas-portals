@@ -73,7 +73,7 @@ function fakeCore(failing: string | null = null) {
   const routes: Record<string, unknown> = {
     '/v1/plugins/switches': {
       plugins: [
-        portal('zorb-lamp', 'Example Lamp'),
+        { ...portal('zorb-lamp', 'Example Lamp'), experimental: 'It uses an invented API.' },
         portal('zorb-jar', 'Example Jar'),
         { ...portal('zorb-off', 'Example Off'), on: false, running: false },
       ],
@@ -84,6 +84,7 @@ function fakeCore(failing: string | null = null) {
       dock: { monitor: 'primary', edge: 'right', gap: 0 },
       monitors: null,
       defaultClusters: { 'zorb-jar': 'mind' },
+      compact: { default: 'off', widgets: {} },
     },
     '/v1/portals/status': {
       portals: [
@@ -139,6 +140,10 @@ function fakeCore(failing: string | null = null) {
     if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
       return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
     }
+    if (method === 'PATCH' && path.startsWith('/v1/layout/zorb-lamp/')) {
+      const compact = { default: 'off', widgets: {} }
+      return Promise.resolve(json(path.endsWith('/cluster') ? { cluster: 'body' } : { compact }))
+    }
     if (method === 'GET' && path in routes) return Promise.resolve(json(routes[path]))
     return Promise.resolve(json({ error: 'not_found' }, 404))
   }
@@ -176,6 +181,7 @@ describe('a portal’s page', () => {
     expect(screen.getByText('Example Lamp, an invented portal.')).toBeTruthy()
     expect(await screen.findByRole('group', { name: 'Set up' })).toBeTruthy()
     expect(screen.getByText('Pair the lamp.')).toBeTruthy()
+    expect(screen.getByText('Experimental: It uses an invented API.')).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Example Lamp portal' })).toBeTruthy()
     const article = screen.getByRole('article')
     const titles = within(article)
@@ -215,6 +221,10 @@ describe('a portal’s page', () => {
     })
     fireEvent.click(await screen.findByRole('switch', { name: 'Example Lamp check-in' }))
     await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(3)
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Remember things about Example Lamp' }))
+    await waitFor(() => {
       expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
         { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { wants: { goal: 5 } } },
         {
@@ -227,6 +237,24 @@ describe('a portal’s page', () => {
           path: '/v1/masters/zorb-lamp',
           body: { nudges: { 'zorb-lamp.checkin': { on: true } } },
         },
+        { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { memory: true } },
+      ])
+    })
+  })
+
+  it('sets the widget’s cluster and compact choice with today’s layout PATCHes', async () => {
+    const core = show()
+    const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
+    fireEvent.change(await desk.findByRole('combobox'), { target: { value: 'mind' } })
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+    })
+    const group = desk.getByRole('group', { name: 'Compact for Example Lamp' })
+    fireEvent.click(within(group).getByRole('button', { name: 'Off' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: '/v1/layout/zorb-lamp/cluster', body: { cluster: 'mind' } },
+        { method: 'PATCH', path: '/v1/layout/zorb-lamp/compact', body: { compact: 'off' } },
       ])
     })
   })

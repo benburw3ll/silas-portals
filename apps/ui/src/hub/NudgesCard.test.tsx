@@ -8,7 +8,7 @@ import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { NudgeSettings, NudgeView } from './api.ts'
-import { NudgesCard } from './NudgesCard.tsx'
+import { NudgeRows, NudgesCard } from './NudgesCard.tsx'
 
 const nudge = (name: string, title: string, portal: string): NudgeView => ({
   name,
@@ -151,6 +151,7 @@ function show(lights = true, voice?: { on: boolean; may: 'ask' | 'auto' }) {
   const core = fakeCore(lights, voice)
   render(
     <CoreProvider client={core.client}>
+      <NudgeRows />
       <NudgesCard />
     </CoreProvider>,
   )
@@ -178,8 +179,9 @@ describe('the Nudges card', () => {
         },
       ])
     })
-    // Chosen, but echo.say is Ask: the step is to make it Auto under Portal masters.
+    // Chosen, but echo.say is Ask: the step is to make it Auto on its portal's page.
     expect(await within(row).findByText(/Voice off: make/)).toBeTruthy()
+    expect(within(row).getByRole('link').getAttribute('href')).toBe('#/portals/echo')
     expect(within(row).getByText('echo.say')).toBeTruthy()
     cleanup()
     show(true, { on: false, may: 'auto' })
@@ -244,11 +246,15 @@ describe('the Nudges card', () => {
         { path: '/v1/masters/weight', body: { nudges: { 'weight.weighIn': { share: 0.4 } } } },
       ])
     })
-    // The want's time stays under Portal masters; the card only says it.
+    // The want's time is set on the portal's page; the row only says it.
     const other = screen.getByRole('group', { name: 'Gratitude entry' })
     expect(within(other).getByText(/Starts at 07:30/)).toBeTruthy()
     // The card shows the lock action's `may` and never sets it.
     expect(screen.getByText(/is Ask now/)).toBeTruthy()
+    // The lock action's `may` is set on its portal's own page (#616).
+    expect(screen.getByRole('link', { name: /’s page$/ }).getAttribute('href')).toBe(
+      '#/portals/hue',
+    )
   })
 
   it('saves the global settings through PATCH /v1/nudges/settings', async () => {

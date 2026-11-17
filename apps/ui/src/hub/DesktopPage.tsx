@@ -1,6 +1,6 @@
 // The hub's Desktop page (docs/design/v1-screens.md, section 7, "Desktop"): how the desktop
 // stands, as cards in three columns from 1,280 px, two from 900 px, one under it, with the belt
-// across the foot. The cards came from the Widgets page unchanged in what they do (#613).
+// across the foot (#613); a widget's own cluster and compact choice are on its portal's page (#616).
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
@@ -9,9 +9,6 @@ import { Button, Card, Toggle } from '@silas/ui'
 import { BeltEditor } from './BeltEditor.tsx'
 import {
   type BeltPatch,
-  type Cluster,
-  CLUSTERS,
-  ClusterSaved,
   CompactSaved,
   type CompactValue,
   coreKey,
@@ -21,7 +18,6 @@ import {
   type GatePatch,
   type GateStyle,
   Layout,
-  Plugins,
   PortalSwitches,
   type SceneMode,
   SceneSaved,
@@ -33,8 +29,6 @@ import styles from './Hub.module.css'
 import { SWITCHES } from './PortalsPage.tsx'
 
 export function DesktopPage() {
-  const plugins = useCoreGet('/v1/plugins', Plugins)
-  const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
   return (
     <>
       <h1>Desktop</h1>
@@ -43,11 +37,10 @@ export function DesktopPage() {
         <div className={own.first}>
           <ModeCard />
           <DockCard />
-          <CompactCard names={names} />
+          <WidgetWindowsCard />
         </div>
         <div className={own.second}>
           <GateCard />
-          <ClustersCard names={names} />
         </div>
         <div className={own.third}>
           <GlanceSlotsCard />
@@ -62,166 +55,43 @@ export function DesktopPage() {
 
 const LAYOUT = '/v1/layout'
 
-/** The headings of the three clusters (docs/design/v1-screens.md, section 2). */
-const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind & tools' }
-
 /**
- * The desktop widgets in their clusters (#294). The cluster sets the order the shell's Tidy
- * stacks them in, Home at the top; moving a widget here moves nothing until the next tidy.
+ * Widget windows (#295): whether a widget is compact by default, kept in core's layout store. A
+ * widget's own choice (Default, On, Off) is on its portal's page (#616).
  */
-function ClustersCard({ names }: { names: Map<string, string> }) {
+function WidgetWindowsCard() {
   const client = useCore()
   const queryClient = useQueryClient()
   const layout = useCoreGet(LAYOUT, Layout)
-  const plugins = useCoreGet('/v1/plugins', Plugins)
-  const save = useMutation<ClusterSaved, CoreError, { widget: string; cluster: Cluster }>({
-    mutationFn: ({ widget, cluster }) =>
-      client.request('PATCH', `${LAYOUT}/${encodeURIComponent(widget)}/cluster`, ClusterSaved, {
-        body: { cluster },
-      }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
-  })
-  const data = layout.data
-  const saved = new Map((data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
-  const clusterOf = (id: string): Cluster => saved.get(id) ?? data?.defaultClusters[id] ?? 'body'
-  const widgets = (plugins.data?.plugins ?? []).filter((p) => p.widget).map((p) => p.id)
-  return (
-    <Card title="Desktop clusters" accent="info">
-      {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
-      <p className={styles.muted}>
-        Tidy widgets (the tray) stacks them down the dock in this order: Home first, then Body, then
-        Mind &amp; tools.
-      </p>
-      {data !== undefined &&
-        CLUSTERS.map((c) => (
-          <section key={c} aria-label={CLUSTER_TITLE[c]}>
-            <h3 className={styles.section}>{CLUSTER_TITLE[c]}</h3>
-            <ul className={styles.list}>
-              {widgets
-                .filter((id) => clusterOf(id) === c)
-                .map((id) => {
-                  const name = names.get(id) ?? id
-                  return (
-                    <li key={id}>
-                      <span>{name}</span>
-                      <select
-                        aria-label={`Cluster for ${name}`}
-                        value={c}
-                        disabled={save.isPending}
-                        onChange={(e) => {
-                          const value = e.currentTarget.value
-                          const cluster = CLUSTERS.find((k) => k === value)
-                          if (cluster !== undefined) save.mutate({ widget: id, cluster })
-                        }}
-                      >
-                        {CLUSTERS.map((k) => (
-                          <option key={k} value={k}>
-                            {CLUSTER_TITLE[k]}
-                          </option>
-                        ))}
-                      </select>
-                    </li>
-                  )
-                })}
-            </ul>
-          </section>
-        ))}
-      {save.error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {save.error.message}
-        </p>
-      )}
-    </Card>
-  )
-}
-
-/** Each widget's choice: follow the default (null), or on or off whatever the default is. */
-const COMPACT_CHOICES: readonly { value: CompactValue | null; label: string }[] = [
-  { value: null, label: 'Default' },
-  { value: 'on', label: 'On' },
-  { value: 'off', label: 'Off' },
-]
-
-/**
- * Compact widgets (#295): the default and each widget's override, kept in core's layout store.
- * A widget follows the default until it's set here; Default clears its override again.
- */
-function CompactCard({ names }: { names: Map<string, string> }) {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const layout = useCoreGet(LAYOUT, Layout)
-  const plugins = useCoreGet('/v1/plugins', Plugins)
-  const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
   const saveDefault = useMutation<CompactSaved, CoreError, CompactValue>({
     mutationFn: (value) =>
       client.request('PATCH', `${LAYOUT}/compact`, CompactSaved, { body: { default: value } }),
-    onSuccess: done,
-  })
-  const save = useMutation<
-    CompactSaved,
-    CoreError,
-    { widget: string; compact: CompactValue | null }
-  >({
-    mutationFn: ({ widget, compact }) =>
-      client.request('PATCH', `${LAYOUT}/${encodeURIComponent(widget)}/compact`, CompactSaved, {
-        body: { compact },
-      }),
-    onSuccess: done,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) }),
   })
   const compact = layout.data?.compact
-  const widgets = (plugins.data?.plugins ?? []).filter((p) => p.widget).map((p) => p.id)
-  const saving = save.isPending || saveDefault.isPending
-  const error = save.error ?? saveDefault.error
   return (
-    <Card title="Compact widgets" accent="info">
+    <Card title="Widget windows" accent="info">
       {layout.error !== null && <p className={styles.error}>{layout.error.message}</p>}
-      <p className={styles.muted}>A compact widget is one line until the mouse is over it.</p>
+      <p className={styles.muted}>
+        A compact widget is one line until the mouse is over it. A portal’s page can say otherwise
+        for its own widget.
+      </p>
       {compact !== undefined && (
-        <>
-          <label className={styles.line}>
-            <Toggle
-              checked={compact.default === 'on'}
-              label="Compact by default"
-              disabled={saving}
-              onChange={(on) => {
-                saveDefault.mutate(on ? 'on' : 'off')
-              }}
-            />
-            Compact by default
-          </label>
-          <ul className={styles.list}>
-            {widgets.map((id) => {
-              const name = names.get(id) ?? id
-              const current = compact.widgets[id] ?? null
-              return (
-                <li key={id}>
-                  <span>{name}</span>
-                  <span role="group" aria-label={`Compact for ${name}`} className={own.choices}>
-                    {COMPACT_CHOICES.map((choice) => (
-                      <Button
-                        key={choice.label}
-                        variant={current === choice.value ? 'primary' : 'default'}
-                        aria-pressed={current === choice.value}
-                        disabled={saving}
-                        onClick={() => {
-                          if (current !== choice.value) {
-                            save.mutate({ widget: id, compact: choice.value })
-                          }
-                        }}
-                      >
-                        {choice.label}
-                      </Button>
-                    ))}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        </>
+        <label className={styles.line}>
+          <Toggle
+            checked={compact.default === 'on'}
+            label="Compact by default"
+            disabled={saveDefault.isPending}
+            onChange={(on) => {
+              saveDefault.mutate(on ? 'on' : 'off')
+            }}
+          />
+          Compact by default
+        </label>
       )}
-      {error !== null && (
+      {saveDefault.error !== null && (
         <p className={styles.error} role="alert">
-          Not saved: {error.message}
+          Not saved: {saveDefault.error.message}
         </p>
       )}
     </Card>

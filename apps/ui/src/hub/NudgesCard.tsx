@@ -1,7 +1,8 @@
 // The hub's Nudges card (#490, ADR-0033): each nudge's switch, budget share, lock and room, the
 // nudge settings, whether the lock may run, and the kill switch that ends every lock. A change
 // saves at once, as `cli masters set` and `cli nudges` do. The card never sets a `may`: a lock
-// runs only once the owner makes its action Auto under Portal masters. A want's time stays there.
+// runs only once the owner makes its action Auto on its portal's page, where a want's time is set.
+// The rows are each portal's own page's (#616); the Silas page keeps the settings for every portal.
 // Each tracked nudge shows its last 14 days (#146): its outcomes and its held days, counts only.
 // A nudge with a voice step (#495) picks a saying from the say action's portal, by id, and says
 // "Voice off" with the one step that turns it on.
@@ -26,6 +27,7 @@ import {
   type NudgeView,
 } from './api.ts'
 import styles from './Hub.module.css'
+import { portalHref } from './route.ts'
 
 const NUDGES = '/v1/nudges'
 /** The tracked runs of the last 14 days, today included, per nudge. */
@@ -47,23 +49,6 @@ const whole = (min: number, max: number) => (t: string) => {
 }
 const time = (t: string) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : undefined)
 const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : undefined)
-
-/** A link to the Portal masters card, where wants and `may` are set. */
-function MastersLink() {
-  return (
-    <a
-      href="#/silas"
-      onClick={(e) => {
-        e.preventDefault()
-        document
-          .querySelector('section[aria-label="Portal masters"]')
-          ?.scrollIntoView({ behavior: 'smooth' })
-      }}
-    >
-      Portal masters
-    </a>
-  )
-}
 
 /** What the nudge rows and the settings read and save, shared by the card and a portal's page. */
 function useNudges() {
@@ -213,15 +198,20 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
   )
 }
 
+/** "<name>'s page": a portal's own page (#616), where its goals and `may` are set. */
+function PageLink({ id, name }: { id: string; name: string }) {
+  return <a href={portalHref(id, location.hash)}>{name}’s page</a>
+}
+
 export function NudgesCard() {
-  const { masters, settings, refresh, saveSettings, may, portal } = useNudges()
+  const { masters, settings, refresh, saveSettings, may, portal, lightsId, lights } = useNudges()
   return (
-    <Card title="Nudges" accent="warn">
+    <Card title="Nudges, for every portal" accent="warn">
       <p className={styles.muted}>
-        A nudge starts at its portal’s goal time, set under <MastersLink />. A lock holds a room’s
-        lights until the goal is met. Every nudge and every lock starts off.
+        A nudge starts at its portal’s goal time. A lock holds a room’s lights until the goal is
+        met. Every nudge and every lock starts off: each one’s switch, lock and room are on its
+        portal’s page.
       </p>
-      <NudgeRows />
       {settings !== undefined && masters.data !== undefined && (
         <p className={may === 'auto' ? styles.muted : styles.setup}>
           {may === undefined ? (
@@ -230,8 +220,9 @@ export function NudgesCard() {
             </>
           ) : (
             <>
-              A lock runs only while <code>{settings.lockAction}</code> is Auto under{' '}
-              <MastersLink />: it is {MAY_TEXT[may]} now.
+              A lock runs only while <code>{settings.lockAction}</code> is Auto on{' '}
+              <PageLink id={lightsId ?? ''} name={lights?.name ?? lightsId ?? ''} />: it is{' '}
+              {MAY_TEXT[may]} now.
             </>
           )}
         </p>
@@ -288,7 +279,8 @@ function VoiceLine(props: { voice: Voice; saying: string | null }) {
   if (voice.may !== 'auto') {
     return (
       <p className={styles.setup}>
-        Voice off: make <code>{voice.action}</code> Auto under <MastersLink />.
+        Voice off: make <code>{voice.action}</code> Auto on{' '}
+        <PageLink id={ownerOf(voice.action)} name={voice.portal.name} />.
       </p>
     )
   }
@@ -355,8 +347,8 @@ function NudgeRow(props: {
       {props.last14 !== null && <p className={styles.muted}>{last14Line(props.last14)}</p>}
       <p className={styles.muted}>
         {n.next === null
-          ? 'No time set: set it under Portal masters.'
-          : `Starts at ${n.next.time}${n.on ? `, next on ${n.next.day}` : ''}; the time is set under Portal masters.`}
+          ? 'No time set: set it under Goals and times on its page.'
+          : `Starts at ${n.next.time}${n.on ? `, next on ${n.next.day}` : ''}; the time is set under Goals and times.`}
       </p>
       {n.lockStep && (
         <div className={styles.row}>
