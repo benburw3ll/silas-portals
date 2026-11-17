@@ -13,6 +13,7 @@ import {
   MAX_HABITS,
   MAX_PRESETS,
   UNDO_MINUTES,
+  checkedIn,
   logged,
   updated,
   type Easing,
@@ -63,6 +64,11 @@ export const normalize = (s: string): string =>
 
 export function changed(ctx: PluginContext, habitId: string | null): void {
   ctx.emit(updated, { at: ctx.now().toISOString(), habitId })
+}
+
+/** A check-in was opened for a habit (#514): it resolves the habit's cue before its usual hours. */
+export function checkedInOn(ctx: PluginContext, habitId: string): void {
+  ctx.emit(checkedIn, { habitId, at: ctx.now().toISOString() })
 }
 
 /** Every habit still tracked, in the owner's order. */
@@ -117,6 +123,8 @@ export function toHabit(row: HabitRow): z.input<typeof Habit> {
     presets: row.presets,
     limitBy: row.limitBy,
     easingLine: row.easingLine,
+    cueBefore: row.cueBefore,
+    cueLadder: row.cueLadder,
   }
 }
 
@@ -229,6 +237,8 @@ export async function create(
     presets,
     limitBy: input.limitBy ?? 'uses',
     easingLine: true,
+    cueBefore: false,
+    cueLadder: 'message',
     recentLines: [],
     createdAt: ctx.now().toISOString(),
     archivedAt: null,
@@ -254,6 +264,8 @@ export async function update(
     presets?: readonly PresetRow[]
     limitBy?: 'uses' | 'amount'
     easingLine?: boolean
+    cueBefore?: boolean
+    cueLadder?: 'message' | 'cue'
   },
 ): Promise<HabitRow> {
   const next: HabitRow = { ...row }
@@ -282,6 +294,9 @@ export async function update(
   if (input.freshAi !== undefined) next.freshAi = input.freshAi
   // The easing line only changes what a check-in shows: it keeps the plan.
   if (input.easingLine !== undefined) next.easingLine = input.easingLine
+  // The cue before the usual hours (#514) keeps the plan too.
+  if (input.cueBefore !== undefined) next.cueBefore = input.cueBefore
+  if (input.cueLadder !== undefined) next.cueLadder = input.cueLadder
   if (input.benefits !== undefined) next.benefits = input.benefits
   const { id, ...rest } = next
   // The lines check-ins showed are written by rememberLine() alone, never back from this read.
@@ -298,6 +313,8 @@ export async function update(
       presets: next.presets.length,
       freshAi: next.freshAi,
       easingLine: next.easingLine,
+      cueBefore: next.cueBefore,
+      cueLadder: next.cueLadder,
       benefits: next.benefits.length,
     },
     'habit changed',

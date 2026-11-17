@@ -540,7 +540,9 @@ function HabitCard({ data }: { data: Row }) {
         />
       </div>
       {view === 'check-in' && <CheckInPanel habit={habit} onClose={close} />}
-      {view === 'settings' && <Settings habit={habit} onClose={close} />}
+      {view === 'settings' && (
+        <Settings habit={habit} usualHours={data.usualHours} onClose={close} />
+      )}
       {view === 'graphs' && <Graphs habit={habit} onClose={close} />}
       {view === 'card' && (
         <div style={row}>
@@ -1154,7 +1156,22 @@ function AmountFields({
   )
 }
 
-function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void }) {
+/** The usual hours the cue comes before (#514), as the habit's settings say them. */
+function usualHoursLine(hours: readonly number[]): string {
+  if (hours.length === 0) return 'Usual hours: not enough check-ins yet.'
+  const said = hours.map((h) => `${String(h).padStart(2, '0')}:00`)
+  return `Usual hours: ${said.join(' and ')}.`
+}
+
+function Settings({
+  habit,
+  usualHours,
+  onClose,
+}: {
+  habit: HabitData
+  usualHours: readonly number[]
+  onClose: () => void
+}) {
   const save = useAction(updateHabit, { invalidates: [dashboard] })
   const saveBenefits = useAction(setBenefits, { invalidates: [dashboard] })
   const draft = useAction(draftBenefits, { invalidates: [dashboard] })
@@ -1313,6 +1330,38 @@ function Settings({ habit, onClose }: { habit: HabitData; onClose: () => void })
       </label>
       <p style={muted}>
         One line on whether it is getting easier, from your own numbers. No AI. Keeps the plan.
+      </p>
+      <label style={{ ...row, justifyContent: 'space-between', margin: '6px 0' }}>
+        <span>Cue before my usual hours</span>
+        <Toggle
+          label="Cue before my usual hours"
+          checked={habit.cueBefore}
+          disabled={busy}
+          onChange={(on) => {
+            save.mutate({ habit: habit.id, cueBefore: on }, { onError: failed })
+          }}
+        />
+      </label>
+      <label style={{ ...row, margin: '6px 0' }}>
+        Cue with
+        <select
+          aria-label="Cue with"
+          value={habit.cueLadder}
+          disabled={busy}
+          style={field}
+          onChange={(e) => {
+            const cueLadder = e.currentTarget.value === 'cue' ? 'cue' : 'message'
+            save.mutate({ habit: habit.id, cueLadder }, { onError: failed })
+          }}
+        >
+          <option value="message">a message</option>
+          <option value="cue">a light, then a message</option>
+        </select>
+      </label>
+      <p style={muted}>{usualHoursLine(usualHours)}</p>
+      <p style={muted}>
+        A quarter of an hour before, a check-in ends it. Its nudge also needs to be on in the Nudges
+        card. No AI.
       </p>
       <p style={{ margin: '8px 0 4px', fontWeight: 600 }}>Benefits of waiting</p>
       <BenefitEditor benefits={benefits} onChange={setList} />

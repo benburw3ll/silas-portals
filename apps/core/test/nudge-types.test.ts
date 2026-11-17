@@ -100,6 +100,9 @@ describe('masterProblems on nudges', () => {
     for (const topic of ['other.logged', 'zorbulon.updated', 'zorbulon.undeclared']) {
       expect(problems({ resolveOn: { topic } })).toMatch(/not one of its own named events/)
     }
+    expect(problems({ resolveOn: { topic: 'zorbulon.logged', key: 'a.b' } })).toMatch(
+      /resolveOn.key is the name of one field/,
+    )
     expect(problems({ window: 0 })).toMatch(/at least a minute/)
     expect(problems({ quietHours: { from: '22:00', to: 'late' } })).toMatch(/quietHours/)
   })

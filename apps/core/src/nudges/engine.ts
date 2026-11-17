@@ -25,6 +25,7 @@ import {
   type AlertDef,
   MAX_NAME_LENGTH,
   QUALIFIED_NAME,
+  resolvesKey,
   type MasterNudge,
   type NudgeStartAnswer,
   type PluginDef,
@@ -230,7 +231,7 @@ export class NudgeEngine {
     const topics = [...this.#declared().values()].flatMap((d) => d.nudge.resolveOn?.topic ?? [])
     if (topics.length === 0) return
     this.#unsubscribe = this.#bus.subscribe([...new Set(topics)], (event) => {
-      this.resolveBy(event.topic).catch((err: unknown) => {
+      this.resolveBy(event.topic, event.payload).catch((err: unknown) => {
         const error = err instanceof Error ? err.name : typeof err
         this.#log.error({ topic: event.topic, error }, 'a nudge event could not be handled')
       })
@@ -864,18 +865,26 @@ export class NudgeEngine {
 
   /**
    * An event a nudge resolves on: each open nudge of it ends (`acted`, by `event`) once the
-   * master's `met` says its want is met for the nudge's own day.
+   * master's `met` says its want is met for the nudge's own day. A nudge with `resolveOn.key`
+   * (#514) ends only the runs the payload's field names (resolvesKey); a payload without it ends
+   * none of them.
    */
-  async resolveBy(topic: string): Promise<void> {
+  async resolveBy(topic: string, payload?: unknown): Promise<void> {
     const now = this.#now()
     for (const d of this.#declared().values()) {
       const on = d.nudge.resolveOn
       if (on?.topic !== topic) continue
+      const field = on.key
+      const value =
+        field === undefined || typeof payload !== 'object' || payload === null
+          ? undefined
+          : (payload as Record<string, unknown>)[field]
       const open = await this.#db.orm
         .select()
         .from(nudges)
         .where(and(eq(nudges.name, d.nudge.name), eq(nudges.state, 'open')))
       for (const row of open) {
+        if (field !== undefined && !resolvesKey(row.key, value)) continue
         if (on.want !== undefined) {
           await this.#masters.refresh()
           const wants = wantsOf(d.plugin.manifest.master, this.#masters.values(row.portal))

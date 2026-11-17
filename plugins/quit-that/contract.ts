@@ -106,6 +106,11 @@ const LimitBySetting = LimitBy.describe(
   'What the daily limit counts: "uses" (the default) or "amount" (the total of the amounts).',
 )
 
+/** How the cue before the usual hours comes (#514): a message, or a light cue then a message. */
+export const CueLadder = z.enum(['message', 'cue'])
+/** The nudge each ladder starts: a master's nudge has one ladder, so each choice is its own. */
+export const CUE_NUDGES = { message: 'quit-that.before', cue: 'quit-that.beforeCue' } as const
+
 export const Habit = z.object({
   id: z.string(),
   name: z.string(),
@@ -123,6 +128,10 @@ export const Habit = z.object({
   limitBy: LimitBy,
   /** One line of the easing summary in every check-in (#445). */
   easingLine: z.boolean().default(true),
+  /** A cue before the habit's usual hours (#514); off until the owner switches it on. */
+  cueBefore: z.boolean().default(false),
+  /** How that cue comes: a message, or a breath of light and then the message. */
+  cueLadder: CueLadder.default('message'),
 })
 
 export const PlanState = z.object({
@@ -445,7 +454,7 @@ export const addHabit = defineAction({
 export const updateHabit = defineAction({
   name: 'quit-that.updateHabit',
   description:
-    'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets and the easing line keep the plan.',
+    'Quit That: rename a habit, change its aliases, switch its fresh AI take or its easing line on every check-in, change its plan, change the waking day its pacing spreads uses across, or set its amount unit, presets and what the limit counts, or switch the cue before its usual hours. A plan change, or a change of what the limit counts, restarts the plan from today; the history stays. The waking day, the unit, the presets, the easing line and the cue keep the plan.',
   input: z
     .object({
       habit: HabitRef,
@@ -469,6 +478,15 @@ export const updateHabit = defineAction({
         .boolean()
         .optional()
         .describe('The easing line in every check-in; keeps the plan.'),
+      cueBefore: z
+        .boolean()
+        .optional()
+        .describe(
+          "A cue a quarter of an hour before the habit's usual hours; also needs the nudge on.",
+        ),
+      cueLadder: CueLadder.optional().describe(
+        'How the cue comes: "message", or "cue" (a breath of light, then the message).',
+      ),
     })
     .refine(windowInOrder, WINDOW_ORDER),
   output: Habit,
@@ -588,6 +606,8 @@ export const dashboard = defineAction({
         }),
         /** Uses on each of the last 14 days, oldest first, today last. */
         last14: z.array(Count),
+        /** The usual hours a cue comes before (#514), earliest first; empty with too few entries. */
+        usualHours: z.array(z.number().int().min(0).max(23)).default([]),
       }),
     ),
     updatedAt: At,
@@ -631,6 +651,14 @@ export const updated = defineEvent({
   topic: 'quit-that.updated',
   description: 'Sent when a habit or its entries change. Carries no names.',
   payload: z.object({ at: At, habitId: z.string().nullable() }),
+})
+
+export const checkedIn = defineEvent({
+  topic: 'quit-that.checkedIn',
+  description:
+    'Sent when a check-in is opened for a habit (the widget or /quit); it resolves the cue before the usual hours. Carries the habit id, never its name.',
+  payload: z.object({ habitId: EventId, at: At }),
+  retain: false,
 })
 
 export const logged = defineEvent({

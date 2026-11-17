@@ -205,6 +205,7 @@ export {
   MAX_NUDGE_TEXT_CHARS,
   MAX_WINDOW_MINUTES,
   nudgeProblems,
+  resolvesKey,
   windowOf,
   type MasterNudge,
   type NudgeStartAnswer,

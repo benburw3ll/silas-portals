@@ -31,6 +31,7 @@ import {
 import { freshTakeFor, FRESH_TIMEOUT_MS } from './ai.ts'
 import {
   active,
+  checkedInOn,
   find,
   logEntry,
   newCheckInId,
@@ -254,6 +255,7 @@ export function quitCommand(opts: { freshTimeoutMs?: number } = {}) {
 
   async function checkIn(ctx: PluginContext, row: HabitRow) {
     const { text, fresh } = await checkInMessage(ctx, row, { timeoutMs, ai: true, remember: true })
+    checkedInOn(ctx, row.id)
     return { text, buttons: decisionButtons(row.id, newCheckInId(), !fresh, row.presets) }
   }
 
