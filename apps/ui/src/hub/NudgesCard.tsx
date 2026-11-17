@@ -65,7 +65,8 @@ function MastersLink() {
   )
 }
 
-export function NudgesCard() {
+/** What the nudge rows and the settings read and save, shared by the card and a portal's page. */
+function useNudges() {
   const client = useCore()
   const queryClient = useQueryClient()
   const view = useCoreGet(NUDGES, NudgesView)
@@ -123,16 +124,55 @@ export function NudgesCard() {
   const may = masters.data?.masters
     .find((m) => m.id === lightsId)
     ?.may.find((a) => a.action === settings?.lockAction)?.may
-  const failed = saveNudge.error ?? saveSettings.error
+  return {
+    view,
+    masters,
+    switches,
+    stats,
+    settings,
+    lightsId,
+    lights,
+    lightsOn,
+    rooms,
+    sayings,
+    voice,
+    refresh,
+    saveNudge,
+    saveSettings,
+    may,
+    portal,
+  }
+}
+
+/**
+ * The nudge rows (#490): every portal's, or one portal's on its own page (#616), each with its
+ * switch, lock, room, voice step and last 14 days, and the lines that say why a lock waits.
+ */
+export function NudgeRows({ portal: only }: { portal?: string }) {
+  const {
+    view,
+    stats,
+    lights,
+    lightsId,
+    lightsOn,
+    rooms,
+    sayings,
+    voice,
+    saveNudge,
+    portal,
+    switches,
+  } = useNudges()
+  const nudges = (view.data?.nudges ?? []).filter((n) => only === undefined || n.portal === only)
   return (
-    <Card title="Nudges" accent="warn">
-      <p className={styles.muted}>
-        A nudge starts at its portal’s goal time, set under <MastersLink />. A lock holds a room’s
-        lights until the goal is met. Every nudge and every lock starts off.
-      </p>
+    <>
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
-      {view.data?.nudges.length === 0 && <p className={styles.muted}>No portal has a nudge.</p>}
-      {view.data?.nudges.map((n) => (
+      {view.isPending && <p className={styles.muted}>Loading…</p>}
+      {view.data !== undefined && nudges.length === 0 && (
+        <p className={styles.muted}>
+          {only === undefined ? 'No portal has a nudge.' : 'This portal has no nudges.'}
+        </p>
+      )}
+      {nudges.map((n) => (
         <NudgeRow
           key={n.name}
           n={n}
@@ -149,18 +189,39 @@ export function NudgesCard() {
           }}
         />
       ))}
-      {switches.data !== undefined && lightsId !== undefined && !lightsOn && (
-        <p className={styles.setup}>
-          The {lights?.name ?? lightsId} portal is off, so the locks, their rooms and Release every
-          lock wait until it is on again (the Portals page).
-        </p>
-      )}
+      {(only === undefined || nudges.some((n) => n.lockStep)) &&
+        switches.data !== undefined &&
+        lightsId !== undefined &&
+        !lightsOn && (
+          <p className={styles.setup}>
+            The {lights?.name ?? lightsId} portal is off, so the locks, their rooms and Release
+            every lock wait until it is on again (the Portals page).
+          </p>
+        )}
       {rooms.error !== null && (
         <p className={styles.error}>Rooms can’t be read: {rooms.error.message}</p>
       )}
       {sayings.error !== null && (
         <p className={styles.error}>Sayings can’t be read: {sayings.error.message}</p>
       )}
+      {saveNudge.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {saveNudge.error.message}
+        </p>
+      )}
+    </>
+  )
+}
+
+export function NudgesCard() {
+  const { masters, settings, refresh, saveSettings, may, portal } = useNudges()
+  return (
+    <Card title="Nudges" accent="warn">
+      <p className={styles.muted}>
+        A nudge starts at its portal’s goal time, set under <MastersLink />. A lock holds a room’s
+        lights until the goal is met. Every nudge and every lock starts off.
+      </p>
+      <NudgeRows />
       {settings !== undefined && masters.data !== undefined && (
         <p className={may === 'auto' ? styles.muted : styles.setup}>
           {may === undefined ? (
@@ -187,9 +248,9 @@ export function NudgesCard() {
           }
         />
       )}
-      {failed !== null && (
+      {saveSettings.error !== null && (
         <p className={styles.error} role="alert">
-          Not saved: {failed.message}
+          Not saved: {saveSettings.error.message}
         </p>
       )}
       {settings !== undefined && (

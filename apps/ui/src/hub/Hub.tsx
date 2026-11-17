@@ -11,6 +11,7 @@ import plate from '../screen.module.css'
 import styles from './Hub.module.css'
 import { INBOX } from './Inbox.tsx'
 import { PageIcon } from './PageIcon.tsx'
+import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
 import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
@@ -135,7 +136,7 @@ function settledHash(): string {
 
 export function Hub({ scene = false }: { scene?: boolean }) {
   const [hash, setHash] = useState(settledHash)
-  const page = hubRoute(hash, PAGE_IDS).page
+  const { page, portal } = hubRoute(hash, PAGE_IDS)
   const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     const onHash = () => {
@@ -208,7 +209,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
         <TelegramNotice />
         <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
           <Suspense fallback={null}>
-            <Page />
+            {portal === null ? <Page /> : <PortalPage key={portal} id={portal} />}
           </Suspense>
         </main>
       </div>

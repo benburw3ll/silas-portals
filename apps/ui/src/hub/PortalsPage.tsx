@@ -52,13 +52,11 @@ function useWindowHeight() {
   return height
 }
 
-export function PortalsPage() {
+/** A portal's switch (#201): PATCH /v1/plugins/switches/<id> { on }; the answer is the new list. */
+export function usePortalSwitch() {
   const client = useCore()
   const queryClient = useQueryClient()
-  const switches = useCoreGet(SWITCHES, PortalSwitches)
-  const layout = useCoreGet('/v1/layout', Layout)
-  const status = useCoreGet('/v1/portals/status', PortalStates)
-  const save = useMutation<PortalSwitches, CoreError, { id: string; on: boolean }>({
+  return useMutation<PortalSwitches, CoreError, { id: string; on: boolean }>({
     mutationFn: ({ id, on }) =>
       client.request('PATCH', `${SWITCHES}/${encodeURIComponent(id)}`, PortalSwitches, {
         body: { on },
@@ -67,6 +65,32 @@ export function PortalsPage() {
       queryClient.setQueryData(coreKey(SWITCHES), data)
     },
   })
+}
+
+/** The switch's two lines, as PortalsCard had them: core about to restart, or the refusal. */
+export function SwitchLines(props: { restarting: boolean; error: CoreError | null }) {
+  return (
+    <>
+      {props.restarting && (
+        <p className={styles.ok} role="status">
+          Saved. Core restarts in a few seconds to apply it; the hub and the widget windows close
+          and open again.
+        </p>
+      )}
+      {props.error !== null && (
+        <p className={styles.error} role="alert">
+          Not saved: {props.error.message}
+        </p>
+      )}
+    </>
+  )
+}
+
+export function PortalsPage() {
+  const switches = useCoreGet(SWITCHES, PortalSwitches)
+  const layout = useCoreGet('/v1/layout', Layout)
+  const status = useCoreGet('/v1/portals/status', PortalStates)
+  const save = usePortalSwitch()
   const [find, setFind] = useState('')
   const [filter, setFilter] = useState<Filter>('All')
   const height = useWindowHeight()
@@ -161,17 +185,7 @@ export function PortalsPage() {
         </div>
       </header>
       {switches.error !== null && <p className={styles.error}>{switches.error.message}</p>}
-      {data?.restarting === true && (
-        <p className={styles.ok} role="status">
-          Saved. Core restarts in a few seconds to apply it; the hub and the widget windows close
-          and open again.
-        </p>
-      )}
-      {save.error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {save.error.message}
-        </p>
-      )}
+      <SwitchLines restarting={data?.restarting === true} error={save.error} />
       {portals.length > 0 && shown.length === 0 && (
         <p className={styles.muted}>No portal matches.</p>
       )}
@@ -237,19 +251,7 @@ export function PortalsPage() {
                         >
                           <PortalOrb glyph={p.glyph} state={state} size={72} />
                           <div className={own.plate}>
-                            {/* What PortalsCard said under the name, until the portal's page
-                                (#616) has it in its head. */}
-                            <a
-                              className={own.name}
-                              href={href(p.id)}
-                              title={[
-                                p.description,
-                                ...(p.devOnly ? ['Dev only.'] : []),
-                                ...(p.experimental === undefined
-                                  ? []
-                                  : [`Experimental: ${p.experimental}`]),
-                              ].join(' ')}
-                            >
+                            <a className={own.name} href={href(p.id)}>
                               {p.name}
                             </a>
                             <span

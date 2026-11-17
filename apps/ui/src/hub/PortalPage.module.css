@@ -1,0 +1,202 @@
+/* A portal's page (PortalPage.tsx; docs/design/v1-screens.md, section 7): the list beside the
+   page from 1,100 px, the head, the sticky section list and the sections in two columns. The
+   door's brass, ink and gold are named again here (art/Art.module.css scopes them). */
+.masterDetail {
+  --page-brass-edge: #8f703e;
+  --page-brass-light: #dcb46a;
+  --page-ink: #f6e9c8;
+  --page-gold: #ffd27a;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.list {
+  display: none;
+}
+
+.back {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  color: var(--page-brass-light);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back:focus-visible,
+.sections a:focus-visible {
+  outline: 2px solid var(--page-gold);
+  outline-offset: 2px;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.detail p {
+  margin: 0;
+}
+
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: center;
+}
+
+.about {
+  display: grid;
+  gap: 4px;
+}
+
+.about h1 {
+  margin: 0;
+  color: var(--page-ink);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.state {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+}
+
+.word {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The setup step or the failure, under the head. */
+.band {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--wb-tone-warn);
+  border-radius: 8px;
+  background: rgb(255 176 64 / 0.08);
+}
+
+.band[data-tone='bad'] {
+  border-color: var(--wb-tone-bad);
+  background: rgb(255 80 80 / 0.08);
+}
+
+/* "On this page": sticky at the top of the wall while the page scrolls. */
+.sections {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--page-brass-edge);
+  background: #141418;
+}
+
+.sections a {
+  color: var(--page-ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sections a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* The sections: two columns where the page is 694 px or wider, one otherwise. */
+.columns {
+  columns: 2 330px;
+  column-gap: 14px;
+}
+
+.columns > * {
+  margin-bottom: 14px;
+}
+
+/* A section's line: what it is on the left, its control on the right. */
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+
+.row + .row {
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.row > span:first-child {
+  display: grid;
+  min-width: 0;
+}
+
+.row select {
+  padding: 6px 10px;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  border-radius: 6px;
+  background: #0c0910;
+  color: #f5f1ea;
+  font: inherit;
+  font-size: 13px;
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+}
+
+@media (min-width: 1100px) {
+  .masterDetail {
+    grid-template-columns: 264px minmax(0, 1fr);
+  }
+
+  .list {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-sizing: border-box;
+    max-height: 100vh;
+    overflow: auto;
+    padding: 4px 10px 16px 0;
+    border-right: 1px solid var(--page-brass-edge);
+  }
+
+  .list h2 {
+    margin: 6px 4px 2px;
+    color: var(--page-brass-light);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+
+  .list ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .backAlone {
+    display: none;
+  }
+}

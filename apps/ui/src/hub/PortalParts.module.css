@@ -145,3 +145,58 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* A framed panel: the door's board, a brass frame with two rivets, an iron face, an engraved
+   title. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0 16px 14px;
+  border: 1px solid #8f703e;
+  border-radius: 8px;
+  background: #1b1622;
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgb(220 180 106 / 0.14),
+    0 6px 16px rgb(0 0 0 / 0.4);
+  break-inside: avoid;
+  scroll-margin-top: 56px;
+}
+
+.panel p {
+  margin: 0;
+}
+
+.panelHead {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  margin: 0 -16px 2px;
+  padding: 0 14px 0 22px;
+  border-bottom: 1px solid rgb(220 180 106 / 0.3);
+  border-radius: 7px 7px 0 0;
+  background:
+    radial-gradient(circle at 10px 50%, #dcb46a 0 2px, transparent 3px),
+    radial-gradient(circle at calc(100% - 8px) 50%, #dcb46a 0 2px, transparent 3px), #241c2e;
+}
+
+.panelHead h2 {
+  margin: 0;
+  color: #dcb46a;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.panelHead a {
+  margin-right: 10px;
+  color: #f6e9c8;
+  font-size: 13px;
+}

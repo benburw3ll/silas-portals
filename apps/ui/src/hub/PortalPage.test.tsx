@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+// A portal's page (#616): the head, the six sections in order with only this portal's items, the
+// PATCH bodies the sections send, one failing list kept to its section, and the list beside it.
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { PortalPage } from './PortalPage.tsx'
+
+const portal = (id: string, name: string) => ({
+  id,
+  name,
+  description: `${name}, an invented portal.`,
+  devOnly: false,
+  widget: true,
+  glyph: 'lamp',
+  on: true,
+  running: true,
+})
+
+const master = (id: string, name: string) => ({
+  id,
+  name,
+  wants: [{ field: 'goal', describe: `${name} goal`, value: 3, kind: 'number' }],
+  may: [{ action: `${id}.poke`, may: 'ask', mutates: true }],
+  nudges: [{ name: `${id}.checkin`, title: `${name} check-in`, on: false, share: null }],
+  memory: false,
+  catalog: [],
+})
+
+const automation = (id: string, owner: string, title: string) => ({
+  n: 1,
+  id,
+  owner,
+  source: 'default',
+  title,
+  description: '',
+  spec: { trigger: { event: `${owner}.rang` }, conditions: [], params: {} },
+  params: {},
+  values: {},
+  on: false,
+  gone: false,
+  running: false,
+  skips: { condition: 0, cooldown: 0, hourly: 0, global: 0, running: 0 },
+  lastSkipAt: null,
+  lastSkipReason: null,
+  warnings: [],
+  summary: 'When it rings: an invented action',
+  available: true,
+  reason: null,
+  lastRun: null,
+  choicesFrom: {},
+})
+
+function fakeCore(failing: string | null = null) {
+  const calls: { method: string; path: string; body: unknown }[] = []
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const routes: Record<string, unknown> = {
+    '/v1/plugins/switches': {
+      plugins: [portal('zorb-lamp', 'Example Lamp'), portal('zorb-jar', 'Example Jar')],
+      restarting: false,
+    },
+    '/v1/layout': {
+      widgets: [{ widget: 'zorb-lamp', cluster: 'home' }],
+      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      monitors: null,
+      defaultClusters: { 'zorb-jar': 'mind' },
+    },
+    '/v1/portals/status': {
+      portals: [
+        {
+          id: 'zorb-lamp',
+          name: 'Example Lamp',
+          status: { state: 'needs-setup', step: 'Pair the lamp.' },
+        },
+        { id: 'zorb-jar', name: 'Example Jar', status: { state: 'ready' } },
+      ],
+    },
+    '/v1/masters': {
+      masters: [master('zorb-lamp', 'Example Lamp'), master('zorb-jar', 'Example Jar')],
+    },
+    '/v1/automations': {
+      automations: [
+        automation('a1', 'zorb-lamp', 'Lamp at dusk'),
+        automation('a2', 'zorb-jar', 'Jar at noon'),
+      ],
+    },
+    '/v1/portals/zorb-lamp/glance': {
+      portal: 'zorb-lamp',
+      glance: [{ id: 'now', label: 'Lamp now', shape: 'line' }],
+    },
+  }
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    const method = init?.method ?? 'GET'
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ method, path, body })
+    if (path === failing) return Promise.resolve(json({ error: 'boom', message: 'It broke.' }, 409))
+    if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
+      return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
+    }
+    if (method === 'GET' && path in routes) return Promise.resolve(json(routes[path]))
+    return Promise.resolve(json({ error: 'not_found' }, 404))
+  }
+  return { client: new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch }), calls }
+}
+
+function show(id = 'zorb-lamp', failing: string | null = null) {
+  const core = fakeCore(failing)
+  render(
+    <CoreProvider client={core.client}>
+      <PortalPage id={id} />
+    </CoreProvider>,
+  )
+  return core
+}
+
+const SECTION_TITLES = [
+  'Goals and times',
+  'Nudges',
+  'Automations',
+  'What Silas may do',
+  'Slot views',
+  'On the desktop',
+]
+
+afterEach(() => {
+  cleanup()
+  location.hash = ''
+})
+
+describe('a portal’s page', () => {
+  it('has the portal’s head, its setup band, and the six sections in order', async () => {
+    show()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Example Lamp' })).toBeTruthy()
+    expect(screen.getByText('Example Lamp, an invented portal.')).toBeTruthy()
+    expect(await screen.findByRole('group', { name: 'Set up' })).toBeTruthy()
+    expect(screen.getByText('Pair the lamp.')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Example Lamp portal' })).toBeTruthy()
+    const article = screen.getByRole('article')
+    const titles = within(article)
+      .getAllByRole('heading', { level: 2 })
+      .map((h) => h.textContent)
+    expect(titles).toEqual(SECTION_TITLES)
+  })
+
+  it('shows only this portal’s wants, check-ins, automations, actions and views', async () => {
+    show()
+    await screen.findByRole('heading', { level: 1, name: 'Example Lamp' })
+    const region = (name: string) => within(screen.getByRole('region', { name }))
+    expect(await region('Goals and times').findByLabelText('Example Lamp goal')).toBeTruthy()
+    expect(region('Goals and times').queryByLabelText('Example Jar goal')).toBeNull()
+    expect(
+      await region('Nudges').findByRole('switch', { name: 'Example Lamp check-in' }),
+    ).toBeTruthy()
+    expect(region('Nudges').queryByText('Example Jar check-in')).toBeNull()
+    expect(await region('Automations').findByText('Lamp at dusk')).toBeTruthy()
+    expect(region('Automations').queryByText('Jar at noon')).toBeNull()
+    expect(region('What Silas may do').getByText('zorb-lamp.poke')).toBeTruthy()
+    expect(region('What Silas may do').queryByText('zorb-jar.poke')).toBeNull()
+    expect(await region('Slot views').findByText('Lamp now')).toBeTruthy()
+  })
+
+  it('saves goals, check-ins and what Silas may do with today’s PATCH /v1/masters bodies', async () => {
+    const core = show()
+    const goal = await screen.findByLabelText('Example Lamp goal')
+    fireEvent.change(goal, { target: { value: '5' } })
+    fireEvent.blur(goal)
+    const may = within(screen.getByRole('region', { name: 'What Silas may do' }))
+    fireEvent.change(may.getByRole('combobox'), { target: { value: 'never' } })
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(2)
+    })
+    fireEvent.click(await screen.findByRole('switch', { name: 'Example Lamp check-in' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { wants: { goal: 5 } } },
+        {
+          method: 'PATCH',
+          path: '/v1/masters/zorb-lamp',
+          body: { may: { 'zorb-lamp.poke': 'never' } },
+        },
+        {
+          method: 'PATCH',
+          path: '/v1/masters/zorb-lamp',
+          body: { nudges: { 'zorb-lamp.checkin': { on: true } } },
+        },
+      ])
+    })
+  })
+
+  it('keeps a failing list to its own section while the others render', async () => {
+    show('zorb-lamp', '/v1/automations')
+    const autos = within(await screen.findByRole('region', { name: 'Automations' }))
+    expect(await autos.findByText(/It broke/)).toBeTruthy()
+    expect(await screen.findByLabelText('Example Lamp goal')).toBeTruthy()
+    expect(
+      within(screen.getByRole('region', { name: 'What Silas may do' })).getByText('zorb-lamp.poke'),
+    ).toBeTruthy()
+  })
+
+  it('lists every portal beside it, by cluster, and marks the current one', async () => {
+    show('zorb-jar')
+    const list = within(await screen.findByRole('navigation', { name: 'All portals' }))
+    const lamp = await list.findByRole('link', { name: /^Example Lamp/ })
+    expect(lamp.getAttribute('href')).toBe('#/portals/zorb-lamp')
+    expect(lamp.getAttribute('aria-current')).toBeNull()
+    const jar = list.getByRole('link', { name: /^Example Jar/ })
+    expect(jar.getAttribute('aria-current')).toBe('page')
+    expect(list.getByRole('link', { name: /All portals/ }).getAttribute('href')).toBe('#/portals')
+    expect(
+      within(list.getByRole('region', { name: 'Home' })).getByText('Example Lamp'),
+    ).toBeTruthy()
+    expect(within(list.getByRole('region', { name: 'Mind' })).getByText('Example Jar')).toBeTruthy()
+  })
+
+  it('lands an unknown id on the Portals page', async () => {
+    location.hash = '#/portals/nope?scene=1'
+    show('nope')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Portals' })).toBeTruthy()
+    expect(location.hash).toBe('#/portals?scene=1')
+  })
+})

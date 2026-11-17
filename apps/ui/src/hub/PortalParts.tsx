@@ -2,7 +2,7 @@
 // rules"): the socketed orb, and a portal's row, which is the compact rows' row here and the master
 // list's row on a portal's page (#616).
 import { Lever, OrbGlyph, SCENE_LAYERS } from '@silas/ui'
-import type { CSSProperties } from 'react'
+import { type CSSProperties, type ReactNode, useId } from 'react'
 import styles from './PortalParts.module.css'
 import type { PortalState } from './wall.ts'
 
@@ -72,5 +72,28 @@ export function PortalRow({
       </a>
       <Lever label={portal.name} checked={portal.on} disabled={disabled} onChange={onSwitch} />
     </li>
+  )
+}
+
+/**
+ * A framed panel (section 7, "Shared parts"): an iron face in a brass frame, its title engraved;
+ * a region named by its title, so the e2e's `region` names hold. `id` is the section list's
+ * anchor.
+ */
+export function Panel(props: {
+  title: string
+  id?: string
+  aside?: ReactNode
+  children: ReactNode
+}) {
+  const heading = useId()
+  return (
+    <section id={props.id} className={styles.panel} aria-labelledby={heading}>
+      <header className={styles.panelHead}>
+        <h2 id={heading}>{props.title}</h2>
+        {props.aside}
+      </header>
+      {props.children}
+    </section>
   )
 }
