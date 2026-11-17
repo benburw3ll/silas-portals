@@ -1,8 +1,7 @@
 // The hub window: one page per hash route, so the shell opens hub.html and links work without
 // a server-side router.
-import { Gallery } from '@silas/ui/gallery'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { useEffect, useRef, useState } from 'react'
+import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
 import { AssistantPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
@@ -13,15 +12,29 @@ import { SettingsPage } from './SettingsPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 import { WidgetsPage } from './WidgetsPage.tsx'
 
-const PAGES = {
+const OWNER_PAGES = {
   widgets: { label: 'Widgets', Page: WidgetsPage },
   usage: { label: 'Usage', Page: UsagePage },
   automations: { label: 'Automations', Page: AutomationsPage },
   assistant: { label: 'Assistant', Page: AssistantPage },
   settings: { label: 'Settings', Page: SettingsPage },
-  gallery: { label: 'Design', Page: Gallery },
-} as const
-type PageId = keyof typeof PAGES
+}
+
+/**
+ * The design system's gallery is a developer's page (#587): only the dev hub lists it. A built
+ * hub's `DEV` is the constant false, so the lazy import is dropped and its bundle leaves the
+ * gallery's module out.
+ */
+type PageId = keyof typeof OWNER_PAGES | 'gallery'
+const PAGES: Partial<Record<PageId, { label: string; Page: ComponentType }>> = import.meta.env.DEV
+  ? {
+      ...OWNER_PAGES,
+      gallery: {
+        label: 'Design',
+        Page: lazy(() => import('@silas/ui/gallery').then((m) => ({ default: m.Gallery }))),
+      },
+    }
+  : OWNER_PAGES
 
 /** Which build core runs, for bug reports: its commit, or "dev" from source (#191). */
 function Build() {
@@ -126,7 +139,7 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       window.removeEventListener('keydown', onKey)
     }
   }, [scene])
-  const { Page } = PAGES[page]
+  const { Page } = PAGES[page] ?? OWNER_PAGES.widgets
   return (
     <div
       className={scene ? `${styles.hub} ${plate.plate} ${plate.scroll}` : styles.hub}
@@ -159,7 +172,9 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       </header>
       <TelegramNotice />
       <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
-        <Page />
+        <Suspense fallback={null}>
+          <Page />
+        </Suspense>
       </main>
     </div>
   )
