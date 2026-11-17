@@ -125,6 +125,18 @@ export class PortalSwitches {
   }
 
   /**
+   * The portals that are off and that the scene's collection offers to switch on (#617), in
+   * plugin order: devOnly ones only while SILAS_DEV_PLUGINS is set, so a real home's collection
+   * never lists the dev examples.
+   */
+  async off(): Promise<PluginDef[]> {
+    const off = new Set(
+      (await this.list()).filter((s) => !s.on && (!s.devOnly || this.#devPlugins)).map((s) => s.id),
+    )
+    return this.#plugins.filter((p) => off.has(p.manifest.id))
+  }
+
+  /**
    * Switches one portal on or off for this home. Core applies it at its next start; a running
    * core restarts by itself (watchSwitches). Nothing of the portal's data changes.
    */

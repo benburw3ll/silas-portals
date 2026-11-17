@@ -989,6 +989,21 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// A hub page the scene may enter, put into `hub.html#/<page>?scene=1`: lowercase letters (at
+/// most 32), or `portals/<id>` with an id of lowercase letters, digits and hyphens (at most 48,
+/// #617). Nothing else, so no `?`, `#`, `%`, `.` or second slash reaches the URL.
+fn hub_page_ok(page: &str) -> bool {
+    let word = |s: &str, max: usize, ok: fn(u8) -> bool| {
+        !s.is_empty() && s.len() <= max && s.bytes().all(ok)
+    };
+    match page.strip_prefix("portals/") {
+        Some(id) => word(id, 48, |b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+        }),
+        None => word(page, 32, |b| b.is_ascii_lowercase()),
+    }
+}
+
 /// Opens the scene's hub on a hub page, on the hub screen (ADR-0031), or leaves (None). Not on
 /// the main thread.
 pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), String> {
@@ -997,7 +1012,7 @@ pub fn enter(app: &AppHandle, page: Option<&str>, keyboard: bool) -> Result<(), 
         leave(app);
         return Ok(());
     };
-    if page.is_empty() || page.len() > 32 || !page.bytes().all(|b| b.is_ascii_lowercase()) {
+    if !hub_page_ok(page) {
         return Err("no such hub page".into());
     }
     if !on(app) {
@@ -1756,6 +1771,37 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::layout::scene::GateStyle;
+
+    #[test]
+    fn enter_takes_a_page_word_or_a_portals_page_and_refuses_anything_else() {
+        for ok in [
+            "widgets",
+            "portals",
+            "portals/example-portal",
+            "portals/zorbulon2",
+        ] {
+            assert!(hub_page_ok(ok), "{ok}");
+        }
+        let long = format!("portals/{}", "a".repeat(49));
+        for bad in [
+            "",
+            "Widgets",
+            "portals/",
+            "portals/Example",
+            "portals/a/b",
+            "portals/..",
+            "portals/a?x=1",
+            "portals/a#b",
+            "portals/a%2f",
+            "portals/a_b",
+            "portals//a",
+            "settings/a",
+            "widgets?scene=0",
+            long.as_str(),
+        ] {
+            assert!(!hub_page_ok(bad), "{bad}");
+        }
+    }
 
     fn monitor(key: &str, primary: bool, x: i32) -> Monitor {
         let r = Rect {

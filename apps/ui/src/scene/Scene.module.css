@@ -257,9 +257,13 @@
   outline-offset: 1px;
 }
 
-.tile[aria-disabled='true'] {
+/* An off portal (#617): unlit, its orb without colour. */
+.tile[data-off] {
   opacity: 0.55;
-  cursor: default;
+}
+
+.tile[data-off] svg {
+  filter: grayscale(1);
 }
 
 /* The arrival cue: once, a second long, on a portal new to the scene. */

@@ -386,7 +386,8 @@ export function Scene({
   }
   const allPortals = useRef<HTMLButtonElement>(null)
   const { arrived, seen } = useArrivals(
-    data.portals.map((p) => p.id),
+    // An off portal (#617) arrives when it's switched on, not before.
+    data.portals.filter((p) => !p.state.off).map((p) => p.id),
     data.portals.length > 0,
   )
   // However it closed (Escape, a body, an entry), the arrival cues it showed are spent.
@@ -587,6 +588,12 @@ export function Scene({
             giveWay()
             allPortals.current?.focus()
             shell.focus(id)
+          }}
+          onSwitchOn={(id) => {
+            // An off portal: the hub at its page, where its switch is (#617, #616). No body opens.
+            giveWay()
+            allPortals.current?.focus()
+            shell.enter(`portals/${id}`)
           }}
           onArrange={() => {
             giveWay()
