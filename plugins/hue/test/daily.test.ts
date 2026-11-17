@@ -49,6 +49,7 @@ describe('the hue master', () => {
     const ids = readdirSync(dir).sort()
     const sql = (id: string) => readFileSync(join(dir, id, 'migration.sql'), 'utf8')
     const last = ids.findIndex((id) => id.endsWith('_onsince_type'))
+    expect(last).toBeGreaterThan(0)
     const db = new DatabaseSync(':memory:')
     for (const id of ids.slice(0, last)) db.exec(sql(id))
     db.exec(
