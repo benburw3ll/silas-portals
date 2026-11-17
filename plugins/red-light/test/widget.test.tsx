@@ -112,13 +112,14 @@ describe('the Red Light widget', () => {
     const { view } = show(() => base())
     await screen.findByText('Dodged this week')
     screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)
-    for (const [label, value] of [
+    const panels: [string, string][] = [
       ['Turned off', '12'],
       ['Dodged', '34'],
       ['Fastest fix', '45 s'],
       ['Red over 4 h', '2'],
-    ]) {
-      expect(screen.getByText(label as string).parentElement?.textContent).toContain(value)
+    ]
+    for (const [label, value] of panels) {
+      expect(screen.getByText(label).parentElement?.textContent).toContain(value)
     }
     const bulbs = [...view.container.querySelectorAll('[data-bulb]')]
     expect(bulbs.map((b) => b.getAttribute('data-bulb'))).toEqual([
