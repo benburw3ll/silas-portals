@@ -142,13 +142,20 @@ export type Compact = z.infer<typeof Compact>
 export const SCENE_MODES = ['windows', 'scene'] as const
 export const SceneMode = z.enum(SCENE_MODES)
 export type SceneMode = z.infer<typeof SceneMode>
+/** The gate's style (#593): the tower door, or the classic ring; a core from before it has none. */
+export const GATE_STYLES = ['door', 'classic'] as const
+export type GateStyle = (typeof GATE_STYLES)[number]
 export const Gate = z.object({
   monitor: z.string(),
   corner: z.literal('bottom-left'),
+  style: z.enum(GATE_STYLES).default('door'),
+  doorScale: z.number().default(1),
   idleSize: z.number(),
   entryScale: z.number(),
 })
 export type Gate = z.infer<typeof Gate>
+/** What the hub sends to PATCH /v1/layout/scene/gate: only the fields that changed. */
+export type GatePatch = Partial<Pick<Gate, 'monitor' | 'style' | 'doorScale' | 'idleSize'>>
 export const Scene = z.object({
   mode: SceneMode,
   gate: Gate,

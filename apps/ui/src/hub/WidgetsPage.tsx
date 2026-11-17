@@ -14,6 +14,9 @@ import {
   coreKey,
   type Dock,
   DockSaved,
+  type Gate,
+  type GatePatch,
+  type GateStyle,
   Jobs,
   Layout,
   Plugins,
@@ -354,9 +357,9 @@ function DesktopCard() {
       client.request('PATCH', `${LAYOUT}/scene/mode`, SceneSaved, { body: { mode } }),
     onSuccess: done,
   })
-  const saveGate = useMutation<SceneSaved, CoreError, string>({
-    mutationFn: (monitor) =>
-      client.request('PATCH', `${LAYOUT}/scene/gate`, SceneSaved, { body: { monitor } }),
+  const saveGate = useMutation<SceneSaved, CoreError, GatePatch>({
+    mutationFn: (gate) =>
+      client.request('PATCH', `${LAYOUT}/scene/gate`, SceneSaved, { body: gate }),
     onSuccess: done,
   })
   const switches = useCoreGet(SWITCHES, PortalSwitches)
@@ -392,12 +395,12 @@ function DesktopCard() {
             hotkey and the tray&apos;s Open hub keep working in both modes.
           </p>
           <GateForm
-            key={scene.gate.monitor}
-            monitor={scene.gate.monitor}
+            key={JSON.stringify(scene.gate)}
+            gate={scene.gate}
             monitors={layout.data?.monitors?.monitors ?? []}
             saving={saveGate.isPending}
-            onSave={(monitor) => {
-              saveGate.mutate(monitor)
+            onSave={(patch) => {
+              saveGate.mutate(patch)
             }}
           />
           <BeltForm
@@ -544,26 +547,47 @@ function BeltForm({
   )
 }
 
+const GATE_STYLE_CHOICES: readonly { value: GateStyle; label: string }[] = [
+  { value: 'door', label: 'Tower door' },
+  { value: 'classic', label: 'Classic' },
+]
+
+/**
+ * The gate (#593): its monitor, its style and its size. The size slider follows the style: the
+ * door's share of its full size, or the classic ring's diameter. "Save gate" sends only the
+ * fields that changed, in one PATCH.
+ */
 function GateForm({
-  monitor: saved,
+  gate,
   monitors,
   saving,
   onSave,
 }: {
-  monitor: string
+  gate: Gate
   monitors: ReportedMonitor[]
   saving: boolean
-  onSave: (monitor: string) => void
+  onSave: (patch: GatePatch) => void
 }) {
+  const saved = gate.monitor
   const [monitor, setMonitor] = useState(saved)
+  const [style, setStyle] = useState(gate.style)
+  const [doorScale, setDoorScale] = useState(gate.doorScale)
+  const [idleSize, setIdleSize] = useState(gate.idleSize)
   // A gate monitor that isn't connected now still shows, so the choice isn't lost unseen.
   const known = saved === 'primary' || monitors.some((m) => m.key === saved)
+  const patch: GatePatch = {
+    ...(monitor === saved ? {} : { monitor }),
+    ...(style === gate.style ? {} : { style }),
+    ...(doorScale === gate.doorScale ? {} : { doorScale }),
+    ...(idleSize === gate.idleSize ? {} : { idleSize }),
+  }
+  const door = style === 'door'
   return (
     <form
       className={styles.form}
       onSubmit={(e) => {
         e.preventDefault()
-        onSave(monitor)
+        onSave(patch)
       }}
     >
       <label className={styles.field}>
@@ -587,8 +611,52 @@ function GateForm({
       {monitors.length === 0 && (
         <p className={styles.muted}>The shell reports monitors when it runs.</p>
       )}
+      <label className={styles.field}>
+        Gate style
+        <select
+          value={style}
+          onChange={(e) => {
+            setStyle(e.currentTarget.value as GateStyle)
+          }}
+        >
+          {GATE_STYLE_CHOICES.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={styles.field}>
+        Gate size{' '}
+        <span className={styles.muted}>
+          {door ? `${String(Math.round(doorScale * 100))}%` : `${String(idleSize)} px`}
+        </span>
+        <input
+          type="range"
+          min={door ? 0.8 : 400}
+          max={door ? 1.2 : 900}
+          step={door ? 0.05 : 10}
+          value={door ? doorScale : idleSize}
+          onChange={(e) => {
+            const v = Number(e.currentTarget.value)
+            if (door) setDoorScale(Math.round(v * 100) / 100)
+            else setIdleSize(Math.round(v))
+          }}
+        />
+      </label>
+      {/* Until the shell and the scene page draw the door (#594, #595), which remove this line. */}
+      {door && (
+        <p className={styles.muted}>
+          The desktop draws the tower door once the next update builds it; until then it shows the
+          classic gate at its classic size.
+        </p>
+      )}
       <div>
-        <Button type="submit" variant="primary" disabled={saving || monitor === saved}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={saving || Object.keys(patch).length === 0}
+        >
           Save gate
         </Button>
       </div>
