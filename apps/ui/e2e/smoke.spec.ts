@@ -427,11 +427,12 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
 })
 
-// An orb's name plate (#586) at the scene's three scalings: each fixed state line shows whole in
-// the plate the shell's rect gives (LABEL_W, 104 px), and a longer one ends in an ellipsis inside
-// it, never past it. The real plate and its CSS, with the state line written into it.
+// An orb's name plate (#586) at three device scale factors: each fixed state line shows whole in
+// a 104 px plate (the page's LABEL_W, here from fallbackRects; layout.rs's test holds the shell's
+// rects to its own LABEL_W, the same 104), and a longer one ends in an ellipsis inside it, never
+// past it. The real plate and its CSS, with the state line written into it.
 for (const scale of [1, 1.25, 1.5]) {
-  test.describe(`at ${String(scale * 100)}%`, () => {
+  test.describe(`at device scale ${String(scale)}`, () => {
     test.use({ deviceScaleFactor: scale })
     test('an orb name plate shows each state line whole, a longer one cut inside it', async ({
       page,
@@ -439,6 +440,7 @@ for (const scale of [1, 1.25, 1.5]) {
       await page.goto('/scene.html')
       const plate = page.locator('[data-label]').first()
       await expect(plate).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
       const lines = [...Object.values(COMPACT_STATE_TEXT), 'Zorbulon says something far too long']
       const fit = await plate.evaluate((el, texts) => {
         const name = el.querySelector('span')
