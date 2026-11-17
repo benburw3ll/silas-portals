@@ -88,10 +88,13 @@ export const withSent = (block: string, text: string): string => `${block}\n[The
 /**
  * Chat memory as Claude gets it: each run of notes goes before the owner's message that followed
  * it, and the notes after the last turn come back as `sent`, for the message being answered.
+ * Each question starts with `stamp`, when it was sent (#637), as the message being answered
+ * starts with the time now.
  */
 export function withNotes(
   kept: readonly Kept[],
   clock: (at: Date) => string,
+  stamp: (at: Date) => string,
 ): { history: Remembered[]; sent: string | null } {
   const history: Remembered[] = []
   let notes: Kept[] = []
@@ -100,8 +103,13 @@ export function withNotes(
       notes.push(row)
       continue
     }
-    const block = row.role === 'user' ? sentBlock(notes, clock) : null
-    history.push({ role: row.role, text: block === null ? row.text : withSent(block, row.text) })
+    if (row.role === 'assistant') {
+      history.push({ role: row.role, text: row.text })
+    } else {
+      const block = sentBlock(notes, clock)
+      const said = block === null ? row.text : withSent(block, row.text)
+      history.push({ role: row.role, text: `${stamp(row.at)}\n${said}` })
+    }
     notes = []
   }
   return { history, sent: sentBlock(notes, clock) }

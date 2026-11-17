@@ -15,7 +15,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { FakeReply, FakeResponder } from '../src/ai/fake-client.ts'
 import { TOOL_ROUNDS } from '../src/assistant/loop.ts'
-import { NEEDS_SETUP } from '../src/assistant/prompt.ts'
+import { ChatMemory } from '../src/assistant/memory.ts'
+import { NEEDS_SETUP, sentStamp } from '../src/assistant/prompt.ts'
 import { startCore } from '../src/core.ts'
 import { tempHome, testApp, testConfig } from './helpers.ts'
 
@@ -83,6 +84,12 @@ const appWith = (respond: FakeResponder) => testApp({ plugins: [lights], respond
 const ask = (t: Awaited<ReturnType<typeof testApp>>, text: string) =>
   t.assistant.ask('hub', 'hub', text, new AbortController().signal)
 
+/** A question from today as chat memory gives it to Claude (#637): stamped with when it was sent. */
+const asked = (text: string): unknown =>
+  expect.stringMatching(
+    new RegExp(`^\\[\\w{3} \\w{3} \\d{1,2}, \\d{1,2}:\\d{2} [AP]M, today\\]\\n${text}$`),
+  )
+
 /** The tool results in one request's last message. */
 const resultsOf = (req: Anthropic.MessageCreateParamsNonStreaming | undefined) =>
   (req?.messages.at(-1)?.content as Anthropic.ToolResultBlockParam[] | undefined) ?? []
@@ -132,7 +139,7 @@ describe('model routing (#139)', () => {
     // Counted and remembered as one turn.
     await ask(t, 'thanks')
     expect(t.fakeAi.requests.at(-1)?.messages.slice(0, -1)).toEqual([
-      { role: 'user', content: 'which rooms are on' },
+      { role: 'user', content: asked('which rooms are on') },
       { role: 'assistant', content: 'The kitchen is on.' },
     ])
   })
@@ -463,7 +470,7 @@ describe('a turn that stops midway', () => {
     // The next turn's Claude sees what went through.
     await t.assistant.ask('telegram', '42', 'try again', new AbortController().signal)
     expect(t.fakeAi.requests.at(-1)?.messages.slice(0, -1)).toEqual([
-      { role: 'user', content: 'good night' },
+      { role: 'user', content: asked('good night') },
       { role: 'assistant', content: result.text },
     ])
 
@@ -567,6 +574,25 @@ describe('a turn that stops midway', () => {
 })
 
 describe('chat memory and limits', () => {
+  it('stamps each remembered question with when it was sent, today or an earlier day (#637)', async () => {
+    const t = await appWith(() => ({ text: 'Done.' }))
+    const before = new Date(Date.now() - 2 * 86_400_000)
+    await new ChatMemory(t.db).remember('hub', 'hub', 'log a walk', 'Logged.', 6, before)
+    await ask(t, 'anything today?')
+    await ask(t, 'thanks')
+    expect(sentStamp(before, new Date(), 'UTC')).toMatch(/, an earlier day\]$/)
+    expect(t.fakeAi.requests.at(-1)?.messages).toEqual([
+      { role: 'user', content: `${sentStamp(before, new Date(), 'UTC')}\nlog a walk` },
+      { role: 'assistant', content: 'Logged.' },
+      { role: 'user', content: asked('anything today\\?') },
+      { role: 'assistant', content: 'Done.' },
+      {
+        role: 'user',
+        content: expect.stringMatching(/^\[Now: [^\]]+, via the hub\]\nthanks$/) as unknown,
+      },
+    ])
+  })
+
   it('remembers the last N questions and answers of each chat, as text', async () => {
     const t = await appWith((params) => ({ text: `Answer ${String(params.messages.length)}` }))
     await t.assistant.store.update({ limits: { memoryTurns: 2 } })
@@ -574,9 +600,9 @@ describe('chat memory and limits', () => {
     await ask(t, 'four')
     const last = t.fakeAi.requests.at(-1)
     expect(last?.messages.slice(0, -1)).toEqual([
-      { role: 'user', content: 'two' },
+      { role: 'user', content: asked('two') },
       { role: 'assistant', content: 'Answer 3' },
-      { role: 'user', content: 'three' },
+      { role: 'user', content: asked('three') },
       { role: 'assistant', content: 'Answer 5' },
     ])
     // Telegram chats have memories of their own.

@@ -800,7 +800,8 @@ describe('Every kind the owner sends (#196)', () => {
     expect(asked[1]).toContain(
       String.raw`[Replying to this earlier message:]\n> Water the ferns?\n[The reply:]\nyes, that one`,
     )
-    expect(asked[1]).toMatch(/^"what is in the fridge\?" \| /)
+    // Stamped with when it was sent (#637).
+    expect(asked[1]).toMatch(/^"\[[^\]]+, today\]\\nwhat is in the fridge\?" \| /)
   })
 
   it('answers an edit with one line and does not run it; a live location gets none', async () => {

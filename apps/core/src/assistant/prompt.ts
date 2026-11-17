@@ -15,7 +15,7 @@ import {
 import { ownerSection } from '../ai/service.ts'
 import { mayOf, type MasterValues } from '../masters/masters.ts'
 import { toClaudeTool, toolName } from '../plugins/tools.ts'
-import { ago, clockTime } from '../time.ts'
+import { ago, clockTime, dayKey } from '../time.ts'
 import { withSent } from './notes.ts'
 import type { AssistantSettings, CoachTone } from './settings.ts'
 
@@ -83,6 +83,13 @@ export const COACH_RULES: readonly string[] = [
   "In a turn you start yourself, say less, and say nothing when there's nothing useful to say.",
 ]
 
+/**
+ * Chat memory keeps turns for days, so each earlier question starts with when it was sent and
+ * whether that was today (#637, `sentStamp`). Unstamped, an earlier day's "logged" and "ticked"
+ * read as today's. In the prompt whatever the settings.
+ */
+export const EARLIER_TURNS = `Each earlier message in this chat starts with when {owner} sent it, marked "today" or "an earlier day", and your answer after it is from that time too. Only today's messages count toward today's logs and lists: what a message from an earlier day says was logged, ticked or done happened that day, not today, so never report it as today's and never offer to log it again. Before saying something is already done or logged today, check with the portal's read tool.`
+
 /** Never claim what a tool didn't confirm: in the prompt whatever the settings. */
 export const NEVER_CLAIM = `Never claim an action happened unless its tool call succeeded, and report the verified result. If a tool fails, say so with its error. If no portal covers the request, say you can't do that.`
 
@@ -117,7 +124,8 @@ export const CORE_RULES: readonly string[] = [
   ...COACH_RULES,
   `{owner} won't name the portal. Tell from the meaning of the message which portal it is about, reading through typos and shorthand ("ligfhts" is lights, "wieght" is weight), and call that portal's tools right away. Don't ask which portal they mean.`,
   'One message can touch several portals ("lights off and log 20 minutes of reading"): call the tools for each.',
-  `For questions about {owner}'s data, call the portal's read tool for fresh data instead of answering from memory or earlier turns. Each message starts with the current date and time and the door it came through; work out date ranges from it ("this month" is the 1st of this month through today).`,
+  `For questions about {owner}'s data, call the portal's read tool for fresh data instead of answering from memory or earlier turns. The message you answer starts with the current date and time ("Now: …") and the door it came through; work out date ranges from it ("this month" is the 1st of this month through today).`,
+  EARLIER_TURNS,
   NEVER_CLAIM,
   `A portal marked "${NOT_ATTACHED}" has tools, just not on this message. If a request needs one of them, don't guess and don't answer from memory: say which portal it needs, and ask {owner} to say it again naming that portal.`,
   EXPLICIT_RULES,
@@ -392,10 +400,34 @@ export function claudeTools(
   })
 }
 
+const STAMP = {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+} as const
+
 /**
- * How each message reaches Claude: the owner's date and time, then the text (as in v0.1). A reply
- * first shows the earlier message it quotes, marked so it isn't read as the owner's words now.
- * An old message (#86, `sentAt`) also says when it was sent. What Silas sent since the last turn
+ * What an earlier question in chat memory starts with (#637): when it was sent, in the owner's
+ * time zone, and whether that is `now`'s day, such as "[Mon Nov 16, 9:40 PM, an earlier day]".
+ * Its answer carries no stamp: it was written at the same time, and a stamped answer would teach
+ * Claude to start its own replies with one.
+ */
+export function sentStamp(at: Date, now: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, ...STAMP }).formatToParts(at)
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? ''
+  const when = `${part('weekday')} ${part('month')} ${part('day')}, ${part('hour')}:${part('minute')} ${part('dayPeriod')}`
+  const day = dayKey(at, timeZone) === dayKey(now, timeZone) ? 'today' : 'an earlier day'
+  return `[${when}, ${day}]`
+}
+
+/**
+ * How each message reaches Claude: "Now:" and the owner's date and time, then the text (as in
+ * v0.1; earlier questions start with `sentStamp` instead, #637). A reply first shows the
+ * earlier message it quotes, marked so it isn't read as the owner's words now. An old message
+ * (#86, `sentAt`) also says when it was sent. What Silas sent since the last turn
  * (#208) comes before what the owner wrote, marked as Silas's and as data. The door it came
  * through (#144) is named beside the time, and never in the cached system prompt.
  */
@@ -417,7 +449,8 @@ export function userTurn(
   const full = (d: Date) =>
     d.toLocaleString('en-US', { timeZone, dateStyle: 'full', timeStyle: 'short' })
   const now =
-    `[${full(at)}${door === undefined ? '' : `, via ${door}`}]` + (spoken ? `\n${SPOKEN_LINE}` : '')
+    `[Now: ${full(at)}${door === undefined ? '' : `, via ${door}`}]` +
+    (spoken ? `\n${SPOKEN_LINE}` : '')
   const head =
     (sentAt === undefined
       ? now

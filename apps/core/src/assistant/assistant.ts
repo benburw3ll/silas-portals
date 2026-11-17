@@ -34,6 +34,7 @@ import {
   isAttached,
   lateNote,
   offeredTools,
+  sentStamp,
   toolGroups,
   userTurn,
   withStatuses,
@@ -431,6 +432,7 @@ export class Assistant {
     const { history, sent: noted } = withNotes(
       await this.#memory.recent(channel, chat, turns, at),
       (d) => clockTime(d, profile.timeZone, at),
+      (d) => sentStamp(d, at, profile.timeZone),
     )
     const touched = this.#host.registry.plugins.filter(
       (p) => picked.all || picked.ids.includes(p.manifest.id),
