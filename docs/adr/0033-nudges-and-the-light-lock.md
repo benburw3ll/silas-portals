@@ -2,6 +2,7 @@
 
 - Status: Accepted (2026-11-16, from the owner's request for the red light (O14) and issue #145)
 - Date: 2026-11-16
+- Amended by: [0037](0037-rules-from-a-portals-body.md) (Proposed: a lock rule made from a portal's body as a proposal, and two owner actions that re-time or switch off a lock nudge)
 - Deciders: Benny (owner: a goal missed by its time holds a room's lights red until it is done); the engine's shape drafted by Claude from #145 and the run's design
 
 ## Context
