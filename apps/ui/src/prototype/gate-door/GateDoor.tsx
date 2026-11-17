@@ -4,11 +4,18 @@
 // everything is cut to the three region shapes geometry.ts returns, as the shell would cut it.
 // All state is in the URL hash: frame, belt, state, hover, limit, guides, shot. Dev only.
 import { OrbGlyph, SCENE_LAYERS } from '@silas/ui'
-import { useCallback, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { MONITORS, workArea, type Rect } from '../geometry.ts'
 import { nextDue, PORTALS, summary, type DoorPortal, type Glance } from './data.ts'
 import s from './door.module.css'
-import { DOOR, placeDoor } from './geometry.ts'
+import { DOOR, placeDoor, type DoorScene } from './geometry.ts'
 import { Unrolled, type Strip } from './unroll.tsx'
 
 const STATES = ['idle', 'hover', 'body', 'offline'] as const
@@ -301,7 +308,15 @@ function Body({ portal }: { portal: DoorPortal }) {
   )
 }
 
-export function GateDoor() {
+/** What a page drawing its own rail on the door is given (slots-medium/, #583). */
+export interface DoorRail {
+  frame: keyof typeof MONITORS
+  workArea: Rect
+  scene: DoorScene
+  offline: boolean
+}
+
+export function GateDoor({ rail }: { rail?: (door: DoorRail) => ReactNode }) {
   const hash = useSyncExternalStore(onHash, () => `${location.hash}|${String(innerWidth)}`)
   const st = useMemo(() => parse(hash.split('|')[0] ?? ''), [hash])
   const [pointed, setPointed] = useState<number | null>(null)
@@ -365,7 +380,8 @@ export function GateDoor() {
           style={{ width: W, height: H, transform: `scale(${String(zoom)})` }}
         >
           <div className={s.taskbar} style={{ top: wa.y + wa.height, height: H - wa.height }} />
-          {scene.slots.map((r, i) => (
+          {rail?.({ frame: st.frame, workArea: wa, scene, offline })}
+          {(rail === undefined ? scene.slots : []).map((r, i) => (
             <div key={i} className={s.slot} style={place(r)}>
               <strong>{['Door camera', 'Meals', 'Weight'][i] ?? 'Empty slot'}</strong>
               <span>
