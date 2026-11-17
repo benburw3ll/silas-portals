@@ -8,7 +8,7 @@ import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Lever } from '@silas/ui'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { type Cluster, coreKey, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
+import { coreKey, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
 import { PortalOrb, PortalRow } from './PortalParts.tsx'
 import own from './PortalsPage.module.css'
@@ -28,6 +28,12 @@ export const SWITCHES = '/v1/plugins/switches'
 
 const FILTERS = ['All', 'On', 'Off', 'Needs you'] as const
 type Filter = (typeof FILTERS)[number]
+const ARROW_STEP: Readonly<Record<string, number>> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+}
 
 type Switch = PortalSwitches['plugins'][number]
 
@@ -70,9 +76,7 @@ export function PortalsPage() {
   // on the desktop.
   const saved = new Map((layout.data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
   const shelfOf = (p: Switch): Shelf =>
-    p.widget
-      ? (saved.get(p.id) ?? layout.data?.defaultClusters[p.id] ?? ('body' as Cluster))
-      : 'none'
+    p.widget ? (saved.get(p.id) ?? layout.data?.defaultClusters[p.id] ?? 'body') : 'none'
   const statuses = new Map((status.data?.portals ?? []).map((s) => [s.id, s.status]))
   const stateOf = (p: Switch) => portalState(p, statuses.get(p.id))
   const count: Record<Filter, number> = {
@@ -111,13 +115,29 @@ export function PortalsPage() {
           )}
         </div>
         <div className={own.tools}>
-          <span role="radiogroup" aria-label="Show" className={own.filter}>
+          <span
+            role="radiogroup"
+            aria-label="Show"
+            className={own.filter}
+            onKeyDown={(e) => {
+              // A radio group: one Tab stop, the arrows move the choice and the focus.
+              const step = Object.hasOwn(ARROW_STEP, e.key) ? ARROW_STEP[e.key] : undefined
+              if (step === undefined) return
+              e.preventDefault()
+              const next =
+                FILTERS[(FILTERS.indexOf(filter) + step + FILTERS.length) % FILTERS.length] ?? 'All'
+              setFilter(next)
+              const radios = e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')
+              radios[FILTERS.indexOf(next)]?.focus()
+            }}
+          >
             {FILTERS.map((f) => (
               <button
                 key={f}
                 type="button"
                 role="radio"
                 aria-checked={f === filter}
+                tabIndex={f === filter ? 0 : -1}
                 onClick={() => {
                   setFilter(f)
                 }}
@@ -152,7 +172,7 @@ export function PortalsPage() {
           Not saved: {save.error.message}
         </p>
       )}
-      {data !== undefined && shown.length === 0 && (
+      {portals.length > 0 && shown.length === 0 && (
         <p className={styles.muted}>No portal matches.</p>
       )}
       {rows ? (
@@ -217,7 +237,19 @@ export function PortalsPage() {
                         >
                           <PortalOrb glyph={p.glyph} state={state} size={72} />
                           <div className={own.plate}>
-                            <a className={own.name} href={href(p.id)}>
+                            {/* What PortalsCard said under the name, until the portal's page
+                                (#616) has it in its head. */}
+                            <a
+                              className={own.name}
+                              href={href(p.id)}
+                              title={[
+                                p.description,
+                                ...(p.devOnly ? ['Dev only.'] : []),
+                                ...(p.experimental === undefined
+                                  ? []
+                                  : [`Experimental: ${p.experimental}`]),
+                              ].join(' ')}
+                            >
                               {p.name}
                             </a>
                             <span

@@ -115,6 +115,25 @@ afterEach(() => {
   location.hash = ''
 })
 
+describe('the Portals page, compact rows', () => {
+  it('shows rows in a short window, and keeps them whatever the filter shows', async () => {
+    const tall = window.innerHeight
+    window.innerHeight = 600
+    try {
+      show()
+      const home = await screen.findByRole('region', { name: 'Home' })
+      // A row: the name and its word as the link, every word shown (Ready too).
+      expect(within(home).getByRole('link').textContent).toBe('Example LampReady')
+      fireEvent.click(screen.getByRole('radio', { name: /^Off/ }))
+      expect(
+        within(screen.getByRole('region', { name: 'Body' })).getByRole('link').textContent,
+      ).toBe('Example JarOff')
+    } finally {
+      window.innerHeight = tall
+    }
+  })
+})
+
 describe('the Portals page', () => {
   it('groups portals by cluster in the design’s order, leaving an empty shelf out', async () => {
     show()
