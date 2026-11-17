@@ -1,0 +1,790 @@
+/* Direction C, the corner orrery (dev prototype). The art's colours are the art tokens' values
+   (packages/ui/src/art/Art.module.css), kept local because those are scoped to the art's classes.
+   Motion: one layer, the field, an opacity pulse at 30 steps a second. */
+.page {
+  --or-iron: #18141d;
+  --or-iron-deep: #0c0a10;
+  --or-iron-edge: #2d2533;
+  --or-brass: #a8834a;
+  --or-brass-light: #dcb46a;
+  --or-brass-dark: #5e4725;
+  --or-gold: #ffd27a;
+  --or-ivory: #f6e9cd;
+  --or-violet: #9a5cff;
+  --or-violet-deep: #2a1050;
+  --or-ember: #ff5a36;
+  --or-good: var(--wb-tone-good, #34c759);
+  --or-warn: var(--wb-tone-warn, #ff9f0a);
+  --or-bad: var(--wb-tone-bad, #ff453a);
+  --or-quiet: #a7a0b4;
+
+  min-height: 100vh;
+  overflow: hidden;
+  color: var(--or-ivory);
+  font-family: var(--wb-font-ui, 'Segoe UI', system-ui, sans-serif);
+}
+
+/* A plain stand-in desktop: nothing of anyone's own. */
+.frame {
+  position: relative;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background:
+    radial-gradient(90% 70% at 78% 18%, #3a4257 0, transparent 70%),
+    radial-gradient(70% 60% at 20% 80%, #2b2238 0, transparent 70%), #171922;
+}
+
+.taskbar {
+  position: absolute;
+  inset-inline: 0;
+  background: #0d0e13;
+}
+
+.slot {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 0 20px;
+  border: 1px solid rgb(168 131 74 / 0.5);
+  border-radius: 10px;
+  background: rgb(18 14 24 / 0.86);
+  font-size: 14px;
+}
+
+.slot span {
+  color: rgb(255 255 255 / 0.66);
+}
+
+.guide {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 2px dashed rgb(255 255 255 / 0.22);
+  border-radius: 14px;
+  color: rgb(255 255 255 / 0.42);
+  font-size: 18px;
+}
+
+.guide[data-kind='stage'] {
+  align-items: start;
+  padding-top: 18px;
+  border-color: rgb(220 180 106 / 0.5);
+  background: rgb(23 25 34 / 0.92);
+  color: rgb(220 180 106 / 0.8);
+}
+
+.gate {
+  position: absolute;
+  inset: 0;
+}
+
+/* The inside's floor under the field: opaque, so the desktop never shows at the pulse's low end. */
+.backdrop {
+  position: absolute;
+  clip-path: circle(100% at 0 100%);
+  background: radial-gradient(circle at 0 100%, #24113f 0, #1b0d33 45%, #100a19 86%);
+}
+
+.fieldClip {
+  position: absolute;
+  overflow: hidden;
+}
+
+.fieldClip[data-dim='true'] {
+  filter: saturate(0.25) brightness(0.55);
+}
+
+.field,
+.fieldStill {
+  position: absolute;
+  inset: 0;
+}
+
+/* 6 s each way in 180 steps: 30 a second. */
+.field {
+  animation: breathe 6s steps(180) infinite alternate;
+}
+
+@keyframes breathe {
+  from {
+    opacity: 0.7;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.field img,
+.fieldStill img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+}
+
+/* The image's gear and red nodes at three o'clock would sit as a blur behind the controls: the
+   image fades out over the last third of the arc, where the drawn bolts carry on alone. */
+.field img,
+.fieldStill img {
+  mask-image: conic-gradient(from 0deg at 50% 50%, #000 0deg 54deg, rgb(0 0 0 / 0.12) 70deg 360deg);
+}
+
+.field svg,
+.fieldStill svg {
+  position: absolute;
+  inset: 0;
+}
+
+.bolt {
+  fill: none;
+  stroke: #f1d9ff;
+  stroke-linejoin: bevel;
+  opacity: 0.85;
+}
+
+.boltGlow {
+  fill: none;
+  stroke: #b25cff;
+  opacity: 0.75;
+}
+
+.decor {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.decor[data-dim='true'] {
+  filter: saturate(0.35) brightness(0.8);
+}
+
+.band,
+.groove,
+.brassShine,
+.brassLine,
+.brassEdge,
+.brassDim,
+.violetGlow,
+.tick {
+  fill: none;
+}
+
+.groove {
+  stroke: #07060a;
+}
+
+.brassLine {
+  stroke: var(--or-brass);
+}
+
+.brassEdge {
+  stroke: var(--or-brass-light);
+}
+
+.brassShine {
+  stroke: #f3d596;
+}
+
+.brassDim {
+  stroke: var(--or-brass-dark);
+}
+
+.violetGlow {
+  stroke: #b06cff;
+  opacity: 0.9;
+}
+
+.tick {
+  stroke: var(--or-brass);
+  stroke-width: 1.4;
+  opacity: 0.85;
+}
+
+.rivet {
+  fill: var(--or-brass);
+}
+
+.legend {
+  fill: var(--or-brass-light);
+  font: 600 13px var(--wb-font-ui, 'Segoe UI', sans-serif);
+  letter-spacing: 0.34em;
+}
+
+.spike {
+  fill: url('#or-brass');
+  stroke: #2a1f10;
+  stroke-width: 1;
+}
+
+.gem {
+  fill: url('#or-gem');
+  stroke: var(--or-brass-light);
+  stroke-width: 2;
+}
+
+.armShadow,
+.arm,
+.armLight,
+.orbitLit {
+  fill: none;
+}
+
+.armShadow {
+  stroke: #050407;
+  stroke-width: 8;
+}
+
+.arm {
+  stroke: var(--or-brass);
+  stroke-width: 4.5;
+}
+
+.armLight {
+  stroke: #f3d596;
+  stroke-width: 1.2;
+}
+
+.row[data-lit='true'] .arm {
+  stroke: var(--or-gold);
+}
+
+.orbitLit {
+  stroke: var(--or-gold);
+  stroke-width: 9;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px rgb(255 210 122 / 0.9));
+}
+
+.knuckle {
+  fill: var(--or-brass-light);
+  stroke: #2a1f10;
+  stroke-width: 1.2;
+}
+
+.socketOuter {
+  fill: #07060a;
+  stroke: var(--or-brass-dark);
+  stroke-width: 1.5;
+}
+
+.socket {
+  fill: #0e0b13;
+  stroke: var(--or-brass);
+  stroke-width: 3;
+}
+
+.row[data-lit='true'] .socket {
+  stroke: var(--or-gold);
+}
+
+.lamp {
+  stroke: #1a130a;
+  stroke-width: 1.2;
+}
+
+.lampHalo {
+  opacity: 0.32;
+}
+
+.lamp[data-tone='good'],
+.lampHalo[data-tone='good'] {
+  fill: var(--or-good);
+}
+
+.lamp[data-tone='warn'],
+.lampHalo[data-tone='warn'] {
+  fill: var(--or-warn);
+}
+
+.lamp[data-tone='bad'],
+.lampHalo[data-tone='bad'] {
+  fill: var(--or-bad);
+}
+
+.lamp[data-tone='neutral'],
+.lampHalo[data-tone='neutral'] {
+  fill: var(--or-quiet);
+}
+
+/* Silas at his bench, low in the corner. */
+.figure {
+  position: absolute;
+  pointer-events: none;
+}
+
+.figure[data-dim='true'] {
+  filter: saturate(0.2) brightness(0.6);
+}
+
+.figure text {
+  fill: var(--or-brass-light);
+  font-family: var(--wb-font-ui, 'Segoe UI', sans-serif);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* The lens: the gate's own ring as a bezel round dark glass. */
+.lens {
+  position: absolute;
+}
+
+.lensGlass {
+  position: absolute;
+  inset: 9%;
+  overflow: hidden;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #24143f 0, #120b1f 58%, #07050b 100%);
+  box-shadow: inset 0 0 40px 10px rgb(0 0 0 / 0.75);
+}
+
+.lensGlass img {
+  position: absolute;
+  inset: -4%;
+  width: 108%;
+  height: 108%;
+  opacity: 0.4;
+}
+
+.lens[data-offline='true'] .lensBezel,
+.lens[data-offline='true'] .lensGlass {
+  filter: saturate(0.3) brightness(0.75);
+}
+
+.lensBezel {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.lensBody {
+  position: absolute;
+  inset: 22% 19%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.lensEyebrow {
+  color: var(--or-brass-light);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.lensHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--or-brass-light);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.lensValue {
+  color: #fff;
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+.lensTitle {
+  color: #fff;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.15;
+}
+
+.lensWhen {
+  color: var(--or-gold);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.lensLine {
+  color: #fff;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.lensNote,
+.lensNext {
+  color: rgb(255 255 255 / 0.78);
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.lensNext {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(220 180 106 / 0.4);
+  color: var(--or-ivory);
+}
+
+.lensLook {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.lensLook[data-tone='warn'],
+.lensLine[data-tone='warn'] {
+  color: #ffc861;
+}
+
+.lensLook[data-tone='bad'],
+.lensLine[data-tone='bad'] {
+  color: #ff8a80;
+}
+
+.lensLook[data-tone='neutral'],
+.lensLine[data-tone='neutral'] {
+  color: #cfc8dc;
+}
+
+.graph {
+  display: block;
+}
+
+.graphArea {
+  fill: rgb(154 92 255 / 0.28);
+}
+
+.graphLine {
+  fill: none;
+  stroke: #c9a2ff;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.graphDot {
+  fill: var(--or-gold);
+  stroke: #1a130a;
+  stroke-width: 1.5;
+}
+
+.stillArt {
+  display: block;
+  width: 190px;
+  height: auto;
+  border: 1px solid var(--or-brass-dark);
+  border-radius: 10px;
+}
+
+/* The two controls: straight, large, fixed. The gold one is the one primary action. */
+.hubButton,
+.allButton {
+  position: absolute;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 0 18px;
+  border-radius: 10px;
+  font: 650 19px var(--wb-font-ui, 'Segoe UI', sans-serif);
+  cursor: pointer;
+}
+
+.hubButton {
+  border: 2px solid #6b4c16;
+  background: linear-gradient(#ffe7ae 0, #ffd27a 42%, #e2a94c 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    inset 0 -3px 0 rgb(120 80 20 / 0.45),
+    0 0 0 3px #0a080d,
+    0 6px 18px rgb(0 0 0 / 0.6);
+  color: #2a1a05;
+}
+
+.allButton {
+  border: 2px solid var(--or-brass);
+  background: linear-gradient(#2f2637 0, #1a151f 55%, #110d16 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 225 160 / 0.22),
+    0 0 0 3px #0a080d,
+    0 6px 18px rgb(0 0 0 / 0.6);
+  color: var(--or-ivory);
+}
+
+.hubButton:hover {
+  background: linear-gradient(#fff0c8 0, #ffdc93 42%, #eab55a 100%);
+}
+
+.allButton:hover {
+  border-color: var(--or-brass-light);
+}
+
+/* An orb: a 56 px button in its 72 px box; the border is the state ring. It never moves. */
+.orb {
+  position: absolute;
+  display: grid;
+  place-items: center;
+}
+
+.orbButton {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 3px solid var(--or-ivory);
+  border-radius: 50%;
+  background: #120b1f;
+  color: #fff;
+  cursor: pointer;
+}
+
+.orbButton img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.orbButton svg {
+  position: relative;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+}
+
+.orbButton[data-tone='warn'] {
+  border-color: var(--or-warn);
+}
+
+.orbButton[data-tone='bad'] {
+  border-color: var(--or-bad);
+}
+
+.orbButton[data-tone='neutral'] {
+  border-color: var(--or-quiet);
+}
+
+.orbButton[data-dim='true'] {
+  filter: saturate(0.2) brightness(0.7);
+}
+
+.orbButton[data-lit='true'],
+.orbButton:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 3px var(--or-gold),
+    0 0 14px 4px rgb(255 210 122 / 0.55);
+}
+
+.orbButton[aria-pressed='true'] {
+  border-color: var(--or-gold);
+}
+
+/* A name plate: blackened iron in a brass frame, riveted, on the end of its orb's arm. All of
+   it is drawn inside its rect: the window's region is that rect and nothing more. */
+.plate {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1px;
+  box-sizing: border-box;
+  padding: 0 14px 0 22px;
+  border: 2px solid var(--or-brass);
+  border-radius: 7px;
+  background:
+    radial-gradient(
+      circle at 9px 50%,
+      var(--or-brass-light) 0 2.6px,
+      #2a1f10 3.2px 4.2px,
+      transparent 4.6px
+    ),
+    radial-gradient(circle at calc(100% - 8px) 50%, var(--or-brass) 0 2px, transparent 2.6px),
+    linear-gradient(#2e2536 0, #1b1621 46%, #100c15 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 225 160 / 0.28),
+    inset 0 -2px 0 rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px #0a080d;
+  color: var(--or-ivory);
+  font-family: var(--wb-font-ui, 'Segoe UI', sans-serif);
+  text-align: start;
+  cursor: pointer;
+}
+
+.plate[data-lit='true'] {
+  border-color: var(--or-gold);
+}
+
+.plateName {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 21px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plate[data-lit='true'] .plateName {
+  color: var(--or-gold);
+}
+
+.plateState {
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.plateState[data-tone='warn'] {
+  color: #ffc861;
+}
+
+.plateState[data-tone='bad'] {
+  color: #ff8a80;
+}
+
+.plateState[data-tone='neutral'],
+.plateState[data-tone='good'] {
+  color: #cfc8dc;
+}
+
+/* A portal's body, opened in the quarter's inside (a stand-in for the real body's window). */
+.body {
+  position: absolute;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  box-sizing: border-box;
+  border: 2px solid var(--or-brass);
+  border-radius: 14px;
+  background: linear-gradient(#1d1627 0, #110d18 100%);
+  box-shadow:
+    0 0 0 4px #0a080d,
+    0 18px 50px rgb(0 0 0 / 0.7);
+}
+
+.body header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgb(168 131 74 / 0.45);
+  color: var(--or-brass-light);
+  font-size: 19px;
+}
+
+.bodyClose {
+  margin-left: auto;
+  padding: 8px 14px;
+  border: 1px solid var(--or-brass);
+  border-radius: 8px;
+  color: var(--or-ivory);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.bodyMain {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow: hidden;
+  padding: 20px 28px 8px;
+}
+
+.bodyMain > strong {
+  color: #fff;
+  font-size: 56px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.bodyMain > span {
+  color: rgb(255 255 255 / 0.72);
+  font-size: 16px;
+}
+
+.bodyGraph {
+  margin: 14px 0 6px;
+}
+
+.bodyGraph svg {
+  width: 100%;
+  height: 120px;
+}
+
+.bodyMain ul {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bodyMain li {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+  font-size: 16px;
+}
+
+.body footer {
+  padding: 12px 20px;
+  border-top: 1px solid rgb(168 131 74 / 0.3);
+  color: rgb(255 255 255 / 0.55);
+  font-size: 13px;
+}
+
+.toolbar {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 10px;
+  background: rgb(12 12 16 / 0.92);
+  color: #fff;
+  font-size: 13px;
+}
+
+.toolbar span {
+  display: flex;
+  gap: 10px;
+}
+
+.toolbar a {
+  color: #b9c4ff;
+}
+
+.toolbar a[aria-current='true'] {
+  color: var(--or-gold);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.toolbar small {
+  color: rgb(255 255 255 / 0.6);
+}
+
+.still .field {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field {
+    animation: none;
+  }
+}
