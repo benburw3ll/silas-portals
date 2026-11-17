@@ -3,7 +3,13 @@
 // belt) and each portal's free line view, GET /v1/portals/<id>/glance/line (its state). The
 // retained core.sceneChanged and core.glanceChanged say when to read again. No action is called
 // and no portal code runs here.
-import { COMPACT_STATE_TEXT, GLANCE_TONES, type GlanceTone } from '@silas/sdk'
+import {
+  COMPACT_STATE_TEXT,
+  GLANCE_SHAPES,
+  GLANCE_TONES,
+  type GlanceShape,
+  type GlanceTone,
+} from '@silas/sdk'
 import type { CoreClient, EventMessage } from '@silas/sdk/client'
 import { useConnection, useCore } from '@silas/sdk/react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -21,7 +27,13 @@ const Plugins = z.object({
       id: z.string(),
       name: z.string(),
       widget: z.boolean(),
-      scene: z.object({ glyph: z.string() }).optional(),
+      scene: z
+        .object({
+          glyph: z.string(),
+          // The views it declares (#595: the door's board shows one); an older core sends none.
+          glance: z.array(z.object({ id: z.string(), shape: z.enum(GLANCE_SHAPES) })).optional(),
+        })
+        .optional(),
     }),
   ),
 })
@@ -63,6 +75,8 @@ export interface Portal {
   name: string
   glyph: string
   state: PortalState
+  /** The glance views it declares, in its order. */
+  views: { id: string; shape: GlanceShape }[]
 }
 
 const LOADING: PortalState = { word: '', tone: 'neutral', off: false }
@@ -140,6 +154,7 @@ export function useSceneData(): SceneData {
     name: p.name,
     glyph: p.scene?.glyph ?? 'generic',
     state: stateOf(lines[i]?.data, online),
+    views: p.scene?.glance ?? [],
   }))
   const byId = new Map(portals.map((p) => [p.id, p]))
   const limit = scene.data?.scene.belt.limit ?? 6

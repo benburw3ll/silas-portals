@@ -1,11 +1,13 @@
 // The real scene page (apps/ui/src/scene/Scene.tsx) over a stand-in core, for page captures:
-// prototype.html?gate=live#style=classic&frame=landscape&belt=9. Dev only. The core answers the
+// prototype.html?gate=live#style=door&frame=landscape&belt=9&state=idle (or style=classic,
+// state=body or offline). Dev only. The core answers the
 // scene's own reads (the plugin list, the belt, each portal's glance) from the prototype's
 // synthetic portals (data.ts), and the rects are the shell's for the style asked for.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
-import { useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { MockCore } from '../../../../../packages/sdk/src/testing/mock-core.ts'
+import { doorRects } from '../../scene/door.ts'
 import { fallbackRects, Scene, type Rects } from '../../scene/Scene.tsx'
 import { MONITORS } from '../geometry.ts'
 import { PORTALS, type DoorPortal } from './data.ts'
@@ -55,7 +57,7 @@ function answers(p: DoorPortal): { line: object; view: string; glance: object } 
   return { line, view: g.kind, glance }
 }
 
-function standIn(belt: number, limit: number): CoreClient {
+function standIn(belt: number, limit: number): { client: CoreClient; mock: MockCore } {
   const mock = new MockCore()
   const portals = PORTALS.slice(0, Math.max(belt, 9))
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -90,12 +92,13 @@ function standIn(belt: number, limit: number): CoreClient {
     }
     return mock.fetch(input, init)
   }
-  return new CoreClient({
+  const client = new CoreClient({
     baseUrl: 'http://core.test',
     token: mock.token,
     fetch,
     WebSocket: mock.WebSocket,
   })
+  return { client, mock }
 }
 
 const onHash = (cb: () => void) => {
@@ -115,9 +118,19 @@ export function LiveScene() {
   const limit = Math.max(belt, Number(q.get('limit') ?? 0) || belt + 1)
   const mon = MONITORS[frame]
   const [W, H] = [Math.round(mon.width / mon.scale), Math.round(mon.height / mon.scale)]
-  const client = useMemo(() => standIn(belt, limit), [belt, limit])
+  const style = q.get('style') === 'classic' ? 'classic' : 'door'
+  // `state`: idle, body (the fourth portal's body open in the doorway) or offline.
+  const state = q.get('state') ?? 'idle'
+  const { client, mock } = useMemo(() => standIn(belt, limit), [belt, limit])
   const queryClient = useMemo(() => createQueryClient(), [])
-  const rects: Rects = useMemo(() => fallbackRects(W, H, belt), [W, H, belt])
+  const rects: Rects = useMemo(() => {
+    const r = style === 'classic' ? fallbackRects(W, H, belt) : doorRects(W, H, belt, limit)
+    const opened = PORTALS[3]?.id ?? null
+    return state === 'body' ? { ...r, focusOpen: opened, focusInRing: true } : r
+  }, [W, H, belt, limit, style, state])
+  useEffect(() => {
+    if (state === 'offline') mock.disconnect({ stayDown: true })
+  }, [mock, state])
   return (
     <div
       style={{
@@ -132,7 +145,7 @@ export function LiveScene() {
       data-live
     >
       <CoreProvider client={client} queryClient={queryClient}>
-        <Scene rects={rects} shell={shell} />
+        <Scene rects={rects} shell={shell} core={{ client, still: () => Promise.resolve(null) }} />
       </CoreProvider>
     </div>
   )

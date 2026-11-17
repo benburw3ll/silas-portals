@@ -5,7 +5,15 @@
 import { useCore } from '@silas/sdk/react'
 import { SCENE_FRAMES, useArtSlots, type ArtSlotProps } from '@silas/ui'
 import { useIsFetching } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
 import { useArrivals } from './arrival.ts'
 import { Collection } from './Collection.tsx'
 import { GLANCE_CHANGED, type Portal, SCENE_CHANGED, STATE_WORDS, useSceneData } from './data.ts'
@@ -14,7 +22,10 @@ import { useEntry } from './entry.ts'
 import { GlyphIcon } from './glyphs.tsx'
 import { NamePlate } from './Plate.tsx'
 import type { DoorRects } from './rects.ts'
-import { SlotRail, type Rect } from './slots/SlotRail.tsx'
+import { Door } from './Door.tsx'
+import { doorRects } from './door.ts'
+import { SlotRail, useOwnCore, type Rect } from './slots/SlotRail.tsx'
+import type { SlotCore } from './slots/useSlotViews.ts'
 import styles from './Scene.module.css'
 
 export type { Rect }
@@ -322,13 +333,28 @@ function Orb({
   )
 }
 
-/** The scene at the shell's rects, or placed by itself when there is no shell (`rects` null). */
-export function Scene({ rects: given, shell }: { rects: Rects | null; shell: SceneShell }) {
+/**
+ * The scene at the shell's rects, or placed by itself when there is no shell (`rects` null): the
+ * tower door then (#595), as the shell's default style. `core` is for tests; the page boots the
+ * window's own for the glance reads (the slots and the door's board).
+ */
+export function Scene({
+  rects: given,
+  shell,
+  core: givenCore,
+}: {
+  rects: Rects | null
+  shell: SceneShell
+  core?: SlotCore | undefined
+}) {
   const data = useSceneData()
   const rects = useMemo(
-    () => given ?? fallbackRects(innerWidth, innerHeight, data.limit),
-    [given, data.limit],
+    () => given ?? doorRects(innerWidth, innerHeight, data.belt.length, data.limit),
+    [given, data.belt.length, data.limit],
   )
+  const core = useOwnCore(givenCore)
+  // The door when the shell says so and sends its rects; anything else is the classic gate.
+  const door = rects.style === 'door' ? rects.door : undefined
   const reduced = useReducedMotion()
   const {
     'gate.background': Background,
@@ -420,87 +446,117 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
     : data.error === null
       ? null
       : STATE_WORDS.failing
+  const hubClick = () => {
+    giveWay()
+    onEntry()
+  }
+  const hubKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') giveWay()
+    onEntryKey(e)
+  }
+  const allClick = () => {
+    if (collection) closeCollection()
+    else setCollection(true)
+  }
+  const openOrb = (id: string) => {
+    giveWay()
+    open(id)
+  }
+  // The door (#595) never grows for a body: it opens inside the doorway at the shell's rect.
+  const gate =
+    door !== undefined ? (
+      <Door
+        rects={{ gate: rects.gate, door, orbs: rects.orbs, labels: rects.labels }}
+        data={data}
+        core={core}
+        open={rects.focusOpen}
+        inside={inside}
+        hover={hover}
+        reduced={reduced}
+        busy={busy}
+        glow={glow}
+        gateState={gateState}
+        onHover={setHover}
+        onOpen={openOrb}
+        hub={{ ref: controlRef, onClick: hubClick, onKeyDown: hubKey }}
+        all={{ ref: allPortals, expanded: collection, onClick: allClick }}
+      />
+    ) : null
   return (
     <>
-      <section
-        className={styles.gate}
-        style={place(ring)}
-        aria-label="The gate"
-        data-entered={inside}
-      >
-        {/* The scene's window is the work area, so its left and bottom are the wall's anchor. The
+      {gate}
+      {gate === null && (
+        <section
+          className={styles.gate}
+          style={place(ring)}
+          aria-label="The gate"
+          data-entered={inside}
+        >
+          {/* The scene's window is the work area, so its left and bottom are the wall's anchor. The
             wall is kept to the ring's circle (#595): in the rest of a label rect, beside its
             plate, the desktop shows, never a cut patch of the wall. The clip is the ring's
             border box; the wall is sized and placed from the box inside it, the gate's padding
             box, as before. */}
-        <div className={styles.wallClip}>
-          <div className={styles.wallBox}>
-            <Wall
-              glow={glow}
-              anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }}
-            />
+          <div className={styles.wallClip}>
+            <div className={styles.wallBox}>
+              <Wall
+                glow={glow}
+                anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }}
+              />
+            </div>
           </div>
-        </div>
-        <Background />
-        <Ring />
-        {/* Plain while the gate says offline or failing; hidden while a page or a body is inside. */}
-        {gateState === null && <Bench busy={busy} inside={inside} />}
-        {gateState !== null && (
-          <span className={styles.gateState} role="status" data-inside={inside}>
-            {gateState}
-          </span>
-        )}
-        <div className={styles.entry}>
-          <button
-            ref={controlRef}
-            type="button"
-            className={styles.entryButton}
-            onClick={() => {
-              giveWay()
-              onEntry()
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') giveWay()
-              onEntryKey(e)
-            }}
-          >
-            Open the hub
-          </button>
-          <button
-            ref={allPortals}
-            type="button"
-            className={styles.entryButton}
-            aria-expanded={collection}
-            onClick={() => {
-              if (collection) closeCollection()
-              else setCollection(true)
-            }}
-          >
-            All portals
-          </button>
-        </div>
-      </section>
-      {data.belt.map((p, i) => {
-        const box = rects.orbs[i]
-        if (box === undefined) return null
-        return (
-          <Orb
-            key={p.id}
-            portal={p}
-            box={box}
-            label={rects.labels?.[i]}
-            open={rects.focusOpen === p.id}
-            forward={hover === p.id}
-            reduced={reduced}
-            Sphere={Sphere}
-            onHover={setHover}
-            onOpen={() => {
-              giveWay()
-              open(p.id)
-            }}
-          />
-        )
-      })}
+          <Background />
+          <Ring />
+          {/* Plain while the gate says offline or failing; hidden while a page or a body is inside. */}
+          {gateState === null && <Bench busy={busy} inside={inside} />}
+          {gateState !== null && (
+            <span className={styles.gateState} role="status" data-inside={inside}>
+              {gateState}
+            </span>
+          )}
+          <div className={styles.entry}>
+            <button
+              ref={controlRef}
+              type="button"
+              className={styles.entryButton}
+              onClick={hubClick}
+              onKeyDown={hubKey}
+            >
+              Open the hub
+            </button>
+            <button
+              ref={allPortals}
+              type="button"
+              className={styles.entryButton}
+              aria-expanded={collection}
+              onClick={allClick}
+            >
+              All portals
+            </button>
+          </div>
+        </section>
+      )}
+      {gate === null &&
+        data.belt.map((p, i) => {
+          const box = rects.orbs[i]
+          if (box === undefined) return null
+          return (
+            <Orb
+              key={p.id}
+              portal={p}
+              box={box}
+              label={rects.labels?.[i]}
+              open={rects.focusOpen === p.id}
+              forward={hover === p.id}
+              reduced={reduced}
+              Sphere={Sphere}
+              onHover={setHover}
+              onOpen={() => {
+                openOrb(p.id)
+              }}
+            />
+          )
+        })}
       {/* The slots' frames, outside each slot's box: nothing is drawn over a view. */}
       {rects.slots.slice(0, data.slots.count).map((r, i) => (
         <div key={i} className={styles.artPlace} style={place(r)} aria-hidden="true">
@@ -508,6 +564,7 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         </div>
       ))}
       <SlotRail
+        core={core}
         rects={rects.slots}
         slots={data.slots}
         open={{ portal: rects.focusOpen, slot: rects.focusSlot ?? null }}

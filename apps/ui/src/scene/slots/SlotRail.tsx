@@ -31,8 +31,9 @@ export interface SlotOpen {
 export interface SlotRailProps {
   rects: Rect[]
   slots: { count: number; views: (SlotView | null)[] }
-  /** Tests give their own; the page boots one under the window's `scene` token. */
-  core?: SlotCore
+  /** Tests give their own; the scene page gives the one it booted (null while it boots); left
+   * out, the rail boots one under the window's `scene` token. */
+  core?: SlotCore | null | undefined
   /** What the shell says is open (its rects' `focusOpen` and `focusSlot`). */
   open?: SlotOpen
   /**
@@ -42,8 +43,9 @@ export interface SlotRailProps {
   onExpand?: (portal: string | null, slot: number) => void
 }
 
-/** The window's own core, booted once: a client and the still's bytes under the same token. */
-function useOwnCore(given: SlotCore | undefined): SlotCore | null {
+/** The window's own core, booted once: a client and the still's bytes under the same token. One
+ * given (a core, or null while the caller boots one) is used as it is, and nothing is booted. */
+export function useOwnCore(given: SlotCore | null | undefined): SlotCore | null {
   const [own, setOwn] = useState<SlotCore | null>(null)
   useEffect(() => {
     if (given !== undefined) return
@@ -71,7 +73,7 @@ function useOwnCore(given: SlotCore | undefined): SlotCore | null {
       client?.close()
     }
   }, [given])
-  return given ?? own
+  return given === undefined ? own : given
 }
 
 /** Whether the page runs in the app's window, where the shell opens a card's slot window. */

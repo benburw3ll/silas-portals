@@ -1,15 +1,30 @@
 // A core for the scene's tests (#390): MockCore answers only the profile and actions, so the
 // scene's three GET routes are stubbed here, with twenty invented portals, "Portal A" to
 // "Portal T" (C needs setup), and a belt of limit 6 whose order lists all twenty: the page itself
-// must keep to the limit.
+// must keep to the limit. The door's tests (#595) set another limit, rename a portal and give
+// each portal a line view of its own.
 import { CoreClient } from '@silas/sdk/client'
 import { MockCore } from '@silas/sdk/testing'
 
 export const IDS = Array.from({ length: 20 }, (_, i) => `portal-${String.fromCharCode(97 + i)}`)
 export const nameOf = (id: string) => `Portal ${id.slice(-1).toUpperCase()}`
 
-/** The client, and every request it made as "METHOD /path". */
-export function sceneCore(): { client: CoreClient; calls: string[] } {
+export interface SceneCoreOptions {
+  /** The belt's limit (6). */
+  limit?: number
+  /** Names in place of "Portal X", by id. */
+  names?: Record<string, string>
+  /** Each portal declares its line as a glance view, whose value names it. */
+  views?: boolean
+}
+
+/** The client, the mock behind it, and every request it made as "METHOD /path". */
+export function sceneCore(opts: SceneCoreOptions = {}): {
+  client: CoreClient
+  calls: string[]
+  mock: MockCore
+} {
+  const { limit = 6, names = {}, views = false } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -20,9 +35,12 @@ export function sceneCore(): { client: CoreClient; calls: string[] } {
         Response.json({
           plugins: IDS.map((id) => ({
             id,
-            name: nameOf(id),
+            name: names[id] ?? nameOf(id),
             widget: true,
-            scene: { glyph: id === 'portal-a' ? 'lamp' : 'generic', glance: [] },
+            scene: {
+              glyph: id === 'portal-a' ? 'lamp' : 'generic',
+              glance: views ? [{ id: 'line', shape: 'line' }] : [],
+            },
           })),
         }),
       )
@@ -30,7 +48,7 @@ export function sceneCore(): { client: CoreClient; calls: string[] } {
     if (url.pathname === '/v1/layout/scene') {
       return Promise.resolve(
         Response.json({
-          scene: { belt: { limit: 6, order: IDS }, slots: { count: 0, views: [] } },
+          scene: { belt: { limit, order: IDS }, slots: { count: 0, views: [] } },
         }),
       )
     }
@@ -44,7 +62,7 @@ export function sceneCore(): { client: CoreClient; calls: string[] } {
           state: line === 'portal-c' ? 'needs-setup' : 'ready',
           class: null,
           updatedAt: '2000-01-01T00:00:00.000Z',
-          payload: { value: '--', state: '', tone: 'neutral' },
+          payload: { value: views ? `${line} reading` : '--', state: '', tone: 'neutral' },
         }),
       )
     }
@@ -56,5 +74,5 @@ export function sceneCore(): { client: CoreClient; calls: string[] } {
     fetch,
     WebSocket: mock.WebSocket,
   })
-  return { client, calls }
+  return { client, calls, mock }
 }
