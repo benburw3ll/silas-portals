@@ -2,7 +2,7 @@
 // window may change is a running portal's nudge whose ladder has a lock step, and the time it may
 // move to is "HH:MM", taken by the want's own schema, outside the owner's and the nudge's quiet
 // hours (a lock never runs in them). Pure: each answers a plain problem, or the nudge.
-import { hasLockStep, isCheckIn, type MasterNudge, type PluginDef } from '@silas/sdk'
+import { hasLockStep, isCheckIn, ownerOf, type MasterNudge, type PluginDef } from '@silas/sdk'
 import type { z } from 'zod'
 import type { QuietHours } from '../alerts/delivery.ts'
 
@@ -18,7 +18,8 @@ export interface LockNudge {
 
 /** The running portal's nudge `name` with a lock step, or why there is none. */
 export function findLockNudge(plugins: readonly PluginDef[], name: string): LockNudge | string {
-  for (const plugin of plugins) {
+  // Only the portal whose id the name starts with: a nudge is always its own portal's.
+  for (const plugin of plugins.filter((p) => p.manifest.id === ownerOf(name))) {
     const nudge = plugin.manifest.master?.nudges?.find((n) => n.name === name)
     if (nudge === undefined) continue
     if (isCheckIn(nudge) || !hasLockStep(nudge)) return `"${name}" has no lock step`

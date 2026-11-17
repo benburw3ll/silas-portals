@@ -400,10 +400,14 @@ async function startLocked(
         plugins: () => registry.plugins,
         masters,
         quietHours: async () => (await nudgeSettings.get()).quietHours,
-        // The rooms of the portal the lock step calls (`hue.rooms` by default), read with no AI.
+        // The rooms of the portal the lock step calls (`hue.rooms` by default), read with no AI:
+        // only a read, and never one the owner set to Never.
         rooms: async () => {
-          const lights = ownerOf((await nudgeSettings.get()).lockAction)
-          const out = await plugins.call(`${lights}.rooms`, {}, { via: 'automation' })
+          const name = `${ownerOf((await nudgeSettings.get()).lockAction)}.rooms`
+          const read = plugins.action(name)
+          if (read === undefined || read.contract.mutates) return null
+          if ((await plugins.mayFor(name)) === 'never') return null
+          const out = await plugins.call(name, {}, { via: 'automation' })
           if (!out.ok) return null
           const { choices } = out.output as { choices?: { id: string }[] }
           return choices?.map((c) => c.id) ?? null

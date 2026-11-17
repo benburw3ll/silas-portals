@@ -92,6 +92,8 @@ describe('a nudge proposal', () => {
       ['portal', () => (t.world.plugins = []), rule],
       ['lock', () => undefined, { ...rule, nudge: PLAIN_NUDGE }],
       ['quiet', () => undefined, { ...rule, time: '23:30' }],
+      ['quiet after midnight', () => undefined, { ...rule, time: '03:00' }],
+      ['quiet till its end', () => undefined, { ...rule, time: '06:59' }],
       ['own quiet', () => undefined, { ...rule, time: '12:15' }],
     ]
     for (const [what, change, payload] of cases) {
@@ -113,7 +115,16 @@ describe('a nudge proposal', () => {
     t.db.close()
   })
 
-  it('writes onto the values as they are when approved, keeping the rest', async () => {
+  it('takes a time at the end of either quiet hours', async () => {
+    const t = await setup()
+    for (const time of ['07:00', '13:00']) {
+      const row = await t.propose({ ...rule, time })
+      expect((await t.proposals.approve(row.id, 'hub')).state, time).toBe('approved')
+    }
+    t.db.close()
+  })
+
+  it('keeps a value the owner set after it was proposed', async () => {
     const t = await setup()
     const row = await t.propose(rule)
     // The owner set a share after it was proposed: the apply keeps it.

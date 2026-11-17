@@ -248,6 +248,10 @@ export class ProposalService {
     let outcome: { state: 'approved' | 'failed'; reason: string | null }
     try {
       if (def === undefined) throw new Error(`no applier for "${row.kind}"`)
+      // Its source is checked again: one taken off the allow-list since applies nothing.
+      if (def.takesFrom?.(row.from) === false) {
+        throw new Error(`core no longer takes a "${row.kind}" proposal from its source`)
+      }
       const payload = this.parse(row.kind, JSON.parse(row.payload) as unknown)
       const { reason } = await def.apply(payload, { proposal: row })
       outcome = { state: 'approved', reason }
