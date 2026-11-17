@@ -1,0 +1,1358 @@
+/* The hub's menu, direction A, "the ledger" (#582), dev only. Blackened iron and brass hairlines
+   from the tower door (the colours repeat gate-door/door.module.css), on a plain dark sheet.
+   Violet is kept for focus and "live" marks, gold for the one primary action of a page. The
+   builder draws with packages/ui's tokens; nothing here is a new token. */
+.hub {
+  --iron: #18141d;
+  --iron-edge: #2d2533;
+  --sheet: #121016;
+  --panel: #17131c;
+  --well: #0c0910;
+  --line: #2a2330;
+  --field: #3d3346;
+  --brass: #a8834a;
+  --brass-light: #dcb46a;
+  --violet: #b99aff;
+  --gold: #ffd27a;
+  --ink: #f3ebd9;
+  --ink-2: rgb(243 235 217 / 0.76);
+  --ink-3: rgb(243 235 217 / 0.6);
+  --hair: rgb(255 255 255 / 0.06);
+  /* The tiles' density follows the window's height: three steps. */
+  --tile-h: 76px;
+  --ring: 42px;
+  --cluster-gap: 14px 0 8px;
+  --body-end: 20px;
+  --pad: 24px;
+
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 14px/1.4 var(--wb-font-ui);
+}
+
+@media (height >= 860px) {
+  .hub {
+    --tile-h: 92px;
+    --ring: 46px;
+  }
+}
+
+@media (height <= 680px) {
+  .hub {
+    --tile-h: 60px;
+    --ring: 36px;
+    --cluster-gap: 8px 0 5px;
+    --body-end: 6px;
+  }
+}
+
+@media (width < 1000px) {
+  .hub {
+    --pad: 16px;
+  }
+}
+
+.hub *,
+.hub *::before,
+.hub *::after {
+  box-sizing: border-box;
+}
+
+.hub :focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+
+.hub a {
+  color: var(--ink);
+  text-decoration-color: rgb(220 180 106 / 0.6);
+  text-underline-offset: 3px;
+}
+
+.hub a:hover {
+  color: #fff;
+  text-decoration-color: var(--brass-light);
+}
+
+.hub code,
+.hub kbd {
+  color: var(--ink-3);
+  font: 13px var(--wb-font-number);
+}
+
+.num {
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The sidebar: blackened iron, a thin brass edge at the right. */
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--brass);
+  background: linear-gradient(180deg, #241d2c, #18131e 28%, #110d16);
+  box-shadow:
+    inset -2px 0 0 rgb(0 0 0 / 0.7),
+    1px 0 0 #000;
+}
+
+.brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: 56px;
+  padding: 0 16px;
+  border-bottom: 1px solid rgb(220 180 106 / 0.22);
+  font: 600 15px/1.2 var(--wb-font-ui);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.brand h1 {
+  margin: 0;
+  font: inherit;
+}
+
+.brand svg {
+  flex: none;
+}
+
+.nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 10px 9px;
+  overflow: hidden auto;
+}
+
+.nav a {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 11px;
+  align-items: center;
+  height: 44px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ink-2);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.nav a:hover {
+  background: rgb(255 255 255 / 0.05);
+  color: var(--ink);
+}
+
+/* The page you are on is a name plate from the door's shelf: iron, a brass edge, four screws. */
+.nav a[aria-current='page'] {
+  border-color: #8f703e;
+  background:
+    radial-gradient(circle at 5px 5px, var(--brass-light) 0 1.3px, transparent 2px),
+    radial-gradient(circle at calc(100% - 5px) 5px, var(--brass-light) 0 1.3px, transparent 2px),
+    radial-gradient(circle at 5px calc(100% - 5px), var(--brass-light) 0 1.3px, transparent 2px),
+    radial-gradient(
+      circle at calc(100% - 5px) calc(100% - 5px),
+      var(--brass-light) 0 1.3px,
+      transparent 2px
+    ),
+    linear-gradient(180deg, #2f2637, #1a141f);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    inset 0 0 0 1px rgb(0 0 0 / 0.55);
+  color: #fff;
+  font-weight: 600;
+}
+
+.nav a[aria-current='page'] svg {
+  color: var(--brass-light);
+}
+
+.nav svg {
+  flex: none;
+}
+
+.navCount {
+  min-width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--gold);
+  color: #1a1408;
+  font: 700 13px/22px var(--wb-font-number);
+  text-align: center;
+}
+
+.foot {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid rgb(220 180 106 / 0.22);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* A live mark: the one place, with focus, where violet shows. */
+.live {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ink-2);
+}
+
+.live::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--violet);
+  box-shadow: 0 0 8px rgb(150 90 255 / 0.9);
+  content: '';
+}
+
+.leave {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 36px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: 5px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.leave:hover {
+  border-color: var(--brass);
+  color: #fff;
+}
+
+.leave kbd {
+  margin-left: auto;
+}
+
+/* Under 900 px the sidebar is its icons: the names stay for screen readers and as tooltips. */
+@media (width < 900px) {
+  .hub {
+    grid-template-columns: 60px minmax(0, 1fr);
+  }
+
+  .navLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .brand,
+  .foot {
+    justify-content: center;
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .foot {
+    justify-items: center;
+  }
+
+  .nav a {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .navCount {
+    position: absolute;
+    top: 2px;
+    right: 1px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    line-height: 18px;
+  }
+
+  .leave {
+    justify-content: center;
+    width: 40px;
+    padding: 0;
+  }
+}
+
+/* The sheet: a page head that stays, and a body that scrolls under it. */
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: sheet / inline-size;
+}
+
+.pageHead {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 8px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+
+.pageTitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.pageHead h2,
+.band h2 {
+  margin: 0;
+  font: 600 22px/1.2 var(--wb-font-ui);
+}
+
+.sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.toolLabel {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px var(--pad) var(--body-end);
+  overflow: hidden auto;
+  scrollbar-color: #5d4729 transparent;
+  scrollbar-width: thin;
+}
+
+.body > .panel,
+.body > .cols,
+.body > .setup {
+  margin-top: 14px;
+}
+
+.muted,
+.empty {
+  margin: 4px 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.empty {
+  margin-top: 24px;
+  font-size: 14px;
+}
+
+/* Fields: dark wells with a plain edge. */
+.in,
+.search {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: 5px;
+  background: var(--well);
+  box-shadow: inset 0 1px 2px #000;
+  color: var(--ink);
+  color-scheme: dark;
+  font: 14px var(--wb-font-ui);
+}
+
+textarea.in {
+  width: 100%;
+  height: auto;
+  padding: 7px 10px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+select.in {
+  max-width: 100%;
+  padding-right: 6px;
+}
+
+.in[data-kind='number'] {
+  width: 76px;
+  font-family: var(--wb-font-number);
+  text-align: right;
+}
+
+.in[data-kind='time'] {
+  width: 76px;
+  font-family: var(--wb-font-number);
+  text-align: center;
+}
+
+.in[data-kind='text'] {
+  width: 220px;
+}
+
+.search {
+  width: 200px;
+}
+
+.search::placeholder,
+.in::placeholder {
+  color: var(--ink-3);
+}
+
+.grow {
+  flex: 1;
+}
+
+.unit {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.range {
+  width: 150px;
+  accent-color: var(--brass-light);
+}
+
+.btn {
+  flex: none;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--field);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #2c2434, #1e1825);
+  color: var(--ink);
+  font: 14px var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--brass);
+}
+
+.btn:disabled {
+  color: rgb(243 235 217 / 0.35);
+  cursor: default;
+}
+
+.btn[data-icon] {
+  padding: 0;
+  font-size: 16px;
+}
+
+/* The one gold action of a page, as "Open the hub" is on the door. */
+.btn[data-primary] {
+  height: 44px;
+  padding: 0 18px;
+  border-color: #8f6a2a;
+  background: linear-gradient(180deg, #ffe3a3, #f2bd55);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    0 1px 2px #000;
+  color: #1a1408;
+  font-weight: 600;
+}
+
+.btn[data-primary]:hover {
+  border-color: #fff1c9;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 10px;
+}
+
+/* One choice of a few. */
+.seg {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--field);
+  border-radius: 5px;
+  background: var(--well);
+}
+
+.seg button {
+  min-width: 44px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-2);
+  font: 14px var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.segCount {
+  margin-left: 2px;
+  color: var(--ink-3);
+  font: 400 13px var(--wb-font-number);
+}
+
+.seg button[aria-pressed='true'] .segCount {
+  color: inherit;
+}
+
+.seg button:hover {
+  color: #fff;
+}
+
+.seg button[aria-pressed='true'] {
+  background: linear-gradient(180deg, #4b3b22, #36291a);
+  box-shadow: inset 0 0 0 1px var(--brass);
+  color: #ffe9bb;
+  font-weight: 600;
+}
+
+/* The switch: a track that says On or Off, so colour is never the only sign. */
+.switch {
+  flex: none;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--ink-2);
+  font: 600 13px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 56px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--field);
+  border-radius: 13px;
+  background: var(--well);
+}
+
+.knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #a59cae, #6d6476);
+  box-shadow: 0 1px 2px #000;
+  transition: left 120ms ease-out;
+}
+
+.switch[aria-checked='true'] .track {
+  justify-content: flex-start;
+  border-color: #2f7a48;
+  background: #14301f;
+  color: #b9f2c6;
+}
+
+.switch[aria-checked='true'] .knob {
+  left: 32px;
+  background: linear-gradient(180deg, #9cf0ae, #4fc46c);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.switch[data-big] {
+  padding: 6px 0;
+  font-size: 15px;
+}
+
+.switch[data-big] .track {
+  width: 72px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 16px;
+}
+
+.switch[data-big] .knob {
+  width: 26px;
+  height: 26px;
+}
+
+.switch[data-big][aria-checked='true'] .knob {
+  left: 42px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knob {
+    transition: none;
+  }
+}
+
+/* The state word: a dot in the tone, the word beside it. */
+.state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--tone-text);
+  font: 600 13px/1.25 var(--wb-font-ui);
+  white-space: nowrap;
+}
+
+.state::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  content: '';
+}
+
+[data-tone='good'] {
+  --tone: var(--wb-tone-good);
+  --tone-text: var(--wb-tone-good-to);
+}
+
+[data-tone='warn'] {
+  --tone: var(--wb-tone-warn);
+  --tone-text: var(--wb-tone-warn-to);
+}
+
+[data-tone='bad'] {
+  --tone: var(--wb-tone-bad);
+  --tone-text: var(--wb-tone-bad-to);
+}
+
+/* "Live" is the violet of the door's field, not the blue of the glass family. */
+[data-tone='info'] {
+  --tone: #9b6bff;
+  --tone-text: #cdb6ff;
+}
+
+[data-tone='neutral'] {
+  --tone: rgb(243 235 217 / 0.45);
+  --tone-text: var(--ink-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent);
+  border-radius: 11px;
+  color: var(--tone-text);
+  font: 600 13px/1 var(--wb-font-ui);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+/* A glyph in its brass ring: the door's socket, small. The inner ring is the state's tone. */
+.ring {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--ring);
+  height: var(--ring);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 36%, #33264a, #0c0811 78%);
+  box-shadow:
+    inset 0 0 0 1.5px var(--brass-light),
+    inset 0 0 0 3.5px #5d4729,
+    inset 0 0 0 4.5px #000,
+    inset 0 0 0 6.5px var(--tone),
+    0 1px 2px rgb(0 0 0 / 0.7);
+  color: #fff;
+}
+
+.ring svg {
+  width: 46%;
+  height: 46%;
+}
+
+.ring[data-off] {
+  background: #0e0b12;
+  box-shadow:
+    inset 0 0 0 1.5px #6b604e,
+    inset 0 0 0 3.5px #2b2520,
+    inset 0 0 0 4.5px #000;
+  color: rgb(255 255 255 / 0.5);
+}
+
+/* The Portals page: cluster headings as thin brass rules, compact tiles under them. */
+.cluster {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: var(--cluster-gap);
+  color: var(--brass-light);
+  font: 600 13px/1.2 var(--wb-font-ui);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.cluster span {
+  margin-left: -6px;
+  color: var(--ink-3);
+  font-family: var(--wb-font-number);
+  letter-spacing: 0;
+}
+
+.cluster::after {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(168 131 74 / 0.75), rgb(168 131 74 / 0.08));
+  content: '';
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Tiles across, by the sheet's width (the window less the sidebar): 2, then 3 (the 960 and 1100
+   windows), 4, 5 (the 1440 window) and 6. */
+@container sheet (width >= 700px) {
+  .tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container sheet (width >= 980px) {
+  .tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container sheet (width >= 1200px) {
+  .tiles {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@container sheet (width >= 1500px) {
+  .tiles {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.tile {
+  position: relative;
+  height: var(--tile-h);
+  border: 1px solid var(--iron-edge);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #221b29, #19141f);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.tile:hover,
+.tile:focus-within {
+  border-color: var(--brass);
+  background: linear-gradient(180deg, #2a2132, #1d1724);
+}
+
+.tileLink {
+  display: grid;
+  grid-template-columns: var(--ring) minmax(0, 1fr) 56px;
+  gap: 2px 10px;
+  align-content: center;
+  align-items: center;
+  height: 100%;
+  padding: 0 10px;
+  border-radius: 5px;
+  text-decoration: none;
+}
+
+.tileLink .ring {
+  grid-row: 1 / span 3;
+}
+
+.tileDetail {
+  display: none;
+  grid-column: 2 / 4;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (height >= 860px) {
+  .tileDetail {
+    display: block;
+  }
+
+  .tile:not([data-off]) .switch {
+    top: calc(var(--tile-h) / 2 - 35px);
+  }
+}
+
+/* A long name takes a second line before it is ever cut. */
+.tileName {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 600 15px/1.25 var(--wb-font-ui);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.tileLink .state {
+  grid-column: 2 / 4;
+}
+
+/* The switch sits on the name's line, beside the link and never inside it. */
+.tile .switch {
+  position: absolute;
+  top: calc(var(--tile-h) / 2 - 27px);
+  right: 9px;
+}
+
+/* Off: dim, and still in its place. */
+.tile[data-off] {
+  border-style: dashed;
+  background: #141118;
+  box-shadow: none;
+}
+
+.tile[data-off] .tileName {
+  color: var(--ink-3);
+}
+
+/* One portal's page: a band of the door's shelf, then two columns of panels. */
+.band {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 14px var(--pad) 8px;
+  border-bottom: 1px solid #000;
+  background:
+    linear-gradient(180deg, #f0cf8a 0, #a8834a 2px, #5b4424 4px, transparent 5px),
+    linear-gradient(0deg, #6d5430 0, #6d5430 1px, transparent 1px),
+    linear-gradient(180deg, #2c2433, #1a151f 70%, #15111a);
+}
+
+.bandText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.band h2 {
+  font-size: 26px;
+}
+
+.crumb {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.crumb a {
+  color: var(--ink-2);
+}
+
+.crumb a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.crumb .back {
+  margin-right: 14px;
+  padding-right: 14px;
+  border-right: 1px solid var(--field);
+  min-height: 0;
+  line-height: 1.2;
+}
+
+.bandEnd {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 16px;
+  align-items: center;
+  justify-items: end;
+}
+
+.bandState {
+  display: grid;
+  gap: 2px;
+  justify-items: end;
+}
+
+/* The neighbours: the portal before and the one after, in the Portals page's order. */
+.bandLinks {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 18px;
+  font-size: 13px;
+}
+
+.bandLinks a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.bandLinks a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+@container sheet (width < 700px) {
+  .bandLinks,
+  .band .sub {
+    display: none;
+  }
+}
+
+.setup {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--wb-tone-warn) 55%, transparent);
+  border-radius: 6px;
+  background: rgb(255 159 10 / 0.07);
+}
+
+.setup[data-tone='bad'] {
+  border-color: color-mix(in srgb, var(--wb-tone-bad) 55%, transparent);
+  background: rgb(255 69 58 / 0.07);
+}
+
+.setup div {
+  display: grid;
+  gap: 2px;
+}
+
+.setup span {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+@container sheet (width >= 700px) {
+  .cols[data-early] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Three stacks in two columns: the third runs under both. */
+  .cols[data-early][data-cols='3'] > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@container sheet (width >= 860px) {
+  .cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cols[data-cols='3'] > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@container sheet (width >= 1100px) {
+  .cols[data-cols='3'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cols[data-cols='3'] > :last-child,
+  .cols[data-early][data-cols='3'] > :last-child {
+    grid-column: auto;
+  }
+}
+
+/* A quiet panel: a brass hairline on top, ledger lines between its rows. */
+.panel {
+  position: relative;
+  min-width: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  background: var(--panel);
+  container: panel / inline-size;
+}
+
+.panel::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--brass-light), var(--brass) 35%, rgb(168 131 74 / 0.3));
+  content: '';
+}
+
+.panelHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  margin-bottom: 2px;
+}
+
+.panelHead h3 {
+  margin: 0;
+  color: var(--brass-light);
+  font: 600 13px/1.2 var(--wb-font-ui);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.aside {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.aside a {
+  color: var(--ink-2);
+}
+
+.row,
+.field {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 5px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.panelHead + .row,
+.panelHead + .field,
+.panelHead + .plain > .row:first-child,
+.panelHead + .nudge > .row:first-child {
+  border-top-color: transparent;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+}
+
+.note {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.rowEnd {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* In a narrow panel a field goes under its label. */
+@container panel (width < 330px) {
+  .field {
+    flex-direction: column;
+    gap: 4px;
+    align-items: stretch;
+  }
+
+  .field .rowEnd {
+    align-self: flex-start;
+  }
+}
+
+.stack {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--hair);
+}
+
+.panelHead + .stack {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.inline {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.plain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bullets {
+  margin: 2px 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+}
+
+.bullets li {
+  padding: 3px 0;
+}
+
+.slotNo {
+  flex: none;
+  width: 22px;
+  color: var(--brass-light);
+  font: 600 15px var(--wb-font-number);
+  text-align: center;
+}
+
+/* A nudge: its line, then its lock on a line of its own, hung under it. */
+.nudge {
+  border-top: 1px solid var(--hair);
+}
+
+.nudge > .row {
+  border-top: 0;
+}
+
+.sub2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  margin: -2px 0 8px;
+  padding: 3px 0 3px 10px;
+  border-left: 2px solid rgb(168 131 74 / 0.5);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* A small padlock, drawn. */
+.lockMark {
+  position: relative;
+  flex: none;
+  width: 12px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: var(--brass-light);
+}
+
+.lockMark::before {
+  position: absolute;
+  bottom: 8px;
+  left: 2px;
+  width: 8px;
+  height: 7px;
+  border: 2px solid var(--brass-light);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  content: '';
+}
+
+/* The belt on the Desktop page: the door's shelf, with a plate under each socket. */
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px 0;
+  margin: 4px 0 2px;
+  padding: 14px 8px 10px;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, #f0cf8a 0, #a8834a 2px, #5b4424 5px, transparent 6px),
+    linear-gradient(0deg, #6d5430 0, #6d5430 2px, transparent 2px),
+    linear-gradient(180deg, #2c2433, #1a151f 28px, #120e17);
+  box-shadow: inset 0 0 0 1px #000;
+  list-style: none;
+}
+
+/* One row while ten sockets fit, else even tiers of five, as the door's shelf does. */
+@container panel (width >= 800px) {
+  .shelf {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+}
+
+.socket {
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  padding: 0 4px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+
+.well {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #1d1626, #050307 72%);
+  box-shadow:
+    inset 0 0 0 1.5px rgb(220 180 106 / 0.5),
+    inset 0 0 0 3.5px #3d2f1d,
+    inset 0 0 0 4.5px #000,
+    inset 0 6px 10px 4px rgb(0 0 0 / 0.85);
+}
+
+.plate {
+  width: 100%;
+  max-width: 108px;
+  padding: 4px 4px 5px;
+  overflow: hidden;
+  border: 1px solid #8f703e;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #2d2434, #17121c);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09);
+  color: var(--ink);
+  font: 600 13px/1.2 var(--wb-font-ui);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.socket:hover .plate {
+  border-color: var(--gold);
+}
+
+.socket[data-empty] .plate {
+  border-color: #3d3346;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th,
+.table td {
+  height: 32px;
+  padding: 0 8px 0 0;
+  border-top: 1px solid var(--hair);
+  font-weight: 400;
+  text-align: left;
+}
+
+.table thead th {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.table td:last-child,
+.table th:last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.table tr[data-off] td,
+.table tr[data-off] a {
+  color: var(--ink-3);
+}
+
+.table a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.pre {
+  max-height: 190px;
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--well);
+  color: var(--ink-2);
+  font:
+    13px/1.5 'Cascadia Mono',
+    Consolas,
+    ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+}
+
+.answer {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--brass);
+  background: var(--well);
+}
+
+.answer p {
+  margin: 0 0 4px;
+}
+
+.meter {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+
+.panelHead + .meter {
+  border-top: 0;
+}
+
+.meter > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.meter progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--brass-light);
+}
