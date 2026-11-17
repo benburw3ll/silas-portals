@@ -73,7 +73,7 @@ function fakeCore(failing: string | null = null) {
   const routes: Record<string, unknown> = {
     '/v1/plugins/switches': {
       plugins: [
-        portal('zorb-lamp', 'Example Lamp'),
+        { ...portal('zorb-lamp', 'Example Lamp'), experimental: 'It uses an invented API.' },
         portal('zorb-jar', 'Example Jar'),
         { ...portal('zorb-off', 'Example Off'), on: false, running: false },
       ],
@@ -181,6 +181,7 @@ describe('a portal’s page', () => {
     expect(screen.getByText('Example Lamp, an invented portal.')).toBeTruthy()
     expect(await screen.findByRole('group', { name: 'Set up' })).toBeTruthy()
     expect(screen.getByText('Pair the lamp.')).toBeTruthy()
+    expect(screen.getByText('Experimental: It uses an invented API.')).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Example Lamp portal' })).toBeTruthy()
     const article = screen.getByRole('article')
     const titles = within(article)
@@ -220,6 +221,10 @@ describe('a portal’s page', () => {
     })
     fireEvent.click(await screen.findByRole('switch', { name: 'Example Lamp check-in' }))
     await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(3)
+    })
+    fireEvent.click(screen.getByRole('switch', { name: 'Remember things about Example Lamp' }))
+    await waitFor(() => {
       expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
         { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { wants: { goal: 5 } } },
         {
@@ -232,6 +237,7 @@ describe('a portal’s page', () => {
           path: '/v1/masters/zorb-lamp',
           body: { nudges: { 'zorb-lamp.checkin': { on: true } } },
         },
+        { method: 'PATCH', path: '/v1/masters/zorb-lamp', body: { memory: true } },
       ])
     })
   })

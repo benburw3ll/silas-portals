@@ -181,6 +181,7 @@ describe('the Nudges card', () => {
     })
     // Chosen, but echo.say is Ask: the step is to make it Auto on its portal's page.
     expect(await within(row).findByText(/Voice off: make/)).toBeTruthy()
+    expect(within(row).getByRole('link').getAttribute('href')).toBe('#/portals/echo')
     expect(within(row).getByText('echo.say')).toBeTruthy()
     cleanup()
     show(true, { on: false, may: 'auto' })
@@ -250,6 +251,10 @@ describe('the Nudges card', () => {
     expect(within(other).getByText(/Starts at 07:30/)).toBeTruthy()
     // The card shows the lock action's `may` and never sets it.
     expect(screen.getByText(/is Ask now/)).toBeTruthy()
+    // The lock action's `may` is set on its portal's own page (#616).
+    expect(screen.getByRole('link', { name: /’s page$/ }).getAttribute('href')).toBe(
+      '#/portals/hue',
+    )
   })
 
   it('saves the global settings through PATCH /v1/nudges/settings', async () => {
