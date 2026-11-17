@@ -122,26 +122,30 @@ function leave() {
   })
 }
 
+/**
+ * The window's hash, once an old page's address (#/widgets, #/assistant) has taken its new page's,
+ * query and all; replacing it adds no history entry and fires no hashchange.
+ */
+function settledHash(): string {
+  const { redirect } = hubRoute(location.hash, PAGE_IDS)
+  if (redirect === null) return location.hash
+  history.replaceState(history.state, '', redirect)
+  return redirect
+}
+
 export function Hub({ scene = false }: { scene?: boolean }) {
-  const [hash, setHash] = useState(() => location.hash)
-  const route = hubRoute(hash, PAGE_IDS)
-  const page = route.page
+  const [hash, setHash] = useState(settledHash)
+  const page = hubRoute(hash, PAGE_IDS).page
   const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     const onHash = () => {
-      setHash(location.hash)
+      setHash(settledHash())
     }
     window.addEventListener('hashchange', onHash)
     return () => {
       window.removeEventListener('hashchange', onHash)
     }
   }, [])
-  // An old page's link (#/widgets, #/assistant) takes its new page's address, query and all.
-  useEffect(() => {
-    if (route.redirect === null) return
-    history.replaceState(history.state, '', route.redirect)
-    setHash(route.redirect)
-  }, [route.redirect])
   // On the hub screen: the focus starts on the navigation, and Escape anywhere leaves.
   useEffect(() => {
     if (!scene) return
