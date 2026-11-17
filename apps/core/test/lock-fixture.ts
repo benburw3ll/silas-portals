@@ -1,0 +1,81 @@
+// Synthetic portals for the lock rules (ADR-0037): one goal with a lock nudge and one without, a
+// stand-in for the lights portal's rooms, and a portal on the allow-list. Invented names only.
+import {
+  defineAction,
+  defineManifest,
+  defineMaster,
+  definePlugin,
+  implement,
+  SDK_API_VERSION,
+  type PluginDef,
+} from '@silas/sdk'
+import { z } from 'zod'
+
+const manifest = (id: string, extra: object = {}) =>
+  defineManifest({
+    id,
+    name: id === 'zorbgoal' ? 'Example Goal' : id,
+    version: '0.0.0',
+    description: 'A synthetic portal.',
+    apiVersion: SDK_API_VERSION,
+    ...extra,
+  })
+
+export const LOCK_NUDGE = 'zorbgoal.doneBy'
+export const PLAIN_NUDGE = 'zorbgoal.plain'
+
+/** "Example Goal": a time want its lock nudge starts at, with quiet hours of its own at noon. */
+export const goal: PluginDef = definePlugin({
+  manifest: manifest('zorbgoal', {
+    master: defineMaster({
+      wants: z.object({
+        doneBy: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+          .nullable()
+          .default(null)
+          .describe('Done by'),
+      }),
+      nudges: [
+        {
+          name: LOCK_NUDGE,
+          title: 'Example Goal',
+          description: 'test',
+          text: 'Example Goal time.',
+          startAt: { want: 'doneBy' },
+          ladder: [{ kind: 'lock', afterMinutes: 0 }],
+          window: 'untilQuiet',
+          quietHours: { from: '12:00', to: '13:00' },
+        },
+        {
+          name: PLAIN_NUDGE,
+          title: 'Example Plain',
+          description: 'test',
+          text: 'Example Plain time.',
+          startAt: { want: 'doneBy' },
+        },
+      ],
+    }),
+  }),
+})
+
+/** The lights portal's stand-in: "Example Room" is room "7". */
+export const lights: PluginDef = definePlugin({
+  manifest: manifest('hue'),
+  actions: [
+    implement(
+      defineAction({
+        name: 'hue.rooms',
+        description: 'test',
+        input: z.object({}),
+        output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
+        tool: false,
+      }),
+      () => ({ choices: [{ id: '7', label: 'Example Room' }] }),
+    ),
+  ],
+})
+
+/** A portal with the allow-listed id, naming both actions; `uses` can be swapped for a test. */
+export const scorePortal = (uses: string[] = ['nudges.setTime', 'nudges.switchOff']): PluginDef =>
+  definePlugin({ manifest: manifest('red-light', { uses }) })

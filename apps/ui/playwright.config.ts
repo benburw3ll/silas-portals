@@ -41,6 +41,7 @@ export default defineConfig({
       SILAS_SWITCH_SETTLE_MS: '600000',
     },
     reuseExistingServer: false,
-    timeout: 60_000,
+    // The UI build and core's boot together, on a CI runner that may be busy (scripts/dev.ts).
+    timeout: 120_000,
   },
 })

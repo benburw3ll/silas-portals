@@ -12,7 +12,7 @@ import { MasterStore } from './masters/masters.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
-import { automationKind, ruleKind } from './proposals/appliers.ts'
+import { automationKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
@@ -393,6 +393,26 @@ async function startLocked(
     proposals.register(
       'automation',
       automationKind({ engine: automations, mayFor: (a) => plugins.mayFor(a) }),
+    )
+    proposals.register(
+      'nudge',
+      nudgeKind({
+        plugins: () => registry.plugins,
+        masters,
+        quietHours: async () => (await nudgeSettings.get()).quietHours,
+        // The rooms of the portal the lock step calls (`hue.rooms` by default), read with no AI:
+        // only a read, and never one the owner set to Never.
+        rooms: async () => {
+          const name = `${ownerOf((await nudgeSettings.get()).lockAction)}.rooms`
+          const read = plugins.action(name)
+          if (read === undefined || read.contract.mutates) return null
+          if ((await plugins.mayFor(name)) === 'never') return null
+          const out = await plugins.call(name, {}, { via: 'automation' })
+          if (!out.ok) return null
+          const { choices } = out.output as { choices?: { id: string }[] }
+          return choices?.map((c) => c.id) ?? null
+        },
+      }),
     )
     await proposals.sweep()
     assistant = new Assistant({

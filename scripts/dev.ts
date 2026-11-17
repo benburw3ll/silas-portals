@@ -61,14 +61,15 @@ core.once('exit', (code) => {
 })
 
 // Wait for this core's core.json (not a stale one from an earlier run), so no window boots
-// before core can answer.
+// before core can answer. A minute: core boots in seconds, but CI's runners share one PC and a
+// busy one has taken more than 20 s.
 for (let i = 0; ; i++) {
   const info = await readFile(join(home, 'core.json'), 'utf8').then(
     (s) => JSON.parse(s) as { pid?: number },
     () => null,
   )
   if (info?.pid === core.pid) break
-  if (i > 200) throw new Error(`core did not write ${join(home, 'core.json')} within 20 s`)
+  if (i > 600) throw new Error(`core did not write ${join(home, 'core.json')} within 60 s`)
   await new Promise((resolve) => setTimeout(resolve, 100))
 }
 
