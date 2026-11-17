@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnsFor, PORTALS, shelfSpan, stateOf } from './data.ts'
+import { columnsFor, compactRows, MANY_PORTALS, PORTALS, shelfSpan, stateOf } from './data.ts'
 
 // The mockup's stand-in data is the brief's: fourteen synthetic portals in every state.
 describe('the workshop wall', () => {
@@ -17,6 +17,17 @@ describe('the workshop wall', () => {
     expect(columnsFor(1100 - 196 - 40)).toBe(5)
     expect(columnsFor(960 - 196 - 40)).toBe(5)
     expect(columnsFor(720 - 64 - 32)).toBe(4)
+  })
+
+  it('turns the shelves into compact rows under 700 px high or past 21 portals', () => {
+    expect(compactRows(960, 14)).toBe(false)
+    expect(compactRows(700, 21)).toBe(false)
+    expect(compactRows(699, 14)).toBe(true)
+    expect(compactRows(480, 14)).toBe(true)
+    expect(compactRows(960, 22)).toBe(true)
+    expect(MANY_PORTALS).toHaveLength(30)
+    expect(new Set(MANY_PORTALS.map((p) => p.id)).size).toBe(30)
+    expect(MANY_PORTALS.every((p) => p.id.startsWith('example-portal-'))).toBe(true)
   })
 
   it('makes a shelf as long as its portals, from two tiles up to the wall', () => {

@@ -70,6 +70,42 @@ export const PORTALS: readonly WallPortal[] = [
   portal('Calendar feed', 'frame', 'none', 'Reads a calendar for the day view.', 'ready', false),
 ]
 
+const SPARE_CLUSTERS: readonly Cluster[] = ['home', 'body', 'mind', 'none']
+const SPARE_GLYPHS = ['generic', 'bulb', 'jar', 'frame'] as const
+
+/**
+ * The wall with 30 portals (`#page=portals&many`): the fourteen and sixteen invented spares, every
+ * fifth one off, to show the compact rows a crowded wall turns into.
+ */
+export const MANY_PORTALS: readonly WallPortal[] = [
+  ...PORTALS,
+  ...Array.from({ length: 16 }, (_, i) =>
+    portal(
+      `Spare ${String(i + 1)}`,
+      SPARE_GLYPHS[i % SPARE_GLYPHS.length] ?? 'generic',
+      SPARE_CLUSTERS[i % SPARE_CLUSTERS.length] ?? 'none',
+      'An invented portal that fills the wall.',
+      'ready',
+      i % 5 !== 4,
+    ),
+  ),
+]
+
+/** The portals the page shows: the fourteen, or thirty with `many` in the hash. */
+export const portalsFor = (many: boolean): readonly WallPortal[] => (many ? MANY_PORTALS : PORTALS)
+
+/** Under this window height the Portals page shows compact rows instead of shelves of tiles. */
+export const ROWS_UNDER_HEIGHT = 700
+/** Past this many portals the Portals page shows compact rows instead of shelves of tiles. */
+export const ROWS_PAST_COUNT = 21
+
+/**
+ * Compact rows or tiles: rows when the window is too short for a shelf of tall tiles to show
+ * whole, or when there are more portals than three shelves of seven tiles hold.
+ */
+export const compactRows = (height: number, count: number): boolean =>
+  height < ROWS_UNDER_HEIGHT || count > ROWS_PAST_COUNT
+
 /** The portal the mockup opens by default: it has nudges and automations. */
 export const FOCUS = 'example-portal-journal'
 /** The portal that shows the setup step. */

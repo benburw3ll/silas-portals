@@ -1008,6 +1008,68 @@ textarea.input {
   margin-bottom: -8px;
 }
 
+/* A portal's row: the master list's row, and the Portals page's compact rows. */
+.row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 22px 8px 8px 22px;
+}
+
+.row:has(a[aria-current]) {
+  border-color: var(--w-brass-edge);
+  background: #2a2038;
+}
+
+.row a {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 40px;
+  padding: 2px 0 2px 4px;
+  border-radius: 20px 6px 6px 20px;
+  color: var(--w-ink);
+  text-decoration: none;
+}
+
+.row[data-off] a strong {
+  color: rgb(246 233 200 / 0.74);
+}
+
+.listText {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.listText strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.listText span {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Compact rows: each cluster's rows in columns of 264 px or more, under its shelf heading. */
+.rowShelves {
+  display: grid;
+  gap: 12px;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 4px 16px;
+}
+
 .portalHead {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1282,54 +1344,6 @@ textarea.input {
     font: 600 13px/1 var(--wb-font-ui);
     letter-spacing: 0.16em;
     text-transform: uppercase;
-  }
-
-  .list li {
-    display: flex;
-    align-items: center;
-    border: 1px solid transparent;
-    border-radius: 22px 8px 8px 22px;
-  }
-
-  .list li:has(a[aria-current]) {
-    border-color: var(--w-brass-edge);
-    background: #2a2038;
-  }
-
-  .list li a {
-    display: flex;
-    flex: 1;
-    gap: 10px;
-    align-items: center;
-    min-width: 0;
-    min-height: 40px;
-    padding: 2px 0 2px 4px;
-    border-radius: 20px 6px 6px 20px;
-    color: var(--w-ink);
-    text-decoration: none;
-  }
-
-  .list li[data-off] a strong {
-    color: rgb(246 233 200 / 0.74);
-  }
-
-  .listText {
-    display: grid;
-    min-width: 0;
-    line-height: 1.25;
-  }
-
-  .listText strong {
-    overflow: hidden;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .listText span {
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
   }
 
   .backAlone {

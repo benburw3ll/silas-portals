@@ -10,8 +10,9 @@ import {
   SLOT_CHOICES,
   stateOf,
   type May,
+  type WallPortal,
 } from './data.ts'
-import type { Switches } from './HubWall.tsx'
+import type { Switches, WallProps } from './HubWall.tsx'
 import { Choice, Field, Lever, LocalLever, Orb, Panel, Row, Select, toneVar } from './parts.tsx'
 import s from './wall.module.css'
 
@@ -25,49 +26,68 @@ const SECTIONS = [
   ['desktop', 'Desktop'],
 ] as const
 
-interface Props {
+interface Props extends WallProps {
   id: string
-  on: Switches
-  flip: (id: string, on: boolean) => void
 }
 
-function PortalList({ id, on, flip }: Props) {
+/**
+ * One portal as a row: orb, name, state word, lever. The master list's row, and the Portals page's
+ * compact rows (which always show the state word; the list shows only the words that need you).
+ */
+export function PortalRow(props: {
+  portal: WallPortal
+  more: string
+  on: Switches
+  flip: WallProps['flip']
+  current?: boolean
+  everyWord?: boolean
+}) {
+  const { portal: p, more, on, flip, current = false, everyWord = false } = props
+  const isOn = on[p.id] ?? p.on
+  const state = stateOf(p, isOn)
+  const word = everyWord || (state.word !== 'Ready' && state.word !== 'Off')
+  return (
+    <li className={s.row} data-off={!isOn || undefined}>
+      <a href={`#page=portal&id=${p.id}${more}`} aria-current={current ? 'true' : undefined}>
+        <Orb glyph={p.glyph} tone={state.tone} size={30} off={!isOn} />
+        <span className={s.listText}>
+          <strong>{p.name}</strong>
+          {word && <span style={{ color: toneVar(state.tone) }}>{state.word}</span>}
+        </span>
+      </a>
+      <Lever
+        label={p.name}
+        on={isOn}
+        onChange={(next) => {
+          flip(p.id, next)
+        }}
+      />
+    </li>
+  )
+}
+
+function PortalList({ id, portals, more, on, flip }: Props) {
   return (
     <nav className={s.list} aria-label="Portals">
-      <a className={s.back} href="#page=portals">
+      <a className={s.back} href={`#page=portals${more}`}>
         <span aria-hidden="true">‹</span> All portals
       </a>
       {CLUSTERS.map((c) => (
         <section key={c.id} aria-label={c.title}>
           <h2>{c.title}</h2>
           <ul>
-            {PORTALS.filter((p) => p.cluster === c.id).map((p) => {
-              const isOn = on[p.id] ?? p.on
-              const state = stateOf(p, isOn)
-              return (
-                <li key={p.id} data-off={!isOn || undefined}>
-                  <a
-                    href={`#page=portal&id=${p.id}`}
-                    aria-current={p.id === id ? 'true' : undefined}
-                  >
-                    <Orb glyph={p.glyph} tone={state.tone} size={30} off={!isOn} />
-                    <span className={s.listText}>
-                      <strong>{p.name}</strong>
-                      {state.word !== 'Ready' && state.word !== 'Off' && (
-                        <span style={{ color: toneVar(state.tone) }}>{state.word}</span>
-                      )}
-                    </span>
-                  </a>
-                  <Lever
-                    label={p.name}
-                    on={isOn}
-                    onChange={(next) => {
-                      flip(p.id, next)
-                    }}
-                  />
-                </li>
-              )
-            })}
+            {portals
+              .filter((p) => p.cluster === c.id)
+              .map((p) => (
+                <PortalRow
+                  key={p.id}
+                  portal={p}
+                  more={more}
+                  on={on}
+                  flip={flip}
+                  current={p.id === id}
+                />
+              ))}
           </ul>
         </section>
       ))}
@@ -75,8 +95,9 @@ function PortalList({ id, on, flip }: Props) {
   )
 }
 
-export function PortalPage({ id, on, flip }: Props) {
-  const p = PORTALS.find((x) => x.id === id) ?? PORTALS[0]
+export function PortalPage(props: Props) {
+  const { id, portals, more, on, flip } = props
+  const p = portals.find((x) => x.id === id) ?? PORTALS[0]
   if (p === undefined) return null
   const isOn = on[p.id] ?? p.on
   const state = stateOf(p, isOn)
@@ -84,9 +105,9 @@ export function PortalPage({ id, on, flip }: Props) {
   const cluster = CLUSTERS.find((c) => c.id === p.cluster)?.title ?? 'Home'
   return (
     <div className={s.masterDetail}>
-      <PortalList id={p.id} on={on} flip={flip} />
+      <PortalList {...props} id={p.id} />
       <article className={s.detail} aria-labelledby="portal-name">
-        <a className={`${s.back} ${s.backAlone}`} href="#page=portals">
+        <a className={`${s.back} ${s.backAlone}`} href={`#page=portals${more}`}>
           <span aria-hidden="true">‹</span> Portals
         </a>
         <header className={s.portalHead}>

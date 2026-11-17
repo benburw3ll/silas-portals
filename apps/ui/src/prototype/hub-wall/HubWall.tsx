@@ -2,10 +2,10 @@
 // rail of sockets down the left edge is the navigation; the pages are the wall behind it. Static:
 // the data is invented (data.ts), the switches keep local state, nothing calls core. The page is
 // in the hash: #page=portals|portal|desktop|automations|silas|usage|settings|system, and
-// #page=portal&id=<portal id> for one portal. Dev only.
+// #page=portal&id=<portal id> for one portal; `&many` shows thirty portals. Dev only.
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { DesktopPage } from './Desktop.tsx'
-import { FOCUS, PAGES, PORTALS, PROPOSALS, type PageId } from './data.ts'
+import { FOCUS, PAGES, PROPOSALS, portalsFor, type PageId, type WallPortal } from './data.ts'
 import { AutomationsPage, SettingsPage, SystemPage, UsagePage } from './Others.tsx'
 import { PageIcon } from './parts.tsx'
 import { PortalPage } from './Portal.tsx'
@@ -23,27 +23,44 @@ const onHash = (cb: () => void) => {
 interface Route {
   page: PageId
   portal: string | null
+  /** `many` in the hash: the wall with thirty portals, for the compact rows. */
+  many: boolean
 }
 
 function parse(hash: string): Route {
   const q = new URLSearchParams(hash.slice(1))
   const page = q.get('page')
+  const many = q.has('many')
   if (page === 'portal') {
     const id = q.get('id')
-    return { page: 'portals', portal: PORTALS.some((p) => p.id === id) ? id : FOCUS }
+    const known = portalsFor(many).some((p) => p.id === id)
+    return { page: 'portals', portal: known ? id : FOCUS, many }
   }
-  return { page: PAGES.find((p) => p.id === page)?.id ?? 'portals', portal: null }
+  return { page: PAGES.find((p) => p.id === page)?.id ?? 'portals', portal: null, many }
 }
 
 export type Switches = Record<string, boolean>
 
+/** What the Portals page and a portal's page share: the portals, their switches, the hash tail. */
+export interface WallProps {
+  portals: readonly WallPortal[]
+  /** Kept on every portal link, so the thirty-portal wall stays thirty: '' or '&many'. */
+  more: string
+  on: Switches
+  flip: (id: string, on: boolean) => void
+}
+
 export function HubWall() {
   const hash = useSyncExternalStore(onHash, () => location.hash)
   const route = useMemo(() => parse(hash), [hash])
-  const [on, setOn] = useState<Switches>(() => Object.fromEntries(PORTALS.map((p) => [p.id, p.on])))
+  const portals = portalsFor(route.many)
+  const more = route.many ? '&many' : ''
+  // Only the levers flipped on this page; every other portal reads its own starting state.
+  const [on, setOn] = useState<Switches>({})
   const flip = (id: string, next: boolean) => {
     setOn((was) => ({ ...was, [id]: next }))
   }
+  const shared = { portals, more, on, flip }
   return (
     <div className={s.hub} data-wb-family="glass">
       <aside className={s.rail}>
@@ -55,7 +72,7 @@ export function HubWall() {
           {PAGES.map((p) => (
             <a
               key={p.id}
-              href={`#page=${p.id}`}
+              href={`#page=${p.id}${more}`}
               title={p.label}
               aria-current={p.id === route.page ? 'page' : undefined}
             >
@@ -78,9 +95,9 @@ export function HubWall() {
       </aside>
       <main className={s.wall}>
         {route.portal !== null ? (
-          <PortalPage id={route.portal} on={on} flip={flip} />
+          <PortalPage id={route.portal} {...shared} />
         ) : route.page === 'portals' ? (
-          <PortalsPage on={on} flip={flip} />
+          <PortalsPage {...shared} />
         ) : route.page === 'desktop' ? (
           <DesktopPage />
         ) : route.page === 'automations' ? (
