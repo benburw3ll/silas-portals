@@ -1,15 +1,13 @@
 // The red-light score (#491), counted from the runs table and never judged. Pure functions over the
 // rows and the owner's days ("YYYY-MM-DD", already in the owner's time zone), so the tests pin
 // every rule with synthetic rows.
-import type { Bulb, Score } from '../contract.ts'
+import type { Bulb, RecordMeasure, Score } from '../contract.ts'
 
 export interface Run {
   day: string
-  portal: string
   startedAt: string | null
   outcome: 'dodged' | 'fixed' | 'gave_up' | null
   seconds: number | null
-  hinted: boolean
 }
 
 const DAY_MS = 86_400_000
@@ -42,13 +40,65 @@ export function bulbOf(rows: readonly Run[], day: string, today: string): Bulb {
   return mine.some((r) => r.outcome === 'dodged') ? 'warm' : 'grey'
 }
 
-/** The week from `monday`: Monday to Sunday, each with its bulb and its spark. */
+/** The week from `monday`: Monday to Sunday, each with its bulb. */
 export function bulbsOf(rows: readonly Run[], monday: string, today: string): Score['bulbs'] {
   return Array.from({ length: 7 }, (_, i) => {
     const day = addDays(monday, i)
-    const spark = rows.some((r) => r.day === day && r.outcome === 'fixed' && !r.hinted)
-    return { day, bulb: bulbOf(rows, day, today), spark }
+    return { day, bulb: bulbOf(rows, day, today) }
   })
+}
+
+/**
+ * What the record week is measured by (#588): the week with the most dodged lights. It only grows
+ * by meeting goals before their time; "most fixed" would grow by missing them. Change it here
+ * alone to measure the record another way.
+ */
+export const RECORD_MEASURE: RecordMeasure = 'dodged'
+
+/** A light red longer than this counts in `longRed`. */
+export const LONG_RED_SECONDS = 4 * 3600
+
+const smallest = (ns: readonly number[]): number | null =>
+  ns.length === 0 ? null : Math.min(...ns)
+
+/** The week with the most runs of `measure`, the earliest on a tie; null when no week has one. */
+export function recordWeekOf(
+  rows: readonly Run[],
+  measure: RecordMeasure = RECORD_MEASURE,
+): Score['recordWeek'] {
+  const counts = new Map<string, number>()
+  for (const r of rows) {
+    if (r.outcome === measure) counts.set(mondayOf(r.day), (counts.get(mondayOf(r.day)) ?? 0) + 1)
+  }
+  let best: Score['recordWeek'] = null
+  for (const [week, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
+    if (best === null || count > best.count) best = { week, measure, count }
+  }
+  return best
+}
+
+/**
+ * The all-time numbers (#588). `longRed` counts ended runs (fixed or given up) red over 4 hours:
+ * an open run counts once it ends, so the number only ever grows. The open light's time is the
+ * timer's.
+ */
+export function allTimeOf(
+  rows: readonly Run[],
+): Pick<
+  Score,
+  'fixedAllTime' | 'dodgedAllTime' | 'longRed' | 'fastestFixEverSeconds' | 'recordWeek'
+> {
+  const fixes = rows.filter((r) => r.outcome === 'fixed')
+  return {
+    fixedAllTime: fixes.length,
+    dodgedAllTime: rows.filter((r) => r.outcome === 'dodged').length,
+    longRed: rows.filter(
+      (r) =>
+        (r.outcome === 'fixed' || r.outcome === 'gave_up') && (r.seconds ?? 0) > LONG_RED_SECONDS,
+    ).length,
+    fastestFixEverSeconds: smallest(fixes.flatMap((r) => (r.seconds === null ? [] : [r.seconds]))),
+    recordWeek: recordWeekOf(rows),
+  }
 }
 
 /**
@@ -66,12 +116,22 @@ export function cleanWeeksOf(rows: readonly Run[], today: string): number {
   return clean
 }
 
-/** The week's numbers: everything in Score but `red`, `cleanWeeks` and `at`. */
+/** The week's numbers. */
 export function weekOf(
   rows: readonly Run[],
   monday: string,
   today: string,
-): Omit<Score, 'red' | 'cleanWeeks' | 'anyRuns' | 'at'> {
+): Pick<
+  Score,
+  | 'week'
+  | 'dodged'
+  | 'fixed'
+  | 'gaveUp'
+  | 'fastestFixSeconds'
+  | 'redMinutes'
+  | 'lastWeekRedMinutes'
+  | 'bulbs'
+> {
   const sunday = addDays(monday, 6)
   const week = rows.filter((r) => r.day >= monday && r.day <= sunday)
   const lastMonday = addDays(monday, -7)
@@ -82,7 +142,7 @@ export function weekOf(
     dodged: week.filter((r) => r.outcome === 'dodged').length,
     fixed: week.filter((r) => r.outcome === 'fixed').length,
     gaveUp: week.filter((r) => r.outcome === 'gave_up').length,
-    fastestFixSeconds: fixes.length === 0 ? null : Math.min(...fixes.map((r) => r.seconds ?? 0)),
+    fastestFixSeconds: smallest(fixes.map((r) => r.seconds ?? 0)),
     redMinutes: minutesOf(redSeconds(week)),
     lastWeekRedMinutes: minutesOf(redSeconds(last)),
     bulbs: bulbsOf(rows, monday, today),

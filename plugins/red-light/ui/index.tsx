@@ -1,10 +1,9 @@
-// Red Light's widget (#491): the score, the week's string of lights, and while a light is red the
-// timer and the puzzle. It never ends a lock and has no Not today: giving up lives in Telegram and
-// the hub. Portals appear only by glyph and title, never by name or goal.
+// Red Light's widget (#491, #588): while a light is red, the timer and the goals that turned it red;
+// then the score's panels, the week's string of lights, the next deadline's time, and the rules.
+// It never ends a lock and has no Not today: giving up lives in Telegram and the hub.
 import { CoreError } from '@silas/sdk/client'
-import { useAction, useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
+import { useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
-  Button,
   Card,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
@@ -16,34 +15,36 @@ import {
 } from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
-import { hint, score, updated, type Bulb, type Score } from '../contract.ts'
+import { score, updated, type Bulb, type Score } from '../contract.ts'
 import { duration, elapsedMinutes, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 
-/** Core's nudge list as a portal that listens to core's nudge events reads it (#145). */
+/** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
   nudges: z.array(
     z.object({
+      name: z.string(),
       portal: z.string(),
       glyph: z.string(),
       title: z.string(),
+      goal: z.string(),
       lock: z.boolean(),
       nextStart: z.iso.datetime({ offset: true }).nullable(),
     }),
   ),
 })
-type LockNudge = z.infer<typeof NudgeList>['nudges'][number]
+type Nudge = z.infer<typeof NudgeList>['nudges'][number]
 
-/** The nudges whose lock is on, or null while core has no list for this widget (404, offline). */
-function useLockNudges(): readonly LockNudge[] | null {
+/** Core's nudges, or null while core has no list for this widget (404, offline). */
+function useNudges(): readonly Nudge[] | null {
   const client = useCore()
-  const [list, setList] = useState<readonly LockNudge[] | null>(null)
+  const [list, setList] = useState<readonly Nudge[] | null>(null)
   useEffect(() => {
     let live = true
     const load = () => {
       client.request('GET', '/v1/nudges', NudgeList).then(
         (v) => {
-          if (live) setList(v.nudges.filter((n) => n.lock))
+          if (live) setList(v.nudges)
         },
         (err: unknown) => {
           // No list for this widget (no route yet, or refused): the timer only. A blip keeps the
@@ -81,10 +82,17 @@ function useNow(): Date {
 const SOON_MS = 30 * 60_000
 const DAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 const BULB_COLOUR: Record<Bulb, string> = {
-  warm: 'var(--wb-art-warm)',
+  // A global tone: `--wb-art-warm` lives only inside the art's own styles, so it drew nothing here.
+  warm: 'var(--wb-tone-good)',
   red: 'var(--wb-tone-bad)',
   grey: 'var(--wb-track)',
 }
+const MEASURE_WORD = { dodged: 'Dodged', fixed: 'Turned off' } as const
+const weekDay = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+})
 
 const fastest = (seconds: number | null) =>
   seconds === null
@@ -93,60 +101,70 @@ const fastest = (seconds: number | null) =>
       ? `${String(seconds)} s`
       : duration(Math.ceil(seconds / 60))
 
-const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0 }
+const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
+const heading: CSSProperties = {
+  color: 'var(--wb-text-secondary)',
+  fontSize: 12,
+  fontWeight: 600,
+  margin: '0 0 4px',
+}
 
-/** One portal by its glyph only, as the puzzle shows it. */
-const Glyph = ({ name }: { name: string }) => (
-  <span data-candidate="" style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex' }}>
-    <OrbGlyph name={name} size={24} />
-  </span>
-)
-
+/** The timer, and each goal that turned the light red by its portal's glyph, name and goal. */
 function RedCard({
   red,
   now,
-  candidates,
-  onHint,
-  hinting,
-  failed,
+  nudges,
 }: {
   red: NonNullable<Score['red']>
   now: Date
-  candidates: readonly LockNudge[] | null
-  onHint: () => void
-  hinting: boolean
-  failed: boolean
+  nudges: readonly Nudge[] | null
 }) {
-  // With one lock nudge on, or no list, there is nothing to guess: the timer only.
-  const guess = candidates !== null && candidates.length > 1
-  const revealed = (candidates ?? []).filter((c) => red.portals.includes(c.portal))
+  const goals = (nudges ?? []).filter((n) => red.nudges.includes(n.name))
   return (
     <Card title="A light is red" accent="bad" aside={duration(elapsedMinutes(red.since, now))}>
-      {guess && !red.hinted && (
-        <div style={row}>
-          {candidates.map((c) => (
-            <Glyph key={c.portal} name={c.glyph} />
-          ))}
-          {red.open && (
-            <Button variant="primary" onClick={onHint} disabled={hinting}>
-              Hint
-            </Button>
-          )}
-          {failed && <span style={muted}>The hint didn’t come. Try again.</span>}
-        </div>
-      )}
-      {guess && red.hinted && revealed.length > 0 && (
-        <div style={row} data-revealed="">
-          {revealed.map((c) => (
-            <span key={c.portal} style={row}>
-              <Glyph name={c.glyph} />
-              {c.title}
-            </span>
-          ))}
-        </div>
-      )}
+      {goals.map((n) => (
+        <p key={n.name} style={{ ...row, flexWrap: 'nowrap', margin: 0 }} data-goal="">
+          <span style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex', flex: 'none' }}>
+            <OrbGlyph name={n.glyph} size={20} />
+          </span>
+          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {n.title} · {n.goal}
+          </span>
+        </p>
+      ))}
     </Card>
+  )
+}
+
+/** The score's panels: this week against the record week, then the all-time counts. */
+function Panels({ s }: { s: Score }) {
+  const record = s.recordWeek
+  const measure = record?.measure ?? 'dodged'
+  return (
+    <div
+      style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}
+      aria-label="Score"
+    >
+      <Stat
+        label={`${MEASURE_WORD[measure]} this week`}
+        value={s[measure]}
+        sub={
+          record === null
+            ? 'no record week yet'
+            : `record ${String(record.count)}, week of ${weekDay.format(new Date(`${record.week}T00:00:00Z`))}`
+        }
+      />
+      <Stat
+        label="Red minutes"
+        value={s.redMinutes}
+        sub={`last week ${String(s.lastWeekRedMinutes)}`}
+      />
+      <Stat label="Turned off" value={s.fixedAllTime} sub="all time" />
+      <Stat label="Dodged" value={s.dodgedAllTime} sub="all time" />
+      <Stat label="Fastest fix" value={fastest(s.fastestFixEverSeconds)} sub="ever" />
+      <Stat label="Red over 4 h" value={s.longRed} sub="all time" />
+    </div>
   )
 }
 
@@ -154,25 +172,11 @@ function Week({ s }: { s: Score }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between' }} aria-label="This week">
       {s.bulbs.map((b, i) => (
-        <span
-          key={b.day}
-          style={{ display: 'grid', justifyItems: 'center', gap: 2, position: 'relative' }}
-          title={b.day}
-        >
+        <span key={b.day} style={{ display: 'grid', justifyItems: 'center', gap: 2 }} title={b.day}>
           <span
             data-bulb={b.bulb}
-            data-spark={b.spark ? '' : undefined}
             style={{ width: 14, height: 14, borderRadius: 7, background: BULB_COLOUR[b.bulb] }}
           />
-          {b.spark && (
-            <span
-              role="img"
-              aria-label="fixed without a hint"
-              style={{ position: 'absolute', top: -6, right: -6, color: 'var(--wb-text)' }}
-            >
-              ✦
-            </span>
-          )}
           <span style={muted}>{DAY_LETTERS[i]}</span>
         </span>
       ))}
@@ -182,10 +186,9 @@ function Week({ s }: { s: Score }) {
 
 export default function Widget() {
   const q = useQuery(score, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
-  const giveHint = useAction(hint, { invalidates: [score] })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
-  const lockNudges = useLockNudges()
+  const nudges = useNudges()
   const now = useNow()
   const s = q.data
   const empty = s !== undefined && !s.anyRuns && s.red === null
@@ -199,12 +202,9 @@ export default function Widget() {
       : empty
         ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
         : { value: line.value, tone: line.tone }
-  // The puzzle's candidates, one per portal; the next deadline's clock time, never its name.
-  const candidates =
-    lockNudges === null
-      ? null
-      : lockNudges.filter((n, i) => lockNudges.findIndex((m) => m.portal === n.portal) === i)
-  const next = (lockNudges ?? [])
+  // The next deadline of a nudge whose lock is on: its clock time, never its name.
+  const next = (nudges ?? [])
+    .filter((n) => n.lock)
     .map((n) => (n.nextStart === null ? NaN : Date.parse(n.nextStart)))
     .filter((t) => t > now.getTime())
     .sort((a, b) => a - b)[0]
@@ -230,18 +230,16 @@ export default function Widget() {
       }
     >
       {s !== undefined && (
-        <div style={{ display: 'grid', gap: 10 }}>
-          {s.red !== null && (
-            <RedCard
-              red={s.red}
-              now={now}
-              candidates={candidates}
-              onHint={() => {
-                giveHint.mutate({})
-              }}
-              hinting={giveHint.isPending}
-              failed={giveHint.isError}
-            />
+        <div style={{ display: 'grid', gap: 12 }}>
+          {s.red !== null && <RedCard red={s.red} now={now} nudges={nudges} />}
+          {!empty && (
+            <>
+              <Panels s={s} />
+              <Week s={s} />
+              <p style={muted}>
+                This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
+              </p>
+            </>
           )}
           {s.red === null && next !== undefined && (
             <p style={{ ...row, margin: 0 }} data-next="">
@@ -258,30 +256,12 @@ export default function Widget() {
               {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
             </p>
           )}
-          {!empty && <Numbers s={s} />}
+          <section aria-label="Rules" data-rules="">
+            <h3 style={heading}>Rules</h3>
+            <p style={muted}>Rules are made in the hub for now.</p>
+          </section>
         </div>
       )}
     </WidgetFrame>
-  )
-}
-
-/** The week's numbers, its string of lights and the clean weeks. */
-function Numbers({ s }: { s: Score }) {
-  return (
-    <>
-      <div style={{ ...row, justifyContent: 'space-between' }}>
-        <Stat label="Dodged" value={s.dodged} sub="this week" />
-        <Stat
-          label="Red minutes"
-          value={s.redMinutes}
-          sub={`last week ${String(s.lastWeekRedMinutes)}`}
-        />
-      </div>
-      <p style={muted}>
-        Fixed {s.fixed} · Gave up {s.gaveUp} · Fastest fix {fastest(s.fastestFixSeconds)}
-      </p>
-      <Week s={s} />
-      <p style={muted}>Clean weeks: {s.cleanWeeks}</p>
-    </>
   )
 }

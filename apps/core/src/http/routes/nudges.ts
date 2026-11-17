@@ -41,13 +41,16 @@ export interface NudgeView {
 
 /**
  * One nudge as a portal that listens to the nudge events sees it (the Red Light widget, #491):
- * its portal by glyph and display name, whether a lock is on, its next start. Nothing else.
+ * its portal by glyph and display name, the nudge's own title (its goal, #588), whether a lock is
+ * on, its next start. Nothing else.
  */
 export interface NudgeGlance {
   name: string
   portal: string
   glyph: string
   title: string
+  /** The nudge's own title from its portal's manifest, such as "Weigh in": shipped words only. */
+  goal: string
   lock: boolean
   nextStart: string | null
 }
@@ -162,11 +165,12 @@ export function nudgeRoutes(
     )
     if (!listening) return c.json({ error: 'forbidden', scope: ADMIN }, 403)
     const byId = new Map(plugins.map((p) => [p.manifest.id, p.manifest]))
-    const glance: NudgeGlance[] = (await nudgeViews(deps)).map((v) => ({
+    const glance: NudgeGlance[] = (await nudgeViews(deps)).map((v): NudgeGlance => ({
       name: v.name,
       portal: v.portal,
       glyph: byId.get(v.portal)?.scene?.glyph ?? 'generic',
       title: byId.get(v.portal)?.name ?? v.portal,
+      goal: v.title,
       lock: v.on && v.lock.on && v.lockStep,
       nextStart: v.nextStart,
     }))
