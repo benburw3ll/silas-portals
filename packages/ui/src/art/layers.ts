@@ -12,6 +12,8 @@ export const WALL_HEIGHT = 1.3
 export const FIGURE_WIDTH = 0.6
 /** An orb at its hover size: 72 logical px, brought forward 1.12 times. */
 export const ORB_BOX = 81
+/** The tower door's jambs (#595): 620 logical px tall under the crown at the door's full size. */
+export const DOOR_JAMB = 620
 
 export interface ImageLayer {
   src: string
@@ -37,6 +39,12 @@ export const SCENE_LAYERS = {
   wall: { src: '/scene/gate-wall.webp', width: 844, height: 1876, drawn: WALL_HEIGHT * RING_BOX },
   figure: { src: '/scene/figure.webp', width: 880, height: 745, drawn: FIGURE_WIDTH * RING_BOX },
   orb: { src: '/scene/orb-sphere.webp', width: 192, height: 192, drawn: ORB_BOX },
+  // Derived, not cut from a render (#595): the ring's lower half and the field's rim unrolled
+  // straight, baked once from gate-ring.webp and gate-field.webp by
+  // apps/ui/src/prototype/gate-door/bake-jambs.mjs. Four strips side by side (the ring's left and
+  // right, 185 px wide, then the field's, 317), each as long as twice a jamb (620 at the door's
+  // full size).
+  doorJambs: { src: '/scene/door-jambs.webp', width: 1004, height: 1240, drawn: DOOR_JAMB },
 } satisfies Record<string, ImageLayer>
 
 export const SCENE_FRAMES = {
