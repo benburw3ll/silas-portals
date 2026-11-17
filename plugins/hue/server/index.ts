@@ -271,13 +271,13 @@ export function huePlugin(opts: HueOptions = {}) {
       } else if (row === undefined) {
         const added = await ctx.db
           .insert(onSince)
-          .values({ room: id, name: g.name, since: now })
+          .values({ room: id, name: g.name, since: now, type: g.type })
           .onConflictDoNothing()
           .returning({ room: onSince.room })
         if (added.length > 0)
           ctx.emit(roomSwitched, { roomId: id, type: g.type, on: true, at: now })
-      } else if (row.name !== g.name) {
-        await ctx.db.update(onSince).set({ name: g.name }).where(eq(onSince.room, id))
+      } else if (row.name !== g.name || row.type !== g.type) {
+        await ctx.db.update(onSince).set({ name: g.name, type: g.type }).where(eq(onSince.room, id))
       }
     }
   }
