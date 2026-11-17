@@ -13,7 +13,7 @@ import {
   type PluginContext,
 } from '@silas/sdk'
 import { randomBytes } from 'node:crypto'
-import { active, rememberLine } from './habits.ts'
+import { active, checkedInOn, rememberLine } from './habits.ts'
 import { checkInMessage, decide, decisions } from './telegram.ts'
 
 /** The shortest gap between two of one habit's button check-ins: a double press sends one. */
@@ -79,6 +79,8 @@ export async function startButtonCheckIn(
   })
   // The inspiring line counts as shown only once the message went (#446).
   if (status === 'sent' && line !== null) await rememberLine(ctx, row, line)
+  // A check-in the owner opened with a button resolves the habit's cue too (#514).
+  if (status === 'sent') checkedInOn(ctx, row.id)
   ctx.log.info({ habit: row.id, status }, 'button check-in')
   return { habitId: row.id, status }
 }

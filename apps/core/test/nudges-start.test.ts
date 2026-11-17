@@ -3,6 +3,7 @@
 // switched on, and quiet hours and the budget hold it back. Synthetic portals, keys and times only.
 import {
   defineEvent,
+  EventId,
   defineManifest,
   defineMaster,
   definePlugin,
@@ -10,7 +11,7 @@ import {
   type MasterNudge,
 } from '@silas/sdk'
 import { eq } from 'drizzle-orm'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { nudgeOutcomes, nudges } from '../src/db/schema/core.ts'
 import { stepActionFits, type NudgeSettingsPatch } from '../src/nudges/settings.ts'
@@ -34,6 +35,11 @@ const ding = defineEvent({
   description: 'It dinged.',
   payload: z.object({}),
 })
+const pinged = defineEvent({
+  topic: 'zorbulon.pinged',
+  description: 'A subject was pinged.',
+  payload: z.object({ subject: EventId }),
+})
 const portal = (id: string, nudges: MasterNudge[], extra: object = {}) =>
   definePlugin({
     manifest: defineManifest({
@@ -44,7 +50,7 @@ const portal = (id: string, nudges: MasterNudge[], extra: object = {}) =>
       apiVersion: SDK_API_VERSION,
       master: defineMaster({ nudges, ...extra }),
     }),
-    ...(id === 'zorbulon' ? { events: [ding] } : {}),
+    ...(id === 'zorbulon' ? { events: [ding, pinged] } : {}),
     knows: { dailyLine: () => null },
   })
 const zorbulon = portal(
@@ -53,6 +59,8 @@ const zorbulon = portal(
     nudge('zorbulon.water', { resolveOn: { topic: ding.topic } }),
     // A day-long window: only its day's end can end it unsent.
     nudge('zorbulon.stand', { window: 1440 }),
+    // Resolved only for the subject its event names (#514).
+    nudge('zorbulon.ping', { resolveOn: { topic: pinged.topic, key: 'subject' } }),
   ],
   { learns: { memory: false, outcomes: ['zorbulon.stand'] } },
 )
@@ -157,6 +165,29 @@ describe('ctx.nudges.start', () => {
       .where(eq(nudgeOutcomes.name, 'zorbulon.stand'))
     expect(tracked).toMatchObject({ day: DAY, held: 'budget', outcome: null, steps: 0 })
     expect(sent(budget)).toHaveLength(1)
+  })
+
+  it('an event with resolveOn.key ends only the runs its field names', async () => {
+    const t = await setup()
+    await t.masters.update(zorbulon, { nudges: { 'zorbulon.ping': { on: true } } })
+    const { nudges: own } = ctxOf(t)
+    for (const key of ['zorb-a/09', 'zorb-a/14', 'zorb-ab/09', 'zorb-b']) {
+      expect(await own.start('zorbulon.ping', key)).toMatchObject({ started: true })
+    }
+    await t.nudges?.resolveBy(pinged.topic, { subject: 'zorb-a' })
+    await t.nudges?.resolveBy(pinged.topic, {})
+    const state = Object.fromEntries((await runs(t)).map((r) => [r.key, r.state]))
+    expect(state).toEqual({
+      'zorb-a/09': 'ended',
+      'zorb-a/14': 'ended',
+      'zorb-ab/09': 'open',
+      'zorb-b': 'open',
+    })
+    // Published on the bus, as the portal's code sends it.
+    t.bus.publish(pinged.topic, { subject: 'zorb-b' }, { retain: false })
+    await vi.waitFor(async () => {
+      expect((await runs(t)).find((r) => r.key === 'zorb-b')?.state).toBe('ended')
+    })
   })
 })
 

@@ -5,12 +5,22 @@
 // - Claude is called only to draft a habit's benefits once, and for a fresh take when asked or
 //   when the habit's switch is on (ai.ts). Check-ins themselves never call it.
 // Logs carry habit ids, counts and costs, never names.
-import { ActionError, definePlugin, implement, READY, type AiJsonReply } from '@silas/sdk'
+import {
+  ActionError,
+  defineJob,
+  definePlugin,
+  implement,
+  READY,
+  type AiJsonReply,
+  type PluginContext,
+} from '@silas/sdk'
 import type { z } from 'zod'
 import {
   addHabit,
   archiveHabit,
+  checkedIn,
   checkIn,
+  CUE_NUDGES,
   dashboard,
   draftBenefits,
   evidence,
@@ -34,7 +44,8 @@ import { automations } from './automations.ts'
 import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
 import { dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
-import { addDays, daysBetween } from './days.ts'
+import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
+import { addDays, daysBetween, minuteOfDay } from './days.ts'
 import {
   active,
   archive,
@@ -47,7 +58,9 @@ import {
   resolve,
   statusOf,
   toHabit,
+  checkedInOn,
   undoEntry,
+  type HabitRow,
   update,
 } from './habits.ts'
 import { importItems, itemsOf, reviewItem } from './evidence.ts'
@@ -60,6 +73,51 @@ const MAX_HISTORY_DAYS = 366
 
 export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
   const freshTimeoutMs = opts.freshTimeoutMs ?? FRESH_TIMEOUT_MS
+
+  // Each habit's hour counts for the usual hours (#514), read once an owner's day and kept in
+  // memory; a restart reads them again. The waking window is applied on every use, so a change
+  // of it counts at once.
+  const counted = new Map<string, { day: string; counts: HourCounts }>()
+  async function usualHoursOf(ctx: PluginContext, row: HabitRow, today: string) {
+    let kept = counted.get(row.id)
+    if (kept?.day !== today) {
+      const list = await entriesOf(ctx, row.id, addDays(today, -CUE_DAYS), addDays(today, -1))
+      kept = { day: today, counts: cueCounts(list, today, ctx.owner().timeZone) }
+      counted.set(row.id, kept)
+      ctx.log.info({ habit: row.id, entries: kept.counts.total }, 'usual hours counted')
+    }
+    return usualHours(kept.counts, row)
+  }
+
+  /**
+   * The `quit-that.cues` job, every 5 minutes: for each habit with its cue on, the nudge its
+   * ladder picks, for each usual hour whose cue is due. The engine keeps one run per key and owner
+   * day, so a second tick in the same quarter of an hour, a restart or a clock set back starts
+   * nothing more. The two ladders are two nudges, so a key this core already had a run for today
+   * is skipped too: switching the ladder inside the quarter of an hour starts no second cue.
+   */
+  const cued = new Set<string>()
+  async function startCues(ctx: PluginContext): Promise<void> {
+    const now = ctx.now()
+    const today = ctx.dayOf(now)
+    const minute = minuteOfDay(now, ctx.owner().timeZone)
+    for (const k of cued) if (!k.startsWith(`${today} `)) cued.delete(k)
+    for (const row of await active(ctx)) {
+      if (!row.cueBefore) continue
+      for (const hour of dueHours(await usualHoursOf(ctx, row, today), minute)) {
+        const key = cueKey(row.id, hour)
+        if (cued.has(`${today} ${key}`)) continue
+        const answer = await ctx.nudges.start(CUE_NUDGES[row.cueLadder], key)
+        // Off or unknown: nothing ran, so a later tick (the owner switched it on) may still start.
+        if (answer.started || answer.reason === 'running' || answer.reason === 'ended') {
+          cued.add(`${today} ${key}`)
+        }
+        if (answer.started) ctx.log.info({ habit: row.id, hour }, 'cue started')
+        else ctx.log.debug({ habit: row.id, hour, reason: answer.reason }, 'cue not started')
+      }
+    }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
@@ -83,6 +141,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         const checkInId = newCheckInId()
         // A line shown is remembered, so the next ones vary (#446); a fresh take would replace it.
         if (s.inspiration !== null && !row.freshAi) await rememberLine(ctx, row, s.inspiration.id)
+        checkedInOn(ctx, row.id)
         return { ...s, checkInId, freshAi: row.freshAi }
       }),
 
@@ -194,6 +253,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
             presets,
             limitBy,
             easingLine,
+            cueBefore,
+            cueLadder,
           },
           ctx,
         ) =>
@@ -209,6 +270,8 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
               ...(presets === undefined ? {} : { presets }),
               ...(limitBy === undefined ? {} : { limitBy }),
               ...(easingLine === undefined ? {} : { easingLine }),
+              ...(cueBefore === undefined ? {} : { cueBefore }),
+              ...(cueLadder === undefined ? {} : { cueLadder }),
             }),
           ),
       ),
@@ -287,6 +350,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
                 // The status already counted the streak; it is null (0 here) while measuring.
                 status: { ...status, streakDays: status.facts.streakDays ?? 0 },
                 last14: (await daysOf(ctx, row, from, today)).map((d) => d.had),
+                usualHours: await usualHoursOf(ctx, row, today),
               }
             }),
           ),
@@ -294,7 +358,19 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
         }
       }),
     ],
-    events: [updated, logged],
+    events: [updated, logged, checkedIn],
+    jobs: [
+      defineJob({
+        name: 'quit-that.cues',
+        description:
+          "Starts the cue a quarter of an hour before a habit's usual hours, for habits with it on.",
+        schedule: '*/5 * * * *',
+        // A missed cue is gone: one late is no help before the hour.
+        catchUp: false,
+        quiet: true,
+        run: startCues,
+      }),
+    ],
     alerts: [checkInPrompt],
     // Ships off, with no switch or habit picked (#512).
     automations,

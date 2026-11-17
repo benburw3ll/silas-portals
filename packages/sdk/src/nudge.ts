@@ -33,8 +33,11 @@ export interface MasterNudge {
   /**
    * The portal's own event that can resolve the nudge. With `want`, core then asks the master's
    * `met(want, day)` for the nudge's own day, so a coarse event resolves it only once it is met.
+   * With `key` (#514), the name of a field of the event's payload: the event then resolves only
+   * the runs that field names, those whose key is its value or starts with its value and a "/"
+   * (one subject's runs, such as "<habit id>/09"). Without it, the event resolves every open run.
    */
-  resolveOn?: { topic: string; want?: string }
+  resolveOn?: { topic: string; want?: string; key?: string }
   /**
    * How long after the start acting still counts, in minutes, or until quiet hours start. The
    * default is DEFAULT_WINDOW_MINUTES, and `untilQuiet` for a ladder with a lock step.
@@ -50,6 +53,19 @@ export interface MasterNudge {
 
 /** The longest key a start may give (`ctx.nudges.start`, #525). */
 export const MAX_NUDGE_KEY_CHARS = 64
+
+/** A `resolveOn.key`: the name of a field of the event's payload. */
+const PAYLOAD_FIELD = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/
+
+/**
+ * Whether the value of an event's `resolveOn.key` field names a run (#514): the run's key itself,
+ * or its subject, the part before the key's first "/". A value that isn't a non-empty string
+ * names no run.
+ */
+export function resolvesKey(runKey: string, value: unknown): boolean {
+  if (typeof value !== 'string' || value === '') return false
+  return runKey === value || runKey.startsWith(`${value}/`)
+}
 
 /**
  * What a start answers (#525). `held`: quiet hours or the budget hold its first step back, as
@@ -161,13 +177,20 @@ export function nudgeProblems(
     else if (kind !== 'time') say(`startAt names "${n.startAt.want}", not a time-of-day want`)
   }
   if (n.resolveOn !== undefined) {
-    const { topic, want } = n.resolveOn
+    const { topic, want, key } = n.resolveOn
     const mine = topic.startsWith(`${id}.`) && isNamedEvent(topic)
     if (!mine || (own.events !== undefined && !own.events.includes(topic))) {
       say(`resolveOn names "${topic}", not one of its own named events`)
     }
     if (want !== undefined && !own.wants.has(want)) {
       say(`resolveOn names "${want}", not one of its wants`)
+    }
+    if (key !== undefined && (typeof key !== 'string' || !PAYLOAD_FIELD.test(key))) {
+      say('resolveOn.key is the name of one field of the event')
+    }
+    // A timed run's key is its day, which no event's field names: it could never be resolved.
+    if (key !== undefined && n.startAt !== undefined) {
+      say('resolveOn.key is for started runs; a nudge with startAt has none')
     }
   }
   if (

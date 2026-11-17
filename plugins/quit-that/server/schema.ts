@@ -56,6 +56,12 @@ export const habits = sqliteTable('quit_that_habits', {
     .$type<string[]>()
     .notNull()
     .default(sql`'[]'`),
+  /** A cue before the habit's usual hours (#514); off by default. */
+  cueBefore: integer('cue_before', { mode: 'boolean' }).notNull().default(false),
+  /** How that cue comes: a message, or a light cue then the message. */
+  cueLadder: text('cue_ladder', { enum: ['message', 'cue'] })
+    .notNull()
+    .default('message'),
   createdAt: text('created_at').notNull(),
   archivedAt: text('archived_at'),
 })

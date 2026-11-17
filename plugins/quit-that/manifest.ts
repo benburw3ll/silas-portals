@@ -1,4 +1,17 @@
-import { defineManifest, defineMaster, SDK_API_VERSION } from '@silas/sdk'
+import { defineManifest, defineMaster, SDK_API_VERSION, type MasterNudge } from '@silas/sdk'
+
+/**
+ * The cue before a habit's usual hours (#514), started by the quit-that.cues job with the key
+ * "<habit id>/<hour>" and resolved by a check-in on that habit. A master's nudge has one ladder,
+ * so each ladder the habit's settings offer is its own nudge, both shipped off. The text names no
+ * habit.
+ */
+const before = {
+  description: "A cue a quarter of an hour before a habit's usual hours, ended by a check-in.",
+  text: 'Your usual time is coming up. A check-in first?',
+  resolveOn: { topic: 'quit-that.checkedIn', key: 'habitId' },
+  window: 60,
+} satisfies Partial<MasterNudge>
 
 export const manifest = defineManifest({
   id: 'quit-that',
@@ -13,7 +26,28 @@ export const manifest = defineManifest({
   // lists its sensors for the automation's setting, and reaches nothing else of Hue.
   listens: ['hue.buttonPressed'],
   uses: ['hue.sensors'],
-  // The portal master (ADR-0025): no goals or nudges; reads are auto and writes ask, until the
-  // owner says otherwise, so quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
-  master: defineMaster({}),
+  // The portal master (ADR-0025): no goals; the cue before the usual hours as two nudges that ship
+  // off (#514); reads are auto and writes ask, until the owner says otherwise, so
+  // quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
+  master: defineMaster({
+    nudges: [
+      {
+        name: 'quit-that.before',
+        title: 'Before the usual time',
+        ...before,
+        ladder: [{ kind: 'message', afterMinutes: 0 }],
+      },
+      {
+        name: 'quit-that.beforeCue',
+        title: 'Before the usual time, with a light',
+        ...before,
+        ladder: [
+          { kind: 'cue', afterMinutes: 0, strength: 'short' },
+          { kind: 'message', afterMinutes: 10 },
+        ],
+      },
+    ],
+    // Their outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.
+    learns: { memory: false, outcomes: ['quit-that.before', 'quit-that.beforeCue'] },
+  }),
 })
