@@ -512,9 +512,16 @@ fn apply_now(app: &AppHandle) {
         }
         // In the stage, or under a slot (#472): moved first, then capped in the new monitor's
         // pixels: a move across a scale change resizes the window by itself. Under a slot, the
-        // capped width then places it from the slot's left edge (#585).
+        // capped width places it from the slot's left edge (#585): the first move already uses
+        // the width it has, so on the same monitor the second one moves nothing.
         let r = geo::scene_physical(&m, &place.rect(&plan));
-        let _ = f.set_position(PhysicalPosition::new(r.x, r.y));
+        let work = geo::scene_work(&m);
+        let width = f.outer_size().map_or(0, |s| (s.width as i32).min(r.width));
+        let first = geo::scene_physical(
+            &m,
+            &place.rect_for(&plan, &work, f64::from(width) / m.scale),
+        );
+        let _ = f.set_position(PhysicalPosition::new(first.x, first.y));
         if let Ok(size) = f.outer_size() {
             let (w, h) = (
                 (size.width as i32).min(r.width),
@@ -522,9 +529,11 @@ fn apply_now(app: &AppHandle) {
             );
             let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
             if matches!(place, FocusPlace::Slot(_)) {
-                let at = place.rect_for(&plan, &geo::scene_work(&m), f64::from(w) / m.scale);
+                let at = place.rect_for(&plan, &work, f64::from(w) / m.scale);
                 let at = geo::scene_physical(&m, &at);
-                let _ = f.set_position(PhysicalPosition::new(at.x, at.y));
+                if (at.x, at.y) != (first.x, first.y) {
+                    let _ = f.set_position(PhysicalPosition::new(at.x, at.y));
+                }
             }
         }
     }
