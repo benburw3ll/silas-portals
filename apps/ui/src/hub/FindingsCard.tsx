@@ -1,4 +1,4 @@
-// The Findings card on the Settings page (#505): what the owner noted about the app, from the
+// The Findings card on the System page (#505, moved from Settings by #613): what the owner noted about the app, from the
 // finding hotkey or "Clunky:" in Telegram, newest first, each with its time, where from, its words
 // and a thumbnail of its capture that opens full size in the card. Delete removes the finding and
 // its capture. The export to a folder of the owner's is the CLI's (ADR-0013).

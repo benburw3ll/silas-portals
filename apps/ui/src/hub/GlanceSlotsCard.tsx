@@ -18,8 +18,8 @@ import {
   SlotsSaved,
   useCoreGet,
 } from './api.ts'
+import own from './DesktopPage.module.css'
 import styles from './Hub.module.css'
-import own from './WidgetsPage.module.css'
 
 const LAYOUT = '/v1/layout'
 /** The landscape slot's size, from the designer's layout: the preview draws at it. */

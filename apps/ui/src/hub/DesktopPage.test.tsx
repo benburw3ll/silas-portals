@@ -3,7 +3,7 @@ import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { WidgetsPage } from './WidgetsPage.tsx'
+import { DesktopPage } from './DesktopPage.tsx'
 
 /** A fake core with one synthetic widget portal; it keeps the compact setting it's sent. */
 function fakeCore() {
@@ -90,12 +90,12 @@ afterEach(() => {
   cleanup()
 })
 
-describe('the Widgets page, compact widgets', () => {
+describe('the Desktop page, compact widgets', () => {
   it('shows and saves the default and a widget’s override', async () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
-        <WidgetsPage />
+        <DesktopPage />
       </CoreProvider>,
     )
     const toggle = await screen.findByRole('switch', { name: 'Compact by default' })
@@ -128,12 +128,12 @@ describe('the Widgets page, compact widgets', () => {
   })
 })
 
-describe('the Widgets page, the desktop (#387)', () => {
+describe('the Desktop page, the desktop (#387)', () => {
   it('shows and saves the mode and the gate monitor', async () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
-        <WidgetsPage />
+        <DesktopPage />
       </CoreProvider>,
     )
     const group = await screen.findByRole('group', { name: 'Desktop mode' })
@@ -159,7 +159,7 @@ describe('the Widgets page, the desktop (#387)', () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
-        <WidgetsPage />
+        <DesktopPage />
       </CoreProvider>,
     )
     // The fake core's gate row has no style, as a core from before #593 sends: it reads as the door.
@@ -181,12 +181,12 @@ describe('the Widgets page, the desktop (#387)', () => {
   })
 })
 
-describe('the Widgets page, the belt (#390, #596)', () => {
+describe('the Desktop page, the belt (#390, #596)', () => {
   it('equips, unequips and grows the belt through its editor, and an off portal cannot be equipped', async () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
-        <WidgetsPage />
+        <DesktopPage />
       </CoreProvider>,
     )
     const rest = await screen.findByRole('list', { name: 'In the collection only' })

@@ -1,0 +1,66 @@
+/* The Desktop page's own layout (docs/design/v1-screens.md, section 7, "Desktop"): Mode, Dock and
+   the widget windows; the Gate; the Slots; the belt across the foot. Three columns from 1,280 px,
+   two from 900 px (the slots under the first two), one under it. */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.first,
+.second,
+.third {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* The cards' own spacing gives way to the board's gaps. */
+.board .first > *,
+.board .second > *,
+.board .third > * {
+  margin: 0;
+}
+
+.foot {
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .third,
+  .foot {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1280px) {
+  .board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .third {
+    grid-column: auto;
+  }
+}
+
+/* The dock's fields side by side, one column when narrow. */
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.fields > * {
+  flex: 1 1 140px;
+}
+
+/* A widget's compact choice: Default, On, Off side by side. */
+.choices {
+  display: flex;
+  gap: 4px;
+}

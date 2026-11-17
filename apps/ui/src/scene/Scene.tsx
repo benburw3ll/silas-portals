@@ -76,7 +76,7 @@ const COLLECTION_H = 644
 const REDUCED = '(prefers-reduced-motion: reduce)'
 export const HOVER_MS = 150
 /** The hub page the gate's entry and "Arrange in the hub" open. */
-const HUB_PAGE = 'widgets'
+const HUB_PAGE = 'portals'
 const ORB_SIZE = 72
 const ORB_GAP = 12
 

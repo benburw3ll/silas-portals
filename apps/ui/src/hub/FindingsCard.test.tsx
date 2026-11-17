@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Settings page's Findings card (#505) on a mock core, with invented findings: each with its
+// The System page's Findings card (#505) on a mock core, with invented findings: each with its
 // time, where from and words, a thumbnail that opens the capture, Delete, and the export line.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'

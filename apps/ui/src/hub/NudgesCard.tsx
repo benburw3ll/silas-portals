@@ -52,7 +52,7 @@ const colour = (t: string) => (/^#[0-9a-f]{6}$/i.test(t) ? t.toLowerCase() : und
 function MastersLink() {
   return (
     <a
-      href="#/assistant"
+      href="#/silas"
       onClick={(e) => {
         e.preventDefault()
         document
@@ -152,7 +152,7 @@ export function NudgesCard() {
       {switches.data !== undefined && lightsId !== undefined && !lightsOn && (
         <p className={styles.setup}>
           The {lights?.name ?? lightsId} portal is off, so the locks, their rooms and Release every
-          lock wait until it is on again (the Widgets page).
+          lock wait until it is on again (the Portals page).
         </p>
       )}
       {rooms.error !== null && (
@@ -219,7 +219,7 @@ function VoiceLine(props: { voice: Voice; saying: string | null }) {
   if (voice.portal?.on !== true) {
     return (
       <p className={styles.setup}>
-        Voice off: switch the {voice.portal?.name ?? voice.action} portal on (the Widgets page).
+        Voice off: switch the {voice.portal?.name ?? voice.action} portal on (the Portals page).
       </p>
     )
   }
