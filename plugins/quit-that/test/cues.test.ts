@@ -75,10 +75,10 @@ function setup() {
         return { started: true }
       },
     })
-  const call = async <I, O>(
+  const call = async <O>(
     contract: {
       name: string
-      input: { parse: (v: unknown) => I }
+      input: { parse: (v: unknown) => unknown }
       output: { parse: (v: unknown) => O }
     },
     input: unknown,
@@ -88,7 +88,7 @@ function setup() {
     const found = plugin.actions.find((a) => a.contract.name === contract.name)
     if (found === undefined) throw new Error(contract.name)
     const f = make(now)
-    const out = contract.output.parse(await found.run(contract.input.parse(input) as never, f.ctx))
+    const out = contract.output.parse(await found.run(contract.input.parse(input), f.ctx))
     return { out, emitted: f.emitted }
   }
   const tick = async (hhmm: string, plugin = instance) => {

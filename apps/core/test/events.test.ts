@@ -275,7 +275,7 @@ describe('the running core', () => {
       hue: ['hue.poll'],
       meal: ['meal.turn_day', 'meal.export'],
       physique: ['physique.export'],
-      'quit-that': [],
+      'quit-that': ['quit-that.cues'],
       ring: ['ring.poll'],
       usage: ['usage.refresh'],
       weight: ['weight.export'],
