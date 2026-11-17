@@ -8,6 +8,10 @@
   margin: 0;
 }
 
+.page > h1 {
+  font-size: 24px;
+}
+
 .head {
   display: flex;
   flex-wrap: wrap;
