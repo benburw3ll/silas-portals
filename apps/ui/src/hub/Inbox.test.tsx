@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+// The Inbox card with a kind's own buttons (#513): the quiet check's question shows Make it
+// easier, Pause it and Leave it in place of Approve, Edit and Decline, and a press sends its
+// choice. Synthetic proposals only.
+import { CoreClient } from '@silas/sdk/client'
+import { CoreProvider } from '@silas/sdk/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { InboxCard } from './Inbox.tsx'
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const checkin = {
+  id: 7,
+  kind: 'checkin',
+  portal: 'zorbulon',
+  from: 'silas',
+  title: 'You have not used Example Portal for 5 days',
+  why: 'Used on 12 of the last 28 days, none of the last 5.',
+  change: 'Make it easier: Silas asks what would help.',
+  payload: { portal: 'zorbulon', usedDays: 12, quietDays: 5 },
+  state: 'pending',
+  created: '2030-01-01T00:00:00.000Z',
+  expires: '2030-01-08T00:00:00.000Z',
+  decidedAt: null,
+  decidedWhere: null,
+  reason: null,
+  replaces: null,
+  buttons: [
+    { id: 'easier', text: 'Make it easier', settles: 'approved' },
+    { id: 'pause', text: 'Pause it', settles: 'approved' },
+    { id: 'leave', text: 'Leave it', settles: 'rejected' },
+  ],
+}
+
+afterEach(cleanup)
+
+describe('the Inbox card', () => {
+  it("shows a kind's own buttons, and a press sends its choice", async () => {
+    const sent: { path: string; body: string }[] = []
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+      if (init?.method === 'POST') {
+        sent.push({ path, body: typeof init.body === 'string' ? init.body : '' })
+        return Promise.resolve(
+          json({
+            proposal: { ...checkin, state: 'approved', reason: 'paused', buttons: undefined },
+          }),
+        )
+      }
+      return Promise.resolve(json({ pending: [checkin], history: [] }))
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CoreProvider client={new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })}>
+          <InboxCard name="Silas" now={Date.parse('2030-01-02T00:00:00.000Z')} />
+        </CoreProvider>
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('button', { name: 'Pause it' })
+    expect(screen.getByRole('button', { name: 'Make it easier' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Leave it' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Pause it' }))
+    await waitFor(() => {
+      expect(sent).toEqual([{ path: '/v1/proposals/7/approve', body: '{"choice":"pause"}' }])
+    })
+  })
+})

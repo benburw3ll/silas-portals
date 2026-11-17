@@ -94,6 +94,9 @@ export function createTelegram(deps: {
             return mode === 'on' ? chatId : null
           },
           log: deps.log,
+          // A portal's name for the quiet check's question (#513).
+          portalName: (id) =>
+            deps.host.registry.plugins.find((pl) => pl.manifest.id === id)?.manifest.name ?? id,
           ...now,
         })
   return new TelegramService({

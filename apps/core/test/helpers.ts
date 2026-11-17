@@ -41,7 +41,8 @@ import {
   AutomationEngine,
 } from '../src/automations/engine.ts'
 import { createApp } from '../src/http/app.ts'
-import { automationKind, ruleKind } from '../src/proposals/appliers.ts'
+import { QuietSwitch } from '../src/coach/quiet.ts'
+import { automationKind, checkinKind, ruleKind } from '../src/proposals/appliers.ts'
 import { ProposalService } from '../src/proposals/service.ts'
 import { registerRuleChange } from '../src/assistant/rule-change.ts'
 import { ConfirmService } from '../src/confirm/service.ts'
@@ -422,6 +423,7 @@ export async function testApp(
     await automations.start(delivery)
   }
   proposals.register('rule', ruleKind(assistantStore))
+  proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
   if (automations !== undefined) {
     proposals.register(
       'automation',
@@ -492,6 +494,7 @@ export async function testApp(
     audit: new CallAudit(db),
     ...(automations === undefined ? {} : { automations }),
     proposals,
+    quiet: new QuietSwitch(db),
     confirms,
     findings,
     // Every test plugin is on, as if the owner had switched each one on.

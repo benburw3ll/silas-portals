@@ -35,6 +35,8 @@ export const MAX_UNKNOWN_DAYS = 3
 const OWNER = 'coach'
 const KEY = 'quietCheck'
 const DAY_MS = 24 * 60 * 60_000
+/** A question within this long before a run means one was asked this night already. */
+const NIGHT_MS = 12 * 60 * 60_000
 
 /** The `checkin` payload: the portal's id and the counts the question is from. */
 export const CheckinPayload = z.strictObject({
@@ -139,6 +141,9 @@ export class QuietCheck {
    */
   async run(at: Date, signal?: AbortSignal): Promise<number | null> {
     if (!(await this.#deps.switch.get())) return null
+    // One a night, even when the job is run again by hand: any portal's question in the last
+    // 12 hours ends the night.
+    if (await this.#askedSince(null, new Date(at.getTime() - NIGHT_MS).toISOString())) return null
     const today = dayKey(at, this.#deps.timeZone())
     const days = Array.from({ length: LOOK_DAYS }, (_, i) => addDays(today, i - LOOK_DAYS))
     const since = new Date(at.getTime() - ASK_EVERY_DAYS * DAY_MS).toISOString()
@@ -188,15 +193,15 @@ export class QuietCheck {
     }
   }
 
-  /** Whether a `checkin` for the portal was filed since then, in any state. */
-  async #askedSince(portal: string, since: string): Promise<boolean> {
+  /** Whether a `checkin` for the portal (or any, for null) was filed since then, in any state. */
+  async #askedSince(portal: string | null, since: string): Promise<boolean> {
     const [row] = await this.#deps.db.orm
       .select({ id: proposals.id })
       .from(proposals)
       .where(
         and(
           eq(proposals.kind, CHECKIN_KIND),
-          eq(proposals.portal, portal),
+          ...(portal === null ? [] : [eq(proposals.portal, portal)]),
           gte(proposals.created, since),
         ),
       )
