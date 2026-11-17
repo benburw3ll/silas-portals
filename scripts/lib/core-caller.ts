@@ -23,6 +23,8 @@ const COMMENT = /^\s*(\/\/|\/\*\*|\*)/
 export const CORE_CALLER_ALLOWED: readonly RegExp[] = [
   // The route the shell's own process posts PC samples to (#510).
   /^apps\/core\/src\/http\/routes\/activity\.ts$/,
+  // The owner's own location shared over Telegram, handed to the presence portal (#509).
+  /^apps\/core\/src\/telegram\/location\.ts$/,
 ]
 
 /** Test files ship nowhere, so they may call as core; fixtures and helpers may not. */

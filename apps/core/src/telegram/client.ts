@@ -21,6 +21,8 @@ const From = z.object({ username: z.string().optional(), first_name: z.string().
 const opt = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
 /** A field whose content core doesn't read: only whether it is there. */
 const present = opt(z.unknown())
+/** A field core keeps only as `true`: whether it is there, its content dropped as it is read. */
+const flag = opt(z.unknown().transform(() => true as const))
 
 /** The earlier message a reply quotes: only its words are read. */
 const Quoted = z.object({ text: opt(z.string()), caption: opt(z.string()) })
@@ -42,6 +44,20 @@ export const TgVoice = z.object({
   file_size: opt(z.number()),
 })
 export type TgVoice = z.output<typeof TgVoice>
+
+/**
+ * A shared location (#509). Its fields go only to the presence portal's internal action, never to
+ * a log, the journal or chat memory (ADR-0036 decisions 6 and 7).
+ */
+export const TgLocation = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  /** How far off it may be, in metres. */
+  horizontal_accuracy: opt(z.number().min(0)),
+  /** Set on a live share, in seconds. */
+  live_period: opt(z.number()),
+})
+export type TgLocation = z.output<typeof TgLocation>
 
 export const TgMessage = z.object({
   message_id: z.number(),
@@ -69,10 +85,17 @@ export const TgMessage = z.object({
   contact: present,
   dice: present,
   document: present,
-  location: present,
+  /** A location (#509); null when it doesn't read as one, so it is still known to be there. */
+  location: opt(TgLocation.nullable().catch(null)),
   poll: present,
   sticker: present,
-  venue: present,
+  /** A venue: a place someone picked, not where the owner is; its fields are never kept. */
+  venue: flag,
+  /** A forwarded message: someone else's, so never the owner's own location (ADR-0036). */
+  forward_origin: flag,
+  forward_date: flag,
+  /** Sent through an inline bot: a result someone picked, not the owner's own location. */
+  via_bot: flag,
   video: present,
   video_note: present,
   /** A voice note (#212); null when it doesn't read as one, so it is still known to be there. */

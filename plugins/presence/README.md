@@ -35,6 +35,14 @@ A location the owner shares over Telegram reaches the portal only through `prese
 - **Home agrees.** Entering a place marked home sets home (`presence.arrived`), leaving it sets away at once (`presence.left`). The network check keeps running: whichever sees a change first sets it.
 - **No track.** Only the last fix is kept, in one row replaced each time, and the hourly prune deletes it a day after it was taken.
 
+**Over Telegram** (core's `apps/core/src/telegram/location.ts`): only the owner's own location from the owner's chat is handed on, a single share or a live one, not forwarded. A venue or a forwarded location is not where the owner is, and gets today's line ("I can't read places yet", "I can't read locations yet"). The replies name no place (#112 decides whether they may):
+
+- a single share: "At one of your places." or "Not at a place you named.";
+- a live share: "Following your live location." once, when it starts; its updates arrive as edits and get no reply;
+- with the portal off, paused or with no place named: today's line, nothing kept, and no `core.locationShared`.
+
+When the portal took a fix, core publishes `core.locationShared { at }`: a time, never where. Core's Telegram journal keeps only that a location was there, never its fields, whether the portal is on or off.
+
 ## Events
 
 - `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts (from the stored arrivals and departures) and on every change. While the portal is paused it stays as it was. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
