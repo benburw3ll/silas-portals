@@ -1,0 +1,246 @@
+// The owner's two lock-rule actions from a portal's window (ADR-0037 decision 2, conditions 1 to
+// 5 and 9): only the `http` door with an allow-listed portal's exact scope or the admin token,
+// lock nudges only, a time that can fire, and an audit row for every call, refusals included,
+// never with the input. Synthetic portals only.
+import { defineManifest, definePlugin, SDK_API_VERSION, type PluginDef } from '@silas/sdk'
+import { describe, expect, it } from 'vitest'
+import { startCore } from '../src/core.ts'
+import { openDatabase } from '../src/db/client.ts'
+import { migrate } from '../src/db/migrate.ts'
+import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { EventBus } from '../src/events/bus.ts'
+import { MasterStore } from '../src/masters/masters.ts'
+import { NudgeOwnerActions } from '../src/nudges/owner-actions.ts'
+import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
+import { PluginHost, type Caller } from '../src/plugins/host.ts'
+import { PluginRegistry, PORTAL_CORE_ACTIONS, usesTargets } from '../src/plugins/registry.ts'
+import {
+  fakeAi,
+  MemoryLedger,
+  randomToken,
+  silentLogger,
+  tempHome,
+  testConfig,
+  testProfile,
+} from './helpers.ts'
+import { goal, LOCK_NUDGE, PLAIN_NUDGE, scorePortal } from './lock-fixture.ts'
+
+const ROW_KEYS = ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome']
+
+async function setup() {
+  const db = openDatabase(':memory:')
+  await migrate(db.sqlite, [CORE_MIGRATIONS])
+  const masters = await MasterStore.open(db)
+  const rows: AuditRow[] = []
+  const audit = {
+    record: (row: AuditRow) => {
+      rows.push(row)
+      return Promise.resolve()
+    },
+  } as unknown as CallAudit
+  const registry = new PluginRegistry([goal, scorePortal()])
+  const host = new PluginHost(registry, {
+    bus: new EventBus(silentLogger()),
+    log: silentLogger(),
+    ai: fakeAi({ ledger: new MemoryLedger() }).ai,
+    profile: () => testProfile(),
+    audit,
+    extraActions: [
+      new NudgeOwnerActions({
+        plugins: () => registry.plugins,
+        masters,
+        quietHours: () => Promise.resolve({ start: '22:00', end: '07:00' }),
+        log: silentLogger(),
+      }),
+    ],
+  })
+  return { db, host, masters, rows }
+}
+
+const door: Caller = { kind: 'http', id: 'red-light' }
+
+describe('nudges.setTime and nudges.switchOff in the host', () => {
+  it('refuses every caller but the door, before reading the input, and audits each', async () => {
+    const t = await setup()
+    const callers: (Caller | undefined)[] = [
+      undefined,
+      { kind: 'plugin', id: 'red-light' },
+      { kind: 'automation', id: 'zorbgoal.auto' },
+      { kind: 'nudge', id: LOCK_NUDGE },
+      { kind: 'assistant', id: 'loop' },
+      { kind: 'telegram', id: 'terminal' },
+      { kind: 'core', id: 'shell' },
+      { kind: 'http', id: 'bar' },
+      { kind: 'http', id: 'zorbgoal' },
+    ]
+    for (const name of ['nudges.setTime', 'nudges.switchOff']) {
+      for (const caller of callers) {
+        let read = false
+        const input = {
+          get nudge() {
+            read = true
+            return LOCK_NUDGE
+          },
+          time: '10:00',
+        }
+        const outcome = await t.host.call(name, input, caller === undefined ? {} : { caller })
+        expect(outcome, `${name} ${caller?.kind ?? 'none'}`).toMatchObject({
+          ok: false,
+          error: 'not_allowed',
+        })
+        expect(read).toBe(false)
+      }
+    }
+    expect(t.rows).toHaveLength(18)
+    expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
+    expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal').wants).toEqual({})
+    t.db.close()
+  })
+
+  it('changes only the want, or only the switch, for the door, and audits it without the input', async () => {
+    const t = await setup()
+    await t.masters.update(goal, {
+      wants: { doneBy: '09:00' },
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
+    })
+    const set = await t.host.call(
+      'nudges.setTime',
+      { nudge: LOCK_NUDGE, time: '10:30' },
+      { caller: door },
+    )
+    expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:30' } })
+    const off = await t.host.call('nudges.switchOff', { nudge: LOCK_NUDGE }, { caller: door })
+    expect(off).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, on: false } })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toMatchObject({
+      wants: { doneBy: '10:30' },
+      nudges: { [LOCK_NUDGE]: { on: false, lock: { on: true, room: '7' } } },
+    })
+    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+      ['http', 'red-light', 'nudges.setTime', 'ok'],
+      ['http', 'red-light', 'nudges.switchOff', 'ok'],
+    ])
+    for (const r of t.rows) expect(Object.keys(r).sort()).toEqual(ROW_KEYS)
+    expect(JSON.stringify(t.rows)).not.toContain('10:30')
+    t.db.close()
+  })
+
+  it('refuses a nudge without a lock step, and a null, malformed or quiet time', async () => {
+    const t = await setup()
+    const tries: [string, object, string][] = [
+      ['nudges.switchOff', { nudge: PLAIN_NUDGE }, 'not_a_lock_nudge'],
+      ['nudges.setTime', { nudge: PLAIN_NUDGE, time: '10:00' }, 'not_a_lock_nudge'],
+      ['nudges.setTime', { nudge: 'zorbgoal.gone', time: '10:00' }, 'not_a_lock_nudge'],
+      ['nudges.setTime', { nudge: LOCK_NUDGE, time: null }, 'invalid_input'],
+      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '9:00' }, 'invalid_input'],
+      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '23:15' }, 'bad_time'],
+      ['nudges.setTime', { nudge: LOCK_NUDGE, time: '12:30' }, 'bad_time'],
+    ]
+    for (const [name, input, error] of tries) {
+      const outcome = await t.host.call(name, input, { caller: door })
+      expect(outcome, JSON.stringify(input)).toMatchObject({ ok: false, error })
+    }
+    expect(t.rows.map((r) => r.outcome)).toEqual(tries.map(([, , e]) => e))
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toEqual({ wants: {}, may: {}, nudges: {}, memory: null })
+    t.db.close()
+  })
+})
+
+describe('the allow-list', () => {
+  const portal = (id: string, uses: string[]): PluginDef =>
+    definePlugin({
+      manifest: defineManifest({
+        id,
+        name: id,
+        version: '0.0.0',
+        description: 'test',
+        apiVersion: SDK_API_VERSION,
+        uses,
+      }),
+    })
+
+  it('is these two pairs, and grows only with an ADR', () => {
+    expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
+      ['nudges.setTime', ['red-light']],
+      ['nudges.switchOff', ['red-light']],
+    ])
+  })
+
+  it('admits its portal and refuses a near name, another portal and the id nudges', () => {
+    expect(() => new PluginRegistry([scorePortal()])).not.toThrow()
+    expect(usesTargets([scorePortal()])).toEqual([])
+    expect(() => new PluginRegistry([scorePortal(['nudges.setTimeX'])])).toThrow(/core's/)
+    expect(() => new PluginRegistry([portal('zorbulon', ['nudges.setTime'])])).toThrow(/core's/)
+    expect(() => portal('zorbulon', ['nudges.*'])).toThrow(/exact/)
+    expect(() => new PluginRegistry([portal('nudges', [])])).toThrow(/reserved/)
+    expect(usesTargets([portal('zorbulon', ['nudges.setTime'])])).toHaveLength(1)
+  })
+})
+
+describe('POST /v1/actions/nudges.setTime', () => {
+  it('opens only for the exact scope or admin, meets Never in the portal master, and audits', async () => {
+    const home = await tempHome()
+    const admin = randomToken()
+    const core = await startCore(testConfig(home.home, { bootstrapToken: admin }), {
+      stdout: false,
+      plugins: [goal, scorePortal()],
+    })
+    const tokens = {
+      widget: ['plugin:red-light'],
+      wild: ['plugin:*'],
+      other: ['plugin:zorbgoal'],
+      named: ['plugin:zorbgoal'],
+    }
+    const minted: Record<string, string> = {}
+    for (const [name, scopes] of Object.entries(tokens)) {
+      minted[name] = randomToken()
+      // "named" is called red-light, which must not count: only the scope decides.
+      core.tokens.addEphemeral(minted[name], name === 'named' ? 'red-light' : name, scopes)
+    }
+    const api = async (path: string, token: string, body?: object, method = 'POST') => {
+      const res = await fetch(`http://127.0.0.1:${String(core.port)}/v1${path}`, {
+        method: body === undefined ? 'GET' : method,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+    }
+    const set = (token: string, time: string) =>
+      api('/actions/nudges.setTime', token, { nudge: LOCK_NUDGE, time })
+    try {
+      for (const name of ['wild', 'other', 'named']) {
+        expect((await set(minted[name] ?? '', '10:00')).status, name).toBe(403)
+      }
+      expect((await set(minted.widget ?? '', '10:00')).status).toBe(200)
+      expect((await set(admin, '10:15')).status).toBe(200)
+      const never = await api(
+        '/masters/red-light',
+        admin,
+        { may: { 'nudges.setTime': 'never' } },
+        'PATCH',
+      )
+      expect(never.status).toBe(200)
+      expect(await set(minted.widget ?? '', '10:30')).toMatchObject({
+        status: 409,
+        body: { error: 'not_allowed' },
+      })
+      const audit = (await api('/audit?limit=20', admin)).body.rows as AuditRow[]
+      expect(audit.map((r) => [r.callerKind, r.callerId, r.outcome]).reverse()).toEqual([
+        ['http', 'none', 'forbidden'],
+        ['http', 'none', 'forbidden'],
+        ['http', 'none', 'forbidden'],
+        ['http', 'red-light', 'ok'],
+        ['http', 'admin', 'ok'],
+        ['http', 'red-light', 'not_allowed'],
+      ])
+      const wants = (await api('/masters', admin)).body
+      expect(JSON.stringify(wants)).toContain('10:15')
+    } finally {
+      await core.stop('test done')
+      await home.cleanup()
+    }
+  })
+})

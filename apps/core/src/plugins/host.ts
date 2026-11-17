@@ -49,7 +49,14 @@ import type { AuditRow, CallAudit } from './audit.ts'
 import type { BlobService } from './blobs.ts'
 import { ExportService } from './exports.ts'
 import type { LoopbackService } from './loopback.ts'
-import { portalOffMessage, RESERVED_IDS, type PluginRegistry } from './registry.ts'
+import { ADMIN } from '../auth/scopes.ts'
+import {
+  mayNameCoreAction,
+  portalOffMessage,
+  PORTAL_CORE_ACTIONS,
+  RESERVED_IDS,
+  type PluginRegistry,
+} from './registry.ts'
 import { pluginSecrets } from './secrets.ts'
 
 /**
@@ -93,6 +100,14 @@ export interface CallOptions {
 
 /** Callers checked against the chain and `may`, and audited (ADR-0026). */
 const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation', 'nudge'])
+
+/**
+ * Whether a call of core's action `name` that a portal names (ADR-0037) comes through the owner's
+ * door: the `http` caller, with the admin's id or an allow-listed portal's for exactly this name.
+ * The route sets that id from the token's scope, never from its name.
+ */
+const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
+  caller?.kind === 'http' && (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
 
 /**
  * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
@@ -281,7 +296,7 @@ export class PluginHost {
   readonly #nudges: (() => Pick<NudgeEngine, 'startRun'> | undefined) | null
   readonly #extra: readonly ActionSource[]
   readonly #audit: CallAudit | null
-  readonly #ownerMay: (action: string) => Promise<May | undefined>
+  readonly #ownerMay: (action: string, portal?: string) => Promise<May | undefined>
   readonly #now: () => Date
   readonly #stopping = new AbortController()
   readonly #watchers = new Set<CallWatcher>()
@@ -320,8 +335,11 @@ export class PluginHost {
       extraActions?: readonly ActionSource[]
       /** Where portals' and automations' calls are audited (#157); nowhere when not given. */
       audit?: CallAudit
-      /** The owner's `may` for an action (ADR-0025), read afresh; the shipped one when unset. */
-      ownerMay?: (action: string) => Promise<May | undefined>
+      /**
+       * The owner's `may` for an action (ADR-0025), read afresh; the shipped one when unset. With
+       * `portal`, the value that portal's master holds for core's action it names (ADR-0037).
+       */
+      ownerMay?: (action: string, portal?: string) => Promise<May | undefined>
       now?: () => Date
     },
   ) {
@@ -474,6 +492,8 @@ export class PluginHost {
     const t0 = performance.now()
     const { caller } = opts
     const portal = caller !== undefined && PORTAL_CALLERS.has(caller.kind)
+    // Core's actions a portal names (ADR-0037) are audited for every caller, refusals included.
+    const ownersOnly = PORTAL_CORE_ACTIONS.has(this.registry.resolveAction(name))
     // The chain the call runs in, as the guard, the target and the audit row all see it. Core's
     // own call has no owner behind it, whatever chain brought it: a job's, so nothing the action
     // calls counts as the owner's click.
@@ -483,13 +503,14 @@ export class PluginHost {
         ? { ...(opts.cause ?? freshCause('job')), kind: 'job' as const }
         : opts.cause
     const outcome = await this.#call(name, input, cause === undefined ? opts : { ...opts, cause })
-    if (portal) {
+    if (portal || ownersOnly) {
       const writes = this.action(name)?.contract.mutates ?? false
-      if (writes || !outcome.ok) {
+      if (ownersOnly || writes || !outcome.ok) {
+        // Metadata only, never the input (ADR-0026 and ADR-0037 condition 9).
         await this.#record({
           at: this.#now().toISOString(),
-          callerKind: caller.kind as AuditRow['callerKind'],
-          callerId: caller.id,
+          callerKind: caller?.kind ?? 'none',
+          callerId: caller?.id ?? 'none',
           action: this.registry.resolveAction(name),
           outcome: outcome.ok ? 'ok' : outcome.error,
           ms: Math.round(performance.now() - t0),
@@ -507,6 +528,20 @@ export class PluginHost {
     // An internal action answers anyone but core's own code (no caller is no one's) exactly as
     // an unknown one, before its input is read, so a probe can't tell it is there (ADR-0036).
     const action = found?.contract.internal === true && caller?.kind !== 'core' ? undefined : found
+    // Core's actions a portal names (ADR-0037 conditions 1 and 2): only the `http` door, as the
+    // route passes it for an allow-listed portal's exact scope or the admin token; every other
+    // caller (a portal's code, an automation, a nudge, Silas, Telegram, core, the command bar,
+    // none) is refused before the input is read.
+    if (action !== undefined && PORTAL_CORE_ACTIONS.has(action.contract.name)) {
+      if (!ownersDoor(action.contract.name, caller)) {
+        return {
+          ok: false,
+          status: 409,
+          error: 'not_allowed',
+          message: `"${action.contract.name}" is the owner's, from a portal's own window.`,
+        }
+      }
+    }
     // The core kind is the key to internal actions and nothing more: it skips the guard, so it
     // never reaches an action any other caller may call.
     if (caller?.kind === 'core' && action !== undefined && action.contract.internal !== true) {
@@ -594,6 +629,40 @@ export class PluginHost {
   async mayFor(name: string): Promise<May> {
     const action = this.action(this.registry.resolveAction(name))
     return action === undefined ? 'never' : await this.#may(action)
+  }
+
+  /**
+   * The `may` of core's action `name` for the portal that names it (ADR-0037): `nudges` has no
+   * master, so the owner sets it in that portal's. `never` when it can't be read.
+   */
+  async mayForPortal(name: string, portal: string): Promise<May> {
+    const plugin = this.registry.plugins.find((p) => p.manifest.id === portal)
+    let owner: May | undefined
+    try {
+      owner = await this.#ownerMay(name, portal)
+    } catch (err) {
+      this.#log.warn({ action: name, err }, "couldn't read the owner's may; refusing the call")
+      return 'never'
+    }
+    const shipped = plugin?.manifest.master?.may?.[name]
+    return mayOf({ mutates: true, shipped, owner, toolOff: false })
+  }
+
+  /**
+   * An audit row for a call of core's action a portal names that the door refused before it
+   * reached call() (ADR-0037 condition 9): never the input.
+   */
+  async recordDoorRefusal(action: string, callerId: string, outcome: string): Promise<void> {
+    await this.#record({
+      at: this.#now().toISOString(),
+      callerKind: 'http',
+      callerId,
+      action,
+      outcome,
+      ms: 0,
+      causeId: 'none',
+      depth: 0,
+    })
   }
 
   /** The target's `may` now: the owner's, else the shipped one; `never` when it can't be read. */

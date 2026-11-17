@@ -1,9 +1,11 @@
 // The call audit (ADR-0026, #157): one row per write and per refused call a portal or an
-// automation made to another portal's action. Metadata only, never the input, the output or an
+// automation made to another portal's action, and one per call of core's actions a portal names
+// (ADR-0037), refusals and door calls included. Metadata only, never the input, the output or an
 // error's message, so nothing personal can land here. Rows go after 30 days (`core.auditTrim`).
 import { desc, getTableColumns, lt } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { callAudit } from '../db/schema/core.ts'
+import type { CallerKind } from './host.ts'
 
 /** How long rows are kept. */
 export const AUDIT_DAYS = 30
@@ -12,7 +14,11 @@ export const MAX_AUDIT_ROWS = 500
 
 export interface AuditRow {
   at: string
-  callerKind: 'plugin' | 'automation' | 'nudge'
+  /**
+   * `plugin`, `automation` or `nudge`; any caller of core's actions a portal names (ADR-0037),
+   * `http` for the owner's door with the portal's id (or `admin`), and `none` for no caller.
+   */
+  callerKind: CallerKind | 'none'
   callerId: string
   action: string
   /** `ok` or the error code. */
