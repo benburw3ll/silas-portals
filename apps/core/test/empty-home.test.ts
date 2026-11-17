@@ -185,12 +185,13 @@ async function runJobs(ids?: readonly string[]): Promise<JobState[]> {
     j.lastFinishedAt !== null &&
     j.lastFinishedAt >= before &&
     (j.lastStatus === 'ok' || logged().has(j.name))
-  const deadline = Date.now() + 60_000
+  // 120 s: on the self-hosted runners under load core.dailySummary has twice needed more than 60.
+  const deadline = Date.now() + 120_000
   let jobs = await list()
   while (!jobs.every(settled)) {
     if (Date.now() > deadline) {
       const left = jobs.filter((j) => !settled(j)).map((j) => j.name)
-      throw new Error(`jobs not settled after 60 s: ${left.join(', ')}`)
+      throw new Error(`jobs not settled after 120 s: ${left.join(', ')}`)
     }
     await new Promise((r) => setTimeout(r, 200))
     jobs = await list()
@@ -305,7 +306,7 @@ describe('an empty data home', () => {
     expect(jobs.length).toBeGreaterThan(0)
     for (const id of OFF) expect(jobs.filter((j) => j.name.startsWith(`${id}.`))).toEqual([])
     expect(failedJobs(jobs)).toEqual([])
-  }, 90_000)
+  }, 180_000)
 
   it('raises no alert: a portal with no connection asks for it instead (#236)', async () => {
     // Both starts count: beforeAll ran the switched-off portals' jobs in the first start, and
@@ -315,7 +316,7 @@ describe('an empty data home', () => {
       .filter((l) => l.msg === 'alert raised')
       .map((l) => `${String(l.alert)}: ${String(l.status)}`)
     expect(raised).toEqual([])
-  }, 90_000)
+  }, 180_000)
 
   it('logs no errors, stops cleanly and writes nothing outside its home', async () => {
     child?.stdin?.end()

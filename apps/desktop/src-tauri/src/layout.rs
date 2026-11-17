@@ -778,6 +778,339 @@ pub mod scene {
         plan
     }
 
+    /// The tower door (#594, docs/design/desktop-scene.md section 15): the gate's `door` style,
+    /// ported from `placeDoor` in apps/ui/src/prototype/gate-door/geometry.ts line for line, so
+    /// its numbers hold here too. Pure functions only: part 2 of #594 wires them into
+    /// `place_scene`, `scene.rs`, the window region and the self-test.
+    pub mod door {
+        #![cfg_attr(
+            not(test),
+            expect(dead_code, reason = "wired into the scene by part 2 of #594")
+        )]
+        use super::super::{Monitor, Rect};
+        use super::{
+            LRect, SCENE_PAD, SCREEN_MAX, SCREEN_MIN, SLOT_FRAME, ScenePlan, Shape, bounding,
+            scene_physical, screen_rect, shapes, slot_body_rect, slot_rects,
+        };
+
+        /// The door at full size: as wide as its crown's circle, a crown of half that, then
+        /// the jambs.
+        pub const DOOR_W: f64 = 760.0;
+        pub const DOOR_H: f64 = 1000.0;
+        /// The ring's band, as a share of its radius (the inner edge is at 0.8).
+        const BAND: f64 = 0.2;
+        /// One socket: an orb's box, the pitch between sockets and the plate under each orb.
+        pub const SOCKET: f64 = 72.0;
+        pub const PITCH: f64 = 136.0;
+        pub const PLATE: (f64, f64) = (128.0, 48.0);
+        /// A tier of the shelf, top to bottom: rail, orb, gap, plate, foot.
+        const TIER_RAIL: f64 = 14.0;
+        const TIER_GAP: f64 = 6.0;
+        const TIER_FOOT: f64 = 8.0;
+        pub const TIER_HEIGHT: f64 = TIER_RAIL + SOCKET + TIER_GAP + PLATE.1 + TIER_FOOT;
+        /// The shelf's end caps, and how far it runs past the door's left jamb.
+        const END: f64 = 16.0;
+        const LIP: f64 = 16.0;
+        /// Between the door and the hub screen beside it.
+        const HUB_GAP: f64 = 40.0;
+        /// The door's size setting's bounds (#593's doorScale), and the least it shrinks to
+        /// so the hub screen keeps its least size (#594's floor).
+        pub const DOOR_SCALE: (f64, f64) = (0.8, 1.2);
+        pub const DOOR_FLOOR: f64 = 0.5;
+
+        /// What the door is placed from.
+        #[derive(Clone, Copy, Debug)]
+        pub struct DoorInput {
+            pub work: LRect,
+            pub slots: usize,
+            /// Equipped portals on the belt.
+            pub orbs: usize,
+            /// The belt's limit: sockets drawn, the empty ones too. Never below `orbs`.
+            pub sockets: usize,
+            /// The setting's doorScale, clamped to DOOR_SCALE.
+            pub door_scale: f64,
+        }
+
+        /// The two controls in the threshold.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct DoorControls {
+            /// "Open the hub" (gold).
+            pub hub: LRect,
+            /// "All portals".
+            pub all: LRect,
+        }
+
+        /// The door's own rects: what `rects()` sends as `door` for the `door` style (#595).
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct DoorParts {
+            /// The crown's circle: the ring's box, of which the top half shows.
+            pub crown: LRect,
+            /// The clear opening between the jambs, under the crown's spring line.
+            pub opening: LRect,
+            /// The live board hung in the crown.
+            pub board: LRect,
+            /// Where a portal's body opens inside the doorway; the door never grows for it.
+            pub body: LRect,
+            pub controls: DoorControls,
+            pub shelf: LRect,
+            /// Sockets per tier, top tier first.
+            pub tiers: Vec<usize>,
+            /// Every socket's orb box, in belt order: the first `orbs` hold an orb.
+            pub sockets: Vec<LRect>,
+        }
+
+        /// The door's placement: the scene's usual plan, with `gate` and `entered` the doorway,
+        /// `orbs` the filled sockets, `labels` their plates, `interior` the body, `zone` the door
+        /// and its shelf, `focus` and `collection` the stage on the hub screen; and the door's
+        /// own parts.
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct DoorPlan {
+            /// The door's size against 760 by 1000: the setting's, less only where the work
+            /// area is too small.
+            pub scale: f64,
+            pub plan: ScenePlan,
+            pub door: DoorParts,
+        }
+
+        /// Sockets per tier: one row while it fits the work area's width, else even rows.
+        pub fn tiers(width: f64, sockets: usize) -> Vec<usize> {
+            let per_tier = ((width - 2.0 * SCENE_PAD - 2.0 * END) / PITCH)
+                .floor()
+                .max(1.0) as usize;
+            let rows = sockets.div_ceil(per_tier).max(1);
+            let each = sockets.div_ceil(rows);
+            (0..rows)
+                .map(|i| each.min(sockets.saturating_sub(i * each)))
+                .collect()
+        }
+
+        /// The door's scale: the setting's, shrunk while the hub screen's least size would not
+        /// fit beside or above it, but not below DOOR_FLOOR for that; and never past the room
+        /// between the slot rail and the shelf, nor the work area's width, whatever the floor.
+        /// Returns the scale and whether the hub screen goes beside the door.
+        fn door_scale(work: &LRect, top: f64, shelf_top: f64, setting: f64) -> (f64, bool) {
+            let setting = setting.clamp(DOOR_SCALE.0, DOOR_SCALE.1);
+            let beside_at = work.x + SCENE_PAD + LIP + DOOR_W * setting + HUB_GAP;
+            let beside = work.right() - SCENE_PAD - beside_at >= SCREEN_MIN.0;
+            let room_above = shelf_top - top;
+            let for_hub = if beside {
+                room_above
+            } else {
+                room_above - SCREEN_MIN.1 - SCENE_PAD
+            };
+            let hub_squeeze = (for_hub / DOOR_H).max(DOOR_FLOOR);
+            let fits = (room_above / DOOR_H)
+                .min((work.width - 2.0 * SCENE_PAD - 2.0 * LIP) / DOOR_W)
+                .max(0.0);
+            (setting.min(hub_squeeze).min(fits), beside)
+        }
+
+        /// The whole placement rule for the `door` style.
+        pub fn place_door(input: &DoorInput) -> DoorPlan {
+            let work = &input.work;
+            let (slots, switched) = slot_rects(work, input.slots);
+            let slot_bodies = slots.iter().map(|s| slot_body_rect(work, s)).collect();
+            let rail_bottom = slots.iter().map(LRect::bottom).fold(work.y, f64::max);
+            let top = rail_bottom + SCENE_PAD;
+
+            // The shelf first: it stands on the work area's bottom padding, at least as wide as
+            // the door.
+            let count = input.orbs.max(input.sockets);
+            let tiers = tiers(work.width, count);
+            let widest = tiers.iter().copied().max().unwrap_or(0) as f64;
+            let shelf_height = tiers.len() as f64 * TIER_HEIGHT;
+            let shelf_top = work.bottom() - SCENE_PAD - shelf_height;
+
+            let (scale, beside) = door_scale(work, top, shelf_top, input.door_scale);
+            let k = |n: f64| n * scale;
+            let (width, height) = (k(DOOR_W), k(DOOR_H));
+            let shelf = LRect {
+                x: work.x + SCENE_PAD,
+                y: shelf_top,
+                width: (2.0 * END + widest * PITCH).max(width + 2.0 * LIP),
+                height: shelf_height,
+            };
+            let gate = LRect {
+                x: shelf.x + LIP,
+                y: shelf.y - height,
+                width,
+                height,
+            };
+            let crown = LRect {
+                height: width,
+                ..gate
+            };
+            let band = BAND * width / 2.0;
+            let spring = gate.y + width / 2.0;
+            let opening = LRect {
+                x: gate.x + band,
+                y: spring,
+                width: width - 2.0 * band,
+                height: gate.bottom() - spring,
+            };
+            // The door's furniture, in the door's own px (760 by 1000), scaled with it.
+            let at = |x: f64, y: f64, w: f64, h: f64| LRect {
+                x: gate.x + k(x),
+                y: gate.y + k(y),
+                width: k(w),
+                height: k(h),
+            };
+            let board = at(160.0, 196.0, 440.0, 270.0);
+            let controls = DoorControls {
+                hub: at(92.0, 936.0, 280.0, 52.0),
+                all: at(388.0, 936.0, 280.0, 52.0),
+            };
+            let body = at(88.0, 380.0, 584.0, 544.0);
+
+            let mut sockets = Vec::with_capacity(count);
+            let mut plates = Vec::with_capacity(count);
+            for (row, &n) in tiers.iter().enumerate() {
+                let y = shelf.y + row as f64 * TIER_HEIGHT;
+                for i in 0..n {
+                    let cx = shelf.x + END + PITCH * (i as f64 + 0.5);
+                    sockets.push(LRect {
+                        x: cx - SOCKET / 2.0,
+                        y: y + TIER_RAIL,
+                        width: SOCKET,
+                        height: SOCKET,
+                    });
+                    plates.push(LRect {
+                        x: cx - PLATE.0 / 2.0,
+                        y: y + TIER_RAIL + SOCKET + TIER_GAP,
+                        width: PLATE.0,
+                        height: PLATE.1,
+                    });
+                }
+            }
+
+            let zone = bounding(&[gate, shelf]);
+            let screen = hub_screen(work, &gate, &shelf, &zone, top, rail_bottom, beside);
+            let stage = stage_rect(work, &screen);
+            let orbs = input.orbs.min(sockets.len());
+            DoorPlan {
+                scale,
+                plan: ScenePlan {
+                    gate,
+                    entered: gate,
+                    interior: body,
+                    orbs: sockets[..orbs].to_vec(),
+                    labels: plates[..orbs].to_vec(),
+                    zone,
+                    slots,
+                    switched,
+                    focus: stage,
+                    focus_right: stage.x >= gate.right(),
+                    collection: stage,
+                    screen,
+                    slot_bodies,
+                },
+                door: DoorParts {
+                    crown,
+                    opening,
+                    board,
+                    body,
+                    controls,
+                    shelf,
+                    tiers,
+                    sockets,
+                },
+            }
+        }
+
+        /// The hub screen: beside the door when 960 px fit there, else above it, as the
+        /// prototype places it; when that leaves less than SCREEN_MIN (the door at its floor),
+        /// where `screen_rect` puts it for the door and its shelf, as for the classic gate.
+        fn hub_screen(
+            work: &LRect,
+            gate: &LRect,
+            shelf: &LRect,
+            zone: &LRect,
+            top: f64,
+            rail_bottom: f64,
+            beside: bool,
+        ) -> LRect {
+            let height = |room: f64| SCREEN_MAX.1.min(room).max(0.0);
+            let screen = if beside {
+                let h = height(shelf.y - SCENE_PAD - top);
+                LRect {
+                    x: gate.right() + HUB_GAP,
+                    y: shelf.y - SCENE_PAD - h,
+                    width: SCREEN_MAX
+                        .0
+                        .min(work.right() - SCENE_PAD - gate.right() - HUB_GAP)
+                        .max(0.0),
+                    height: h,
+                }
+            } else {
+                let h = height(gate.y - SCENE_PAD - top);
+                LRect {
+                    x: work.x + SCENE_PAD,
+                    y: gate.y - SCENE_PAD - h,
+                    width: SCREEN_MAX.0.min(work.width - 2.0 * SCENE_PAD).max(0.0),
+                    height: h,
+                }
+            };
+            // Half a pixel of slack: a door the hub squeezed leaves exactly 600 above it, which
+            // the scale's division and product may round a hair under.
+            if screen.width >= SCREEN_MIN.0 - 0.5 && screen.height >= SCREEN_MIN.1 - 0.5 {
+                screen
+            } else {
+                screen_rect(work, zone, rail_bottom)
+            }
+        }
+
+        /// The stage for a body wider than the door's `body`, and the collection's place: the
+        /// outside stage's shape at the hub screen's bottom left, inside it. Neither is ever
+        /// open with the hub (one thing on the screen, section 7).
+        fn stage_rect(work: &LRect, screen: &LRect) -> LRect {
+            let (w, h) = shapes(work).focus;
+            let (width, height) = (w.min(screen.width), h.min(screen.height));
+            LRect {
+                x: screen.x,
+                y: screen.bottom() - height,
+                width,
+                height,
+            }
+        }
+
+        /// The door's part of the window region: three shapes whatever the belt holds, the
+        /// crown's ellipse, the jambs under the spring line and the shelf; then each slot with
+        /// its frame and the stage while a body or the collection is open, as for the classic
+        /// gate. In physical px from the window's top-left.
+        pub fn door_region(m: &Monitor, plan: &DoorPlan, stage_open: bool) -> Vec<Shape> {
+            let local = |r: &LRect| {
+                let p = scene_physical(m, r);
+                Rect {
+                    x: p.x - m.work.x,
+                    y: p.y - m.work.y,
+                    ..p
+                }
+            };
+            let (gate, door) = (&plan.plan.gate, &plan.door);
+            let jambs = LRect {
+                y: door.opening.y,
+                height: gate.bottom() - door.opening.y,
+                ..*gate
+            };
+            let mut shapes = vec![
+                Shape::Ellipse(local(&door.crown)),
+                Shape::Rect(local(&jambs)),
+                Shape::Rect(local(&door.shelf)),
+            ];
+            shapes.extend(
+                plan.plan
+                    .slots
+                    .iter()
+                    .map(|s| Shape::Rect(local(&s.grown(SLOT_FRAME)))),
+            );
+            if stage_open {
+                shapes.push(Shape::Rect(local(&plan.plan.focus)));
+            }
+            shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
+            shapes
+        }
+    }
+
     /// A monitor's work area in logical pixels, in its own space (the top-left is 0, 0).
     pub fn scene_work(m: &Monitor) -> LRect {
         LRect {
@@ -1757,5 +2090,181 @@ mod tests {
         }
         assert_eq!(monitor_or_primary(Some("side"), &both), Some(1));
         assert_eq!(monitor_or_primary(None, &both), Some(0));
+    }
+
+    // The tower door (#594, part 1): `place_door`, ported from the prototype's `placeDoor`.
+
+    fn door(work: LRect, orbs: usize, sockets: usize, door_scale: f64) -> door::DoorPlan {
+        door::place_door(&door::DoorInput {
+            work,
+            slots: 3,
+            orbs,
+            sockets,
+            door_scale,
+        })
+    }
+
+    #[test]
+    fn the_door_reproduces_the_prototypes_numbers_on_both_monitors() {
+        // apps/ui/src/prototype/gate-door/geometry.ts on the same work areas, at scale 1.
+        let l = door(landscape(), 9, 10, 1.0);
+        assert_eq!(l.scale, 1.0);
+        assert_eq!(xywh(&l.plan.gate), [40.0, 220.0, 760.0, 1000.0]);
+        assert_eq!(xywh(&l.door.crown), [40.0, 220.0, 760.0, 760.0]);
+        assert_eq!(xywh(&l.door.opening), [116.0, 600.0, 608.0, 620.0]);
+        assert_eq!(xywh(&l.door.board), [200.0, 416.0, 440.0, 270.0]);
+        assert_eq!(xywh(&l.door.body), [128.0, 600.0, 584.0, 544.0]);
+        assert_eq!(xywh(&l.door.controls.hub), [132.0, 1156.0, 280.0, 52.0]);
+        assert_eq!(xywh(&l.door.controls.all), [428.0, 1156.0, 280.0, 52.0]);
+        assert_eq!(xywh(&l.door.shelf), [24.0, 1220.0, 1392.0, 148.0]);
+        assert_eq!(l.door.tiers, [10]);
+        assert_eq!(xywh(&l.door.sockets[0]), [72.0, 1234.0, 72.0, 72.0]);
+        assert_eq!(xywh(&l.door.sockets[9]), [1296.0, 1234.0, 72.0, 72.0]);
+        assert_eq!(xywh(&l.plan.labels[0]), [44.0, 1312.0, 128.0, 48.0]);
+        assert_eq!(xywh(&l.plan.screen), [840.0, 236.0, 1440.0, 960.0]);
+        assert_eq!((l.plan.orbs.len(), l.plan.labels.len()), (9, 9));
+
+        let l12 = door(landscape(), 12, 12, 1.0);
+        assert_eq!(xywh(&l12.door.shelf), [24.0, 1220.0, 1664.0, 148.0]);
+        assert_eq!(l12.door.tiers, [12]);
+        assert_eq!(xywh(&l12.door.sockets[11]), [1568.0, 1234.0, 72.0, 72.0]);
+
+        let p = door(portrait(), 9, 10, 1.0);
+        assert_eq!(xywh(&p.plan.gate), [40.0, 1340.0, 760.0, 1000.0]);
+        assert_eq!(xywh(&p.door.shelf), [24.0, 2340.0, 1392.0, 148.0]);
+        assert_eq!(xywh(&p.plan.screen), [24.0, 356.0, 1392.0, 960.0]);
+
+        let p12 = door(portrait(), 12, 12, 1.0);
+        assert_eq!(xywh(&p12.plan.gate), [40.0, 1192.0, 760.0, 1000.0]);
+        assert_eq!(xywh(&p12.door.shelf), [24.0, 2192.0, 848.0, 296.0]);
+        assert_eq!(p12.door.tiers, [6, 6]);
+        assert_eq!(xywh(&p12.door.sockets[0]), [72.0, 2206.0, 72.0, 72.0]);
+        assert_eq!(xywh(&p12.door.sockets[11]), [752.0, 2354.0, 72.0, 72.0]);
+        assert_eq!(xywh(&p12.plan.labels[0]), [44.0, 2284.0, 128.0, 48.0]);
+        assert_eq!(xywh(&p12.plan.screen), [24.0, 208.0, 1392.0, 960.0]);
+    }
+
+    #[test]
+    fn every_door_rect_fits_at_each_scale_size_and_belt_with_the_taskbar_on_any_side() {
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    for orbs in [6, 9, 12] {
+                        for door_scale in [0.8, 1.0, 1.2] {
+                            let s = door(wa, orbs, 12.min(orbs + 1), door_scale);
+                            let (p, d) = (&s.plan, &s.door);
+                            let case = format!("{wa:?} {orbs} orbs at {door_scale}");
+                            assert!(s.scale <= door_scale, "{case}");
+                            let parts = [
+                                p.gate,
+                                d.shelf,
+                                d.board,
+                                d.body,
+                                d.controls.hub,
+                                d.controls.all,
+                                p.screen,
+                                p.focus,
+                            ];
+                            let all = parts.iter().chain(&d.sockets).chain(&p.labels);
+                            for r in all.chain(&p.slots) {
+                                assert!(r.inside(&wa), "{case}: {r:?} leaves the work area");
+                            }
+                            // Nothing of the door, nor the hub screen, over the slot rail.
+                            for slot in &p.slots {
+                                let framed = slot.grown(SLOT_FRAME);
+                                for r in [p.gate, d.shelf, p.screen] {
+                                    assert!(!r.intersects(&framed), "{case}: {r:?} on the rail");
+                                }
+                            }
+                            // No plate over a plate or an orb; each plate under its orb.
+                            let cells: Vec<_> = d.sockets.iter().chain(&p.labels).collect();
+                            for (i, a) in cells.iter().enumerate() {
+                                for b in &cells[i + 1..] {
+                                    assert!(!a.intersects(b), "{case}: {a:?} and {b:?}");
+                                }
+                            }
+                            for (orb, plate) in p.orbs.iter().zip(&p.labels) {
+                                let mid = |r: &LRect| r.x + r.width / 2.0;
+                                assert_eq!(mid(orb), mid(plate));
+                                assert!(plate.y > orb.bottom());
+                            }
+                            assert_eq!(p.orbs.len(), orbs);
+                            // The hub screen keeps its least size and clears the door and shelf,
+                            // except on the landscape monitor at 150% (912 or 960 px tall), where
+                            // 600 px fit neither beside the door over its shelf nor above it: there
+                            // it goes where screen_rect puts it for the classic gate, over it.
+                            assert!(p.screen.width >= 959.5 && p.screen.height >= 599.5);
+                            if wa.height >= 1000.0 {
+                                assert!(!p.screen.intersects(&p.gate), "{case}");
+                                assert!(!p.screen.intersects(&d.shelf), "{case}");
+                            } else {
+                                let rail = p.slots.iter().map(LRect::bottom).fold(wa.y, f64::max);
+                                assert_eq!(p.screen, screen_rect(&wa, &p.zone, rail), "{case}");
+                            }
+                            assert!(d.body.inside(&p.gate) && p.interior == d.body);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_door_shrinks_for_the_hub_screen_no_lower_than_half_then_the_screen_falls_back() {
+        let wa = LRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1100.0,
+            height: 1400.0,
+        };
+        let s = door(wa, 9, 10, 1.0);
+        assert_eq!(s.scale, 0.5);
+        assert_eq!([s.plan.gate.width, s.plan.gate.height], [380.0, 500.0]);
+        let rail = s.plan.slots.iter().map(LRect::bottom).fold(0.0, f64::max);
+        assert!(s.plan.gate.y >= rail + 24.0);
+        // No room for 960 by 600 beside or above the half-size door: the classic fallback.
+        assert_eq!(s.plan.screen, screen_rect(&wa, &s.plan.zone, rail));
+        assert!(s.plan.screen.inside(&wa));
+        // A little more room: the door shrinks, the hub screen keeps its least size above it.
+        let roomy = LRect {
+            height: 1800.0,
+            ..wa
+        };
+        let s = door(roomy, 9, 10, 1.0);
+        assert!(s.scale > 0.5 && s.scale < 1.0);
+        assert!(s.plan.screen.height >= 599.5 && s.plan.screen.bottom() <= s.plan.gate.y);
+        // The room under the slot rail wins over the floor: on the landscape monitor at 150%
+        // (912 px tall) a half-size door would reach the rail, so it is smaller still.
+        let short = work_area((LANDSCAPE_PX.0, LANDSCAPE_PX.1), 1.5, Bar::Bottom);
+        let s = door(short, 12, 12, 1.0);
+        assert!(s.scale < 0.5);
+        let rail = s.plan.slots.iter().map(LRect::bottom).fold(0.0, f64::max);
+        assert!((s.plan.gate.y - (rail + 24.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_shelf_wraps_into_even_tiers_only_when_one_row_cannot_fit() {
+        assert_eq!(door::tiers(landscape().width, 12), [12]);
+        assert_eq!(door::tiers(portrait().width, 10), [10]);
+        assert_eq!(door::tiers(portrait().width, 12), [6, 6]);
+        assert_eq!(door::tiers(portrait().width, 11), [6, 5]);
+    }
+
+    #[test]
+    fn the_doors_region_is_three_shapes_whatever_the_belt_holds() {
+        let m = monitor("side", false, 2560, (2160, 3840), 1.5, Bar::Bottom);
+        for orbs in [0, 6, 9, 12] {
+            // A belt as full as its limit: one tier of up to 10 sockets on this monitor, else two.
+            let s = door(scene_work(&m), orbs, orbs.max(6), 1.0);
+            let shapes = door::door_region(&m, &s, false);
+            assert!(matches!(
+                shapes[..3],
+                [Shape::Ellipse(_), Shape::Rect(_), Shape::Rect(_)]
+            ));
+            // Then only the three slots with their frames; the stage while it is open.
+            assert_eq!(shapes.len(), 3 + 3);
+            assert_eq!(door::door_region(&m, &s, true).len(), 3 + 3 + 1);
+        }
     }
 }
