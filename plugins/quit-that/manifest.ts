@@ -9,7 +9,11 @@ export const manifest = defineManifest({
   apiVersion: SDK_API_VERSION,
   scene: { glyph: 'chain' },
   keywords: ['habit', 'quit', 'craving', 'urge', 'cut down', 'check in'],
-  // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
-  // writes ask, until the owner says otherwise.
+  // A Hue button press can start a check-in (#512): it hears the lights portal's button event and
+  // lists its sensors for the automation's setting, and reaches nothing else of Hue.
+  listens: ['hue.buttonPressed'],
+  uses: ['hue.sensors'],
+  // The portal master (ADR-0025): no goals or nudges; reads are auto and writes ask, until the
+  // owner says otherwise, so quit-that.startCheckIn needs the owner's Auto for a one-press check-in.
   master: defineMaster({}),
 })

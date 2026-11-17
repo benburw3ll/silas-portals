@@ -5,7 +5,7 @@
 // The owner keeps habits to quit or cut down on. Before each use they check in (the widget, or
 // the habit's name sent alone to the bot), see where they stand, then log "had" or "waited".
 // Each habit has a step-down plan: a daily limit that drops on a schedule down to a goal.
-import { defineAction, defineEvent, EventId } from '@silas/sdk'
+import { ALERT_STATUSES, defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
 export const MAX_HABITS = 20
@@ -592,6 +592,38 @@ export const dashboard = defineAction({
     ),
     updatedAt: At,
   }),
+  tool: false,
+})
+
+/** A habit's id, as the portal makes it: eight hex letters. */
+const HabitId = z.string().regex(/^[0-9a-f]{8}$/)
+
+/**
+ * A button's check-in (#512): the check-in `/quit <habit>` sends, sent as the
+ * `quit-that.checkInPrompt` alert with the same decision buttons, so an automation can start it.
+ */
+export const startCheckIn = defineAction({
+  name: 'quit-that.startCheckIn',
+  label: 'Start a check-in',
+  description:
+    "Sends one habit's check-in to the owner on Telegram, with the Having one and I'll wait buttons, as /quit does. For an automation (a button press).",
+  input: z.object({ habit: HabitId.describe('The habit, by id (quit-that.habitChoices).') }),
+  output: z.object({
+    habitId: HabitId,
+    /** What the alert did: "sent", or why nothing was sent ("cooldown", "off", "no-telegram"...). */
+    status: z.enum(ALERT_STATUSES),
+  }),
+  mutates: true,
+  tool: false,
+})
+
+/** The active habits as choices, for an automation's habit setting (#512). */
+export const habitChoices = defineAction({
+  name: 'quit-that.habitChoices',
+  label: 'List the habits',
+  description: "The owner's active habits as choices, for an automation's habit setting.",
+  input: z.object({}),
+  output: z.object({ choices: z.array(z.object({ id: HabitId, label: z.string() })).max(200) }),
   tool: false,
 })
 
