@@ -560,6 +560,23 @@
   font-size: 12px;
 }
 
+/* A link inside a card's text: the parchment of a panel's aside link (PortalParts.module.css,
+   "All automations"), underlined, never the browser's blue on the dark card. */
+.link {
+  color: #f6e9c8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link:hover {
+  color: #fff;
+}
+
+.link:focus-visible {
+  outline: 2px solid #ffd27a;
+  outline-offset: 2px;
+}
+
 /* The Telegram pairing code (#297), in the number font. */
 .pairCode {
   font-family: var(--wb-font-number);
