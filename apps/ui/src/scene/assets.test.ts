@@ -54,7 +54,8 @@ describe('the scene assets', () => {
 
   it('hold every layer at least twice the size it is drawn at, for a 150% monitor (#435)', () => {
     const layers = [...Object.values(SCENE_LAYERS), ...Object.values(SCENE_FRAMES)]
-    expect(layers).toHaveLength(7)
+    // Seven cut from the owner's renders, and door-jambs.webp derived from two of them (#595).
+    expect(layers).toHaveLength(8)
     for (const layer of layers) {
       const size = webpSize(readFileSync(join(repo, 'apps/ui/public', layer.src)))
       expect(size, layer.src).toEqual({ width: layer.width, height: layer.height })

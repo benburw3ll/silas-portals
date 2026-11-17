@@ -10,6 +10,7 @@ import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
+import { NudgeOwnerActions } from './nudges/owner-actions.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
 import { automationKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
@@ -354,12 +355,20 @@ async function startLocked(
           ruleChanges: { confirms, log },
           nudgeStats: new NudgeStatsReader({ db, timeZone }),
         }),
+        // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
+        new NudgeOwnerActions({
+          plugins: () => registry.plugins,
+          masters: { update: (plugin, patch) => masters.update(plugin, patch) },
+          quietHours: async () => (await nudgeSettings.get()).quietHours,
+          log,
+        }),
       ],
       audit,
       // Read afresh for each call, like the assistant does per message (ADR-0025).
-      ownerMay: async (action) => {
+      // Core's action a portal names (ADR-0037) reads it from that portal's master.
+      ownerMay: async (action, portal) => {
         await masters.refresh()
-        return masters.values(ownerOf(action)).may[action]
+        return masters.values(portal ?? ownerOf(action)).may[action]
       },
     })
     daily = new DailySummary({ db, host: plugins, log, timeZone, bus })

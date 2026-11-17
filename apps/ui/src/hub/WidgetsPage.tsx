@@ -644,13 +644,6 @@ function GateForm({
           }}
         />
       </label>
-      {/* Until the shell and the scene page draw the door (#594, #595), which remove this line. */}
-      {door && (
-        <p className={styles.muted}>
-          The desktop draws the tower door once the next update builds it; until then it shows the
-          classic gate at its classic size.
-        </p>
-      )}
       <div>
         <Button
           type="submit"

@@ -13,3 +13,6 @@ The renders themselves stay with the owner's files and never enter the repositor
 | `orb-sphere.webp`  | `orb.sphere`      | One glass sphere with a warm, empty interior                   |
 | `slot-frame.webp`  | `slot.frame`      | The dark glass card edge, a nine-slice for the glance slots    |
 | `focus-frame.webp` | `focus.frame`     | The same edge, larger, for the focus view                      |
+| `door-jambs.webp`  | (the door)        | Derived: the ring's and field's rims unrolled, see below       |
+
+`door-jambs.webp` is not cut from a render: it is the tower door's jambs (#595), the lower half of `gate-ring.webp` and the rim of `gate-field.webp` unrolled straight, baked once by `apps/ui/src/prototype/gate-door/bake-jambs.mjs`. Bake it again whenever either of those layers changes.

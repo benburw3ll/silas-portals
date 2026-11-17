@@ -1,8 +1,12 @@
 import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
-import { hasScope, pluginScope } from '../../auth/scopes.ts'
-import type { PluginHost } from '../../plugins/host.ts'
-import type { PluginRegistry } from '../../plugins/registry.ts'
+import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
+import { ownersDoorCaller, type PluginHost } from '../../plugins/host.ts'
+import {
+  mayNameCoreAction,
+  PORTAL_CORE_ACTIONS,
+  type PluginRegistry,
+} from '../../plugins/registry.ts'
 import { actionSchemas } from '../../plugins/tools.ts'
 import type { AuthVariables } from '../middleware/auth.ts'
 
@@ -30,13 +34,40 @@ export function usedActions(scopes: readonly string[], registry: PluginRegistry)
   return names
 }
 
+/**
+ * Who opens the door to core's action `name` that a portal names (ADR-0037 conditions 1 and 2):
+ * `admin` for the admin token, else the id of a portal whose exact `plugin:<id>` scope this token
+ * holds, whose `uses` names `name`, and which PORTAL_CORE_ACTIONS pairs with `name`; null for
+ * anyone else. Never a wildcard scope, never the token's name.
+ */
+export function coreActionDoor(
+  scopes: readonly string[],
+  name: string,
+  registry: PluginRegistry,
+): string | null {
+  if (scopes.includes(ADMIN)) return ADMIN
+  const prefix = pluginScope('')
+  for (const scope of scopes) {
+    if (!scope.startsWith(prefix) || scope.includes('*')) continue
+    const id = scope.slice(prefix.length)
+    if (mayNameCoreAction(name, id) && registry.usesOf(id).has(name)) return id
+  }
+  return null
+}
+
 /** /v1/actions: the actions this token may call (with JSON Schemas), and calling one. */
 export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
   const scopeFor = (name: string) => pluginScope(ownerOf(name))
+  const isCoreForPortals = (name: string) =>
+    PORTAL_CORE_ACTIONS.has(host.registry.resolveAction(name))
   // Its plugins' own actions, or exactly an action one of them `uses` (an old alias of it too).
+  // Core's actions a portal names only through their own door.
   const allowed = (c: Ctx, name: string) => {
     const { scopes } = c.get('auth')
+    if (isCoreForPortals(name)) {
+      return coreActionDoor(scopes, host.registry.resolveAction(name), host.registry) !== null
+    }
     return (
       hasScope(scopes, scopeFor(name)) ||
       usedActions(scopes, host.registry).has(host.registry.resolveAction(name))
@@ -52,8 +83,40 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     }),
   )
 
+  // Core's action a portal names (ADR-0037): the door's refusals are audited too, and the call
+  // goes to the host as the `http` caller with the portal id from the scope (or `admin`). The
+  // owner's Never is read from that portal's master; the admin token is the owner's own.
+  const callCoreAction = async (c: Ctx, name: string) => {
+    const door = coreActionDoor(c.get('auth').scopes, name, host.registry)
+    if (door === null) {
+      await host.recordDoorRefusal(name, 'none', 'forbidden')
+      return c.json({ error: 'forbidden', scope: pluginScope('<portal>') }, 403)
+    }
+    if (door !== ADMIN && (await host.mayForPortal(name, door)) === 'never') {
+      await host.recordDoorRefusal(name, door, 'not_allowed')
+      const message = `The owner set "${name}" to Never in its portal master.`
+      return c.json({ error: 'not_allowed', message }, 409)
+    }
+    let input: unknown
+    try {
+      const text = await c.req.text()
+      input = text.trim() === '' ? {} : JSON.parse(text)
+    } catch {
+      await host.recordDoorRefusal(name, door, 'invalid_json')
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    const outcome = await host.call(name, input, {
+      signal: c.req.raw.signal,
+      caller: ownersDoorCaller(door),
+    })
+    if (outcome.ok) return c.json({ output: outcome.output })
+    const { status, error, message, issues } = outcome
+    return c.json({ error, message, issues }, status)
+  }
+
   r.post('/:name', async (c) => {
     const name = c.req.param('name')
+    if (isCoreForPortals(name)) return await callCoreAction(c, host.registry.resolveAction(name))
     // Scope first, so a token can't probe which actions exist outside its plugins.
     if (!allowed(c, name)) return c.json({ error: 'forbidden', scope: scopeFor(name) }, 403)
     // Another portal's action, reached through `uses`, still meets its `may` (#565): the owner's

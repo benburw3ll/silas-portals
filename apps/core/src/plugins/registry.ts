@@ -35,7 +35,7 @@ import { actionSchemas } from './tools.ts'
  * and Telegram, which are part of core (ADR-0011). A plugin's secrets are named "<id>.<name>"
  * (ADR-0016), so "anthropic" and "groq" are reserved too: core's Claude and Groq keys live under
  * them. "ai" holds core's AI settings (the caps). "masters" holds the owner's values for the
- * portal masters (ADR-0025).
+ * portal masters (ADR-0025). "nudges" holds core's owner actions on lock nudges (ADR-0037).
  */
 export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'core',
@@ -46,6 +46,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
   'groq',
   'ai',
   'masters',
+  'nudges',
 ])
 
 /**
@@ -159,7 +160,7 @@ export function usesTargets(
   }
   return plugins.flatMap(({ manifest }) =>
     (manifest.uses ?? []).flatMap((action): UsesTarget[] =>
-      names.has(action)
+      names.has(action) || mayNameCoreAction(action, manifest.id)
         ? []
         : [{ plugin: manifest.id, action, problem: aliases.has(action) ? 'alias' : 'unknown' }],
     ),
@@ -287,7 +288,10 @@ export class PluginRegistry {
       const uses = manifest.uses ?? []
       const usesWrong = usesProblems(id, uses)
       for (const name of uses) {
-        if (RESERVED_IDS.has(ownerOf(name))) usesWrong.push(`"${name}" in uses is core's`)
+        // Core's, but for an exact (name, portal) pair on PORTAL_CORE_ACTIONS (ADR-0037).
+        if (RESERVED_IDS.has(ownerOf(name)) && !mayNameCoreAction(name, id)) {
+          usesWrong.push(`"${name}" in uses is core's`)
+        }
       }
       if (usesWrong.length > 0) fail(usesWrong.join('; '))
       for (const event of events) {
