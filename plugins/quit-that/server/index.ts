@@ -42,7 +42,7 @@ import {
 import { manifest } from '../manifest.ts'
 import { automations } from './automations.ts'
 import { checkInPrompt, startButtonCheckIn } from './prompt.ts'
-import { dailyLine } from './daily.ts'
+import { active as usedOn, dailyLine } from './daily.ts'
 import { cleanBenefits, draftRequest, DraftReply, FRESH_TIMEOUT_MS, freshTakeFor } from './ai.ts'
 import { CUE_DAYS, cueCounts, cueKey, dueHours, usualHours, type HourCounts } from './cues.ts'
 import { addDays, daysBetween, minuteOfDay } from './days.ts'
@@ -120,7 +120,7 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine },
+    knows: { dailyLine, active: usedOn },
     // Nothing to connect: it works on an empty home (#206).
     status: () => READY,
     actions: [

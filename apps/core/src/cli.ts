@@ -22,6 +22,7 @@ import {
   showDelivery,
 } from './ops/alerts.ts'
 import { automationsCommand } from './ops/automations.ts'
+import { quietCommand } from './ops/coach.ts'
 import { exportFindings, formatFinding, listFindings } from './ops/findings.ts'
 import { formatMaster, listMasters, setMaster, showMaster } from './ops/masters.ts'
 import {
@@ -145,6 +146,8 @@ const USAGE = `Usage: pnpm silas <command>   (node cli.mjs <command> from a bund
   daily backfill [--days N]            Build the daily summary for the N days before today
                                        (30 by default) from the portals' own data, each
                                        day replacing its row. Safe while core runs.
+  coach quiet [on|off]                 The quiet check (off by default): with it on, a portal
+                                       used most days that goes quiet gets one question.
   ai caps                              The home's AI caps: daily, monthly, total, per caller
                                        and the warning percent.
   ai caps set <cap>=<value>...         Change them: daily=, monthly=, total= (or total=none),
@@ -510,6 +513,11 @@ async function run(args: readonly string[]): Promise<number> {
       console.log(await telegramPair(config))
       return 0
     }
+  }
+
+  if (command === 'coach' && sub === 'quiet') {
+    console.log(await quietCommand(config, rest))
+    return 0
   }
 
   if (command === 'ai' && sub === 'caps' && rest.length === 0) {

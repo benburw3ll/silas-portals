@@ -31,3 +31,13 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const none = day === ctx.dayOf() ? 'No weigh-in yet' : 'No weigh-in'
   return `${none}; the last was on ${last.day}.`
 }
+
+/** Whether the owner used the portal on `day` (#513): a weigh-in that day. */
+export const active: NonNullable<PortalKnows['active']> = async (day, ctx) => {
+  const [row] = await ctx.db
+    .select({ day: entries.day })
+    .from(entries)
+    .where(eq(entries.day, day))
+    .limit(1)
+  return row !== undefined
+}

@@ -26,3 +26,13 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   if (n === 0) return day === ctx.dayOf() ? 'No gratitude entries yet.' : 'No gratitude entries.'
   return `${String(n)} gratitude ${n === 1 ? 'entry' : 'entries'}.`
 }
+
+/** Whether the owner used the portal on `day` (#513): an entry that day. */
+export const active: NonNullable<PortalKnows['active']> = async (day, ctx) => {
+  const [row] = await ctx.db
+    .select({ id: entries.id })
+    .from(entries)
+    .where(eq(entries.day, day))
+    .limit(1)
+  return row !== undefined
+}

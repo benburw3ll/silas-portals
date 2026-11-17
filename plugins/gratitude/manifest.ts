@@ -38,6 +38,6 @@ export const manifest = defineManifest({
       },
     ],
     // Its outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.
-    learns: { memory: false, outcomes: ['gratitude.entry'] },
+    learns: { memory: false, outcomes: ['gratitude.entry'], quiet: true },
   }),
 })

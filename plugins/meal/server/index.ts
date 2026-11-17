@@ -39,7 +39,7 @@ import {
 } from '../contract.ts'
 import { MEAL_NEXT_VIEW, nextMeal } from '../glance.ts'
 import { manifest } from '../manifest.ts'
-import { dailyLine } from './daily.ts'
+import { active, dailyLine } from './daily.ts'
 import { applyChanges } from './change.ts'
 import {
   HISTORY_FILE,
@@ -510,7 +510,7 @@ export function mealPlugin() {
 
   return definePlugin({
     manifest,
-    knows: { dailyLine },
+    knows: { dailyLine, active },
     // The day's next check (#388), from the meals the widget lists. Like the dashboard read, it may
     // roll a new day over first (one batch: whole or not at all).
     glance: async (viewId, ctx) =>
