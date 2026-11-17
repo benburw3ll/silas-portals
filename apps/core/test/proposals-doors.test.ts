@@ -314,7 +314,6 @@ const dim = defineAction({
   mutates: true,
 })
 const zorbulonMaster: PluginDef = definePlugin({
-  ...zorbulon,
   manifest: defineManifest({
     ...zorbulon.manifest,
     master: defineMaster({
