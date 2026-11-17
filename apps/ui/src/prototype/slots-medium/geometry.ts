@@ -87,6 +87,23 @@ export function railFor(workArea: Rect, door: DoorScene): Rect[] {
   return door.slots.map((s) => ({ ...s, x: s.x + dx }))
 }
 
+/**
+ * Where a portal's body asked for from a slot or its plate opens: #472's rule (from the slot's
+ * left edge, slid left only to stay inside the work area, at most 560 tall and never past the
+ * work area's bottom less 24), but under the lowest open plate, 8 px clear, so it covers none.
+ */
+export function bodyUnder(workArea: Rect, slot: Rect, views: (Rect | null)[], width = 400): Rect {
+  const plates = views.filter((v): v is Rect => v !== null)
+  const y = Math.max(bottom(slot) + HANG, ...plates.map((v) => bottom(v) + 8))
+  const w = Math.max(0, Math.min(width, workArea.width - 2 * CLEAR))
+  return {
+    x: Math.max(workArea.x, Math.min(slot.x, right(workArea) - CLEAR - w)),
+    y,
+    width: w,
+    height: Math.max(0, Math.min(560, bottom(workArea) - CLEAR - y)),
+  }
+}
+
 /** The scene's rects for the door with these slots open: the test's and the page's one call. */
 export function placeDoorMedium(
   workArea: Rect,

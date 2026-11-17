@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { placeDoor } from '../gate-door/geometry.ts'
 import { inside, intersects, MONITORS, placeScene, workArea, type Rect } from '../geometry.ts'
-import { CLEAR, HANG, LEAST, MEDIUM, placeDoorMedium, placeMedium } from './geometry.ts'
+import { bodyUnder, CLEAR, HANG, LEAST, MEDIUM, placeDoorMedium, placeMedium } from './geometry.ts'
 
 const AREAS = {
   landscape: workArea(MONITORS.landscape, MONITORS.landscape.scale),
@@ -138,6 +138,35 @@ describe('the medium views under the door’s rail', () => {
     expect(none.able).toEqual([false])
     expect(none.views).toEqual([null])
     expect(none.hub).toEqual(hubAt(620))
+  })
+
+  it('leaves the rail where it is when it would not fit beside the door', () => {
+    // 1900 wide: the hub screen still fits beside the door, three slots from its edge do not.
+    const wa = { ...AREAS.landscape, width: 1900 }
+    const door = placeDoor({ workArea: wa, orbs: 9, sockets: 10 })
+    expect(door.hubSide).toBe('right')
+    const plan = placeDoorMedium(wa, door, [0, 1, 2])
+    expect(plan.slots).toEqual(door.slots)
+    expect(shown(plan.views)).toEqual([])
+  })
+
+  it('opens a body under the lowest open plate, over no plate and no slot', () => {
+    for (const wa of Object.values(AREAS)) {
+      const door = placeDoor({ workArea: wa, orbs: 9, sockets: 10 })
+      for (const open of SETS) {
+        const plan = placeDoorMedium(wa, door, open)
+        plan.slots.forEach((slot) => {
+          const body = bodyUnder(wa, slot, plan.views)
+          expect(inside(body, wa)).toBe(true)
+          expect(body.height).toBeGreaterThanOrEqual(400)
+          for (const r of [...plan.slots, ...shown(plan.views)]) {
+            expect(intersects(body, r)).toBe(false)
+          }
+          // With nothing open it is where a body under its slot is today (#472).
+          if (open.length === 0) expect([body.x, body.y]).toEqual([slot.x, bottom(slot) + HANG])
+        })
+      }
+    }
   })
 
   it('fits under today’s rail above the classic gate', () => {

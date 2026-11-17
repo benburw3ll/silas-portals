@@ -52,7 +52,8 @@ function parse(hash: string): State {
 }
 
 const link = (st: State, patch: Partial<State>) => {
-  const q = new URLSearchParams()
+  // From the hash as it is, so a page drawing on the door keeps its own keys (#583).
+  const q = new URLSearchParams(location.hash.slice(1))
   for (const [k, v] of Object.entries({ ...st, ...patch })) {
     q.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v))
   }

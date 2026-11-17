@@ -5,15 +5,16 @@
 // plate is drawn from the view's payload, and its one control asks for the portal's body as the
 // chevron does today. All state is in the URL hash, beside the door's own (frame, belt, state,
 // guides, shot): medium=0,2 (the open slots), views=still,graph,due (a shape per slot),
-// fields=today (only what today's payloads carry), hub=1 (the hub screen's place), rail=today
-// (the rail where the shell puts it now). Dev only.
+// fields=today (only what today's payloads carry), hub=1 (the hub screen's place), body=1 (a
+// stand-in for the body a plate's "Open" asks for), rail=today (the rail where the shell puts it
+// now). Dev only.
 import type { DueGlance } from '@silas/sdk'
 import { Glance, OrbGlyph, useArtSlots, type GlanceState } from '@silas/ui'
-import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useId, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { GateDoor, type DoorRail } from '../gate-door/GateDoor.tsx'
 import type { Rect } from '../geometry.ts'
 import { DEFAULT_VIEWS, NOW, VIEW_KINDS, VIEWS, type Pair, type SlotView } from './data.ts'
-import { HANG, placeDoorMedium } from './geometry.ts'
+import { bodyUnder, HANG, placeDoorMedium } from './geometry.ts'
 import s from './medium.module.css'
 
 interface Page {
@@ -23,6 +24,8 @@ interface Page {
   fields: 'today' | 'later'
   hub: boolean
   rail: 'beside' | 'today'
+  /** The slot whose portal's body is open under the plates (the stand-in), or none. */
+  body: number | null
 }
 
 /** The hash's keys this page owns; a key the hash leaves out keeps its last value. */
@@ -42,11 +45,16 @@ function read(prev: Page, hash: string): Page {
     fields: q.has('fields') ? (q.get('fields') === 'today' ? 'today' : 'later') : prev.fields,
     hub: q.has('hub') ? q.get('hub') === '1' : prev.hub,
     rail: q.has('rail') ? (q.get('rail') === 'today' ? 'today' : 'beside') : prev.rail,
+    body: q.has('body')
+      ? /^[0-9]+$/.test(q.get('body') ?? '')
+        ? Number(q.get('body'))
+        : null
+      : prev.body,
   }
 }
 
 let page = read(
-  { medium: [], views: DEFAULT_VIEWS, fields: 'later', hub: false, rail: 'beside' },
+  { medium: [], views: DEFAULT_VIEWS, fields: 'later', hub: false, rail: 'beside', body: null },
   location.hash,
 )
 const subscribe = (cb: () => void) => {
@@ -118,6 +126,7 @@ function Chart({
   width: number
   height: number
 }) {
+  const area = useId()
   const values = points.map((p) => p.value)
   const [lo, hi] = [Math.min(...values), Math.max(...values)]
   const span = hi - lo || 1
@@ -144,7 +153,7 @@ function Chart({
       aria-label={`From ${lo.toFixed(decimals)} to ${hi.toFixed(decimals)}`}
     >
       <defs>
-        <linearGradient id="medium-area" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={area} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="rgb(150 90 255)" stopOpacity="0.5" />
           <stop offset="1" stopColor="rgb(150 90 255)" stopOpacity="0" />
         </linearGradient>
@@ -161,7 +170,7 @@ function Chart({
         )
       })}
       <path
-        fill="url(#medium-area)"
+        fill={`url(#${area})`}
         d={`${path} L${String(left + w)} ${String(top + h)} L${String(left)} ${String(top + h)} Z`}
       />
       <path className={s.curve} d={path} />
@@ -290,11 +299,13 @@ function Plate({
   rect,
   offline,
   later,
+  onOpen,
 }: {
   view: SlotView
   rect: Rect
   offline: boolean
   later: boolean
+  onOpen: () => void
 }) {
   return (
     <section
@@ -311,7 +322,12 @@ function Plate({
           <OrbGlyph name={view.glyph} size={18} />
         </span>
         <span className={s.label}>{view.label}</span>
-        <button type="button" className={s.open} aria-label={`Open ${view.portal}`}>
+        <button
+          type="button"
+          className={s.open}
+          aria-label={`Open ${view.portal}`}
+          onClick={onOpen}
+        >
           Open
           <OpenGlyph />
         </button>
@@ -350,7 +366,8 @@ function Slot({
 }) {
   const { 'slot.frame': SlotFrame } = useArtSlots()
   const toggle = () => {
-    const next = open ? page.medium.filter((i) => i !== index) : [...page.medium, index]
+    const now = read(page, location.hash).medium
+    const next = open ? now.filter((i) => i !== index) : [...now, index]
     setKey('medium', next.sort((a, b) => a - b).join(','))
   }
   return (
@@ -394,6 +411,8 @@ function Rail({ door, p }: { door: DoorRail; p: Page }): ReactNode {
   const cards = views.flatMap((v, i) => (v.kind === 'card' ? [i] : []))
   const plan = placeDoorMedium(door.workArea, door.scene, p.medium, cards, p.rail)
   const full = door.scene.hub
+  const asked = p.body === null ? undefined : views[p.body]
+  const askedSlot = p.body === null ? undefined : plan.slots[p.body]
   return (
     <>
       {plan.slots.map((rect, i) => {
@@ -429,6 +448,9 @@ function Rail({ door, p }: { door: DoorRail; p: Page }): ReactNode {
             rect={rect}
             offline={door.offline}
             later={p.fields === 'later'}
+            onOpen={() => {
+              setKey('body', String(i))
+            }}
           />
         )
       })}
@@ -440,6 +462,28 @@ function Rail({ door, p }: { door: DoorRail; p: Page }): ReactNode {
               ` (${String(full.height)} tall with every slot folded)`}
           </span>
         </div>
+      )}
+      {asked !== undefined && askedSlot !== undefined && asked.kind !== 'card' && (
+        <section
+          className={s.body}
+          style={place(bodyUnder(door.workArea, askedSlot, plan.views))}
+          aria-label={`${asked.portal}, its body`}
+        >
+          <header>
+            <OrbGlyph name={asked.glyph} size={22} />
+            <strong>{asked.portal}</strong>
+            <button
+              type="button"
+              aria-label={`Close ${asked.portal}`}
+              onClick={() => {
+                setKey('body', '')
+              }}
+            >
+              ×
+            </button>
+          </header>
+          <p>The portal’s own body opens here, under the plates, in the one focus window.</p>
+        </section>
       )}
     </>
   )

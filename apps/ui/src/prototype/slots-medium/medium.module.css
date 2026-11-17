@@ -457,6 +457,46 @@
   color: rgb(246 233 200 / 0.68);
 }
 
+/* A stand-in for the portal's own body (body=<slot>): the glass window it opens in today, under
+   the plates. One at a time; the plate's "Open" asks for it. */
+.body {
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-window-bg);
+  box-shadow: var(--wb-window-shadow);
+  color: var(--wb-text);
+  font: 14px/1.4 var(--wb-font-ui);
+}
+
+.body header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.body strong {
+  flex: 1;
+  font-size: 18px;
+}
+
+.body button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--wb-window-border);
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  font: 18px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.body p {
+  color: var(--wb-text-muted);
+}
+
 /* Where a field no payload has yet would draw (fields=today). */
 .later {
   display: flex;

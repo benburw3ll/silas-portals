@@ -44,7 +44,7 @@ describe('the prototypes', () => {
   // The built folder exists after `pnpm desktop dev`, `pnpm --filter @silas/app build` or a
   // bundle; a fresh checkout has none, and the two checks above cover it.
   it.runIf(existsSync(dist))('are not in the built UI folder', () => {
-    expect(files(dist).filter((f) => /prototype|(^|\/)(board|medium)[.-]/i.test(f))).toEqual([])
+    expect(files(dist).filter((f) => /prototype|(^|\/)board[.-]/i.test(f))).toEqual([])
     // Nor their code under another name: the board's synthetic portal ids are its marker, and
     // the medium slots' note under a card slot is theirs (#583).
     const code = files(dist).filter((f) => /\.(js|html)$/.test(f))
