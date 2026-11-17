@@ -48,6 +48,7 @@ export const manifest = defineManifest({
       },
     ],
     // Their outcomes count (#146): acted, snoozed, dismissed, ignored or dodged, by day and hour.
-    learns: { memory: false, outcomes: ['quit-that.before', 'quit-that.beforeCue'] },
+    // And a portal used most days that goes quiet gets one question (#513).
+    learns: { memory: false, outcomes: ['quit-that.before', 'quit-that.beforeCue'], quiet: true },
   }),
 })

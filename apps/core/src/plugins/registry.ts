@@ -356,6 +356,8 @@ export class PluginRegistry {
           commands: commands.map((c) => c.command),
           // A nudge's `resolveOn` names one of the portal's own declared events (#145).
           events: events.map((e) => e.topic),
+          // `learns.quiet` asks the portal's `knows.active` (#513).
+          active: plugin.knows?.active !== undefined,
         })
         if (problems.length > 0) fail(problems.join('; '))
       }

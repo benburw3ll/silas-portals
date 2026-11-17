@@ -293,6 +293,7 @@ describe('the running core', () => {
       'core.logRotate',
       'core.proposals',
       'core.nudges',
+      'core.quietCheck',
       'core.alive',
       'core.alerts',
       ...expected,

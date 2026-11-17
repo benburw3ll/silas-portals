@@ -11,3 +11,13 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
   const had = rows.filter((r) => r.kind === 'had').length
   return `Logged: ${String(had)} had, ${String(rows.length - had)} waited out.`
 }
+
+/** Whether the owner used the portal on `day` (#513): a use or an urge waited out logged then. */
+export async function active(day: string, ctx: PluginContext): Promise<boolean> {
+  const [row] = await ctx.db
+    .select({ id: entries.id })
+    .from(entries)
+    .where(eq(entries.day, day))
+    .limit(1)
+  return row !== undefined
+}

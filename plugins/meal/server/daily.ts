@@ -5,7 +5,7 @@
 // the week in progress, so a date is matched through the week's state, never against them.
 // Like a finished day, the count leaves out optional items (#207).
 import type { PluginContext } from '@silas/sdk'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, like } from 'drizzle-orm'
 import type { Day } from '../contract.ts'
 import type { Plan } from './plan.ts'
 import { checks, history, planVersions, state } from './schema.ts'
@@ -48,4 +48,30 @@ export async function dailyLine(day: string, ctx: PluginContext): Promise<string
       .map((t) => t.item),
   )
   return line(due.filter((e) => ticked.has(e.id)).length, due.length)
+}
+
+/**
+ * Whether the owner used the portal on `day` (#513): an item ticked that day (a tick keeps its
+ * local time), or the day ended with something checked off.
+ */
+export async function active(day: string, ctx: PluginContext): Promise<boolean> {
+  const [tick] = await ctx.db
+    .select({ item: checks.item })
+    .from(checks)
+    .where(and(eq(checks.done, true), like(checks.checkedAt, `${day}T%`)))
+    .limit(1)
+  if (tick !== undefined) return true
+  const ended = await ctx.db
+    .select({ record: history.record })
+    .from(history)
+    .where(eq(history.date, day))
+  // Any item ticked, optional ones too, as a tick in the open week counts; a v0.1 record may have
+  // only the count.
+  return ended.some((e) => {
+    const r = (e.record ?? {}) as { doneCount?: unknown; items?: unknown }
+    if (typeof r.doneCount === 'number' && r.doneCount > 0) return true
+    return (
+      Array.isArray(r.items) && r.items.some((i) => (i as { checked?: unknown }).checked === true)
+    )
+  })
 }

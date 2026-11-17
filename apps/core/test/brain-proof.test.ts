@@ -205,7 +205,13 @@ describe('proof of the brain: one question across three portals (#207)', () => {
   })
 
   it("falls short, and says where, when one portal's daily line is removed", async () => {
-    const noLine: PluginDef = { ...mealPlugin(), knows: null }
+    // No line at all; its `active` stays, which its master's `learns.quiet` needs (#513).
+    const meal = mealPlugin()
+    const active = meal.knows?.active
+    const noLine: PluginDef = {
+      ...meal,
+      knows: { dailyLine: () => null, ...(active === undefined ? {} : { active }) },
+    }
     const { first, second, logged } = await ask([
       gratitudePlugin(),
       noLine,
