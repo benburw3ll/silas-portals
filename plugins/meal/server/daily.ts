@@ -65,8 +65,13 @@ export async function active(day: string, ctx: PluginContext): Promise<boolean> 
     .select({ record: history.record })
     .from(history)
     .where(eq(history.date, day))
+  // Any item ticked, optional ones too, as a tick in the open week counts; a v0.1 record may have
+  // only the count.
   return ended.some((e) => {
-    const done = (e.record as { doneCount?: unknown } | null)?.doneCount
-    return typeof done === 'number' && done > 0
+    const r = (e.record ?? {}) as { doneCount?: unknown; items?: unknown }
+    if (typeof r.doneCount === 'number' && r.doneCount > 0) return true
+    return (
+      Array.isArray(r.items) && r.items.some((i) => (i as { checked?: unknown }).checked === true)
+    )
   })
 }

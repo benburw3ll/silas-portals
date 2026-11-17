@@ -10,7 +10,7 @@ import {
   SDK_API_VERSION,
   type PluginDef,
 } from '@silas/sdk'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   CheckinPayload,
   CHECKIN_KIND,
@@ -24,6 +24,13 @@ import { silentLogger, testApp, type TestApp } from './helpers.ts'
 const TODAY = '2030-02-01'
 let clock = new Date(`${TODAY}T02:40:00.000Z`)
 /** The 28 days the check looks at, oldest first: 2030-01-04 to 2030-01-31. */
+/** The clock `n` days after TODAY, at the job's time. */
+const at = (n: number) => {
+  clock = new Date(`${addDays(TODAY, n)}T02:40:00.000Z`)
+}
+afterEach(() => {
+  at(0)
+})
 const DAYS = Array.from({ length: 28 }, (_, i) => addDays(TODAY, i - 28))
 
 /** A portal used on the days given, with or without `learns.quiet` and `knows.active`. */
@@ -86,10 +93,17 @@ describe('the quiet rule', () => {
     ]
     const quiet5 = [false, false, false, false, false]
     expect(quietVerdict(days(12, quiet5))).toMatchObject({ ask: true, usedDays: 12, quietDays: 16 })
+    expect(quietVerdict(days(10, quiet5)).ask).toBe(true)
     expect(quietVerdict(days(9, quiet5)).ask).toBe(false)
     expect(quietVerdict(days(12, [false, false, false, false, true])).ask).toBe(false)
     expect(quietVerdict(days(12, [false, null, false, false, false])).ask).toBe(false)
-    expect(quietVerdict([...days(12, quiet5).slice(0, 24), null, null, null, null]).skip).toBe(true)
+    // Three unknown days still judge; a fourth skips the portal that night.
+    const unknown = (n: number) => [
+      ...Array.from({ length: n }, () => null),
+      ...days(13, quiet5).slice(n),
+    ]
+    expect(quietVerdict(unknown(3))).toMatchObject({ skip: false, ask: true })
+    expect(quietVerdict(unknown(4))).toMatchObject({ skip: true, ask: false })
   })
 })
 
@@ -120,19 +134,28 @@ describe('core.quietCheck', () => {
   })
 
   it('asks one portal a night, the most used first, and none again within 30 days', async () => {
-    const { t, check } = await setup([portal('glim', first(11)), portal('zorbulon', first(14))])
+    // Used again after today too, so the rule would ask each of them on the later nights.
+    const later = Array.from({ length: 15 }, (_, i) => addDays(TODAY, i + 1))
+    const { t, check } = await setup([
+      portal('glim', [...first(11), ...later]),
+      portal('zorbulon', [...first(14), ...later]),
+    ])
     await check.run(clock)
     expect((await filed(t)).map((p) => p.portal)).toEqual(['zorbulon'])
     const [asked] = await filed(t)
     await t.proposals.reject(asked?.id ?? 0, 'hub')
     // The next night: the other portal, never zorbulon again, whatever the answer was.
-    clock = new Date(`${addDays(TODAY, 1)}T02:40:00.000Z`)
+    at(1)
     await check.run(clock)
     expect((await filed(t)).map((p) => p.portal)).toEqual(['glim'])
-    clock = new Date(`${addDays(TODAY, 29)}T02:40:00.000Z`)
-    // glim's went unanswered and expired; zorbulon's was declined: neither is asked again.
+    // Day 29: both are quiet again, but zorbulon's was declined and glim's expired unanswered.
+    at(29)
+    await t.proposals.expireDue()
     expect(await check.run(clock)).toBeNull()
-    clock = new Date(`${TODAY}T02:40:00.000Z`)
+    // Day 31: zorbulon was asked 31 days ago, so it may be asked again; glim 30 days ago, not yet.
+    at(31)
+    await check.run(clock)
+    expect((await filed(t)).map((p) => p.portal)).toEqual(['zorbulon'])
   })
 
   it('does nothing while the switch is off', async () => {
