@@ -17,6 +17,7 @@ import {
   MAX_STRICT_TOOLS,
   MAX_STRICT_UNIONS,
   NEVER_CLAIM,
+  sentStamp,
   strictCost,
   TONES,
   toolGroups,
@@ -455,7 +456,18 @@ describe('buildSystem', () => {
 
   it('starts each message with the owner’s date and time, as v0.1 does', () => {
     expect(userTurn('Lights off', new Date('2026-11-03T18:05:00Z'), 'Europe/Oslo')).toBe(
-      '[Tuesday, November 3, 2026 at 7:05 PM]\nLights off',
+      '[Now: Tuesday, November 3, 2026 at 7:05 PM]\nLights off',
+    )
+  })
+
+  it('stamps an earlier question with its day in the owner’s time zone, not UTC’s (#637)', () => {
+    // 8:40 PM on the 16th in Denver is already the 17th in UTC.
+    const at = new Date('2026-11-17T03:40:00Z')
+    expect(sentStamp(at, new Date('2026-11-17T19:05:00Z'), 'America/Denver')).toBe(
+      '[Mon Nov 16, 8:40 PM, an earlier day]',
+    )
+    expect(sentStamp(at, new Date('2026-11-17T05:00:00Z'), 'America/Denver')).toBe(
+      '[Mon Nov 16, 8:40 PM, today]',
     )
   })
 })
