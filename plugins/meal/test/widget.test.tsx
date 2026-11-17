@@ -185,7 +185,8 @@ const fold = (name: string) => {
 describe('the meal widget', () => {
   it('shows a row per meal, the Supplements row and the day’s bar', async () => {
     show()
-    expect(await screen.findByRole('region', { name: 'Meal 4' })).toBeTruthy()
+    // The first render waits for the widget's reads: on a busy CI runner that can pass 1 s.
+    expect(await screen.findByRole('region', { name: 'Meal 4' }, { timeout: 5000 })).toBeTruthy()
     for (const [meal, count] of [
       ['Meal 1', '1 of 3'],
       ['Meal 2', '1 of 1'],
