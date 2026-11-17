@@ -1,0 +1,1 @@
+ALTER TABLE `hue_onsince` ADD `type` text;

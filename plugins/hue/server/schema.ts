@@ -9,6 +9,11 @@ export const onSince = sqliteTable('hue_onsince', {
   name: text('name').notNull(),
   /** UTC. */
   since: text('since').notNull(),
+  /**
+   * The group's type, `Room` or `Zone` (#584): the daily line counts rooms only. Null on a row
+   * written before it was kept, until the next poll fills it.
+   */
+  type: text('type'),
 })
 
 /**

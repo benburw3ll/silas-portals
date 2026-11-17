@@ -1,6 +1,7 @@
 import { ActionError, type ActionImpl } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { ctRgb, hsRgb, stateHex, xyRgb } from '../colour.ts'
 import {
@@ -10,6 +11,7 @@ import {
 } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
 import { clampToGamut, GAMUTS, miredsFor, xyFor } from '../server/paint.ts'
+import { onSince } from '../server/schema.ts'
 import { fakeBridge, KEY, secrets, type FakeBridge } from './fake-bridge.ts'
 
 const T0 = new Date('2026-03-01T12:00:00.000Z')
@@ -282,6 +284,26 @@ describe('the poll, on-for times and the alert', () => {
     ])
     const dash = dashboardContract.output.parse(await s.action('hue.dashboard').run({}, f1.ctx))
     expect(dash.rooms.find((r) => r.name === 'Den')?.onSince).toBe(T0.toISOString())
+  })
+
+  it("stores each group's type, and fills a row's missing type on the next poll (#584)", async () => {
+    const s = setup()
+    await s.poll()
+    const types = async () =>
+      (await s.db.select().from(onSince).orderBy(onSince.room)).map((r) => [r.room, r.type])
+    expect(await types()).toEqual([
+      ['1', 'Room'],
+      ['2', 'Room'],
+      ['3', 'Zone'],
+    ])
+    // A row from before the migration: no type, so the daily line leaves it out until a poll.
+    await s.db.update(onSince).set({ type: null }).where(eq(onSince.room, '2'))
+    const day = T0.toISOString().slice(0, 10)
+    const f = s.make({ owner: { timeZone: 'UTC' } })
+    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in 1 room, as last seen.')
+    await s.poll(s.make({ now: new Date(T0.getTime() + 60_000) }))
+    expect((await types())[1]).toEqual(['2', 'Room'])
+    expect(await s.plugin.knows?.dailyLine(day, f.ctx)).toBe('Lights on in 2 rooms, as last seen.')
   })
 
   it('ends the alert when the room is seen off, and starts its timer afresh', async () => {

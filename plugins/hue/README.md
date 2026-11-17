@@ -18,7 +18,7 @@ The glance view `rooms` ("Room switches", shape `card`, ADR-0032, #473) is a car
 ## Where the data comes from
 
 - **The bridge:** its v1 API over plain HTTP, as v0.1's hub calls it. Its address and key are core's secret `hue.bridge`, JSON with `bridge` and `username`, stored with `cli secrets set hue.bridge` (the value on stdin); the plugin reads it with `ctx.secrets.get('bridge')`. The key is part of every URL, so URLs and fetch errors never reach a message or a log.
-- **On-for times:** `hue_onsince` (room id, name, since). The poll keeps it: a room seen on gets a time, kept until the room is seen off.
+- **On-for times:** `hue_onsince` (room id, name, since, and the group's type, `Room` or `Zone`). The poll keeps it: a room seen on gets a time, kept until the room is seen off. The daily line ("Lights on in 2 rooms, as last seen.") counts rooms only, as the widget does (#584); a row from before the type was kept counts once the next poll fills it.
 - **Holds:** `hue_holds` (room id, end time, and the lights `hue.lightFor` turned on with their brightness, as the bridge showed them right after). Ids and numbers only. They survive a restart.
 - **Locks:** `hue_locks` and `hue_lock_rooms` (below). Ids, times, numbers and the lights' own states only.
 
