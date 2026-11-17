@@ -1583,7 +1583,15 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     let Some((m, plan)) = scene::placed(app) else {
         return json!({ "ok": false, "error": "the scene is not placed" });
     };
-    let mut rects = vec![("zone".to_string(), scene_physical(&m, &plan.zone))];
+    // The door's zone is the box round the door and its shelf, which runs past the door's right
+    // jamb under the hub screen: the door and the shelf are checked each on its own (#594).
+    let mut rects = match scene::door(app) {
+        Some(d) => vec![
+            ("door".to_string(), scene_physical(&m, &plan.gate)),
+            ("shelf".to_string(), scene_physical(&m, &d.parts.shelf)),
+        ],
+        None => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
+    };
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));

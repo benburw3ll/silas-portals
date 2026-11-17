@@ -1576,6 +1576,11 @@ pub fn placed(app: &AppHandle) -> Option<(Monitor, ScenePlan)> {
     state(app).placed.clone().map(|(m, p, _)| (m, p))
 }
 
+/// The door's scale and parts as placed now; None for the classic ring.
+pub fn door(app: &AppHandle) -> Option<Door> {
+    state(app).placed.as_ref().and_then(|(_, _, d)| d.clone())
+}
+
 /// The gate is the tower door as placed now (#594): a body in it is a rectangle in the doorway.
 pub fn is_door(app: &AppHandle) -> bool {
     state(app)
