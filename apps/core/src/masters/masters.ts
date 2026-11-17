@@ -2,7 +2,8 @@
 // has, the masters' text for the system prompt and their daily lines for the user turn. The
 // plugin ships defaults in its manifest; the owner's values are `settings` rows (owner
 // "masters", key = the plugin id), read leniently so a hand edit never stops the assistant, and
-// changed only through the hub or `cli masters` (admins). A plugin, Silas or a proposal never
+// changed only through the hub or `cli masters` (admins), or by an approved `nudge` proposal
+// (ADR-0037: a lock nudge's goal time, switch and lock). A plugin, Silas or a proposal never
 // changes `may`.
 import {
   defaultMay,
