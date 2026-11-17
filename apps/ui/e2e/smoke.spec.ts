@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { COMPACT_STATE_TEXT } from '../../../packages/sdk/src/glance.ts'
 import { EXAMPLE_PICTURE } from '../../../plugins/example/server/glance.ts'
 import { expect, test } from './fixtures.ts'
 
@@ -425,6 +426,49 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   // The orbs are the buttons that say whether their focus view is open.
   await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
 })
+
+// An orb's name plate (#586) at three device scale factors: each fixed state line shows whole in
+// a 104 px plate (the page's LABEL_W, here from fallbackRects; layout.rs's test holds the shell's
+// rects to its own LABEL_W, the same 104), and a longer one ends in an ellipsis inside it, never
+// past it. The real plate and its CSS, with the state line written into it.
+for (const scale of [1, 1.25, 1.5]) {
+  test.describe(`at device scale ${String(scale)}`, () => {
+    test.use({ deviceScaleFactor: scale })
+    test('an orb name plate shows each state line whole, a longer one cut inside it', async ({
+      page,
+    }) => {
+      await page.goto('/scene.html')
+      const plate = page.locator('[data-label]').first()
+      await expect(plate).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      const lines = [...Object.values(COMPACT_STATE_TEXT), 'Zorbulon says something far too long']
+      const fit = await plate.evaluate((el, texts) => {
+        const name = el.querySelector('span')
+        let line = el.querySelector('small')
+        if (line === null) {
+          line = document.createElement('small')
+          line.className = name?.className ?? ''
+          el.append(line)
+        }
+        const box = el.getBoundingClientRect()
+        return texts.map((t) => {
+          line.textContent = t
+          const r = line.getBoundingClientRect()
+          return {
+            t,
+            plate: box.width,
+            whole: line.scrollWidth <= line.clientWidth,
+            inside: r.left >= box.left && r.right <= box.right,
+            ellipsis: getComputedStyle(line).textOverflow === 'ellipsis',
+          }
+        })
+      }, lines)
+      for (const f of fit.slice(0, -1))
+        expect(f, f.t).toMatchObject({ plate: 104, whole: true, inside: true })
+      expect(fit.at(-1)).toMatchObject({ whole: false, inside: true, ellipsis: true })
+    })
+  })
+}
 
 test('an orb opens its body inside the ring, whose body works and Escape closes (#392, #436)', async ({
   page,
