@@ -495,8 +495,10 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         let h = ((size.height * scale).round() as i32)
             .min(rect.height)
             .max(1);
+        // Under a slot, placed by its own width from the slot's left edge (#585).
+        let at = scene::focus_at(app, label, w).unwrap_or(rect);
         window
-            .set_position(PhysicalPosition::new(rect.x, rect.y))
+            .set_position(PhysicalPosition::new(at.x, at.y))
             .map_err(|e| e.to_string())?;
         window
             .set_size(PhysicalSize::new(w as u32, h as u32))
@@ -761,7 +763,9 @@ fn move_to_place(app: &AppHandle, w: &WebviewWindow) {
 /// hidden.
 fn place(app: &AppHandle, w: &WebviewWindow) {
     state(app).fitted.insert(w.label().to_string());
-    match scene::focus_rect(app, w.label()) {
+    // Under a slot, by the window's own width from the slot's left edge (#585).
+    let width = w.outer_size().map_or(0, |s| s.width as i32);
+    match scene::focus_at(app, w.label(), width) {
         Some(rect) => {
             if let Err(e) = w.set_position(PhysicalPosition::new(rect.x, rect.y)) {
                 warn!("{}: could not move it to the focus rect: {e}", w.label());

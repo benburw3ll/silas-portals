@@ -167,6 +167,18 @@ impl FocusPlace {
             FocusPlace::Slot(i) => plan.slot_bodies.get(i).copied().unwrap_or(plan.focus),
         }
     }
+
+    /// Where a window `width` logical pixels wide goes here: the rect's top-left, except under a
+    /// slot (#585), where the body hangs from the slot's left edge by its own width.
+    fn rect_for(self, plan: &ScenePlan, work: &LRect, width: f64) -> LRect {
+        match self {
+            FocusPlace::Slot(i) => plan.slots.get(i).map_or_else(
+                || self.rect(plan),
+                |slot| geo::slot_body_at(work, slot, width),
+            ),
+            _ => self.rect(plan),
+        }
+    }
 }
 
 /// Where a body leaving the hub screen goes: back under the slot it came from (#472), to the ring
@@ -317,6 +329,21 @@ pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
     }
     let (m, plan) = s.placed.as_ref()?;
     Some((geo::scene_physical(m, &s.place.rect(plan)), m.scale))
+}
+
+/// Where the open focus view's window goes, in physical pixels, when `label` is its window and
+/// it is `width` physical pixels wide: its place's top-left, except under a slot, where it hangs
+/// from the slot's left edge by that width (#585). Its size stays capped by `focus_place`.
+pub fn focus_at(app: &AppHandle, label: &str, width: i32) -> Option<Rect> {
+    let s = state(app);
+    if !may_move(s.focus.as_deref(), label) {
+        return None;
+    }
+    let (m, plan) = s.placed.as_ref()?;
+    let r = s
+        .place
+        .rect_for(plan, &geo::scene_work(m), f64::from(width) / m.scale);
+    Some(geo::scene_physical(m, &r))
 }
 
 /// The open focus view's place, when `label` is its window.
@@ -484,15 +511,30 @@ fn apply_now(app: &AppHandle) {
             let _ = AsRef::<tauri::Webview>::as_ref(&f).set_background_color(Some(HUB_IRON));
         }
         // In the stage, or under a slot (#472): moved first, then capped in the new monitor's
-        // pixels: a move across a scale change resizes the window by itself.
+        // pixels: a move across a scale change resizes the window by itself. Under a slot, the
+        // capped width places it from the slot's left edge (#585): the first move already uses
+        // the width it has, so on the same monitor the second one moves nothing.
         let r = geo::scene_physical(&m, &place.rect(&plan));
-        let _ = f.set_position(PhysicalPosition::new(r.x, r.y));
+        let work = geo::scene_work(&m);
+        let width = f.outer_size().map_or(0, |s| (s.width as i32).min(r.width));
+        let first = geo::scene_physical(
+            &m,
+            &place.rect_for(&plan, &work, f64::from(width) / m.scale),
+        );
+        let _ = f.set_position(PhysicalPosition::new(first.x, first.y));
         if let Ok(size) = f.outer_size() {
             let (w, h) = (
                 (size.width as i32).min(r.width),
                 (size.height as i32).min(r.height),
             );
             let _ = f.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
+            if matches!(place, FocusPlace::Slot(_)) {
+                let at = place.rect_for(&plan, &work, f64::from(w) / m.scale);
+                let at = geo::scene_physical(&m, &at);
+                if (at.x, at.y) != (first.x, first.y) {
+                    let _ = f.set_position(PhysicalPosition::new(at.x, at.y));
+                }
+            }
         }
     }
     if let Some(w) = app.get_webview_window(HUB).filter(|_| hub) {
@@ -1759,6 +1801,19 @@ mod tests {
         assert_eq!(FocusPlace::Slot(1).rect(&plan), plan.slot_bodies[1]);
         // A slot the rail no longer has: the stage's rect, never a panic.
         assert_eq!(FocusPlace::Slot(9).rect(&plan), plan.focus);
+        // Placed by its own width (#585): a 400 px body at its slot's left edge; elsewhere, and
+        // under a slot the rail no longer has, the place's own rect.
+        let work = placed.as_ref().map(|(m, _)| geo::scene_work(m)).unwrap();
+        let at = FocusPlace::Slot(1).rect_for(&plan, &work, 400.0);
+        assert_eq!(
+            [at.x, at.y, at.width],
+            [plan.slots[1].x, plan.slot_bodies[1].y, 400.0]
+        );
+        assert_eq!(
+            FocusPlace::Slot(9).rect_for(&plan, &work, 400.0),
+            plan.focus
+        );
+        assert_eq!(FocusPlace::Stage.rect_for(&plan, &work, 400.0), plan.focus);
         let s = State {
             placed,
             focus: Some("example".into()),

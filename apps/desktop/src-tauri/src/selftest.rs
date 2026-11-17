@@ -1379,8 +1379,15 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         scene::placed(app)
             .zip(rect_of(h))
             .map_or((false, false), |((m, p), g)| {
-                let want = scene_physical(&m, &p.slot_bodies[0]);
-                let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, want);
+                // Capped by the slot's body rect, and placed by its own width from the slot's
+                // left edge (#585).
+                let cap = scene_physical(&m, &p.slot_bodies[0]);
+                let width = f64::from(g.width) / m.scale;
+                let want = scene_physical(
+                    &m,
+                    &geo::slot_body_at(&geo::scene_work(&m), &p.slots[0], width),
+                );
+                let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, cap);
                 let clear = p.slots.iter().all(|s| {
                     let f = scene_physical(&m, &s.grown(SLOT_FRAME));
                     g.x >= f.x + f.width
