@@ -1,10 +1,10 @@
 // The hue portal master's daily line (ADR-0025), on synthetic rows only.
 import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { huePlugin } from '../server/index.ts'
 import { onSince } from '../server/schema.ts'
@@ -44,21 +44,31 @@ describe('the hue master', () => {
     expect(await line()).toBe('Lights on in 1 room, as last seen.')
   })
 
-  it("adds the type to a home's existing rows, which keep their times (#584)", () => {
+  it("adds the type to a home's existing rows, which keep their times (#584)", async () => {
+    // The real migrations, with a row written just before the type's migration, as a home has.
     const dir = fileURLToPath(new URL('../migrations/', import.meta.url))
     const ids = readdirSync(dir).sort()
-    const sql = (id: string) => readFileSync(join(dir, id, 'migration.sql'), 'utf8')
-    const last = ids.findIndex((id) => id.endsWith('_onsince_type'))
-    expect(last).toBeGreaterThan(0)
-    const db = new DatabaseSync(':memory:')
-    for (const id of ids.slice(0, last)) db.exec(sql(id))
-    db.exec(
-      "INSERT INTO hue_onsince (room, name, since) VALUES ('1', 'Room A', '2026-03-05T12:00:00.000Z')",
-    )
-    for (const id of ids.slice(last)) db.exec(sql(id))
-    expect(db.prepare('SELECT room, since, type FROM hue_onsince').all()).toEqual([
-      { room: '1', since: '2026-03-05T12:00:00.000Z', type: null },
-    ])
+    const typed = ids.find((id) => id.endsWith('_onsince_type'))
+    expect(typed).toBeDefined()
+    const home = mkdtempSync(join(tmpdir(), 'hue-migrate-'))
+    try {
+      for (const id of ids) cpSync(join(dir, id), join(home, id), { recursive: true })
+      // Same time, and "_a…" sorts before "_onsince_type".
+      const seed = join(home, `${(typed ?? '').slice(0, 15)}a_home_row`)
+      mkdirSync(seed)
+      writeFileSync(
+        join(seed, 'migration.sql'),
+        "INSERT INTO hue_onsince (room, name, since) VALUES ('1', 'Room A', '2026-03-05T12:00:00.000Z');",
+      )
+      const order = readdirSync(home).sort()
+      expect(order.indexOf(typed ?? '')).toBe(order.indexOf(basename(seed)) + 1)
+      const db = testDb(pathToFileURL(`${home}/`))
+      expect(await db.select().from(onSince)).toEqual([
+        { room: '1', name: 'Room A', since: '2026-03-05T12:00:00.000Z', type: null },
+      ])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('has no line for a past day: the table holds only now (#108)', async () => {
