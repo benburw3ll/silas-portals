@@ -15,7 +15,7 @@ Whether the owner is home, from a named device seen on the home network (#508). 
    - `mac`: the device's hardware (MAC) address, six hex pairs with `-` or `:`. On a phone, use the private address it shows for the home network, not its own: on an iPhone, Settings, Wi-Fi, the network's (i), "Wi-Fi Address" (with "Private Wi-Fi Address" on and set to fixed, not rotating); on Android, Wi-Fi, the network's settings, "MAC address" (with "Use randomized MAC" set per network). The router's list of connected devices shows the same address.
    - `ip` (optional, recommended): the address the router gives the device, ideally reserved for it in the router. The check pings it each minute so Windows asks for the device's hardware address again, which a sleeping phone still answers. Without it the check reads only what Windows already has in its table, and a phone that left can look present for longer.
 
-Until the secret holds at least one device that reads this way, the portal's state is `needs-setup` with that step, and the check looks for nothing. A secret that doesn't read as such a list says so, without its contents.
+Until the secret holds at least one device that reads this way, or a place is named (below), the portal's state is `needs-setup` with that step, and the check looks for nothing. A secret that doesn't read as such a list says so, without its contents.
 
 ## The check
 
@@ -23,29 +23,44 @@ Until the secret holds at least one device that reads this way, the portal's sta
 
 **The probe** (`server/probe.ts`) runs as the owner's user with no admin rights, no driver and no service: `PING.EXE -n 1 -w 500 <ip>` for each device with an `ip`, then `ARP.EXE -a`, both from `%SystemRoot%\System32`, each with an argument array and never through a shell. It looks up only the named hardware addresses in the table; every other entry (the router, a guest's phone) is dropped as it is read. `ip` and `mac` are checked when the secret is read (a plain IPv4 address, six hex pairs), so nothing else reaches a command line. Windows only: elsewhere the check reports the portal as failing. ARP is unauthenticated: a device on the home network can answer for a named hardware address, so `presence.arrived` must never unlock anything.
 
+## Places
+
+The owner names places in the widget (#509): a label (1 to 40 characters), a centre (latitude and longitude) and a radius in metres (50 to 5000, 150 by default); a place may count as home. Up to 50. They are the owner's settings: kept until deleted, never in an event, a log line or another caller's answer.
+
+A location the owner shares over Telegram reaches the portal only through `presence.fix`, an internal action that core's own code alone can call (ADR-0036 decision 6): no door, portal, automation, nudge or Silas can, and `/v1/actions` answers it as unknown, admin included. It answers whether the fix was kept and the place it is in, by id: never a label or a coordinate.
+
+- **Kept or not.** Nothing is kept while the portal is paused, when no place is named, or for a fix taken more than a day ago; core then answers the share as it does any location (ADR-0036 decision 7).
+- **Which place.** The place whose radius holds the fix; the nearest centre when two overlap.
+- **When it moves.** A single share counts at once. A live share's update moves the owner only when the fix before it was live and in the same place, so one stray fix changes nothing.
+- **Home agrees.** Entering a place marked home sets home (`presence.arrived`), leaving it sets away at once (`presence.left`). The network check keeps running: whichever sees a change first sets it.
+- **No track.** Only the last fix is kept, in one row replaced each time, and the hourly prune deletes it a day after it was taken.
+
 ## Events
 
 - `presence.state` (retained) `{ home, since }`: home or away and since when. It goes on the bus at the first check after core starts (from the stored arrivals and departures) and on every change. While the portal is paused it stays as it was. An automation reads it as a condition: `{ "latest": "presence.state", "path": "home", "op": "eq", "value": true }`.
 - `presence.arrived` `{ at }` and `presence.left` `{ at }` (not retained): named events for automations and other portals. `presence.state` is sent first, so a condition on it already sees the change.
+- `presence.atPlace` `{ placeId, at }` and `presence.leftPlace` `{ placeId, at }` (not retained): a shared location entered or left a named place, by its id.
 - `presence.updated` `{ at }` (not retained): for the widget, when the state or what is kept changes.
 
-No event, log line or answer holds a device's address, only ids, counts, switches and times.
+No event, log line or answer holds a device's address, a coordinate or a place's label, only ids, counts, switches and times.
 
 ## Actions
 
 None is a tool for Silas (ADR-0036 decision 2).
 
 - `presence.status`: home or away, since when, the pause, the away time, and the setup step while there is one.
-- `presence.kept`: what is kept: the sightings as a count and their oldest and newest times, never their values; the arrivals and departures as a count with their times, and the newest 20 of them (kind and time).
-- `presence.forget`: deletes every sighting and every arrival and departure, and drops `presence.state` from the bus; the devices and the settings stay. The next sighting starts afresh with an arrival.
+- `presence.kept`: what is kept: the sightings and the last location fix as a count and their oldest and newest times, never their values; the arrivals and departures, home and places', as a count with their times, and the newest 20 of them (kind, time and place id).
+- `presence.forget`: deletes every sighting, every arrival and departure and the last location fix, and drops `presence.state` from the bus; the devices, the places and the settings stay. The next sighting starts afresh with an arrival.
 - `presence.setPaused { paused }` and `presence.setSettings { awayAfterMinutes }`.
+- `presence.places`, `presence.savePlace { id?, label, lat, lon, radiusM?, home? }` and `presence.deletePlace { id }`.
+- `presence.fix { lat, lon, accuracyM?, live, at }`: internal, above.
 
-`presence.kept`, `presence.forget`, `presence.setPaused` and `presence.setSettings` are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
+`presence.kept`, `presence.forget`, `presence.setPaused`, `presence.setSettings` and the three place actions are the owner's alone: not tools, `automatable: false`, and shipped as Never in the portal master, so no automation, nudge or other portal can call them. The widget can.
 
 ## Jobs
 
 - `presence.check`: every minute, above.
-- `presence.prune`: every hour, deletes sightings older than 24 hours and arrivals and departures older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
+- `presence.prune`: every hour, deletes sightings and the last fix older than 24 hours and arrivals and departures older than 400 days. A prune that fails puts the portal in `failing` until one works, and the check ignores sightings older than 24 hours either way.
 
 ## Widget
 
@@ -56,7 +71,9 @@ None is a tool for Silas (ADR-0036 decision 2).
 Every table is class `activity` (ADR-0036), with UUIDv7 ids and ISO times (ADR-0020):
 
 - `presence_sightings`: raw, the last time each device id was seen (`device_id`, `seen_at`); pruned after 24 hours.
-- `presence_changes`: derived, each arrival and departure (`kind`, `at`, `day`); pruned after 400 days.
+- `presence_changes`: derived, each arrival and departure, home or a place's (`kind`, `at`, `day`, `place_id`); pruned after 400 days.
+- `presence_fixes`: raw, the last location fix, one row (`lat`, `lon`, `accuracy_m`, `live`, `place_id`, `taken_at`); pruned 24 hours after it was taken.
+- `presence_places`: the owner's places (`label`, `lat`, `lon`, `radius_m`, `home`), settings kept until deleted.
 - `presence_settings`: one row, `away_after_minutes` and `paused`.
 
 The devices' addresses live only in the secret `presence.devices`.

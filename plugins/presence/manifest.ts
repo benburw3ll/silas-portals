@@ -16,6 +16,10 @@ export const manifest = defineManifest({
       'presence.setPaused': 'never',
       'presence.setSettings': 'never',
       'presence.forget': 'never',
+      // The places are the owner's settings (ADR-0036 decision 5): no other caller reads them.
+      'presence.places': 'never',
+      'presence.savePlace': 'never',
+      'presence.deletePlace': 'never',
     },
   }),
   // Off in every home until the owner switches it on (ADR-0036 decision 1).

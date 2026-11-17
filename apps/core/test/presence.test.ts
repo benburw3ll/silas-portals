@@ -1,6 +1,7 @@
 // The Presence sense in core (#508, ADR-0036): its pause, delete, settings and "what is kept" are
 // the owner's alone (no automation, portal or nudge reaches them, the widget does), and an
-// automation can read its retained state as a condition.
+// automation can read its retained state as a condition. Its places are the owner's too, and its
+// location fix (#509) is core's own code's alone.
 import { defineAutomation } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import examplePlugin from '../../../plugins/example/server/index.ts'
@@ -20,6 +21,8 @@ describe('the Presence sense', () => {
       ['presence.setSettings', { awayAfterMinutes: 5 }],
       ['presence.forget', {}],
       ['presence.kept', {}],
+      ['presence.places', {}],
+      ['presence.savePlace', { label: 'Place A', lat: 0, lon: 0 }],
     ]
     const others: Caller[] = [
       { kind: 'automation', id: 'auto-test' },
@@ -70,5 +73,38 @@ describe('the Presence sense', () => {
     })
     expect(wrong.status).toBe(400)
     expect(await wrong.text()).toContain('conditions.0.path')
+  })
+
+  it('refuses presence.fix to all but core: the admin token, another portal, an automation', async () => {
+    const t = await testApp({ plugins: [examplePlugin, presence], automations: true })
+    const input = { lat: 0, lon: 0, live: false, at: new Date().toISOString() }
+    const http = await t.call('POST', '/v1/actions/presence.fix', { token: t.admin, body: input })
+    expect(http.status).toBe(404)
+    for (const caller of [
+      { kind: 'plugin', id: 'example' },
+      { kind: 'automation', id: 'auto-test' },
+    ] as const) {
+      const outcome = await t.host.call('presence.fix', input, {
+        caller,
+        cause: freshCause('http'),
+      })
+      expect(outcome, caller.kind).toMatchObject({ ok: false, error: 'unknown_action' })
+    }
+    const named = await t.call('POST', '/v1/automations', {
+      token: t.admin,
+      body: {
+        slug: 'fixIt',
+        title: 'Fix it',
+        on: false,
+        spec: {
+          trigger: { event: 'presence.arrived' },
+          actions: [{ call: 'presence.fix', input }],
+        },
+      },
+    })
+    expect(named.status).toBe(400)
+    // Core's own code reaches it; with no place named, nothing is kept.
+    const core = await t.host.call('presence.fix', input, { caller: { kind: 'core', id: 'test' } })
+    expect(core).toMatchObject({ ok: true, output: { kept: false, placeId: null } })
   })
 })

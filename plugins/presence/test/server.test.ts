@@ -1,11 +1,8 @@
 // Presence with a fake clock and a fake probe: arriving and leaving, the pause, the setup step,
 // the delete and the prunes, and that no address leaves the secret. Synthetic devices only
 // ("Device A"), with documentation addresses (RFC 7042, RFC 5737).
-import type { PluginContext, PluginDb, PluginLogger } from '@silas/sdk'
-import { fakeContext } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import type { z } from 'zod'
 import {
   forget,
   kept,
@@ -19,84 +16,11 @@ import { manifest } from '../manifest.ts'
 import plugin, {
   DERIVED_KEEP_MS,
   DEVICES_SECRET,
-  presencePlugin,
   RAW_KEEP_MS,
   SETUP_STEP,
 } from '../server/index.ts'
-import type { Device, Probe } from '../server/probe.ts'
 import { changes, sightings } from '../server/schema.ts'
-
-const T0 = new Date('2026-01-02T03:04:00.000Z')
-const MAC = '00-00-5e-00-53-01'
-const IP = '192.0.2.10'
-const NAMED = JSON.stringify([
-  { id: 'Device A', mac: MAC.toUpperCase().replaceAll('-', ':'), ip: IP },
-])
-const minutes = (n: number) => new Date(T0.getTime() + n * 60_000)
-
-/** A fake probe: sees the named devices while `here` is true; counts its looks. */
-class FakeProbe implements Probe {
-  here = false
-  looks = 0
-  during: (() => Promise<void>) | null = null
-  fail = false
-  async look(devices: readonly Device[]): Promise<string[]> {
-    this.looks++
-    await this.during?.()
-    // A real probe's failure can carry the command line: it must never reach a log.
-    if (this.fail) throw new Error(`Command failed: ping -n 1 -w 500 ${IP} (${MAC})`)
-    return this.here ? devices.map((d) => d.id) : []
-  }
-}
-
-/** One home: a database, the secret, a fake probe, and every emit and log line it makes. */
-function home(opts: { named?: string | null; db?: PluginDb; probe?: FakeProbe } = {}) {
-  const db = opts.db ?? testDb(plugin.migrations)
-  const stored = new Map<string, string>()
-  const named = opts.named === undefined ? NAMED : opts.named
-  if (named !== null) stored.set(DEVICES_SECRET, named)
-  const probe = opts.probe ?? new FakeProbe()
-  const def = presencePlugin({ probe })
-  const emitted: { topic: string; payload: unknown }[] = []
-  const dropped: string[] = []
-  const lines: string[] = []
-  const line = (obj: object, msg?: string) => lines.push(JSON.stringify({ obj, msg }))
-  const log: PluginLogger = { debug: line, info: line, warn: line, error: line }
-  const at = (now: Date) => {
-    const fake = fakeContext({ now, db, secrets: stored, log })
-    // One shared record across the contexts of a moving clock.
-    const ctx: PluginContext = {
-      ...fake.ctx,
-      emit: (event, payload) => {
-        fake.ctx.emit(event, payload)
-        emitted.push(fake.emitted.at(-1) ?? { topic: '', payload: null })
-      },
-      dropRetained: (event) => {
-        dropped.push(event.topic)
-      },
-    }
-    return ctx
-  }
-  const job = (name: string) => {
-    const found = def.jobs.find((j) => j.name === name)
-    if (found === undefined) throw new Error('no such job')
-    return found
-  }
-  const run = async (name: string, now: Date) => {
-    await job(name).run({ ...at(now), scheduledFor: now })
-  }
-  const call = async <C extends { name: string; output: z.ZodType }>(
-    contract: C,
-    input: object,
-    now = T0,
-  ): Promise<z.output<C['output']>> => {
-    const action = def.actions.find((a) => a.contract.name === contract.name)
-    if (action === undefined) throw new Error('no such action')
-    return contract.output.parse(await action.run(input, at(now))) as z.output<C['output']>
-  }
-  const statusOf = async (now = T0) => await def.status?.(at(now))
-  return { db, def, probe, emitted, dropped, lines, at, run, call, statusOf, stored }
-}
+import { FakeProbe, home, IP, MAC, minutes, NAMED, T0 } from './home.ts'
 
 const topics = (e: { topic: string }[]) => e.map((x) => x.topic)
 
@@ -205,7 +129,7 @@ describe('the Presence portal', () => {
     expect((await h.call(kept, {})).changes.count).toBe(1)
     const left: Kept = await h.call(forget, {}, minutes(1))
     const empty = { count: 0, oldest: null, newest: null }
-    expect(left).toEqual({ sightings: empty, changes: empty, recent: [] })
+    expect(left).toEqual({ sightings: empty, changes: empty, fix: empty, recent: [] })
     expect(h.dropped).toEqual(['presence.state'])
     expect(await h.call(status, {})).toMatchObject({
       home: false,
