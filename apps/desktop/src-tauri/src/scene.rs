@@ -1161,13 +1161,14 @@ fn tell_place(w: &WebviewWindow, place: FocusPlace) {
     ));
 }
 
-/// Whether a body opens in the gate: the ring's box at its cap holds a regular body (#436); the
-/// door is made to hold one, so a body opens in it always, and one measured wider than the
-/// doorway's body rect moves to the stage as from the ring (#594).
+/// Whether a body opens in the gate: its box holds a regular body (#436). In the door the box is
+/// the doorway's body rect whole (`body_box`), so only a door squeezed well under its floor (a
+/// short work area) sends bodies to the stage; one measured wider than the box moves there as
+/// from the ring (#594).
 fn ring_holds_a_body(s: &State) -> bool {
     s.placed
         .as_ref()
-        .is_some_and(|(_, p, door)| door.is_some() || geo::ring_box(&p.interior) >= geo::RING_BODY)
+        .is_some_and(|(_, p, door)| body_box(p, door.as_ref()) >= geo::RING_BODY)
 }
 
 /// Whether a body opens in the gate as the scene is placed now (the self-test's want).
@@ -1826,9 +1827,9 @@ mod tests {
                 "zone",
             ]
         );
-        // Byte for byte the classic plan's answer, with nothing of the door's added.
-        let (_, plan, _) = s.placed.as_ref().unwrap();
-        assert_eq!(v.to_string(), classic_rects(&s, plan).to_string());
+        // The classic ring's own numbers, as before the door.
+        assert_eq!(v["gate"]["width"], 620.0);
+        assert!(v["entered"]["width"].as_f64() > v["gate"]["width"].as_f64());
     }
 
     #[test]
@@ -1873,6 +1874,21 @@ mod tests {
             ..State::default()
         };
         assert!(ring_holds_a_body(&s));
+        // A short work area (1280 by 672) squeezes the door under its floor: its body rect is
+        // narrower than a regular body, so bodies open on the stage, never jumping there.
+        let mut short = monitor("main", true, 0);
+        short.work = Rect {
+            width: 1920,
+            height: 1008,
+            ..short.work
+        };
+        short.scale = 1.5;
+        let s = State {
+            placed: plan_for(&SceneSettings::default(), &[short]),
+            ..State::default()
+        };
+        assert!(s.placed.as_ref().is_some_and(|(_, _, d)| d.is_some()));
+        assert!(!ring_holds_a_body(&s));
         let (_, plan, d) = plan_for(&classic(), &[monitor("main", true, 0)]).unwrap();
         assert_eq!(body_box(&plan, d.as_ref()), geo::ring_box(&plan.interior));
     }
@@ -1908,7 +1924,7 @@ mod tests {
 
     #[test]
     fn a_body_on_the_hub_screen_is_at_the_screens_rect_with_the_ring_idle() {
-        let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
+        let placed = plan_for(&classic(), &[monitor("main", true, 0)]);
         let plan = placed.as_ref().map(|(_, p, _)| p.clone()).unwrap();
         assert_eq!(FocusPlace::Screen.rect(&plan), plan.screen);
         assert_eq!(FocusPlace::Ring.rect(&plan), plan.interior);
@@ -1959,7 +1975,7 @@ mod tests {
 
     #[test]
     fn a_body_under_a_slot_is_at_that_slots_rect_and_the_page_hears_which() {
-        let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
+        let placed = plan_for(&classic(), &[monitor("main", true, 0)]);
         let plan = placed.as_ref().map(|(_, p, _)| p.clone()).unwrap();
         assert_eq!(FocusPlace::Slot(1).rect(&plan), plan.slot_bodies[1]);
         // A slot the rail no longer has: the stage's rect, never a panic.

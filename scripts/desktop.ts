@@ -124,25 +124,28 @@ switch (command) {
       { name: 'scene-classic', mode: 'scene', style: 'classic', suffix: '.scene-classic.json' },
     ] as const
     let failed = 0
-    for (const run of runs) {
-      if (!modes.includes(run.name)) continue
-      setMode(env, run.mode)
-      if (run.style !== undefined) setStyle(env, run.style)
-      const out = run.suffix === '' ? report : report.replace(/(\.json)?$/, run.suffix)
-      const args = shellArgs.map((a, i) => (i === at + 1 ? out : a))
-      let status = cargoStatus(['run', '--', ...args], env)
-      // A home whose mode or style didn't take would run the other's stages under this name.
-      const ran = await readFile(out, 'utf8').then(
-        (text) => JSON.parse(text) as { mode?: string; style?: string },
-        () => undefined,
-      )
-      if (status === 0 && ran?.mode !== run.mode) status = 1
-      if (status === 0 && run.style !== undefined && ran?.style !== run.style) status = 1
-      console.log(`Self-test ${run.name}: ${status === 0 ? 'passed' : 'FAILED'} (${out})`)
-      if (status !== 0) failed = status
+    try {
+      for (const run of runs) {
+        if (!modes.includes(run.name)) continue
+        setMode(env, run.mode)
+        if (run.style !== undefined) setStyle(env, run.style)
+        const out = run.suffix === '' ? report : report.replace(/(\.json)?$/, run.suffix)
+        const args = shellArgs.map((a, i) => (i === at + 1 ? out : a))
+        let status = cargoStatus(['run', '--', ...args], env)
+        // A home whose mode or style didn't take would run the other's stages under this name.
+        const ran = await readFile(out, 'utf8').then(
+          (text) => JSON.parse(text) as { mode?: string; style?: string },
+          () => undefined,
+        )
+        if (status === 0 && ran?.mode !== run.mode) status = 1
+        if (status === 0 && run.style !== undefined && ran?.style !== run.style) status = 1
+        console.log(`Self-test ${run.name}: ${status === 0 ? 'passed' : 'FAILED'} (${out})`)
+        if (status !== 0) failed = status
+      }
+    } finally {
+      setMode(env, 'windows')
+      if (modes.includes('scene-classic')) setStyle(env, 'door')
     }
-    setMode(env, 'windows')
-    if (modes.includes('scene-classic')) setStyle(env, 'door')
     if (failed !== 0) process.exit(failed)
     break
   }
