@@ -2,7 +2,7 @@
 
 Red Light keeps the score of the lock nudges (#145, #491): a goal missed by its time holds a room's lights red until it is done, and this portal counts how that went. It is counted, never judged: no AI runs in the score; one capped call drafts a rule the owner typed (ADR-0037).
 
-**What it may change outside itself** (ADR-0037): only what the owner does in its window. A rule typed in its box becomes a `nudge` proposal that changes nothing until the owner approves it in the hub's inbox or on Telegram; Change time and Delete in its rules list call core's `nudges.setTime` and `nudges.switchOff`, on the owner's click only. Its manifest `uses` those two and `hue.rooms` (a read, for the rooms' names). It never locks, unlocks or starts a nudge, and it writes only its own table, from the events it listens to. The owner can set either action to Never in Red Light's master in the hub (core ships them at auto).
+**What it may change outside itself** (ADR-0037): only what the owner does in its window. A rule typed in its box becomes a `nudge` proposal that changes nothing until the owner approves it in the hub's inbox or on Telegram; Change time and Delete in its rules list call core's `nudges.setTime` and `nudges.switchOff`, on the owner's click only. Its manifest `uses` those two and `hue.rooms` (a read, for the rooms' names). It never locks, unlocks or starts a nudge, and it writes only its own table, from the events it listens to. The owner can set either action to Never in Red Light's master in the hub (core ships them at auto). Its own `red-light.draftRule` ships at Never, so another portal that names it in `uses` is refused; its own widget calls it with its own scope, which `may` never stops.
 
 ## What it counts
 

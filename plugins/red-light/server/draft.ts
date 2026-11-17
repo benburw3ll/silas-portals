@@ -69,7 +69,12 @@ export async function draft(
   if (goals.length === 0) {
     return { proposed: false, line: 'No goal can use a rule today: none ships a lock nudge.' }
   }
-  const { choices: rooms } = await ctx.call('hue.rooms', {}, { output: Rooms })
+  let rooms: Room[]
+  try {
+    rooms = (await ctx.call('hue.rooms', {}, { output: Rooms })).choices
+  } catch {
+    throw new ActionError('no_rooms', "The lights app's rooms can't be read right now.", 409)
+  }
   if (rooms.length === 0) {
     return { proposed: false, line: 'The lights app lists no rooms or zones yet.' }
   }
@@ -77,11 +82,11 @@ export async function draft(
   try {
     answer = (await ctx.ai.askJson(Answer, draftRequest(text, goals, rooms))).output
   } catch (err) {
-    // A cap, no key, a chain with no AI or Claude down: one plain line, nothing proposed.
-    if (err instanceof ActionError) {
-      throw new ActionError(err.code, `Silas can't draft a rule right now. ${err.message}`, 409)
-    }
-    throw err
+    // A cap, no key, a chain with no AI, Claude down or an answer of the wrong shape: one plain
+    // line, nothing proposed.
+    const [code, why] =
+      err instanceof ActionError ? [err.code, ` ${err.message}`] : ['ai_failed', '']
+    throw new ActionError(code, `Silas can't draft a rule right now.${why}`, 409)
   }
   const goal = goals.find((g) => g.nudge === answer.nudge)
   const room = rooms.find((r) => r.id === answer.room)

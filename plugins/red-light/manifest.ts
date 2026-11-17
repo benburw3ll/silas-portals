@@ -19,5 +19,7 @@ export const manifest = defineManifest({
   // The portal master (ADR-0025): a daily line from its own table; no wants. The owner's `may`
   // for core's two actions lives here too (core ships them at auto; Never stops them), set in
   // the hub: a manifest can't ship a `may` for another's action.
-  master: defineMaster({}),
+  // Its draft is its own widget's alone: shipped at Never, so another portal that names it in
+  // `uses` is refused, while its own widget's call (its own scope) never meets `may`.
+  master: defineMaster({ may: { 'red-light.draftRule': 'never' } }),
 })

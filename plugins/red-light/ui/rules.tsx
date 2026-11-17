@@ -92,6 +92,7 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
           <button
             type="button"
             onClick={() => {
+              setTime(n.time ?? '')
               setMode('time')
             }}
           >
@@ -175,7 +176,11 @@ function RuleBox({ goals }: { goals: readonly RuleNudge[] }) {
     if (busy || text.trim() === '') return
     setBusy(true)
     setSaid(null)
-    const input = { text, goals: goals.map((g) => ({ nudge: g.name, goal: g.goal })) }
+    // Within the draft's limits: at most 20 goals, each name at most 80 characters.
+    const input = {
+      text,
+      goals: goals.slice(0, 20).map((g) => ({ nudge: g.name, goal: g.goal.slice(0, 80) })),
+    }
     client
       .call(draftRule, input)
       .then(

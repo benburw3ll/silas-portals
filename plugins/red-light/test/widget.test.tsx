@@ -109,7 +109,7 @@ describe('the Red Light widget', () => {
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Draft'])
   })
 
-  it('shows the score panels, the week’s bulbs without sparks, and ends with an empty Rules section', async () => {
+  it('shows the score panels, the week’s bulbs without sparks, and ends with the Rules section', async () => {
     const { view } = show(() => base())
     await screen.findByText('Dodged this week')
     screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)

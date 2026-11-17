@@ -5,6 +5,7 @@ import { fakeContext } from '@silas/sdk/testing'
 import { describe, expect, it } from 'vitest'
 import { draftRule } from '../contract.ts'
 import { DRAFT_MAX_TOKENS, DRAFT_MODEL } from '../server/draft.ts'
+import { manifest } from '../manifest.ts'
 import { redLightPlugin } from '../server/index.ts'
 
 const GOALS = [{ nudge: 'example-portal.goalA', goal: 'Example Goal' }]
@@ -92,7 +93,6 @@ describe('red-light.draftRule', () => {
     const gate = new Promise<void>((r) => {
       release = r
     })
-    const lines: string[] = []
     const fake = fakeContext({
       json: () => ({ nudge: 'example-portal.goalA', time: '10:00', room: '7' }),
       calls: {
@@ -103,7 +103,7 @@ describe('red-light.draftRule', () => {
       },
       log: {
         debug: () => undefined,
-        info: (o) => lines.push(JSON.stringify(o)),
+        info: () => undefined,
         warn: () => undefined,
         error: () => undefined,
       },
@@ -117,5 +117,15 @@ describe('red-light.draftRule', () => {
     release()
     await expect(first).resolves.toMatchObject({ proposed: true })
     expect(fake.proposed).toHaveLength(1)
+  })
+})
+
+describe('who may draft', () => {
+  it('ships at Never, so only its own widget reaches it, and a bad answer is a plain 409 too', async () => {
+    expect(manifest.master?.may?.['red-light.draftRule']).toBe('never')
+    expect([draftRule.tool, draftRule.automatable]).toEqual([false, false])
+    const t = setup(() => ({ shape: 'wrong' }))
+    await expect(t.run()).rejects.toMatchObject({ code: 'ai_failed', status: 409 })
+    expect(t.fake.proposed).toEqual([])
   })
 })
