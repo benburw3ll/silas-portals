@@ -29,7 +29,9 @@ afterEach(async () => {
   await cleanup()
 })
 
-describe('a scaffolded portal', () => {
+// Each test scaffolds, imports and starts a portal and a core: about a second alone, past the
+// 5-second default when CI's runners share the PC with other builds (main and PRs, 2026-11-16).
+describe('a scaffolded portal', { timeout: 30_000 }, () => {
   it("shows up in Silas's tools and in /help", async () => {
     await scaffoldPlugin(dir, { id: 'demo', command: true, alert: true, table: true })
     const plugin = join(dir, 'demo')
