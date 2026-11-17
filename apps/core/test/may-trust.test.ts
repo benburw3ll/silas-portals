@@ -100,7 +100,9 @@ describe('after repeated approvals (#515)', () => {
     for (let i = 0; i < 3; i++) await answer(['zorbulon.glow'], 'run')
     expect(mays()).toEqual([])
     await answer(['zorbulon.glow'], 'run')
-    expect(mays().map((p) => [p.from, p.portal, p.state, JSON.parse(p.payload)])).toEqual([
+    expect(
+      mays().map((p) => [p.from, p.portal, p.state, JSON.parse(p.payload) as unknown]),
+    ).toEqual([
       ['core', 'zorbulon', 'pending', { action: 'zorbulon.glow', from: 'ask', to: 'auto' }],
     ])
     expect(mays()[0]?.title).toBe('Let Example Portal do Do glow without asking')
