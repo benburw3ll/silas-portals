@@ -282,12 +282,7 @@ export class MasterStore {
         ...coreActionsOf(plugin).map((name) => ({
           action: name,
           mutates: true,
-          may: mayOf({
-            mutates: true,
-            shipped: master.may?.[name],
-            owner: values.may[name],
-            toolOff: false,
-          }),
+          may: coreActionMay(values.may[name]),
         })),
       ],
       nudges: (master.nudges ?? []).map((n) => {
@@ -353,6 +348,13 @@ export class MasterStore {
  */
 export const coreActionsOf = (plugin: PluginDef): string[] =>
   (plugin.manifest.uses ?? []).filter((name) => mayNameCoreAction(name, plugin.manifest.id))
+
+/**
+ * The `may` of core's action a portal names (ADR-0037 decision 2): the owner's, else `auto`. They
+ * ship at `auto` (they change only what the owner already chose, on the owner's click), which
+ * no manifest can ship for a write; the owner's Never stops them.
+ */
+export const coreActionMay = (owner: May | undefined): May => owner ?? 'auto'
 
 /** `values` with `patch` applied, or a MasterSettingError naming what doesn't fit. */
 function patched(

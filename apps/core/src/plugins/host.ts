@@ -40,7 +40,7 @@ import {
 import type { Subscriber } from '../events/delivery.ts'
 import type { ScheduledJob } from '../jobs/scheduler.ts'
 import { errFields, type Logger } from '../log.ts'
-import { mayOf } from '../masters/masters.ts'
+import { coreActionMay, mayOf } from '../masters/masters.ts'
 import type { NudgeEngine } from '../nudges/engine.ts'
 import { ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { SecretStore } from '../secrets/store.ts'
@@ -101,13 +101,30 @@ export interface CallOptions {
 /** Callers checked against the chain and `may`, and audited (ADR-0026). */
 const PORTAL_CALLERS: ReadonlySet<CallerKind> = new Set(['plugin', 'automation', 'nudge'])
 
+/** The callers ownersDoorCaller() made: no other `http` caller, whatever its id, counts. */
+const DOOR_CALLERS = new WeakSet<Caller>()
+
+/**
+ * The caller the /v1/actions door passes for core's action a portal names (ADR-0037): `http`,
+ * with the portal id it took from the token's exact scope, or `admin`. Only a caller made here
+ * opens ownersDoor, so another path that names an `http` caller after a token can never pass.
+ */
+export function ownersDoorCaller(portal: string): Caller {
+  const caller: Caller = Object.freeze({ kind: 'http', id: portal })
+  DOOR_CALLERS.add(caller)
+  return caller
+}
+
 /**
  * Whether a call of core's action `name` that a portal names (ADR-0037) comes through the owner's
- * door: the `http` caller, with the admin's id or an allow-listed portal's for exactly this name.
- * The route sets that id from the token's scope, never from its name.
+ * door: a caller ownersDoorCaller() made, with the admin's id or an allow-listed portal's for
+ * exactly this name.
  */
 const ownersDoor = (name: string, caller: Caller | undefined): boolean =>
-  caller?.kind === 'http' && (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
+  caller !== undefined &&
+  DOOR_CALLERS.has(caller) &&
+  caller.kind === 'http' &&
+  (caller.id === ADMIN || mayNameCoreAction(name, caller.id))
 
 /**
  * Callers core runs on its own, with no owner behind the call (ADR-0033): a write runs only at
@@ -636,16 +653,12 @@ export class PluginHost {
    * master, so the owner sets it in that portal's. `never` when it can't be read.
    */
   async mayForPortal(name: string, portal: string): Promise<May> {
-    const plugin = this.registry.plugins.find((p) => p.manifest.id === portal)
-    let owner: May | undefined
     try {
-      owner = await this.#ownerMay(name, portal)
+      return coreActionMay(await this.#ownerMay(name, portal))
     } catch (err) {
       this.#log.warn({ action: name, err }, "couldn't read the owner's may; refusing the call")
       return 'never'
     }
-    const shipped = plugin?.manifest.master?.may?.[name]
-    return mayOf({ mutates: true, shipped, owner, toolOff: false })
   }
 
   /**

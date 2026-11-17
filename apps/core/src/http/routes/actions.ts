@@ -1,7 +1,7 @@
 import { ownerOf, type ActionImpl } from '@silas/sdk'
 import { Hono, type Context } from 'hono'
 import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
-import type { PluginHost } from '../../plugins/host.ts'
+import { ownersDoorCaller, type PluginHost } from '../../plugins/host.ts'
 import {
   mayNameCoreAction,
   PORTAL_CORE_ACTIONS,
@@ -107,7 +107,7 @@ export function actionRoutes(host: PluginHost): Hono<{ Variables: AuthVariables 
     }
     const outcome = await host.call(name, input, {
       signal: c.req.raw.signal,
-      caller: { kind: 'http', id: door },
+      caller: ownersDoorCaller(door),
     })
     if (outcome.ok) return c.json({ output: outcome.output })
     const { status, error, message, issues } = outcome

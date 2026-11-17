@@ -12,7 +12,7 @@ import { EventBus } from '../src/events/bus.ts'
 import { MasterStore } from '../src/masters/masters.ts'
 import { NudgeOwnerActions } from '../src/nudges/owner-actions.ts'
 import type { AuditRow, CallAudit } from '../src/plugins/audit.ts'
-import { PluginHost, type Caller } from '../src/plugins/host.ts'
+import { ownersDoorCaller, PluginHost, type Caller } from '../src/plugins/host.ts'
 import { PluginRegistry, PORTAL_CORE_ACTIONS, usesTargets } from '../src/plugins/registry.ts'
 import {
   fakeAi,
@@ -57,7 +57,7 @@ async function setup() {
   return { db, host, masters, rows }
 }
 
-const door: Caller = { kind: 'http', id: 'red-light' }
+const door = ownersDoorCaller('red-light')
 
 describe('nudges.setTime and nudges.switchOff in the host', () => {
   it('refuses every caller but the door, before reading the input, and audits each', async () => {
@@ -72,6 +72,9 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       { kind: 'core', id: 'shell' },
       { kind: 'http', id: 'bar' },
       { kind: 'http', id: 'zorbgoal' },
+      // The door's ids, but not a caller the door made: a token named so, say.
+      { kind: 'http', id: 'red-light' },
+      { kind: 'http', id: 'admin' },
     ]
     for (const name of ['nudges.setTime', 'nudges.switchOff']) {
       for (const caller of callers) {
@@ -91,7 +94,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(18)
+    expect(t.rows).toHaveLength(22)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
@@ -216,6 +219,9 @@ describe('POST /v1/actions/nudges.setTime', () => {
       }
       expect((await set(minted.widget ?? '', '10:00')).status).toBe(200)
       expect((await set(admin, '10:15')).status).toBe(200)
+      // They ship at auto, shown so in the naming portal's master, where the owner sets Never.
+      const before = JSON.stringify((await api('/masters', admin)).body)
+      expect(before).toContain('{"action":"nudges.setTime","mutates":true,"may":"auto"}')
       const never = await api(
         '/masters/red-light',
         admin,
@@ -227,6 +233,8 @@ describe('POST /v1/actions/nudges.setTime', () => {
         status: 409,
         body: { error: 'not_allowed' },
       })
+      const off = await api('/actions/nudges.switchOff', minted.widget ?? '', { nudge: LOCK_NUDGE })
+      expect(off).toEqual({ status: 200, body: { output: { nudge: LOCK_NUDGE, on: false } } })
       const audit = (await api('/audit?limit=20', admin)).body.rows as AuditRow[]
       expect(audit.map((r) => [r.callerKind, r.callerId, r.outcome]).reverse()).toEqual([
         ['http', 'none', 'forbidden'],
@@ -235,6 +243,7 @@ describe('POST /v1/actions/nudges.setTime', () => {
         ['http', 'red-light', 'ok'],
         ['http', 'admin', 'ok'],
         ['http', 'red-light', 'not_allowed'],
+        ['http', 'red-light', 'ok'],
       ])
       const wants = (await api('/masters', admin)).body
       expect(JSON.stringify(wants)).toContain('10:15')
