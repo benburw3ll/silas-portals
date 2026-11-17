@@ -41,6 +41,9 @@ describe('/v1/nudges', () => {
           goal: 'A note is due',
           lock: true,
           nextStart: '2030-01-02T10:00:00.000Z',
+          lockStep: true,
+          time: '10:00',
+          room: 'room-1',
         },
       ],
     })
