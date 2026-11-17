@@ -16,6 +16,9 @@ const Patch = z
   })
   .refine((p) => Object.values(p).some((v) => v !== undefined), 'nothing to change')
 
+/** The body of an approve: a kind with its own buttons names the one pressed (#513). */
+const Approve = z.strictObject({ choice: z.string().min(1).max(32).optional() })
+
 const STATUS = {
   invalid_proposal: 400,
   unknown_proposal: 404,
@@ -47,9 +50,15 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
     return c.json({ error: err.code }, STATUS[err.code])
   }
 
+  // A kind's own buttons (#513) go with each pending one, so the hub shows them.
+  const withButtons = (row: Parameters<typeof proposalView>[0]) => {
+    const buttons = proposals.buttonsOf(row.kind)
+    return { ...proposalView(row), ...(buttons === null ? {} : { buttons }) }
+  }
+
   r.get('/', async (c) =>
     c.json({
-      pending: (await proposals.pending()).map(proposalView),
+      pending: (await proposals.pending()).map(withButtons),
       history: (await proposals.history()).map(proposalView),
     }),
   )
@@ -96,10 +105,26 @@ export function proposalRoutes(proposals: ProposalService): Hono<{ Variables: Au
     r.post(`/:id/${decision}`, async (c) => {
       const id = idOf(c)
       if (id === null) return c.json({ error: 'unknown_proposal' }, 404)
+      // An approve may name the kind's button (#513); the service checks it against the kind.
+      let choice: string | undefined
+      if (decision === 'approve') {
+        const text = await c.req.text()
+        let raw: unknown = {}
+        try {
+          raw = text.trim() === '' ? {} : (JSON.parse(text) as unknown)
+        } catch {
+          raw = null
+        }
+        const parsed = Approve.safeParse(raw)
+        if (!parsed.success) {
+          return c.json({ error: 'invalid_input', issues: parsed.error.issues }, 400)
+        }
+        choice = parsed.data.choice
+      }
       try {
         const row =
           decision === 'approve'
-            ? await proposals.approve(id, 'hub')
+            ? await proposals.approve(id, 'hub', choice)
             : await proposals.reject(id, 'hub')
         return c.json({ proposal: proposalView(row) })
       } catch (err) {

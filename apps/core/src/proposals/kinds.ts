@@ -7,8 +7,11 @@ import { MAX_RULE_LEN, oneLine } from '../assistant/settings.ts'
 import { OWNER_SLUG } from '../automations/engine.ts'
 import { HHMM } from '../nudges/lock-rules.ts'
 
-/** The kinds v1 has, and `nudge` (ADR-0037); the table is open for `memory` and `goal`. */
-export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge'] as const
+/**
+ * The kinds v1 has, `nudge` (ADR-0037) and `checkin` (#513, core's quiet check); the table is open
+ * for `memory` and `goal`.
+ */
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**

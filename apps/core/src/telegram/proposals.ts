@@ -8,10 +8,16 @@
 // with the proposal attached, and Silas answers with a revision (`replaces`). The window is kept
 // in memory: a restart forgets it, and the next message is an ordinary one.
 //
+// A kind with its own buttons (#513, the quiet check's `checkin`) gets them in place of
+// Approve, Edit and Decline: an approving one approves with it as the choice, a declining one
+// declines. After Make it easier, from either door, the message asks what would help, and the
+// owner's next message within 10 minutes goes to Silas with the portal's id attached.
+//
 // Logs hold ids and kinds, never a title, a why or a payload.
 import { z } from 'zod'
 import type { ConfirmButton, ConfirmService } from '../confirm/service.ts'
 import { errFields, type Logger } from '../log.ts'
+import { PROPOSAL_KINDS } from '../proposals/kinds.ts'
 import { PROPOSAL_TTL_MS, ProposalError, type ProposalService } from '../proposals/service.ts'
 import type { ProposalRow } from '../proposals/store.ts'
 import { changeLine } from '../proposals/words.ts'
@@ -35,6 +41,13 @@ export const EDIT_QUESTION =
 export const EMPTY_LINE = 'No experiments waiting for your yes.'
 
 const Payload = z.object({ proposal: z.int() })
+/** The question kind of a proposal kind with its own buttons (#513). */
+const ownKind = (kind: string): string => `${PROPOSAL_KIND}:${kind}`
+/** The choice that asks what would help (#513). */
+export const EASIER = 'easier'
+/** What the message asks after Make it easier. */
+export const easierQuestion = (name: string): string =>
+  `What would make ${name} easier? Reply within 10 minutes.`
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
 
@@ -85,8 +98,12 @@ export class ProposalTelegram {
   readonly #log: Logger
   readonly #now: () => Date
   #confirms: ConfirmService | null = null
-  /** The chat an Edit press waits on, and until when (epoch ms). */
-  #edit: { chat: number; proposal: number; until: number } | null = null
+  readonly #portalName: (id: string) => string
+  /**
+   * The chat an Edit press waits on, and until when (epoch ms); `portal` when it waits for the
+   * answer to Make it easier (#513).
+   */
+  #edit: { chat: number; proposal: number; until: number; portal?: string } | null = null
 
   constructor(deps: {
     proposals: ProposalService
@@ -95,7 +112,10 @@ export class ProposalTelegram {
     owner: () => Promise<number | null>
     log: Logger
     now?: () => Date
+    /** A portal's name from its id; the id itself when not given. */
+    portalName?: (id: string) => string
   }) {
+    this.#portalName = deps.portalName ?? ((id) => id)
     this.#proposals = deps.proposals
     this.#client = deps.client
     this.#owner = deps.owner
@@ -113,9 +133,21 @@ export class ProposalTelegram {
       PROPOSAL_BUTTONS,
       { ttlMs: PROPOSAL_TTL_MS },
     )
+    // Each kind with its own buttons is its own question kind, with those buttons (#513).
+    for (const kind of PROPOSAL_KINDS) {
+      const own = this.#proposals.buttonsOf(kind)
+      if (own === null) continue
+      confirms.on(
+        ownKind(kind),
+        async (payload, button, { chat }) =>
+          await this.#pressOwn(kind, Payload.parse(payload).proposal, button, chat),
+        own.map((b) => ({ id: b.id, text: b.text })),
+        { ttlMs: PROPOSAL_TTL_MS },
+      )
+    }
     this.#proposals.on('created', (p) => this.#announce(p))
     this.#proposals.on('expired', (p) => this.#settleMessage(p))
-    this.#proposals.on('decided', (p) => this.#settleMessage(p))
+    this.#proposals.on('decided', (p, choice) => this.#decided(p, choice))
   }
 
   /** One message per pending proposal, the soonest to expire first, for /proposals. */
@@ -136,6 +168,14 @@ export class ProposalTelegram {
     if (edit === null) return null
     this.#edit = null
     if (edit.chat !== chat || this.#now().getTime() > edit.until) return null
+    if (edit.portal !== undefined) {
+      // The portal's id and nothing else of the proposal (#513).
+      this.#log.info({ id: edit.proposal }, 'an answer to make it easier goes to Silas')
+      return [
+        `The owner was asked what would make the portal "${edit.portal}" easier to keep using; this message is their answer.`,
+        'Help with that. Any change goes through a proposal for their OK.',
+      ].join('\n')
+    }
     const p = await this.#proposals.get(edit.proposal)
     if (p?.state !== 'pending') return null
     this.#log.info({ id: p.id, kind: p.kind }, 'an edit goes to Silas')
@@ -154,8 +194,9 @@ export class ProposalTelegram {
     if (this.#confirms === null) return { text }
     // A day past the proposal's own expiry, so a late press reaches the inbox and says "Expired".
     const ttlMs = Math.max(0, Date.parse(p.expires) - this.#now().getTime()) + DAY_MS
+    const own = this.#proposals.buttonsOf(p.kind) !== null
     const buttons = await this.#confirms.ask(
-      PROPOSAL_KIND,
+      own ? ownKind(p.kind) : PROPOSAL_KIND,
       { proposal: p.id },
       { reuse: true, ttlMs },
     )
@@ -177,16 +218,73 @@ export class ProposalTelegram {
     }
   }
 
+  /**
+   * A decided proposal. After Make it easier (#513) the window opens in the proposal's chat, or
+   * the owner's when it has no message, and the question goes there; else the word.
+   */
+  async #decided(p: ProposalRow, choice?: string): Promise<void> {
+    if (p.kind !== 'checkin' || choice !== EASIER || p.portal === null) {
+      await this.#settleMessage(p)
+      return
+    }
+    const chat = p.chat ?? (await this.#owner())
+    if (chat === null) return
+    this.#edit = {
+      chat,
+      proposal: p.id,
+      until: this.#now().getTime() + EDIT_WINDOW_MS,
+      portal: p.portal,
+    }
+    this.#log.info({ id: p.id, kind: p.kind }, 'the owner chose make it easier')
+    const text = this.#easierText(p)
+    if (p.message !== null) {
+      await this.#settleMessage(p, text)
+      return
+    }
+    try {
+      await this.#client.sendMessage({ chat_id: chat, text, parse_mode: 'HTML' })
+    } catch (err) {
+      this.#log.warn({ id: p.id, ...errFields(err) }, 'a proposal message could not be sent')
+    }
+  }
+
+  #easierText(p: ProposalRow): string {
+    return `${decidedText(p)}\n${esc(easierQuestion(this.#portalName(p.portal ?? '')))}`
+  }
+
   /** A decided or expired proposal: its message becomes the word, and its buttons go. */
-  async #settleMessage(p: ProposalRow): Promise<void> {
+  async #settleMessage(p: ProposalRow, text = decidedText(p)): Promise<void> {
     if (p.chat === null || p.message === null) return
     try {
       await this.#client.editMessage(
-        { chat_id: p.chat, message_id: p.message, text: decidedText(p), parse_mode: 'HTML' },
+        { chat_id: p.chat, message_id: p.message, text, parse_mode: 'HTML' },
         false,
       )
     } catch (err) {
       this.#log.warn({ id: p.id, ...errFields(err) }, 'a proposal message could not be edited')
+    }
+  }
+
+  /**
+   * A press of a kind's own button (#513): one that approves approves with it as the choice, one
+   * that declines declines. The proposal must be of that kind; anything else decides nothing.
+   */
+  async #pressOwn(kind: string, id: number, button: string, chat: number): Promise<string> {
+    const b = this.#proposals.buttonsOf(kind)?.find((x) => x.id === button)
+    try {
+      const p = await this.#proposals.get(id)
+      if (p === undefined) return 'That proposal is gone.'
+      if (b === undefined || p.kind !== kind) return decidedText(p)
+      if (b.settles === 'rejected') return decidedText(await this.#proposals.reject(id, 'telegram'))
+      const after = await this.#proposals.approve(id, 'telegram', b.id)
+      // The window opened in the decided listener, in the proposal's own chat.
+      return after.state === 'approved' && b.id === EASIER && after.chat === chat
+        ? this.#easierText(after)
+        : decidedText(after)
+    } catch (err) {
+      if (!(err instanceof ProposalError)) throw err
+      const p = await this.#proposals.get(id)
+      return p === undefined ? 'That proposal is gone.' : decidedText(p)
     }
   }
 
