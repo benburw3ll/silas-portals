@@ -317,10 +317,10 @@ describe('the scene dressed (#394)', () => {
     )
     const wall = art('gate.wall')
     if (!(wall instanceof HTMLElement)) throw new Error('no wall')
-    // From its clip's box, the ring's border box (#595): the work area's left edge, and its
-    // bottom (fallbackRects puts the gate 24 px above the window's bottom).
-    expect(wall.style.left).toBe(`${String(-rects.gate.x)}px`)
-    expect(wall.style.bottom).toBe('-24px')
+    // From the gate's padding box, inside its 14 px border.
+    expect(wall.style.left).toBe(`${String(-rects.gate.x - 14)}px`)
+    // fallbackRects puts the gate 24 px above the window's bottom.
+    expect(wall.style.bottom).toBe('-38px')
   })
 
   it('opens the hub screen at once from the keyboard, with no swell, and gives the focus back on leaving', () => {

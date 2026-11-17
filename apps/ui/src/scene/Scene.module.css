@@ -182,6 +182,12 @@
   pointer-events: none;
 }
 
+/* The gate's padding box again, inside the clip: the wall's size and anchor are measured from it. */
+.wallBox {
+  position: absolute;
+  inset: 14px;
+}
+
 .labelLine {
   max-width: 100%;
   overflow: hidden;

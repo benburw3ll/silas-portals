@@ -29,7 +29,8 @@ export type DoorRects = z.infer<typeof DoorAnswer>
 export const RectsAnswer = z.object({
   /** The gate's style; any other word, or none, is the classic gate. */
   style: z.string().optional(),
-  door: DoorAnswer.optional(),
+  /** A door the page cannot read is dropped, never the whole answer: the classic gate is drawn. */
+  door: DoorAnswer.optional().catch(undefined),
   gate: Box,
   entered: Box,
   orbs: z.array(Box),

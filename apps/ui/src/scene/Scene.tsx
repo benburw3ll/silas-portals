@@ -3,7 +3,7 @@
 // collection behind the gate, dressed in the art slots of @silas/ui (#394). The page writes
 // nothing: the belt is arranged in the hub's Widgets page.
 import { useCore } from '@silas/sdk/react'
-import { RING_BORDER, SCENE_FRAMES, useArtSlots, type ArtSlotProps } from '@silas/ui'
+import { SCENE_FRAMES, useArtSlots, type ArtSlotProps } from '@silas/ui'
 import { useIsFetching } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { useArrivals } from './arrival.ts'
@@ -430,16 +430,16 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
       >
         {/* The scene's window is the work area, so its left and bottom are the wall's anchor. The
             wall is kept to the ring's circle (#595): in the rest of a label rect, beside its
-            plate, the desktop shows, never a cut patch of the wall. The clip's box is the ring's
-            border box, RING_BORDER outside the padding box the anchor is measured from. */}
+            plate, the desktop shows, never a cut patch of the wall. The clip is the ring's
+            border box; the wall is sized and placed from the box inside it, the gate's padding
+            box, as before. */}
         <div className={styles.wallClip}>
-          <Wall
-            glow={glow}
-            anchor={{
-              left: ring.x - RING_BORDER,
-              bottom: innerHeight - ring.y - ring.height - RING_BORDER,
-            }}
-          />
+          <div className={styles.wallBox}>
+            <Wall
+              glow={glow}
+              anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }}
+            />
+          </div>
         </div>
         <Background />
         <Ring />

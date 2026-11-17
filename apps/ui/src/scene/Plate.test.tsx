@@ -68,8 +68,9 @@ describe('the shell’s rects (#595)', () => {
     const parsed = RectsAnswer.parse({ ...classic, style: 'door', door })
     expect(parsed.style).toBe('door')
     expect(parsed.door?.sockets).toHaveLength(10)
-    expect(RectsAnswer.safeParse({ ...classic, style: 'door', door: { scale: 1 } }).success).toBe(
-      false,
-    )
+    // A door it cannot read is dropped, never the rest of the answer.
+    const broken = RectsAnswer.parse({ ...classic, style: 'door', door: { scale: 1 } })
+    expect(broken.door).toBeUndefined()
+    expect(broken.orbs).toHaveLength(1)
   })
 })
