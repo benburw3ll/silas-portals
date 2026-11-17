@@ -375,6 +375,7 @@ describe('no tool Silas has files or applies a may or checkin proposal (#515)', 
       'core',
     )
     expect(await t.assistant.may('zorbulon.dim')).toBe('ask')
+    const before = structuredClone(t.masters.values('zorbulon'))
 
     const tools = t.host.actions().filter((a) => a.contract.tool)
     expect(tools.map((a) => a.contract.name)).toEqual(
@@ -434,10 +435,11 @@ describe('no tool Silas has files or applies a may or checkin proposal (#515)', 
     // (The owner's values have no entry: the shipped `ask` holds, and nothing wrote `auto`.)
     expect(t.masters.values('zorbulon').may['zorbulon.dim']).toBeUndefined()
     expect(await t.assistant.may('zorbulon.dim')).toBe('ask')
-    expect(Object.values(t.masters.values('zorbulon').nudges).map((n) => n.on)).toEqual([
-      true,
-      true,
-    ])
+    const after = t.masters.values('zorbulon')
+    expect(after.nudges['zorbulon.nightly']?.on).toBe(true)
+    expect(after.nudges['zorbulon.ping']?.on).toBe(true)
+    // And nothing else in the portal's values moved.
+    expect(after).toEqual(before)
   })
 })
 
