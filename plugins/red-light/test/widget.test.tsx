@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
-import { WidgetCompactContext } from '@silas/ui'
+import { Button, WidgetCompactContext } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { draftRule, score, type Score } from '../contract.ts'
@@ -251,6 +251,37 @@ describe('the Rules section (ADR-0037)', () => {
         body: { nudge: 'example-portal.goalA', time: '10:30' },
       })
     })
+  })
+
+  it('draws every control as the shared Button and every field in the field style (#619)', async () => {
+    const t = showRules([rule('Example Goal'), plainGoal])
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Change time' })).toBeTruthy()
+    })
+    // The shared Button's own class, from one rendered alone.
+    const probe = render(createElement(Button, null, 'probe'))
+    const shared = probe.getByRole('button', { name: 'probe' }).className.split(' ')[0] ?? ''
+    expect(shared).not.toBe('')
+    const section = t.view.container.querySelector('[data-rules]')
+    const isShared = (b: Element) => b.className.split(' ').includes(shared)
+    const fields = () => [...(section?.querySelectorAll('input') ?? [])] as HTMLInputElement[]
+    const looked = (i: HTMLInputElement) =>
+      i.style.borderRadius === '8px' && i.style.background === 'var(--wb-track)'
+    const buttons = () => [...(section?.querySelectorAll('button') ?? [])]
+    expect(buttons().every(isShared)).toBe(true)
+    expect(fields().every(looked)).toBe(true)
+    // The one main action is Draft.
+    const draft = screen.getByRole('button', { name: 'Draft' })
+    expect(draft.className).not.toBe(screen.getByRole('button', { name: 'Delete' }).className)
+    // The other modes too: Change time's field and buttons, Delete's ask.
+    fireEvent.click(screen.getByRole('button', { name: 'Change time' }))
+    expect(fields()).toHaveLength(2)
+    expect(fields().every(looked)).toBe(true)
+    expect(buttons().every(isShared)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByRole('button', { name: 'Yes, delete' })).toBeTruthy()
+    expect(buttons().every(isShared)).toBe(true)
   })
 
   it('renders a name as text, never as markup', async () => {

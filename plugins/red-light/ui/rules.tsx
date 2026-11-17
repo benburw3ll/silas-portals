@@ -5,6 +5,7 @@
 // rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
+import { Button } from '@silas/ui'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
@@ -28,6 +29,23 @@ const heading: CSSProperties = {
   margin: '0 0 4px',
 }
 const line: CSSProperties = { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }
+/** A text or time field in the widget's look, as the other widgets set theirs. */
+const field: CSSProperties = {
+  padding: '5px 8px',
+  borderRadius: 8,
+  border: '1px solid var(--wb-control-border)',
+  background: 'var(--wb-track)',
+  color: 'var(--wb-text)',
+  font: 'inherit',
+  fontSize: 12,
+  minWidth: 0,
+}
+/** A rule's sentence and the delete ask: the score panels' secondary text. */
+const ruleText: CSSProperties = {
+  color: 'var(--wb-text-secondary)',
+  fontSize: 12,
+  overflowWrap: 'anywhere',
+}
 
 const Rooms = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
@@ -83,29 +101,27 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
     )
   }
   return (
-    <li data-rule="" style={{ display: 'grid', gap: 4 }}>
-      <span style={{ overflowWrap: 'anywhere' }}>
+    <li data-rule="" style={{ display: 'grid', gap: 6 }}>
+      <span style={ruleText}>
         {n.goal} by {n.time ?? '--'}, or the {room} turns red
       </span>
       {mode === 'view' && (
         <span style={line}>
-          <button
-            type="button"
+          <Button
             onClick={() => {
               setTime(n.time ?? '')
               setMode('time')
             }}
           >
             Change time
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => {
               setMode('delete')
             }}
           >
             Delete
-          </button>
+          </Button>
         </span>
       )}
       {mode === 'time' && (
@@ -114,47 +130,44 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
             type="time"
             aria-label={`New time for ${n.goal}`}
             value={time}
+            style={field}
             onChange={(e) => {
               setTime(e.target.value)
             }}
           />
-          <button
-            type="button"
+          <Button
             onClick={() => {
               run('nudges.setTime', { nudge: n.name, time })
             }}
           >
             Save
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => {
               setMode('view')
             }}
           >
             Cancel
-          </button>
+          </Button>
         </span>
       )}
       {mode === 'delete' && (
         <span style={line}>
-          <span>Delete this rule?</span>
-          <button
-            type="button"
+          <span style={ruleText}>Delete this rule?</span>
+          <Button
             onClick={() => {
               run('nudges.switchOff', { nudge: n.name })
             }}
           >
             Yes, delete
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
             onClick={() => {
               setMode('view')
             }}
           >
             Keep it
-          </button>
+          </Button>
         </span>
       )}
       {error !== null && (
@@ -208,11 +221,11 @@ function RuleBox({ goals }: { goals: readonly RuleNudge[] }) {
           onChange={(e) => {
             setText(e.target.value)
           }}
-          style={{ flex: 1, minWidth: 0 }}
+          style={{ ...field, flex: 1 }}
         />
-        <button type="button" disabled={busy} onClick={submit}>
+        <Button variant="primary" disabled={busy} onClick={submit}>
           {busy ? 'Drafting…' : 'Draft'}
-        </button>
+        </Button>
       </span>
       {said !== null && (
         <p style={muted} data-draft={said.proposed ? 'proposed' : 'none'}>
@@ -242,7 +255,7 @@ export function Rules({
       {on.length === 0 ? (
         <p style={muted}>No rule is on.</p>
       ) : (
-        <ul style={{ margin: 0, paddingLeft: 16, display: 'grid', gap: 6 }}>
+        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 10 }}>
           {on.map((n) => (
             <RuleRow
               key={n.name}
