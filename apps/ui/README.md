@@ -13,6 +13,7 @@ The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and
   - `#/gallery`: the design system, in a dev build only.
 
   The old `#/widgets` and `#/assistant` land on Portals and Silas.
+
 - **`bar.html`:** the command bar (#504): the portals' commands by typing, Silas on Ctrl+Enter.
 - **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 

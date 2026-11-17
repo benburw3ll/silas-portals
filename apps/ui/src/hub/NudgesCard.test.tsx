@@ -185,7 +185,7 @@ describe('the Nudges card', () => {
     show(true, { on: false, may: 'auto' })
     const off = await screen.findByRole('group', { name: 'Water' })
     expect(
-      await within(off).findByText('Voice off: switch the Echo portal on (the Widgets page).'),
+      await within(off).findByText('Voice off: switch the Echo portal on (the Portals page).'),
     ).toBeTruthy()
     expect(within(off).getByLabelText<HTMLSelectElement>('Saying').disabled).toBe(true)
   })

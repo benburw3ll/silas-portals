@@ -50,7 +50,7 @@ export function AutomationsPage() {
   const assistant = useCoreGet('/v1/assistant', AssistantView)
   const [open, setOpen] = useState<string | null>(null)
   const names = new Map((plugins.data?.plugins ?? []).map((p) => [p.id, p.name]))
-  // The same cluster a portal's widget sits in on the Widgets page.
+  // The same cluster a portal's widget sits in on the Desktop page.
   const saved = new Map((layout.data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
   const clusterOf = (id: string): Cluster =>
     saved.get(id) ?? layout.data?.defaultClusters[id] ?? 'body'
