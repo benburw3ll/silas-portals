@@ -47,7 +47,7 @@ export function PortalRow(props: {
   const state = stateOf(p, isOn)
   const word = everyWord || (state.word !== 'Ready' && state.word !== 'Off')
   return (
-    <li className={s.row} data-off={!isOn || undefined}>
+    <li className={s.portalRow} data-off={!isOn || undefined}>
       <a href={`#page=portal&id=${p.id}${more}`} aria-current={current ? 'true' : undefined}>
         <Orb glyph={p.glyph} tone={state.tone} size={30} off={!isOn} />
         <span className={s.listText}>

@@ -25,6 +25,9 @@ describe('the workshop wall', () => {
     expect(compactRows(699, 14)).toBe(true)
     expect(compactRows(480, 14)).toBe(true)
     expect(compactRows(960, 22)).toBe(true)
+  })
+
+  it('has thirty synthetic portals for the crowded wall', () => {
     expect(MANY_PORTALS).toHaveLength(30)
     expect(new Set(MANY_PORTALS.map((p) => p.id)).size).toBe(30)
     expect(MANY_PORTALS.every((p) => p.id.startsWith('example-portal-'))).toBe(true)

@@ -1009,7 +1009,7 @@ textarea.input {
 }
 
 /* A portal's row: the master list's row, and the Portals page's compact rows. */
-.row {
+.portalRow {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -1017,12 +1017,12 @@ textarea.input {
   border-radius: 22px 8px 8px 22px;
 }
 
-.row:has(a[aria-current]) {
+.portalRow:has(a[aria-current]) {
   border-color: var(--w-brass-edge);
   background: #2a2038;
 }
 
-.row a {
+.portalRow a {
   display: flex;
   flex: 1;
   gap: 10px;
@@ -1035,7 +1035,7 @@ textarea.input {
   text-decoration: none;
 }
 
-.row[data-off] a strong {
+.portalRow[data-off] a strong {
   color: rgb(246 233 200 / 0.74);
 }
 
