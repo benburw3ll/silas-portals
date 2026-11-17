@@ -16,7 +16,7 @@ export function coachRoutes(quiet: Pick<QuietSwitch, 'get' | 'set'>): Hono<{
   const r = new Hono<{ Variables: AuthVariables }>()
   r.use(requireScope(ADMIN))
   r.get('/quiet', async (c) => c.json({ on: await quiet.get() }))
-  r.put('/quiet', async (c) => {
+  r.patch('/quiet', async (c) => {
     let raw: unknown
     try {
       raw = await c.req.json()

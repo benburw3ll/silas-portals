@@ -548,6 +548,12 @@ export const ProposalView = z.object({
   /** Why an apply failed, or a note on what applying did. */
   reason: z.string().nullable(),
   replaces: z.number().nullable(),
+  /** A kind's own buttons in place of Approve, Edit and Decline (#513); pending ones only. */
+  buttons: z
+    .array(
+      z.object({ id: z.string(), text: z.string(), settles: z.enum(['approved', 'rejected']) }),
+    )
+    .optional(),
 })
 export type ProposalView = z.output<typeof ProposalView>
 

@@ -93,9 +93,19 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: coreKey(INBOX) })
 
-  const decide = useMutation<Answer, CoreError, { id: number; decision: Decision }>({
-    mutationFn: ({ id, decision }) =>
-      client.request('POST', `${INBOX}/${String(id)}/${decision}`, ProposalAnswer),
+  const decide = useMutation<
+    Answer,
+    CoreError,
+    { id: number; decision: Decision; choice?: string }
+  >({
+    // A kind's own approving button names itself (#513); core checks it against the kind.
+    mutationFn: ({ id, decision, choice }) =>
+      client.request(
+        'POST',
+        `${INBOX}/${String(id)}/${decision}`,
+        ProposalAnswer,
+        choice === undefined ? {} : { body: { choice } },
+      ),
     onMutate: () => {
       setNote(null)
     },
@@ -231,34 +241,55 @@ export function InboxCard({ name, now: fixedNow }: { name: string; now?: number 
                     <h4 className={styles.label}>Change</h4>
                     <p>{selected.change}</p>
                     {selected.kind === 'automation' && <ParamList payload={selected.payload} />}
-                    <div className={styles.actions}>
-                      <Button
-                        variant="primary"
-                        disabled={busy}
-                        onClick={() => {
-                          decide.mutate({ id: selected.id, decision: 'approve' })
-                        }}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() => {
-                          setNote(null)
-                          setEditing(true)
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        disabled={busy}
-                        onClick={() => {
-                          decide.mutate({ id: selected.id, decision: 'reject' })
-                        }}
-                      >
-                        Decline
-                      </Button>
-                    </div>
+                    {selected.buttons !== undefined ? (
+                      <div className={styles.actions}>
+                        {selected.buttons.map((b, i) => (
+                          <Button
+                            key={b.id}
+                            variant={i === 0 ? 'primary' : 'default'}
+                            disabled={busy}
+                            onClick={() => {
+                              decide.mutate(
+                                b.settles === 'approved'
+                                  ? { id: selected.id, decision: 'approve', choice: b.id }
+                                  : { id: selected.id, decision: 'reject' },
+                              )
+                            }}
+                          >
+                            {b.text}
+                          </Button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className={styles.actions}>
+                        <Button
+                          variant="primary"
+                          disabled={busy}
+                          onClick={() => {
+                            decide.mutate({ id: selected.id, decision: 'approve' })
+                          }}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            setNote(null)
+                            setEditing(true)
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            decide.mutate({ id: selected.id, decision: 'reject' })
+                          }}
+                        >
+                          Decline
+                        </Button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
