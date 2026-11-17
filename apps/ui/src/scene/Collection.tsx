@@ -5,7 +5,8 @@
 // while it is open: opaque, the grid scrolling inside, the preview column never cut. It writes
 // nothing: "Arrange in the hub" opens the Widgets page, where the belt is equipped (ADR-0030). A
 // portal that is off (#617) shows unlit, last; choosing it offers "Switch on in the hub", which
-// enters the hub on that portal's page, where its switch is. No body opens for it.
+// enters the hub at `portals/<id>`: that portal's page once the hub has one (#616); until then the
+// hub shows the page it falls back to, which has the switches. No body opens for it.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Portal } from './data.ts'
 import { GlyphIcon } from './glyphs.tsx'

@@ -590,7 +590,7 @@ export function Scene({
             shell.focus(id)
           }}
           onSwitchOn={(id) => {
-            // An off portal: the hub on its page, where its switch is (#617). No body opens.
+            // An off portal: the hub at its page, where its switch is (#617, #616). No body opens.
             giveWay()
             allPortals.current?.focus()
             shell.enter(`portals/${id}`)

@@ -197,6 +197,11 @@ describe('portal switches', () => {
     // A portal's own token, and an admin's, read nothing new.
     expect(await get(['plugin:example'])).not.toHaveProperty('off')
     expect(await get(['admin'])).not.toHaveProperty('off')
+    // Switched off but still running (core restarts soon): listed as on, not twice.
+    await core.switches.set('example', false)
+    expect((await get(['scene'])).off).toEqual([
+      { id: 'zorbulon', name: 'Zorbulon', glyph: 'lamp' },
+    ])
   })
 
   it('a devOnly portal is off until switched on for one home, and only that one', async () => {

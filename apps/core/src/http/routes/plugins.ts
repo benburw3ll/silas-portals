@@ -47,9 +47,10 @@ export function pluginRoutes(
   r.get('/', async (c) => {
     const { scopes } = c.get('auth')
     // The collection's off portals (#617): for the scene's own token alone (an admin reads
-    // /switches), and only id, name and glyph.
+    // /switches), and only id, name and glyph. A switch read that fails (a busy database) costs
+    // the scene its off tiles, never the portals that are on.
     const off = scopes.includes(SCENE)
-      ? (await switches.off())
+      ? (await switches.off().catch(() => []))
           .filter(({ manifest: { id } }) => widgets.has(id) && !running.has(id))
           .map(({ manifest: { id, name, scene } }) => ({
             id,
