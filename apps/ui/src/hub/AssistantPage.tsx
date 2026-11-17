@@ -803,9 +803,7 @@ function MastersCard() {
     <Card title="Portal masters" accent="good">
       <p className={styles.muted}>
         What Silas may do with each portal’s tools: Auto runs; Ask runs when you ask for it and
-        waits for your OK when Silas starts a turn itself; Never is never offered. After you approve
-        the same one five times in a row, Silas may ask to let it run without asking; you can set it
-        back to Ask here at any time.
+        waits for your OK when Silas starts a turn itself; Never is never offered.
       </p>
       {masters.error !== null && <p className={styles.error}>{masters.error.message}</p>}
       {masters.data?.masters.map((m) => (
