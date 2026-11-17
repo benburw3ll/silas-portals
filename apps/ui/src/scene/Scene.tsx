@@ -478,8 +478,12 @@ export function Scene({
         gateState={gateState}
         onHover={setHover}
         onOpen={openOrb}
-        hub={{ ref: controlRef, onClick: hubClick, onKeyDown: hubKey }}
-        all={{ ref: allPortals, expanded: collection, onClick: allClick }}
+        hubRef={controlRef}
+        onHub={hubClick}
+        onHubKey={hubKey}
+        allRef={allPortals}
+        allExpanded={collection}
+        onAll={allClick}
       />
     ) : null
   return (

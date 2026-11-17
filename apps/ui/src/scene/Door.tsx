@@ -56,18 +56,17 @@ export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
 function useSettled(value: string, ms: number): string {
   const [settled, setSettled] = useState(value)
   useEffect(() => {
-    if (value === '') {
-      setSettled('')
-      return
-    }
-    const timer = setTimeout(() => {
-      setSettled(value)
-    }, ms)
+    const timer = setTimeout(
+      () => {
+        setSettled(value)
+      },
+      value === '' ? 0 : ms,
+    )
     return () => {
       clearTimeout(timer)
     }
   }, [value, ms])
-  return settled
+  return value === '' ? '' : settled
 }
 
 /** The view the board shows for a portal: its first that the page can draw (not a card). */
@@ -281,17 +280,35 @@ export interface DoorProps {
   gateState: string | null
   onHover: (id: string | null) => void
   onOpen: (id: string) => void
-  hub: {
-    ref: Ref<HTMLButtonElement>
-    onClick: () => void
-    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => void
-  }
-  all: { ref: Ref<HTMLButtonElement>; expanded: boolean; onClick: () => void }
+  hubRef: Ref<HTMLButtonElement>
+  onHub: () => void
+  onHubKey: (e: KeyboardEvent<HTMLButtonElement>) => void
+  allRef: Ref<HTMLButtonElement>
+  allExpanded: boolean
+  onAll: () => void
 }
 
 /** The door, its shelf, the belt's orbs and their plates. */
-export function Door(props: DoorProps) {
-  const { rects, data, open, inside, hover, reduced, gateState } = props
+export function Door({
+  rects,
+  data,
+  core,
+  open,
+  inside,
+  hover,
+  reduced,
+  busy,
+  glow,
+  gateState,
+  onHover,
+  onOpen,
+  hubRef,
+  onHub,
+  onHubKey,
+  allRef,
+  allExpanded,
+  onAll,
+}: DoorProps) {
   const { gate, door } = rects
   const { 'gate.bench': Bench, 'orb.sphere': Sphere } = useArtSlots()
   const k = door.scale
@@ -320,12 +337,12 @@ export function Door(props: DoorProps) {
       >
         {/* First in the keyboard's order (section 10): the gold action, then the collection. */}
         <button
-          ref={props.hub.ref}
+          ref={hubRef}
           type="button"
           className={styles.hub}
           style={local(door.controls.hub)}
-          onClick={props.hub.onClick}
-          onKeyDown={props.hub.onKeyDown}
+          onClick={onHub}
+          onKeyDown={onHubKey}
         >
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
             <path
@@ -339,12 +356,12 @@ export function Door(props: DoorProps) {
           Open the hub
         </button>
         <button
-          ref={props.all.ref}
+          ref={allRef}
           type="button"
           className={styles.all}
           style={local(door.controls.all)}
-          aria-expanded={props.all.expanded}
-          onClick={props.all.onClick}
+          aria-expanded={allExpanded}
+          onClick={onAll}
         >
           <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
             {[5, 12, 19].flatMap((x) =>
@@ -373,7 +390,7 @@ export function Door(props: DoorProps) {
           <img className={styles.wallR} src={SCENE_LAYERS.wall.src} alt="" draggable={false} />
           {!inside && gateState === null && (
             <div className={styles.bench}>
-              <Bench busy={props.busy} />
+              <Bench busy={busy} />
             </div>
           )}
           {!inside && (
@@ -388,7 +405,7 @@ export function Door(props: DoorProps) {
                 aria-live={focus === null ? undefined : 'off'}
                 data-board={gateState !== null ? 'state' : focus === null ? 'idle' : 'focus'}
               >
-                <Board belt={data.belt} focus={focus} gateState={gateState} core={props.core} />
+                <Board belt={data.belt} focus={focus} gateState={gateState} core={core} />
               </div>
             </>
           )}
@@ -409,7 +426,7 @@ export function Door(props: DoorProps) {
         <span className={styles.jambR} style={JAMB_R} aria-hidden="true" />
         <span className={styles.plinthL} aria-hidden="true" />
         <span className={styles.plinthR} aria-hidden="true" />
-        <span className={styles.gem} aria-hidden="true" data-glow={props.glow} />
+        <span className={styles.gem} aria-hidden="true" data-glow={glow} />
       </section>
       {/* The shelf: one rect of the region; every socket, orb and plate lies inside it. */}
       <div className={styles.shelf} style={place(shelf)} aria-hidden="true" data-shelf>
@@ -440,9 +457,9 @@ export function Door(props: DoorProps) {
             forward={hover === p.id}
             reduced={reduced}
             Sphere={Sphere}
-            onHover={props.onHover}
+            onHover={onHover}
             onOpen={() => {
-              props.onOpen(p.id)
+              onOpen(p.id)
             }}
           />
         )

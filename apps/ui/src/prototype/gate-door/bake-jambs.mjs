@@ -4,6 +4,7 @@
 //   node apps/ui/src/prototype/gate-door/bake-jambs.mjs http://127.0.0.1:5184
 // The sheet holds four strips side by side: the ring's left and right, then the field's left and
 // right, each sampled 1240 px long (twice the 620 px a jamb is drawn at, for a 150% monitor).
+/* global Image, ImageData, document -- bake() runs in the page, not in Node */
 import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 
