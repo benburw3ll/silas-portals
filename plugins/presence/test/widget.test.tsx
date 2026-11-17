@@ -31,12 +31,13 @@ const LEFT = '2026-01-02T05:06:00.000Z'
 const some: Kept = {
   sightings: held(1),
   changes: held(2),
+  fix: held(1),
   recent: [
-    { kind: 'left', at: LEFT },
-    { kind: 'arrived', at: SINCE },
+    { kind: 'left', at: LEFT, placeId: null },
+    { kind: 'arrived', at: SINCE, placeId: null },
   ],
 }
-const none: Kept = { sightings: held(0), changes: held(0), recent: [] }
+const none: Kept = { sightings: held(0), changes: held(0), fix: held(0), recent: [] }
 
 function show(core: MockCore, wrap: (n: ReactNode) => ReactNode = (n) => n) {
   return render(
