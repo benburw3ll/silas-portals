@@ -17,7 +17,7 @@ The widget is in the Glass family at the dock column's width (340 px), as sectio
 
 - **Want `weighInBy`:** "Weigh in by", a time of day; no goal by default. `met` is true for a day once that day has a weigh-in in `weight_entries`, for the day asked about, never today's state.
 - **Nudge `weight.weighIn`** (ADR-0033): at that time, if the day has no weigh-in, a room's lights lock in one colour; 45 minutes later a message names the weigh-in. It ends when `weight.logged` arrives and `met` is true for the nudge's day, on Not today, or when quiet hours start (`window: 'untilQuiet'`). It ships off, and so does its lock.
-- **Switching it on:** set "Weigh in by" under Portal masters on the hub's Assistant page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
+- **Switching it on:** set "Weigh in by" under Portal masters on the hub's Silas page, then in the Nudges card switch the nudge on, its lock on, and choose the room. The lock runs only once the lights portal's lock action is Auto under Portal masters.
 
 ## Data and exports
 

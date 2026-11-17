@@ -111,7 +111,7 @@ interface LogName {
 /** How often "typing…" is repeated while the assistant works (Telegram shows it for 5 s). */
 const TYPING_EVERY_MS = 4500
 
-const WHERE = 'You can also edit them in the hub: open it from the tray, then Assistant.'
+const WHERE = 'You can also edit them in the hub: open it from the tray, then Silas.'
 
 /** A rule's buttons under /rules (#290): "wb:rule:<id>:on|off|rm", within Telegram's 64 bytes. */
 const RULE_CALLBACK = `${CORE_CALLBACK}rule:`

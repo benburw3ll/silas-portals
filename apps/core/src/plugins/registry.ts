@@ -197,7 +197,7 @@ export class PluginError extends Error {
 
 /** What a caller is told when it reaches a portal that's switched off in this home (#201). */
 export const portalOffMessage = ({ manifest }: PluginDef): string =>
-  `The ${manifest.name} portal is off. Switch it on on the hub's Widgets page to use it.`
+  `The ${manifest.name} portal is off. Switch it on on the hub's Portals page to use it.`
 
 export class PluginRegistry {
   readonly plugins: readonly PluginDef[]

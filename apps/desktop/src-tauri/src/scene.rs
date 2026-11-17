@@ -973,7 +973,7 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
         return Ok(());
     }
     // A work area too small for the stage squeezes its rect: the panel would be drawn outside
-    // the region, where the desktop takes its clicks. Refused; the hub's Widgets page lists all.
+    // the region, where the desktop takes its clicks. Refused; the hub's Portals page lists all.
     let roomy = state(app).placed.as_ref().is_some_and(|(_, p, _)| {
         p.collection.width >= MIN_COLLECTION.0 && p.collection.height >= MIN_COLLECTION.1
     });

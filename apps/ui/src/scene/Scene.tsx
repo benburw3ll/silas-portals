@@ -1,7 +1,7 @@
 // The desktop scene (#390, ADR-0030; docs/design/desktop-scene.md sections 4, 6 and 8): the gate
 // at the shell's ring rect, the belt of orbs at its orb rects, the glance slots (#391) and the
 // collection behind the gate, dressed in the art slots of @silas/ui (#394). The page writes
-// nothing: the belt is arranged in the hub's Widgets page.
+// nothing: the belt is arranged on the hub's Desktop page.
 import { useCore } from '@silas/sdk/react'
 import { SCENE_FRAMES, useArtSlots, type ArtSlotProps } from '@silas/ui'
 import { useIsFetching } from '@tanstack/react-query'

@@ -238,7 +238,7 @@ describe('AssistantStore', () => {
     const full = await store.addRule('One more', 'chat').catch((e: unknown) => e)
     expect(full).toBeInstanceOf(ActionError)
     expect((full as Error).message).toBe(
-      "There are already 50 rules. Remove one in the hub's Assistant page first.",
+      "There are already 50 rules. Remove one on the hub's Silas page first.",
     )
   })
 

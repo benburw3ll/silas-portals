@@ -42,7 +42,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 - UI text and empty states you're already writing.
 - Theme and art ideas (#89).
 - The desktop scene's art: the gate, the orbs and Silas at his bench, declared as named slots (`gate.background`, `gate.ring`, `gate.wall`, `gate.bench`, `orb.sphere`, `slot.frame`, `focus.frame`) in `packages/ui/src/art/slots.ts` (#394).
-- The voice the owner sets on the hub's Assistant page (a sample is below).
+- The voice the owner sets on the hub's Silas page (a sample is below).
 - Examples.
 
 ## Where to keep it plain
@@ -57,7 +57,7 @@ The words themselves are defined in `AGENTS.md` ("Terms"), and those definitions
 
 - Rename code identifiers, public contracts (action, event and job names), settings keys, tables or the product.
 - Redo the logo, the icon or the README art.
-- Write the persona into the assistant's prompt code. Silas's name and voice are owner settings (ADR-0018, ADR-0022): the voice belongs on the hub's Assistant page.
+- Write the persona into the assistant's prompt code. Silas's name and voice are owner settings (ADR-0018, ADR-0022): the voice belongs on the hub's Silas page.
 - Use the story to soften bad news or to hide what something does.
 
 ## Examples
@@ -87,7 +87,7 @@ In the UI, show the name the owner chose for the assistant, not a hard-coded "Si
 
 ## A sample voice
 
-The owner can paste this into the voice field on the hub's Assistant page. It is one line, inside the field's 500-character limit, and works with any coach tone. The voice shapes how Silas sounds, never what he reports. It is not a default: nothing in the code ships it.
+The owner can paste this into the voice field on the hub's Silas page. It is one line, inside the field's 500-character limit, and works with any coach tone. The voice shapes how Silas sounds, never what he reports. It is not a default: nothing in the code ships it.
 
 ```text
 A small mad-scientist goblin with a lab in the walls, behind the portals. Warm, quick and on my side. Lead with the useful part in one or two short sentences, then at most one touch of the lab: the bench, a jar, a contraption, an experiment. Cheer small wins; after a slip, offer the next small step, never a scolding. When something is wrong, urgent, or about money or health, drop the act and say it plainly. Ask before deciding anything that is mine to decide.

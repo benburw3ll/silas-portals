@@ -1,5 +1,5 @@
 // `cli alerts list|on|off|set|delivery` (ADR-0015, #209): each alert's switch, options and
-// quiet-hours mode, the same ones the hub's Assistant page edits, and the quiet hours, ceiling
+// quiet-hours mode, the same ones the hub's Silas page edits, and the quiet hours, ceiling
 // and expiry for all of them. Settings are read on every use, so a change applies to a running
 // core at once.
 import type { PluginDef } from '@silas/sdk'

@@ -67,7 +67,7 @@ describe('GET /v1/plugins', () => {
     })
     const listed = await odd.call('GET', '/v1/plugins', { token: odd.admin })
     expect(await listed.json()).toMatchObject({ plugins: [{ id: 'example', experimental: note }] })
-    // The hub's Assistant page shows it with the plugin's tools.
+    // The hub's Silas page shows it with the plugin's tools.
     const group = (await odd.assistant.view()).groups.find((g) => g.key === 'example')
     expect(group?.experimental).toBe(note)
     expect((await odd.assistant.view()).system).not.toContain(note)
