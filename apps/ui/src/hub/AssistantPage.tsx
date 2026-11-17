@@ -32,6 +32,7 @@ import {
 } from './api.ts'
 import styles from './Hub.module.css'
 import { NudgesCard } from './NudgesCard.tsx'
+import { QuietCheckCard } from './QuietCheckCard.tsx'
 
 const VIEW = '/v1/assistant'
 
@@ -94,6 +95,7 @@ export function SilasPage() {
           <TelegramCard />
           <AlertsCard />
           <NudgesCard />
+          <QuietCheckCard />
           <MastersCard />
           <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />

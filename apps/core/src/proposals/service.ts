@@ -64,17 +64,35 @@ export class ProposalError extends Error {
   }
 }
 
-/** What a kind applies on Approve: a note on what it did, or it throws with the reason. */
+/**
+ * What a kind applies on Approve: a note on what it did, or it throws with the reason. A kind with
+ * its own buttons gets the pressed one as `choice` (#513), always one of its approving buttons;
+ * any other kind gets null.
+ */
 export type Applier = (
   payload: unknown,
-  ctx: { proposal: ProposalRow },
+  ctx: { proposal: ProposalRow; choice: string | null },
 ) => Promise<{ reason: string | null }>
+
+/** A kind's own button (#513): its id, its words, and whether it approves or declines. */
+export interface ProposalButton {
+  id: string
+  text: string
+  settles: 'approved' | 'rejected'
+}
 
 export interface ProposalKindDef {
   schema: z.ZodType
   apply: Applier
   /** Whom the kind is taken from (`silas` or `portal:<id>`); anyone when not given. */
   takesFrom?: (from: string) => boolean
+  /**
+   * Its own buttons in place of Approve, Edit and Decline (#513): an approving one runs the
+   * applier with it as `choice`, a declining one declines. Such a kind has no Edit.
+   */
+  buttons?: readonly ProposalButton[]
+  /** Only core files it (a job of its own), never Silas's tools or a portal (#513). */
+  coreOnly?: boolean
 }
 
 export interface ProposeInput {
@@ -88,7 +106,8 @@ export interface ProposeInput {
   replaces?: number | null
 }
 
-type Listener = (p: ProposalRow) => void | Promise<void>
+/** A door's listener; `choice` is the kind's own button an approval was pressed with (#513). */
+type Listener = (p: ProposalRow, choice?: string) => void | Promise<void>
 type Topic = 'created' | 'expired' | 'decided'
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -151,6 +170,11 @@ export class ProposalService {
    */
   async propose(input: ProposeInput, where: EventWhere): Promise<ProposalRow> {
     const payload = canonicalJson(this.parse(input.kind, input.payload))
+    if (this.#kinds.get(input.kind)?.coreOnly === true && where !== 'core') {
+      throw new ProposalError('invalid_proposal', [
+        `kind: only core files a "${input.kind}" proposal`,
+      ])
+    }
     if (this.#kinds.get(input.kind)?.takesFrom?.(input.from) === false) {
       throw new ProposalError('invalid_proposal', [
         `kind: core takes a "${input.kind}" proposal only from a portal allowed to make one`,
@@ -240,11 +264,19 @@ export class ProposalService {
    * only proposes. The claim comes first, so a second press finds it decided and nothing applies
    * twice; then the applier; then its outcome. A failed apply is `failed` with its reason.
    */
-  async approve(id: number, where: DecidedWhere): Promise<ProposalRow> {
+  async approve(id: number, where: DecidedWhere, choice?: string): Promise<ProposalRow> {
     const row = await this.#pendingOrThrow(id)
+    const def = this.#kinds.get(row.kind)
+    // Before the claim: a choice that isn't one of the kind's approving buttons, or one sent to a
+    // kind without buttons, decides nothing.
+    const approving = (def?.buttons ?? []).filter((b) => b.settles === 'approved').map((b) => b.id)
+    const fits =
+      def?.buttons === undefined
+        ? choice === undefined
+        : choice !== undefined && approving.includes(choice)
+    if (!fits) throw new ProposalError('invalid_proposal', ['choice: not one of its buttons'])
     const at = this.#now().toISOString()
     if (!this.#store.claim(id, 'approved', at, where)) throw await this.#decided(id)
-    const def = this.#kinds.get(row.kind)
     let outcome: { state: 'approved' | 'failed'; reason: string | null }
     try {
       if (def === undefined) throw new Error(`no applier for "${row.kind}"`)
@@ -253,7 +285,7 @@ export class ProposalService {
         throw new Error(`core no longer takes a "${row.kind}" proposal from its source`)
       }
       const payload = this.parse(row.kind, JSON.parse(row.payload) as unknown)
-      const { reason } = await def.apply(payload, { proposal: row })
+      const { reason } = await def.apply(payload, { proposal: row, choice: choice ?? null })
       outcome = { state: 'approved', reason }
     } catch (err) {
       const reason =
@@ -269,9 +301,9 @@ export class ProposalService {
       event: outcome.state === 'approved' ? 'applied' : 'apply-failed',
       where,
     })
-    this.#log.info({ id, kind: row.kind, state: outcome.state }, 'proposal approved')
+    this.#log.info({ id, kind: row.kind, state: outcome.state, choice }, 'proposal approved')
     const after = await this.#mustGet(id)
-    await this.#tell('decided', after)
+    await this.#tell('decided', after, outcome.state === 'approved' ? choice : undefined)
     return after
   }
 
@@ -297,6 +329,11 @@ export class ProposalService {
     where: DecidedWhere,
   ): Promise<ProposalRow> {
     const old = await this.#pendingOrThrow(id)
+    if (this.#kinds.get(old.kind)?.buttons !== undefined) {
+      throw new ProposalError('invalid_proposal', [
+        'kind: its own buttons decide it; it has no edit',
+      ])
+    }
     return await this.propose(
       {
         kind: old.kind,
@@ -343,6 +380,11 @@ export class ProposalService {
       this.#log.warn({ id: r.id, kind: r.kind, state: 'failed' }, 'proposal swept')
     }
     return rows.length
+  }
+
+  /** A kind's own buttons (#513), or null for Approve, Edit and Decline. */
+  buttonsOf(kind: string): readonly ProposalButton[] | null {
+    return this.#kinds.get(kind)?.buttons ?? null
   }
 
   async get(id: number): Promise<ProposalRow | undefined> {
@@ -396,10 +438,10 @@ export class ProposalService {
   }
 
   /** Tells the doors; a listener that throws is logged and never fails the write. */
-  async #tell(topic: Topic, row: ProposalRow): Promise<void> {
+  async #tell(topic: Topic, row: ProposalRow, choice?: string): Promise<void> {
     for (const l of this.#listeners[topic]) {
       try {
-        await l(row)
+        await l(row, choice)
       } catch (err) {
         this.#log.warn(
           { id: row.id, topic, error: err instanceof Error ? err.name : typeof err },

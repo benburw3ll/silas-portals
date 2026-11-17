@@ -14,7 +14,7 @@ import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
 import { NudgeSettingsStore } from './nudges/settings.ts'
-import { automationKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
+import { automationKind, checkinKind, nudgeKind, ruleKind } from './proposals/appliers.ts'
 import { ProposalService } from './proposals/service.ts'
 import { FindingsStore } from './findings/store.ts'
 import { ProposalStore } from './proposals/store.ts'
@@ -424,6 +424,8 @@ async function startLocked(
         },
       }),
     )
+    // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.
+    proposals.register('checkin', checkinKind({ plugins: () => registry.plugins, masters }))
     await proposals.sweep()
     assistant = new Assistant({
       store: assistantStore,
@@ -568,6 +570,7 @@ async function startLocked(
     audit,
     automations,
     proposals,
+    quiet: new QuietSwitch(db),
     confirms,
     findings,
     switches,

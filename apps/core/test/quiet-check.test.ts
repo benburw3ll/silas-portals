@@ -11,13 +11,7 @@ import {
   type PluginDef,
 } from '@silas/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  CheckinPayload,
-  CHECKIN_KIND,
-  QuietCheck,
-  quietVerdict,
-  QuietSwitch,
-} from '../src/coach/quiet.ts'
+import { CHECKIN_KIND, QuietCheck, quietVerdict, QuietSwitch } from '../src/coach/quiet.ts'
 import { addDays } from '../src/time.ts'
 import { silentLogger, testApp, type TestApp } from './helpers.ts'
 
@@ -61,14 +55,6 @@ const first = (n: number) => DAYS.slice(0, n)
 
 async function setup(plugins: readonly PluginDef[], on = true) {
   const t = await testApp({ plugins, now: () => clock })
-  // The kind's schema, so the inbox takes it; its buttons and applier are #513's part 2.
-  if (!kindRegistered.has(t.proposals)) {
-    t.proposals.register(CHECKIN_KIND, {
-      schema: CheckinPayload,
-      apply: () => Promise.resolve({ reason: null }),
-    })
-    kindRegistered.add(t.proposals)
-  }
   const sw = new QuietSwitch(t.db)
   if (on) await sw.set(true)
   const check = new QuietCheck({
@@ -81,7 +67,6 @@ async function setup(plugins: readonly PluginDef[], on = true) {
   })
   return { t, sw, check }
 }
-const kindRegistered = new WeakSet<object>()
 const filed = async (t: TestApp) =>
   (await t.proposals.store.pending()).filter((p) => p.kind === CHECKIN_KIND)
 
