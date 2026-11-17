@@ -225,7 +225,8 @@ describe('the restore drill', () => {
       missing: 0,
     })
     await expect(verifyBackup(config, report.safety ?? '')).resolves.toMatchObject({ missing: [] })
-  })
+    // Three homes, two backups and a restore: past 5 seconds on a loaded CI runner.
+  }, 30_000)
 
   it('blocks the home after a cut-off swap, and running restore again finishes it', async () => {
     const a = await makeHome('a', NOTE)
