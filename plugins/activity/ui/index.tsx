@@ -125,7 +125,7 @@ export default function ActivityWidget() {
             </p>
           </>
         )}
-        <div style={row}>
+        <p style={{ ...row, margin: 0 }}>
           <span style={name}>Pause</span>
           <Toggle
             checked={d?.paused === true}
@@ -135,7 +135,7 @@ export default function ActivityWidget() {
               pause.mutate({ paused: next })
             }}
           />
-        </div>
+        </p>
       </Card>
       {failed == null ? null : (
         <p role="alert" style={{ ...line, color: 'var(--wb-tone-warn-to)' }}>
@@ -285,7 +285,7 @@ export default function ActivityWidget() {
                 </li>
               ))}
             </ul>
-            <div style={{ ...row, marginBottom: 8 }}>
+            <p style={{ ...row, margin: '0 0 8px' }}>
               <span style={name}>Keep window titles</span>
               <Toggle
                 checked={s.settings.titles}
@@ -295,7 +295,7 @@ export default function ActivityWidget() {
                   settings.mutate({ titles: next })
                 }}
               />
-            </div>
+            </p>
           </>
         )}
         {confirming ? (
