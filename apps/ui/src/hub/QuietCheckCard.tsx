@@ -11,6 +11,7 @@ import styles from './Hub.module.css'
 
 const QUIET = '/v1/coach/quiet'
 const QuietView = z.object({ on: z.boolean() })
+const QUIET_LABEL = 'Ask once when a portal goes quiet'
 
 export function QuietCheckCard() {
   const client = useCore()
@@ -26,16 +27,18 @@ export function QuietCheckCard() {
     <Card title="A portal gone quiet" accent="info">
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
       {view.data !== undefined && (
-        <label className={styles.row}>
-          <span>Ask once when a portal I use most days goes quiet</span>
+        // The switch then its words, like the page's other switches; the label's text is the
+        // switch's own name, so a click on it presses the switch once and it has one name.
+        <label className={styles.line}>
           <Toggle
-            label="Ask once when a portal goes quiet"
+            label={QUIET_LABEL}
             checked={view.data.on}
             disabled={save.isPending}
             onChange={(on) => {
               save.mutate(on)
             }}
           />
+          {QUIET_LABEL}
         </label>
       )}
       <p className={styles.muted}>
