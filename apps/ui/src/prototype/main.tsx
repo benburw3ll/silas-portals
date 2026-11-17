@@ -15,6 +15,7 @@ import { SettingsPage } from '../hub/SettingsPage.tsx'
 import { UsagePage } from '../hub/UsagePage.tsx'
 import { WidgetsPage } from '../hub/WidgetsPage.tsx'
 import { Board } from './Board.tsx'
+import { GateDoor } from './gate-door/GateDoor.tsx'
 import { PAGES, type PageId } from './pages.ts'
 import { Prototype } from './Scene.tsx'
 
@@ -34,7 +35,9 @@ const interior = query.get('interior')
 const Page = PAGES.some((p) => p.id === interior) ? VIEWS[interior as PageId] : null
 createRoot(root).render(
   <StrictMode>
-    {query.has('board') ? (
+    {query.get('gate') === 'door' ? (
+      <GateDoor />
+    ) : query.has('board') ? (
       <Board />
     ) : Page === null ? (
       <Prototype />

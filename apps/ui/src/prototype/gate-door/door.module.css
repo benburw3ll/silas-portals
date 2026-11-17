@@ -1,0 +1,907 @@
+/* The tower door (gate direction B), dev only. The door's art is authored in its own px, 760 by
+   1000, and scaled with the door. The colours repeat the art tokens of
+   packages/ui/src/art/Art.module.css (they are scoped to that module's classes); the builder
+   draws with the tokens themselves. One animated layer: the field's opacity, 30 steps a second. */
+.page,
+.shot {
+  --door-iron: #18141d;
+  --door-iron-edge: #2d2533;
+  --door-brass: #a8834a;
+  --door-brass-light: #dcb46a;
+  --door-violet: rgb(150 90 255 / 0.75);
+  --door-ember: #ff5a36;
+  --door-gold: #ffd27a;
+  --door-ink: #f6e9c8;
+
+  color: var(--door-ink);
+  font: 14px var(--wb-font-ui);
+}
+
+.page {
+  padding: 12px 16px 16px;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.bar b {
+  margin-right: 8px;
+}
+
+.bar i {
+  width: 12px;
+}
+
+.bar a {
+  padding: 4px 10px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 999px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.bar a[aria-current='true'] {
+  border-color: var(--door-gold);
+  color: var(--door-gold);
+}
+
+/* The monitor: a plain stand-in desktop, so the region's hard edges show against something. */
+.frame {
+  position: relative;
+  overflow: hidden;
+  transform-origin: 0 0;
+  background:
+    radial-gradient(90% 70% at 78% 18%, rgb(86 110 150 / 0.55), transparent 70%),
+    linear-gradient(160deg, #27324a, #141a29 55%, #0c0f18);
+}
+
+.frame > * {
+  position: absolute;
+}
+
+.taskbar {
+  right: 0;
+  left: 0;
+  background: #1c1d24;
+}
+
+.slot {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 14px;
+  background: rgb(20 20 26 / 0.86);
+  color: #fff;
+  font-size: 14px;
+}
+
+.slot span {
+  color: rgb(255 255 255 / 0.7);
+}
+
+/* The shelf: blackened iron under a brass rail, a rod the sockets are strung on, and a track the
+   name plates sit in. */
+.shelf {
+  overflow: hidden;
+  border-radius: 4px;
+  background:
+    linear-gradient(180deg, #f0cf8a 0, #a8834a 3px, #5b4424 7px, transparent 8px),
+    linear-gradient(0deg, #6d5430 0, #6d5430 2px, transparent 2px),
+    linear-gradient(180deg, #2c2433, #1a151f 28px, #120e17);
+  box-shadow: inset 0 0 0 1px #000;
+}
+
+.tier {
+  right: 0;
+  left: 0;
+  position: absolute;
+  height: 148px;
+}
+
+/* The rod: brass, with ember beads between the sockets. */
+.tier::before {
+  position: absolute;
+  top: 45px;
+  right: 10px;
+  left: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background:
+    radial-gradient(
+        circle at 50% 50%,
+        var(--door-ember) 0 2px,
+        rgb(255 90 54 / 0.35) 3px,
+        transparent 5px
+      ) -62px
+      0 / 136px 10px repeat-x,
+    linear-gradient(180deg, #e9c783, #a8834a 40%, #4b381d);
+  box-shadow: 0 1px 0 #000;
+  content: '';
+}
+
+.track {
+  position: absolute;
+  top: 87px;
+  right: 8px;
+  left: 8px;
+  height: 54px;
+  border-radius: 7px;
+  background: #0b080f;
+  box-shadow:
+    inset 0 2px 5px #000,
+    0 1px 0 rgb(220 180 106 / 0.4),
+    0 -1px 0 rgb(0 0 0 / 0.8);
+}
+
+.cell {
+  position: absolute;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--door-gold);
+  outline-offset: -2px;
+}
+
+/* A socket: a dark well in a brass bezel. Empty ones stay, so the belt's limit shows. */
+.socket {
+  position: absolute;
+  top: 6px;
+  left: 32px;
+  box-sizing: border-box;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #1d1626, #050307 72%);
+  box-shadow:
+    inset 0 0 0 2px var(--door-brass-light),
+    inset 0 0 0 5px #6a5130,
+    inset 0 0 0 6px #000,
+    0 2px 3px rgb(0 0 0 / 0.7);
+}
+
+.socket[data-empty] {
+  top: auto;
+  left: auto;
+  box-shadow:
+    inset 0 0 0 2px rgb(220 180 106 / 0.5),
+    inset 0 0 0 5px #3d2f1d,
+    inset 0 0 0 6px #000,
+    inset 0 8px 14px 6px rgb(0 0 0 / 0.85);
+}
+
+.orb {
+  position: absolute;
+  inset: 6px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 3px solid;
+  border-radius: 50%;
+  color: #fff;
+  transition: transform 120ms ease-out;
+}
+
+.orb img {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+}
+
+.orb svg {
+  position: relative;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7));
+}
+
+.cell[data-forward='true'] .orb,
+.cell:hover .orb {
+  transform: scale(1.12);
+}
+
+/* The name plate: blackened iron in a brass edge, screwed to the track under its orb. */
+.plate {
+  position: absolute;
+  top: 84px;
+  left: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 128px;
+  height: 48px;
+  padding: 0 7px;
+  border: 1px solid #8f703e;
+  border-radius: 5px;
+  background:
+    radial-gradient(circle at 5px 5px, var(--door-brass-light) 0 1.4px, transparent 2px),
+    radial-gradient(
+      circle at calc(100% - 5px) 5px,
+      var(--door-brass-light) 0 1.4px,
+      transparent 2px
+    ),
+    radial-gradient(
+      circle at 5px calc(100% - 5px),
+      var(--door-brass-light) 0 1.4px,
+      transparent 2px
+    ),
+    radial-gradient(
+      circle at calc(100% - 5px) calc(100% - 5px),
+      var(--door-brass-light) 0 1.4px,
+      transparent 2px
+    ),
+    linear-gradient(180deg, #2d2434, #17121c);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    inset 0 0 0 1px rgb(0 0 0 / 0.55);
+}
+
+.plateName,
+.plateWord {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.plateName {
+  color: var(--door-ink);
+  font: 600 16px/1.2 var(--wb-font-ui);
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 1px #000;
+}
+
+/* A long name steps down a size before it would ever be cut. */
+.plateName[data-long='true'] {
+  font-size: 14px;
+}
+
+.plateWord {
+  font: 600 13px/1.2 var(--wb-font-ui);
+}
+
+.cell[data-forward='true'] .plate,
+.cell:hover .plate,
+.cell[aria-pressed='true'] .plate {
+  border-color: var(--door-gold);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 0 12px rgb(150 90 255 / 0.45);
+}
+
+.cell[data-forward='true'] .plateName,
+.cell[aria-pressed='true'] .plateName {
+  color: #fff;
+}
+
+/* The doorway, cut as the region cuts it: the crown's circle and the rect under it. */
+.door {
+  width: 760px;
+  height: 1000px;
+  transform-origin: 0 0;
+  clip-path: path('M0 380A380 380 0 0 1 760 380V1000H0Z');
+}
+
+.door > * {
+  position: absolute;
+}
+
+/* What shows through the door: opaque, and cut under the middle of the ring's band. */
+.inside {
+  inset: 0;
+  background: radial-gradient(70% 45% at 50% 38%, #1f1147, #1a0e3c 60%, #140a2c);
+  clip-path: path('M27 380A353 353 0 0 1 733 380V1000H27Z');
+}
+
+.inside > * {
+  position: absolute;
+}
+
+/* The threshold: the workshop darkens to a step the two controls sit on. */
+.inside::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 96px;
+  background: linear-gradient(180deg, transparent, rgb(9 6 14 / 0.92) 46%);
+  content: '';
+  pointer-events: none;
+}
+
+/* The one animated layer: the field's top half in the crown and its rim unrolled down both
+   sides, breathing together. 6 s each way in 180 steps: 30 a second. */
+.field {
+  inset: 0;
+  animation: breathe 6s steps(180) infinite alternate;
+  pointer-events: none;
+}
+
+.field > * {
+  position: absolute;
+}
+
+.field[data-still='true'] {
+  opacity: 0.4;
+  animation: none;
+  filter: saturate(0.4);
+}
+
+@keyframes breathe {
+  from {
+    opacity: 0.74;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.half,
+.crown {
+  top: 0;
+  left: 0;
+  width: 760px;
+  height: 380px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.half img,
+.crown img {
+  display: block;
+  width: 760px;
+  height: 760px;
+  user-select: none;
+}
+
+.fieldL,
+.fieldR {
+  top: 380px;
+  width: 158.33px;
+  height: 620px;
+}
+
+.fieldL {
+  left: 0;
+  mask-image: linear-gradient(90deg, #000 55%, transparent);
+}
+
+.fieldR {
+  right: 0;
+  mask-image: linear-gradient(270deg, #000 55%, transparent);
+}
+
+/* The tower's wall, once on each side: only its lights come through (the lantern, the embers). */
+.wallL,
+.wallR {
+  bottom: 0;
+  width: auto;
+  height: 880px;
+  opacity: 0.85;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  user-select: none;
+}
+
+.wallL {
+  left: 30px;
+}
+
+.wallR {
+  right: 30px;
+  transform: scaleX(-1);
+}
+
+.figure {
+  top: 474px;
+  left: 110px;
+  width: 540px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.figure text {
+  fill: var(--door-brass-light);
+  font-family: var(--wb-font-ui);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.chains {
+  inset: 0;
+  width: 760px;
+  height: 1000px;
+  pointer-events: none;
+}
+
+.chains path {
+  fill: none;
+  stroke: var(--door-brass-light);
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+  stroke-width: 4;
+}
+
+/* The live board: a brass-framed panel hung in the crown. */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 16px 18px;
+  border: 2px solid #b8924f;
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 9px 9px, var(--door-brass-light) 0 2px, transparent 3px),
+    radial-gradient(circle at calc(100% - 9px) 9px, var(--door-brass-light) 0 2px, transparent 3px),
+    linear-gradient(180deg, rgb(25 16 40 / 0.94), rgb(11 7 18 / 0.96));
+  box-shadow:
+    0 0 0 1px #000,
+    inset 0 0 0 1px rgb(220 180 106 / 0.22),
+    inset 0 0 30px rgb(150 90 255 / 0.18),
+    0 10px 28px rgb(0 0 0 / 0.6);
+}
+
+.eyebrow {
+  color: var(--door-brass-light);
+  font: 600 13px/1.2 var(--wb-font-ui);
+  letter-spacing: 0.14em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.boardHead {
+  font: 600 27px/1.15 var(--wb-font-ui);
+  text-align: center;
+}
+
+.boardText {
+  margin: 0;
+  color: rgb(246 233 200 / 0.86);
+  font: 15px/1.35 var(--wb-font-ui);
+  text-align: center;
+}
+
+.roster {
+  display: flex;
+  gap: 3px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* The portals that want something, each in its own words. */
+.wants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  justify-content: center;
+  margin: 6px 0 0;
+  padding: 0;
+  font: 14px/1.4 var(--wb-font-ui);
+  list-style: none;
+}
+
+.wants li::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.wants b {
+  color: var(--door-ink);
+  font-weight: 600;
+}
+
+.chip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border: 2px solid;
+  border-radius: 50%;
+  background: #120c1c;
+  color: #fff;
+}
+
+.boardNext {
+  margin: auto 0 0;
+  padding-top: 8px;
+  border-top: 1px solid rgb(220 180 106 / 0.25);
+  font: 15px/1.3 var(--wb-font-ui);
+  text-align: center;
+}
+
+.boardNext b {
+  margin-right: 6px;
+  color: var(--door-brass-light);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.boardTitle {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.boardTitle .chip,
+.tympanum .chip {
+  width: 40px;
+  height: 40px;
+}
+
+.boardTitle strong {
+  font: 600 22px/1.2 var(--wb-font-ui);
+}
+
+.word {
+  margin-left: auto;
+  font: 600 14px/1.2 var(--wb-font-ui);
+}
+
+.boardLine {
+  margin: auto 0;
+  font: 600 26px/1.25 var(--wb-font-ui);
+  text-align: center;
+}
+
+.due {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  margin: auto 0;
+}
+
+.dueMark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--door-brass-light);
+  border-radius: 8px;
+}
+
+.due strong {
+  display: block;
+  font: 600 26px/1.2 var(--wb-font-ui);
+}
+
+.due span {
+  color: rgb(246 233 200 / 0.86);
+  font-size: 17px;
+}
+
+.stillRow {
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
+  margin-top: 8px;
+  font-size: 15px;
+}
+
+.still {
+  flex: none;
+  width: 256px;
+  height: 144px;
+  border: 1px solid rgb(220 180 106 / 0.5);
+  border-radius: 6px;
+}
+
+.graphBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.graphHead {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.graphHead strong {
+  font: 600 38px/1 var(--wb-font-number);
+}
+
+.graphHead span {
+  font-size: 15px;
+}
+
+.graphHead em {
+  margin-left: auto;
+  color: rgb(246 233 200 / 0.7);
+  font-size: 13px;
+  font-style: normal;
+}
+
+.graph {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.graphArea {
+  fill: rgb(150 90 255 / 0.24);
+}
+
+.graphLine {
+  fill: none;
+  stroke: #cdaaff;
+  stroke-linejoin: round;
+  stroke-width: 3;
+}
+
+.graphDot {
+  fill: var(--door-gold);
+}
+
+/* While a body is open: its name where the board hung, the body under the spring line. */
+.tympanum {
+  top: 236px;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  text-shadow: 0 1px 3px #000;
+}
+
+.tympanum strong {
+  font: 600 26px/1.2 var(--wb-font-ui);
+}
+
+.tympanum span:last-child {
+  color: rgb(246 233 200 / 0.8);
+  font-size: 14px;
+}
+
+.body {
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 14px;
+  background: rgb(19 17 25 / 0.97);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.6);
+  color: #fff;
+}
+
+.body header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+}
+
+.body header strong {
+  font-size: 16px;
+}
+
+.body header span {
+  color: rgb(255 255 255 / 0.6);
+  font-size: 13px;
+}
+
+.body header i {
+  margin-left: auto;
+  font-size: 20px;
+  font-style: normal;
+}
+
+.bodyMain {
+  display: grid;
+  gap: 20px;
+  padding: 20px 24px;
+}
+
+.bodyRows {
+  display: grid;
+  gap: 10px;
+}
+
+.bodyRows span {
+  padding: 13px 14px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.06);
+  color: rgb(255 255 255 / 0.75);
+}
+
+/* The door's furniture: two controls set into the threshold. Gold is the one primary action. */
+.hub,
+.all {
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 10px;
+  font: 600 18px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.hub {
+  border: 1px solid #fff0c4;
+  background: linear-gradient(180deg, #ffe7ad, var(--door-gold) 45%, #d9a441);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.65),
+    0 2px 0 #6b4d14,
+    0 6px 16px rgb(0 0 0 / 0.55);
+  color: #241803;
+}
+
+.all {
+  border: 1px solid var(--door-brass);
+  background: linear-gradient(180deg, #30273a, #19141f);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 2px 0 #000,
+    0 6px 16px rgb(0 0 0 / 0.55);
+  color: #f3dca6;
+}
+
+.hub:focus-visible,
+.all:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* The frame over it all: the ring's top half, then its lower half unrolled into the jambs. */
+.jambL,
+.jambR {
+  top: 380px;
+  width: 92.36px;
+  height: 620px;
+  pointer-events: none;
+}
+
+.jambL {
+  left: 0;
+}
+
+.jambR {
+  right: 0;
+}
+
+.plinthL,
+.plinthR {
+  bottom: 0;
+  width: 92px;
+  height: 22px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, #e7c47f 0 2px, #6d5430 2px 4px, #2c2433 4px, #120e17);
+  box-shadow: inset 0 0 0 1px #000;
+}
+
+.plinthL {
+  left: 0;
+}
+
+.plinthR {
+  right: 0;
+}
+
+/* The keystone gem and the two jamb gems glow while an orb is pointed at or open. */
+.gem {
+  inset: 0;
+  background:
+    radial-gradient(
+      circle 46px at 380px 45px,
+      rgb(226 190 255 / 0.95),
+      rgb(150 90 255 / 0.5) 40%,
+      transparent
+    ),
+    radial-gradient(
+      circle 34px at 45px 911px,
+      rgb(226 190 255 / 0.9),
+      rgb(150 90 255 / 0.45) 40%,
+      transparent
+    ),
+    radial-gradient(
+      circle 34px at 715px 911px,
+      rgb(226 190 255 / 0.9),
+      rgb(150 90 255 / 0.45) 40%,
+      transparent
+    );
+  opacity: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  transition: opacity 180ms ease-out;
+}
+
+.door[data-lit='true'] .gem {
+  opacity: 1;
+}
+
+.door[data-offline='true'] .crown,
+.door[data-offline='true'] .jambL,
+.door[data-offline='true'] .jambR,
+.door[data-offline='true'] .wallL,
+.door[data-offline='true'] .wallR {
+  filter: saturate(0.45) brightness(0.8);
+}
+
+/* Guides (guides=1): the region's shapes, the hub screen's place and the body's. */
+.guide,
+.guideHub,
+.guideBody {
+  box-sizing: border-box;
+  border: 2px dashed #5fe;
+  pointer-events: none;
+}
+
+.guide[data-kind='ellipse'] {
+  border-radius: 50%;
+}
+
+.guideHub {
+  border-color: rgb(255 255 255 / 0.6);
+}
+
+.guideBody {
+  z-index: 3;
+  border-color: var(--door-gold);
+}
+
+.guide span,
+.guideHub span,
+.guideBody span {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.guide[data-kind='ellipse'] span {
+  top: 46%;
+  left: 40%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field {
+    animation: none;
+  }
+
+  .orb,
+  .gem {
+    transition: none;
+  }
+}
+
+.board[data-view='offline'] {
+  justify-content: center;
+}
