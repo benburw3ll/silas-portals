@@ -457,6 +457,7 @@ export async function testApp(
     ...(opts.now === undefined ? {} : { now: opts.now }),
     ...(automations === undefined ? {} : { automations: { door: automations, timeZone } }),
     findings,
+    bus,
   })
   const app = createApp({
     log,

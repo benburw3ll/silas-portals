@@ -4,11 +4,12 @@
 // what a cut-off update already did is known after a crash too.
 //
 // The update itself (the owner's words) stays in this table and is blanked once it is done. Logs
-// hold ids, kinds, states and counts, never a payload.
+// hold ids, kinds, states and counts, never a payload. A location's fields are never written here
+// at all (ADR-0036 decision 7): only that one was there. A venue's are dropped as it is parsed.
 import { and, asc, eq, lt, ne, or, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.ts'
 import { telegramUpdates } from '../db/schema/core.ts'
-import { TgUpdate } from './client.ts'
+import { TgUpdate, type TgMessage } from './client.ts'
 import type { ToolRun } from '../assistant/loop.ts'
 
 /** Done rows are kept this long after they came in (no payload by then). */
@@ -48,7 +49,7 @@ export class TelegramJournal {
       .values(
         updates.map((u) => ({
           id: u.update_id,
-          payload: JSON.stringify(u),
+          payload: JSON.stringify(journalCopy(u)),
           received,
           backlog,
           state: 'waiting' as const,
@@ -134,6 +135,24 @@ export class TelegramJournal {
       .returning({ id: telegramUpdates.id })
     return gone.length
   }
+}
+
+/** A message as the journal keeps it: a location only as there (null), never its fields. */
+const withoutPlace = <M extends TgMessage | undefined>(m: M): M =>
+  m?.location === undefined ? m : { ...m, location: null }
+
+/**
+ * The update as the journal keeps it. Taken in again after a crash, a location reads as one that
+ * can't be read, and gets today's line: its fields were never kept to hand on.
+ */
+export function journalCopy(u: TgUpdate): TgUpdate {
+  const copy: TgUpdate = { ...u }
+  if (u.message !== undefined) copy.message = withoutPlace(u.message)
+  if (u.edited_message !== undefined) copy.edited_message = withoutPlace(u.edited_message)
+  if (u.callback_query?.message !== undefined) {
+    copy.callback_query = { ...u.callback_query, message: withoutPlace(u.callback_query.message) }
+  }
+  return copy
 }
 
 function parsed(payload: string | null): TgUpdate | null {

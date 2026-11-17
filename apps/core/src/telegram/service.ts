@@ -48,6 +48,7 @@ import {
 } from './client.ts'
 import type { Rerun, TelegramDispatch } from './dispatch.ts'
 import type { TelegramJournal, Unfinished } from './journal.ts'
+import { keptLine, ownLocationOf, type TelegramLocations } from './location.ts'
 import { deliver, esc, type Reply } from './format.ts'
 import { EDITED_LINE, FAILED_LINE, kindOf, quotedOf, unreadLine, wordsOf } from './kinds.ts'
 import { ALBUM_LINE, sentPhotoOf } from './photos.ts'
@@ -171,6 +172,11 @@ export interface TelegramServiceDeps {
   journal: TelegramJournal
   /** The host whose action calls are noted against the update that made them. */
   host?: { watch(watcher: CallWatcher): () => void } | null
+  /**
+   * Hands the owner's own shared location to the presence portal (#509); without it, a location
+   * gets today's line.
+   */
+  locations?: TelegramLocations | null
   log: Logger
   now?: () => Date
   /** Tests shorten the waits. */
@@ -207,6 +213,7 @@ export class TelegramService {
   readonly #turnMs: () => number
   readonly #graceMs: number
   readonly #journal: TelegramJournal
+  readonly #locations: TelegramLocations | null
   readonly #host: { watch(watcher: CallWatcher): () => void } | null
   readonly #stopMs: { finish: number; tell: number }
   /** Ends the polling loop: the first thing a stop does. */
@@ -258,6 +265,7 @@ export class TelegramService {
     this.#turnMs = deps.turnMs ?? (() => this.#dispatch.turnMs())
     this.#graceMs = deps.graceMs ?? TURN_GRACE_MS
     this.#journal = deps.journal
+    this.#locations = deps.locations ?? null
     this.#host = deps.host ?? null
     this.#stopMs = deps.stopMs ?? { finish: STOP_FINISH_MS, tell: STOP_TELL_MS }
   }
@@ -616,6 +624,25 @@ export class TelegramService {
         )
         return true
       }
+      const own = this.#locations === null ? undefined : ownLocationOf(m, this.#now())
+      if (own !== undefined && this.#locations !== null) {
+        // The owner's own location (#509): handed to the presence portal, and one line back.
+        // A live share's updates come as edits, below, and get none.
+        const locations = this.#locations
+        this.#enqueue(
+          'free',
+          chat,
+          kind,
+          async (signal) => {
+            const handed = await locations.hand(own, signal)
+            const text = handed.kept ? keptLine(own.live, handed.atPlace) : unreadLine(kindOf(m))
+            await deliver(this.#client, chat, { text }, this.#log)
+          },
+          0,
+          id,
+        )
+        return true
+      }
       const words = wordsOf(m)
       if (words !== undefined) {
         // A caption is the message's text (a photo's goes with it, above).
@@ -640,6 +667,22 @@ export class TelegramService {
       // Edits aren't run again: the owner sends the message anew. Only an edit of words gets the
       // line: a live location arrives as an edit every few seconds, and those get none.
       const edited = u.edited_message
+      const moved = this.#locations === null ? undefined : ownLocationOf(edited, this.#now())
+      if (moved !== undefined && this.#locations !== null) {
+        // A live share's update (#509): handed on, with no reply.
+        const locations = this.#locations
+        this.#enqueue(
+          'free',
+          chat,
+          kind,
+          async (signal) => {
+            await locations.hand(moved, signal)
+          },
+          0,
+          id,
+        )
+        return true
+      }
       const of = kindOf(edited)
       this.#log.info({ kind, of }, 'an edited Telegram message, not run')
       if (wordsOf(edited) === undefined) return false
