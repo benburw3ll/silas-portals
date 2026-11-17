@@ -196,5 +196,5 @@ describe('a backup and restore (#505)', () => {
     } finally {
       db.close()
     }
-  })
+  }, 30_000) // A backup and a restore: room for a busy CI runner, where 5 s ran out.
 })
