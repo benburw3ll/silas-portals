@@ -127,7 +127,7 @@ for (const [synthetic, portal] of [
       return slot
     }
     try {
-      await page.goto(`${core.url}/hub.html`)
+      await page.goto(`${core.url}/hub.html#/desktop`)
       const card = page.getByRole('region', { name: 'Glance slots' })
       const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
       await slot1.getByRole('button', { name: 'Change' }).click()
@@ -187,7 +187,7 @@ test('a still in a glance slot draws its image under the served policy', async (
       },
       { coreUrl: core.url, token, apiVersion: 1 },
     )
-    await page.goto(`${core.url}/hub.html`)
+    await page.goto(`${core.url}/hub.html#/desktop`)
     const card = page.getByRole('region', { name: 'Glance slots' })
     const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
     await slot1.getByRole('button', { name: 'Change' }).click()
@@ -262,12 +262,13 @@ test('the hub shows AI spend against the caps from core', async ({ page }) => {
 })
 
 test('the hub lists what core loaded', async ({ page }) => {
-  await page.goto('/hub.html')
+  await page.goto('/hub.html#/system')
   await expect(page.getByRole('region', { name: 'Plugins' })).toContainText('example')
   await expect(page.getByRole('region', { name: 'Scheduled jobs' })).toContainText('core.backup')
-  await expect(page.getByRole('heading', { name: 'Dock' })).toBeVisible()
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
+  await page.goto('/hub.html#/desktop')
+  await expect(page.getByRole('heading', { name: 'Dock' })).toBeVisible()
 })
 
 test('a portal switches off and back on in the hub', async ({ page }) => {
@@ -394,7 +395,7 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   await hub.addInitScript((b) => {
     ;(window as { __WB__?: unknown }).__WB__ = b
   }, boot)
-  await hub.goto('/hub.html#/widgets')
+  await hub.goto('/hub.html#/desktop')
   // The belt editor (#596): the orb is unequipped from the keyboard.
   await hub.getByRole('button', { name: /^Example, place \d+ of/ }).press('Delete')
   await expect(orb).toHaveCount(0)
@@ -581,7 +582,7 @@ test('the gate opens the hub on its own screen, every page works, and Escape or 
   }, boot)
   // A slot chosen first, so leaving can show the same slots (#395).
   const setup = await context.newPage()
-  await setup.goto('/hub.html')
+  await setup.goto('/hub.html#/desktop')
   const card = setup.getByRole('region', { name: 'Glance slots' })
   await card
     .getByRole('listitem', { name: 'Slot 1' })
@@ -621,7 +622,7 @@ test('the gate opens the hub on its own screen, every page works, and Escape or 
   // Outside the app the scene opens the hub screen's page in a window of its own.
   await page.keyboard.press('Tab')
   const [hub] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')])
-  expect(new URL(hub.url()).hash).toBe('#/widgets?scene=1')
+  expect(new URL(hub.url()).hash).toBe('#/portals?scene=1')
   await expect(hub.getByRole('heading', { name: 'Overlord Watchtower' })).toBeVisible()
   // A rectangular, opaque panel with the pages in the plain hub's layout, not a circle's column.
   const panel = await hub.locator('[data-scene]').evaluate((el) => {
@@ -633,8 +634,16 @@ test('the gate opens the hub on its own screen, every page works, and Escape or 
   expect(panel.padding).toBe('0px')
   const nav = hub.getByRole('navigation', { name: 'Hub pages' })
   // The keyboard lands on the hub's navigation.
-  await expect(nav.getByRole('link', { name: 'Widgets' })).toBeFocused()
-  for (const label of ['Usage', 'Automations', /^Assistant/, 'Settings', 'Widgets']) {
+  await expect(nav.getByRole('link', { name: 'Portals' })).toBeFocused()
+  for (const label of [
+    'Desktop',
+    /^Automations/,
+    'Silas',
+    'Usage',
+    'Settings',
+    'System',
+    'Portals',
+  ]) {
     const link = nav.getByRole('link', { name: label })
     await link.click()
     await expect(link).toHaveAttribute('aria-current', 'page')
@@ -669,24 +678,22 @@ test('an unknown widget says so', async ({ page }) => {
 })
 
 // The gallery is a developer's page (#587). scripts/dev.ts serves the e2e a production build
-// (SILAS_DEV_UI=served), so this is the installed hub: no Design link, #/gallery opens Widgets.
+// (SILAS_DEV_UI=served), so this is the installed hub: no Design link, #/gallery opens Portals.
 test('the built hub has no Design page', async ({ page }) => {
   await page.goto('/hub.html#/gallery')
   const nav = page.getByRole('navigation', { name: 'Hub pages' })
-  await expect(nav.getByRole('link', { name: 'Widgets' })).toHaveAttribute('aria-current', 'page')
+  await expect(nav.getByRole('link', { name: 'Portals' })).toHaveAttribute('aria-current', 'page')
   await expect(nav.getByRole('link', { name: 'Design' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Silas Portals design system' })).toHaveCount(0)
 })
 
-test('the Assistant tab shows the exact prompt, and “Try it” answers through core', async ({
+test('the Silas page shows the exact prompt, and “Try it” answers through core', async ({
   page,
 }) => {
+  // The Assistant tab's old address lands on the Silas page (#613).
   await page.goto('/hub.html#/assistant')
   await expect(page.getByLabel('System prompt')).toContainText('You are Silas, ')
-  // A fresh home has no proposals, so the inbox says so (#148).
-  await expect(page.getByRole('region', { name: 'Inbox' })).toContainText(
-    'No experiments waiting for your yes.',
-  )
+  expect(new URL(page.url()).hash).toBe('#/silas')
   await expect(page.getByRole('region', { name: 'Telegram' })).toContainText(
     'Switched with cli telegram enable and disable.',
   )
@@ -697,6 +704,14 @@ test('the Assistant tab shows the exact prompt, and “Try it” answers through
   await page.getByLabel('Message to the assistant').fill('Hello?')
   await page.getByRole('button', { name: 'Ask' }).click()
   await expect(page.getByRole('region', { name: 'Answer' })).toContainText('This is a fake reply.')
+  // A fresh home has no proposals, so the inbox at the top of Automations says so (#148).
+  await page
+    .getByRole('navigation', { name: 'Hub pages' })
+    .getByRole('link', { name: /^Automations/ })
+    .click()
+  await expect(page.getByRole('region', { name: 'Waiting for your yes' })).toContainText(
+    'No experiments waiting for your yes.',
+  )
 })
 
 test('core serves the pages, never cached and under a strict policy', async ({ page }) => {

@@ -25,7 +25,7 @@ export function UsagePage() {
       <p className={styles.lead}>Claude spend against your caps.</p>
       {usage.error !== null && <p className={styles.error}>{usage.error.message}</p>}
       {u !== undefined && (
-        <div className={styles.grid}>
+        <div className={styles.cards}>
           <Card title="AI caps" accent="warn">
             <ProgressBar
               label="Today"

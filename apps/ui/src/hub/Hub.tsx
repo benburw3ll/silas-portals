@@ -1,32 +1,44 @@
 // The hub window: one page per hash route, so the shell opens hub.html and links work without
-// a server-side router.
+// a server-side router. The pages' rail down the left, the page on the wall beside it
+// (docs/design/v1-screens.md, section 7, "The rail and the seven pages").
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Health, ProposalsView, useCoreGet } from './api.ts'
-import { AssistantPage } from './AssistantPage.tsx'
+import { SilasPage } from './AssistantPage.tsx'
 import { AutomationsPage } from './AutomationsPage.tsx'
+import { DesktopPage } from './DesktopPage.tsx'
 import plate from '../screen.module.css'
 import styles from './Hub.module.css'
 import { INBOX } from './Inbox.tsx'
+import { PageIcon } from './PageIcon.tsx'
+import { PortalsPage } from './PortalsPage.tsx'
+import { hubRoute, type OwnerPageId, type PageId } from './route.ts'
 import { SettingsPage } from './SettingsPage.tsx'
+import { SystemPage } from './SystemPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
-import { WidgetsPage } from './WidgetsPage.tsx'
 
-const OWNER_PAGES = {
-  widgets: { label: 'Widgets', Page: WidgetsPage },
-  usage: { label: 'Usage', Page: UsagePage },
+interface HubPage {
+  label: string
+  Page: ComponentType
+}
+
+/** The owner's pages, in the rail's order (route.ts, `OWNER_PAGE_IDS`). */
+const OWNER_PAGES: Record<OwnerPageId, HubPage> = {
+  portals: { label: 'Portals', Page: PortalsPage },
+  desktop: { label: 'Desktop', Page: DesktopPage },
   automations: { label: 'Automations', Page: AutomationsPage },
-  assistant: { label: 'Assistant', Page: AssistantPage },
+  silas: { label: 'Silas', Page: SilasPage },
+  usage: { label: 'Usage', Page: UsagePage },
   settings: { label: 'Settings', Page: SettingsPage },
+  system: { label: 'System', Page: SystemPage },
 }
 
 /**
- * The design system's gallery is a developer's page (#587): only the dev hub lists it. A built
- * hub's `DEV` is the constant false, so the lazy import is dropped and its bundle leaves the
+ * The design system's gallery is a developer's page (#587): only the dev hub lists it, last. A
+ * built hub's `DEV` is the constant false, so the lazy import is dropped and its bundle leaves the
  * gallery's module out.
  */
-type PageId = keyof typeof OWNER_PAGES | 'gallery'
-const PAGES: Partial<Record<PageId, { label: string; Page: ComponentType }>> = import.meta.env.DEV
+const PAGES: Partial<Record<PageId, HubPage>> = import.meta.env.DEV
   ? {
       ...OWNER_PAGES,
       gallery: {
@@ -35,6 +47,7 @@ const PAGES: Partial<Record<PageId, { label: string; Page: ComponentType }>> = i
       },
     }
   : OWNER_PAGES
+const PAGE_IDS = Object.keys(PAGES)
 
 /** Which build core runs, for bug reports: its commit, or "dev" from source (#191). */
 function Build() {
@@ -50,14 +63,18 @@ function Build() {
   )
 }
 
-/** How many proposals wait for the owner's yes (#148), after the Assistant tab; none, nothing. */
+/**
+ * How many proposals wait for the owner's yes (#148): a gold stud on the Automations link, whose
+ * page has the inbox at its top; none waiting, no stud.
+ */
 function WaitingCount() {
   const inbox = useCoreGet(INBOX, ProposalsView, { refetchMs: 60_000 })
   const n = inbox.data?.pending.length ?? 0
   if (n === 0) return null
   return (
-    <span className={styles.navCount} title={`${String(n)} waiting in the inbox`}>
+    <span className={styles.stud} title={`${String(n)} waiting in the inbox`}>
       {n}
+      <span className={styles.hidden}> waiting</span>
     </span>
   )
 }
@@ -87,11 +104,6 @@ export function TelegramNotice() {
   )
 }
 
-const pageFromHash = (): PageId => {
-  const id = location.hash.replace(/^#\/?/, '').replace(/\?.*$/, '')
-  return Object.hasOwn(PAGES, id) ? (id as PageId) : 'widgets'
-}
-
 /** The scene's hub's name for the place (#393); the word "hub" stays everywhere else. */
 export const SCENE_HEADING = 'Overlord Watchtower'
 
@@ -110,12 +122,24 @@ function leave() {
   })
 }
 
+/**
+ * The window's hash, once an old page's address (#/widgets, #/assistant) has taken its new page's,
+ * query and all; replacing it adds no history entry and fires no hashchange.
+ */
+function settledHash(): string {
+  const { redirect } = hubRoute(location.hash, PAGE_IDS)
+  if (redirect === null) return location.hash
+  history.replaceState(history.state, '', redirect)
+  return redirect
+}
+
 export function Hub({ scene = false }: { scene?: boolean }) {
-  const [page, setPage] = useState<PageId>(pageFromHash)
+  const [hash, setHash] = useState(settledHash)
+  const page = hubRoute(hash, PAGE_IDS).page
   const nav = useRef<HTMLElement>(null)
   useEffect(() => {
     const onHash = () => {
-      setPage(pageFromHash())
+      setHash(settledHash())
     }
     window.addEventListener('hashchange', onHash)
     return () => {
@@ -139,43 +163,55 @@ export function Hub({ scene = false }: { scene?: boolean }) {
       window.removeEventListener('keydown', onKey)
     }
   }, [scene])
-  const { Page } = PAGES[page] ?? OWNER_PAGES.widgets
+  const { Page } = PAGES[page] ?? OWNER_PAGES.portals
   return (
     <div
-      className={scene ? `${styles.hub} ${plate.plate} ${plate.scroll}` : styles.hub}
+      className={scene ? `${styles.hub} ${plate.plate}` : styles.hub}
       data-scene={scene ? '' : undefined}
     >
-      <header className={styles.top}>
-        {scene ? (
-          <h1 className={styles.brand}>{SCENE_HEADING}</h1>
-        ) : (
-          <span className={styles.brand}>Silas Portals</span>
-        )}
+      <header className={styles.rail}>
+        <div className={styles.brand}>
+          <i aria-hidden="true" />
+          {scene ? <h1>{SCENE_HEADING}</h1> : <span>Silas Portals</span>}
+        </div>
         <nav ref={nav} className={styles.nav} aria-label="Hub pages">
           {Object.entries(PAGES).map(([id, { label }]) => (
             <a
               key={id}
               href={scene ? `#/${id}?scene=1` : `#/${id}`}
+              title={label}
               aria-current={id === page ? 'page' : undefined}
             >
-              {label}
-              {id === 'assistant' && <WaitingCount />}
+              <span className={styles.socket}>
+                <PageIcon page={id as PageId} />
+              </span>
+              <span className={styles.navLabel}>{label}</span>
+              {id === 'automations' && <WaitingCount />}
             </a>
           ))}
         </nav>
-        <Build />
-        {scene && (
-          <button type="button" className={styles.leave} onClick={leave} aria-label="Leave the hub">
-            ×
-          </button>
-        )}
+        <div className={styles.foot}>
+          <Build />
+          {scene && (
+            <button
+              type="button"
+              className={styles.leave}
+              onClick={leave}
+              aria-label="Leave the hub"
+            >
+              ×
+            </button>
+          )}
+        </div>
       </header>
-      <TelegramNotice />
-      <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
-        <Suspense fallback={null}>
-          <Page />
-        </Suspense>
-      </main>
+      <div className={scene ? `${styles.wall} ${plate.scroll}` : styles.wall}>
+        <TelegramNotice />
+        <main className={page === 'gallery' ? undefined : styles.main} data-wb-family="glass">
+          <Suspense fallback={null}>
+            <Page />
+          </Suspense>
+        </main>
+      </div>
     </div>
   )
 }

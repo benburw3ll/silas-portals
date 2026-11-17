@@ -1,28 +1,66 @@
 // @vitest-environment jsdom
-// The hub's Design page (#587): the gallery is a developer's page, so only the dev hub lists it;
-// a built hub (DEV false) has no Design link and sends #/gallery to the first page.
+// The hub's rail and its seven pages (#613; docs/design/v1-screens.md, section 7): the pages in
+// order, Design only in a dev build (#587), the old pages' redirects, the waiting stud, and each
+// card of the design's inventory table on its new page.
 import { CoreClient } from '@silas/sdk/client'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { hubRoute, OWNER_PAGE_IDS } from './route.ts'
 
-// Core answers nothing the nav needs; the pages' own reads may fail quietly.
-const fetch: typeof globalThis.fetch = () => Promise.resolve(new Response('{}', { status: 404 }))
-const client = new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-async function renderHub(dev: boolean) {
+/** A synthetic proposal waiting for the owner's yes. */
+const proposal = (id: number) => ({
+  id,
+  kind: 'rule',
+  portal: null,
+  from: 'silas',
+  title: `Example proposal ${String(id)}`,
+  why: 'An invented reason.',
+  change: 'An invented change.',
+  payload: {},
+  state: 'pending',
+  created: '2026-01-01T00:00:00.000Z',
+  expires: '2026-01-08T00:00:00.000Z',
+  decidedAt: null,
+  decidedWhere: null,
+  reason: null,
+  replaces: null,
+})
+
+let inboxReads = 0
+
+/** Core answers the inbox with `waiting` proposals; every other read fails quietly. */
+function client(waiting = 0) {
+  const fetch: typeof globalThis.fetch = (input) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname
+    if (path === '/v1/proposals') {
+      inboxReads += 1
+      const pending = Array.from({ length: waiting }, (_, i) => proposal(i + 1))
+      return Promise.resolve(json({ pending, history: [] }))
+    }
+    return Promise.resolve(json({ error: 'not_found' }, 404))
+  }
+  return new CoreClient({ baseUrl: 'http://core.test', token: 't', fetch })
+}
+
+async function renderHub(hash: string, { dev = false, waiting = 0 } = {}) {
   vi.stubEnv('DEV', dev)
   vi.resetModules()
   // After the reset, the provider must come from the same module graph as the hub's hooks.
-  const { Hub } = await import('./Hub.tsx')
+  const { Hub, sceneFromHash } = await import('./Hub.tsx')
   const { CoreProvider } = await import('@silas/sdk/react')
-  location.hash = '#/gallery'
+  location.hash = hash
   render(
-    <CoreProvider client={client}>
-      <Hub />
+    <CoreProvider client={client(waiting)}>
+      <Hub scene={sceneFromHash(hash)} />
     </CoreProvider>,
   )
   return within(screen.getByRole('navigation', { name: 'Hub pages' }))
 }
+
+const RAIL = ['Portals', 'Desktop', 'Automations', 'Silas', 'Usage', 'Settings', 'System']
 
 afterEach(() => {
   cleanup()
@@ -30,17 +68,116 @@ afterEach(() => {
   location.hash = ''
 })
 
-describe('the hub Design page', () => {
-  it('is not in a built hub, and #/gallery opens the first page', async () => {
-    const nav = await renderHub(false)
-    expect(nav.queryByRole('link', { name: 'Design' })).toBeNull()
-    expect(nav.getByRole('link', { name: 'Widgets' }).getAttribute('aria-current')).toBe('page')
+describe('the hub rail', () => {
+  it('lists the seven pages in order, with no Design page in a built hub', async () => {
+    const nav = await renderHub('#/gallery')
+    expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual(RAIL)
+    // #/gallery is unknown to a built hub: it lands on Portals.
+    expect(nav.getByRole('link', { name: 'Portals' }).getAttribute('aria-current')).toBe('page')
   })
 
-  it('is in the dev hub', async () => {
-    const nav = await renderHub(true)
+  it('has Design last in the dev hub', async () => {
+    const nav = await renderHub('#/gallery', { dev: true })
+    expect(nav.getAllByRole('link').map((a) => a.textContent)).toEqual([...RAIL, 'Design'])
     expect(nav.getByRole('link', { name: 'Design' }).getAttribute('aria-current')).toBe('page')
     // The lazy gallery loads behind its Suspense.
     expect(await screen.findByRole('heading', { name: 'Silas Portals design system' })).toBeTruthy()
+  })
+
+  it('shows the waiting count as a stud on the Automations link, and none with nothing waiting', async () => {
+    let nav = await renderHub('#/usage', { waiting: 2 })
+    const automations = () => nav.getByRole('link', { name: /^Automations/ })
+    await waitFor(() => {
+      expect(automations().textContent).toBe('Automations2 waiting')
+    })
+    // The number, then "waiting" for a screen reader only.
+    expect(within(automations()).getByTitle('2 waiting in the inbox')).toBeTruthy()
+    expect(nav.getByRole('link', { name: 'Silas' }).textContent).toBe('Silas')
+    cleanup()
+    inboxReads = 0
+    nav = await renderHub('#/usage')
+    // The inbox was read and is empty: the link is its name alone.
+    await waitFor(() => {
+      expect(inboxReads).toBeGreaterThan(0)
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(automations().textContent).toBe('Automations')
+  })
+})
+
+describe('the hub routes', () => {
+  it('sends #/widgets to Portals and #/assistant to Silas, keeping ?scene=1', () => {
+    expect(hubRoute('#/widgets?scene=1', OWNER_PAGE_IDS)).toEqual({
+      page: 'portals',
+      portal: null,
+      redirect: '#/portals?scene=1',
+    })
+    expect(hubRoute('#/assistant', OWNER_PAGE_IDS)).toEqual({
+      page: 'silas',
+      portal: null,
+      redirect: '#/silas',
+    })
+  })
+
+  it('opens #/usage, #/automations and #/settings as before, and anything unknown on Portals', () => {
+    for (const page of ['usage', 'automations', 'settings']) {
+      expect(hubRoute(`#/${page}?scene=1`, OWNER_PAGE_IDS)).toEqual({
+        page,
+        portal: null,
+        redirect: null,
+      })
+    }
+    for (const hash of ['', '#/', '#/nope', '#/usage/extra', '#/constructor']) {
+      expect(hubRoute(hash, OWNER_PAGE_IDS).page).toBe('portals')
+    }
+  })
+
+  it('lands #/portals/<id> on Portals with the id, and refuses an id of other characters', () => {
+    expect(hubRoute('#/portals/zorbulon-2?scene=1', OWNER_PAGE_IDS)).toEqual({
+      page: 'portals',
+      portal: 'zorbulon-2',
+      redirect: null,
+    })
+    expect(hubRoute('#/portals/Zorb_ulon', OWNER_PAGE_IDS).portal).toBeNull()
+    expect(hubRoute('#/portals/a/b', OWNER_PAGE_IDS).portal).toBeNull()
+  })
+
+  it('rewrites an old page in the address bar and marks its new page in the rail', async () => {
+    const nav = await renderHub('#/widgets?scene=1')
+    await waitFor(() => {
+      expect(location.hash).toBe('#/portals?scene=1')
+    })
+    expect(nav.getByRole('link', { name: 'Portals' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getByRole('link', { name: 'Silas' }).getAttribute('href')).toBe('#/silas?scene=1')
+    cleanup()
+    const again = await renderHub('#/portals/zorbulon?scene=1')
+    expect(again.getByRole('link', { name: 'Portals' }).getAttribute('aria-current')).toBe('page')
+    expect(location.hash).toBe('#/portals/zorbulon?scene=1')
+  })
+})
+
+describe('the hub pages', () => {
+  it.each([
+    ['#/portals', ['Portals']],
+    [
+      '#/desktop',
+      ['Mode', 'Gate', 'Belt', 'Glance slots', 'Dock', 'Desktop clusters', 'Compact widgets'],
+    ],
+    ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
+    ['#/automations', ['Waiting for your yes']],
+    ['#/settings', ['Connections']],
+  ])('%s has its cards', async (hash, cards) => {
+    await renderHub(hash)
+    const main = within(screen.getByRole('main'))
+    for (const name of cards) expect(main.getByRole('region', { name })).toBeTruthy()
+  })
+
+  it('moved the cards off their old pages', async () => {
+    await renderHub('#/settings')
+    expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull()
+    cleanup()
+    await renderHub('#/portals')
+    expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Dock' })).toBeNull()
   })
 })

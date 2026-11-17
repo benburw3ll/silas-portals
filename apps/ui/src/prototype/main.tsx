@@ -11,12 +11,12 @@ import { Gallery } from '@silas/ui/gallery'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Booted } from '../Booted.tsx'
-import { AssistantPage } from '../hub/AssistantPage.tsx'
+import { SilasPage } from '../hub/AssistantPage.tsx'
 import { AutomationsPage } from '../hub/AutomationsPage.tsx'
+import { DesktopPage } from '../hub/DesktopPage.tsx'
 import hub from '../hub/Hub.module.css'
 import { SettingsPage } from '../hub/SettingsPage.tsx'
 import { UsagePage } from '../hub/UsagePage.tsx'
-import { WidgetsPage } from '../hub/WidgetsPage.tsx'
 import { Board } from './Board.tsx'
 import { GateDoor } from './gate-door/GateDoor.tsx'
 import { LiveScene } from './gate-door/live.tsx'
@@ -26,10 +26,10 @@ import { Prototype } from './Scene.tsx'
 import { SlotsMedium } from './slots-medium/SlotsMedium.tsx'
 
 const VIEWS: Record<PageId, () => React.JSX.Element> = {
-  widgets: WidgetsPage,
+  widgets: DesktopPage,
   usage: UsagePage,
   automations: AutomationsPage,
-  assistant: AssistantPage,
+  assistant: SilasPage,
   settings: SettingsPage,
   gallery: Gallery,
 }

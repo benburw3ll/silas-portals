@@ -2,13 +2,18 @@
 
 The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and the desktop shell's windows load it from there (#204, ADR-0027), so a change here installs with core, with no Rust build:
 
-- **`hub.html`:** the hub window, with pages on hash routes:
-  - `#/widgets`: the plugins and scheduled jobs core has loaded;
+- **`hub.html`:** the hub window: a rail of its pages on the left (docs/design/v1-screens.md, section 7), each page on a hash route:
+  - `#/portals`: each portal's switch (`#/portals/<id>` lands here too until a portal has its own page);
+  - `#/desktop`: the mode, the gate, the belt, the glance slots, the dock, the clusters and compact widgets;
+  - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
+  - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, nudges, the exact prompt and a "Try it" box (real AI calls through core);
   - `#/usage`: AI spend against the caps;
-  - `#/automations`: every automation by cluster and portal, then the owner's own, with its switch, params, dry run and run history (#159);
-  - `#/assistant`: the assistant (ADR-0011): its rules, tool switches, limits and model, Telegram's state, the exact prompt and tools, and a "Try it" box (real AI calls through core);
-  - `#/settings`: the owner profile, with Connections still a stub;
-  - `#/gallery`: the design system.
+  - `#/settings`: the owner profile and the hotkeys, with Connections still a stub;
+  - `#/system`: the plugins and scheduled jobs core has loaded, and findings;
+  - `#/gallery`: the design system, in a dev build only.
+
+  The old `#/widgets` and `#/assistant` land on Portals and Silas.
+
 - **`bar.html`:** the command bar (#504): the portals' commands by typing, Silas on Ctrl+Enter.
 - **`widget.html#/<plugin>`:** every widget window. It loads only that plugin's `plugins/<id>/ui/index.tsx`, from the generated `src/widgets.gen.ts` (`pnpm gen:plugins`).
 
