@@ -69,7 +69,9 @@ describe('the hue master', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
-  })
+    // It copies every migration to a folder and runs them all: past the default 5 s on a busy
+    // runner (it timed out in CI on #610).
+  }, 30_000)
 
   it('has no line for a past day: the table holds only now (#108)', async () => {
     const { plugin, ctx } = setup()
