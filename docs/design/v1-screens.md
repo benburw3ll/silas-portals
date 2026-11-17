@@ -92,6 +92,8 @@ The hub as it is (`apps/ui/src/hub/Hub.tsx`) is a row of tabs (Widgets, Usage, A
 
 The pick is **the workshop wall**: the door's shelf turned upright as a rail of sockets, portals as orbs in sockets over name plates, and a page per portal beside a list of the others. The mockup is `apps/ui/src/prototype/hub-wall/` (dev only: `prototype.html?hub=wall#page=<page>`, `#page=portal&id=<id>` for one portal, `&many` for thirty portals); it is **exact in layout, approximate in copy**, and its data is invented. Its captures, kept with the run's files rather than the repo: `hub-wall-<page>-<width>x<height>.png` for `portals`, `portal` and `desktop` at 1440×960, 1100×760 and 960×600, `portals` at 720×480, `portals-many` at 1440×960, `portal-setup`, `silas`, `automations`, `usage`, `settings` and `system` at 1440×960. The other direction, the ledger, stays on the branch `design/hub-menu-sidebar` for the owner to compare.
 
+**As built** (2026-11-17: #613 the rail and the seven pages, #614 the Portals page, #616 a portal's page, #617 off portals in the scene's collection). The design below holds; each place the build differs says "As built" with its reason. Every control of the old hub is still reachable and sends the same request. The parts a later builder reuses: `PortalOrb`, `PortalRow` and `Panel` (`apps/ui/src/hub/PortalParts.tsx`), `Lever` (`@silas/ui`), `portalState` and the shelves' rules (`hub/wall.ts`), `hubRoute` and `portalHref` (`hub/route.ts`), and `usePortalSwitch` (`hub/PortalsPage.tsx`).
+
 ### The rail and the seven pages
 
 - **Pages, in this order:** Portals, Desktop, Automations, Silas, Usage, Settings, System. In a dev build the design system's gallery stays as an eighth link, **Design**, after System; a built hub has none (#587).
@@ -106,14 +108,16 @@ The pick is **the workshop wall**: the door's shelf turned upright as a rail of 
 - **Head:** the title "Portals" and "<on> of <all> switched on"; on the right a filter **All · On · Off · Needs you**, each with its count (a `radiogroup` named "Show"; "Needs you" is a portal that is on and needs setup or is failing), and from twelve portals up a search field "Find a portal" that matches names. Search and filter combine; nothing matching says "No portal matches."
 - **Shelves:** one shelf per cluster, in the order Home, Body, Mind, then "Not on the desktop" for the portals without a widget. A shelf's head is its name in engraved capitals, a brass rule, and on the right "<n> portals, <m> off" (the count only on a shelf of tiles three or more long, and always over compact rows). An empty shelf is left out.
 - **A tile:** a 72 px socketed orb over a name plate holding the name (16 px, 600), the state word (13 px, 600, in its tone) and the lever. An off portal's orb is unlit and its plate dim, but the tile stays in its place. The name is the link to the portal's page; the lever switches the portal on or off from the tile (`PATCH /v1/plugins/switches/<id>`, as `PortalsCard` does today, with its "Saved. Core restarts…" line).
-- **State words,** as the compact line's (section 2): Ready (good), Set up in the hub (warn), Not responding (bad), No data yet (neutral), Off (neutral); "on after the restart" and "off after the restart" while `on` and `running` differ.
+- **State words,** as the compact line's (section 2): Ready (good), Set up in the hub (warn), Not responding (bad), No data yet (neutral), Off (neutral); "on after the restart" and "off after the restart" while `on` and `running` differ. **As built** (`portalState` in `hub/wall.ts`): "No data yet" is never shown, because nothing the hub reads (`/v1/plugins/switches`, `/v1/portals/status`) says so; a portal that is on and whose status is not read yet (a slow or failed read) says "On" in a neutral tone, so the page never claims Ready unseen.
+- **Glyphs:** **As built**, each orb's glyph is `glyph` on `GET /v1/plugins/switches` (#614; an older core sends none and the orb shows the generic glyph). The Desktop page's belt editor shows the same glyphs.
 - **Packing:** tiles are 150 px or wider (132 px on a wall under 800 px) with 12 px gaps, so the wall has floor((width + 12) / (min + 12)) columns: 7 at a 1440 px window, 5 at 1100 and 960, 4 at 720. A shelf spans as many columns as it has portals, at least 2 and at most the wall, so short shelves share a row. This needs the wall's width in script (a `ResizeObserver`), not CSS alone.
 - **Compact rows:** when the window is under 700 px high or there are more than 21 portals, the shelves become rows: each portal is the master list's row (a 30 px orb, the name, the state word always shown, the lever), the rows laid in columns of 264 px or more under the same cluster headings. The rule is a pure function of (window height, portal count), never of the filter or the search, so the page does not change density while typing.
 
 ### A portal's page (`#/portals/<id>`)
 
 - **Master and detail from 1,100 px:** on the left a 264 px list of every portal under the cluster headings (the compact row, with the state word only when it needs attention; the current one framed), headed by "All portals" back to the Portals page; the list scrolls on its own and stays. Under 1,100 px the list goes and a "Portals" back link heads the page.
-- **Head:** an 88 px orb, the name as the page's `h1`, the portal's description, and on the right its state word and lever. Under the head, when it applies, one band: the setup step with its one gold action for a portal that needs setup, or the failure with its cause for one that is failing (from `/v1/portals/status`).
+- **Head:** an 88 px orb, the name as the page's `h1`, the portal's description, and on the right its state word and lever. Under the head, when it applies, one band: the setup step with its one gold action for a portal that needs setup, or the failure with its cause for one that is failing (from `/v1/portals/status`). **As built:** the band says "One step left" with the step in words, or "Not responding" with the cause, and has no button: core has no route that connects a portal or tries it again, so a Connect or Try now button would have nothing to call. The band shows only while the portal is on and running.
+- **An off portal:** **as built**, its page opens like any other, and each section that needs the running portal (goals, nudges, what Silas may do, slot views, and automations when it owns none) says "<name> is off: switch it on to set …" instead of its fields; the head's lever switches it on. Its cluster and compact choice can still be set, but the belt switch waits until it runs.
 - **A sticky section list** ("On this page": Goals, Nudges, Automations, Silas may, Slot views, Desktop) scrolls the page to each section; the page is one scroll. Sections sit in two columns when the page is 694 px or wider, one otherwise.
 - **The sections, in order,** each a framed panel, each reading its list from core and filtering it by the portal (no new route):
   1. **Goals and times:** the master's wants (`/v1/masters`, `wants`): text, number and time fields, saved on blur as `MastersCard` does; switches among them stay switches.
@@ -123,16 +127,19 @@ The pick is **the workshop wall**: the door's shelf turned upright as a rail of 
   5. **Slot views:** the glance views the portal offers (`/v1/portals/<id>/glance`) and which slot shows each (`/v1/layout`).
   6. **On the desktop:** the widget's cluster, its compact setting (Default, On, Off), and whether it is on the belt (all `/v1/layout`); a portal with no widget says it works in the background.
 - One slow or failing list must not blank the page: each section shows its own loading and error line.
-- The description, the "dev only" mark and the "experimental" note from `PortalsCard` and `MastersCard` sit in the head.
+- The description, the "dev only" mark and the "experimental" note from `PortalsCard` and `MastersCard` sit in the head (as built: the experimental note from `/v1/plugins/switches`, the same manifest field `MastersCard` showed).
+- **As built:** the check-ins in Nudges are the master's nudges that are not among `/v1/nudges`' rows, each a lever; they show once `/v1/nudges` has loaded.
 
 ### Desktop
 
 Panels: **Mode** (the scene or the widgets, with today's restart line), **Gate** (style, size, monitor, as `GateForm`), **Belt** (the belt as a shelf of its sockets in order; the place where #596's small-gate editor goes; until it lands, `BeltForm`), **Slots** (`GlanceSlotsCard`), **Dock** (monitor, side, gap, as `DockCard`), **Widget windows** (compact by default, as `CompactCard`'s default). Three columns from 1,280 px (Mode, Dock and Widget windows; Gate; Slots; the belt across the foot), two from 900 px, one under it.
 
+**As built** (`DesktopPage.tsx`, `DesktopPage.module.css`): the Belt card is #596's `BeltEditor`, which had landed, with its limit, on the old Widgets page. The order is Mode, Dock, Widget windows in the first column; Gate in the second; Slots in the third; the belt across the foot. From 900 to 1,279 px it is two columns, with Slots and the belt each across both. The cards stay `@silas/ui` `Card`s, as on every page of cards.
+
 ### Silas, Automations, Usage, Settings, System
 
-- **Silas** takes the Assistant page's cards under the same names (Name, tone and voice; Your rules with Always follows; Limits and model with its escalation fields; Telegram; Alerts; Days; Exact prompt; Try it) and a panel **Nudges, for every portal** (the nudge settings and Release every lock). Its save bar stays at the foot, with Save as the page's gold button. The masters' and the nudges' per-portal parts move to each portal's page.
-- **Automations** is today's page grouped by cluster, with the inbox at its top as **Waiting for your yes** (today's `InboxCard`, its three columns and its words from section 4).
+- **Silas** takes the Assistant page's cards under the same names (Name, tone and voice; Your rules with Always follows; Limits and model with its escalation fields; Telegram; Alerts; Days; Exact prompt; Try it) and a panel **Nudges, for every portal** (the nudge settings and Release every lock). Its save bar stays at the foot, with Save as the page's gold button. The masters' and the nudges' per-portal parts move to each portal's page. **As built:** "Nudges, for every portal" is a card like the rest, its lock line links to the lights portal's page, and the page also has **A portal gone quiet** (`QuietCheckCard`, #513, `PATCH /v1/coach/quiet`), which came after the design.
+- **Automations** is today's page grouped by cluster, with the inbox at its top as **Waiting for your yes** (today's `InboxCard`, its three columns and its words from section 4). As built: a proposal whose kind names its own buttons (#513) shows those instead of Approve, Edit and Decline.
 - **Usage**: spend (today's AI caps meters), by caller, and the caps form with Save caps as the gold button.
 - **Settings**: Hotkeys and the owner profile; the Connections placeholder stays until its plugins move over.
 - **System**: the read-only Plugins list (with its experimental notes) and Scheduled jobs from today's Widgets page, and Findings from Settings.
@@ -140,15 +147,15 @@ Panels: **Mode** (the scene or the widgets, with today's restart line), **Gate**
 ### Shared parts and rules
 
 - **Socketed orb:** the portal's glyph in a brass socket, its ring in the state's tone; unlit when off. Orb art and brass come from the art tokens, not copied values.
-- **Lever:** today's `Toggle` restyled (a violet track, a brass knob), still `role="switch"` with its accessible name, and its word ("On" or "Off") beside it, so colour is never the only signal.
-- **Framed panel:** an iron panel with a brass frame and its title in engraved capitals; `aria-labelledby` its title, so the e2e's `region` names hold.
-- **Name plates:** where a plate is drawn (a tile), it is the gate's plate from #595 (`apps/ui/src/scene/Plate.tsx`), not a second design.
-- **Gold** only for the one primary action of a view (Save, Connect, Save caps); approvals keep plain brass buttons.
+- **Lever:** today's `Toggle` restyled (a violet track, a brass knob), still `role="switch"` with its accessible name, and its word ("On" or "Off") beside it, so colour is never the only signal. **As built:** a new `Lever` in `@silas/ui` with that look, used on the Portals page and a portal's page; the card pages keep `Toggle`, since their cards were moved unchanged in function.
+- **Framed panel:** an iron panel with a brass frame and its title in engraved capitals; `aria-labelledby` its title, so the e2e's `region` names hold. **As built:** `Panel` in `PortalParts.tsx`, on a portal's page only; the other pages keep their `@silas/ui` `Card`s (#613 moved them whole).
+- **Name plates:** where a plate is drawn (a tile), it is the gate's plate from #595 (`apps/ui/src/scene/Plate.tsx`), not a second design. **As built:** the tile's plate is drawn in `PortalsPage.module.css` after the gate's plate (`scene/Plate.module.css`), not by the scene's `NamePlate`: the tile's plate holds a link, a state word and a lever, which the scene's plate does not.
+- **Gold** only for the one primary action of a view (Save, Connect, Save caps); approvals keep plain brass buttons. As built there is no Connect (see the setup band above).
 - **Keyboard:** the rail first, then the page's head (filter, search), then the shelves in reading order, each tile's name link before its lever; on a portal's page the list, then the head, the section list, the sections. Every control shows the family's focus ring.
 
 ### Deep links and the e2e
 
-`#/usage`, `#/automations` and `#/settings` keep working. `#/widgets` lands on Portals and `#/assistant` on Silas (redirects that keep `?scene=1`); `#/portals/<id>` opens a portal's page, and an unknown id lands on Portals. The scene still opens the hub on its first page. In `apps/ui/e2e/smoke.spec.ts` the nav's label stays "Hub pages" and the links Usage, Automations and Settings keep their names; "Widgets" becomes "Portals" (or "Desktop" where the test is about the desktop) and "Assistant" becomes "Silas". Tests that open `/hub.html` and expect a card of today's Widgets page there (Glance slots, Plugins, Scheduled jobs, Dock) go to `#/desktop` or `#/system` instead.
+`#/usage`, `#/automations` and `#/settings` keep working. `#/widgets` lands on Portals and `#/assistant` on Silas (redirects that keep `?scene=1`); `#/portals/<id>` opens a portal's page, and an unknown id lands on Portals. The scene still opens the hub on its first page. **As built:** `hubRoute` and `portalHref` (`hub/route.ts`) read and write these; any other unknown hash lands on Portals. The scene's collection shows an off portal unlit and last, and its "Switch on in the hub" opens the hub at `#/portals/<id>` (#617; the shell's `hub_page_ok` takes a page word or `portals/<id>`). In `apps/ui/e2e/smoke.spec.ts` the nav's label stays "Hub pages" and the links Usage, Automations and Settings keep their names; "Widgets" becomes "Portals" (or "Desktop" where the test is about the desktop) and "Assistant" becomes "Silas". Tests that open `/hub.html` and expect a card of today's Widgets page there (Glance slots, Plugins, Scheduled jobs, Dock) go to `#/desktop` or `#/system` instead.
 
 ### Where every function of today's hub goes
 
@@ -157,7 +164,7 @@ Panels: **Mode** (the scene or the widgets, with today's restart line), **Gate**
 | `PortalsCard` (switch, description, dev only, experimental, restart line) | Widgets     | Portals: the tile's lever and state word; a portal's page: its head              |
 | `DesktopCard`: mode                                                       | Widgets     | Desktop, "Mode"                                                                  |
 | `GateForm`                                                                | Widgets     | Desktop, "Gate"                                                                  |
-| `BeltForm`                                                                | Widgets     | Desktop, "Belt" (#596's editor); a portal's page, "On the desktop": on the belt  |
+| `DesktopCard`: the belt (`BeltEditor`, #596, with its limit)              | Widgets     | Desktop, "Belt" (#596's editor); a portal's page, "On the desktop": on the belt  |
 | `GlanceSlotsCard`                                                         | Widgets     | Desktop, "Slots"; a portal's page, "Slot views"                                  |
 | `ClustersCard`                                                            | Widgets     | A portal's page, "On the desktop": cluster                                       |
 | `CompactCard`: the default                                                | Widgets     | Desktop, "Widget windows"                                                        |
@@ -183,8 +190,8 @@ Panels: **Mode** (the scene or the widgets, with today's restart line), **Gate**
 ### Left for later
 
 - A tile's live third line (what the portal says now, one glance request per portal): the ledger's idea, not taken; a later step if the owner misses it.
-- The drawn finish of Automations, Usage, Settings and System beyond their panels, and the belt's editor itself (#596).
+- The drawn finish of Automations, Usage, Settings and System beyond their cards. (The belt's editor, #596, has landed.)
 
 ### Where it lands
 
-D2, the rail and the seven pages (the shell, the redirects, today's cards moved unchanged in function); D3, the Portals page as shelves of tiles and compact rows, with search, the filter and the lever; D4, a portal's own page; D5, the scene's collection showing an off portal with the way to its page. Each is its own issue under O18, built in that order.
+D2, the rail and the seven pages (the shell, the redirects, today's cards moved unchanged in function); D3, the Portals page as shelves of tiles and compact rows, with search, the filter and the lever; D4, a portal's own page; D5, the scene's collection showing an off portal with the way to its page. Each is its own issue under O18, built in that order. As built: D2 is #613 (PR #621), D3 #614 (PR #625), D4 #616 (PRs #628, #630), D5 #617 (PR #618).
