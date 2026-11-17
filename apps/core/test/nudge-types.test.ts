@@ -103,6 +103,12 @@ describe('masterProblems on nudges', () => {
     expect(problems({ resolveOn: { topic: 'zorbulon.logged', key: 'a.b' } })).toMatch(
       /resolveOn.key is the name of one field/,
     )
+    expect(
+      problems({
+        startAt: { want: 'readyBy' },
+        resolveOn: { topic: 'zorbulon.logged', key: 'id' },
+      }),
+    ).toMatch(/a nudge with startAt has none/)
     expect(problems({ window: 0 })).toMatch(/at least a minute/)
     expect(problems({ quietHours: { from: '22:00', to: 'late' } })).toMatch(/quietHours/)
   })

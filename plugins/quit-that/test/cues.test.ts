@@ -58,6 +58,8 @@ function setup() {
   const instance = quitThatPlugin()
   const db = testDb(instance.migrations)
   const started: { nudge: string; key: string; day: string }[] = []
+  /** Every start the job asked for, with the time it asked. */
+  const asked: string[] = []
   // The engine's rule (one run per nudge, key and owner day) as the fake's answer.
   const make = (now: Date) =>
     fakeContext({
@@ -65,6 +67,7 @@ function setup() {
       db,
       nudges: (nudge, key): NudgeStartAnswer => {
         const day = now.toISOString().slice(0, 10)
+        asked.push(`${now.toISOString().slice(11, 16)} ${nudge} ${key}`)
         if (started.some((s) => s.nudge === nudge && s.key === key && s.day === day)) {
           return { started: false, reason: 'ended' }
         }
@@ -93,7 +96,7 @@ function setup() {
     if (job === undefined) throw new Error('no job')
     await job.run(make(new Date(at(TODAY, hhmm))).job)
   }
-  return { instance, db, started, make, call, tick }
+  return { instance, db, started, asked, make, call, tick }
 }
 
 async function habitWithLog(t: ReturnType<typeof setup>, name: string, times: readonly string[]) {
@@ -118,21 +121,30 @@ describe('the quit-that.cues job', () => {
     for (const hhmm of ['08:40', '08:45', '08:50', '08:55', '09:00', '13:45', '13:55']) {
       await t.tick(hhmm)
     }
-    // A restart (a new instance, nothing in memory) in the same quarter of an hour.
-    const again = quitThatPlugin()
-    await t.tick('13:55', again)
+    // Asked once in each quarter of an hour, at its start; never outside it.
+    expect(t.asked).toEqual([
+      `08:45 quit-that.before ${cueKey(a.id, 9)}`,
+      `13:45 quit-that.before ${cueKey(a.id, 14)}`,
+    ])
+    // A restart (a new instance, nothing in memory) in the same quarter of an hour asks again,
+    // and the engine's one run per key and day answers it: nothing more starts.
+    await t.tick('13:55', quitThatPlugin())
+    expect(t.asked).toHaveLength(3)
+    // Switching the ladder inside the quarter of an hour starts no second cue.
+    await t.call(updateHabit, { habit: a.id, cueLadder: 'cue' })
+    await t.tick('13:55')
     expect(t.started).toEqual([
       { nudge: 'quit-that.before', key: cueKey(a.id, 9), day: TODAY },
       { nudge: 'quit-that.before', key: cueKey(a.id, 14), day: TODAY },
     ])
-    // The ladder with a light is its own nudge.
-    await t.call(updateHabit, { habit: a.id, cueLadder: 'cue' })
-    await t.tick('08:45')
-    expect(t.started.at(-1)).toEqual({
-      nudge: 'quit-that.beforeCue',
-      key: cueKey(a.id, 9),
-      day: TODAY,
-    })
+  })
+
+  it('the ladder with a light starts its own nudge', async () => {
+    const t = setup()
+    const a = await habitWithLog(t, 'Habit A', ['09:10', '14:40'])
+    await t.call(updateHabit, { habit: a.id, cueBefore: true, cueLadder: 'cue' })
+    await t.tick('08:50')
+    expect(t.started).toEqual([{ nudge: 'quit-that.beforeCue', key: cueKey(a.id, 9), day: TODAY }])
   })
 
   it('a check-in on the habit sends quit-that.checkedIn, naming that habit only', async () => {

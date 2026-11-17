@@ -93,16 +93,25 @@ export function quitThatPlugin(opts: { freshTimeoutMs?: number } = {}) {
    * The `quit-that.cues` job, every 5 minutes: for each habit with its cue on, the nudge its
    * ladder picks, for each usual hour whose cue is due. The engine keeps one run per key and owner
    * day, so a second tick in the same quarter of an hour, a restart or a clock set back starts
-   * nothing more.
+   * nothing more. The two ladders are two nudges, so a key this core already had a run for today
+   * is skipped too: switching the ladder inside the quarter of an hour starts no second cue.
    */
+  const cued = new Set<string>()
   async function startCues(ctx: PluginContext): Promise<void> {
     const now = ctx.now()
     const today = ctx.dayOf(now)
     const minute = minuteOfDay(now, ctx.owner().timeZone)
+    for (const k of cued) if (!k.startsWith(`${today} `)) cued.delete(k)
     for (const row of await active(ctx)) {
       if (!row.cueBefore) continue
       for (const hour of dueHours(await usualHoursOf(ctx, row, today), minute)) {
-        const answer = await ctx.nudges.start(CUE_NUDGES[row.cueLadder], cueKey(row.id, hour))
+        const key = cueKey(row.id, hour)
+        if (cued.has(`${today} ${key}`)) continue
+        const answer = await ctx.nudges.start(CUE_NUDGES[row.cueLadder], key)
+        // Off or unknown: nothing ran, so a later tick (the owner switched it on) may still start.
+        if (answer.started || answer.reason === 'running' || answer.reason === 'ended') {
+          cued.add(`${today} ${key}`)
+        }
         if (answer.started) ctx.log.info({ habit: row.id, hour }, 'cue started')
         else ctx.log.debug({ habit: row.id, hour, reason: answer.reason }, 'cue not started')
       }

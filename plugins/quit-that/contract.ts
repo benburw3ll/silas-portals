@@ -656,7 +656,7 @@ export const updated = defineEvent({
 export const checkedIn = defineEvent({
   topic: 'quit-that.checkedIn',
   description:
-    'Sent when a check-in is opened for a habit (the widget or /quit); it resolves the cue before the usual hours. Carries the habit id, never its name.',
+    'Sent when a check-in is opened for a habit (the widget, /quit or a button); it resolves the cue before the usual hours. Carries the habit id, never its name.',
   payload: z.object({ habitId: EventId, at: At }),
   retain: false,
 })

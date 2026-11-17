@@ -188,6 +188,10 @@ export function nudgeProblems(
     if (key !== undefined && (typeof key !== 'string' || !PAYLOAD_FIELD.test(key))) {
       say('resolveOn.key is the name of one field of the event')
     }
+    // A timed run's key is its day, which no event's field names: it could never be resolved.
+    if (key !== undefined && n.startAt !== undefined) {
+      say('resolveOn.key is for started runs; a nudge with startAt has none')
+    }
   }
   if (
     n.window !== undefined &&
