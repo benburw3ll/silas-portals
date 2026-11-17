@@ -1,6 +1,9 @@
 // Red Light on the server (#491): listeners that record core's lock nudges and the lights portal's
-// locks, and the score. It writes only its own table and calls no other portal.
+// locks, the score, and drafting a lock rule the owner typed (ADR-0037): one capped AI call that
+// ends in a proposal for the owner to approve. It reads the lights portal's rooms and writes only
+// its own table.
 import {
+  ActionError,
   defineListener,
   definePlugin,
   EventId,
@@ -11,7 +14,8 @@ import {
 } from '@silas/sdk'
 import { and, eq, gte, isNotNull, isNull } from 'drizzle-orm'
 import { z } from 'zod'
-import { score, updated, type Score } from '../contract.ts'
+import { draftRule, score, updated, type Score } from '../contract.ts'
+import { draft } from './draft.ts'
 import { scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { runs } from './schema.ts'
@@ -40,6 +44,8 @@ export function redLightPlugin() {
   const locked = new Map<string, string>()
   /** Whether a hue.lockChanged came since core started; until then the open runs stand in. */
   let seenLock = false
+  /** Whether a rule is being drafted now. */
+  let drafting = false
 
   const touched = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -94,7 +100,21 @@ export function redLightPlugin() {
         dailyLineOf(await ctx.db.select().from(runs).where(eq(runs.day, day)), day),
     },
     glance,
-    actions: [implement(score, (input, ctx) => scoreOf(ctx, input.week))],
+    actions: [
+      implement(score, (input, ctx) => scoreOf(ctx, input.week)),
+      implement(draftRule, async ({ text, goals }, ctx) => {
+        // One draft at a time, so a stuck box or a loop can't spend the AI cap twice at once.
+        if (drafting) {
+          throw new ActionError('busy', 'A rule is being drafted already: wait for it.', 409)
+        }
+        drafting = true
+        try {
+          return await draft(ctx, text, goals)
+        } finally {
+          drafting = false
+        }
+      }),
+    ],
     listeners: [
       defineListener({
         topic: 'core.nudgeDodged',

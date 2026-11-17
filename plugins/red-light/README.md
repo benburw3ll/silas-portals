@@ -1,8 +1,8 @@
 # red-light
 
-Red Light keeps the score of the lock nudges (#145, #491): a goal missed by its time holds a room's lights red until it is done, and this portal counts how that went. It is counted, never judged: no AI runs in it.
+Red Light keeps the score of the lock nudges (#145, #491): a goal missed by its time holds a room's lights red until it is done, and this portal counts how that went. It is counted, never judged: no AI runs in the score; one capped call drafts a rule the owner typed (ADR-0037).
 
-**It changes nothing outside itself.** Its manifest `uses` no action (no lock, unlock or nudge action), and it writes only its own table, from the events it listens to.
+**What it may change outside itself** (ADR-0037): only what the owner does in its window. A rule typed in its box becomes a `nudge` proposal that changes nothing until the owner approves it in the hub's inbox or on Telegram; Change time and Delete in its rules list call core's `nudges.setTime` and `nudges.switchOff`, on the owner's click only. Its manifest `uses` those two and `hue.rooms` (a read, for the rooms' names). It never locks, unlocks or starts a nudge, and it writes only its own table, from the events it listens to. The owner can set either action to Never in Red Light's master in the hub (core ships them at auto). Its own `red-light.draftRule` ships at Never, so another portal that names it in `uses` is refused; its own widget calls it with its own scope, which `may` never stops.
 
 ## What it counts
 
@@ -28,11 +28,12 @@ There are no rewards that can be lost and no long streak to break.
 
 ## The widget
 
-While a light is red: the timer, and each goal that turned it red by its portal's glyph and name and the nudge's own title (`goal` in core's reduced `GET /v1/nudges` view). Then the score's panels, the week's bulbs, the next deadline's time (never its name), and a **Rules** section, empty for now: rules are made in the hub.
+While a light is red: the timer, and each goal that turned it red by its portal's glyph and name and the nudge's own title (`goal` in core's reduced `GET /v1/nudges` view). Then the score's panels, the week's bulbs, the next deadline's time (never its name), and the **Rules** section: a box to type a rule; the line of the rule it proposed and where to approve it; each lock rule that is on, with its goal, time and room, Change time and Delete (which asks once more in the row); the goals a rule can use today (the nudges with a lock step); and "For one light, make a zone with just that light in the lights app." A rule's room isn't changed from the list: delete it and make a new one. Names are rendered as text.
 
 ## Actions
 
 - `red-light.score { week? }` (a read): the numbers above for the week of `week` (this week when left out), the clean weeks, the all-time numbers and the record week, and whether a light is red now (with the open runs' nudge names).
+- `red-light.draftRule { text, goals }` (a write, not a tool, not automatable): the typed line (at most 200 characters) and the goals the widget read from core's nudge list. It reads `hue.rooms`, makes one `ctx.ai` JSON call (a fixed small model, at most 200 tokens, `aboutOwner: false`, the line sent as data) that can only pick a goal, an `HH:MM` time and a room from those lists, and proposes a `nudge` whose title it builds from the goal and the room's name. An answer off the lists is "none" with a plain line, and nothing is proposed. One draft at a time; a cap, a missing key or a chain with no AI answers 409 with one plain line. The typed line is never stored, proposed or logged.
 
 `red-light.hint` went with the puzzle (#588): the red card names the goal at once. A home that saved a `may` level for it still starts; core ignores a level for an action a portal no longer ships.
 

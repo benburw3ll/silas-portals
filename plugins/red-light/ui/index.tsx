@@ -1,5 +1,5 @@
 // Red Light's widget (#491, #588): while a light is red, the timer and the goals that turned it red;
-// then the score's panels, the week's string of lights, the next deadline's time, and the rules.
+// then the score's panels, the week's string of lights, the next deadline's time, and the rules (ADR-0037).
 // It never ends a lock and has no Not today: giving up lives in Telegram and the hub.
 import { CoreError } from '@silas/sdk/client'
 import { useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
@@ -18,6 +18,7 @@ import { z } from 'zod'
 import { score, updated, type Bulb, type Score } from '../contract.ts'
 import { duration, elapsedMinutes, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
+import { Rules } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -30,15 +31,21 @@ const NudgeList = z.object({
       goal: z.string(),
       lock: z.boolean(),
       nextStart: z.iso.datetime({ offset: true }).nullable(),
+      // For the rules list (ADR-0037); left out by an older core.
+      lockStep: z.boolean().default(false),
+      time: z.string().nullable().default(null),
+      room: z.string().nullable().default(null),
     }),
   ),
 })
-type Nudge = z.infer<typeof NudgeList>['nudges'][number]
+export type Nudge = z.infer<typeof NudgeList>['nudges'][number]
 
 /** Core's nudges, or null while core has no list for this widget (404, offline). */
-function useNudges(): readonly Nudge[] | null {
+function useNudges(): [readonly Nudge[] | null, () => void] {
   const client = useCore()
   const [list, setList] = useState<readonly Nudge[] | null>(null)
+  // Bumped after a rule changes, to read the list again.
+  const [round, setRound] = useState(0)
   useEffect(() => {
     let live = true
     const load = () => {
@@ -61,8 +68,13 @@ function useNudges(): readonly Nudge[] | null {
       live = false
       clearInterval(timer)
     }
-  }, [client])
-  return list
+  }, [client, round])
+  return [
+    list,
+    () => {
+      setRound((r) => r + 1)
+    },
+  ]
 }
 
 /** The clock, for the timer and the deadline's ring. */
@@ -103,13 +115,6 @@ const fastest = (seconds: number | null) =>
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
-const heading: CSSProperties = {
-  color: 'var(--wb-text-secondary)',
-  fontSize: 12,
-  fontWeight: 600,
-  margin: '0 0 4px',
-}
-
 /** The timer, and each goal that turned the light red by its portal's glyph, name and goal. */
 function RedCard({
   red,
@@ -188,7 +193,7 @@ export default function Widget() {
   const q = useQuery(score, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
-  const nudges = useNudges()
+  const [nudges, reloadNudges] = useNudges()
   const now = useNow()
   const s = q.data
   const empty = s !== undefined && !s.anyRuns && s.red === null
@@ -256,10 +261,7 @@ export default function Widget() {
               {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
             </p>
           )}
-          <section aria-label="Rules" data-rules="">
-            <h3 style={heading}>Rules</h3>
-            <p style={muted}>Rules are made in the hub for now.</p>
-          </section>
+          <Rules nudges={nudges} changed={reloadNudges} />
         </div>
       )}
     </WidgetFrame>
