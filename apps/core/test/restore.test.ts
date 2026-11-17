@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keyIdOf, writeSealed } from '../src/backup/format.ts'
 import { fileStore, keyringStore } from '../src/backup/keys.ts'
 import { decodeRecoveryKey, encodeRecoveryKey } from '../src/backup/recovery-key.ts'
@@ -35,6 +35,10 @@ import { Scrubber } from '../src/secrets/scrubber.ts'
 import { SecretStore } from '../src/secrets/store.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { silentLogger, testConfig } from './helpers.ts'
+
+// Homes, backups and restores with real key derivation: past vitest's 5 seconds on a loaded CI
+// runner.
+vi.setConfig({ testTimeout: 30_000 })
 
 const NOTE = 'zebra-quartz-note-7731'
 const SECRET = 'fake-token-plum-4402'
@@ -225,8 +229,7 @@ describe('the restore drill', () => {
       missing: 0,
     })
     await expect(verifyBackup(config, report.safety ?? '')).resolves.toMatchObject({ missing: [] })
-    // Three homes, two backups and a restore: past 5 seconds on a loaded CI runner.
-  }, 30_000)
+  })
 
   it('blocks the home after a cut-off swap, and running restore again finishes it', async () => {
     const a = await makeHome('a', NOTE)
