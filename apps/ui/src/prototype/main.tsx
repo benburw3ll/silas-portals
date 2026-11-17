@@ -2,7 +2,8 @@
 // build input. prototype.html draws the scene; prototype.html?interior=<page> is one real hub
 // page alone, which the scene frames inside the gate (an iframe, so the page sees a viewport the
 // size of the ring's inside, as a hub window shaped to it would). prototype.html?board draws the
-// board instead (#497, docs/design/desktop-board.md).
+// board instead (#497, docs/design/desktop-board.md). prototype.html?gate=live is the real scene
+// page over a stand-in core, for page captures (#595).
 import '@silas/ui/styles.css'
 import { Gallery } from '@silas/ui/gallery'
 import { StrictMode } from 'react'
@@ -16,6 +17,7 @@ import { UsagePage } from '../hub/UsagePage.tsx'
 import { WidgetsPage } from '../hub/WidgetsPage.tsx'
 import { Board } from './Board.tsx'
 import { GateDoor } from './gate-door/GateDoor.tsx'
+import { LiveScene } from './gate-door/live.tsx'
 import { PAGES, type PageId } from './pages.ts'
 import { Prototype } from './Scene.tsx'
 
@@ -35,7 +37,9 @@ const interior = query.get('interior')
 const Page = PAGES.some((p) => p.id === interior) ? VIEWS[interior as PageId] : null
 createRoot(root).render(
   <StrictMode>
-    {query.get('gate') === 'door' ? (
+    {query.get('gate') === 'live' ? (
+      <LiveScene />
+    ) : query.get('gate') === 'door' ? (
       <GateDoor />
     ) : query.has('board') ? (
       <Board />

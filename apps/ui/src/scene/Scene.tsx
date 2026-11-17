@@ -12,6 +12,8 @@ import { GLANCE_CHANGED, type Portal, SCENE_CHANGED, STATE_WORDS, useSceneData }
 import { type FocusShell, useFocusView } from './focus.ts'
 import { useEntry } from './entry.ts'
 import { GlyphIcon } from './glyphs.tsx'
+import { NamePlate } from './Plate.tsx'
+import type { DoorRects } from './rects.ts'
 import { SlotRail, type Rect } from './slots/SlotRail.tsx'
 import styles from './Scene.module.css'
 
@@ -19,6 +21,10 @@ export type { Rect }
 
 /** What the shell says (scene_rects and the wb:scene event), in logical px of the window. */
 export interface Rects {
+  /** The gate's style (#593): 'door' draws the tower door; anything else, or none, the classic. */
+  style?: string | undefined
+  /** The door's own rects, sent with the door style (#594). */
+  door?: DoorRects | undefined
   gate: Rect
   entered: Rect
   orbs: Rect[]
@@ -233,13 +239,6 @@ export function useReducedMotion(): boolean {
   return reduced
 }
 
-/** Which way a label's words lean: away from its orb. */
-function labelAlign(label: Rect, orb: Rect): 'start' | 'end' | 'center' {
-  if (label.x >= orb.x + orb.width) return 'start'
-  if (label.x + label.width <= orb.x) return 'end'
-  return 'center'
-}
-
 function Orb({
   portal,
   box,
@@ -270,12 +269,6 @@ function Orb({
         transition: `transform ${String(HOVER_MS)}ms ease-out, opacity ${String(HOVER_MS)}ms ease-out`,
         ...(forward ? { transform: 'scale(1.12)', opacity: 1 } : {}),
       }
-  const words = (
-    <>
-      <span className={styles.labelLine}>{portal.name}</span>
-      {word !== '' && <small className={styles.labelLine}>{word}</small>}
-    </>
-  )
   return (
     <>
       <div className={styles.orb} style={{ ...place(box), ...motion }} data-forward={forward}>
@@ -306,22 +299,23 @@ function Orb({
         </button>
         {label === undefined && (
           <span className={styles.caption} aria-hidden="true">
-            {words}
+            <span className={styles.labelLine}>{portal.name}</span>
+            {word !== '' && <small className={styles.labelLine}>{word}</small>}
           </span>
         )}
       </div>
       {/* Its own rect in the window's region, off the ring's art; a click opens the orb. The
-          button already says the name and the state, so the label is hidden from readers. */}
+          button already says the name and the state, so the label is hidden from readers. The
+          plate (#595) is as wide as its words, centred in the rect. */}
       {label !== undefined && (
         <div
           className={styles.label}
           style={place(label)}
-          data-align={labelAlign(label, box)}
           data-label={portal.id}
           aria-hidden="true"
           onClick={onOpen}
         >
-          {words}
+          <NamePlate name={portal.name} word={word} tone={tone} size="classic" />
         </div>
       )}
     </>
@@ -434,8 +428,19 @@ export function Scene({ rects: given, shell }: { rects: Rects | null; shell: Sce
         aria-label="The gate"
         data-entered={inside}
       >
-        {/* The scene's window is the work area, so its left and bottom are the wall's anchor. */}
-        <Wall glow={glow} anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }} />
+        {/* The scene's window is the work area, so its left and bottom are the wall's anchor. The
+            wall is kept to the ring's circle (#595): in the rest of a label rect, beside its
+            plate, the desktop shows, never a cut patch of the wall. The clip is the ring's
+            border box; the wall is sized and placed from the box inside it, the gate's padding
+            box, as before. */}
+        <div className={styles.wallClip}>
+          <div className={styles.wallBox}>
+            <Wall
+              glow={glow}
+              anchor={{ left: ring.x, bottom: innerHeight - ring.y - ring.height }}
+            />
+          </div>
+        </div>
         <Background />
         <Ring />
         {/* Plain while the gate says offline or failing; hidden while a page or a body is inside. */}

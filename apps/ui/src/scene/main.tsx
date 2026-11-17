@@ -9,30 +9,13 @@ import { useCore } from '@silas/sdk/react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { z } from 'zod'
 import { Booted } from '../Booted.tsx'
 import { SCENE_CHANGED } from './data.ts'
+import { RectsAnswer } from './rects.ts'
 import { Scene, type Rects, type SceneShell } from './Scene.tsx'
 
 /** Dispatched on window by the shell with new rects when it places the scene again. */
 const RECTS_EVENT = 'wb:scene'
-
-const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
-const RectsAnswer = z.object({
-  gate: Box,
-  entered: Box,
-  orbs: z.array(Box),
-  labels: z.array(Box).optional(),
-  slots: z.array(Box),
-  focusOpen: z.string().nullable(),
-  focusInRing: z.boolean().optional(),
-  focusPlace: z.string().nullable().optional(),
-  focusSlot: z.number().int().nullable().optional(),
-  focusFromSlot: z.boolean().optional(),
-  hubOpen: z.boolean(),
-  collection: Box.optional(),
-  collectionOpen: z.boolean().optional(),
-})
 
 /** A shell command; outside the app there is no shell, and it does nothing. */
 function ask<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
