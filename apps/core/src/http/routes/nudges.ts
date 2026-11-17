@@ -53,6 +53,13 @@ export interface NudgeGlance {
   goal: string
   lock: boolean
   nextStart: string | null
+  /**
+   * For its rules list (ADR-0037): whether its ladder has a lock step, the goal time it starts at
+   * ("HH:MM", or null with none set) and its lock's room id (or null).
+   */
+  lockStep: boolean
+  time: string | null
+  room: string | null
 }
 
 export interface NudgesDeps {
@@ -173,6 +180,9 @@ export function nudgeRoutes(
       goal: v.title,
       lock: v.on && v.lock.on && v.lockStep,
       nextStart: v.nextStart,
+      lockStep: v.lockStep,
+      time: v.next?.time ?? null,
+      room: v.lockStep ? v.lock.room : null,
     }))
     return c.json({ nudges: glance })
   })

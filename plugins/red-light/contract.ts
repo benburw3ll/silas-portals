@@ -1,8 +1,8 @@
 // Red Light's public contract: what its widget, the assistant and HTTP callers see. No server
 // code here, so the widget imports it too. Names are public: once released, renaming an action
-// or event needs an alias. It counts red lights and changes nothing outside itself (#491); its
-// hint action went with the puzzle (#588).
-import { defineAction, defineEvent, EventId } from '@silas/sdk'
+// or event needs an alias. It counts red lights (#491) and drafts lock rules the owner types
+// (ADR-0037); its hint action went with the puzzle (#588).
+import { defineAction, defineEvent, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME } from '@silas/sdk'
 import { z } from 'zod'
 
 /** A day's bulb in the week's string: warm (dodged, no red), red (red time) or grey (nothing). */
@@ -78,4 +78,30 @@ export const updated = defineEvent({
   topic: 'red-light.updated',
   description: 'Sent when Red Light records a run or a light turns red or back, with the time.',
   payload: z.object({ at: z.iso.datetime() }),
+})
+
+/** A goal a rule can use, as the widget read it from core's nudge list: its nudge and its name. */
+export const RuleGoal = z.object({
+  nudge: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
+  goal: z.string().trim().min(1).max(80),
+})
+
+/**
+ * Drafts a lock rule from a line the owner typed (ADR-0037 decision 1): one capped AI call that
+ * can only pick a goal, a time and a room from the lists, then a `nudge` proposal that waits for
+ * the owner's OK in the hub's inbox or on Telegram. The typed line is never kept or logged.
+ */
+export const draftRule = defineAction({
+  name: 'red-light.draftRule',
+  label: 'Draft a lock rule',
+  description:
+    'Turns a typed line such as "Example Goal by 10:00, or the Example Room turns red" into a proposal for the owner to approve.',
+  input: z.object({
+    text: z.string().trim().min(1).max(200),
+    goals: z.array(RuleGoal).max(20),
+  }),
+  output: z.object({ proposed: z.boolean(), line: z.string() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
 })

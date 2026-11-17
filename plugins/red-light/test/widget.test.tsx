@@ -2,14 +2,14 @@
 // Red Light's widget (#491, #588), on MockCore with invented portals and synthetic days.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
-import { MockCore } from '@silas/sdk/testing'
+import { MockActionError, MockCore } from '@silas/sdk/testing'
 import { WidgetCompactContext } from '@silas/ui'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { score, type Score } from '../contract.ts'
+import { draftRule, score, type Score } from '../contract.ts'
 import Widget from '../ui/index.tsx'
 
 const NOW = new Date('2026-11-19T12:00:00.000Z')
@@ -105,10 +105,11 @@ describe('the Red Light widget', () => {
     expect(screen.queryByText(/Plink the gadget/)).toBeNull()
     expect(view.container.querySelectorAll('[data-goal]')).toHaveLength(1)
     expect(view.container.querySelector('[data-candidate]')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull() // no hint, and nothing that ends a lock
+    // No hint, and nothing that ends a lock: the rule box's Draft is the only button.
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Draft'])
   })
 
-  it('shows the score panels, the week’s bulbs without sparks, and ends with an empty Rules section', async () => {
+  it('shows the score panels, the week’s bulbs without sparks, and ends with the Rules section', async () => {
     const { view } = show(() => base())
     await screen.findByText('Dodged this week')
     screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)
@@ -135,8 +136,8 @@ describe('the Red Light widget', () => {
     expect(screen.queryByText('✦')).toBeNull()
     const body = view.container.querySelector('[data-rules]')?.parentElement
     expect(body?.lastElementChild?.getAttribute('aria-label')).toBe('Rules')
-    expect(screen.getByRole('region', { name: 'Rules' }).textContent).toBe(
-      'RulesRules are made in the hub for now.',
+    expect(screen.getByRole('region', { name: 'Rules' }).textContent).toContain(
+      'For one light, make a zone with just that light in the lights app.',
     )
   })
 
@@ -172,5 +173,124 @@ describe('the Red Light widget', () => {
     const source = readFileSync(join(import.meta.dirname, '../ui/index.tsx'), 'utf8')
     expect(source).not.toMatch(/['"`]#[0-9a-fA-F]{3,8}['"`]|rgba?\(|hsla?\(/)
     expect(source).not.toMatch(/width: (3\d\d|[4-9]\d\d)/)
+  })
+})
+
+describe('the Rules section (ADR-0037)', () => {
+  const rule = (goal: string) => ({
+    ...nudge('example-portal', goal, 'Example Portal'),
+    lockStep: true,
+    time: '10:00',
+    room: '7',
+  })
+  const plainGoal = {
+    ...nudge('example-other', 'Plink', 'Example Other'),
+    lock: false,
+    lockStep: true,
+  }
+
+  /** The widget with core's two actions and the lights' rooms answered, every POST noted. */
+  function showRules(nudges: object[], draft?: () => unknown) {
+    const posts: { name: string; body: unknown }[] = []
+    const mock = new MockCore().handle(score, () => base())
+    if (draft !== undefined) mock.handle(draftRule, draft as never)
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const name = /^\/v1\/actions\/(hue\.rooms|nudges\.\w+)$/.exec(url.pathname)?.[1]
+      if (url.pathname === '/v1/nudges') return Response.json({ nudges })
+      if (name !== undefined) {
+        posts.push({
+          name,
+          body: JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as unknown,
+        })
+        const output = name === 'hue.rooms' ? { choices: [{ id: '7', label: 'Example Room' }] } : {}
+        return Response.json({ output })
+      }
+      return mock.fetch(input, init)
+    }
+    client = new CoreClient({
+      baseUrl: 'http://core.test',
+      token: mock.token,
+      plugin: 'red-light',
+      fetch,
+      WebSocket: mock.WebSocket,
+    })
+    const view = render(createElement(CoreProvider, { client, children: createElement(Widget) }))
+    const core = () => posts.filter((p) => p.name.startsWith('nudges.'))
+    return { view, posts, core, mock }
+  }
+
+  it('lists the rules, and calls core only on a click, Delete asking once more', async () => {
+    const t = showRules([rule('Example Goal'), plainGoal])
+    await screen.findByText('Example Goal by 10:00, or the Example Room turns red')
+    screen.getByText(
+      /Goals a rule can use today: Example Portal · Example Goal, Example Other · Plink/,
+    )
+    screen.getByText('For one light, make a zone with just that light in the lights app.')
+    // Mounted, rooms read, and still no call to either of core's actions.
+    await waitFor(() => {
+      expect(t.posts.map((p) => p.name)).toEqual(['hue.rooms'])
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    screen.getByText('Delete this rule?')
+    expect(t.core()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }))
+    await waitFor(() => {
+      expect(t.core()).toEqual([
+        { name: 'nudges.switchOff', body: { nudge: 'example-portal.goalA' } },
+      ])
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Change time' }))
+    fireEvent.change(screen.getByLabelText('New time for Example Goal'), {
+      target: { value: '10:30' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => {
+      expect(t.core()[1]).toEqual({
+        name: 'nudges.setTime',
+        body: { nudge: 'example-portal.goalA', time: '10:30' },
+      })
+    })
+  })
+
+  it('renders a name as text, never as markup', async () => {
+    const t = showRules([rule('<img src=x onerror=alert(1)>')])
+    await screen.findByText('<img src=x onerror=alert(1)> by 10:00, or the Example Room turns red')
+    expect(t.view.container.querySelector('img')).toBeNull()
+  })
+
+  it('drafts a typed line on the click, and shows where to approve it or a plain line', async () => {
+    let answer: () => unknown = () => ({
+      proposed: true,
+      line: 'Example Goal by 10:00, or the Example Room turns red',
+    })
+    const t = showRules([rule('Example Goal')], () => answer())
+    const box = await screen.findByLabelText('A new rule')
+    fireEvent.change(box, {
+      target: { value: 'Example Goal by 10:00, or the Example Room turns red' },
+    })
+    expect(t.mock.calls).toEqual([expect.objectContaining({ action: 'red-light.score' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    await screen.findByText(
+      /^Waiting for your OK in the hub's inbox or on Telegram: Example Goal by 10:00/,
+    )
+    expect(t.mock.calls.at(-1)).toEqual({
+      action: 'red-light.draftRule',
+      input: {
+        text: 'Example Goal by 10:00, or the Example Room turns red',
+        goals: [{ nudge: 'example-portal.goalA', goal: 'Example Goal' }],
+      },
+    })
+    answer = () => {
+      throw new MockActionError(
+        'ai_cap_reached',
+        "Silas can't draft a rule right now. The daily AI cap is reached.",
+        409,
+      )
+    }
+    fireEvent.change(box, { target: { value: 'Example Goal by 11:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
+    await screen.findByText("Silas can't draft a rule right now. The daily AI cap is reached.")
+    expect(t.core()).toEqual([])
   })
 })
