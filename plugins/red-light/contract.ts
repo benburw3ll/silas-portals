@@ -1,6 +1,7 @@
 // Red Light's public contract: what its widget, the assistant and HTTP callers see. No server
 // code here, so the widget imports it too. Names are public: once released, renaming an action
-// or event needs an alias. It counts red lights and changes nothing outside itself (#491).
+// or event needs an alias. It counts red lights and changes nothing outside itself (#491); its
+// hint action went with the puzzle (#588).
 import { defineAction, defineEvent, EventId } from '@silas/sdk'
 import { z } from 'zod'
 
@@ -9,6 +10,10 @@ export const Bulb = z.enum(['warm', 'red', 'grey'])
 export type Bulb = z.infer<typeof Bulb>
 
 const Count = z.int().min(0)
+
+/** What a record week is measured by: the week's dodged or fixed lights. */
+export const RecordMeasure = z.enum(['dodged', 'fixed'])
+export type RecordMeasure = z.infer<typeof RecordMeasure>
 
 export const Score = z.object({
   /** The week's Monday, in the owner's days. */
@@ -21,22 +26,33 @@ export const Score = z.object({
   /** Red minutes this week and the seven days before its Monday: lower is better. */
   redMinutes: Count,
   lastWeekRedMinutes: Count,
-  /** Monday to Sunday; `spark` marks a day with a fix made without a hint. */
-  bulbs: z.array(z.object({ day: z.iso.date(), bulb: Bulb, spark: z.boolean() })).length(7),
+  /** Monday to Sunday. */
+  bulbs: z.array(z.object({ day: z.iso.date(), bulb: Bulb })).length(7),
   /** Finished weeks with every bulb warm or grey and at least three warm. */
   cleanWeeks: Count,
   /** Whether any lock nudge has been counted yet: until then the portal shows nothing. */
   anyRuns: z.boolean(),
+  /** All time, whatever the week asked (#588): lights turned off (fixed) and dodged. */
+  fixedAllTime: Count,
+  dodgedAllTime: Count,
+  /** Lights that stayed red over 4 hours, all time: a plain count, never a warning. */
+  longRed: Count,
+  /** The quickest fix's seconds ever; null with no fix. */
+  fastestFixEverSeconds: Count.nullable(),
   /**
-   * Now, whatever the week asked: whether a light is red, since when, and whether a lock run is
-   * open to hint at. `portals` is filled only once the owner asked for a hint.
+   * The best week so far by one measure (`RECORD_MEASURE` on the server; dodged lights today):
+   * its Monday, the measure and its count; the earliest on a tie; null until a week has one.
+   */
+  recordWeek: z.object({ week: z.iso.date(), measure: RecordMeasure, count: Count }).nullable(),
+  /**
+   * Now, whatever the week asked: whether a light is red, since when, whether a lock run is open,
+   * and the open runs' nudge names, so the widget can name each goal.
    */
   red: z
     .object({
       since: z.iso.datetime(),
       open: z.boolean(),
-      hinted: z.boolean(),
-      portals: z.array(EventId),
+      nudges: z.array(EventId),
     })
     .nullable(),
   at: z.iso.datetime(),
@@ -47,7 +63,7 @@ export const score = defineAction({
   name: 'red-light.score',
   label: 'Show the score',
   description:
-    "The red-light score for a week: lights dodged, fixed and given up, the fastest fix, red minutes against the week before, the week's seven bulbs and the clean weeks so far, and whether a light is red now. Call it when the owner asks how the red lights are going.",
+    "The red-light score for a week: lights dodged, fixed and given up, the fastest fix, red minutes against the week before, the week's seven bulbs, the clean weeks, the all-time counts and the record week, and whether a light is red now. Call it when the owner asks how the red lights are going.",
   input: z.object({
     week: z.iso
       .date()
@@ -55,19 +71,6 @@ export const score = defineAction({
       .describe('Any day of the week to score, as YYYY-MM-DD; this week when left out'),
   }),
   output: Score,
-})
-
-export const hint = defineAction({
-  name: 'red-light.hint',
-  label: 'Show a hint',
-  description:
-    "Reveals which portal's goal turned the light red, and marks the open red-light run as hinted, so its fix earns no spark. Call it only when the owner asks for a hint while a light is red.",
-  input: z.object({}),
-  output: z.object({
-    /** The portals of the open lock runs; empty when none is open. */
-    portals: z.array(EventId),
-  }),
-  mutates: true,
 })
 
 /** For the portal's own widget: something changed, so it loads the score again. */

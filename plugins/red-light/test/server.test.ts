@@ -3,8 +3,9 @@ import { LinePayload } from '@silas/sdk'
 import { fakeContext, fakeEvent } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { hint, score, Score } from '../contract.ts'
+import { score, Score } from '../contract.ts'
 import { redLightPlugin } from '../server/index.ts'
+import { RECORD_MEASURE, recordWeekOf, type Run } from '../server/score.ts'
 
 const PORTAL = 'example-portal'
 const A = 'example-portal.goalA'
@@ -85,7 +86,7 @@ describe('red-light on the server', () => {
       redMinutes: 7,
       lastWeekRedMinutes: 12,
       cleanWeeks: 0,
-      red: { since: '2026-11-19T11:48:00.000Z', open: true, hinted: false, portals: [] },
+      red: { since: '2026-11-19T11:48:00.000Z', open: true, nudges: [B] },
     })
     expect(s.bulbs.map((b) => b.bulb)).toEqual([
       'warm', // a dodge, no red
@@ -96,7 +97,6 @@ describe('red-light on the server', () => {
       'grey',
       'grey',
     ])
-    expect(s.bulbs.map((b) => b.spark)).toEqual([false, true, false, false, false, false, false])
     // Last week, asked for by any of its days.
     expect(await t.scoreAt(THU, '2026-11-12')).toMatchObject({
       week: '2026-11-09',
@@ -177,18 +177,59 @@ describe('red-light on the server', () => {
     expect(Score.parse(await t.action(score).run({}, ctx)).week).toBe('2026-11-16')
   })
 
-  it('marks the open run hinted, so its fix earns no spark', async () => {
+  it('counts all time: turned off, dodged, red over 4 hours, the fastest fix and the record week', async () => {
     const t = setup()
-    expect(await t.action(hint).run({}, t.at(THU).ctx)).toEqual({ portals: [] })
-    await t.start(B, '2026-11-19', '11:48:00')
-    const hinted = t.at(THU)
-    expect(await t.action(hint).run({}, hinted.ctx)).toEqual({ portals: [PORTAL] })
-    expect(hinted.emitted.map((e) => e.topic)).toEqual(['red-light.updated'])
-    expect((await t.scoreAt()).red).toMatchObject({ open: true, hinted: true, portals: [PORTAL] })
-    await t.end(B, '2026-11-19', 'acted', 60)
-    const s = await t.scoreAt()
-    expect(s.bulbs[3]).toEqual({ day: '2026-11-19', bulb: 'red', spark: false })
-    expect(s.red).toBeNull()
+    // The week of 2026-11-02: three dodges, a 45-second fix, a 5-hour fix, a 4-hour give-up.
+    await t.dodge(A, '2026-11-02')
+    await t.dodge(A, '2026-11-03')
+    await t.dodge(A, '2026-11-04')
+    await t.end(B, '2026-11-03', 'acted', 45)
+    await t.end(B, '2026-11-05', 'acted', 5 * 3600)
+    await t.end(B, '2026-11-06', 'expired', 4 * 3600) // exactly 4 hours: not over
+    await twoWeeks(t)
+    // An open run red for over 4 hours counts only once it ends.
+    await t.start(A, '2026-11-20', '00:00:00')
+    const friday = new Date('2026-11-20T08:00:00.000Z')
+    expect(await t.scoreAt(friday)).toMatchObject({
+      fixedAllTime: 4,
+      dodgedAllTime: 6,
+      longRed: 1,
+      fastestFixEverSeconds: 45,
+      // Three dodges in both weeks: the earliest holds the record.
+      recordWeek: { week: '2026-11-02', measure: 'dodged', count: 3 },
+    })
+    // All time whatever the week asked.
+    expect((await t.scoreAt(friday, '2026-11-02')).dodgedAllTime).toBe(6)
+    await t.end(A, '2026-11-20', 'acted', 4 * 3600 + 1)
+    await t.dodge(B, '2026-11-21')
+    expect(await t.scoreAt(friday)).toMatchObject({
+      fixedAllTime: 5,
+      longRed: 2,
+      recordWeek: { week: '2026-11-16', measure: 'dodged', count: 4 },
+    })
+  })
+
+  it('picks the record week by RECORD_MEASURE alone', () => {
+    const run = (day: string, outcome: Run['outcome']): Run => ({
+      day,
+      startedAt: null,
+      outcome,
+      seconds: outcome === 'fixed' ? 60 : null,
+    })
+    const rows = [
+      run('2026-11-02', 'dodged'),
+      run('2026-11-03', 'dodged'),
+      run('2026-11-09', 'fixed'),
+      run('2026-11-10', 'fixed'),
+      run('2026-11-11', 'fixed'),
+    ]
+    expect(RECORD_MEASURE).toBe('dodged')
+    expect(recordWeekOf(rows)).toEqual({ week: '2026-11-02', measure: 'dodged', count: 2 })
+    expect(recordWeekOf(rows, 'fixed')).toEqual({ week: '2026-11-09', measure: 'fixed', count: 3 })
+    expect(recordWeekOf([])).toBeNull()
+    // A tie goes to the earliest week, whatever order the rows come in.
+    const tie = [run('2026-11-16', 'dodged'), run('2026-11-17', 'dodged'), ...rows]
+    expect(recordWeekOf(tie)).toEqual({ week: '2026-11-02', measure: 'dodged', count: 2 })
   })
 
   it('follows the lights portal’s lock for the red state and its start', async () => {
@@ -209,7 +250,6 @@ describe('red-light on the server', () => {
     await t.start(B, '2026-11-19', '11:40:00')
     const later = new Date('2026-11-20T12:00:00.000Z')
     expect((await t.scoreAt(later)).red).toBeNull()
-    expect(await t.action(hint).run({}, t.at(later).ctx)).toEqual({ portals: [] })
   })
 
   it('gives the line and the daily line their shapes', async () => {
