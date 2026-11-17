@@ -1,5 +1,8 @@
-/** The kinds a portal may propose (#148). */
-export type ProposalKind = 'automation' | 'rule'
+/**
+ * The kinds a portal may propose (#148). Core takes a `nudge` (a lock rule, ADR-0037) only from a
+ * portal on its allow-list.
+ */
+export type ProposalKind = 'automation' | 'rule' | 'nudge'
 
 export interface ProposalInput {
   kind: ProposalKind
@@ -9,7 +12,8 @@ export interface ProposalInput {
   why: string
   /**
    * Checked by core per kind: a rule is `{ text }`; an automation is
-   * `{ slug?, title, description?, spec, params? }`, as `POST /v1/automations` takes it.
+   * `{ slug?, title, description?, spec, params? }`, as `POST /v1/automations` takes it; a nudge
+   * is `{ nudge, time, room }`: a lock nudge's name, "HH:MM" and a room id from the lights portal.
    */
   payload: unknown
   /** A pending proposal of this portal's that this one revises (it is superseded). */

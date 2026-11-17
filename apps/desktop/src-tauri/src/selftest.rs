@@ -27,6 +27,8 @@
 // scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
 // (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot window of its own
 // (slot_card_check).
+// The scene stages run in the gate's style as placed (#594), reported as `style`: in the door a
+// body opens in the doorway as a rectangle with no region, and the door never grows.
 // In both modes, finding (#505): the finding hotkey's capture is the gate monitor's work area in
 // size and shows the shell's windows, the box it opens is never in a capture, only the box's save
 // is taken and it carries the capture to core (the self-test's own finding, deleted after) and
@@ -760,6 +762,12 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         return json!({ "mode": "scene", "pass": false, "error": why });
     }
     let shown_ms = started.elapsed().as_millis();
+    // The gate's style as placed (#594), read before the fallback stages unplace it.
+    let style = if scene::is_door(app) {
+        "door"
+    } else {
+        "classic"
+    };
     sleep(Duration::from_secs(2));
     let mut snaps = vec![scene_snapshot("after start", app)];
     snaps[0]["userAppKeptFocus"] = json!(focus::foreground() == user_app);
@@ -902,6 +910,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
 
     json!({
         "mode": "scene",
+        "style": style,
         "pass": scene_ok && scene_kept && recovered && entry_ok && fallback_ok && to_windows_ok
             && finding_ok,
         "finding": finding,
@@ -1127,14 +1136,15 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     });
     let above_scene = h != 0 && below(h).contains(&scene_h);
     let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
-    // #436: inside the entered ring's box with the ring's region when its box holds a body.
-    let want_ring =
-        scene::placed(app).is_some_and(|(_, p)| geo::ring_box(&p.interior) >= geo::RING_BODY);
+    // #436: inside the entered ring's box with the ring's region when its box holds a body. In
+    // the door (#594): always in the doorway, a rectangle with no region.
+    let want_ring = scene::holds_a_body(app);
+    let door = scene::is_door(app);
     let in_ring = scene::ring_box(app, &label).is_some();
     let ring_ok = scene::placed(app).zip(got).is_some_and(|((m, p), g)| {
         let region = region::has(h);
         if want_ring {
-            in_ring && region && within(g, scene_physical(&m, &p.entered))
+            in_ring && region != door && within(g, scene_physical(&m, &p.entered))
         } else {
             !in_ring && !region
         }
@@ -1312,7 +1322,9 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
             .zip(rect_of(h2))
             .is_some_and(|((m, p), g)| {
                 if back == Ring {
-                    region::has(h2) && within(g, scene_physical(&m, &p.entered))
+                    // The ring's region in the ring; none in the door (#594).
+                    region::has(h2) != scene::is_door(app)
+                        && within(g, scene_physical(&m, &p.entered))
                 } else {
                     !region::has(h2) && within(g, scene_physical(&m, &p.focus))
                 }
@@ -1571,7 +1583,15 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     let Some((m, plan)) = scene::placed(app) else {
         return json!({ "ok": false, "error": "the scene is not placed" });
     };
-    let mut rects = vec![("zone".to_string(), scene_physical(&m, &plan.zone))];
+    // The door's zone is the box round the door and its shelf, which runs past the door's right
+    // jamb under the hub screen: the door and the shelf are checked each on its own (#594).
+    let mut rects = match scene::door(app) {
+        Some(d) => vec![
+            ("door".to_string(), scene_physical(&m, &plan.gate)),
+            ("shelf".to_string(), scene_physical(&m, &d.parts.shelf)),
+        ],
+        None => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
+    };
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));
