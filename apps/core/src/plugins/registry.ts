@@ -197,7 +197,7 @@ export class PluginError extends Error {
 
 /** What a caller is told when it reaches a portal that's switched off in this home (#201). */
 export const portalOffMessage = ({ manifest }: PluginDef): string =>
-  `The ${manifest.name} portal is off. Switch it on on the hub's Widgets page to use it.`
+  `The ${manifest.name} portal is off. Switch it on on the hub's Portals page to use it.`
 
 export class PluginRegistry {
   readonly plugins: readonly PluginDef[]
@@ -356,6 +356,8 @@ export class PluginRegistry {
           commands: commands.map((c) => c.command),
           // A nudge's `resolveOn` names one of the portal's own declared events (#145).
           events: events.map((e) => e.topic),
+          // `learns.quiet` asks the portal's `knows.active` (#513).
+          active: plugin.knows?.active !== undefined,
         })
         if (problems.length > 0) fail(problems.join('; '))
       }

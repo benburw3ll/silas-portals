@@ -22,4 +22,6 @@ export const knows: PortalKnows = {
       return (await notesOn(day, ctx)) > 0
     return false
   },
+  // Used on a day with a note written (#513).
+  active: async (day, ctx) => (await notesOn(day, ctx)) > 0,
 }

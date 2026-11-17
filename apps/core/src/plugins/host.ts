@@ -277,7 +277,7 @@ export const SERVICE_BROKEN_CAUSE = "Its service didn't start; core's log has th
 
 /** A service core held back: a dev default turned the portal on, not the home's own switch. */
 export const serviceWaitsStep = (name: string): string =>
-  `Switch ${name} on for this home on the hub's Widgets page: a dev default doesn't start its service.`
+  `Switch ${name} on for this home on the hub's Portals page: a dev default doesn't start its service.`
 
 /** One portal service core started (ADR-0034): its handle, or null once its start failed. */
 interface StartedService {

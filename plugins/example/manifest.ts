@@ -64,6 +64,6 @@ export const manifest = defineManifest({
       },
     ],
     may: { 'example.echo': 'auto', 'example.addNote': 'ask', 'example.nudge': 'never' },
-    learns: { memory: false, outcomes: ['example.evening'] },
+    learns: { memory: false, outcomes: ['example.evening'], quiet: true },
   }),
 })

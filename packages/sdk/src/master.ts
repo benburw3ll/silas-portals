@@ -52,8 +52,12 @@ export interface PortalMaster {
    * ships as `auto` (AGENTS.md rule 12); only the owner can make it one.
    */
   may?: Readonly<Record<string, May>>
-  /** Whether memory facts may be filed under the portal (#150), and whose outcomes count (#146). */
-  learns?: { memory: boolean; outcomes: readonly string[] }
+  /**
+   * Whether memory facts may be filed under the portal (#150), whose outcomes count (#146), and
+   * whether core may ask once when a portal used most days goes quiet (#513; needs
+   * `knows.active`).
+   */
+  learns?: { memory: boolean; outcomes: readonly string[]; quiet?: boolean }
 }
 
 export function defineMaster(master: PortalMaster): PortalMaster {
@@ -117,6 +121,8 @@ export function masterProblems(
     commands: readonly string[]
     /** The plugin's own event topics, for a nudge's `resolveOn`; else only its prefix is checked. */
     events?: readonly string[]
+    /** Whether the plugin has `knows.active`, for `learns.quiet`; unchecked when not given. */
+    active?: boolean
   },
 ): string[] {
   const problems: string[] = []
@@ -165,6 +171,9 @@ export function masterProblems(
   }
   for (const o of master.learns?.outcomes ?? []) {
     if (!names.has(o)) problems.push(`master "learns" tracks "${o}", not one of its nudges`)
+  }
+  if (master.learns?.quiet === true && own.active === false) {
+    problems.push('master "learns.quiet" needs the plugin\'s knows.active')
   }
   const catalog = master.knows?.catalog ?? []
   if (catalog.length > MAX_MASTER_ITEMS || !catalog.every(oneLine)) {

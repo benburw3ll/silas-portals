@@ -50,3 +50,7 @@ export function hubRoute(hash: string, pages: readonly string[]): HubRoute {
   }
   return { page: 'portals', portal: null, redirect: null }
 }
+
+/** A portal's page (#616), from a page at `hash`: the hub screen's `?scene=1` comes along. */
+export const portalHref = (id: string, hash: string): string =>
+  `#/portals/${encodeURIComponent(id)}${/[?&]scene=1(&|$)/.test(hash) ? '?scene=1' : ''}`

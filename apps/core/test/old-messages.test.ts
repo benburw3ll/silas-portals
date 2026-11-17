@@ -316,7 +316,7 @@ describe('old messages (#86)', () => {
     await d.send(press('wc:1:run'))
     expect(switched).toEqual([])
     expect(d.edits()).toEqual([
-      "▶ Ran what was held:\n⚠️ Switch a room: The Lights portal is off. Switch it on on the hub's Widgets page to use it.",
+      "▶ Ran what was held:\n⚠️ Switch a room: The Lights portal is off. Switch it on on the hub's Portals page to use it.",
     ])
   })
 

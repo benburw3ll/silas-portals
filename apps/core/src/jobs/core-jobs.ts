@@ -32,6 +32,8 @@ export function coreJobs(deps: {
   nudges?: { tick(): Promise<void>; trimOutcomes(): Promise<number> }
   /** The owner's answers to held calls (#515), kept 30 days: trimmed with the call audit. */
   trust?: { trim(): Promise<number> }
+  /** The quiet check (#513): one question for a portal gone quiet; no job without it. */
+  quiet?: { run(at: Date, signal?: AbortSignal): Promise<unknown> }
 }): ScheduledJob[] {
   return [
     {
@@ -70,6 +72,32 @@ export function coreJobs(deps: {
     ...logJobs(deps.logs),
     ...proposalJobs(deps.proposals, deps.log),
     ...nudgeJobs(deps.nudges),
+    ...quietJobs(deps.quiet),
+  ]
+}
+
+/**
+ * The quiet check (#513): a portal used most days that has gone quiet gets one question, at most
+ * one a night. A night missed while the PC slept or was off runs once at the next start. It does
+ * nothing while its switch is off, and calls no AI.
+ */
+function quietJobs(
+  quiet: { run(at: Date, signal?: AbortSignal): Promise<unknown> } | undefined,
+): ScheduledJob[] {
+  if (quiet === undefined) return []
+  return [
+    {
+      name: 'core.quietCheck',
+      description:
+        'Asks once when a portal used most days has gone quiet for 5 days, if the quiet check ' +
+        'is on.',
+      schedule: '40 2 * * *',
+      catchUp: true,
+      timeoutMs: 5 * 60_000,
+      run: async (signal, scheduledFor) => {
+        await quiet.run(scheduledFor, signal)
+      },
+    },
   ]
 }
 

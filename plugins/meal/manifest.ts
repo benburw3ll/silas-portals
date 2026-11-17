@@ -27,5 +27,6 @@ export const manifest = defineManifest({
   ],
   // The portal master (ADR-0025): no goals, nudges or automations shipped; reads are auto and
   // writes ask, until the owner says otherwise.
-  master: defineMaster({}),
+  // One question when a portal used most days goes quiet (#513).
+  master: defineMaster({ learns: { memory: false, outcomes: [], quiet: true } }),
 })

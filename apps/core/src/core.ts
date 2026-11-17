@@ -9,6 +9,7 @@ import { createAiService } from './ai/setup.ts'
 import { AlertService, alertsJob } from './alerts/service.ts'
 import { AUTOMATION_ALERT, AUTOMATION_STOPPED, AutomationEngine } from './automations/engine.ts'
 import { MasterStore } from './masters/masters.ts'
+import { QuietCheck, QuietSwitch } from './coach/quiet.ts'
 import { NudgeEngine, nudgeAlerts } from './nudges/engine.ts'
 import { NudgeOwnerActions } from './nudges/owner-actions.ts'
 import { NudgeStatsReader } from './nudges/stats.ts'
@@ -488,6 +489,15 @@ async function startLocked(
         proposals,
         nudges: nudgeEngine,
         trust,
+        // One question for a portal gone quiet (#513), off until the owner switches it on.
+        quiet: new QuietCheck({
+          db,
+          host: plugins,
+          log,
+          timeZone,
+          switch: new QuietSwitch(db),
+          file: (input) => proposals.propose(input, 'core'),
+        }),
       }),
       aliveJob({ db, plugins: pluginIds }),
       alertsJob(alerts),

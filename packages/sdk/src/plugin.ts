@@ -79,6 +79,12 @@ export interface PortalKnows {
     day: string,
     ctx: PluginContext,
   ) => Promise<boolean> | boolean
+  /**
+   * Whether the owner used the portal on `day` (#513): any entry, check or log the portal keeps
+   * for that day, from its own tables. Core asks it only for a master with `learns.quiet`, to
+   * notice a portal used most days that has gone quiet.
+   */
+  active?: (day: string, ctx: PluginContext) => Promise<boolean> | boolean
 }
 
 /**
