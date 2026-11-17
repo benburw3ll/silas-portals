@@ -1,0 +1,271 @@
+/* The Portals page (PortalsPage.tsx; docs/design/v1-screens.md, section 7): the tower door's
+   material in the shelves, the tiles and their plates. The art's brass, ember and iron
+   (art/Art.module.css) and the plate's (scene/Plate.module.css) are named again here because
+   those tokens are scoped to their own classes. */
+.page {
+  --wall-brass: #a8834a;
+  --wall-brass-light: #dcb46a;
+  --wall-brass-edge: #8f703e;
+  --wall-ember: #ff5a36;
+  --wall-ink: #f6e9c8;
+  --wall-gold: #ffd27a;
+  --wall-rod: linear-gradient(180deg, #e9c783, var(--wall-brass) 40%, #4b381d);
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.page p {
+  margin: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+
+.head h1 {
+  margin: 0;
+  color: var(--wall-ink);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* All · On · Off · Needs you: a segmented row of brass-edged buttons. */
+.filter {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #43374d;
+  border-radius: 8px;
+  background: #0c0910;
+}
+
+.filter button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--wall-ink);
+  font: 600 13px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.filter button b {
+  margin-left: 4px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.filter button[aria-checked='true'] {
+  border-color: var(--wall-brass-edge);
+  background: #2a2038;
+  color: #ffffff;
+}
+
+.filter button:focus-visible,
+.search:focus-visible,
+.name:focus-visible::after {
+  outline: 2px solid var(--wall-gold);
+  outline-offset: 2px;
+}
+
+.search {
+  box-sizing: border-box;
+  width: 170px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #43374d;
+  border-radius: 6px;
+  background: #0c0910;
+  color: #f5f1ea;
+  font: 14px var(--wb-font-ui);
+}
+
+/* The wall: shelves side by side where they fit; the columns are set from its width. */
+.shelves {
+  display: grid;
+  align-items: start;
+}
+
+.shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* A shelf's head: the cluster engraved at the left of a brass rule. */
+.shelfHead {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 24px;
+}
+
+.shelfHead h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--wall-brass-light);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 0 #000;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.shelfHead i {
+  flex: 1;
+  min-width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #f0cf8a, var(--wall-brass) 45%, #5b4424);
+  box-shadow: 0 1px 0 #000;
+}
+
+.shelfHead span {
+  color: rgb(245 241 234 / 0.74);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.tiles {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  padding-top: 4px;
+}
+
+/* The rod the shelf's sockets are strung on, an ember bead between two of them. */
+.tile::before {
+  position: absolute;
+  top: 36px;
+  right: -6px;
+  left: -6px;
+  height: 8px;
+  border-radius: 4px;
+  background:
+    radial-gradient(circle, var(--wall-ember) 0 2px, rgb(255 90 54 / 0.35) 3px, transparent 5px) 0
+      0 / 12px 8px no-repeat,
+    var(--wall-rod);
+  box-shadow: 0 1px 0 #000;
+  content: '';
+}
+
+/* The rod ends with its shelf, so two shelves side by side stay two. */
+.tile[data-start]::before {
+  left: 0;
+  background: var(--wall-rod);
+}
+
+.tile[data-end]::before {
+  right: 0;
+}
+
+/* The name plate: the gate's plate (scene/Plate.module.css), with the lever on it. */
+.plate {
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 6px 3px;
+  border: 1px solid var(--wall-brass-edge);
+  border-radius: 6px;
+  background:
+    radial-gradient(circle at 5px 5px, var(--wall-brass-light) 0 1.4px, transparent 2px),
+    radial-gradient(
+      circle at calc(100% - 5px) 5px,
+      var(--wall-brass-light) 0 1.4px,
+      transparent 2px
+    ),
+    #1f1926;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    inset 0 0 0 1px rgb(0 0 0 / 0.55);
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--wall-ink);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole tile opens the portal's page; the lever sits above the link's reach. */
+.name::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  content: '';
+}
+
+.name:focus-visible {
+  outline: none;
+}
+
+.word {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.tile:hover .plate {
+  border-color: var(--wall-gold);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 0 0 1px rgb(150 90 255 / 0.6);
+}
+
+.tile[data-off] .plate {
+  border-color: #5d4b33;
+  background: #19141f;
+}
+
+.tile[data-off] .name {
+  color: rgb(246 233 200 / 0.78);
+}
+
+/* Compact rows: each shelf's rows in columns of 264 px or more, under its head. */
+.rowShelves {
+  display: grid;
+  gap: 12px;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

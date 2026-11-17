@@ -77,7 +77,8 @@ export function BeltEditor({
   measure,
 }: {
   belt: { limit: number; order: string[] }
-  portals: { id: string; name: string; on: boolean }[]
+  /** Each portal with its orb's glyph (#614); one without shows the generic glyph. */
+  portals: { id: string; name: string; on: boolean; glyph?: string }[]
   /** Saves one change; rejects when core refuses it. */
   onSave: (patch: BeltPatchOut) => Promise<unknown>
   /** The shelf's and the sockets' rects when a drag begins; the page measures them. */
@@ -94,6 +95,7 @@ export function BeltEditor({
   const limit = Math.max(belt.limit, order.length)
   const names = new Map(portals.map((p) => [p.id, p.name]))
   const nameOf = (id: string) => names.get(id) ?? id
+  const glyphs = new Map(portals.map((p) => [p.id, p.glyph ?? 'generic']))
   const rest = portals.filter((p) => !order.includes(p.id))
   const full = order.length >= belt.limit
   const place = (i: number) => `place ${String(i + 1)} of ${String(belt.limit)}`
@@ -328,7 +330,7 @@ export function BeltEditor({
                     if (picked?.id === id && e.relatedTarget !== null) setPicked(null)
                   }}
                 >
-                  <GlyphIcon name="generic" size={28} />
+                  <GlyphIcon name={glyphs.get(id) ?? 'generic'} size={28} />
                 </button>
               </span>
               <NamePlate name={nameOf(id)} word="" tone="good" size="classic" />

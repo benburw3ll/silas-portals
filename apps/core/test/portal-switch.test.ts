@@ -197,6 +197,16 @@ describe('portal switches', () => {
     // A portal's own token, and an admin's, read nothing new.
     expect(await get(['plugin:example'])).not.toHaveProperty('off')
     expect(await get(['admin'])).not.toHaveProperty('off')
+    // The hub's tiles (#614): every portal's glyph on its switch, on or off; no scene, generic.
+    const { token } = await core.tokens.create('admin', ['admin'])
+    const res = await fetch(`http://127.0.0.1:${String(core.port)}/v1/plugins/switches`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    expect(((await res.json()) as { plugins: unknown[] }).plugins).toMatchObject([
+      { id: 'example', glyph: 'generic', on: true },
+      { id: 'zorbulon', glyph: 'lamp', on: false },
+      { id: 'quuxdev', glyph: 'lamp', on: false },
+    ])
     // Switched off but still running (core restarts soon): listed as on, not twice.
     await core.switches.set('example', false)
     expect((await get(['scene'])).off).toEqual([
