@@ -52,6 +52,8 @@ export interface SectionProps {
   name: string
   /** Running in this core: an off portal's master, nudges and views are not loaded. */
   running: boolean
+  /** Switched on: with `running` false, it runs after core's restart. */
+  on: boolean
   widget: boolean
   /** `?scene=1` when the hub is on the hub screen, for the links to other pages. */
   query: string
@@ -71,7 +73,11 @@ function SaveError({ error }: { error: CoreError | null }) {
   )
 }
 
-const offLine = (name: string, what: string) => `${name} is off: switch it on to set ${what}.`
+/** An off portal's line; one switched on but not running yet says the head's own words. */
+const offLine = (name: string, what: string, on = false) =>
+  on
+    ? `${name} is on after the restart: ${what} can be set then.`
+    : `${name} is off: switch it on to set ${what}.`
 
 /** This portal's master, and its fields' PATCH /v1/masters/<id> (the Silas page's masters card's until #616). */
 function useMaster(id: string) {
@@ -97,7 +103,7 @@ export function GoalsSection(p: SectionProps) {
       <ListState pending={masters.isPending} error={masters.error} />
       {masters.data !== undefined && master === undefined && (
         <p className={styles.muted}>
-          {p.running ? 'This portal has no goals.' : offLine(p.name, 'its goals')}
+          {p.running ? 'This portal has no goals.' : offLine(p.name, 'its goals', p.on)}
         </p>
       )}
       {master?.wants.length === 0 && <p className={styles.muted}>This portal has no goals.</p>}
@@ -146,17 +152,20 @@ export function GoalsSection(p: SectionProps) {
 export function NudgesSection(p: SectionProps) {
   const { master, save } = useMaster(p.id)
   const nudges = useCoreGet('/v1/nudges', NudgesView)
+  // A failed /v1/nudges read: its error line shows above, and every check-in from /v1/masters
+  // stays a switch here, as the masters card had them.
   const rows = new Set((nudges.data?.nudges ?? []).map((n) => n.name))
   const checkIns = (master?.nudges ?? []).filter((n) => !rows.has(n.name))
+  const read = nudges.data !== undefined || nudges.error !== null
   return (
     <Panel title="Nudges" id="nudges">
       {p.running ? (
         <NudgeRows portal={p.id} />
       ) : (
-        <p className={styles.muted}>{offLine(p.name, 'its nudges')}</p>
+        <p className={styles.muted}>{offLine(p.name, 'its nudges', p.on)}</p>
       )}
       {p.running &&
-        nudges.data !== undefined &&
+        read &&
         checkIns.map((n) => (
           <div key={n.name} className={page.row}>
             <span>{n.title}</span>
@@ -189,7 +198,9 @@ export function AutomationsSection(p: SectionProps) {
       <ListState pending={list.isPending} error={list.error} />
       {list.data !== undefined && mine.length === 0 && (
         <p className={styles.muted}>
-          {p.running ? 'This portal owns no automations.' : offLine(p.name, 'its automations')}
+          {p.running
+            ? 'This portal owns no automations.'
+            : offLine(p.name, 'its automations', p.on)}
         </p>
       )}
       <ul className={autos.rows}>
@@ -223,7 +234,7 @@ export function MaySection(p: SectionProps) {
         <p className={styles.muted}>
           {p.running
             ? 'This portal has nothing Silas may do.'
-            : offLine(p.name, 'what Silas may do')}
+            : offLine(p.name, 'what Silas may do', p.on)}
         </p>
       )}
       {master?.may.map((a) => (
@@ -293,7 +304,7 @@ export function SlotViewsSection(p: SectionProps) {
   if (!p.running) {
     return (
       <Panel title="Slot views" id="views">
-        <p className={styles.muted}>{offLine(p.name, 'its slot views')}</p>
+        <p className={styles.muted}>{offLine(p.name, 'its slot views', p.on)}</p>
       </Panel>
     )
   }

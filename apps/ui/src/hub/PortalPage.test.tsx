@@ -76,6 +76,7 @@ function fakeCore(failing: string | null = null) {
         { ...portal('zorb-lamp', 'Example Lamp'), experimental: 'It uses an invented API.' },
         portal('zorb-jar', 'Example Jar'),
         { ...portal('zorb-off', 'Example Off'), on: false, running: false },
+        { ...portal('zorb-soon', 'Example Soon'), on: true, running: false },
       ],
       restarting: false,
     },
@@ -293,6 +294,21 @@ describe('a portal’s page', () => {
     expect(screen.getByText('Example Off is off: switch it on to set its nudges.')).toBeTruthy()
     expect(screen.getByText('Example Off is off: switch it on to set its slot views.')).toBeTruthy()
     expect(screen.getByRole('switch', { name: 'Example Off portal' }).textContent).toBe('Off')
+  })
+
+  it('says a portal switched on is on after the restart, not off', async () => {
+    show('zorb-soon')
+    expect(
+      await screen.findByText('Example Soon is on after the restart: its goals can be set then.'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Example Soon is off/)).toBeNull()
+  })
+
+  it('keeps the check-ins from /v1/masters when /v1/nudges fails', async () => {
+    show('zorb-lamp', '/v1/nudges')
+    const nudges = within(await screen.findByRole('region', { name: 'Nudges' }))
+    expect(await nudges.findByText(/It broke/)).toBeTruthy()
+    expect(await nudges.findByRole('switch', { name: 'Example Lamp check-in' })).toBeTruthy()
   })
 
   it('lands an unknown id on the Portals page', async () => {

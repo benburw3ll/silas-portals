@@ -116,6 +116,7 @@ function Detail(props: {
     id: p.id,
     name: p.name,
     running: p.running,
+    on: p.on,
     widget: p.widget,
     query: props.query,
   }
