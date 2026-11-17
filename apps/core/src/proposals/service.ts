@@ -73,6 +73,8 @@ export type Applier = (
 export interface ProposalKindDef {
   schema: z.ZodType
   apply: Applier
+  /** Whom the kind is taken from (`silas` or `portal:<id>`); anyone when not given. */
+  takesFrom?: (from: string) => boolean
 }
 
 export interface ProposeInput {
@@ -149,6 +151,11 @@ export class ProposalService {
    */
   async propose(input: ProposeInput, where: EventWhere): Promise<ProposalRow> {
     const payload = canonicalJson(this.parse(input.kind, input.payload))
+    if (this.#kinds.get(input.kind)?.takesFrom?.(input.from) === false) {
+      throw new ProposalError('invalid_proposal', [
+        `kind: core takes a "${input.kind}" proposal only from a portal allowed to make one`,
+      ])
+    }
     const title = oneLine(input.title)
     const why = oneLine(input.why)
     const problems: string[] = []

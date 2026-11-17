@@ -1,14 +1,26 @@
 // The payload of each proposal kind (#148), checked before a proposal is stored and again
 // before it applies. What is stored is the parsed payload, so what the owner sees in the change
 // line is what applies.
-import { AutomationSpec } from '@silas/sdk'
+import { AutomationSpec, EventId, MAX_NAME_LENGTH, QUALIFIED_NAME } from '@silas/sdk'
 import { z } from 'zod'
 import { MAX_RULE_LEN, oneLine } from '../assistant/settings.ts'
 import { OWNER_SLUG } from '../automations/engine.ts'
+import { HHMM } from '../nudges/lock-rules.ts'
 
-/** The kinds v1 has; the table is open for `memory`, `goal` and `nudge` (v1.1). */
-export const PROPOSAL_KINDS = ['automation', 'rule'] as const
+/** The kinds v1 has, and `nudge` (ADR-0037); the table is open for `memory` and `goal`. */
+export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
+
+/**
+ * A lock rule (ADR-0037 decision 1): a lock nudge, the time its goal moves to and the room it
+ * locks (an id from the lights portal's rooms, never a name). Nothing else.
+ */
+export const NudgePayload = z.strictObject({
+  nudge: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
+  time: z.string().regex(HHMM),
+  room: EventId,
+})
+export type NudgePayload = z.output<typeof NudgePayload>
 
 /** A rule: one line, cleaned as the rules store cleans it, so the stored text is what applies. */
 export const RulePayload = z.strictObject({

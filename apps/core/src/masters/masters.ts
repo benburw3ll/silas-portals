@@ -21,7 +21,7 @@ import {
   type PortalMaster,
   type PortalStatus,
 } from '@silas/sdk'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { abortable } from '../abort.ts'
 import type { Db } from '../db/client.ts'
@@ -291,66 +291,97 @@ export class MasterStore {
     }
   }
 
-  /** Checks a change against the plugin's master and actions, then saves it. */
-  async update(plugin: PluginDef, patch: MasterPatch, at = new Date()): Promise<MasterValues> {
-    if (this.#db === null) throw new Error('masters are not stored in this core')
+  /**
+   * Checks a change against the plugin's master and actions, then saves it. The row is read,
+   * changed and written in one transaction, so the change lands on the values as they are then
+   * (never a copy read earlier), and a change that doesn't fit writes nothing (ADR-0037).
+   */
+  update(plugin: PluginDef, patch: MasterPatch, at = new Date()): Promise<MasterValues> {
+    return Promise.resolve().then(() => this.#update(plugin, patch, at))
+  }
+
+  #update(plugin: PluginDef, patch: MasterPatch, at: Date): MasterValues {
+    const db = this.#db
+    if (db === null) throw new Error('masters are not stored in this core')
     const master = plugin.manifest.master
     if (master === undefined) throw new MasterSettingError(`"${plugin.manifest.id}" has no master`)
-    await this.refresh()
     const id = plugin.manifest.id
-    const next = structuredClone(this.values(id))
-    const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
-    for (const [field, value] of Object.entries(patch.wants ?? {})) {
-      const schema = shape[field]
-      if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
-      if (!schema.safeParse(value).success) {
-        throw new MasterSettingError(`"${field}" doesn't take ${JSON.stringify(value)}`)
-      }
-      next.wants = without(next.wants, field)
-      if (value !== null) next.wants[field] = value
-    }
-    const actions = new Set(plugin.actions.filter(hasMay).map((a) => a.contract.name))
-    for (const [action, level] of Object.entries(patch.may ?? {})) {
-      if (!actions.has(action))
-        throw new MasterSettingError(
-          `"${action}" isn't one of its tools or the writes an automation may call`,
-        )
-      next.may = without(next.may, action)
-      if (level !== null) next.may[action] = level
-    }
-    const nudges = new Map((master.nudges ?? []).map((n) => [n.name, n]))
-    for (const [name, change] of Object.entries(patch.nudges ?? {})) {
-      const nudge = nudges.get(name)
-      if (nudge === undefined) throw new MasterSettingError(`"${name}" isn't one of its nudges`)
-      if (change.lock !== undefined && (isCheckIn(nudge) || !hasLockStep(nudge))) {
-        throw new MasterSettingError(`"${name}" has no lock step`)
-      }
-      if (change.saying !== undefined && (isCheckIn(nudge) || !hasVoiceStep(nudge))) {
-        throw new MasterSettingError(`"${name}" has no voice step`)
-      }
-      const was = next.nudges[name] ?? nudgeOff()
-      next.nudges[name] = {
-        on: change.on ?? was.on,
-        share: change.share === undefined ? was.share : change.share,
-        lock: {
-          on: change.lock?.on ?? was.lock.on,
-          room: change.lock?.room === undefined ? was.lock.room : change.lock.room,
-        },
-        saying: change.saying === undefined ? was.saying : change.saying,
-      }
-    }
-    if (patch.memory !== undefined) next.memory = patch.memory
-    const updatedAt = at.toISOString()
-    await this.#db.orm
-      .insert(settings)
-      .values({ owner: OWNER, key: id, value: next, updatedAt })
-      .onConflictDoUpdate({
-        target: [settings.owner, settings.key],
-        set: { value: next, updatedAt },
-      })
+    const next = db.orm.transaction(
+      (tx) => {
+        const [row] = tx
+          .select({ value: settings.value })
+          .from(settings)
+          .where(and(eq(settings.owner, OWNER), eq(settings.key, id)))
+          .all()
+        const now = row === undefined ? noValues() : cleanValues(row.value)
+        const changed = patched(plugin, master, now, patch)
+        const updatedAt = at.toISOString()
+        tx.insert(settings)
+          .values({ owner: OWNER, key: id, value: changed, updatedAt })
+          .onConflictDoUpdate({
+            target: [settings.owner, settings.key],
+            set: { value: changed, updatedAt },
+          })
+          .run()
+        return changed
+      },
+      { behavior: 'immediate' },
+    )
     this.#values.set(id, next)
     return next
   }
+}
+
+/** `values` with `patch` applied, or a MasterSettingError naming what doesn't fit. */
+function patched(
+  plugin: PluginDef,
+  master: PortalMaster,
+  values: MasterValues,
+  patch: MasterPatch,
+): MasterValues {
+  const next = structuredClone(values)
+  const shape = (master.wants?.shape ?? {}) as Record<string, z.ZodType>
+  for (const [field, value] of Object.entries(patch.wants ?? {})) {
+    const schema = shape[field]
+    if (schema === undefined) throw new MasterSettingError(`"${field}" isn't one of its wants`)
+    if (!schema.safeParse(value).success) {
+      throw new MasterSettingError(`"${field}" doesn't take ${JSON.stringify(value)}`)
+    }
+    next.wants = without(next.wants, field)
+    if (value !== null) next.wants[field] = value
+  }
+  const actions = new Set(plugin.actions.filter(hasMay).map((a) => a.contract.name))
+  for (const [action, level] of Object.entries(patch.may ?? {})) {
+    if (!actions.has(action))
+      throw new MasterSettingError(
+        `"${action}" isn't one of its tools or the writes an automation may call`,
+      )
+    next.may = without(next.may, action)
+    if (level !== null) next.may[action] = level
+  }
+  const nudges = new Map((master.nudges ?? []).map((n) => [n.name, n]))
+  for (const [name, change] of Object.entries(patch.nudges ?? {})) {
+    const nudge = nudges.get(name)
+    if (nudge === undefined) throw new MasterSettingError(`"${name}" isn't one of its nudges`)
+    if (change.lock !== undefined && (isCheckIn(nudge) || !hasLockStep(nudge))) {
+      throw new MasterSettingError(`"${name}" has no lock step`)
+    }
+    if (change.saying !== undefined && (isCheckIn(nudge) || !hasVoiceStep(nudge))) {
+      throw new MasterSettingError(`"${name}" has no voice step`)
+    }
+    const was = next.nudges[name] ?? nudgeOff()
+    next.nudges[name] = {
+      on: change.on ?? was.on,
+      share: change.share === undefined ? was.share : change.share,
+      lock: {
+        on: change.lock?.on ?? was.lock.on,
+        room: change.lock?.room === undefined ? was.lock.room : change.lock.room,
+      },
+      saying: change.saying === undefined ? was.saying : change.saying,
+    }
+  }
+  if (patch.memory !== undefined) next.memory = patch.memory
+  return next
 }
 
 /** A copy of a record without one key. */

@@ -1,0 +1,131 @@
+// The `nudge` proposal (ADR-0037 decision 1, conditions 6 and 7): taken only from a portal on the
+// allow-list; on Approve it writes the goal's time, the nudge's switch and its lock's switch and
+// room in one masters write, or fails plainly and writes nothing. Synthetic portals only.
+import type { PluginDef } from '@silas/sdk'
+import { describe, expect, it } from 'vitest'
+import type { QuietHours } from '../src/alerts/delivery.ts'
+import { openDatabase } from '../src/db/client.ts'
+import { migrate } from '../src/db/migrate.ts'
+import { CORE_MIGRATIONS } from '../src/db/sources.ts'
+import { MasterStore } from '../src/masters/masters.ts'
+import { nudgeKind } from '../src/proposals/appliers.ts'
+import { ProposalService, type ProposeInput } from '../src/proposals/service.ts'
+import { ProposalStore } from '../src/proposals/store.ts'
+import { changeLine } from '../src/proposals/words.ts'
+import { goal, LOCK_NUDGE, PLAIN_NUDGE } from './lock-fixture.ts'
+import { silentLogger } from './helpers.ts'
+
+async function setup() {
+  const db = openDatabase(':memory:')
+  await migrate(db.sqlite, [CORE_MIGRATIONS])
+  const masters = await MasterStore.open(db)
+  const world = {
+    plugins: [goal] as PluginDef[],
+    rooms: ['7'] as string[] | null,
+    quiet: { start: '22:00', end: '07:00' } as QuietHours | null,
+  }
+  const proposals = new ProposalService({
+    store: new ProposalStore(db),
+    log: silentLogger(),
+    timeZone: () => 'UTC',
+  })
+  proposals.register(
+    'nudge',
+    nudgeKind({
+      plugins: () => world.plugins,
+      masters,
+      quietHours: () => Promise.resolve(world.quiet),
+      rooms: () => Promise.resolve(world.rooms),
+    }),
+  )
+  const propose = (payload: object, from = 'portal:red-light') =>
+    proposals.propose(
+      {
+        kind: 'nudge',
+        portal: from.replace('portal:', ''),
+        from,
+        title: 'Example Goal by 10:00, or the Example Room turns red',
+        why: 'The owner typed it.',
+        payload,
+      } satisfies ProposeInput,
+      'portal',
+    )
+  return { db, masters, world, proposals, propose }
+}
+
+const rule = { nudge: LOCK_NUDGE, time: '10:00', room: '7' }
+
+describe('a nudge proposal', () => {
+  it('applies the four values on Approve, in one write', async () => {
+    const t = await setup()
+    const row = await t.propose(rule)
+    expect(changeLine('nudge', rule)).toBe(
+      `Switch on ${LOCK_NUDGE} at 10:00, with its lock on the lights portal's room "7"`,
+    )
+    const after = await t.proposals.approve(row.id, 'hub')
+    expect(after).toMatchObject({ state: 'approved' })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toMatchObject({
+      wants: { doneBy: '10:00' },
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
+    })
+    t.db.close()
+  })
+
+  it('is taken only from a portal on the allow-list, never from Silas or another portal', async () => {
+    const t = await setup()
+    for (const from of ['silas', 'portal:zorbulon', 'portal:red-lightx']) {
+      await expect(t.propose(rule, from)).rejects.toMatchObject({ code: 'invalid_proposal' })
+    }
+    // A strict payload: nothing more than the three values.
+    await expect(t.propose({ ...rule, on: false })).rejects.toMatchObject({
+      code: 'invalid_proposal',
+    })
+    t.db.close()
+  })
+
+  it('fails plainly and writes nothing when the nudge, its lock, its portal or the room is gone', async () => {
+    const t = await setup()
+    const cases: [string, () => void, object][] = [
+      ['room', () => (t.world.rooms = ['8']), rule],
+      ['lights', () => (t.world.rooms = null), rule],
+      ['portal', () => (t.world.plugins = []), rule],
+      ['lock', () => undefined, { ...rule, nudge: PLAIN_NUDGE }],
+      ['quiet', () => undefined, { ...rule, time: '23:30' }],
+      ['own quiet', () => undefined, { ...rule, time: '12:15' }],
+    ]
+    for (const [what, change, payload] of cases) {
+      t.world.plugins = [goal]
+      t.world.rooms = ['7']
+      const row = await t.propose(payload)
+      change()
+      const after = await t.proposals.approve(row.id, 'hub')
+      expect(after.state, what).toBe('failed')
+      expect(after.reason, what).toMatch(/\w/)
+      await t.masters.refresh()
+      expect(t.masters.values('zorbgoal'), what).toEqual({
+        wants: {},
+        may: {},
+        nudges: {},
+        memory: null,
+      })
+    }
+    t.db.close()
+  })
+
+  it('writes onto the values as they are when approved, keeping the rest', async () => {
+    const t = await setup()
+    const row = await t.propose(rule)
+    // The owner set a share after it was proposed: the apply keeps it.
+    await t.masters.update(goal, { nudges: { [LOCK_NUDGE]: { share: 0.5 } } })
+    await t.proposals.approve(row.id, 'hub')
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]).toEqual({
+      on: true,
+      share: 0.5,
+      lock: { on: true, room: '7' },
+      saying: null,
+    })
+    t.db.close()
+  })
+})
