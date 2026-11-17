@@ -84,6 +84,7 @@ function fakeCore(failing: string | null = null) {
       dock: { monitor: 'primary', edge: 'right', gap: 0 },
       monitors: null,
       defaultClusters: { 'zorb-jar': 'mind' },
+      compact: { default: 'off', widgets: {} },
     },
     '/v1/portals/status': {
       portals: [
@@ -138,6 +139,10 @@ function fakeCore(failing: string | null = null) {
     if (path === failing) return Promise.resolve(json({ error: 'boom', message: 'It broke.' }, 409))
     if (method === 'PATCH' && path.startsWith('/v1/masters/')) {
       return Promise.resolve(json(master('zorb-lamp', 'Example Lamp')))
+    }
+    if (method === 'PATCH' && path.startsWith('/v1/layout/zorb-lamp/')) {
+      const compact = { default: 'off', widgets: {} }
+      return Promise.resolve(json(path.endsWith('/cluster') ? { cluster: 'body' } : { compact }))
     }
     if (method === 'GET' && path in routes) return Promise.resolve(json(routes[path]))
     return Promise.resolve(json({ error: 'not_found' }, 404))
@@ -227,6 +232,23 @@ describe('a portal’s page', () => {
           path: '/v1/masters/zorb-lamp',
           body: { nudges: { 'zorb-lamp.checkin': { on: true } } },
         },
+      ])
+    })
+  })
+
+  it('sets the widget’s cluster and compact choice with today’s layout PATCHes', async () => {
+    const core = show()
+    const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
+    fireEvent.change(await desk.findByRole('combobox'), { target: { value: 'mind' } })
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+    })
+    const group = desk.getByRole('group', { name: 'Compact for Example Lamp' })
+    fireEvent.click(within(group).getByRole('button', { name: 'Off' }))
+    await waitFor(() => {
+      expect(core.calls.filter((c) => c.method === 'PATCH')).toEqual([
+        { method: 'PATCH', path: '/v1/layout/zorb-lamp/cluster', body: { cluster: 'mind' } },
+        { method: 'PATCH', path: '/v1/layout/zorb-lamp/compact', body: { compact: 'off' } },
       ])
     })
   })

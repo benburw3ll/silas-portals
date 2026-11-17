@@ -265,8 +265,7 @@ describe('the Silas page', () => {
       'Limits and model',
       'Telegram',
       'Alerts',
-      'Nudges',
-      'Portal masters',
+      'Nudges, for every portal',
       'Days',
       'Exact prompt',
       'Try it',
@@ -338,7 +337,6 @@ describe('the Assistant tab', () => {
     )
     expect(screen.getByText('taught in a chat')).toBeTruthy()
     expect(screen.getByText("Sam won't name the portal.")).toBeTruthy()
-    expect(await screen.findByText('experimental: It uses an unofficial API.')).toBeTruthy()
     const bot = await screen.findByText('Core’s bot')
     expect(bot.nextElementSibling?.textContent).toBe('Off')
   })
@@ -369,22 +367,6 @@ describe('the Assistant tab', () => {
     ])
     expect(prompt().textContent).toContain('- Keep it very short.')
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).toBeNull()
-  })
-
-  it('sets a portal tool to Never in the masters card, saving at once', async () => {
-    const core = show()
-    const lights = await screen.findByRole('group', { name: 'Lights' })
-    // Its state (#206): the step to take while it needs setup.
-    expect(
-      await within(lights).findByText(/Needs setup: Store the bridge with `cli secrets set/),
-    ).toBeTruthy()
-    const set = await within(lights).findByLabelText('lights.set')
-    expect((set as HTMLSelectElement).value).toBe('ask')
-    fireEvent.change(set, { target: { value: 'never' } })
-    await waitFor(() => {
-      expect(core.masterPatches).toEqual([{ may: { 'lights.set': 'never' } }])
-    })
-    expect(core.patches).toEqual([])
   })
 
   it('renames the assistant, picks its tone and gives it a voice on one line', async () => {

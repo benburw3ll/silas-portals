@@ -90,8 +90,8 @@ afterEach(() => {
   cleanup()
 })
 
-describe('the Desktop page, compact widgets', () => {
-  it('shows and saves the default and a widget’s override', async () => {
+describe('the Desktop page, widget windows', () => {
+  it('shows and saves whether widgets are compact by default; a widget’s own choice is not here', async () => {
     const core = fakeCore()
     render(
       <CoreProvider client={core.client}>
@@ -100,29 +100,12 @@ describe('the Desktop page, compact widgets', () => {
     )
     const toggle = await screen.findByRole('switch', { name: 'Compact by default' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
-    const group = screen.getByRole('group', { name: 'Compact for Example Portal' })
-    expect(
-      within(group).getByRole('button', { name: 'Default' }).getAttribute('aria-pressed'),
-    ).toBe('true')
-
-    fireEvent.click(within(group).getByRole('button', { name: 'Off' }))
-    await waitFor(() => {
-      expect(within(group).getByRole('button', { name: 'Off' }).getAttribute('aria-pressed')).toBe(
-        'true',
-      )
-    })
+    expect(screen.queryByRole('group', { name: 'Compact for Example Portal' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Desktop clusters' })).toBeNull()
     fireEvent.click(toggle)
     await waitFor(() => {
-      expect(
-        screen.getByRole('switch', { name: 'Compact by default' }).getAttribute('aria-checked'),
-      ).toBe('false')
-    })
-    fireEvent.click(within(group).getByRole('button', { name: 'Default' }))
-    await waitFor(() => {
       expect(core.calls.filter((c) => c.method === 'PATCH').map((c) => [c.path, c.body])).toEqual([
-        ['/v1/layout/zorbulon/compact', { compact: 'off' }],
         ['/v1/layout/compact', { default: 'off' }],
-        ['/v1/layout/zorbulon/compact', { compact: null }],
       ])
     })
   })

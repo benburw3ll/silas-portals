@@ -18,16 +18,12 @@ import {
   COACH_TONES,
   coreKey,
   DailyView,
-  MastersView,
-  MasterView,
-  PortalStates,
   QUIET_MODES,
   TelegramPair,
   TelegramView,
   useCoreGet,
   type AssistantSettings,
   type CoachTone,
-  type PortalStatus,
   type QuietMode,
 } from './api.ts'
 import styles from './Hub.module.css'
@@ -96,7 +92,6 @@ export function SilasPage() {
           <AlertsCard />
           <NudgesCard />
           <QuietCheckCard />
-          <MastersCard />
           <DaysCard />
           <PromptCard view={view.data} dirty={dirty} />
           <TryCard />
@@ -717,20 +712,6 @@ function AlertsCard() {
   )
 }
 
-const MASTERS = '/v1/masters'
-const PORTAL_STATES = '/v1/portals/status'
-
-/** A portal's state (#206) under its name: ready, or what to set up, or why it fails. */
-function PortalState({ status }: { status: PortalStatus | undefined }) {
-  if (status === undefined) return null
-  if (status.state === 'ready') return <span className={styles.badge}>ready</span>
-  return status.state === 'needs-setup' ? (
-    <p className={styles.setup}>Needs setup: {status.step}</p>
-  ) : (
-    <p className={styles.error}>Not working: {status.cause}</p>
-  )
-}
-
 /** The weekday of a day key, short: "Tue". */
 const weekday = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
@@ -779,125 +760,6 @@ function DaysCard() {
         <p className={styles.muted}>
           Days before the summary started aren’t built. <code>cli daily backfill</code> builds them
           from the portals’ own data.
-        </p>
-      )}
-    </Card>
-  )
-}
-
-/**
- * Portal masters (ADR-0025): for each portal, its state (#206), the owner's goals, what Silas may
- * do with each of its actions, its check-ins and its memory switch. A change saves at once, as
- * `cli masters` does. Only the owner sets these: a write is never Auto until they say so.
- */
-function MastersCard() {
-  const client = useCore()
-  const queryClient = useQueryClient()
-  const masters = useCoreGet(MASTERS, MastersView)
-  const states = useCoreGet(PORTAL_STATES, PortalStates, { refetchMs: 30_000 })
-  const stateOf = (id: string) => states.data?.portals.find((p) => p.id === id)?.status
-  const save = useMutation<MasterView, CoreError, { id: string; body: object }>({
-    mutationFn: ({ id, body }) =>
-      client.request('PATCH', `${MASTERS}/${encodeURIComponent(id)}`, MasterView, { body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: coreKey(MASTERS) }),
-  })
-  return (
-    <Card title="Portal masters" accent="good">
-      <p className={styles.muted}>
-        What Silas may do with each portal’s tools: Auto runs; Ask runs when you ask for it and
-        waits for your OK when Silas starts a turn itself; Never is never offered.
-      </p>
-      {masters.error !== null && <p className={styles.error}>{masters.error.message}</p>}
-      {masters.data?.masters.map((m) => (
-        <div key={m.id} className={styles.group} role="group" aria-label={m.name}>
-          <div className={styles.groupHead}>
-            <b>{m.name}</b>
-            {stateOf(m.id)?.state === 'ready' && <PortalState status={stateOf(m.id)} />}
-          </div>
-          {stateOf(m.id)?.state !== 'ready' && <PortalState status={stateOf(m.id)} />}
-          {m.experimental !== undefined && (
-            <p className={styles.experimental}>experimental: {m.experimental}</p>
-          )}
-          {m.wants.map((w) =>
-            w.kind === 'switch' ? (
-              <label key={w.field} className={styles.line}>
-                <Toggle
-                  checked={w.value === true}
-                  label={w.describe}
-                  disabled={save.isPending}
-                  onChange={(v) => {
-                    save.mutate({ id: m.id, body: { wants: { [w.field]: v } } })
-                  }}
-                />
-                {w.describe}
-              </label>
-            ) : (
-              <label key={w.field} className={styles.field}>
-                {w.describe}
-                <input
-                  defaultValue={
-                    typeof w.value === 'number' || typeof w.value === 'string'
-                      ? String(w.value)
-                      : ''
-                  }
-                  placeholder={w.options?.join(' / ') ?? 'no goal'}
-                  disabled={save.isPending}
-                  onBlur={(e) => {
-                    const raw = e.currentTarget.value.trim()
-                    const value = raw === '' ? null : w.kind === 'number' ? Number(raw) : raw
-                    if (value !== w.value) {
-                      save.mutate({ id: m.id, body: { wants: { [w.field]: value } } })
-                    }
-                  }}
-                />
-              </label>
-            ),
-          )}
-          {m.may.map((a) => (
-            <label key={a.action} className={styles.field}>
-              {a.action}
-              <select
-                value={a.may}
-                disabled={save.isPending}
-                onChange={(e) => {
-                  save.mutate({ id: m.id, body: { may: { [a.action]: e.currentTarget.value } } })
-                }}
-              >
-                <option value="auto">Auto</option>
-                <option value="ask">Ask</option>
-                <option value="never">Never</option>
-              </select>
-            </label>
-          ))}
-          {m.nudges.map((n) => (
-            <label key={n.name} className={styles.line}>
-              <Toggle
-                checked={n.on}
-                label={n.title}
-                disabled={save.isPending}
-                onChange={(on) => {
-                  save.mutate({ id: m.id, body: { nudges: { [n.name]: { on } } } })
-                }}
-              />
-              {n.title}
-            </label>
-          ))}
-          <label className={styles.line}>
-            <Toggle
-              checked={m.memory}
-              label={`Remember things about ${m.name}`}
-              disabled={save.isPending}
-              onChange={(on) => {
-                save.mutate({ id: m.id, body: { memory: on } })
-              }}
-            />
-            Memory
-          </label>
-        </div>
-      ))}
-      {save.error !== null && (
-        <p className={styles.error} role="alert">
-          Not saved: {save.error.message}
         </p>
       )}
     </Card>
