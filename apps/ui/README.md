@@ -3,10 +3,11 @@
 The Silas Portals web UI. Core serves its build (`apps/core/src/http/ui.ts`) and the desktop shell's windows load it from there (#204, ADR-0027), so a change here installs with core, with no Rust build:
 
 - **`hub.html`:** the hub window: a rail of its pages on the left (docs/design/v1-screens.md, section 7), each page on a hash route:
-  - `#/portals`: each portal's switch (`#/portals/<id>` lands here too until a portal has its own page);
-  - `#/desktop`: the mode, the gate, the belt, the glance slots, the dock, the clusters and compact widgets;
+  - `#/portals`: every portal on shelves by cluster, with its switch, a filter and (from twelve portals) a search;
+  - `#/portals/<id>`: a portal's own page: its goals, nudges, automations, what Silas may do, slot views, and its widget's cluster, compact choice and belt place;
+  - `#/desktop`: the mode, the gate, the belt, the glance slots, the dock, and whether widgets are compact by default;
   - `#/automations`: the inbox of proposals, then every automation by cluster and portal and the owner's own, with its switch, params, dry run and run history (#159);
-  - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, nudges, the exact prompt and a "Try it" box (real AI calls through core);
+  - `#/silas`: Silas (ADR-0011): its rules, limits and model, Telegram's state, alerts, the nudge settings for every portal, a portal gone quiet, the days, the exact prompt and a "Try it" box (real AI calls through core);
   - `#/usage`: AI spend against the caps;
   - `#/settings`: the owner profile and the hotkeys, with Connections still a stub;
   - `#/system`: the plugins and scheduled jobs core has loaded, and findings;
