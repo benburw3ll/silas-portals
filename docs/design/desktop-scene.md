@@ -36,7 +36,7 @@ Fixed on 2026-11-08. An issue that finds one of these impossible parks with the 
 2. **The gate keeps its footprint.** Idle, it is the size the owner drew: about two fifths of the screen, roughly 600 to 650 logical px across on the owner's monitors (the exact number is measured against the drawing in #385), never larger. For a body inside it, it may grow a little, and keeps its form and its bottom-left anchor. A gate that doubles in size was rejected, and the designer's 432 px gate was too small (the owner, 2026-11-08). (Changed by the owner, 2026-11-14: a separate rectangle, the hub screen, is now where the hub's pages open; on 2026-11-08 a separate full-size dashboard rectangle had been rejected. ADR-0031.) (Changed by the owner, 2026-11-16: the gate is to be much bigger and more useful, and its shape is free; "never larger" no longer holds. The new gate is the tower door, section 15; the gate as it was stays one setting away as the `classic` style.)
 3. **Orbs, not windows.** Portals show as recognisable orbs. As portals multiply they never become more overlapping windows; the whole set is organised through the gate.
 4. **Some things show without hover.** A fixed set of glance slots shows information at a glance. The owner picks which portal views fill them. A new portal never takes a slot by itself.
-5. **One in focus.** One portal's detail comes forward at a time, and it never covers a persistent view.
+5. **One in focus.** One portal's detail comes forward at a time, and it never covers a persistent view. (Proposed, section 16, waiting for the owner's yes: several slots may hang a medium view of their projection at once; one body at a time stands.)
 6. **The hub through the gate.** Every function the hub's pages have today stays reachable through the gate, as one composition with the orbs and the slots. The hub is the only place the owner changes some settings, so nothing is lost to gain the look. (Changed by the owner, 2026-11-14: the pages open on the hub screen beside the gate, not inside it; on 2026-11-08 they opened inside the ring, the drawing's right half. ADR-0031.)
 7. **The mood:** blackened iron, aged brass, gothic tower architecture, violet energy, controlled ember-red branching circuits, switches, relays and truth-table machinery, and a small, busy Silas at AND/OR/IF-THEN mechanisms. Wicked, clever and playful; not horror. The owner's rendered concepts are the artwork, not a reference: the scene wears layers cut from them (the owner, 2026-11-09).
 8. **A redesign, planned first.** Nothing replaces the v1 implementation silently, and nothing is built before the decision issues below are done.
@@ -192,6 +192,7 @@ The milestone's "done when", scenario by scenario. The last issue of O12 checks 
 | #472  | sections 4 and 5: the focus view's fourth place, a portal's body under its slot                                     |
 | #473  | section 5: the card shape, a portal's own page in a slot (ADR-0032)                                                 |
 | #580  | sections 3 (decision 2), 2, 4 and 15: the gate as a tower door, its prototype and the `door` and `classic` styles   |
+| #583  | sections 3 (decision 5), 5 and 16: a medium size for each slot, Proposed, with its prototype and placement rule     |
 
 ## 15. The gate as a tower door
 
@@ -220,3 +221,64 @@ The milestone's "done when", scenario by scenario. The last issue of O12 checks 
 1. A straight iron and brass door jamb, ember studs, violet lightning on its inner edge, transparent background.
 2. A brass and iron shelf rail with round empty sockets, tileable.
 3. A gothic workshop interior through a doorway, violet haze, lanterns, no figure, no text.
+
+## 16. A medium size for each slot (Proposed)
+
+**Status: Proposed** (2026-11-17, #583), from the owner's findings of 2026-11-16, note 3. Nothing here is built, and the real scene is unchanged. The owner's yes turns it into build issues; until then sections 3 to 5 stand as written. The prototype is the mockup.
+
+**Why.** A slot is one line, or, through its chevron, the portal's full body in the one focus window (#472): nothing in between, and one at a time. A medium size that grows in place would let the owner read several portals at once without opening full bodies.
+
+**The proposal.**
+
+- **Two sizes for a slot.** The chevron unfolds a **medium view** under its own slot and folds it again: a plate as wide as the slot, hung 20 px under it (the slot frame's 12 and 8 more, as a body under its slot has), 288 px tall on the landscape monitor and 344 on the portrait one. One footprint per monitor, whatever the view or its state.
+- **Several at once.** Any set of slots may be unfolded together. Nothing closes another.
+- **The rail does not change.** Opening or folding a medium view moves and resizes no slot: the one-line glance stays above its plate.
+- **The same projection, larger.** A medium view is the slot's own view drawn bigger, from the payload core already serves for it: nothing in it runs a portal's code, and it carries no button of the portal's.
+
+  | Shape   | At medium size                                                         | Drawn from today's payload                 | Needs a field that does not exist yet |
+  | ------- | ---------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------- |
+  | `still` | The picture at the plate's width, its caption, state word and time     | All of it (the time is the answer's)       | Nothing                               |
+  | `graph` | The value and its change, the curve on its axis, three values under it | The value, the change, the curve, the axis | The three values: `stats`             |
+  | `due`   | The item with its time on a badge, then the next three                 | The item, its time and its state word      | The next three: `next`                |
+  | `line`  | The line, larger, over up to four of the portal's compact values       | The line and its tone                      | The compact values: `values`          |
+  | `card`  | No medium size (below)                                                 | Nothing                                    | Nothing                               |
+
+  The graph's axis is the points' own lowest, middle and highest value, and their first and last day.
+
+- **The full body is one click further.** The plate's header has one control, "Open", which asks the shell for the portal's body exactly as the chevron does today (#472). The body opens under the row of plates (8 px under the lowest open one), by #472's rule otherwise. One body at a time, as today.
+- **States.** A view that is not ready shows its plain words at the same footprint ("Offline", and that the last state is not shown as current), never a stale picture or curve. An urgent event's one link stays in the slot.
+- **The look.** A plate is the door's material: blackened iron in a brass edge with a rivet in each corner, a brass bar along its top, hung from the slot on two brass chains, with a faint violet light inside. The still, the curve and the words are drawn plain, with nothing over them (section 11). It unfolds in 160 ms, and not at all under reduced motion.
+
+**Where the room comes from.** The rule is one pure function, `placeMedium` in `apps/ui/src/prototype/slots-medium/geometry.ts`, with its test beside it; the numbers are its numbers, in logical px, on the owner's two monitors with the door at full size.
+
+- **A plate takes the room of its own column:** from 20 px under its slot down to its height, or less where something is in the way: 24 px above the gate (the door's crown, jambs and shelf), 24 px inside the work area, and the line that leaves the hub screen 600 px of height. A column with less than 200 px has no medium size, and its chevron opens the body as today.
+- **The hub screen starts under the lowest open plate,** 24 px clear, and keeps its width and its bottom edge. With all three slots unfolded it is 1440 by 704 on the landscape monitor (960 tall with every slot folded) and 1392 by 780 on the portrait one: never under ADR-0031's 960 by 600.
+- **On the landscape monitor the rail moves beside the door.** Where the shell puts the rail today (from 48, 40) the door's crown stands 60 px under it, so no slot there has room for a plate (the test proves it). The proposal starts the rail at the hub screen's left edge instead (840, 40; the slots keep their size, top and order), where the column under each slot is free down to the hub screen. On the portrait monitor the hub screen is above the door and the rail stays where it is. In the `classic` style the rail stays too: on the landscape monitor the prototype's ring and its orbs leave the full 288 px under it (tested, not drawn).
+- **Nothing overlaps.** For every set of open slots, on both monitors, with 6, 9 and 12 orbs: no plate meets another plate, a slot, the gate or the hub screen, and each is inside the work area.
+
+**What it changes in "one in focus".** Decision 5 of section 3 said one portal's detail at a time. Under this proposal that holds for **bodies**: there is still one focus window at most, the one place a portal's own code runs in the scene (ADR-0030, decision 2, unchanged). What becomes several is **projections**: the scene page draws each plate itself, under its read-only `scene` token, from the glance routes it reads today (ADR-0030, decisions 1 and 4, unchanged). No window and no renderer is added; the window region gains one rect per open plate. Which slots are unfolded is the shell's state, asked for by the scene page through one new scene command that names a slot and nothing else: a fourth command in the scene's capability, so ADR-0030's decision 5 ("three commands") would be amended by one. The first build forgets the set on a restart, as it forgets the focus (section 8); keeping it would be a write to core from a shell command, which is ADR-0035's kind of step and is left to that decision. If the owner says yes, the build issue adds a line to ADR-0030's status (its decision 5, by that one command) and changes the wording of this page's decision 5 in section 3.
+
+**A `card` slot has no medium size.** A card is the portal's own page in a window of its own (ADR-0032), so a card at medium size would be a portal's code in a medium slot, which this proposal rules out. The other way, hanging a projection of another of the portal's views under the card, was not taken: one slot would show two views of one portal, the owner would have to pick the second, and the scene page cannot draw a control on a card (an owned window is above its owner), so the slot window's one command would have to change. A card is already the richer choice for its slot, and its own control keeps opening the body. An owner who wants the medium projection picks a projection for that slot.
+
+**Why this does not decide the board.** ADR-0035 (Proposed) is about every portal's **full body**, each running its own code in its own window, in a third layout mode with no slots. A medium view is a projection in `scene` mode: it adds nothing to `board` mode and takes nothing from it, and it is not an answer to the board's question, which stays the owner's look at `prototype.html?board`. The two can be compared side by side; neither depends on the other.
+
+**A later step, not part of this proposal: three optional payload fields** (`packages/sdk/src/glance.ts`), each bounded like the fields beside it, filled by a portal's `glance` hook from its own data:
+
+- `line.values`: up to four pairs of a label and a value, in the portal's words.
+- `graph.stats`: up to three such pairs (the lowest, the highest, an average: the portal words and rounds them, so units stay right).
+- `due.next`: up to three more items, each a title, a time and a state word.
+
+A `still` needs nothing new. Until a portal fills its field, a `graph` draws its value, change, curve and axis without the three values, and a `line` or `due` view has no medium size, since it would only repeat the slot in larger type: its chevron opens the body as today. So the first build is useful for stills and graphs with no portal changed.
+
+**The prototype** is dev only (never a build input, `apps/ui/src/prototype/build.test.ts`): `prototype.html?slots=medium#frame=landscape&medium=0,2`, drawn on the tower door with synthetic portals. `medium` lists the open slots (the chevrons toggle it); `views=still,graph,due` picks a shape for each slot (`line` and `card` too); `fields=today` draws only what today's payloads carry; `hub=1` shows the hub screen's place; `body=<slot>` is a stand-in for the body a plate's "Open" asks for; `rail=today` puts the rail where the shell has it now; the door's own keys (`frame`, `belt`, `state`, `guides`, `shot`) work as in section 15. It needed no portal's code in a slot: every plate is drawn from payload fields.
+
+**The captures** (page captures, kept with the run's files, not in the repo), each for `landscape` and `portrait`: `583-medium-<frame>-none.png`, `-one.png` and `-three.png`; and beside them `-three-hub.png` and `-none-hub.png` (the hub screen's place), `-three-body.png` (the body a plate's "Open" asks for, under the plates), `-line-card.png` (a line, a card slot with no medium size, a due item), `-today-fields.png` (what today's payloads draw), `-offline.png`, and `583-medium-landscape-rail-today.png` (no room where the rail is today).
+
+**Open, for the owner's yes:**
+
+1. The chevron would unfold the medium view, and the body would be one click further than today.
+2. The rail beside the door on the landscape monitor. The other way to make room there is a smaller door (at its smallest size, 0.8, the crown stands 260 px under today's rail: room for plates of 216 px).
+3. The plate's height (288 and 344), which is what the hub screen gives up while a slot above it is unfolded.
+4. Whether the unfolded set should come back after a restart.
+
+**Still to build, on a yes:** the shell's rail and plate rects, the region, the one scene command and the hub screen's top as an input of its own (today `place_door` derives one `top` from the rail's bottom for both the door's size and the hub screen, so the plates' bottom must reach the hub screen only, or the door would shrink), with the self-test (`layout.rs`, `scene.rs`); the scene page's plates and the chevron's new job (`apps/ui/src/scene/slots/`, the renderers in `packages/ui`); then the three fields, one portal at a time.
