@@ -13,8 +13,8 @@ it('has one name, and a click on its words or the switch saves once', async () =
   let on = false
   const patches: unknown[] = []
   const fetch: typeof globalThis.fetch = (_input, init) => {
-    if (init?.method === 'PATCH') {
-      const body = JSON.parse(String(init.body)) as { on: boolean }
+    if (init?.method === 'PATCH' && typeof init.body === 'string') {
+      const body = JSON.parse(init.body) as { on: boolean }
       patches.push(body)
       on = body.on
     }
