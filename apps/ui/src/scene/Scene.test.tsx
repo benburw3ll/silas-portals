@@ -21,12 +21,17 @@ function stubMotion(reduced: boolean) {
   }))
 }
 
+/** The classic gate (these tests are its); with no shell the page draws the door (Door.test). */
 function renderScene() {
   const { client } = sceneCore()
   const shell = { focus: vi.fn(), enter: vi.fn() }
   render(
     <CoreProvider client={client} queryClient={createQueryClient()}>
-      <Scene rects={null} shell={shell} />
+      <Scene
+        rects={fallbackRects(innerWidth, innerHeight, 6)}
+        shell={shell}
+        core={{ client, still: () => Promise.resolve(null) }}
+      />
     </CoreProvider>,
   )
   return { shell }
