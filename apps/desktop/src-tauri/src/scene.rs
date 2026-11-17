@@ -31,6 +31,7 @@ use tauri::{
 };
 
 use crate::core_api::{Core, SceneSettings};
+use crate::layout::scene::door::Door;
 use crate::layout::scene::{self as geo, LRect, SceneInput, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
 use crate::log::{error, info, warn};
@@ -78,7 +79,8 @@ struct State {
     /// The self-test's gate monitor (Some(None): the primary); None: the setting's.
     gate: Option<Option<String>>,
     /// Where the scene was placed last, and on which monitor.
-    placed: Option<(Monitor, ScenePlan)>,
+    /// In the door style, the door's scale and parts too (#594).
+    placed: Option<(Monitor, ScenePlan, Option<Door>)>,
     /// The plugin whose focus view is open.
     focus: Option<String>,
     /// The open focus view was asked for from the keyboard while the scene had it, so its window
@@ -327,7 +329,7 @@ pub fn focus_place(app: &AppHandle, label: &str) -> Option<(Rect, f64)> {
     if !may_move(s.focus.as_deref(), label) {
         return None;
     }
-    let (m, plan) = s.placed.as_ref()?;
+    let (m, plan, _) = s.placed.as_ref()?;
     Some((geo::scene_physical(m, &s.place.rect(plan)), m.scale))
 }
 
@@ -339,7 +341,7 @@ pub fn focus_at(app: &AppHandle, label: &str, width: i32) -> Option<Rect> {
     if !may_move(s.focus.as_deref(), label) {
         return None;
     }
-    let (m, plan) = s.placed.as_ref()?;
+    let (m, plan, _) = s.placed.as_ref()?;
     let r = s
         .place
         .rect_for(plan, &geo::scene_work(m), f64::from(width) / m.scale);
@@ -365,7 +367,17 @@ pub fn ring_box(app: &AppHandle, label: &str) -> Option<f64> {
     if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Ring {
         return None;
     }
-    Some(geo::ring_box(&s.placed.as_ref()?.1.interior))
+    let (_, plan, door) = s.placed.as_ref()?;
+    Some(body_box(plan, door.as_ref()))
+}
+
+/// The width a body in the gate has: in the ring, the box inside its circle (RING_BOX of the
+/// inside); in the door, the doorway's body rect whole, since the door holds a rectangle (#594).
+fn body_box(plan: &ScenePlan, door: Option<&Door>) -> f64 {
+    match door {
+        Some(_) => plan.interior.width,
+        None => geo::ring_box(&plan.interior),
+    }
 }
 
 /// Claims the move of `label`'s body from the ring to the stage: true once per body, so a page
@@ -395,30 +407,64 @@ fn monitors(app: &AppHandle) -> Vec<Monitor> {
         .unwrap_or_else(win::monitors::all)
 }
 
-/// The scene for these settings on these monitors: on the gate monitor, else the primary.
-pub fn plan_for(settings: &SceneSettings, monitors: &[Monitor]) -> Option<(Monitor, ScenePlan)> {
+/// The scene for these settings on these monitors: on the gate monitor, else the primary, in the
+/// gate's style (#594).
+pub fn plan_for(
+    settings: &SceneSettings,
+    monitors: &[Monitor],
+) -> Option<(Monitor, ScenePlan, Option<Door>)> {
     let m =
         monitors[layout::monitor_or_primary(settings.gate_monitor.as_deref(), monitors)?].clone();
-    let plan = geo::place_scene(&SceneInput {
+    let (plan, door) = geo::place_gate(&SceneInput {
         work: geo::scene_work(&m),
+        style: settings.style,
         gate: settings.idle_size,
         cap: settings.entry_scale,
+        door_scale: settings.door_scale,
         slots: settings.slots,
         orbs: settings.belt.len(),
+        sockets: settings.sockets,
     });
-    Some((m, plan))
+    Some((m, plan, door))
 }
 
 fn rect(r: &LRect) -> Value {
     json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })
 }
 
+/// The door's own rects (#594, agreed with #595): what `rects()` adds as `door` in its style.
+/// `sockets` holds every socket in belt order, the empty ones too; the first `orbs` hold an orb.
+fn door_rects(d: &Door) -> Value {
+    let p = &d.parts;
+    json!({
+        "scale": d.scale,
+        "crown": rect(&p.crown),
+        "opening": rect(&p.opening),
+        "board": rect(&p.board),
+        "body": rect(&p.body),
+        "controls": { "hub": rect(&p.controls.hub), "all": rect(&p.controls.all) },
+        "shelf": rect(&p.shelf),
+        "tiers": p.tiers,
+        "sockets": p.sockets.iter().map(rect).collect::<Vec<_>>(),
+    })
+}
+
 /// What scene_rects answers and RECTS_EVENT carries: logical pixels from the scene window's
-/// top-left (its monitor's work area), the page's own CSS pixels.
+/// top-left (its monitor's work area), the page's own CSS pixels. The door style adds `style`
+/// and `door` (#594); a classic answer is exactly the keys it had before the door.
 fn rects(s: &State) -> Value {
-    let Some((_, p)) = &s.placed else {
+    let Some((_, p, door)) = &s.placed else {
         return Value::Null;
     };
+    let mut v = classic_rects(s, p);
+    if let (Some(d), Some(o)) = (door, v.as_object_mut()) {
+        o.insert("style".into(), json!("door"));
+        o.insert("door".into(), door_rects(d));
+    }
+    v
+}
+
+fn classic_rects(s: &State, p: &ScenePlan) -> Value {
     json!({
         "gate": rect(&p.gate),
         "entered": rect(&p.entered),
@@ -467,11 +513,11 @@ fn apply_now(app: &AppHandle) {
         }
         (settings, s.hub, s.focus.clone(), s.place, s.collection)
     };
-    let Some((m, plan)) = plan_for(&settings, &monitors(app)) else {
+    let Some((m, plan, door)) = plan_for(&settings, &monitors(app)) else {
         warn!("no monitor to place the scene on");
         return;
     };
-    state(app).placed = Some((m.clone(), plan.clone()));
+    state(app).placed = Some((m.clone(), plan.clone(), door.clone()));
     let Some(w) = app.get_webview_window(SCENE) else {
         return;
     };
@@ -488,7 +534,11 @@ fn apply_now(app: &AppHandle) {
     // stage needs the stage's frame; a body on the hub screen draws its own panel (#468).
     let inside = focus.is_some() && place == FocusPlace::Ring;
     let staged = focus.is_some() && place == FocusPlace::Stage;
-    let shapes = geo::scene_region(&m, &plan, inside, staged, collection);
+    // The door never grows for a body: its crown, jambs and shelf whatever is open (#594).
+    let shapes = match &door {
+        Some(d) => geo::door::door_region(&m, &plan, &d.parts, staged || collection),
+        None => geo::scene_region(&m, &plan, inside, staged, collection),
+    };
     let h = hwnd(&w);
     if on_main(app, move || region::set(h, &shapes)) != Some(true) {
         warn!("scene: could not set its window region");
@@ -499,7 +549,7 @@ fn apply_now(app: &AppHandle) {
     ));
     let f = focus.and_then(|p| app.get_webview_window(&format!("{WIDGET_PREFIX}{p}")));
     if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Ring) {
-        place_in_ring(app, f, &m, &plan);
+        place_in_ring(app, f, &m, &plan, door.is_some());
     } else if let Some(f) = f.as_ref().filter(|_| place == FocusPlace::Screen) {
         // The portal's page (#468): the screen's rect, rectangular, no region, opaque.
         let _ = AsRef::<tauri::Webview>::as_ref(f).set_background_color(Some(HUB_IRON));
@@ -601,7 +651,7 @@ fn open_now(app: &AppHandle, core: &Core, settings: SceneSettings) -> Result<(),
     if !windows::hidden(app) {
         win::subclass::show_no_activate(h);
     }
-    if let Some((m, _)) = &state(app).placed {
+    if let Some((m, _, _)) = &state(app).placed {
         info!("scene window open on monitor {}", m.key);
     }
     watch_ready(app, instance);
@@ -750,7 +800,7 @@ pub fn core_gone(app: &AppHandle) {
     close_cards(app);
     state(app).collection = false;
     let placed = state(app).placed.clone();
-    if let (Some(w), Some((m, plan))) = (app.get_webview_window(SCENE), placed) {
+    if let (Some(w), Some((m, plan, _))) = (app.get_webview_window(SCENE), placed) {
         fallback_form(app, &w, &m, &plan);
         let _ = w.reload();
     }
@@ -827,7 +877,7 @@ pub fn open_focus(
     if let (Some(p), Some(i)) = (plugin, slot) {
         let (n, portals) = {
             let s = state(app);
-            let n = s.placed.as_ref().map_or(0, |(_, plan)| plan.slots.len());
+            let n = s.placed.as_ref().map_or(0, |(_, plan, _)| plan.slots.len());
             let portals = s
                 .slot_portals
                 .clone()
@@ -924,7 +974,7 @@ pub fn set_collection(app: &AppHandle, open: bool) -> Result<(), String> {
     }
     // A work area too small for the stage squeezes its rect: the panel would be drawn outside
     // the region, where the desktop takes its clicks. Refused; the hub's Widgets page lists all.
-    let roomy = state(app).placed.as_ref().is_some_and(|(_, p)| {
+    let roomy = state(app).placed.as_ref().is_some_and(|(_, p, _)| {
         p.collection.width >= MIN_COLLECTION.0 && p.collection.height >= MIN_COLLECTION.1
     });
     if open && !roomy {
@@ -1074,9 +1124,10 @@ fn place_hub(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) 
 }
 
 /// Places a window owned by the scene on the ring's inside at the cap, shaped to its circle: a
-/// body in the ring (#436). Not on the main thread.
-fn place_in_ring(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan) {
-    place_at(app, w, geo::scene_physical(m, &plan.interior), true);
+/// body in the ring (#436). In the door, the doorway's body rect, a plain rectangle (#594). Not
+/// on the main thread.
+fn place_in_ring(app: &AppHandle, w: &WebviewWindow, m: &Monitor, plan: &ScenePlan, door: bool) {
+    place_at(app, w, geo::scene_physical(m, &plan.interior), !door);
 }
 
 /// Moves and sizes a window to `r`, with the ring's region or none.
@@ -1110,11 +1161,19 @@ fn tell_place(w: &WebviewWindow, place: FocusPlace) {
     ));
 }
 
-/// Whether the ring's box at its cap holds a regular body (#436).
+/// Whether a body opens in the gate: its box holds a regular body (#436). In the door the box is
+/// the doorway's body rect whole (`body_box`), so only a door squeezed well under its floor (a
+/// short work area) sends bodies to the stage; one measured wider than the box moves there as
+/// from the ring (#594).
 fn ring_holds_a_body(s: &State) -> bool {
     s.placed
         .as_ref()
-        .is_some_and(|(_, p)| geo::ring_box(&p.interior) >= geo::RING_BODY)
+        .is_some_and(|(_, p, door)| body_box(p, door.as_ref()) >= geo::RING_BODY)
+}
+
+/// Whether a body opens in the gate as the scene is placed now (the self-test's want).
+pub fn holds_a_body(app: &AppHandle) -> bool {
+    ring_holds_a_body(&state(app))
 }
 
 /// The focus view's own move (widget_page, #468): onto the hub screen as the portal's page, or
@@ -1514,7 +1573,20 @@ pub fn instance(app: &AppHandle) -> u64 {
 }
 
 pub fn placed(app: &AppHandle) -> Option<(Monitor, ScenePlan)> {
-    state(app).placed.clone()
+    state(app).placed.clone().map(|(m, p, _)| (m, p))
+}
+
+/// The door's scale and parts as placed now; None for the classic ring.
+pub fn door(app: &AppHandle) -> Option<Door> {
+    state(app).placed.as_ref().and_then(|(_, _, d)| d.clone())
+}
+
+/// The gate is the tower door as placed now (#594): a body in it is a rectangle in the doorway.
+pub fn is_door(app: &AppHandle) -> bool {
+    state(app)
+        .placed
+        .as_ref()
+        .is_some_and(|(_, _, d)| d.is_some())
 }
 
 pub fn focus_plugin(app: &AppHandle) -> Option<String> {
@@ -1633,8 +1705,10 @@ pub fn scene_pointer(app: AppHandle, window: WebviewWindow) -> Result<bool, Stri
     };
     let (x, y) = (f64::from(pos.x), f64::from(pos.y));
     let (rx, ry) = (f64::from(size.width) / 2.0, f64::from(size.height) / 2.0);
-    if state(&app).place == FocusPlace::Ring {
-        // In the ring the window is its circle (its region): the corners are the scene's.
+    let in_ring = state(&app).place == FocusPlace::Ring;
+    if in_ring && !is_door(&app) {
+        // In the ring the window is its circle (its region): the corners are the scene's. In the
+        // door it is a rectangle, as everywhere else (#594).
         let (dx, dy) = ((at.x - x - rx) / rx.max(1.0), (at.y - y - ry) / ry.max(1.0));
         return Ok(dx * dx + dy * dy <= 1.0);
     }
@@ -1681,6 +1755,7 @@ pub fn hub_leave(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::scene::GateStyle;
 
     fn monitor(key: &str, primary: bool, x: i32) -> Monitor {
         let r = Rect {
@@ -1706,17 +1781,126 @@ mod tests {
             ..SceneSettings::default()
         };
         let both = [monitor("main", true, 0), monitor("zorbulon", false, 2560)];
-        let (m, plan) = plan_for(&settings, &both).unwrap();
+        let (m, plan, _) = plan_for(&settings, &both).unwrap();
         assert_eq!(m.key, "zorbulon");
         assert_eq!(plan.orbs.len(), 2);
-        let (m, _) = plan_for(&settings, &both[..1]).unwrap();
+        let (m, _, _) = plan_for(&settings, &both[..1]).unwrap();
         assert_eq!(m.key, "main");
         assert!(plan_for(&settings, &[]).is_none());
     }
 
+    fn classic() -> SceneSettings {
+        SceneSettings {
+            style: GateStyle::Classic,
+            ..SceneSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_classic_answer_has_exactly_the_keys_it_had_before_the_door() {
+        let placed = plan_for(&classic(), &[monitor("main", true, 0)]);
+        assert!(placed.as_ref().is_some_and(|(_, _, d)| d.is_none()));
+        let s = State {
+            placed,
+            focus: Some("example".into()),
+            ..State::default()
+        };
+        let v = rects(&s);
+        let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "collection",
+                "collectionOpen",
+                "entered",
+                "focus",
+                "focusFromSlot",
+                "focusInRing",
+                "focusOpen",
+                "focusPlace",
+                "focusSide",
+                "focusSlot",
+                "gate",
+                "hubOpen",
+                "interior",
+                "labels",
+                "orbs",
+                "screen",
+                "slots",
+                "switched",
+                "zone",
+            ]
+        );
+        // The classic ring's own numbers, as before the door.
+        assert_eq!(v["gate"]["width"], 620.0);
+        assert!(v["entered"]["width"].as_f64() > v["gate"]["width"].as_f64());
+    }
+
+    #[test]
+    fn a_door_answer_adds_its_style_and_parts_over_the_usual_keys() {
+        let settings = SceneSettings {
+            belt: vec!["example".into(), "usage".into()],
+            sockets: 6,
+            ..SceneSettings::default()
+        };
+        let placed = plan_for(&settings, &[monitor("main", true, 0)]);
+        let s = State {
+            placed,
+            ..State::default()
+        };
+        let v = rects(&s);
+        assert_eq!(v["style"], "door");
+        let d = &v["door"];
+        assert_eq!(d["scale"], 1.0);
+        // The doorway is the gate and the entered gate: the door never grows.
+        assert_eq!(v["gate"], v["entered"]);
+        assert_eq!(v["gate"]["width"], 760.0);
+        assert_eq!(v["interior"], d["body"]);
+        // Every socket, the empty ones too; an orb and a plate for each portal on the belt.
+        assert_eq!(d["sockets"].as_array().map(Vec::len), Some(6));
+        assert_eq!(d["tiers"], json!([6]));
+        assert_eq!(v["orbs"][1], d["sockets"][1]);
+        assert_eq!(v["labels"].as_array().map(Vec::len), Some(2));
+        for part in ["crown", "opening", "board", "shelf"] {
+            assert!(d[part]["width"].as_f64() > Some(0.0), "{part}");
+        }
+        assert!(d["controls"]["hub"]["x"].as_f64() < d["controls"]["all"]["x"].as_f64());
+    }
+
+    #[test]
+    fn a_body_in_the_door_takes_the_doorways_body_rect_whole() {
+        let door = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]).unwrap();
+        let (_, plan, d) = &door;
+        // The ring's share and its RING_BODY test are the ring's: the door holds a body always.
+        assert_eq!(body_box(plan, d.as_ref()), plan.interior.width);
+        let s = State {
+            placed: Some(door.clone()),
+            ..State::default()
+        };
+        assert!(ring_holds_a_body(&s));
+        // A short work area (1280 by 672) squeezes the door under its floor: its body rect is
+        // narrower than a regular body, so bodies open on the stage, never jumping there.
+        let mut short = monitor("main", true, 0);
+        short.work = Rect {
+            width: 1920,
+            height: 1008,
+            ..short.work
+        };
+        short.scale = 1.5;
+        let s = State {
+            placed: plan_for(&SceneSettings::default(), &[short]),
+            ..State::default()
+        };
+        assert!(s.placed.as_ref().is_some_and(|(_, _, d)| d.is_some()));
+        assert!(!ring_holds_a_body(&s));
+        let (_, plan, d) = plan_for(&classic(), &[monitor("main", true, 0)]).unwrap();
+        assert_eq!(body_box(&plan, d.as_ref()), geo::ring_box(&plan.interior));
+    }
+
     #[test]
     fn the_rects_are_the_plan_in_the_pages_pixels() {
-        let settings = SceneSettings::default();
+        let settings = classic();
         let placed = plan_for(&settings, &[monitor("main", true, 0)]);
         let s = State {
             placed,
@@ -1745,8 +1929,8 @@ mod tests {
 
     #[test]
     fn a_body_on_the_hub_screen_is_at_the_screens_rect_with_the_ring_idle() {
-        let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
-        let plan = placed.as_ref().map(|(_, p)| p.clone()).unwrap();
+        let placed = plan_for(&classic(), &[monitor("main", true, 0)]);
+        let plan = placed.as_ref().map(|(_, p, _)| p.clone()).unwrap();
         assert_eq!(FocusPlace::Screen.rect(&plan), plan.screen);
         assert_eq!(FocusPlace::Ring.rect(&plan), plan.interior);
         assert_eq!(FocusPlace::Stage.rect(&plan), plan.focus);
@@ -1796,14 +1980,14 @@ mod tests {
 
     #[test]
     fn a_body_under_a_slot_is_at_that_slots_rect_and_the_page_hears_which() {
-        let placed = plan_for(&SceneSettings::default(), &[monitor("main", true, 0)]);
-        let plan = placed.as_ref().map(|(_, p)| p.clone()).unwrap();
+        let placed = plan_for(&classic(), &[monitor("main", true, 0)]);
+        let plan = placed.as_ref().map(|(_, p, _)| p.clone()).unwrap();
         assert_eq!(FocusPlace::Slot(1).rect(&plan), plan.slot_bodies[1]);
         // A slot the rail no longer has: the stage's rect, never a panic.
         assert_eq!(FocusPlace::Slot(9).rect(&plan), plan.focus);
         // Placed by its own width (#585): a 400 px body at its slot's left edge; elsewhere, and
         // under a slot the rail no longer has, the place's own rect.
-        let work = placed.as_ref().map(|(m, _)| geo::scene_work(m)).unwrap();
+        let work = placed.as_ref().map(|(m, _, _)| geo::scene_work(m)).unwrap();
         let at = FocusPlace::Slot(1).rect_for(&plan, &work, 400.0);
         assert_eq!(
             [at.x, at.y, at.width],
