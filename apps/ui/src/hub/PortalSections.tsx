@@ -155,7 +155,8 @@ export function NudgesSection(p: SectionProps) {
       ) : (
         <p className={styles.muted}>{offLine(p.name, 'its nudges')}</p>
       )}
-      {!nudges.isPending &&
+      {p.running &&
+        nudges.data !== undefined &&
         checkIns.map((n) => (
           <div key={n.name} className={page.row}>
             <span>{n.title}</span>
@@ -300,6 +301,10 @@ export function SlotViewsSection(p: SectionProps) {
     <Panel title="Slot views" id="views">
       <p className={styles.muted}>The glances this portal offers, and the slot that shows each.</p>
       <ListState pending={views.isPending} error={views.error} />
+      <ListState pending={layout.isPending} error={layout.error} />
+      {layout.data !== undefined && slots === undefined && (
+        <p className={styles.muted}>The slots come with the desktop scene&apos;s layout.</p>
+      )}
       {views.data?.glance.length === 0 && (
         <p className={styles.muted}>This portal has no glance views.</p>
       )}
@@ -442,7 +447,7 @@ export function DesktopSection(p: SectionProps) {
               <Lever
                 checked={at >= 0}
                 label="On the belt"
-                disabled={saving || !p.running || (at < 0 && order.length >= limit)}
+                disabled={saving || (at < 0 && (!p.running || order.length >= limit))}
                 onChange={(on) => {
                   belt.mutate(on ? [...order, p.id] : order.filter((o) => o !== p.id))
                 }}

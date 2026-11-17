@@ -166,7 +166,7 @@ export function NudgeRows({ portal: only }: { portal?: string }) {
   return (
     <>
       {view.error !== null && <p className={styles.error}>{view.error.message}</p>}
-      {view.isPending && <p className={styles.muted}>Loading…</p>}
+      {only !== undefined && view.isPending && <p className={styles.muted}>Loading…</p>}
       {view.data !== undefined && nudges.length === 0 && (
         <p className={styles.muted}>
           {only === undefined ? 'No portal has a nudge.' : 'This portal has no nudges.'}

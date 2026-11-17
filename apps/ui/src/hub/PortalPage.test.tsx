@@ -28,6 +28,20 @@ const master = (id: string, name: string) => ({
   catalog: [],
 })
 
+const nudge = (name: string, title: string, portal: string) => ({
+  name,
+  title,
+  portal,
+  on: false,
+  share: null,
+  lock: { on: false, room: null },
+  lockStep: false,
+  voiceStep: false,
+  saying: null,
+  next: null,
+  nextStart: null,
+})
+
 const automation = (id: string, owner: string, title: string) => ({
   n: 1,
   id,
@@ -58,7 +72,11 @@ function fakeCore(failing: string | null = null) {
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const routes: Record<string, unknown> = {
     '/v1/plugins/switches': {
-      plugins: [portal('zorb-lamp', 'Example Lamp'), portal('zorb-jar', 'Example Jar')],
+      plugins: [
+        portal('zorb-lamp', 'Example Lamp'),
+        portal('zorb-jar', 'Example Jar'),
+        { ...portal('zorb-off', 'Example Off'), on: false, running: false },
+      ],
       restarting: false,
     },
     '/v1/layout': {
@@ -85,6 +103,27 @@ function fakeCore(failing: string | null = null) {
         automation('a1', 'zorb-lamp', 'Lamp at dusk'),
         automation('a2', 'zorb-jar', 'Jar at noon'),
       ],
+    },
+    '/v1/nudges': {
+      nudges: [
+        nudge('zorb-lamp.dusk', 'Lamp at dusk nudge', 'zorb-lamp'),
+        nudge('zorb-jar.noon', 'Jar at noon nudge', 'zorb-jar'),
+      ],
+      settings: {
+        quietHours: { start: '22:00', end: '07:00' },
+        daily: 5,
+        perPortal: 2,
+        snoozeMinutes: 30,
+        cueOn: false,
+        cueAction: 'zorb-lamp.cue',
+        cueRoom: null,
+        lockAction: 'zorb-lamp.lock',
+        unlockAction: 'zorb-lamp.unlock',
+        unlockAllAction: 'zorb-lamp.unlockAll',
+        sayAction: 'zorb-jar.say',
+        fadeMinutes: 10,
+        colour: '#ff0000',
+      },
     },
     '/v1/portals/zorb-lamp/glance': {
       portal: 'zorb-lamp',
@@ -155,6 +194,8 @@ describe('a portal’s page', () => {
       await region('Nudges').findByRole('switch', { name: 'Example Lamp check-in' }),
     ).toBeTruthy()
     expect(region('Nudges').queryByText('Example Jar check-in')).toBeNull()
+    expect(region('Nudges').getByRole('group', { name: 'Lamp at dusk nudge' })).toBeTruthy()
+    expect(region('Nudges').queryByRole('group', { name: 'Jar at noon nudge' })).toBeNull()
     expect(await region('Automations').findByText('Lamp at dusk')).toBeTruthy()
     expect(region('Automations').queryByText('Jar at noon')).toBeNull()
     expect(region('What Silas may do').getByText('zorb-lamp.poke')).toBeTruthy()
@@ -213,6 +254,17 @@ describe('a portal’s page', () => {
       within(list.getByRole('region', { name: 'Home' })).getByText('Example Lamp'),
     ).toBeTruthy()
     expect(within(list.getByRole('region', { name: 'Mind' })).getByText('Example Jar')).toBeTruthy()
+  })
+
+  it('says plainly what an off portal has while it is off', async () => {
+    show('zorb-off')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Example Off' })).toBeTruthy()
+    expect(
+      await screen.findByText('Example Off is off: switch it on to set its goals.'),
+    ).toBeTruthy()
+    expect(screen.getByText('Example Off is off: switch it on to set its nudges.')).toBeTruthy()
+    expect(screen.getByText('Example Off is off: switch it on to set its slot views.')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Example Off portal' }).textContent).toBe('Off')
   })
 
   it('lands an unknown id on the Portals page', async () => {
