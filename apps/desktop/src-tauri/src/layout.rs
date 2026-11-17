@@ -1050,7 +1050,9 @@ pub mod scene {
                     height: h,
                 }
             };
-            if screen.width >= SCREEN_MIN.0 && screen.height >= SCREEN_MIN.1 {
+            // Half a pixel of slack: a door the hub squeezed leaves exactly 600 above it, which
+            // the scale's division and product may round a hair under.
+            if screen.width >= SCREEN_MIN.0 - 0.5 && screen.height >= SCREEN_MIN.1 - 0.5 {
                 screen
             } else {
                 screen_rect(work, zone, rail_bottom)
@@ -2192,7 +2194,7 @@ mod tests {
                             // except on the landscape monitor at 150% (912 or 960 px tall), where
                             // 600 px fit neither beside the door over its shelf nor above it: there
                             // it goes where screen_rect puts it for the classic gate, over it.
-                            assert!(p.screen.width >= 960.0 && p.screen.height >= 600.0);
+                            assert!(p.screen.width >= 959.5 && p.screen.height >= 599.5);
                             if wa.height >= 1000.0 {
                                 assert!(!p.screen.intersects(&p.gate), "{case}");
                                 assert!(!p.screen.intersects(&d.shelf), "{case}");
@@ -2231,7 +2233,14 @@ mod tests {
         };
         let s = door(roomy, 9, 10, 1.0);
         assert!(s.scale > 0.5 && s.scale < 1.0);
-        assert!(s.plan.screen.height >= 600.0 && s.plan.screen.bottom() <= s.plan.gate.y);
+        assert!(s.plan.screen.height >= 599.5 && s.plan.screen.bottom() <= s.plan.gate.y);
+        // The room under the slot rail wins over the floor: on the landscape monitor at 150%
+        // (912 px tall) a half-size door would reach the rail, so it is smaller still.
+        let short = work_area((LANDSCAPE_PX.0, LANDSCAPE_PX.1), 1.5, Bar::Bottom);
+        let s = door(short, 12, 12, 1.0);
+        assert!(s.scale < 0.5);
+        let rail = s.plan.slots.iter().map(LRect::bottom).fold(0.0, f64::max);
+        assert!((s.plan.gate.y - (rail + 24.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -2246,7 +2255,8 @@ mod tests {
     fn the_doors_region_is_three_shapes_whatever_the_belt_holds() {
         let m = monitor("side", false, 2560, (2160, 3840), 1.5, Bar::Bottom);
         for orbs in [0, 6, 9, 12] {
-            let s = door(scene_work(&m), orbs, 12, 1.0);
+            // A belt as full as its limit: one tier of up to 10 sockets on this monitor, else two.
+            let s = door(scene_work(&m), orbs, orbs.max(6), 1.0);
             let shapes = door::door_region(&m, &s, false);
             assert!(matches!(
                 shapes[..3],
