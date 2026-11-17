@@ -44,7 +44,7 @@ const px = (el: HTMLElement, k: 'left' | 'top' | 'width') => Number.parseFloat(e
 
 describe('the tower door (#595)', () => {
   it('draws 12 sockets for 9 orbs and a limit of 12, each plate under its orb', async () => {
-    renderDoor({ limit: 9 })
+    renderDoor({ limit: 12, belt: 9 })
     await waitFor(() => {
       expect(orbs()).toHaveLength(9)
     })
@@ -60,11 +60,11 @@ describe('the tower door (#595)', () => {
       expect(px(plate, 'left') + px(plate, 'width') / 2).toBe(
         px(socket, 'left') + px(socket, 'width') / 2,
       )
-      expect(px(plate, 'top')).toBeGreaterThan(px(socket, 'top'))
+      expect(px(plate, 'top')).toBeGreaterThanOrEqual(px(socket, 'top') + px(socket, 'width'))
     }
   })
 
-  it('shows "Set up in the hub" and a 20-character name in full', async () => {
+  it('keeps "Set up in the hub" and a 20-character name whole (their fit: the e2e plate check)', async () => {
     const long = 'Zorbulon Example Pad'
     renderDoor({ limit: 9, names: { 'portal-a': long } })
     await waitFor(() => {

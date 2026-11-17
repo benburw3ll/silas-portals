@@ -5,7 +5,14 @@
 // Where everything goes is the shell's (`door` in its rects); the page only draws there. The
 // board reads only the glance routes the slots read; nothing here writes or calls a portal.
 import { Glance, SCENE_LAYERS, useArtSlots, type ArtSlotProps } from '@silas/ui'
-import type { ComponentType, CSSProperties, KeyboardEvent, Ref } from 'react'
+import {
+  useEffect,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+  type KeyboardEvent,
+  type Ref,
+} from 'react'
 import { type Portal, type SceneData } from './data.ts'
 import styles from './Door.module.css'
 import { GlyphIcon } from './glyphs.tsx'
@@ -45,6 +52,24 @@ export function beltSummary(belt: Portal[]): { head: string; parts: string[] } {
   return { head, parts }
 }
 
+/** `value` once it has held for `ms`; a clear ('') at once. */
+function useSettled(value: string, ms: number): string {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (value === '') {
+      setSettled('')
+      return
+    }
+    const timer = setTimeout(() => {
+      setSettled(value)
+    }, ms)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [value, ms])
+  return settled
+}
+
 /** The view the board shows for a portal: its first that the page can draw (not a card). */
 const boardView = (p: Portal) => p.views.find((v) => v.shape !== 'card')
 
@@ -67,17 +92,22 @@ function Board({
   gateState: string | null
   core: SlotCore | null
 }) {
-  // One read list: the hovered portal's view first, then each belt portal's due view.
+  // Two read lists: each belt portal's due view, which stays put while the pointer moves, and the
+  // hovered portal's view alone, read only once the pointer has rested on it for HOVER_MS.
   const focusView = focus === null ? undefined : boardView(focus)
   const dues = belt.flatMap((p) => {
     const v = p.views.find((x) => x.shape === 'due')
     return v === undefined ? [] : [{ portal: p.id, view: v.id }]
   })
-  const views = [
-    focusView === undefined || focus === null ? null : { portal: focus.id, view: focusView.id },
-    ...dues,
-  ]
-  const read = useSlotViews(core, views)
+  const wanted =
+    focusView === undefined || focus === null ? null : { portal: focus.id, view: focusView.id }
+  const settled = useSettled(wanted === null ? '' : `${wanted.portal}\n${wanted.view}`, HOVER_MS)
+  const [portal = '', view = ''] = settled.split('\n')
+  const hovered = useSlotViews(core, settled === '' ? [] : [{ portal, view }])
+  const dueRead = useSlotViews(core, dues)
+  // A view still on its way for the hovered portal reads as loading, never another's.
+  const fresh = wanted !== null && settled === `${wanted.portal}\n${wanted.view}`
+  const shown = fresh ? (hovered[0] ?? null) : null
   if (gateState !== null) {
     return (
       <>
@@ -92,7 +122,6 @@ function Board({
     )
   }
   if (focus !== null) {
-    const shown = read[0] ?? null
     return (
       <>
         <div className={styles.boardTitle}>
@@ -127,11 +156,7 @@ function Board({
     )
   }
   const { head, parts } = beltSummary(belt)
-  const next =
-    read
-      .slice(1)
-      .map(DuePayload)
-      .find((d) => d !== null) ?? null
+  const next = dueRead.map(DuePayload).find((d) => d !== null) ?? null
   return (
     <>
       <span className={styles.eyebrow}>The belt</span>
@@ -360,6 +385,7 @@ export function Door(props: DoorProps) {
                 className={styles.board}
                 style={local(door.board)}
                 role="status"
+                aria-live={focus === null ? undefined : 'off'}
                 data-board={gateState !== null ? 'state' : focus === null ? 'idle' : 'focus'}
               >
                 <Board belt={data.belt} focus={focus} gateState={gateState} core={props.core} />

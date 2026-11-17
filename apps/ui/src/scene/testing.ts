@@ -10,8 +10,9 @@ export const IDS = Array.from({ length: 20 }, (_, i) => `portal-${String.fromCha
 export const nameOf = (id: string) => `Portal ${id.slice(-1).toUpperCase()}`
 
 export interface SceneCoreOptions {
-  /** The belt's limit (6). */
+  /** The belt's limit (6), and how many portals its order lists (all twenty). */
   limit?: number
+  belt?: number
   /** Names in place of "Portal X", by id. */
   names?: Record<string, string>
   /** Each portal declares its line as a glance view, whose value names it. */
@@ -24,7 +25,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
   calls: string[]
   mock: MockCore
 } {
-  const { limit = 6, names = {}, views = false } = opts
+  const { limit = 6, belt = IDS.length, names = {}, views = false } = opts
   const mock = new MockCore()
   const calls: string[] = []
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -48,7 +49,7 @@ export function sceneCore(opts: SceneCoreOptions = {}): {
     if (url.pathname === '/v1/layout/scene') {
       return Promise.resolve(
         Response.json({
-          scene: { belt: { limit, order: IDS }, slots: { count: 0, views: [] } },
+          scene: { belt: { limit, order: IDS.slice(0, belt) }, slots: { count: 0, views: [] } },
         }),
       )
     }
