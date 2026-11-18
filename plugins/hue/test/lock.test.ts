@@ -3,7 +3,7 @@ import type { PluginDb } from '@silas/sdk'
 import { fakeContext, type FakeContextOptions } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
-import { cue, lock, unlock } from '../contract.ts'
+import { cue, lights as lightsList, lock, unlock } from '../contract.ts'
 import { huePlugin } from '../server/index.ts'
 import { xyFor } from '../server/paint.ts'
 import { holds, lockRooms, locks } from '../server/schema.ts'
@@ -468,7 +468,7 @@ describe('lock sets (#642)', () => {
     const s = setup()
     await s.run('hue.lock', { lights: ['25'], key: KEY_A, fadeMinutes: 0 })
     s.state('24').reachable = false
-    const listed = async () => (await s.run('hue.lights', {})).out
+    const listed = async () => lightsList.output.parse((await s.run('hue.lights', {})).out)
     const row = (id: string, label: string, room: string, kind: string, extra = {}) => ({
       id,
       label,
