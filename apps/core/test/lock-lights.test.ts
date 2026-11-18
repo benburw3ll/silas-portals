@@ -59,7 +59,8 @@ describe('a lock nudge’s lights', () => {
     await expect(list).rejects.toThrow(MasterSettingError)
     await masters.refresh()
     expect(masters.values('zorbother').nudges['zorbother.lockMe']).toBeUndefined()
-    // Two writes at once for one free light: one rule, one refusal.
+    // Two writes queued together for one free light: one rule, one refusal (cross-process, the
+    // 'immediate' transaction and busy_timeout serialise them the same way).
     const both = await Promise.allSettled([
       masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: 'bulb-3' } } } }),
       masters.update(other, { nudges: { 'zorbother.lockMe': { lock: { addLight: 'bulb-3' } } } }),

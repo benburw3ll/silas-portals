@@ -129,6 +129,8 @@ export function cleanValues(raw: unknown): MasterValues {
   const obj = (v: unknown): Record<string, unknown> =>
     typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
   for (const [k, v] of Object.entries(s.data.nudges)) {
+    // A hand-edited "__proto__" would set the record's prototype, not add a nudge.
+    if (k === '__proto__') continue
     const n = obj(v)
     const share = typeof n.share === 'number' && n.share >= 0 && n.share <= 1 ? n.share : null
     const lock = obj(n.lock)
@@ -205,7 +207,9 @@ export const MasterPatch = z.strictObject({
         on: z.boolean().optional(),
         share: z.number().min(0).max(1).nullable().optional(),
         // `lights` replaces the list (the hub's admin and the CLI); `addLight` and `removeLight`
-        // change one id against the list as it is in the write's transaction (ADR-0037).
+        // change one id against the list as it is in the write's transaction (ADR-0037). A
+        // `removeLight` that leaves no light and no room switches the nudge off, whatever `on`
+        // the same change says (decision 2: Delete of the last rule).
         lock: z
           .strictObject({
             on: z.boolean().optional(),
