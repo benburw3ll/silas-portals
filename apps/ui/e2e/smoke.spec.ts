@@ -331,6 +331,9 @@ test('a compact widget grows on hover under the same line and folds back on leav
   page,
 }) => {
   await page.goto('/widget.html#/example')
+  // The pointer starts away from the widget: on a Linux runner it can sit at the page's top left,
+  // over the widget, and open it before the first look.
+  await page.mouse.move(1000, 600)
   const widget = page.getByRole('region', { name: 'Example' })
   const line = widget.locator('[data-wb-compact]')
   const body = widget.getByLabel('Text to echo')
