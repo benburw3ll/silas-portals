@@ -1,7 +1,7 @@
 // The `nudge` proposal (ADR-0037 decision 1, conditions 6 and 7): taken only from a portal on the
 // allow-list; on Approve it writes the goal's time, the nudge's switch and its lock's switch and
 // room in one masters write, or fails plainly and writes nothing. Synthetic portals only.
-import type { PluginDef } from '@silas/sdk'
+import type { May, PluginDef } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import type { QuietHours } from '../src/alerts/delivery.ts'
 import { openDatabase } from '../src/db/client.ts'
@@ -12,6 +12,7 @@ import { nudgeKind } from '../src/proposals/appliers.ts'
 import { ProposalService, type ProposeInput } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { changeLine } from '../src/proposals/words.ts'
+import { stateWord } from '../src/telegram/proposals.ts'
 import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal, PLAIN_NUDGE } from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
@@ -27,6 +28,7 @@ async function setup() {
       { id: '12', kind: 'ambiance' },
     ] as { id: string; kind: string }[] | null,
     quiet: { start: '22:00', end: '07:00' } as QuietHours | null,
+    may: 'auto' as May,
   }
   const proposals = new ProposalService({
     store: new ProposalStore(db),
@@ -41,6 +43,8 @@ async function setup() {
       quietHours: () => Promise.resolve(world.quiet),
       rooms: () => Promise.resolve(world.rooms),
       lights: () => Promise.resolve(world.lights),
+      lockMay: () =>
+        Promise.resolve({ action: 'zorblights.lock', portal: 'Zorblights', may: world.may }),
     }),
   )
   const propose = (payload: object, from = 'portal:red-light') =>
@@ -68,12 +72,32 @@ describe('a nudge proposal', () => {
       `Switch on ${LOCK_NUDGE} at 10:00, with its lock on the lights portal's room "7"`,
     )
     const after = await t.proposals.approve(row.id, 'hub')
-    expect(after).toMatchObject({ state: 'approved' })
+    expect(after).toMatchObject({ state: 'approved', reason: null })
     await t.masters.refresh()
     expect(t.masters.values('zorbgoal')).toMatchObject({
       wants: { doneBy: '10:00' },
       nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7' } } },
     })
+    t.db.close()
+  })
+
+  it("says on Approve that a rule won't turn red while the lock action isn't Auto", async () => {
+    const t = await setup()
+    t.world.may = 'ask'
+    const after = await t.proposals.approve((await t.propose(rule)).id, 'hub')
+    // Applied all the same: approving a rule never raises a `may`.
+    expect(after).toMatchObject({
+      state: 'approved',
+      reason:
+        "the room won't turn red until zorblights.lock is Auto on Zorblights's page (it is Ask now)",
+    })
+    expect(stateWord(after)).toBe(
+      "✅ Approved: the room won't turn red until zorblights.lock is Auto on Zorblights's page (it is Ask now)",
+    )
+    t.world.may = 'never'
+    const bulb = await t.propose({ nudge: LOCK_NUDGE, time: '10:00', light: '11' })
+    const never = await t.proposals.approve(bulb.id, 'hub')
+    expect(never.reason).toMatch(/^the bulb won't turn red .*\(it is Never now\)$/)
     t.db.close()
   })
 

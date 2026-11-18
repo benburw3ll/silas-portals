@@ -33,7 +33,20 @@ export function nudgeKind(deps: {
   rooms: () => Promise<readonly string[] | null>
   /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
   lights: () => Promise<readonly { id: string; kind: string }[] | null>
+  /** The lock action, its portal's name and its `may` now: a lock runs only at `auto`. */
+  lockMay: () => Promise<{ action: string; portal: string; may: May }>
 }): ProposalKindDef {
+  // Approving a rule never raises a `may` (ADR-0033 decision 4: `hue.lock` at auto lets an
+  // automation call it too), so the approval says when the rule can't turn anything red yet. It
+  // runs after the write: a `may` that can't be read leaves no note, never a failed approval.
+  const note = async (what: string): Promise<string | null> => {
+    const read = await deps.lockMay().catch(() => null)
+    if (read === null) return null
+    const { action, portal, may } = read
+    if (may === 'auto') return null
+    const now = may === 'ask' ? 'Ask' : 'Never'
+    return `${what} won't turn red until ${action} is Auto on ${portal}'s page (it is ${now} now)`
+  }
   return {
     schema: NudgePayload,
     takesFrom: (from) => from.startsWith('portal:') && onCoreAllowList(from.slice(7)),
@@ -57,7 +70,7 @@ export function nudgeKind(deps: {
           wants,
           nudges: { [p.nudge]: { on: true, lock: { on: true, addLight: p.light } } },
         })
-        return { reason: null }
+        return { reason: await note('the bulb') }
       }
       const rooms = await deps.rooms()
       if (rooms === null) throw new Error("the lights portal couldn't list its rooms")
@@ -68,7 +81,7 @@ export function nudgeKind(deps: {
         wants,
         nudges: { [p.nudge]: { on: true, lock: { on: true, room: p.room } } },
       })
-      return { reason: null }
+      return { reason: await note('the room') }
     },
   }
 }

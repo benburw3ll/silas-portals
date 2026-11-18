@@ -27,6 +27,13 @@ export interface RuleNudge {
   nextStart: string | null
 }
 
+/** Core's lock action and its `may` now: a rule turns a bulb red only at Auto (ADR-0033). */
+export interface RuleLock {
+  action: string
+  portal: string
+  may: 'auto' | 'ask' | 'never'
+}
+
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
 const heading: CSSProperties = {
   color: 'var(--wb-text-secondary)',
@@ -139,12 +146,13 @@ function useRead<T>(action: string | null, schema: z.ZodType<{ output: T }>, key
   return value
 }
 
-export type BulbState = 'armed' | 'red' | 'off' | 'unreachable'
+export type BulbState = 'armed' | 'red' | 'off' | 'unreachable' | 'blocked'
 const STATE_WORD: Record<BulbState, string> = {
   armed: 'Armed',
   red: 'Red now',
   off: 'Switched off',
   unreachable: 'Unreachable',
+  blocked: 'Won’t turn red',
 }
 
 /** A bulb's mark: its shape says its state, beside the word, never colour alone. */
@@ -158,6 +166,7 @@ function Mark({ state }: { state: BulbState | 'free' | 'none' }) {
     },
     off: { border: '2px solid var(--wb-text-muted)', opacity: 0.6 },
     unreachable: { border: '2px dashed var(--wb-tone-warn)' },
+    blocked: { border: '2px dashed var(--wb-tone-warn)', opacity: 0.8 },
     free: { border: '1px solid var(--wb-control-border)' },
     none: { background: 'var(--wb-track)', border: '2px solid var(--wb-track)' },
   }
@@ -256,7 +265,7 @@ function BulbRow({
             ...text,
             whiteSpace: 'nowrap',
             color:
-              row.state === 'unreachable'
+              row.state === 'unreachable' || row.state === 'blocked'
                 ? 'var(--wb-tone-warn)'
                 : red
                   ? 'var(--wb-text)'
@@ -531,6 +540,7 @@ const FILTER_FROM = 17
 
 export function Rules({
   nudges,
+  lock = null,
   changed,
   refreshKey,
   redSince,
@@ -539,6 +549,8 @@ export function Rules({
   wide,
 }: {
   nudges: readonly RuleNudge[] | null
+  /** Core's lock action and its `may`; null from an older core (then a rule shows as armed). */
+  lock?: RuleLock | null
   changed: () => void
   /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
   refreshKey: string
@@ -586,6 +598,8 @@ export function Rules({
   }, [waitingCount])
 
   const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
+  // A lock runs only while core's lock action is Auto: below it, no rule is armed.
+  const blocked = lock !== null && lock.may !== 'auto'
   const groups = goals
     .filter((n) => n.lights.length > 0)
     .map((n) => {
@@ -597,7 +611,9 @@ export function Rules({
             ? 'red'
             : l !== undefined && !l.reachable
               ? 'unreachable'
-              : 'armed'
+              : blocked
+                ? 'blocked'
+                : 'armed'
         return { light: id, label: l?.label ?? `Light ${id}`, room: l?.room ?? null, state }
       })
       return { n, rows, red: rows.some((r) => r.state === 'red') }
@@ -627,6 +643,22 @@ export function Rules({
       <h3 style={heading}>
         Rules <span style={muted}>{ruled}</span>
       </h3>
+      {blocked && (ruled > 0 || roomRules.length > 0 || waits.length > 0) && (
+        <p
+          role="status"
+          data-lock-blocked=""
+          style={{
+            ...muted,
+            color: 'var(--wb-tone-warn)',
+            borderLeft: '2px solid var(--wb-tone-warn)',
+            paddingLeft: 8,
+            overflowWrap: 'anywhere',
+          }}
+        >
+          No bulb turns red while <code>{lock.action}</code> is{' '}
+          {lock.may === 'ask' ? 'Ask' : 'Never'}: make it Auto on {lock.portal}’s page in the hub.
+        </p>
+      )}
       {waits.map(([id, drafted]) => (
         <div
           key={id}

@@ -49,6 +49,8 @@ describe('/v1/nudges', () => {
           lights: ['bulb-1'],
         },
       ],
+      // No lights portal runs here: the lock action reads as Never, by its owner's id.
+      lockAction: { action: 'hue.lock', portal: 'hue', may: 'never' },
     })
     const other = await token('example')
     expect((await t.call('GET', '/v1/nudges', { token: other })).status).toBe(403)

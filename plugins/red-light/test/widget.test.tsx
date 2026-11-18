@@ -210,14 +210,19 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
   ]
 
   /** The widget with core's actions and the lights portal answered, every POST noted. */
-  function showRules(nudges: object[], lights: object[] | null = LIGHTS, draft?: () => unknown) {
+  function showRules(
+    nudges: object[],
+    lights: object[] | null = LIGHTS,
+    draft?: () => unknown,
+    lockAction?: object,
+  ) {
     const posts: { name: string; body: unknown }[] = []
     const mock = new MockCore().handle(score, () => base({ red: RED }))
     if (draft !== undefined) mock.handle(draftRule, draft as never)
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
       const name = /^\/v1\/actions\/(hue\.\w+|nudges\.\w+)$/.exec(url.pathname)?.[1]
-      if (url.pathname === '/v1/nudges') return Response.json({ nudges })
+      if (url.pathname === '/v1/nudges') return Response.json({ nudges, lockAction })
       if (name !== undefined) {
         posts.push({
           name,
@@ -283,6 +288,28 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     expect(screen.queryByText(/make a zone/)).toBeNull()
     // Mounting read the bulbs and called none of core's owner actions.
     expect(t.posts.map((p) => p.name)).toEqual(['hue.lights'])
+  })
+
+  it('says no bulb turns red while the lock action isn’t Auto, instead of showing it armed', async () => {
+    const ask = { action: 'zorblights.lock', portal: 'Zorblights', may: 'ask' }
+    const t = showRules([lock('Example Goal', ['1', '2'])], LIGHTS, undefined, ask)
+    await screen.findByText('Example Lamp')
+    // A bulb already red stays red; the others won't turn red.
+    expect(rows(t.view)).toEqual([
+      'blocked: Example LampWorkshopWon’t turn redDelete',
+      'red: Shelf StripWorkshopRed now · 12 minDelete',
+    ])
+    expect(screen.getByRole('status').textContent).toBe(
+      'No bulb turns red while zorblights.lock is Ask: make it Auto on Zorblights’s page in the hub.',
+    )
+    cleanup()
+    const auto = showRules([lock('Example Goal', ['1'])], LIGHTS, undefined, {
+      ...ask,
+      may: 'auto',
+    })
+    await screen.findByText('Example Lamp')
+    expect(rows(auto.view)).toEqual(['armed: Example LampWorkshopArmedDelete'])
+    expect(auto.view.container.querySelector('[data-lock-blocked]')).toBeNull()
   })
 
   it('deletes a bulb’s rule with nudges.clearLight only after the second ask, and changes the goal’s time', async () => {
