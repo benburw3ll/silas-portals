@@ -87,18 +87,21 @@ export const RuleGoal = z.object({
 })
 
 /**
- * Drafts a lock rule from a line the owner typed (ADR-0037 decision 1): one capped AI call that
- * can only pick a goal, a time and a room from the lists, then a `nudge` proposal that waits for
- * the owner's OK in the hub's inbox or on Telegram. The typed line is never kept or logged.
+ * Drafts a lock rule for the bulb the owner picked from a line he typed (ADR-0037 decisions 1 and
+ * 3): the bulb must be in `hue.lights` and show colour, then one capped AI call can only pick a
+ * goal and a time from the lists, then a `nudge` proposal `{ nudge, time, light }` waits for the
+ * owner's OK in the hub's inbox or on Telegram. The typed line is never kept or logged.
  */
 export const draftRule = defineAction({
   name: 'red-light.draftRule',
   label: 'Draft a lock rule',
   description:
-    'Turns a typed line such as "Example Goal by 10:00, or the Example Room turns red" into a proposal for the owner to approve.',
+    'Turns a typed line such as "Example Goal by 10:00" into a proposal that the picked bulb turns red when that goal is missed, for the owner to approve.',
   input: z.object({
     text: z.string().trim().min(1).max(200),
     goals: z.array(RuleGoal).max(20),
+    /** The bulb the owner picked: a bridge light id from `hue.lights`. */
+    light: z.string().regex(/^\d{1,4}$/),
   }),
   output: z.object({ proposed: z.boolean(), line: z.string() }),
   mutates: true,

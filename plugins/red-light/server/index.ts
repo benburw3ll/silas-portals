@@ -102,14 +102,14 @@ export function redLightPlugin() {
     glance,
     actions: [
       implement(score, (input, ctx) => scoreOf(ctx, input.week)),
-      implement(draftRule, async ({ text, goals }, ctx) => {
+      implement(draftRule, async ({ text, goals, light }, ctx) => {
         // One draft at a time, so a stuck box or a loop can't spend the AI cap twice at once.
         if (drafting) {
           throw new ActionError('busy', 'A rule is being drafted already: wait for it.', 409)
         }
         drafting = true
         try {
-          return await draft(ctx, text, goals)
+          return await draft(ctx, text, goals, light)
         } finally {
           drafting = false
         }
