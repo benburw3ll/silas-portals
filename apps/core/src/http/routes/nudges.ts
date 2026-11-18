@@ -1,4 +1,4 @@
-import { hasLockStep, windowOf, type PluginDef } from '@silas/sdk'
+import { hasLockStep, ownerOf, windowOf, type May, type PluginDef } from '@silas/sdk'
 import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { ADMIN, hasScope, pluginScope } from '../../auth/scopes.ts'
@@ -62,6 +62,18 @@ export interface NudgeGlance {
   room: string | null
   /** The bridge light ids that have this nudge as their rule (ADR-0037); [] without a lock step. */
   lights: string[]
+}
+
+/**
+ * Whether a lock may run now, beside the glance's list: the settings' lock action, its portal's
+ * name and its `may`. A lock runs only at `auto` (ADR-0033 decision 4), so a portal that lists
+ * rules can say why none will turn red instead of showing them armed. `never` for an action that
+ * isn't a running portal's.
+ */
+export interface LockGlance {
+  action: string
+  portal: string
+  may: May
 }
 
 export interface NudgesDeps {
@@ -150,13 +162,14 @@ export async function nudgeViews(deps: NudgesDeps): Promise<NudgeView[]> {
  * /v1/nudges (#145, ADR-0033). An admin gets each nudge with its switch, share, lock, room and
  * next start, and the nudge settings; PATCH /settings (admins) changes the settings. A portal's
  * token whose manifest listens to `core.nudgeStarted` gets the glance only (NudgeGlance), so its
- * widget can name which portals hold a lock; any other token is refused. Each nudge's own
+ * widget can name which portals hold a lock, and whether a lock may run now (LockGlance); any
+ * other token is refused. Each nudge's own
  * switch, share, lock and room are its portal master's values (PATCH /v1/masters/<id>).
  * GET /stats?from&to (admins only, #146) answers the tracked runs' counts and medians, by default
  * for the `days` (30) to today: a portal's token gets 403 there, never a reduced view.
  */
 export function nudgeRoutes(
-  deps: NudgesDeps & { settings: NudgeSettingsStore; host: Pick<PluginHost, 'action'> },
+  deps: NudgesDeps & { settings: NudgeSettingsStore; host: Pick<PluginHost, 'action' | 'mayFor'> },
 ): Hono<{ Variables: AuthVariables }> {
   const r = new Hono<{ Variables: AuthVariables }>()
 
@@ -187,7 +200,14 @@ export function nudgeRoutes(
       room: v.lockStep ? v.lock.room : null,
       lights: v.lockStep ? v.lock.lights : [],
     }))
-    return c.json({ nudges: glance })
+    const { lockAction } = await deps.settings.get()
+    const owner = ownerOf(lockAction)
+    const lock: LockGlance = {
+      action: lockAction,
+      portal: byId.get(owner)?.name ?? owner,
+      may: await deps.host.mayFor(lockAction),
+    }
+    return c.json({ nudges: glance, lockAction: lock })
   })
 
   r.get('/stats', requireScope(ADMIN), async (c) => {

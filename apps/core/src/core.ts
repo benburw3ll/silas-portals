@@ -441,6 +441,12 @@ async function startLocked(
             ) ?? null
           )
         },
+        lockMay: async () => {
+          const action = (await nudgeSettings.get()).lockAction
+          const owner = ownerOf(action)
+          const portal = registry.plugins.find((p) => p.manifest.id === owner)?.manifest.name
+          return { action, portal: portal ?? owner, may: await plugins.mayFor(action) }
+        },
       }),
     )
     // The quiet check's question (#513): its own buttons; Pause it switches a master's nudges off.

@@ -40,13 +40,20 @@ const NudgeList = z.object({
       lights: z.array(z.string()).default([]),
     }),
   ),
+  // Whether a lock may run now: only at Auto (ADR-0033 decision 4); left out by an older core.
+  lockAction: z
+    .object({ action: z.string(), portal: z.string(), may: z.enum(['auto', 'ask', 'never']) })
+    .nullable()
+    .default(null),
 })
 export type Nudge = z.infer<typeof NudgeList>['nudges'][number]
+export type LockAction = NonNullable<z.infer<typeof NudgeList>['lockAction']>
 
-/** Core's nudges, or null while core has no list for this widget (404, offline). */
-function useNudges(): [readonly Nudge[] | null, () => void] {
+/** Core's nudges, or null while core has no list for this widget (404, offline), and its lock. */
+function useNudges(): [readonly Nudge[] | null, () => void, LockAction | null] {
   const client = useCore()
   const [list, setList] = useState<readonly Nudge[] | null>(null)
+  const [lock, setLock] = useState<LockAction | null>(null)
   // Bumped after a rule changes, to read the list again.
   const [round, setRound] = useState(0)
   useEffect(() => {
@@ -54,7 +61,9 @@ function useNudges(): [readonly Nudge[] | null, () => void] {
     const load = () => {
       client.request('GET', '/v1/nudges', NudgeList).then(
         (v) => {
-          if (live) setList(v.nudges)
+          if (!live) return
+          setList(v.nudges)
+          setLock(v.lockAction)
         },
         (err: unknown) => {
           // No list for this widget (no route yet, or refused): the timer only. A blip keeps the
@@ -77,6 +86,7 @@ function useNudges(): [readonly Nudge[] | null, () => void] {
     () => {
       setRound((r) => r + 1)
     },
+    lock,
   ]
 }
 
@@ -238,7 +248,7 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const owner = useOwner()
   const { page } = useWidgetPage()
-  const [nudges, reloadNudges] = useNudges()
+  const [nudges, reloadNudges, lock] = useNudges()
   const now = useNow()
   // Off the page the score is one strip; its control opens the six panels.
   const [scoreOpen, setScoreOpen] = useState(false)
@@ -323,6 +333,7 @@ export default function Widget() {
           )}
           <Rules
             nudges={nudges}
+            lock={lock}
             changed={reloadNudges}
             refreshKey={s.at}
             redSince={s.red?.since ?? null}

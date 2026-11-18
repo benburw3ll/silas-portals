@@ -70,11 +70,11 @@ export function proposalText(p: ProposalRow, now: Date): string {
   ].join('\n')
 }
 
-/** The word a decided proposal's message ends as. */
+/** The word a decided proposal's message ends as; an approval with a note says it, as the hub does. */
 export function stateWord(p: Pick<ProposalRow, 'state' | 'reason'>): string {
   switch (p.state) {
     case 'approved':
-      return '✅ Approved'
+      return p.reason === null ? '✅ Approved' : `✅ Approved: ${esc(p.reason)}`
     case 'rejected':
       return 'Declined'
     case 'expired':
