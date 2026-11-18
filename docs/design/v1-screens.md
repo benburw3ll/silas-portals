@@ -195,3 +195,45 @@ Panels: **Mode** (the scene or the widgets, with today's restart line), **Gate**
 ### Where it lands
 
 D2, the rail and the seven pages (the shell, the redirects, today's cards moved unchanged in function); D3, the Portals page as shelves of tiles and compact rows, with search, the filter and the lever; D4, a portal's own page; D5, the scene's collection showing an off portal with the way to its page. Each is its own issue under O18, built in that order. As built: D2 is #613 (PR #621), D3 #614 (PR #625), D4 #616 (PRs #628, #630), D5 #617 (PR #618).
+
+## 8. Red Light's bulbs and rules (#640)
+
+From the owner's finding of 2026-11-17 (note 1) and ADR-0037 decisions 1, 3 and 5: a Red Light rule is for one bulb, at most one rule per bulb, and the body shows every bulb with its rule so the owner can tell at a glance which bulb has which rule, its time, and whether it is red now. Today's body (`plugins/red-light/ui/rules.tsx`) lists the lock rules by goal with a room, and tells the owner to make a zone of one light; #644 replaces it with what this section fixes.
+
+The pick is **the switchboard**: a ledger grouped by goal, the goal's time written once on its head line, its bulbs on a thin rail under it; free bulbs as chips by room; what cannot take a rule behind one quiet line. The prototype is `apps/ui/src/prototype/red-light-shelf/` (`Shelf.tsx`, `data.ts`, `shelf.module.css`), dev only: `prototype.html?bulbs=shelf#place=ring|page|widget&count=8|22|40&state=empty|mixed|red|picking|waiting`. No widget, hub page or installed build imports it. It is **the direction for layout and content, not a pixel target**; its house is invented ("Example Lamp", "Example Goal", a room called "Workshop"). The other direction, a ring of bulbs, stays on the branch `design/red-light-bulbs-ring`: it showed lamps without names and still needed a list in its middle to say which bulb has which rule. Captures, kept with the run's files rather than the repo: `bulbs-shelf-<place>-<count>-<state>.png` for the ring (`22-mixed`, `22-red`, `22-picking`, `22-waiting`, `8-empty`, `40-mixed`), the page (`22-mixed`, `22-mixed-960`, `22-red`, `22-waiting`, `40-mixed`) and the widget (`22-mixed`, `22-red`, `22-waiting`).
+
+### The list
+
+- **Every bulb** the lights portal knows (`hue.lights`), each in exactly one place: ruled, waiting, free, or unable to show red.
+- **Rules, grouped by goal.** A head line per goal: its name, how many bulbs, "by 10:00" once with "today" or "tomorrow" (the next deadline), and Change time. Under it, on a thin rail, its bulbs: mark, name, room, state word. A goal with a red bulb sorts first, then by the next deadline. The time is the goal's, so bulbs that share a goal share it; Change time says how many bulbs move with it before Save.
+- **States, always a mark and a word:** armed (warm outline bulb, "Armed"), red now (filled red bulb with the view's one glow, the row tinted, "Red now · 25 min"), switched off (dim hollow bulb, muted name, "Switched off"), unreachable (dashed bulb, amber "Unreachable"). Colour is never the only signal.
+- **Delete** on a bulb's row shows on hover and focus, and always where there is no hover; it asks once more in place ("Keep it" takes focus). When the bulb is red now, the ask says the goal's other bulbs go back for today too.
+- **The old room rule** (a lock nudge with a room and its lock on) is one quiet row under Rules: "Old room rule · <room> · <goal> by <time>" with its Delete. The body no longer makes room rules.
+- **Free bulbs:** chips by room (a room's name, then its bulbs' names; bulbs with no room last, under "No room"). A filter "Find a bulb or room" appears past 16 bulbs.
+- **Can't show red:** one quiet line "<n> bulbs can't show red" that opens the list; each with "whites only" or "brightness only", and no box. They cannot be picked.
+
+### The pick and the typed line
+
+- Picking a free colour bulb opens the box under its room: "Rule for <bulb>", the line, Draft, Cancel, and each goal with a lock nudge as a button that fills the line with that goal and its time ("Example Goal by 10:00"). The bulb is fixed by the pick; the line gives only the goal and the time.
+- **Waiting:** after Draft, the bulb leaves the free chips and shows in its own group on top (gold dashed rail) with the drafted line and "Waiting for your OK in the hub's inbox or on Telegram". The widget cannot read the inbox, so this is kept for the session and dropped when the bulb's rule appears.
+- **A failed draft** shows its plain line under the box (`role="alert"`, for example "That bulb can't show red." or "That isn't a goal with a lock."); the line stays as typed so it can be changed.
+
+### The other states
+
+- **No bridge, or the lights app can't list its bulbs:** one plain line in place of the bulbs ("The lights app can't list its bulbs yet"); the score and the rules still show.
+- **No bulbs:** "No bulbs yet" in place of the free list.
+- **No goal with a lock nudge:** the box says no goal ships a lock yet, and Draft is off.
+
+### The sizes it must fit
+
+- **In the gate's disc (544 by 544 at the 22-bulb house):** the body owns the whole disc in three parts, only the middle scrolling. Top cap: the header (pop-out, title, close), then the score as one strip of three numbers and the week's dots, or the red card while a light is red; a control swaps it to the six panels. Middle: the ledger, 436 px of content, its ends faded; a short ledger centres. Bottom cap: "<n> free bulbs" (jumps there, only when the ledger overflows), "<n> bulbs can't show red", and the next deadline. Text 12 px, names 13 px, rows 32 px; columns 18 / 1fr / 72 / 108 / 80. This is a ring mode where a body takes the whole disc instead of the 0.7 box, opted into by the body as `useWidgetPage()` opts into the page; every other body keeps today's box.
+- **On the page (1440 by 960 and down to 960 wide):** the score as one strip of six panels and the week on top; Rules on the left (46%), Free bulbs on the right in room columns of 196 px or more (three at 1440, two at 960). Text 13 px, names 14 px, rows 36 px.
+- **In the plain widget (340 wide):** one column: the score strip, Rules with two-line rows, then Free bulbs (a room heading over its chips).
+
+### Keyboard
+
+Pop-out, close, the score control; per goal Change time, then each bulb's Delete; the old rule's Delete; the filter; the chips room by room; the box (the line, Draft, the goal buttons, Cancel) right after its room; the bottom cap's buttons. Targets are 32 px or more (chips drawn 28, hit 34).
+
+### Where it lands
+
+#644 builds the body to this section (the ring, the page and the plain widget) and the draft for a picked bulb (`red-light.draftRule { text, goals, light }`).
