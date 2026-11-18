@@ -5,7 +5,8 @@
 // board instead (#497, docs/design/desktop-board.md). prototype.html?gate=live is the real scene
 // page over a stand-in core, for page captures (#595). prototype.html?hub=wall draws the hub's
 // new menu, direction B (#582). prototype.html?slots=medium is the tower door with a medium size
-// per glance slot (#583, section 16 of the design page, Proposed).
+// per glance slot (#583, section 16 of the design page, Proposed). prototype.html?bulbs=ring draws
+// Red Light's bulbs and rules as a ring of lamps (red-light-ring/).
 import '@silas/ui/styles.css'
 import { Gallery } from '@silas/ui/gallery'
 import { StrictMode } from 'react'
@@ -22,6 +23,7 @@ import { GateDoor } from './gate-door/GateDoor.tsx'
 import { LiveScene } from './gate-door/live.tsx'
 import { HubWall } from './hub-wall/HubWall.tsx'
 import { PAGES, type PageId } from './pages.ts'
+import { RedLightRing } from './red-light-ring/RedLightRing.tsx'
 import { Prototype } from './Scene.tsx'
 import { SlotsMedium } from './slots-medium/SlotsMedium.tsx'
 
@@ -41,7 +43,9 @@ const interior = query.get('interior')
 const Page = PAGES.some((p) => p.id === interior) ? VIEWS[interior as PageId] : null
 createRoot(root).render(
   <StrictMode>
-    {query.get('hub') === 'wall' ? (
+    {query.get('bulbs') === 'ring' ? (
+      <RedLightRing />
+    ) : query.get('hub') === 'wall' ? (
       <HubWall />
     ) : query.get('slots') === 'medium' ? (
       <SlotsMedium />

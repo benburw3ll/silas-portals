@@ -1,0 +1,991 @@
+/* Red Light's bulbs, direction B "the ring of bulbs" (dev only). The door's material is in the
+   lamps, the wire and the room names (brass on the dark sheet); every word is flat and plain.
+   One animation: a red lamp's glow, still under prefers-reduced-motion. */
+
+.root {
+  --r-sheet: rgb(22 22 26);
+  --r-well: #0d0b10;
+  --r-brass: #a8834a;
+  --r-brass-light: #dcb46a;
+  --r-brass-edge: #8f703e;
+  --r-gold: #ffd27a;
+  --r-warm: #ffd58a;
+  --r-red: #ff453a;
+  --r-red-text: #ff9088;
+  --r-text: #f5f1ea;
+  --r-second: rgb(255 255 255 / 0.8);
+  --r-muted: rgb(255 255 255 / 0.62);
+  --r-line: rgb(255 255 255 / 0.1);
+  min-height: 100vh;
+  color: var(--r-text);
+  font:
+    12px/1.35 'Segoe UI Variable Display',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+.root[data-place='page'] {
+  font-size: 13px;
+}
+
+.root h1,
+.root h2,
+.root h3,
+.root p,
+.root ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.root button,
+.root input {
+  font: inherit;
+}
+
+.root :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.muted {
+  color: var(--r-muted);
+}
+
+/* The ring: the wire, the names, the tags, and a button per lamp. */
+.ring {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ring svg {
+  position: absolute;
+  inset: 0;
+}
+
+.wire {
+  fill: none;
+  stroke: var(--r-brass-edge);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.roomName {
+  fill: var(--r-brass-light);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tag rect {
+  fill: var(--r-well);
+  stroke: rgb(220 180 106 / 0.5);
+}
+
+.tag text {
+  fill: var(--r-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tag[data-state='red'] rect {
+  stroke: var(--r-red);
+}
+
+.tag[data-state='red'] text {
+  fill: var(--r-red-text);
+}
+
+.tag[data-state='off'] rect,
+.tag[data-state='unreachable'] rect {
+  stroke: rgb(255 255 255 / 0.22);
+}
+
+.tag[data-state='off'] text,
+.tag[data-state='unreachable'] text {
+  fill: var(--r-muted);
+  font-weight: 400;
+}
+
+.tag[data-state='waiting'] rect {
+  stroke: var(--r-gold);
+  stroke-dasharray: 2 2;
+}
+
+.tag[data-state='waiting'] text {
+  fill: var(--r-gold);
+}
+
+.bracket {
+  fill: none;
+  stroke: var(--r-brass-light);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.lamp {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  pointer-events: auto;
+}
+
+button.lamp {
+  cursor: pointer;
+}
+
+.lamp:focus-visible {
+  outline-offset: -1px;
+}
+
+.lamp i,
+.dot {
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  border-radius: 50%;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+}
+
+.dot[data-state='cant'] {
+  width: 5px;
+  height: 5px;
+  margin: 0 2.5px;
+}
+
+/* Free: a small hollow lamp. */
+.lamp[data-state='free'] i,
+.lamp[data-state='failed'] i,
+.dot[data-state='free'],
+.dot[data-state='failed'] {
+  border: 1.5px solid var(--r-brass);
+  background: var(--r-well);
+}
+
+/* Can't show red: a flat dot. */
+.lamp[data-state='cant'] i,
+.dot[data-state='cant'] {
+  background: rgb(255 255 255 / 0.32);
+}
+
+.lamp[data-state='waiting'] i,
+.dot[data-state='waiting'] {
+  border: 2px dotted var(--r-gold);
+  background: var(--r-well);
+}
+
+/* Ruled: a larger lamp in a brass socket, lit warm while it is armed. */
+.lamp[data-state='armed'] i,
+.dot[data-state='armed'] {
+  border: 2px solid var(--r-brass-light);
+  background: radial-gradient(circle at 50% 40%, #fff6dc, var(--r-warm) 55%, #c98f3c);
+  box-shadow: 0 0 10px rgb(255 213 138 / 0.45);
+}
+
+.lamp[data-state='red'] i,
+.dot[data-state='red'] {
+  border: 2px solid var(--r-brass-light);
+  background: radial-gradient(circle at 50% 40%, #ffe1dc, var(--r-red) 55%, #9c1208);
+  box-shadow: 0 0 10px rgb(255 69 58 / 0.7);
+}
+
+.lamp[data-state='red'] i {
+  animation: glow 2.4s ease-in-out infinite alternate;
+}
+
+.lamp[data-state='off'] i,
+.dot[data-state='off'] {
+  border: 2px solid var(--r-brass-edge);
+  background: #241e2b;
+}
+
+.lamp[data-state='unreachable'] i,
+.dot[data-state='unreachable'] {
+  border: 2px dashed var(--r-brass);
+  background: var(--r-well);
+}
+
+.dot[data-state] {
+  border-width: 1.5px;
+  box-shadow: none;
+}
+
+.lamp[data-hot] i {
+  outline: 1px solid var(--r-brass-light);
+  outline-offset: 3px;
+}
+
+.lamp[data-picked] i {
+  outline: 2px solid var(--r-gold);
+  outline-offset: 3px;
+}
+
+@keyframes glow {
+  from {
+    box-shadow: 0 0 6px rgb(255 69 58 / 0.55);
+  }
+
+  to {
+    box-shadow: 0 0 16px rgb(255 69 58 / 0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lamp[data-state='red'] i {
+    animation: none;
+  }
+}
+
+/* In the gate: the window, the disc, and the middle's three parts inside the ring. */
+.stage {
+  position: relative;
+  margin: 0 auto;
+}
+
+.disc {
+  position: absolute;
+  top: 0;
+  left: 20px;
+  border-radius: 50%;
+  background: var(--r-sheet);
+}
+
+.head {
+  position: absolute;
+  top: 112px;
+  left: 174px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 196px;
+  height: 32px;
+}
+
+.head h1 {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--r-second);
+  cursor: pointer;
+}
+
+.icon:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.body {
+  position: absolute;
+  top: 156px;
+  left: 134px;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 276px;
+  height: 232px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.25) transparent;
+}
+
+.body[data-more] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+}
+
+.bodyIn > * + * {
+  margin-top: 5px;
+}
+
+.foot {
+  position: absolute;
+  top: 392px;
+  left: 174px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 196px;
+  height: 32px;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--r-second);
+}
+
+.counts span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.pointer {
+  overflow: hidden;
+  color: var(--r-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  color: var(--r-muted);
+}
+
+.midGoal h2 {
+  margin: 3px 0 4px;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.midGoal h2 span {
+  color: var(--r-muted);
+  font-weight: 400;
+}
+
+.midGoal[data-waiting] h2 {
+  color: var(--r-gold);
+}
+
+.midOld {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--r-muted);
+}
+
+.midOld > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scoreStrip {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--r-second);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.scoreStrip:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+
+/* Shared: chips, buttons, the box, a card, the red card, the score. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 11px 0 9px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--r-text);
+  cursor: pointer;
+}
+
+.chip:hover,
+.chip[data-hot] {
+  border-color: var(--r-brass-light);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--r-gold);
+  background: rgb(255 210 122 / 0.12);
+}
+
+.chipState {
+  color: var(--r-muted);
+}
+
+.btn,
+.danger,
+.gold,
+.pickGoal {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--r-second);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn:hover,
+.pickGoal:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: var(--r-text);
+}
+
+.danger {
+  border-color: rgb(255 69 58 / 0.7);
+  color: var(--r-red-text);
+}
+
+.gold {
+  padding: 0 14px;
+  border-color: #fff0c4;
+  background: linear-gradient(180deg, #ffe7ad, var(--r-gold) 45%, #d9a441);
+  color: #241803;
+  font-weight: 600;
+}
+
+.pickGoal span {
+  color: var(--r-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.35);
+  color: var(--r-text);
+  color-scheme: dark;
+}
+
+.input::placeholder {
+  color: rgb(255 255 255 / 0.5);
+}
+
+.box,
+.edit {
+  display: grid;
+  gap: 6px;
+}
+
+.boxLabel,
+.edit label {
+  font-weight: 600;
+}
+
+.boxRow {
+  display: flex;
+  gap: 6px;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.picks > span {
+  flex-basis: 100%;
+}
+
+.fail {
+  color: var(--r-red-text);
+}
+
+.ask {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--r-second);
+  white-space: nowrap;
+}
+
+.state[data-state='red'] {
+  color: var(--r-red-text);
+  font-weight: 600;
+}
+
+.state[data-state='waiting'] {
+  color: var(--r-gold);
+}
+
+.state[data-state='off'],
+.state[data-state='unreachable'],
+.state[data-state='cant'] {
+  color: var(--r-muted);
+}
+
+.card {
+  display: grid;
+  gap: 6px;
+}
+
+.cardName {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cardRule {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cardLine,
+.cardActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+}
+
+.redCard {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid rgb(255 69 58 / 0.55);
+  border-left: 3px solid var(--r-red);
+  border-radius: 8px;
+  background: rgb(255 69 58 / 0.1);
+}
+
+.redCard p:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+
+.redCard p:last-child {
+  color: var(--r-second);
+}
+
+.score {
+  display: grid;
+  gap: 10px;
+}
+
+.stats {
+  display: grid;
+  gap: 8px;
+}
+
+.stat {
+  display: grid;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.stat span {
+  color: var(--r-muted);
+}
+
+.stat strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.week {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+.week > span {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  color: var(--r-muted);
+}
+
+.week i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.14);
+}
+
+.week i[data-bulb='warm'] {
+  background: var(--r-warm);
+}
+
+.week i[data-bulb='red'] {
+  background: var(--r-red);
+}
+
+.scoreStrip .week {
+  gap: 3px;
+  padding: 0;
+}
+
+.scoreStrip .week i {
+  width: 7px;
+  height: 7px;
+}
+
+/* Popped out: the map on the left with the score under it, the list on the right. */
+.page {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 12px 20px;
+  background: #17141c;
+}
+
+.page[data-wide] {
+  gap: 20px;
+  padding: 24px 32px;
+}
+
+.pageHead {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+}
+
+.pageHead h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.pageHead p {
+  flex: 1;
+}
+
+.pageHead .btn {
+  align-self: center;
+}
+
+.pageGrid {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+
+.page[data-wide] .pageGrid {
+  gap: 40px;
+}
+
+.mapCol {
+  display: grid;
+  gap: 16px;
+}
+
+.map {
+  position: relative;
+  border-radius: 50%;
+  background: var(--r-sheet);
+  box-shadow:
+    inset 0 0 0 1px rgb(143 112 62 / 0.6),
+    0 0 0 4px #0e0c12;
+}
+
+.mapMid {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.mapMid .counts {
+  justify-content: center;
+}
+
+.mapNow {
+  display: grid;
+  gap: 1px;
+  justify-items: center;
+}
+
+.mapNow strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mapNow .state {
+  white-space: normal;
+}
+
+.mapWeek {
+  display: grid;
+  gap: 4px;
+  width: 180px;
+  padding-top: 10px;
+  border-top: 1px solid var(--r-line);
+}
+
+.mapWeek .week {
+  padding: 0;
+}
+
+/* The list: two columns beside the map, one in the widget. */
+.list {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+
+.list[data-shape='wide'],
+.list[data-shape='page'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.list[data-shape='wide'] {
+  gap: 32px;
+}
+
+.listCol {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+
+.listTitle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 24px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.listTitle > span {
+  color: var(--r-muted);
+  font-weight: 400;
+}
+
+.listTitle .input {
+  max-width: 200px;
+  margin-left: auto;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.root:not([data-place='page']) .listTitle {
+  font-size: 14px;
+}
+
+.goal {
+  padding: 8px 12px 4px;
+  border: 1px solid var(--r-line);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.04);
+}
+
+.goal > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding-bottom: 4px;
+}
+
+.goal h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.goal[data-waiting] h3 {
+  color: var(--r-gold);
+}
+
+.goal > header .btn {
+  margin-left: auto;
+}
+
+.goal > .edit {
+  margin: 4px 0 8px;
+}
+
+.goal > p {
+  padding: 4px 0 6px;
+}
+
+.rule {
+  display: grid;
+  grid-template: 'name del' auto 'meta meta' auto / minmax(0, 1fr) auto;
+  gap: 0 10px;
+  align-items: center;
+  padding: 3px 6px 5px;
+  border-top: 1px solid var(--r-line);
+  border-radius: 4px;
+}
+
+.list[data-shape='wide'] .rule {
+  grid-template: 'name meta del' auto / minmax(0, 1fr) auto auto;
+  padding: 3px 6px;
+}
+
+.rule[data-hot] {
+  background: rgb(255 255 255 / 0.05);
+}
+
+.rule[data-picked] {
+  background: rgb(255 210 122 / 0.09);
+  box-shadow: inset 2px 0 0 var(--r-gold);
+}
+
+.ruleName {
+  display: flex;
+  grid-area: name;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--r-text);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ruleMeta {
+  display: flex;
+  grid-area: meta;
+  gap: 10px;
+  align-items: center;
+  padding-left: 18px;
+}
+
+.list[data-shape='wide'] .ruleMeta {
+  padding-left: 0;
+}
+
+.rule > .btn,
+.rule > .ask {
+  grid-area: del;
+}
+
+.old {
+  display: grid;
+  gap: 4px;
+  color: var(--r-muted);
+}
+
+.old h3 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.old p {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.room {
+  display: grid;
+  gap: 4px 8px;
+  align-items: start;
+}
+
+.list[data-shape='wide'] .room {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+
+.room h3 {
+  color: var(--r-muted);
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.list[data-shape='wide'] .room h3 {
+  line-height: 32px;
+}
+
+.room .box {
+  grid-column: 1 / -1;
+  margin: 2px 0 6px;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 210 122 / 0.4);
+  border-radius: 10px;
+  background: rgb(255 210 122 / 0.06);
+}
+
+.cant {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--r-line);
+  color: var(--r-muted);
+}
+
+.cant h3 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.cant h3 span {
+  font-weight: 400;
+}
+
+/* The plain widget window, 340 px. */
+.narrow {
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 340px;
+  padding: 14px 16px 16px;
+  border: 1px solid rgb(255 255 255 / 0.13);
+  border-radius: 20px;
+  background: var(--r-sheet);
+}
+
+.narrowHead {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.narrowHead h1 {
+  font-size: 15px;
+  font-weight: 600;
+}
