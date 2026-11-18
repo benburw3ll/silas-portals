@@ -1,0 +1,1078 @@
+/* Red Light's bulbs, direction A, "the switchboard" (prototype.html?bulbs=shelf), dev only. Plain
+   and calm, in the look of the score panels and the hub's rows: the family's tokens, flat rows,
+   one hairline rail per goal. Decoration lives in the bulb marks alone. One animation: a red
+   bulb's glow, still under prefers-reduced-motion. */
+.root {
+  --s-warm: #ffd27a;
+  --s-line: rgb(255 255 255 / 0.14);
+  --s-sheet: rgb(22 22 26);
+  --s-text: 12px;
+  --s-name: 13px;
+  --s-row: 32px;
+  /* A ruled row's columns: mark, name, room, state, the control. */
+  --s-cols: 18px minmax(0, 1fr) 72px 108px 80px;
+
+  color: var(--wb-text);
+  font: var(--s-text) / 1.35 var(--wb-font-ui);
+}
+
+.root[data-place='page'] {
+  --s-text: 13px;
+  --s-name: 14px;
+  --s-row: 36px;
+  --s-cols: 18px minmax(0, 1.5fr) minmax(0, 1fr) 124px 88px;
+}
+
+.root *,
+.root *::before {
+  box-sizing: border-box;
+}
+
+.root :where(h1, h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: inherit;
+}
+
+.root :focus-visible {
+  outline: none;
+  box-shadow: var(--wb-focus);
+}
+
+/* --- The three places ------------------------------------------------------------------- */
+
+/* The disc inside the gate: the window is 584 by 544, the disc 544 across. Three fixed parts,
+   each shaped to the circle where it sits; only the band scrolls. */
+.root[data-place='ring'] {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.disc {
+  position: relative;
+  flex: none;
+  width: 544px;
+  height: 544px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--s-sheet);
+  box-shadow: inset 0 0 0 1px rgb(168 131 74 / 0.4);
+}
+
+/* y 28 to 104: the chord here is 240 to 420 px, so the header is 212 wide and the strip 316. */
+.capTop {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.ringHead {
+  display: grid;
+  grid-template-columns: 32px auto 32px;
+  align-items: center;
+  gap: 12px;
+}
+
+/* y 108 to 442, 452 wide: the widest rectangle the circle holds once the first and last 16 px
+   fade out (the corners there fall outside the disc). */
+.band {
+  position: absolute;
+  top: 108px;
+  left: 46px;
+  display: grid;
+  /* A short ledger sits in the middle of the disc; a long one starts at the top and scrolls. */
+  align-content: safe center;
+  gap: 14px;
+  width: 452px;
+  height: 334px;
+  padding: 14px 2px 24px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+}
+
+.band::-webkit-scrollbar,
+.pageBody::-webkit-scrollbar {
+  width: 6px;
+}
+
+.band::-webkit-scrollbar-track {
+  margin: 16px 0 22px;
+  background: transparent;
+}
+
+.band::-webkit-scrollbar-thumb,
+.pageBody::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.22);
+}
+
+/* y 444 to 510: the chord narrows from 420 to 270 px; two centred lines, the wider one first. */
+.capBottom {
+  position: absolute;
+  top: 444px;
+  right: 0;
+  left: 0;
+  display: grid;
+  justify-items: center;
+}
+
+.jumps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.jumps .quiet {
+  font-weight: 400;
+}
+
+.jumps i {
+  color: var(--wb-text-faint);
+  font-style: normal;
+}
+
+.next {
+  color: var(--wb-text-faint);
+  line-height: 24px;
+}
+
+/* The portal's page on the hub screen: the hub's plate, the header on top, the body under it. */
+.root[data-place='page'] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgb(168 131 74 / 0.55);
+  border-radius: 4px;
+  background: #18141d;
+}
+
+.pageHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.root[data-place='page'] .pageHead {
+  padding: 16px 24px 10px;
+}
+
+.pageHead .title {
+  flex: 1;
+}
+
+.title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.root[data-place='page'] .title {
+  font-size: 18px;
+}
+
+.pageBody {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 18px;
+  min-height: 0;
+  padding: 0 24px 24px;
+  overflow: hidden auto;
+}
+
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  align-items: start;
+  gap: 36px;
+}
+
+/* The smallest hub screen: the ledger needs half of it to keep a name and its room whole. */
+@media (width < 1100px) {
+  .cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+
+.col {
+  display: grid;
+  gap: 10px;
+}
+
+/* The plain widget window, 340 wide: one column in the family's window. */
+.window {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-window-radius);
+  background: var(--wb-window-bg);
+}
+
+/* --- Small parts ------------------------------------------------------------------------ */
+
+.icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--wb-text-muted);
+  cursor: pointer;
+}
+
+.icon:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.icon path,
+.chevron path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chevron {
+  margin-left: 4px;
+  transition: transform var(--wb-motion-fast);
+}
+
+.chevron[data-open] {
+  transform: rotate(90deg);
+}
+
+/* A text button that stays out of the way: Change time, Delete, the quiet line. */
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quiet:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.quiet[data-strong] {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.quiet[data-end] {
+  justify-content: flex-end;
+  width: 80px;
+  padding: 0 6px;
+}
+
+.root[data-place='page'] .quiet[data-end] {
+  width: 88px;
+}
+
+.quiet[data-dull] {
+  font-weight: 400;
+}
+
+/* Delete shows on the row under the pointer and on keyboard focus; where there is no hover
+   (touch) it is always there. */
+.quiet[data-reveal] {
+  justify-self: end;
+  padding: 0 6px;
+  opacity: 0;
+}
+
+.row:hover .quiet[data-reveal],
+.quiet[data-reveal]:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .quiet[data-reveal] {
+    opacity: 1;
+  }
+}
+
+.field,
+.find {
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: 8px;
+  background: var(--wb-track);
+  color: var(--wb-text);
+  font: inherit;
+  color-scheme: dark;
+}
+
+.find {
+  width: 168px;
+}
+
+.find::placeholder,
+.field::placeholder {
+  color: var(--wb-text-faint);
+}
+
+.note {
+  color: var(--wb-text-muted);
+}
+
+/* --- The bulb mark ---------------------------------------------------------------------- */
+
+.mark {
+  flex: none;
+  overflow: visible;
+}
+
+/* Free, and the base of every other kind: a hollow, dim outline. */
+.mark path {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.5);
+  stroke-width: 1.5;
+}
+
+.mark rect {
+  fill: rgb(255 255 255 / 0.4);
+}
+
+.mark[data-kind='armed'] path {
+  fill: rgb(255 210 122 / 0.18);
+  stroke: var(--s-warm);
+}
+
+.mark[data-kind='armed'] rect,
+.mark[data-kind='waiting'] rect {
+  fill: var(--s-warm);
+}
+
+.mark[data-kind='red'] {
+  filter: drop-shadow(0 0 4px rgb(255 69 58 / 0.75));
+  animation: glow 2.6s ease-in-out infinite;
+}
+
+.mark[data-kind='red'] path {
+  fill: var(--wb-tone-bad);
+  stroke: var(--wb-tone-bad-to);
+}
+
+.mark[data-kind='red'] rect {
+  fill: var(--wb-tone-bad-to);
+}
+
+.mark[data-kind='off'] path {
+  stroke: rgb(255 255 255 / 0.3);
+}
+
+.mark[data-kind='off'] rect {
+  fill: rgb(255 255 255 / 0.22);
+}
+
+.mark[data-kind='unreachable'] path,
+.mark[data-kind='waiting'] path {
+  stroke-dasharray: 2 2.2;
+}
+
+.mark[data-kind='waiting'] path {
+  stroke: var(--s-warm);
+}
+
+.mark[data-kind='plain'] path {
+  fill: rgb(255 255 255 / 0.2);
+  stroke: none;
+}
+
+.mark[data-kind='plain'] rect {
+  fill: rgb(255 255 255 / 0.2);
+}
+
+@keyframes glow {
+  50% {
+    filter: drop-shadow(0 0 8px rgb(255 69 58 / 1));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark[data-kind='red'] {
+    animation: none;
+  }
+}
+
+/* --- The score -------------------------------------------------------------------------- */
+
+.strip {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  width: 316px;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 2px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+p.strip {
+  cursor: default;
+}
+
+button.strip:hover {
+  background: var(--wb-card-bg);
+}
+
+.root[data-place='widget'] .strip {
+  width: 100%;
+  background: var(--wb-card-bg);
+}
+
+/* While a light is red the strip in the disc is the red card, in the cap's shape. */
+.strip[data-red] {
+  background: rgb(255 69 58 / 0.14);
+}
+
+button.strip[data-red]:hover {
+  background: rgb(255 69 58 / 0.2);
+}
+
+.strip[data-red] .nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strip[data-red] .nums b {
+  margin: 0;
+  color: var(--wb-tone-bad-to);
+  font: 700 var(--s-name) var(--wb-font-ui);
+}
+
+.nums {
+  color: var(--wb-text-secondary);
+}
+
+.nums b {
+  margin-left: 10px;
+  color: var(--wb-text);
+  font: 700 15px var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.nums b:first-child {
+  margin-left: 0;
+}
+
+.stripLine,
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.more {
+  gap: 0;
+  margin-left: 6px;
+  color: var(--wb-text-secondary);
+  font-weight: 600;
+}
+
+.dots,
+.week {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.week {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.day {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  color: var(--wb-text-muted);
+}
+
+.day i {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--wb-track-border);
+  border-radius: 50%;
+  background: var(--wb-track);
+}
+
+.dots .day i {
+  width: 10px;
+  height: 10px;
+}
+
+.day i[data-bulb='warm'] {
+  border-color: transparent;
+  background: var(--wb-tone-good);
+}
+
+.day i[data-bulb='red'] {
+  border-color: transparent;
+  background: var(--wb-tone-bad);
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.root[data-place='widget'] .panels {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scoreRow {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+  align-items: start;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+}
+
+.weekCell {
+  display: grid;
+  gap: 6px;
+}
+
+.redGoal {
+  color: var(--wb-text-secondary);
+}
+
+/* --- The ledger ------------------------------------------------------------------------- */
+
+.section {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  line-height: 32px;
+  gap: 6px;
+  color: var(--wb-text-secondary);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.count {
+  color: var(--wb-text-faint);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.headingRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.group {
+  display: grid;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+
+/* The rail's start: the goal's knot, and under it the hairline its bulbs hang on. */
+.knot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-left: 2px;
+  border: 2px solid rgb(255 255 255 / 0.5);
+  border-radius: 50%;
+}
+
+.goal {
+  overflow: hidden;
+  min-width: 0;
+  font-size: var(--s-name);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tally {
+  flex: none;
+  color: var(--wb-text-faint);
+}
+
+.due {
+  flex: none;
+  margin-left: auto;
+  color: var(--wb-text-muted);
+  white-space: nowrap;
+}
+
+.due b {
+  margin-right: 5px;
+  color: var(--wb-text);
+  font: 700 var(--s-name) var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.edit {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.by {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--wb-text-secondary);
+}
+
+.moves {
+  margin: 0 0 4px 21px;
+  color: var(--wb-text-secondary);
+}
+
+.rows {
+  display: grid;
+  margin-left: 6px;
+  padding-left: 9px;
+  border-left: 1px solid var(--s-line);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--s-cols);
+  align-items: center;
+  column-gap: 8px;
+  min-height: var(--s-row);
+  padding-left: 6px;
+  border-radius: 8px;
+}
+
+.name {
+  overflow: hidden;
+  font-size: var(--s-name);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room {
+  overflow: hidden;
+  color: var(--wb-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  color: var(--wb-text-secondary);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row[data-state='red'] {
+  background: rgb(255 69 58 / 0.14);
+}
+
+.row[data-state='red'] .state {
+  color: var(--wb-tone-bad-to);
+  font-weight: 700;
+}
+
+.row[data-state='off'] .name,
+.row[data-state='unreachable'] .name {
+  color: var(--wb-text-muted);
+  font-weight: 400;
+}
+
+.row[data-state='off'] .state {
+  color: var(--wb-text-faint);
+}
+
+.row[data-state='unreachable'] .state {
+  color: var(--wb-tone-warn-to);
+}
+
+.row[data-asking] {
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  background: var(--wb-card-bg);
+}
+
+.ask {
+  color: var(--wb-text-secondary);
+}
+
+/* A draft waiting for the OK: its own group, dashed, in the Draft button's gold. */
+.group[data-waiting] .knot {
+  border-style: dashed;
+  border-color: var(--s-warm);
+}
+
+.group[data-waiting] .rows {
+  border-left-style: dashed;
+  border-left-color: rgb(255 210 122 / 0.45);
+}
+
+.where {
+  margin-left: auto;
+  padding-right: 6px;
+  color: var(--wb-text-muted);
+}
+
+/* The drafted line takes the state's column and the control's: a draft has no control here. */
+.line {
+  grid-column: 4 / span 2;
+  padding-right: 6px;
+  color: var(--s-warm);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Free bulbs: outlined chips, name only. In the disc a room is one line, its name leading. */
+.rooms {
+  display: grid;
+  gap: 0;
+}
+
+.roomRow {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.roomName {
+  overflow: hidden;
+  color: var(--wb-text-muted);
+  line-height: 34px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px 0 7px;
+  border: 1px solid var(--s-line);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--wb-text-secondary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 34 px to hit, 28 to look at. */
+.chip::before {
+  content: '';
+  position: absolute;
+  inset: -4px -1px;
+}
+
+.chip .mark {
+  width: 10px;
+  height: 13px;
+}
+
+.chip:hover {
+  background: var(--wb-card-bg);
+  color: var(--wb-text);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--s-warm);
+  background: rgb(255 210 122 / 0.16);
+  color: var(--wb-text);
+  font-weight: 600;
+}
+
+.chip[aria-pressed='true'] .mark path {
+  stroke: var(--s-warm);
+}
+
+/* On the page and in the widget a room is a small heading over its chips; the page sets the
+   rooms in as many columns as fit. */
+.root:not([data-place='ring']) .roomRow {
+  display: block;
+}
+
+.root:not([data-place='ring']) .roomName {
+  line-height: 1.35;
+}
+
+.root[data-place='page'] .rooms {
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 14px 24px;
+}
+
+.root[data-place='widget'] .rooms {
+  gap: 8px;
+}
+
+.box {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  margin: 2px 0 8px;
+  padding: 6px 8px 10px 12px;
+  border: 1px solid rgb(255 210 122 / 0.5);
+  border-radius: 12px;
+  background: var(--wb-card-bg);
+  scroll-margin: 26px;
+}
+
+.boxHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.boxHead strong {
+  font-size: var(--s-name);
+}
+
+.boxLine {
+  display: flex;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.boxLine .field {
+  flex: 1;
+}
+
+.draft {
+  min-height: 32px;
+}
+
+.fills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--wb-text-muted);
+}
+
+.fill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px dashed var(--s-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-secondary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fill span {
+  color: var(--wb-text-muted);
+  font-weight: 400;
+}
+
+.fill:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+.failed {
+  color: var(--wb-tone-warn-to);
+}
+
+/* The quiet end: the bulbs that can't show red, and a rule from before the bulbs. */
+.dullWrap {
+  display: grid;
+  justify-items: start;
+  margin: 6px 0 0 -8px;
+}
+
+.dull {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  padding-left: 8px;
+}
+
+.band > .dull {
+  padding-left: 0;
+  scroll-margin: 26px;
+}
+
+.dull li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 72px 108px;
+  align-items: center;
+  column-gap: 8px;
+  min-height: 28px;
+  color: var(--wb-text-muted);
+}
+
+.root[data-place='page'] .dull li {
+  grid-template-columns: 18px minmax(0, 1.5fr) minmax(0, 1fr) 124px;
+}
+
+.dull .name {
+  color: var(--wb-text-muted);
+  font-weight: 400;
+}
+
+.dull .state {
+  color: var(--wb-text-faint);
+}
+
+.old {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--wb-text-muted);
+}
+
+.old > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root[data-place='page'] .old {
+  padding-left: 2px;
+}
+
+/* --- The narrow widget: a ruled row takes two lines, name and state over room and Delete. */
+.root[data-place='widget'] .tally {
+  display: none;
+}
+
+.root[data-place='widget'] .head {
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+
+.root[data-place='widget'] .where {
+  margin: 0 0 4px 17px;
+}
+
+.root[data-place='widget'] .row {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  min-height: 46px;
+}
+
+.root[data-place='widget'] .row .mark {
+  grid-row: 1 / span 2;
+}
+
+.root[data-place='widget'] .row .name {
+  grid-area: 1 / 2;
+  align-self: end;
+}
+
+.root[data-place='widget'] .row .state {
+  grid-area: 1 / 3;
+  align-self: end;
+  padding-right: 6px;
+}
+
+.root[data-place='widget'] .row .room {
+  grid-area: 2 / 2;
+  align-self: start;
+}
+
+.root[data-place='widget'] .row .quiet[data-reveal],
+.root[data-place='widget'] .row .line {
+  grid-area: 2 / 3;
+  align-self: start;
+  min-height: 26px;
+  font-weight: 400;
+}
+
+/* 34 px to hit, 26 to look at. */
+.root[data-place='widget'] .row .quiet[data-reveal] {
+  position: relative;
+}
+
+.root[data-place='widget'] .row .quiet[data-reveal]::before {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+
+.root[data-place='widget'] .row[data-asking] {
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+}
+
+.root[data-place='widget'] .row[data-asking] .mark {
+  grid-row: auto;
+}
+
+.root[data-place='widget'] .dull li {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+}
+
+.root[data-place='widget'] .dull .room {
+  display: none;
+}
