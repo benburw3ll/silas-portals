@@ -9,15 +9,15 @@ export const manifest = defineManifest({
   keywords: ['red light', 'red lights', 'dodged'],
   // Core's lock nudge events and the lights portal's lock event (#491): it listens to them.
   listens: ['core.nudgeStarted', 'core.nudgeEnded', 'core.nudgeDodged', 'hue.lockChanged'],
-  // ADR-0037: the lights portal's rooms (a read, for a rule's room), and core's two owner actions
-  // on lock rules, which only its widget calls, on the owner's click. It never locks, unlocks or
-  // starts a nudge.
-  uses: ['hue.rooms', 'nudges.setTime', 'nudges.switchOff'],
+  // ADR-0037 decision 5: the lights portal's rooms (a read, for an old room rule's name) and
+  // bulbs (a read, for the list and a rule's bulb), and core's owner actions on lock rules,
+  // which only its widget calls, on the owner's click. It never locks, unlocks or starts a nudge.
+  uses: ['hue.rooms', 'hue.lights', 'nudges.setTime', 'nudges.switchOff'],
   noNamedEvents:
     'It keeps the score of other portals’ nudges, so nothing happens in it that another portal would wait for.',
   scene: { glyph: 'bulb', glance: [{ id: 'line', label: 'Red lights', shape: 'line' }] },
   // The portal master (ADR-0025): a daily line from its own table; no wants. The owner's `may`
-  // for core's two actions lives here too (core ships them at auto; Never stops them), set in
+  // for core's actions lives here too (core ships them at auto; Never stops them), set in
   // the hub: a manifest can't ship a `may` for another's action.
   // Its draft is its own widget's alone: shipped at Never, so another portal that names it in
   // `uses` is refused, while its own widget's call (its own scope) never meets `may`.

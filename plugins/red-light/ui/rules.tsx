@@ -179,8 +179,11 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
   )
 }
 
-/** The box: the typed line goes to Red Light's own draft, on the owner's click only. */
-function RuleBox({ goals }: { goals: readonly RuleNudge[] }) {
+/**
+ * The box: the typed line goes to Red Light's own draft for the picked bulb, on the owner's click
+ * only. Not shown until the body lists the bulbs to pick from (#644).
+ */
+export function RuleBox({ goals, light }: { goals: readonly RuleNudge[]; light: string }) {
   const client = useCore()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -192,6 +195,7 @@ function RuleBox({ goals }: { goals: readonly RuleNudge[] }) {
     // Within the draft's limits: at most 20 goals, each name at most 80 characters.
     const input = {
       text,
+      light,
       goals: goals.slice(0, 20).map((g) => ({ nudge: g.name, goal: g.goal.slice(0, 80) })),
     }
     client
@@ -251,7 +255,6 @@ export function Rules({
   return (
     <section aria-label="Rules" data-rules="" style={{ display: 'grid', gap: 8 }}>
       <h3 style={heading}>Rules</h3>
-      <RuleBox goals={goals} />
       {on.length === 0 ? (
         <p style={muted}>No rule is on.</p>
       ) : (
