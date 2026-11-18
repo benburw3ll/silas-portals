@@ -100,21 +100,24 @@ const NO_ROOM: ReadonlySet<string> = new Set(['none', 'null', 'default'])
  * left, such as "nudge.example.lock", is the nudge named "example.lock" itself. A nudge's name has
  * exactly one dot (masterProblems), so the two can't be confused.
  */
-function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' | 'lights' } {
-  const m = /^(.+\..+)\.(lock|room|lights)$/.exec(key)
-  return m === null ? { name: key, field: 'on' } : { name: m[1] ?? key, field: m[2] as 'lock' }
+type NudgeField = 'on' | 'lock' | 'room' | 'addLight' | 'removeLight'
+
+function nudgeKey(key: string): { name: string; field: NudgeField } {
+  const m = /^(.+\..+)\.(lock|room|addLight|removeLight)$/.exec(key)
+  return m === null ? { name: key, field: 'on' } : { name: m[1] ?? key, field: m[2] as NudgeField }
 }
 
 /**
  * "want.<field>=<value>", "may.<action>=auto|ask|never|default", "nudge.<name>=on|off",
- * "nudge.<name>.lock=on|off", "nudge.<name>.room=<id>|none", "nudge.<name>.lights=<id>,<id>|none"
- * (the whole list; one light, one rule, ADR-0037) and "memory=on|off|default" as a change; "null"
- * or "default" takes the owner's value back out.
+ * "nudge.<name>.lock=on|off", "nudge.<name>.room=<id>|none", "nudge.<name>.addLight=<id>" and
+ * "nudge.<name>.removeLight=<id>" (one light at a time, never a whole list; one light, one rule,
+ * ADR-0037) and "memory=on|off|default" as a change; "null" or "default" takes the owner's value
+ * back out.
  */
 export function parseMasterArgs(args: readonly string[]): MasterPatch {
   interface NudgeChange {
     on?: unknown
-    lock?: { on?: unknown; room?: unknown; lights?: unknown }
+    lock?: { on?: unknown; room?: unknown; addLight?: unknown; removeLight?: unknown }
   }
   const patch: {
     wants?: Record<string, unknown>
@@ -138,8 +141,8 @@ export function parseMasterArgs(args: readonly string[]): MasterPatch {
           ? { ...was, on: value(raw) }
           : field === 'lock'
             ? { ...was, lock: { ...was.lock, on: value(raw) } }
-            : field === 'lights'
-              ? { ...was, lock: { ...was.lock, lights: NO_ROOM.has(raw) ? [] : raw.split(',') } }
+            : field === 'addLight' || field === 'removeLight'
+              ? { ...was, lock: { ...was.lock, [field]: raw } }
               : { ...was, lock: { ...was.lock, room: NO_ROOM.has(raw) ? null : raw } }
       patch.nudges = { ...patch.nudges, [name]: change }
     }

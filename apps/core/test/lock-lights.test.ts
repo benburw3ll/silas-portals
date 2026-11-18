@@ -48,15 +48,11 @@ describe('a lock nudge’s lights', () => {
     // The same light again on the same nudge changes nothing.
     await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: 'bulb-1' } } } })
     expect(lightsOf(masters, 'zorbgoal', LOCK_NUDGE)).toEqual(['bulb-1'])
-    // Another portal's nudge: refused, by an add and by a whole list, and nothing is written.
+    // Another portal's nudge: refused, and nothing is written.
     const add = masters.update(other, {
       nudges: { 'zorbother.lockMe': { on: true, lock: { addLight: 'bulb-1' } } },
     })
     await expect(add).rejects.toThrow(new MasterSettingError('that light already has a rule'))
-    const list = masters.update(other, {
-      nudges: { 'zorbother.lockMe': { lock: { lights: ['bulb-2', 'bulb-1'] } } },
-    })
-    await expect(list).rejects.toThrow(MasterSettingError)
     await masters.refresh()
     expect(masters.values('zorbother').nudges['zorbother.lockMe']).toBeUndefined()
     // Two writes queued together for one free light: one rule, one refusal (cross-process, the
@@ -68,20 +64,24 @@ describe('a lock nudge’s lights', () => {
     expect(both.map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
     await masters.refresh()
     expect(lightsOf(masters, 'zorbgoal', LOCK_NUDGE)).toEqual(['bulb-1', 'bulb-3'])
-    // A duplicate in one list and an id that isn't id-shaped never reach the store.
-    const dup = parseMasterArgs([`nudge.${LOCK_NUDGE}.lights=bulb-4,bulb-4`])
-    expect(MasterPatch.safeParse(dup).success).toBe(false)
-    expect(
-      MasterPatch.safeParse({ nudges: { [LOCK_NUDGE]: { lock: { addLight: 'a bulb!' } } } })
-        .success,
-    ).toBe(false)
+    // No path writes a whole list, and an id that isn't id-shaped never reaches the store.
+    const whole = { nudges: { [LOCK_NUDGE]: { lock: { lights: ['bulb-4'] } } } }
+    expect(MasterPatch.safeParse(whole).success).toBe(false)
+    const cli = parseMasterArgs([`nudge.${LOCK_NUDGE}.lights=bulb-4`])
+    expect(MasterPatch.safeParse(cli).success).toBe(false)
+    const odd = parseMasterArgs([`nudge.${LOCK_NUDGE}.addLight=a bulb!`])
+    expect(MasterPatch.safeParse(odd).success).toBe(false)
   })
 
   it('takes the last target off and switches the nudge off in the same write', async () => {
     const { masters } = await store()
+    // A light added to a nudge that is off clears a leftover room (decision 1).
+    await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { room: '7' } } } })
     await masters.update(goal, {
-      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, lights: ['bulb-1', 'bulb-2'] } } },
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, addLight: 'bulb-1' } } },
     })
+    expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.room).toBeNull()
+    await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: 'bulb-2' } } } })
     await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { removeLight: 'bulb-1' } } } })
     expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]).toMatchObject({
       on: true,

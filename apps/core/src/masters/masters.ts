@@ -98,10 +98,6 @@ const RoomId = EventId
 const SayingRef = EventId
 /** A bridge light id (ADR-0037): id-shaped as a room is, never a name. */
 export const LightId = EventId
-const LightList = z
-  .array(LightId)
-  .max(MAX_LOCK_LIGHTS)
-  .refine((ids) => new Set(ids).size === ids.length, 'a light is on the list twice')
 
 /** A saved list, cleaned: id-shaped ids, each once, at most MAX_LOCK_LIGHTS; [] for none. */
 function cleanLights(raw: unknown): string[] {
@@ -206,15 +202,15 @@ export const MasterPatch = z.strictObject({
       z.strictObject({
         on: z.boolean().optional(),
         share: z.number().min(0).max(1).nullable().optional(),
-        // `lights` replaces the list (the hub's admin and the CLI); `addLight` and `removeLight`
-        // change one id against the list as it is in the write's transaction (ADR-0037). A
+        // No path writes a whole list (ADR-0037 decision 6): `addLight` and `removeLight` change
+        // one id against the list as it is in the write's transaction, for every writer. A
         // `removeLight` that leaves no light and no room switches the nudge off, whatever `on`
-        // the same change says (decision 2: Delete of the last rule).
+        // the same change says (decision 2: Delete of the last rule); an `addLight` to a nudge
+        // that is off clears its room unless the change sets one (decision 1).
         lock: z
           .strictObject({
             on: z.boolean().optional(),
             room: RoomId.nullable().optional(),
-            lights: LightList.optional(),
             addLight: LightId.optional(),
             removeLight: LightId.optional(),
           })
@@ -446,9 +442,16 @@ function patched(
       throw new MasterSettingError(`"${name}" has no voice step`)
     }
     const was = next.nudges[name] ?? nudgeOff()
-    const room = change.lock?.room === undefined ? was.lock.room : change.lock.room
-    let lights = change.lock?.lights ?? was.lock.lights
     const add = change.lock?.addLight
+    // A room left on a nudge that is off as this write lands is a deleted rule's leftover: a
+    // light added to it clears the room, so the room can't come back with the bulb's rule.
+    const room =
+      change.lock?.room !== undefined
+        ? change.lock.room
+        : add !== undefined && !was.on
+          ? null
+          : was.lock.room
+    let lights = was.lock.lights
     if (add !== undefined && !lights.includes(add)) {
       if (lights.length >= MAX_LOCK_LIGHTS) {
         throw new MasterSettingError(`"${name}" has ${String(MAX_LOCK_LIGHTS)} lights already`)

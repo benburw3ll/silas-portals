@@ -26,7 +26,7 @@ describe('/v1/nudges', () => {
     await t.masters.update(examplePlugin, {
       wants: { noteBy: '10:00' },
       nudges: {
-        'example.noteDue': { on: true, lock: { on: true, room: 'room-1', lights: ['bulb-1'] } },
+        'example.noteDue': { on: true, lock: { on: true, room: 'room-1', addLight: 'bulb-1' } },
       },
     })
     const token = async (id: string) =>
