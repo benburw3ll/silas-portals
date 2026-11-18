@@ -1,10 +1,11 @@
-// The owner's two actions on lock rules from a portal's window (ADR-0037 decision 2): change the
-// time a lock nudge starts at, or switch it off. Core's own, served beside the assistant's
+// The owner's three actions on lock rules from a portal's window (ADR-0037 decision 2): change the
+// time a lock nudge starts at, delete its room rule, or delete one light's rule (`clearLight`,
+// which reaches a stored master whose portal is off too). Core's own, served beside the assistant's
 // through the plugin host. The host refuses them to every caller but the `http` door with an
 // allow-listed portal's scope or the admin token, before reading the input, and audits every
 // call (plugins/host.ts); they are no tool and no automation's. Each acts on a running portal's
 // nudge with a lock step only, and writes one value of its master in one transaction. Logs hold
-// the nudge's name, never a room or a time.
+// the nudge's name, never a room, a light or a time.
 import {
   ActionError,
   defineAction,
@@ -17,12 +18,13 @@ import {
 import { z } from 'zod'
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { Logger } from '../log.ts'
-import type { MasterStore } from '../masters/masters.ts'
+import { LightId, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
 import { findLockNudge, HHMM, timeProblem, type LockNudge } from './lock-rules.ts'
 
 export const SET_TIME = 'nudges.setTime'
 export const SWITCH_OFF = 'nudges.switchOff'
+export const CLEAR_LIGHT = 'nudges.clearLight'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 
@@ -40,10 +42,23 @@ const setTime = defineAction({
 
 const switchOff = defineAction({
   name: SWITCH_OFF,
-  label: 'Switch a lock rule off',
-  description: 'Switches a lock nudge off; its goal time and room stay as they were.',
+  label: "Delete a lock rule's room",
+  description:
+    "Delete for a room rule: clears a lock nudge's room, and switches the nudge off unless it still drives a light; its goal time stays.",
   input: z.strictObject({ nudge: NudgeName }),
-  output: z.object({ nudge: z.string(), on: z.literal(false) }),
+  output: z.object({ nudge: z.string(), on: z.boolean() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
+const clearLight = defineAction({
+  name: CLEAR_LIGHT,
+  label: "Delete a light's lock rule",
+  description:
+    'Takes one light off the lock nudge that holds it, in any stored master; the nudge switches off when it has no light and no room left.',
+  input: z.strictObject({ light: LightId }),
+  output: z.object({ light: z.string(), cleared: z.boolean() }),
   mutates: true,
   tool: false,
   automatable: false,
@@ -55,7 +70,7 @@ export class NudgeOwnerActions implements ActionSource {
   constructor(deps: {
     /** The portals running now. */
     plugins: () => readonly PluginDef[]
-    masters: Pick<MasterStore, 'update'>
+    masters: Pick<MasterStore, 'update' | 'clearLight'>
     /** The owner's quiet hours for nudges now. */
     quietHours: () => Promise<QuietHours | null>
     log: Logger
@@ -78,9 +93,27 @@ export class NudgeOwnerActions implements ActionSource {
       }),
       implement(switchOff, async ({ nudge }) => {
         const found = lockNudge(nudge)
-        await deps.masters.update(found.plugin, { nudges: { [nudge]: { on: false } } })
-        log.info({ nudge }, 'a lock rule switched off')
-        return { nudge, on: false as const }
+        // Computed from the values inside the write's transaction: off only with no light left.
+        const after = await deps.masters.update(found.plugin, (now) => ({
+          nudges: {
+            [nudge]: {
+              lock: { room: null },
+              ...((now.nudges[nudge]?.lock.lights.length ?? 0) === 0 ? { on: false } : {}),
+            },
+          },
+        }))
+        const on = after.nudges[nudge]?.on ?? false
+        log.info({ nudge, on }, "a lock rule's room deleted")
+        return { nudge, on }
+      }),
+      implement(clearLight, async ({ light }) => {
+        const found = await deps.masters.clearLight(light)
+        if (found === null) {
+          log.info('a light with no rule: nothing cleared')
+          return { light, cleared: false }
+        }
+        log.info({ nudge: found.nudge }, "a light's lock rule deleted")
+        return { light, cleared: true }
       }),
     ]
   }
