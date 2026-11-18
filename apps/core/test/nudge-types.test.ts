@@ -144,7 +144,12 @@ describe("the owner's lock and room for a nudge", () => {
       may: {},
       memory: null,
       nudges: {
-        'zorbulon.ready': { on: true, share: null, lock: { on: false, room: null }, saying: null },
+        'zorbulon.ready': {
+          on: true,
+          share: null,
+          lock: { on: false, room: null, lights: [] },
+          saying: null,
+        },
       },
     })
     const app = await testApp({ plugins: [portal] })
@@ -152,7 +157,7 @@ describe("the owner's lock and room for a nudge", () => {
       app.call('PATCH', '/v1/masters/zorbulon', { token: app.admin, body: { nudges } })
     const shipped = await (await app.call('GET', '/v1/masters', { token: app.admin })).json()
     expect(JSON.stringify(shipped)).toMatch(
-      /"name":"zorbulon.ready","title":"Get ready","on":false,"share":null,"lock":\{"on":false,"room":null\},"lockStep":true/,
+      /"name":"zorbulon.ready","title":"Get ready","on":false,"share":null,"lock":\{"on":false,"room":null,"lights":\[\]\},"lockStep":true/,
     )
     const res = await patch({ 'zorbulon.ready': { lock: { on: true, room: '7' } } })
     expect(res.status).toBe(200)
@@ -191,7 +196,7 @@ describe("the owner's lock and room for a nudge", () => {
       ]),
     )
     const none = await setMaster(config, 'zorbulon', ['nudge.zorbulon.ready.room=none'], [portal])
-    expect(none.nudges[0]?.lock).toEqual({ on: true, room: null })
+    expect(none.nudges[0]?.lock).toEqual({ on: true, room: null, lights: [] })
     await expect(
       setMaster(config, 'zorbulon', ['nudge.zorbulon.evening.lock=on'], [portal]),
     ).rejects.toThrow(/has no lock step/)

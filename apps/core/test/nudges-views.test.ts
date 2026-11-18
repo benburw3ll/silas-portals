@@ -25,7 +25,9 @@ describe('/v1/nudges', () => {
     const t = await testApp({ plugins: [examplePlugin, scorer], nudges: true, now: () => clock })
     await t.masters.update(examplePlugin, {
       wants: { noteBy: '10:00' },
-      nudges: { 'example.noteDue': { on: true, lock: { on: true, room: 'room-1' } } },
+      nudges: {
+        'example.noteDue': { on: true, lock: { on: true, room: 'room-1', lights: ['bulb-1'] } },
+      },
     })
     const token = async (id: string) =>
       (await t.tokens.create(`widget:${id}`, [`plugin:${id}`])).token
@@ -44,6 +46,7 @@ describe('/v1/nudges', () => {
           lockStep: true,
           time: '10:00',
           room: 'room-1',
+          lights: ['bulb-1'],
         },
       ],
     })
@@ -71,7 +74,7 @@ describe('/v1/nudges', () => {
         portal: 'example',
         on: true,
         share: null,
-        lock: { on: true, room: 'room-1' },
+        lock: { on: true, room: 'room-1', lights: [] },
         lockStep: true,
         voiceStep: false,
         saying: null,

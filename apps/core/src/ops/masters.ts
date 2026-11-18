@@ -100,20 +100,21 @@ const NO_ROOM: ReadonlySet<string> = new Set(['none', 'null', 'default'])
  * left, such as "nudge.example.lock", is the nudge named "example.lock" itself. A nudge's name has
  * exactly one dot (masterProblems), so the two can't be confused.
  */
-function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' } {
-  const m = /^(.+\..+)\.(lock|room)$/.exec(key)
+function nudgeKey(key: string): { name: string; field: 'on' | 'lock' | 'room' | 'lights' } {
+  const m = /^(.+\..+)\.(lock|room|lights)$/.exec(key)
   return m === null ? { name: key, field: 'on' } : { name: m[1] ?? key, field: m[2] as 'lock' }
 }
 
 /**
  * "want.<field>=<value>", "may.<action>=auto|ask|never|default", "nudge.<name>=on|off",
- * "nudge.<name>.lock=on|off", "nudge.<name>.room=<id>|none" and "memory=on|off|default" as a
- * change; "null" or "default" takes the owner's value back out.
+ * "nudge.<name>.lock=on|off", "nudge.<name>.room=<id>|none", "nudge.<name>.lights=<id>,<id>|none"
+ * (the whole list; one light, one rule, ADR-0037) and "memory=on|off|default" as a change; "null"
+ * or "default" takes the owner's value back out.
  */
 export function parseMasterArgs(args: readonly string[]): MasterPatch {
   interface NudgeChange {
     on?: unknown
-    lock?: { on?: unknown; room?: unknown }
+    lock?: { on?: unknown; room?: unknown; lights?: unknown }
   }
   const patch: {
     wants?: Record<string, unknown>
@@ -137,7 +138,9 @@ export function parseMasterArgs(args: readonly string[]): MasterPatch {
           ? { ...was, on: value(raw) }
           : field === 'lock'
             ? { ...was, lock: { ...was.lock, on: value(raw) } }
-            : { ...was, lock: { ...was.lock, room: NO_ROOM.has(raw) ? null : raw } }
+            : field === 'lights'
+              ? { ...was, lock: { ...was.lock, lights: NO_ROOM.has(raw) ? [] : raw.split(',') } }
+              : { ...was, lock: { ...was.lock, room: NO_ROOM.has(raw) ? null : raw } }
       patch.nudges = { ...patch.nudges, [name]: change }
     }
   }
@@ -161,6 +164,7 @@ export function formatMaster(v: MasterView, full = false): string[] {
         ? [
             `  nudge.${n.name}.lock=${n.lock.on ? 'on' : 'off'}`,
             `  nudge.${n.name}.room=${n.lock.room ?? 'none'}`,
+            `  nudge.${n.name}.lights=${n.lock.lights.length === 0 ? 'none' : n.lock.lights.join(',')}`,
           ]
         : []),
     ]),
