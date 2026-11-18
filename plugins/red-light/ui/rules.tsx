@@ -1,14 +1,17 @@
-// The body's Rules section (ADR-0037): a box to type a rule, which Red Light drafts into a
-// proposal for the owner's OK; the lock rules that are on, each with Change time and Delete;
-// the goals a rule can use today; and how to lock one light. Core's two owner actions are called
-// only from click handlers here, never on mount or from an effect (condition 3). Every name is
-// rendered as text.
+// The body's bulbs and rules (ADR-0037 decisions 1, 3 and 5; docs/design/v1-screens.md section 8,
+// the switchboard): every bulb the lights portal lists, each in one place. Rules are grouped by
+// goal (the time is the goal's, written once on its head), each bulb on the rail under it with a
+// mark and a word for its state; free colour bulbs are chips by room, and picking one opens the
+// box for that bulb; bulbs that can't show red sit behind one quiet line; an old room rule is one
+// quiet row. Core's owner actions are called only from click handlers here, never on mount or
+// from an effect (condition 3). Every name is rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
+import { duration, elapsedMinutes } from '../line.ts'
 
 /** What the Rules section reads of core's nudge list. */
 export interface RuleNudge {
@@ -19,6 +22,9 @@ export interface RuleNudge {
   lockStep: boolean
   time: string | null
   room: string | null
+  /** The bulbs whose rule is this goal ([] from an older core). */
+  lights: readonly string[]
+  nextStart: string | null
 }
 
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
@@ -40,13 +46,20 @@ const field: CSSProperties = {
   fontSize: 12,
   minWidth: 0,
 }
-/** A rule's sentence and the delete ask: the score panels' secondary text. */
-const ruleText: CSSProperties = {
-  color: 'var(--wb-text-secondary)',
-  fontSize: 12,
-  overflowWrap: 'anywhere',
-}
+const text: CSSProperties = { color: 'var(--wb-text-secondary)', fontSize: 12 }
+const name: CSSProperties = { overflowWrap: 'anywhere', minWidth: 0 }
+const list: CSSProperties = { margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }
 
+const Light = z.object({
+  id: z.string(),
+  label: z.string(),
+  room: z.string().nullable(),
+  kind: z.enum(['color', 'ambiance', 'dimmable']),
+  reachable: z.boolean(),
+  locked: z.boolean(),
+})
+type Light = z.infer<typeof Light>
+const Lights = z.object({ output: z.object({ choices: z.array(Light) }) })
 const Rooms = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
 })
@@ -55,44 +68,84 @@ const Done = z.object({ output: z.unknown() })
 /** POST /v1/actions/<name> for another's action Red Light `uses`, as its widget may. */
 const callUsed = <S extends z.ZodType>(
   client: CoreClient,
-  name: string,
+  action: string,
   body: object,
   schema: S,
-): Promise<z.output<S>> => client.request('POST', `/v1/actions/${name}`, schema, { body })
+): Promise<z.output<S>> => client.request('POST', `/v1/actions/${action}`, schema, { body })
 
 const plain = (err: unknown) =>
   err instanceof CoreError ? err.message : 'That didn’t work. Try again in a moment.'
 
-/** The lights portal's room and zone names by id: a read, so it may load on mount. */
-function useRoomNames(): ReadonlyMap<string, string> {
+/** A read of another portal on mount and on every `key` change: null while loading, or 'none'. */
+function useRead<T>(action: string | null, schema: z.ZodType<{ output: T }>, key: string) {
   const client = useCore()
-  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map())
+  const [value, setValue] = useState<T | 'none' | null>(null)
   useEffect(() => {
+    if (action === null) return
     let live = true
-    callUsed(client, 'hue.rooms', {}, Rooms).then(
+    callUsed(client, action, {}, schema).then(
       (v) => {
-        if (live) setNames(new Map(v.output.choices.map((c) => [c.id, c.label])))
+        if (live) setValue(v.output)
       },
-      () => undefined,
+      () => {
+        // A failed refresh keeps the last good list.
+        if (live) setValue((was) => (was === null || was === 'none' ? 'none' : was))
+      },
     )
     return () => {
       live = false
     }
-  }, [client])
-  return names
+  }, [client, action, schema, key])
+  return value
 }
 
-/** One rule: its goal, time and room, Change time, and Delete with a second ask in the row. */
-function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: () => void }) {
+export type BulbState = 'armed' | 'red' | 'off' | 'unreachable'
+const STATE_WORD: Record<BulbState, string> = {
+  armed: 'Armed',
+  red: 'Red now',
+  off: 'Switched off',
+  unreachable: 'Unreachable',
+}
+
+/** A bulb's mark: its shape says its state, beside the word, never colour alone. */
+function Mark({ state }: { state: BulbState | 'free' | 'none' }) {
+  const look: Record<typeof state, CSSProperties> = {
+    armed: { border: '2px solid var(--wb-tone-warn)' },
+    red: {
+      background: 'var(--wb-tone-bad)',
+      boxShadow: '0 0 8px var(--wb-tone-bad)',
+      border: '2px solid var(--wb-tone-bad)',
+    },
+    off: { border: '2px solid var(--wb-text-muted)', opacity: 0.6 },
+    unreachable: { border: '2px dashed var(--wb-tone-warn)' },
+    free: { border: '1px solid var(--wb-control-border)' },
+    none: { background: 'var(--wb-track)', border: '2px solid var(--wb-track)' },
+  }
+  return (
+    <span
+      aria-hidden
+      data-mark={state}
+      style={{
+        width: 12,
+        height: 12,
+        borderRadius: 6,
+        flex: 'none',
+        boxSizing: 'border-box',
+        ...look[state],
+      }}
+    />
+  )
+}
+
+/** Runs one of core's owner actions on a click, then reads the lists again. */
+function useOwnerAction(changed: () => void) {
   const client = useCore()
-  const [mode, setMode] = useState<'view' | 'time' | 'delete'>('view')
-  const [time, setTime] = useState(n.time ?? '')
   const [error, setError] = useState<string | null>(null)
-  const run = (name: string, body: object) => {
+  const run = (action: string, body: object, after: () => void) => {
     setError(null)
-    callUsed(client, name, body, Done).then(
+    callUsed(client, action, body, Done).then(
       () => {
-        setMode('view')
+        after()
         changed()
       },
       (err: unknown) => {
@@ -100,31 +153,145 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
       },
     )
   }
+  return { error, run }
+}
+
+const Alert = ({ error }: { error: string | null }) =>
+  error === null ? null : (
+    <span role="alert" style={muted}>
+      {error}
+    </span>
+  )
+
+interface Row {
+  light: string
+  label: string
+  room: string | null
+  state: BulbState
+}
+
+/** One bulb on its goal's rail: mark, name, room, state word, and Delete asking once more. */
+function BulbRow({
+  row,
+  redFor,
+  others,
+  changed,
+}: {
+  row: Row
+  redFor: string | null
+  others: number
+  changed: () => void
+}) {
+  const [asking, setAsking] = useState(false)
+  const { error, run } = useOwnerAction(changed)
+  const red = row.state === 'red'
   return (
-    <li data-rule="" style={{ display: 'grid', gap: 6 }}>
-      <span style={ruleText}>
-        {n.goal} by {n.time ?? '--'}, or the {room} turns red
-      </span>
-      {mode === 'view' && (
-        <span style={line}>
+    <li
+      data-bulb-rule={row.state}
+      style={{
+        display: 'grid',
+        gap: 4,
+        padding: '4px 6px',
+        borderRadius: 6,
+        background: red ? 'color-mix(in srgb, var(--wb-tone-bad) 14%, transparent)' : undefined,
+      }}
+    >
+      <span style={{ ...line, flexWrap: 'nowrap' }}>
+        <Mark state={row.state} />
+        <span style={{ ...name, flex: 1, fontWeight: row.state === 'off' ? 400 : 600 }}>
+          {row.label}
+        </span>
+        {row.room !== null && <span style={text}>{row.room}</span>}
+        <span
+          style={{
+            ...text,
+            color: row.state === 'unreachable' ? 'var(--wb-tone-warn)' : undefined,
+          }}
+        >
+          {STATE_WORD[row.state]}
+          {red && redFor !== null && ` · ${redFor}`}
+        </span>
+        {!asking && (
           <Button
+            aria-label={`Delete the rule for ${row.label}`}
             onClick={() => {
-              setTime(n.time ?? '')
-              setMode('time')
-            }}
-          >
-            Change time
-          </Button>
-          <Button
-            onClick={() => {
-              setMode('delete')
+              setAsking(true)
             }}
           >
             Delete
           </Button>
+        )}
+      </span>
+      {asking && (
+        <span style={line}>
+          <span style={text}>
+            Delete this bulb’s rule?
+            {red &&
+              others > 0 &&
+              ` Its goal’s other ${others === 1 ? 'light goes' : 'lights go'} back for today too.`}
+          </span>
+          <Button
+            onClick={() => {
+              run('nudges.clearLight', { light: row.light }, () => {
+                setAsking(false)
+              })
+            }}
+          >
+            Yes, delete
+          </Button>
+          <Button
+            autoFocus
+            onClick={() => {
+              setAsking(false)
+            }}
+          >
+            Keep it
+          </Button>
         </span>
       )}
-      {mode === 'time' && (
+      <Alert error={error} />
+    </li>
+  )
+}
+
+/** A goal's head: name, how many bulbs, its time once with today or tomorrow, Change time. */
+function GoalHead({
+  n,
+  bulbs,
+  day,
+  changed,
+}: {
+  n: RuleNudge
+  bulbs: number
+  day: string
+  changed: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [time, setTime] = useState(n.time ?? '')
+  const { error, run } = useOwnerAction(changed)
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <span style={line}>
+        <span style={{ ...name, fontWeight: 600 }}>{n.goal}</span>
+        <span style={text}>
+          {bulbs} {bulbs === 1 ? 'bulb' : 'bulbs'}
+        </span>
+        <span style={{ marginLeft: 'auto', ...line }}>
+          <strong>by {n.time ?? '--'}</strong>
+          {day !== '' && <span style={text}>{day}</span>}
+          {!editing && (
+            <Button
+              onClick={() => {
+                setTime(n.time ?? '')
+                setEditing(true)
+              }}
+            >
+              Change time
+            </Button>
+          )}
+        </span>
+      </span>
+      {editing && (
         <span style={line}>
           <input
             type="time"
@@ -135,78 +302,108 @@ function RuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: ()
               setTime(e.target.value)
             }}
           />
+          {bulbs > 1 && <span style={text}>Moves all {bulbs} bulbs of this goal.</span>}
           <Button
             onClick={() => {
-              run('nudges.setTime', { nudge: n.name, time })
+              run('nudges.setTime', { nudge: n.name, time }, () => {
+                setEditing(false)
+              })
             }}
           >
             Save
           </Button>
           <Button
             onClick={() => {
-              setMode('view')
+              setEditing(false)
             }}
           >
             Cancel
           </Button>
         </span>
       )}
-      {mode === 'delete' && (
-        <span style={line}>
-          <span style={ruleText}>Delete this rule?</span>
+      <Alert error={error} />
+    </div>
+  )
+}
+
+/** The old room rule: one quiet row with its Delete (`nudges.switchOff`). */
+function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed: () => void }) {
+  const [asking, setAsking] = useState(false)
+  const { error, run } = useOwnerAction(changed)
+  return (
+    <p data-room-rule="" style={{ ...muted, ...line }}>
+      <span style={name}>
+        Old room rule · {n.goal} by {n.time ?? '--'}, or the {room} turns red
+      </span>
+      {asking ? (
+        <>
           <Button
             onClick={() => {
-              run('nudges.switchOff', { nudge: n.name })
+              run('nudges.switchOff', { nudge: n.name }, () => {
+                setAsking(false)
+              })
             }}
           >
             Yes, delete
           </Button>
           <Button
+            autoFocus
             onClick={() => {
-              setMode('view')
+              setAsking(false)
             }}
           >
             Keep it
           </Button>
-        </span>
+        </>
+      ) : (
+        <Button
+          onClick={() => {
+            setAsking(true)
+          }}
+        >
+          Delete
+        </Button>
       )}
-      {error !== null && (
-        <span role="alert" style={muted}>
-          {error}
-        </span>
-      )}
-    </li>
+      <Alert error={error} />
+    </p>
   )
 }
 
-/**
- * The box: the typed line goes to Red Light's own draft for the picked bulb, on the owner's click
- * only. Not shown until the body lists the bulbs to pick from (#644).
- */
-export function RuleBox({ goals, light }: { goals: readonly RuleNudge[]; light: string }) {
+/** The box for a picked bulb: the typed line goes to Red Light's own draft, on the click only. */
+function RuleBox({
+  bulb,
+  goals,
+  close,
+  drafted,
+}: {
+  bulb: Light
+  goals: readonly RuleNudge[]
+  close: () => void
+  drafted: (line: string) => void
+}) {
   const client = useCore()
-  const [text, setText] = useState('')
+  const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
-  const [said, setSaid] = useState<{ proposed: boolean; line: string } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const submit = () => {
-    if (busy || text.trim() === '') return
+    if (busy || typed.trim() === '' || goals.length === 0) return
     setBusy(true)
-    setSaid(null)
+    setFailed(null)
     // Within the draft's limits: at most 20 goals, each name at most 80 characters.
     const input = {
-      text,
-      light,
+      text: typed,
+      light: bulb.id,
       goals: goals.slice(0, 20).map((g) => ({ nudge: g.name, goal: g.goal.slice(0, 80) })),
     }
     client
       .call(draftRule, input)
       .then(
         (out) => {
-          setSaid(out)
-          if (out.proposed) setText('')
+          if (out.proposed) drafted(out.line)
+          else setFailed(out.line)
         },
         (err: unknown) => {
-          setSaid({ proposed: false, line: plain(err) })
+          setFailed(plain(err))
         },
       )
       .finally(() => {
@@ -214,66 +411,331 @@ export function RuleBox({ goals, light }: { goals: readonly RuleNudge[]; light: 
       })
   }
   return (
-    <div style={{ display: 'grid', gap: 4 }}>
+    <div
+      data-box=""
+      style={{
+        display: 'grid',
+        gap: 6,
+        padding: 8,
+        borderRadius: 8,
+        border: '1px solid var(--wb-control-border)',
+      }}
+    >
+      <span style={line}>
+        <strong style={{ ...name, flex: 1 }}>Rule for {bulb.label}</strong>
+        <Button onClick={close}>Cancel</Button>
+      </span>
       <span style={line}>
         <input
           type="text"
-          aria-label="A new rule"
-          placeholder="Example Goal by 10:00, or the Example Room turns red"
+          aria-label={`A rule for ${bulb.label}`}
+          placeholder="Example Goal by 10:00"
           maxLength={200}
-          value={text}
+          value={typed}
           onChange={(e) => {
-            setText(e.target.value)
+            setTyped(e.target.value)
           }}
           style={{ ...field, flex: 1 }}
         />
-        <Button variant="primary" disabled={busy} onClick={submit}>
+        <Button variant="primary" disabled={busy || goals.length === 0} onClick={submit}>
           {busy ? 'Drafting…' : 'Draft'}
         </Button>
       </span>
-      {said !== null && (
-        <p style={muted} data-draft={said.proposed ? 'proposed' : 'none'}>
-          {said.proposed
-            ? `Waiting for your OK in the hub's inbox or on Telegram: ${said.line}`
-            : said.line}
+      {goals.length === 0 ? (
+        <p style={muted}>
+          No goal ships a lock nudge yet, so there is nothing to make a rule with.
+        </p>
+      ) : (
+        <span style={line}>
+          <span style={text}>Goals:</span>
+          {goals.map((g) => (
+            <Button
+              key={g.name}
+              onClick={() => {
+                setTyped(`${g.goal} by ${g.time ?? '10:00'}`)
+              }}
+            >
+              {g.goal} by {g.time ?? '--'}
+            </Button>
+          ))}
+        </span>
+      )}
+      {failed !== null && (
+        <p role="alert" style={muted} data-draft="none">
+          {failed}
         </p>
       )}
     </div>
   )
 }
 
+const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
+  if (iso === null) return ''
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone })
+  return date.format(new Date(iso)) === date.format(now) ? 'today' : 'tomorrow'
+}
+
+const FILTER_FROM = 17
+
 export function Rules({
   nudges,
   changed,
+  refreshKey,
+  redSince,
+  now,
+  timeZone,
+  wide,
 }: {
   nudges: readonly RuleNudge[] | null
   changed: () => void
+  /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
+  refreshKey: string
+  redSince: string | null
+  now: Date
+  timeZone: string | undefined
+  wide: boolean
 }) {
-  const rooms = useRoomNames()
+  const [round, setRound] = useState(0)
+  const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
   const goals = (nudges ?? []).filter((n) => n.lockStep)
-  const on = goals.filter((n) => n.lock)
-  return (
-    <section aria-label="Rules" data-rules="" style={{ display: 'grid', gap: 8 }}>
-      <h3 style={heading}>Rules</h3>
-      {on.length === 0 ? (
-        <p style={muted}>No rule is on.</p>
-      ) : (
-        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 10 }}>
-          {on.map((n) => (
-            <RuleRow
-              key={n.name}
-              n={n}
-              room={n.room === null ? 'room' : (rooms.get(n.room) ?? 'room')}
-              changed={changed}
-            />
-          ))}
-        </ul>
+  const roomRules = goals.filter((n) => n.lock && n.room !== null)
+  const rooms = useRead(roomRules.length > 0 ? 'hue.rooms' : null, Rooms, '')
+  const [picked, setPicked] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState<ReadonlyMap<string, string>>(new Map())
+  const [filter, setFilter] = useState('')
+  const [quietOpen, setQuietOpen] = useState(false)
+  const reload = () => {
+    setRound((r) => r + 1)
+    changed()
+  }
+  const lights = bulbs === null || bulbs === 'none' ? [] : bulbs.choices
+  const byId = new Map(lights.map((l) => [l.id, l]))
+  const ruleOf = new Map<string, RuleNudge>()
+  for (const n of goals) for (const id of n.lights) ruleOf.set(id, n)
+  // A drafted bulb waits until its rule shows in core's list, then stops waiting for good (a
+  // later Delete must not bring the line back): state adjusted while rendering, not in an effect.
+  const waits = [...waiting].filter(([id]) => !ruleOf.has(id))
+  if (waits.length < waiting.size) setWaiting(new Map(waits))
+
+  const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
+  const groups = goals
+    .filter((n) => n.lights.length > 0)
+    .map((n) => {
+      const rows: Row[] = n.lights.map((id) => {
+        const l = byId.get(id)
+        const state: BulbState = !n.lock
+          ? 'off'
+          : l?.locked === true
+            ? 'red'
+            : l !== undefined && !l.reachable
+              ? 'unreachable'
+              : 'armed'
+        return { light: id, label: l?.label ?? `Light ${id}`, room: l?.room ?? null, state }
+      })
+      return { n, rows, red: rows.some((r) => r.state === 'red') }
+    })
+    .sort(
+      (a, b) =>
+        Number(b.red) - Number(a.red) || (a.n.nextStart ?? '9').localeCompare(b.n.nextStart ?? '9'),
+    )
+  const ruled = groups.reduce((sum, g) => sum + g.rows.length, 0)
+
+  const colour = lights.filter((l) => l.kind === 'color')
+  const quiet = lights.filter((l) => l.kind !== 'color')
+  const needle = filter.trim().toLowerCase()
+  const free = colour.filter(
+    (l) =>
+      !ruleOf.has(l.id) &&
+      !waits.some(([id]) => id === l.id) &&
+      (needle === '' || `${l.label} ${l.room ?? ''}`.toLowerCase().includes(needle)),
+  )
+  const roomsOfFree = [...new Set(free.map((l) => l.room))].sort((a, b) =>
+    a === null ? 1 : b === null ? -1 : a.localeCompare(b),
+  )
+  const pickedBulb = picked === null ? undefined : free.find((l) => l.id === picked)
+
+  const rulesPart = (
+    <section aria-label="Rules" data-rules="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+      <h3 style={heading}>
+        Rules <span style={muted}>{ruled}</span>
+      </h3>
+      {waits.map(([id, drafted]) => (
+        <div
+          key={id}
+          data-waiting=""
+          style={{
+            ...muted,
+            borderLeft: '2px dashed var(--wb-tone-warn)',
+            paddingLeft: 8,
+            overflowWrap: 'anywhere',
+          }}
+        >
+          <strong>{byId.get(id)?.label ?? `Light ${id}`}</strong>: Waiting for your OK in the hub's
+          inbox or on Telegram: {drafted}
+        </div>
+      ))}
+      {groups.length === 0 && waits.length === 0 && (
+        <p style={muted}>No bulb has a rule yet: pick a free bulb to make one.</p>
       )}
-      <p style={muted} data-goals="">
-        Goals a rule can use today:{' '}
-        {goals.length === 0 ? 'none yet' : goals.map((g) => `${g.title} · ${g.goal}`).join(', ')}
-      </p>
-      <p style={muted}>For one light, make a zone with just that light in the lights app.</p>
+      {groups.map((g) => (
+        <div key={g.n.name} data-goal-rules="" style={{ display: 'grid', gap: 4 }}>
+          <GoalHead
+            n={g.n}
+            bulbs={g.rows.length}
+            day={dayOf(g.n.nextStart, now, timeZone)}
+            changed={reload}
+          />
+          <ul
+            style={{
+              ...list,
+              gap: 2,
+              borderLeft: '1px solid var(--wb-control-border)',
+              paddingLeft: 8,
+              marginLeft: 4,
+            }}
+          >
+            {g.rows.map((r) => (
+              <BulbRow
+                key={r.light}
+                row={r}
+                redFor={redMinutes}
+                others={g.rows.length - 1}
+                changed={reload}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
+      {roomRules.map((n) => (
+        <RoomRuleRow
+          key={n.name}
+          n={n}
+          room={
+            rooms === null || rooms === 'none'
+              ? 'room'
+              : (rooms.choices.find((r) => r.id === n.room)?.label ?? 'room')
+          }
+          changed={reload}
+        />
+      ))}
     </section>
+  )
+
+  let freeBody: ReactNode
+  if (bulbs === 'none') {
+    freeBody = <p style={muted}>The lights app can't list its bulbs yet.</p>
+  } else if (bulbs === null) {
+    freeBody = null
+  } else if (lights.length === 0) {
+    freeBody = <p style={muted}>No bulbs yet.</p>
+  } else {
+    freeBody = (
+      <>
+        {lights.length >= FILTER_FROM && (
+          <input
+            type="search"
+            aria-label="Find a bulb or room"
+            placeholder="Find a bulb or room"
+            value={filter}
+            style={field}
+            onChange={(e) => {
+              setFilter(e.target.value)
+            }}
+          />
+        )}
+        {free.length === 0 && <p style={muted}>Every colour bulb has a rule.</p>}
+        <div
+          style={{
+            display: 'grid',
+            gap: 8,
+            gridTemplateColumns: wide ? 'repeat(auto-fill, minmax(196px, 1fr))' : '1fr',
+          }}
+        >
+          {roomsOfFree.map((room) => (
+            <div key={room ?? ''} data-room={room ?? ''} style={{ display: 'grid', gap: 4 }}>
+              <span style={text}>{room ?? 'No room'}</span>
+              <span style={line}>
+                {free
+                  .filter((l) => l.room === room)
+                  .map((l) => (
+                    <Button
+                      key={l.id}
+                      aria-pressed={picked === l.id}
+                      style={picked === l.id ? { borderColor: 'var(--wb-tone-warn)' } : undefined}
+                      onClick={() => {
+                        setPicked(picked === l.id ? null : l.id)
+                      }}
+                    >
+                      {l.label}
+                    </Button>
+                  ))}
+              </span>
+              {pickedBulb?.room === room && (
+                <RuleBox
+                  bulb={pickedBulb}
+                  goals={goals}
+                  close={() => {
+                    setPicked(null)
+                  }}
+                  drafted={(drafted) => {
+                    const id = pickedBulb.id
+                    setWaiting((was) => new Map([...was, [id, drafted]]))
+                    setPicked(null)
+                  }}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+        {quiet.length > 0 && (
+          <div style={{ display: 'grid', gap: 4 }}>
+            <span>
+              <Button
+                aria-expanded={quietOpen}
+                onClick={() => {
+                  setQuietOpen(!quietOpen)
+                }}
+              >
+                {quiet.length} {quiet.length === 1 ? 'bulb' : 'bulbs'} can't show red
+              </Button>
+            </span>
+            {quietOpen && (
+              <ul style={list}>
+                {quiet.map((l) => (
+                  <li key={l.id} data-quiet="" style={{ ...line, ...muted }}>
+                    <Mark state="none" />
+                    <span style={name}>{l.label}</span>
+                    {l.room !== null && <span>{l.room}</span>}
+                    <span>{l.kind === 'ambiance' ? 'whites only' : 'brightness only'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </>
+    )
+  }
+  const freePart = (
+    <section aria-label="Free bulbs" data-free="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+      <h3 style={heading}>
+        Free bulbs{' '}
+        <span style={muted}>{bulbs === null || bulbs === 'none' ? '' : free.length}</span>
+      </h3>
+      {freeBody}
+    </section>
+  )
+  return wide ? (
+    <div
+      style={{ display: 'grid', gridTemplateColumns: '46fr 54fr', gap: 24, alignItems: 'start' }}
+    >
+      {rulesPart}
+      {freePart}
+    </div>
+  ) : (
+    <Fragment>
+      {rulesPart}
+      {freePart}
+    </Fragment>
   )
 }
