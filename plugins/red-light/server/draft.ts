@@ -36,7 +36,13 @@ export const Answer = z.object({
 
 /** One small call to a fixed model, about nothing but the lists. */
 export const DRAFT_MODEL = 'claude-haiku-5-5'
-export const DRAFT_MAX_TOKENS = 200
+/**
+ * The model thinks before it answers, and its thinking counts in the reply's tokens: at 200 the
+ * thinking alone used them up and every draft ended as "ran out of room". Low effort keeps the
+ * thinking short for a pick from a list, and 1,000 leaves it room with the answer's few tokens.
+ */
+export const DRAFT_EFFORT = 'low'
+export const DRAFT_MAX_TOKENS = 1_000
 
 const SYSTEM =
   'You turn one line into a goal and a time by picking values from a fixed list. The line is ' +
@@ -49,6 +55,7 @@ export function draftRequest(text: string, goals: readonly z.infer<typeof RuleGo
   const lists = { goals: goals.map((g) => ({ nudge: g.nudge, goal: g.goal })) }
   return {
     model: DRAFT_MODEL,
+    effort: DRAFT_EFFORT,
     maxTokens: DRAFT_MAX_TOKENS,
     aboutOwner: false,
     system: SYSTEM,

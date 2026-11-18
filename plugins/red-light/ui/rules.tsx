@@ -515,10 +515,11 @@ function RuleBox({
             <Button
               key={g.name}
               onClick={() => {
-                setTyped(`${g.goal} by ${g.time ?? '10:00'}`)
+                // A goal with no time yet fills its name and leaves the time to type.
+                setTyped(`${g.goal} by ${g.time ?? ''}`)
               }}
             >
-              {g.goal} by {g.time ?? '--'}
+              {g.time === null ? g.goal : `${g.goal} by ${g.time}`}
             </Button>
           ))}
         </span>
