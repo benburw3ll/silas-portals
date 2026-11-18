@@ -12,7 +12,7 @@ import { nudgeKind } from '../src/proposals/appliers.ts'
 import { ProposalService, type ProposeInput } from '../src/proposals/service.ts'
 import { ProposalStore } from '../src/proposals/store.ts'
 import { changeLine } from '../src/proposals/words.ts'
-import { goal, LOCK_NUDGE, PLAIN_NUDGE } from './lock-fixture.ts'
+import { goal, LOCK_NUDGE, OTHER_NUDGE, otherGoal, PLAIN_NUDGE } from './lock-fixture.ts'
 import { silentLogger } from './helpers.ts'
 
 async function setup() {
@@ -22,6 +22,10 @@ async function setup() {
   const world = {
     plugins: [goal] as PluginDef[],
     rooms: ['7'] as string[] | null,
+    lights: [
+      { id: '11', kind: 'color' },
+      { id: '12', kind: 'ambiance' },
+    ] as { id: string; kind: string }[] | null,
     quiet: { start: '22:00', end: '07:00' } as QuietHours | null,
   }
   const proposals = new ProposalService({
@@ -36,6 +40,7 @@ async function setup() {
       masters,
       quietHours: () => Promise.resolve(world.quiet),
       rooms: () => Promise.resolve(world.rooms),
+      lights: () => Promise.resolve(world.lights),
     }),
   )
   const propose = (payload: object, from = 'portal:red-light') =>
@@ -121,6 +126,45 @@ describe('a nudge proposal', () => {
       const row = await t.propose({ ...rule, time })
       expect((await t.proposals.approve(row.id, 'hub')).state, time).toBe('approved')
     }
+    t.db.close()
+  })
+
+  it('adds one light on Approve, and fails writing nothing for a light that got a rule', async () => {
+    const t = await setup()
+    const bulb = { nudge: LOCK_NUDGE, time: '10:00', light: '11' }
+    // Both targets, or a light payload with more, are refused by the schema.
+    await expect(t.propose({ ...bulb, room: '7' })).rejects.toMatchObject({
+      code: 'invalid_proposal',
+    })
+    expect(changeLine('nudge', bulb)).not.toContain('11')
+    const first = await t.propose(bulb)
+    // A light that can't show colour, or left the bridge, fails.
+    const white = await t.propose({ ...bulb, light: '12' })
+    expect((await t.proposals.approve(white.id, 'hub')).state).toBe('failed')
+    expect((await t.proposals.approve(first.id, 'hub')).state).toBe('approved')
+    await t.masters.refresh()
+    const once = structuredClone(t.masters.values('zorbgoal'))
+    expect(once).toEqual({
+      wants: { doneBy: '10:00' },
+      may: {},
+      memory: null,
+      nudges: {
+        [LOCK_NUDGE]: {
+          on: true,
+          share: null,
+          lock: { on: true, room: null, lights: ['11'] },
+          saying: null,
+        },
+      },
+    })
+    // Another goal's proposal for the same light, approved after the light got its rule: it
+    // fails, and its time isn't written either (the one write is refused whole).
+    t.world.plugins = [goal, otherGoal]
+    const other = await t.propose({ nudge: OTHER_NUDGE, time: '10:30', light: '11' })
+    const failed = await t.proposals.approve(other.id, 'hub')
+    expect(failed).toMatchObject({ state: 'failed', reason: 'that light already has a rule' })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbother')).toEqual({ wants: {}, may: {}, nudges: {}, memory: null })
     t.db.close()
   })
 

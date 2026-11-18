@@ -59,6 +59,35 @@ export const goal: PluginDef = definePlugin({
   }),
 })
 
+export const OTHER_NUDGE = 'zorbother.lockMe'
+
+/** "Example Other": a second portal with a timed lock nudge, for "one light, one rule". */
+export const otherGoal: PluginDef = definePlugin({
+  manifest: manifest('zorbother', {
+    master: defineMaster({
+      wants: z.object({
+        by: z
+          .string()
+          .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+          .nullable()
+          .default(null)
+          .describe('By'),
+      }),
+      nudges: [
+        {
+          name: OTHER_NUDGE,
+          title: 'Example Other',
+          description: 'test',
+          text: 'Example Other time.',
+          startAt: { want: 'by' },
+          ladder: [{ kind: 'lock', afterMinutes: 0 }],
+          window: 'untilQuiet',
+        },
+      ],
+    }),
+  }),
+})
+
 /** The lights portal's stand-in: "Example Room" is room "7". */
 export const lights: PluginDef = definePlugin({
   manifest: manifest('hue'),
@@ -76,6 +105,8 @@ export const lights: PluginDef = definePlugin({
   ],
 })
 
-/** A portal with the allow-listed id, naming both actions; `uses` can be swapped for a test. */
-export const scorePortal = (uses: string[] = ['nudges.setTime', 'nudges.switchOff']): PluginDef =>
+/** A portal with the allow-listed id, naming the three actions; `uses` can be swapped for a test. */
+export const scorePortal = (
+  uses: string[] = ['nudges.setTime', 'nudges.switchOff', 'nudges.clearLight'],
+): PluginDef =>
   definePlugin({ manifest: manifest('red-light', { uses, master: defineMaster({}) }) })

@@ -439,9 +439,13 @@ export const nudges = sqliteTable(
     lockOpen: integer('lock_open', { mode: 'boolean' }).notNull(),
     lockPending: integer('lock_pending', { mode: 'boolean' }).notNull(),
     unlockOwed: integer('unlock_owed', { mode: 'boolean' }).notNull(),
-    /** The actions and room a lock was asked of: a resend goes there, its release to the unlock. */
+    /**
+     * The actions, room and lights a lock was asked of: a resend goes there, its release to the
+     * unlock. `lockLights` is the light ids as a JSON list (ADR-0037 decision 7), null for none.
+     */
     lockAction: text('lock_action'),
     lockRoom: text('lock_room'),
+    lockLights: text('lock_lights'),
     unlockAction: text('unlock_action'),
     outcome: text('outcome', { enum: NUDGE_OUTCOMES }),
     endedBy: text('ended_by', { enum: NUDGE_ENDS }),

@@ -17,10 +17,11 @@ import type { ProposalButton, ProposalKindDef } from './service.ts'
 /**
  * A lock rule (ADR-0037 decision 1, conditions 6 and 7): taken only from a portal on the
  * allow-list. On Approve it checks everything again as things are then (the nudge is a running
- * portal's, with a lock step and a time want; the room is still one of the lights portal's; the
- * time is still one that can fire), then writes the goal's time, the nudge's switch and its lock's
- * switch and room in one masters transaction against the values as they are then. Anything off,
- * and it fails with a plain reason, writing nothing.
+ * portal's, with a lock step and a time want; the room is still one of the lights portal's, or
+ * the light still is and shows colour; the time is still one that can fire), then writes the
+ * goal's time, the nudge's switch and its lock's switch and room, or adds the one light, in one
+ * masters transaction against the values as they are then (where the store also refuses a light
+ * that has a rule). Anything off, and it fails with a plain reason, writing nothing.
  */
 export function nudgeKind(deps: {
   /** The portals running now. */
@@ -30,23 +31,42 @@ export function nudgeKind(deps: {
   quietHours: () => Promise<QuietHours | null>
   /** The lights portal's room and zone ids now, or null when it can't list them. */
   rooms: () => Promise<readonly string[] | null>
+  /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
+  lights: () => Promise<readonly { id: string; kind: string }[] | null>
 }): ProposalKindDef {
   return {
     schema: NudgePayload,
     takesFrom: (from) => from.startsWith('portal:') && onCoreAllowList(from.slice(7)),
     apply: async (payload) => {
-      const { nudge, time, room } = payload as NudgePayload
-      const found = findLockNudge(deps.plugins(), nudge)
+      const p = payload as NudgePayload
+      const found = findLockNudge(deps.plugins(), p.nudge)
       if (typeof found === 'string') throw new Error(found)
-      const late = timeProblem(time, found, await deps.quietHours())
+      const late = timeProblem(p.time, found, await deps.quietHours())
       if (late !== null) throw new Error(late)
+      // `want` is set: timeProblem refuses a nudge without one.
+      const wants = { [found.want ?? '']: p.time }
+      if ('light' in p) {
+        const lights = await deps.lights()
+        if (lights === null) throw new Error("the lights portal couldn't list its lights")
+        const light = lights.find((l) => l.id === p.light)
+        if (light === undefined)
+          throw new Error("the light is no longer one of the lights portal's")
+        if (light.kind !== 'color') throw new Error("the light can't show a colour")
+        // The store refuses a light that has a rule by now (one light, one rule), writing nothing.
+        await deps.masters.update(found.plugin, {
+          wants,
+          nudges: { [p.nudge]: { on: true, lock: { on: true, addLight: p.light } } },
+        })
+        return { reason: null }
+      }
       const rooms = await deps.rooms()
       if (rooms === null) throw new Error("the lights portal couldn't list its rooms")
-      if (!rooms.includes(room)) throw new Error("the room is no longer one of the lights portal's")
-      // `want` is set: timeProblem refuses a nudge without one.
+      if (!rooms.includes(p.room)) {
+        throw new Error("the room is no longer one of the lights portal's")
+      }
       await deps.masters.update(found.plugin, {
-        wants: { [found.want ?? '']: time },
-        nudges: { [nudge]: { on: true, lock: { on: true, room } } },
+        wants,
+        nudges: { [p.nudge]: { on: true, lock: { on: true, room: p.room } } },
       })
       return { reason: null }
     },

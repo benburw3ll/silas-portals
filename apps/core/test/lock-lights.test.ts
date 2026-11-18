@@ -1,6 +1,5 @@
 // A lock nudge's lights in the masters (ADR-0037 decision 6, condition 11): one light, one rule,
 // kept by the store inside the write's transaction across every master. Synthetic portals only.
-import { defineManifest, defineMaster, definePlugin, SDK_API_VERSION } from '@silas/sdk'
 import { describe, expect, it } from 'vitest'
 import { openDatabase } from '../src/db/client.ts'
 import { migrate } from '../src/db/migrate.ts'
@@ -8,29 +7,7 @@ import { settings } from '../src/db/schema/core.ts'
 import { CORE_MIGRATIONS } from '../src/db/sources.ts'
 import { MasterPatch, MasterSettingError, MasterStore } from '../src/masters/masters.ts'
 import { parseMasterArgs } from '../src/ops/masters.ts'
-import { goal, LOCK_NUDGE } from './lock-fixture.ts'
-
-/** A second portal with a lock nudge of its own. */
-const other = definePlugin({
-  manifest: defineManifest({
-    id: 'zorbother',
-    name: 'Zorbother',
-    version: '0.0.0',
-    description: 'A synthetic portal.',
-    apiVersion: SDK_API_VERSION,
-    master: defineMaster({
-      nudges: [
-        {
-          name: 'zorbother.lockMe',
-          title: 'Example Other',
-          description: 'test',
-          text: 'Example Other time.',
-          ladder: [{ kind: 'lock', afterMinutes: 0 }],
-        },
-      ],
-    }),
-  }),
-})
+import { goal, LOCK_NUDGE, otherGoal as other } from './lock-fixture.ts'
 
 async function store() {
   const db = openDatabase(':memory:')

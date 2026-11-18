@@ -338,13 +338,73 @@ export class MasterStore {
   /**
    * Checks a change against the plugin's master and actions, then saves it. The row is read,
    * changed and written in one transaction, so the change lands on the values as they are then
-   * (never a copy read earlier), and a change that doesn't fit writes nothing (ADR-0037).
+   * (never a copy read earlier), and a change that doesn't fit writes nothing (ADR-0037). A
+   * function patch is computed from the values as read inside that transaction.
    */
-  update(plugin: PluginDef, patch: MasterPatch, at = new Date()): Promise<MasterValues> {
+  update(
+    plugin: PluginDef,
+    patch: MasterPatch | ((now: MasterValues) => MasterPatch),
+    at = new Date(),
+  ): Promise<MasterValues> {
     return Promise.resolve().then(() => this.#update(plugin, patch, at))
   }
 
-  #update(plugin: PluginDef, patch: MasterPatch, at: Date): MasterValues {
+  /**
+   * Takes one light off the list of the nudge that holds it, in whichever stored master that is
+   * (its portal on, off or gone: a bulb is never stuck with a rule nothing can delete), and
+   * switches that nudge off when its list and room are then both empty, in one transaction that
+   * finds and writes it (ADR-0037 decision 2). Answers the portal and nudge, or null when no
+   * nudge holds the light (nothing written).
+   */
+  clearLight(light: string, at = new Date()): Promise<{ portal: string; nudge: string } | null> {
+    return Promise.resolve().then(() => this.#clearLight(light, at))
+  }
+
+  #clearLight(light: string, at: Date): { portal: string; nudge: string } | null {
+    const db = this.#db
+    if (db === null) throw new Error('masters are not stored in this core')
+    const done = db.orm.transaction(
+      (tx) => {
+        const rows = tx
+          .select({ key: settings.key, value: settings.value })
+          .from(settings)
+          .where(eq(settings.owner, OWNER))
+          .all()
+        // Every holder, though the store keeps one: a clash a hand edit left is cleared too.
+        let found: { portal: string; nudge: string } | null = null
+        const written: [string, MasterValues][] = []
+        for (const row of rows) {
+          const values = cleanValues(row.value)
+          let next: MasterValues | null = null
+          for (const [name, n] of Object.entries(values.nudges)) {
+            if (!n.lock.lights.includes(light)) continue
+            const lights = n.lock.lights.filter((l) => l !== light)
+            const on = lights.length === 0 && n.lock.room === null ? false : n.on
+            next = next ?? { ...values, nudges: { ...values.nudges } }
+            next.nudges[name] = { ...n, on, lock: { ...n.lock, lights } }
+            found = found ?? { portal: row.key, nudge: name }
+          }
+          if (next === null) continue
+          tx.update(settings)
+            .set({ value: next, updatedAt: at.toISOString() })
+            .where(and(eq(settings.owner, OWNER), eq(settings.key, row.key)))
+            .run()
+          written.push([row.key, next])
+        }
+        return found === null ? null : { ...found, written }
+      },
+      { behavior: 'immediate' },
+    )
+    if (done === null) return null
+    for (const [key, next] of done.written) this.#values.set(key, next)
+    return { portal: done.portal, nudge: done.nudge }
+  }
+
+  #update(
+    plugin: PluginDef,
+    patch: MasterPatch | ((now: MasterValues) => MasterPatch),
+    at: Date,
+  ): MasterValues {
     const db = this.#db
     if (db === null) throw new Error('masters are not stored in this core')
     const master = plugin.manifest.master
@@ -358,7 +418,8 @@ export class MasterStore {
           .where(and(eq(settings.owner, OWNER), eq(settings.key, id)))
           .all()
         const now = row === undefined ? noValues() : cleanValues(row.value)
-        const changed = patched(plugin, master, now, patch)
+        const change = typeof patch === 'function' ? MasterPatch.parse(patch(now)) : patch
+        const changed = patched(plugin, master, now, change)
         // One light, one rule (ADR-0037 condition 11): checked here, inside the write's
         // transaction, against every other master's row as it is now, so two writes at once for
         // one light leave one rule and one refusal.

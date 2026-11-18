@@ -23,7 +23,14 @@ import {
   testConfig,
   testProfile,
 } from './helpers.ts'
-import { goal, LOCK_NUDGE, PLAIN_NUDGE, scorePortal } from './lock-fixture.ts'
+import {
+  goal,
+  LOCK_NUDGE,
+  OTHER_NUDGE,
+  otherGoal,
+  PLAIN_NUDGE,
+  scorePortal,
+} from './lock-fixture.ts'
 
 const ROW_KEYS = ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome']
 
@@ -76,7 +83,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       { kind: 'http', id: 'red-light' },
       { kind: 'http', id: 'admin' },
     ]
-    for (const name of ['nudges.setTime', 'nudges.switchOff']) {
+    for (const name of ['nudges.setTime', 'nudges.switchOff', 'nudges.clearLight']) {
       for (const caller of callers) {
         let read = false
         const input = {
@@ -85,6 +92,10 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
             return LOCK_NUDGE
           },
           time: '10:00',
+          get light() {
+            read = true
+            return '11'
+          },
         }
         const outcome = await t.host.call(name, input, caller === undefined ? {} : { caller })
         expect(outcome, `${name} ${caller?.kind ?? 'none'}`).toMatchObject({
@@ -94,7 +105,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(22)
+    expect(t.rows).toHaveLength(33)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
@@ -119,7 +130,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     await t.masters.refresh()
     expect(t.masters.values('zorbgoal')).toMatchObject({
       wants: { doneBy: '10:30' },
-      nudges: { [LOCK_NUDGE]: { on: false, lock: { on: true, room: '7' } } },
+      nudges: { [LOCK_NUDGE]: { on: false, lock: { on: true, room: null } } },
     })
     expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
       ['http', 'red-light', 'nudges.setTime', 'ok'],
@@ -127,6 +138,45 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     ])
     for (const r of t.rows) expect(Object.keys(r).sort()).toEqual(ROW_KEYS)
     expect(JSON.stringify(t.rows)).not.toContain('10:30')
+    t.db.close()
+  })
+
+  it('clears one light for the door, in a master whose portal is off too, and audits it', async () => {
+    const t = await setup()
+    await t.masters.update(goal, {
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: '7', addLight: '11' } } },
+    })
+    // A portal that isn't running: its stored rule can still be deleted.
+    await t.masters.update(otherGoal, {
+      nudges: { [OTHER_NUDGE]: { on: true, lock: { on: true, addLight: '21' } } },
+    })
+    const clear = (light: string) => t.host.call('nudges.clearLight', { light }, { caller: door })
+    // With a room left, the nudge stays on; with neither, it switches off.
+    expect(await clear('11')).toEqual({ ok: true, output: { light: '11', cleared: true } })
+    expect(await clear('21')).toEqual({ ok: true, output: { light: '21', cleared: true } })
+    expect(await clear('31')).toEqual({ ok: true, output: { light: '31', cleared: false } })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]).toMatchObject({
+      on: true,
+      lock: { room: '7', lights: [] },
+    })
+    expect(t.masters.values('zorbother').nudges[OTHER_NUDGE]).toMatchObject({
+      on: false,
+      lock: { on: true, room: null, lights: [] },
+    })
+    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+      ['http', 'red-light', 'nudges.clearLight', 'ok'],
+      ['http', 'red-light', 'nudges.clearLight', 'ok'],
+      ['http', 'red-light', 'nudges.clearLight', 'ok'],
+    ])
+    // Delete of a room rule keeps the nudge on while it still drives a light.
+    await t.masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: '12' } } } })
+    const off = await t.host.call('nudges.switchOff', { nudge: LOCK_NUDGE }, { caller: door })
+    expect(off).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, on: true } })
+    expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock).toMatchObject({
+      room: null,
+      lights: ['12'],
+    })
     t.db.close()
   })
 
@@ -165,10 +215,11 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these two pairs, and grows only with an ADR', () => {
+  it('is these three pairs, and grows only with an ADR', () => {
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
+      ['nudges.clearLight', ['red-light']],
     ])
   })
 
