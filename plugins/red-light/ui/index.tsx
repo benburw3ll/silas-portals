@@ -4,6 +4,7 @@
 import { CoreError } from '@silas/sdk/client'
 import { useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
+  Button,
   Card,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
@@ -19,7 +20,7 @@ import { z } from 'zod'
 import { score, updated, type Bulb, type Score } from '../contract.ts'
 import { duration, elapsedMinutes, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
-import { Rules } from './rules.tsx'
+import { quiet, Rules } from './rules.tsx'
 
 /** Core's nudge list as a portal that listens to core's nudge events reads it (#145, #588). */
 const NudgeList = z.object({
@@ -195,6 +196,43 @@ function Week({ s }: { s: Score }) {
   )
 }
 
+/** The disc's and the widget's top (section 8): one strip of the week's three numbers and its dots,
+ * with a quiet control that opens the six panels. */
+function ScoreStrip({ s, open, toggle }: { s: Score; open: boolean; toggle: () => void }) {
+  const big: CSSProperties = { fontSize: 15, fontWeight: 700, color: 'var(--wb-text)' }
+  return (
+    <div data-strip="" style={{ display: 'grid', justifyItems: 'center', gap: 2 }}>
+      <p style={{ ...row, margin: 0, gap: 12, color: 'var(--wb-text-secondary)', fontSize: 12 }}>
+        <span>
+          <span style={big}>{s.dodged}</span> dodged
+        </span>
+        <span>
+          <span style={big}>{s.redMinutes}</span> red min
+        </span>
+        <span>
+          <span style={big}>{s.fixed}</span> fixed
+        </span>
+      </p>
+      <p style={{ ...row, margin: 0, gap: 6, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
+        This week
+        <span aria-label="This week's lights" style={{ display: 'inline-flex', gap: 4 }}>
+          {s.bulbs.map((b) => (
+            <span
+              key={b.day}
+              title={b.day}
+              data-dot={b.bulb}
+              style={{ width: 9, height: 9, borderRadius: 5, background: BULB_COLOUR[b.bulb] }}
+            />
+          ))}
+        </span>
+        <Button style={quiet} aria-expanded={open} onClick={toggle}>
+          {open ? 'Less' : 'Score ›'}
+        </Button>
+      </p>
+    </div>
+  )
+}
+
 export default function Widget() {
   const q = useQuery(score, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
   const offline = useConnection() === 'offline'
@@ -202,6 +240,8 @@ export default function Widget() {
   const { page } = useWidgetPage()
   const [nudges, reloadNudges] = useNudges()
   const now = useNow()
+  // Off the page the score is one strip; its control opens the six panels.
+  const [scoreOpen, setScoreOpen] = useState(false)
   const s = q.data
   const empty = s !== undefined && !s.anyRuns && s.red === null
   const line = s === undefined ? null : scoreLine(s, now)
@@ -245,17 +285,62 @@ export default function Widget() {
       {s !== undefined && (
         <div style={{ display: 'grid', gap: 12 }}>
           {s.red !== null && <RedCard red={s.red} now={now} nudges={nudges} />}
-          {!empty && (
-            <>
-              <Panels s={s} wide={page} />
-              <Week s={s} />
-              <p style={muted}>
-                This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
-              </p>
-            </>
+          {!empty && !page && s.red === null && (
+            <ScoreStrip
+              s={s}
+              open={scoreOpen}
+              toggle={() => {
+                setScoreOpen(!scoreOpen)
+              }}
+            />
           )}
+          {!empty && (page || (scoreOpen && s.red === null)) && (
+            // On the page one framed strip: the six panels, then the week at its right end.
+            <div
+              data-score-strip=""
+              style={
+                page
+                  ? {
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(0, 1fr) 240px',
+                      gap: 24,
+                      alignItems: 'center',
+                      padding: '12px 16px',
+                      borderRadius: 12,
+                      border: '1px solid var(--wb-control-border)',
+                    }
+                  : { display: 'grid', gap: 12 }
+              }
+            >
+              <Panels s={s} wide={page} />
+              <div style={{ display: 'grid', gap: 6 }}>
+                <Week s={s} />
+                <p style={muted}>
+                  This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
+                </p>
+              </div>
+            </div>
+          )}
+          <Rules
+            nudges={nudges}
+            changed={reloadNudges}
+            refreshKey={s.at}
+            redSince={s.red?.since ?? null}
+            now={now}
+            timeZone={owner?.timeZone}
+            wide={page}
+          />
           {s.red === null && next !== undefined && (
-            <p style={{ ...row, margin: 0 }} data-next="">
+            <p
+              style={{
+                ...row,
+                margin: 0,
+                justifyContent: 'center',
+                fontSize: 12,
+                color: 'var(--wb-text-secondary)',
+              }}
+              data-next=""
+            >
               <span
                 data-soon={soon ? '' : undefined}
                 style={{
@@ -269,15 +354,6 @@ export default function Widget() {
               {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
             </p>
           )}
-          <Rules
-            nudges={nudges}
-            changed={reloadNudges}
-            refreshKey={s.at}
-            redSince={s.red?.since ?? null}
-            now={now}
-            timeZone={owner?.timeZone}
-            wide={page}
-          />
         </div>
       )}
     </WidgetFrame>

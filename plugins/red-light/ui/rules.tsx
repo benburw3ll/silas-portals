@@ -49,6 +49,43 @@ const field: CSSProperties = {
 const text: CSSProperties = { color: 'var(--wb-text-secondary)', fontSize: 12 }
 const name: CSSProperties = { overflowWrap: 'anywhere', minWidth: 0 }
 const list: CSSProperties = { margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 6 }
+/** A plain text control (the shared Button, drawn quiet): Change time, Delete, the quiet lines. */
+export const quiet: CSSProperties = {
+  background: 'transparent',
+  borderColor: 'transparent',
+  padding: '2px 4px',
+  fontSize: 12,
+  color: 'var(--wb-text-secondary)',
+}
+/** A free bulb's chip: outlined, round, with the small bulb mark. */
+const chip: CSSProperties = {
+  background: 'transparent',
+  borderRadius: 999,
+  padding: '3px 10px',
+  fontSize: 12,
+  fontWeight: 500,
+  minHeight: 28,
+}
+/** A bulb's row in the ledger: mark, name, room, state word, Delete; one 32 px line. */
+const ledgerRow: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '14px minmax(0, 1fr) auto auto auto',
+  alignItems: 'center',
+  gap: 8,
+  minHeight: 32,
+}
+/**
+ * Delete shows on hover and keyboard focus, and always where there is no hover. A style element
+ * because a hover can't be an inline style; it touches only this body's own marked elements.
+ */
+export const HOVER_CSS =
+  '@media (hover: hover) { [data-rl-row] [data-rl-del] { opacity: 0 } ' +
+  '[data-rl-row]:hover [data-rl-del], [data-rl-row]:focus-within [data-rl-del] { opacity: 1 } }'
+const ellipsis: CSSProperties = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
 
 const Light = z.object({
   id: z.string(),
@@ -188,39 +225,58 @@ function BulbRow({
   return (
     <li
       data-bulb-rule={row.state}
+      data-rl-row=""
       style={{
         display: 'grid',
-        gap: 4,
-        padding: '4px 6px',
+        gap: 2,
+        padding: '0 4px',
         borderRadius: 6,
         background: red ? 'color-mix(in srgb, var(--wb-tone-bad) 14%, transparent)' : undefined,
       }}
     >
-      <span style={{ ...line, flexWrap: 'nowrap' }}>
+      <span style={ledgerRow}>
         <Mark state={row.state} />
-        <span style={{ ...name, flex: 1, fontWeight: row.state === 'off' ? 400 : 600 }}>
+        <span
+          title={row.label}
+          style={{
+            ...ellipsis,
+            fontSize: 13,
+            fontWeight: row.state === 'off' ? 400 : 600,
+            color: row.state === 'off' ? 'var(--wb-text-muted)' : undefined,
+          }}
+        >
           {row.label}
         </span>
-        {row.room !== null && <span style={text}>{row.room}</span>}
+        <span style={{ ...text, ...ellipsis, maxWidth: 90 }}>{row.room ?? ''}</span>
         <span
           style={{
             ...text,
-            color: row.state === 'unreachable' ? 'var(--wb-tone-warn)' : undefined,
+            whiteSpace: 'nowrap',
+            color:
+              row.state === 'unreachable'
+                ? 'var(--wb-tone-warn)'
+                : red
+                  ? 'var(--wb-text)'
+                  : undefined,
           }}
         >
           {STATE_WORD[row.state]}
           {red && redFor !== null && ` · ${redFor}`}
         </span>
-        {!asking && (
-          <Button
-            aria-label={`Delete the rule for ${row.label}`}
-            onClick={() => {
-              setAsking(true)
-            }}
-          >
-            Delete
-          </Button>
-        )}
+        <span>
+          {!asking && (
+            <Button
+              data-rl-del=""
+              style={quiet}
+              aria-label={`Delete the rule for ${row.label}`}
+              onClick={() => {
+                setAsking(true)
+              }}
+            >
+              Delete
+            </Button>
+          )}
+        </span>
       </span>
       {asking && (
         <span style={line}>
@@ -271,16 +327,20 @@ function GoalHead({
   const { error, run } = useOwnerAction(changed)
   return (
     <div style={{ display: 'grid', gap: 4 }}>
-      <span style={line}>
-        <span style={{ ...name, fontWeight: 600 }}>{n.goal}</span>
-        <span style={text}>
+      <span style={{ ...line, flexWrap: 'nowrap', minHeight: 30 }}>
+        <Mark state="free" />
+        <span title={n.goal} style={{ ...ellipsis, fontWeight: 600, fontSize: 13 }}>
+          {n.goal}
+        </span>
+        <span style={{ ...text, whiteSpace: 'nowrap' }}>
           {bulbs} {bulbs === 1 ? 'bulb' : 'bulbs'}
         </span>
-        <span style={{ marginLeft: 'auto', ...line }}>
-          <strong>by {n.time ?? '--'}</strong>
+        <span style={{ marginLeft: 'auto', ...line, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
+          <strong style={{ fontSize: 13 }}>by {n.time ?? '--'}</strong>
           {day !== '' && <span style={text}>{day}</span>}
           {!editing && (
             <Button
+              style={quiet}
               onClick={() => {
                 setTime(n.time ?? '')
                 setEditing(true)
@@ -357,6 +417,7 @@ function RoomRuleRow({ n, room, changed }: { n: RuleNudge; room: string; changed
         </>
       ) : (
         <Button
+          style={quiet}
           onClick={() => {
             setAsking(true)
           }}
@@ -423,7 +484,9 @@ function RuleBox({
     >
       <span style={line}>
         <strong style={{ ...name, flex: 1 }}>Rule for {bulb.label}</strong>
-        <Button onClick={close}>Cancel</Button>
+        <Button style={quiet} onClick={close}>
+          Cancel
+        </Button>
       </span>
       <span style={line}>
         <input
@@ -541,7 +604,7 @@ export function Rules({
   const ruled = groups.reduce((sum, g) => sum + g.rows.length, 0)
 
   const colour = lights.filter((l) => l.kind === 'color')
-  const quiet = lights.filter((l) => l.kind !== 'color')
+  const dull = lights.filter((l) => l.kind !== 'color')
   const needle = filter.trim().toLowerCase()
   const free = colour.filter(
     (l) =>
@@ -661,11 +724,14 @@ export function Rules({
                     <Button
                       key={l.id}
                       aria-pressed={picked === l.id}
-                      style={picked === l.id ? { borderColor: 'var(--wb-tone-warn)' } : undefined}
+                      style={
+                        picked === l.id ? { ...chip, borderColor: 'var(--wb-tone-warn)' } : chip
+                      }
                       onClick={() => {
                         setPicked(picked === l.id ? null : l.id)
                       }}
                     >
+                      <Mark state="free" />
                       {l.label}
                     </Button>
                   ))}
@@ -687,21 +753,22 @@ export function Rules({
             </div>
           ))}
         </div>
-        {quiet.length > 0 && (
+        {dull.length > 0 && (
           <div style={{ display: 'grid', gap: 4 }}>
             <span>
               <Button
                 aria-expanded={quietOpen}
+                style={quiet}
                 onClick={() => {
                   setQuietOpen(!quietOpen)
                 }}
               >
-                {quiet.length} {quiet.length === 1 ? 'bulb' : 'bulbs'} can't show red
+                {dull.length} {dull.length === 1 ? 'bulb' : 'bulbs'} can't show red
               </Button>
             </span>
             {quietOpen && (
               <ul style={list}>
-                {quiet.map((l) => (
+                {dull.map((l) => (
                   <li key={l.id} data-quiet="" style={{ ...line, ...muted }}>
                     <Mark state="none" />
                     <span style={name}>{l.label}</span>
@@ -729,11 +796,13 @@ export function Rules({
     <div
       style={{ display: 'grid', gridTemplateColumns: '46fr 54fr', gap: 24, alignItems: 'start' }}
     >
+      <style>{HOVER_CSS}</style>
       {rulesPart}
       {freePart}
     </div>
   ) : (
     <Fragment>
+      <style>{HOVER_CSS}</style>
       {rulesPart}
       {freePart}
     </Fragment>

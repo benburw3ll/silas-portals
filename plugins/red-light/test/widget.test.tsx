@@ -109,9 +109,17 @@ describe('the Red Light widget', () => {
     expect(screen.queryAllByRole('button')).toEqual([])
   })
 
-  it('shows the score panels, the week’s bulbs without sparks, and then the rules and the bulbs', async () => {
+  it('shows the score as one strip that opens the panels, the week’s bulbs without sparks, then the rules and the bulbs', async () => {
     const { view } = show(() => base())
+    const strip = await screen.findByText('dodged', { exact: false })
+    expect(strip.closest('[data-strip]')?.textContent).toMatch(/^3 dodged14 red min1 fixed/)
+    expect(screen.queryByText('Dodged this week')).toBeNull()
+    expect(view.container.querySelectorAll('[data-strip] [data-dot]')).toHaveLength(7)
+    fireEvent.click(screen.getByRole('button', { name: 'Score ›' }))
     await screen.findByText('Dodged this week')
+    fireEvent.click(screen.getByRole('button', { name: 'Less' }))
+    expect(screen.queryByText('Dodged this week')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Score ›' }))
     screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)
     const panels: [string, string][] = [
       ['Turned off', '12'],
