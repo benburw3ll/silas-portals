@@ -293,29 +293,73 @@ export const sensors = defineAction({
 /** The caller's id for a lock: the nudge engine passes "<nudge name>:<day>". */
 const LockKey = z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/)
 
+/** A light's bridge id, as hue.lights gives it. */
+const LightId = z.string().regex(/^\d{1,4}$/)
+
+export const lights = defineAction({
+  name: 'hue.lights',
+  description:
+    "Every light the bridge knows, as choices: its id, name, its room's name, what it can show (kind), whether it is reachable, and whether an active lock holds it now.",
+  input: z.object({}),
+  output: z.object({
+    choices: z
+      .array(
+        z.object({
+          id: LightId,
+          label: z.string(),
+          /** The name of the Room that lists it; null when none does. */
+          room: z.string().nullable(),
+          kind: LightKind,
+          /** As the bridge says; true when it doesn't say. */
+          reachable: z.boolean(),
+          /** True while an active (not ending) lock holds it. */
+          locked: z.boolean(),
+        }),
+      )
+      .max(200),
+  }),
+  tool: false,
+})
+
 export const lock = defineAction({
   name: 'hue.lock',
   description:
-    'Locks a room or zone in a colour, for the nudge engine: its lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off, until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. Locking again with the same key changes nothing; a group sharing a light with another locked group is refused.',
-  input: z.object({
-    room: RoomId.describe("The room's or zone's bridge id, as hue.rooms gives it"),
-    key: LockKey.describe("The caller's id for this lock; hue.unlock ends it"),
-    fadeMinutes: z
-      .int()
-      .min(0)
-      .max(60)
-      .default(10)
-      .describe('Minutes over which the lights turn, one by one (0: all at once)'),
-    colour: z
-      .string()
-      .regex(/^#(?!000000$)[0-9a-fA-F]{6}$/)
-      .default('#ff0000')
-      .describe('The colour, as #rrggbb (not black, which a light shows as white)'),
-  }),
+    "Locks a room or zone, or single lights, in a colour, for the nudge engine: the lights turn to the colour one by one over fadeMinutes, and each poll sets back any that are changed or switched off, until hue.unlock puts every light back as it was. A light that shows only whites is dimmed instead. A lock given lights is a set of its own (with the room's lights when a room is given too) and puts back only its own lights; where another lock holds one of them, the older lock keeps it and it goes back when both have ended. Locking again with the same key changes nothing; a room sharing a light with another locked room or zone is refused.",
+  input: z
+    .object({
+      room: RoomId.optional().describe(
+        "The room's or zone's bridge id, as hue.rooms gives it; with lights, its lights join them",
+      ),
+      lights: z
+        .array(LightId)
+        .min(1)
+        .max(50)
+        .refine((ids) => new Set(ids).size === ids.length, 'Each light once.')
+        .optional()
+        .describe(
+          "Bridge light ids, as hue.lights gives them: the lock holds only these (and the room's)",
+        ),
+      key: LockKey.describe("The caller's id for this lock; hue.unlock ends it"),
+      fadeMinutes: z
+        .int()
+        .min(0)
+        .max(60)
+        .default(10)
+        .describe('Minutes over which the lights turn, one by one (0: all at once)'),
+      colour: z
+        .string()
+        .regex(/^#(?!000000$)[0-9a-fA-F]{6}$/)
+        .default('#ff0000')
+        .describe('The colour, as #rrggbb (not black, which a light shows as white)'),
+    })
+    .refine((i) => i.room !== undefined || i.lights !== undefined, 'Name a room or some lights.'),
   output: z.object({
-    /** False when the room shares a light with another locked group, or has no lights. */
+    /**
+     * False when a room shares a light with another locked room or zone, or when none of the
+     * lock's lights is on the bridge.
+     */
     locked: z.boolean(),
-    /** How many of the room's lights the lock holds. */
+    /** How many lights the lock holds. */
     lights: z.int().min(0),
   }),
   mutates: true,
@@ -413,11 +457,11 @@ export const buttonPressed = defineEvent({
 export const lockChanged = defineEvent({
   topic: 'hue.lockChanged',
   description:
-    "Sent when a room or zone's first lock starts, and when its last lock has ended and the room is put back. Carries its bridge id, never its name or a lock's key.",
+    "Sent when a room's, a zone's or a lock's own set of lights' first lock starts, and when its last lock has ended and its lights are put back. Carries the room's bridge id, or the set's own id (set- and a hash, never the key), never a name or a lock's key.",
   payload: z.object({
-    /** The bridge's group id: hue.dashboard's room id. */
+    /** The bridge's group id (hue.dashboard's room id), or a lock set's own `set-…` id. */
     roomId: EventId,
-    /** True: the room's first lock started. False: its last lock ended and the room is back. */
+    /** True: the first lock started. False: the last lock ended and its lights are back. */
     locked: z.boolean(),
     at: z.iso.datetime(),
   }),
