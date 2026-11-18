@@ -16,6 +16,43 @@ With the owner's say-so, Silas turns a room's light on for a few minutes when th
 
 There is no last portal. New ones can appear whenever Silas finds another way to help. Maybe one day he will find a circle big enough to spawn himself.
 
+## See it in action
+
+<p align="center"><sub>Screens from the dev build, captured with sample data: no real rooms, accounts or people.</sub></p>
+
+### The gate
+
+<p align="center"><img src="docs/readme/shots/gate.png" width="560" alt="The desktop gate: an arched portal where Silas wires AND, OR and IF-THEN logic gates, a card reading 6 portals on the belt, and a belt of portal orbs for Hue, Ring, Echo, Red Light, Presence and PC activity" /></p>
+
+The gate sits in a corner of the desktop. Behind it Silas works the logic: AND, OR, IF-THEN. The belt underneath holds the portals in use, each orb lit with its state, and one click opens a portal or the whole hub.
+
+### Logic between portals
+
+<p align="center"><img src="docs/readme/shots/automations.png" width="960" alt="The Automations page: Hue, Ring, Echo, Presence and Red Light automations, each a trigger, its conditions and its actions, with an on/off switch" /></p>
+
+An automation is a trigger, its conditions and its actions, run by core with no AI. One portal's event drives another portal's action: the doorbell after dark lights the porch, leaving home turns every light off, a voice switch on the Echo sets the office lights, a missed goal turns the office red. New ones are proposed in conversation and wait for a yes.
+
+### Echo and Red Light
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/readme/shots/echo.png" width="340" alt="The Echo widget: the bridge paired with an Echo, switches for Focus mode, Movie night, Bedtime and Guests over, and sayings the hub makes the Echo speak" /></td>
+    <td width="50%" align="center"><img src="docs/readme/shots/red-light.png" width="380" alt="The Red Light widget: lights dodged this week, red minutes against last week, all-time counts, the fastest fix and a row of seven daily bulbs" /></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Echo.</b> A Matter bridge on the home network. The Echo pairs with it and sees each named switch as a device, so "Alexa, turn on Focus mode" lands in the hub as an event any automation can use. The hub can also make the Echo speak.</td>
+    <td valign="top"><b>Red Light.</b> A goal missed by its time holds a room's lights red until it is done. The portal keeps the score: lights dodged, fixes, red minutes and a bulb for every day of the week.</td>
+  </tr>
+</table>
+
+### Every portal in one place
+
+<p align="center"><img src="docs/readme/shots/portals.png" width="960" alt="The hub's Portals page: Hue, Ring, PC activity, Echo, Presence, Red Light and Usage, each on a rail with its state and an on/off switch" /></p>
+
+<p align="center"><img src="docs/readme/shots/silas.png" width="760" alt="The Silas page: name, tone and voice, the owner's standing rules, the Telegram door and alert settings" /></p>
+
+Each portal can be switched on or off per home. The Silas page holds the assistant's name and tone, the standing rules it follows, its Telegram door and how loudly it may interrupt.
+
 ## Silas on Telegram
 
 <p align="center"><img src="docs/readme/telegram-sample.svg" width="440" alt="Illustrated Telegram chat: Silas asks to turn off a light left on, the owner agrees, and Silas does it" /></p>
