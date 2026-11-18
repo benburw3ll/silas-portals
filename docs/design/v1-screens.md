@@ -204,8 +204,8 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### The list
 
-- **Every bulb** the lights portal knows (`hue.lights`), each in exactly one place: ruled, waiting, free, or unable to show red.
-- **Rules, grouped by goal.** A head line per goal: its name, how many bulbs, "by 10:00" once with "today" or "tomorrow" (the next deadline), and Change time. Under it, on a thin rail, its bulbs: mark, name, room, state word. A goal with a red bulb sorts first, then by the next deadline. The time is the goal's, so bulbs that share a goal share it; Change time says how many bulbs move with it before Save.
+- **Every bulb** the lights portal knows (`hue.lights`, the new read of ADR-0037 decision 8, built by #642), each in exactly one place: ruled, waiting, free, or unable to show red.
+- **Rules, grouped by goal.** A head line per goal: its name, how many bulbs, "by 10:00" once with "today" or "tomorrow" (the next deadline), and Change time (on the head, not on each bulb's row as #640 first said: the time is the goal's, so it is changed once there). Under it, on a thin rail, its bulbs: mark, name, room, state word. A goal with a red bulb sorts first, then by the next deadline. The time is the goal's, so bulbs that share a goal share it; Change time says how many bulbs move with it before Save.
 - **States, always a mark and a word:** armed (warm outline bulb, "Armed"), red now (filled red bulb with the view's one glow, the row tinted, "Red now · 25 min"), switched off (dim hollow bulb, muted name, "Switched off"), unreachable (dashed bulb, amber "Unreachable"). Colour is never the only signal.
 - **Delete** on a bulb's row shows on hover and focus, and always where there is no hover; it asks once more in place ("Keep it" takes focus). When the bulb is red now, the ask says the goal's other bulbs go back for today too.
 - **The old room rule** (a lock nudge with a room and its lock on) is one quiet row under Rules: "Old room rule · <room> · <goal> by <time>" with its Delete. The body no longer makes room rules.
@@ -226,7 +226,7 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### The sizes it must fit
 
-- **In the gate's disc (544 by 544 at the 22-bulb house):** the body owns the whole disc in three parts, only the middle scrolling. Top cap: the header (pop-out, title, close), then the score as one strip of three numbers and the week's dots, or the red card while a light is red; a control swaps it to the six panels. Middle: the ledger, 436 px of content, its ends faded; a short ledger centres. Bottom cap: "<n> free bulbs" (jumps there, only when the ledger overflows), "<n> bulbs can't show red", and the next deadline. Text 12 px, names 13 px, rows 32 px; columns 18 / 1fr / 72 / 108 / 80. This is a ring mode where a body takes the whole disc instead of the 0.7 box, opted into by the body as `useWidgetPage()` opts into the page; every other body keeps today's box.
+- **In the gate's disc (544 by 544 at the 22-bulb house):** the body owns the whole disc in three parts, only the middle scrolling. Top cap: the header (pop-out, title, close), then the score as one strip of three numbers and the week's dots, or the red card while a light is red; a control swaps it to the six panels. Middle: the ledger, 436 px of content, its ends faded; a short ledger centres. Bottom cap: "<n> free bulbs" (jumps there, only when the ledger overflows), "<n> bulbs can't show red", and the next deadline. Text 12 px, names 13 px, rows 32 px; columns 18 / 1fr / 72 / 108 / 80. This is a new ring mode where a body takes the whole disc instead of the 0.7 box, which the body opts into through a flag next to the widget frame's page context (`useWidgetPage()` in `WidgetFrame`); every other body keeps today's box (regular bodies stay at most `RING_BODY_WIDTH`, 342 px, and a focused one within `FOCUS_SIZE`, 720 by 644, in `apps/ui/src/widget/focus.ts`).
 - **On the page (1440 by 960 and down to 960 wide):** the score as one strip of six panels and the week on top; Rules on the left (46%), Free bulbs on the right in room columns of 196 px or more (three at 1440, two at 960). Text 13 px, names 14 px, rows 36 px.
 - **In the plain widget (340 wide):** one column: the score strip, Rules with two-line rows, then Free bulbs (a room heading over its chips).
 
@@ -236,4 +236,4 @@ Pop-out, close, the score control; per goal Change time, then each bulb's Delete
 
 ### Where it lands
 
-#644 builds the body to this section (the ring, the page and the plain widget) and the draft for a picked bulb (`red-light.draftRule { text, goals, light }`).
+#644 builds the body to this section (the ring, the page and the plain widget) and the draft for a picked bulb (`red-light.draftRule { text, goals, light }`, where `light` is new).
