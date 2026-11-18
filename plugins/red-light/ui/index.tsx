@@ -10,6 +10,7 @@ import {
   OrbGlyph,
   StaleBadge,
   Stat,
+  useWidgetPage,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
@@ -35,6 +36,7 @@ const NudgeList = z.object({
       lockStep: z.boolean().default(false),
       time: z.string().nullable().default(null),
       room: z.string().nullable().default(null),
+      lights: z.array(z.string()).default([]),
     }),
   ),
 })
@@ -143,12 +145,16 @@ function RedCard({
 }
 
 /** The score's panels: this week against the record week, then the all-time counts. */
-function Panels({ s }: { s: Score }) {
+function Panels({ s, wide }: { s: Score; wide: boolean }) {
   const record = s.recordWeek
   const measure = record?.measure ?? 'dodged'
   return (
     <div
-      style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}
+      style={{
+        display: 'grid',
+        gridTemplateColumns: `repeat(${wide ? '6' : '2'}, minmax(0, 1fr))`,
+        gap: 10,
+      }}
       aria-label="Score"
     >
       <Stat
@@ -193,6 +199,7 @@ export default function Widget() {
   const q = useQuery(score, {}, { refreshOn: [updated], refetchIntervalMs: 5 * 60_000 })
   const offline = useConnection() === 'offline'
   const owner = useOwner()
+  const { page } = useWidgetPage()
   const [nudges, reloadNudges] = useNudges()
   const now = useNow()
   const s = q.data
@@ -223,7 +230,8 @@ export default function Widget() {
     <WidgetFrame
       family="glass"
       title={manifest.name}
-      width={300}
+      width={340}
+      page={page ? 'wide' : undefined}
       compact={compact}
       subtitle={empty ? 'Nothing to count yet' : undefined}
       actions={
@@ -239,7 +247,7 @@ export default function Widget() {
           {s.red !== null && <RedCard red={s.red} now={now} nudges={nudges} />}
           {!empty && (
             <>
-              <Panels s={s} />
+              <Panels s={s} wide={page} />
               <Week s={s} />
               <p style={muted}>
                 This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
@@ -261,7 +269,15 @@ export default function Widget() {
               {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
             </p>
           )}
-          <Rules nudges={nudges} changed={reloadNudges} />
+          <Rules
+            nudges={nudges}
+            changed={reloadNudges}
+            refreshKey={s.at}
+            redSince={s.red?.since ?? null}
+            now={now}
+            timeZone={owner?.timeZone}
+            wide={page}
+          />
         </div>
       )}
     </WidgetFrame>
