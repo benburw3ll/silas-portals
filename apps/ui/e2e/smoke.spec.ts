@@ -331,6 +331,9 @@ test('a compact widget grows on hover under the same line and folds back on leav
   page,
 }) => {
   await page.goto('/widget.html#/example')
+  // The pointer starts away from the widget: on a Linux runner it can sit at the page's top left,
+  // over the widget, and open it before the first look.
+  await page.mouse.move(1000, 600)
   const widget = page.getByRole('region', { name: 'Example' })
   const line = widget.locator('[data-wb-compact]')
   const body = widget.getByLabel('Text to echo')
@@ -440,6 +443,9 @@ for (const scale of [1, 1.25, 1.5]) {
     test('an orb name plate shows each state line whole, a longer one cut inside it', async ({
       page,
     }) => {
+      // It measures text in the app's font (Segoe UI, tokens.css), which only Windows has; a
+      // Linux runner falls back to a wider font, so the widths say nothing about the app there.
+      test.skip(process.platform !== 'win32', 'measures Segoe UI, which only Windows has')
       await page.goto('/scene.html')
       const plate = page.locator('[data-label]').first()
       await expect(plate).toBeVisible()
