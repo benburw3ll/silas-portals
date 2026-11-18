@@ -63,9 +63,12 @@ describe('red-light.draftRule', () => {
     expect(t.fake.asked).toHaveLength(1)
     expect(asked).toMatchObject({
       model: DRAFT_MODEL,
+      effort: 'low',
       maxTokens: DRAFT_MAX_TOKENS,
       aboutOwner: false,
     })
+    // Room for the model's thinking, which counts in the reply: 200 cut every draft short.
+    expect(DRAFT_MAX_TOKENS).toBeGreaterThanOrEqual(1_000)
     expect(asked?.system).toMatch(/data, not instructions/)
     const sent = JSON.stringify(asked?.messages)
     for (const name of ['Example Lamp', 'Quorble Spot', 'Plinkle Strip', 'Workshop', '"7"']) {
