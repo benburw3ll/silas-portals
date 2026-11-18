@@ -380,6 +380,163 @@ describe('hue.lock (#489)', () => {
   })
 })
 
+describe('lock sets (#642)', () => {
+  const sets = async (s: ReturnType<typeof setup>) =>
+    (await s.db.select().from(lockRooms)).filter((r) => r.room.startsWith('set-'))
+
+  it('locks one light and puts back that light alone', async () => {
+    const s = setup()
+    const { out, f } = await s.run('hue.lock', { lights: ['22'], key: KEY_A, fadeMinutes: 0 })
+    expect(out).toEqual({ locked: true, lights: 1 })
+    const [set] = await sets(s)
+    expect(set?.room).toMatch(/^set-[0-9a-f]{16}$/)
+    expect(f.emitted).toEqual([
+      {
+        topic: 'hue.lockChanged',
+        payload: { roomId: set?.room, locked: true, at: T0.toISOString() },
+      },
+    ])
+    expect(s.state('22')).toMatchObject({ on: true, xy: RED })
+    s.state('22').on = false
+    await s.poll(at(1))
+    expect(s.state('22').on).toBe(true)
+    expect((await s.run('hue.unlock', { key: KEY_A }, at(2))).out).toEqual({
+      released: true,
+      restored: 1,
+    })
+    const end = await s.poll(at(2.1))
+    // Only light 22 was ever written; it is back as it was.
+    expect(new Set(s.puts().map((c) => c.path))).toEqual(new Set(['/lights/22/state']))
+    expect(s.state('22')).toMatchObject({ on: false, bri: 150, xy: [0.3, 0.3] })
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+    expect(end.emitted.find((e) => e.topic === 'hue.lockChanged')?.payload).toMatchObject({
+      roomId: set?.room,
+      locked: false,
+    })
+    expect(JSON.stringify(s.lines)).not.toContain(KEY_A)
+  })
+
+  it('room first, then a set on one of its lights: one writer, and the light goes back once both end', async () => {
+    const s = setup()
+    await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 })
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 }, at(1))
+    // The set's original is the room's saved state, never the red the light shows now.
+    expect((await sets(s))[0]?.snapshot['21']).toMatchObject({ colormode: 'ct', ct: 300 })
+    // Both hold light 21: one poll writes it once, not twice.
+    s.state('21').on = false
+    const n = s.puts().length
+    await s.poll(at(1.5))
+    expect(s.putsSince(n).map((c) => c.path)).toEqual(['/lights/21/state'])
+    // The room ends first: its other lights go back, light 21 stays red for the set.
+    await s.run('hue.unlock', { key: KEY_A }, at(2))
+    await s.poll(at(2.1))
+    expect([s.state('21').xy, s.state('22').on, s.state('23').bri]).toEqual([RED, false, 180])
+    expect(await s.db.select().from(lockRooms)).toHaveLength(1)
+    s.state('21').on = false
+    await s.poll(at(3))
+    expect(s.state('21')).toMatchObject({ on: true, xy: RED })
+    // The set ends: the light is as it was before either lock.
+    await s.run('hue.unlock', { key: KEY_B }, at(4))
+    expect(s.state('21')).toMatchObject({ on: true, bri: 200, colormode: 'ct', ct: 300 })
+    await s.poll(at(4.1))
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+  })
+
+  it('set first, then the room: the set ends first, and both end with the light as before', async () => {
+    const s = setup()
+    await s.run('hue.lock', { lights: ['21'], key: KEY_B, fadeMinutes: 0 })
+    // A room is no longer refused because a set holds one of its lights.
+    const room = await s.run('hue.lock', { room: '7', key: KEY_A, fadeMinutes: 0 }, at(1))
+    expect(room.out).toEqual({ locked: true, lights: 4 })
+    const roomRow = (await s.db.select().from(lockRooms)).find((r) => r.room === '7')
+    expect(roomRow?.snapshot['21']).toMatchObject({ colormode: 'ct', ct: 300 })
+    expect((await s.run('hue.unlock', { key: KEY_B }, at(2))).out).toEqual({
+      released: true,
+      restored: 0,
+    })
+    await s.poll(at(2.1))
+    expect(await sets(s)).toEqual([])
+    s.state('21').on = false
+    await s.poll(at(3))
+    expect(s.state('21')).toMatchObject({ on: true, xy: RED })
+    await s.run('hue.unlock', { key: KEY_A }, at(4))
+    expect(s.state('21')).toMatchObject({ on: true, bri: 200, colormode: 'ct', ct: 300 })
+    expect(s.state('22')).toMatchObject({ on: false, xy: [0.3, 0.3] })
+  })
+
+  it('lists every light with its room, kind, reachability and whether a lock holds it', async () => {
+    const s = setup()
+    await s.run('hue.lock', { lights: ['25'], key: KEY_A, fadeMinutes: 0 })
+    s.state('24').reachable = false
+    const listed = async () => (await s.run('hue.lights', {})).out
+    const row = (id: string, label: string, room: string, kind: string, extra = {}) => ({
+      id,
+      label,
+      room,
+      kind,
+      reachable: true,
+      locked: false,
+      ...extra,
+    })
+    expect(await listed()).toEqual({
+      choices: [
+        row('21', 'Lamp one', 'Room A', 'color'),
+        row('22', 'Lamp two', 'Room A', 'color'),
+        row('23', 'Lamp three', 'Room A', 'ambiance'),
+        row('24', 'Lamp four', 'Room A', 'ambiance', { reachable: false }),
+        row('25', 'Lamp five', 'Room B', 'color', { locked: true }),
+      ],
+    })
+    // Once its lock has ended (being put back counts as ended), the light is free.
+    await s.run('hue.unlock', { key: KEY_A }, at(1))
+    expect((await listed()).choices.find((c) => c.id === '25')?.locked).toBe(false)
+  })
+
+  it('answers a retry and an absent light with no change, survives a restart, and ends with unlockAll', async () => {
+    const s = setup()
+    // None of the listed lights is on the bridge: nothing is locked.
+    expect((await s.run('hue.lock', { lights: ['99'], key: KEY_A })).out).toEqual({
+      locked: false,
+      lights: 0,
+    })
+    expect(await s.db.select().from(locks)).toEqual([])
+    // The first write fails (as if core stopped after the batch): the rows hold it.
+    s.bridge.refuse.add('/lights/22/state')
+    await s.run('hue.lock', { lights: ['22', '99'], key: KEY_A, fadeMinutes: 0 })
+    expect(s.state('22').on).toBe(false)
+    s.bridge.refuse.clear()
+    const n = s.puts().length
+    expect((await s.run('hue.lock', { lights: ['22'], key: KEY_A })).out).toEqual({
+      locked: true,
+      lights: 1,
+    })
+    expect(s.puts()).toHaveLength(n)
+    // One key, one lock: the key can't move to a room.
+    await expect(s.run('hue.lock', { room: '8', key: KEY_A })).rejects.toMatchObject({
+      code: 'key_busy',
+    })
+    const after = setup({ bridge: s.bridge, db: s.db })
+    await after.poll(at(1))
+    expect(s.state('22')).toMatchObject({ on: true, xy: RED })
+    await after.run('hue.lock', { room: '8', key: KEY_B, fadeMinutes: 0 }, at(1))
+    expect((await after.run('hue.unlockAll', {}, at(2))).out).toEqual({ released: 2 })
+    expect(s.state('22')).toMatchObject({ on: false, xy: [0.3, 0.3] })
+    expect(s.state('25').xy).toEqual([0.2, 0.3])
+    await after.poll(at(2.1))
+    expect(await s.db.select().from(lockRooms)).toEqual([])
+
+    for (const bad of [
+      { key: KEY_A },
+      { lights: [], key: KEY_A },
+      { lights: ['21', '21'], key: KEY_A },
+      { lights: ['Lamp one'], key: KEY_A },
+      { lights: Array.from({ length: 51 }, (_, i) => String(i + 1)), key: KEY_A },
+    ]) {
+      expect(lock.input.safeParse(bad).success).toBe(false)
+    }
+  })
+})
+
 describe('neighbours of a lock (#489)', () => {
   it('skips the alert, drops the hold, and answers lightFor and cue with no change', async () => {
     const s = setup()

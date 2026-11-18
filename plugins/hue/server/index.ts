@@ -29,6 +29,7 @@ import {
   cue,
   dashboard,
   lightFor,
+  lights as lightsList,
   lock,
   lockChanged,
   mood,
@@ -829,6 +830,30 @@ export function huePlugin(opts: HueOptions = {}) {
             .map(([id, g]) => ({
               id,
               label: g.type === 'Zone' ? `${g.name.trim()} (zone)` : g.name.trim(),
+            })),
+        }
+      }),
+      // Every light by its bridge name (#642), for Red Light's list of bulbs: names, a kind and two
+      // booleans, nothing more.
+      implement(lightsList, async (_input, ctx) => {
+        const bridge = await bridgeFor(ctx)
+        const [groups, all] = await Promise.all([bridge.groups(), bridge.lights()])
+        const held = await roomLocks.heldLights(ctx)
+        const roomOf = (id: string) =>
+          Object.values(groups)
+            .find((g) => g.type === 'Room' && g.lights.includes(id))
+            ?.name.trim() ?? null
+        return {
+          choices: Object.entries(all)
+            .filter(([id]) => /^\d{1,4}$/.test(id))
+            .slice(0, 200)
+            .map(([id, l]) => ({
+              id,
+              label: l.name.trim(),
+              room: roomOf(id),
+              kind: kindOf(l),
+              reachable: l.state.reachable !== false,
+              locked: held.has(id),
             })),
         }
       }),
