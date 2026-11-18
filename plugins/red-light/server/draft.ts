@@ -63,13 +63,15 @@ export function draftRequest(text: string, goals: readonly z.infer<typeof RuleGo
   }
 }
 
-const NONE = "That line didn't name a goal and a time from the list. Try: “Example Goal by 10:00”."
-
 /** One line of 1 to `max` characters, cut with an ellipsis. */
 const short = (s: string, max: number) => {
   const one = s.replace(/\s+/g, ' ').trim()
   return one.length <= max ? one : `${one.slice(0, max - 1)}…`
 }
+
+/** The plain line for a draft that named no goal or no time: it says which goals a rule can use. */
+const none = (goals: readonly z.infer<typeof RuleGoal>[]) =>
+  `That line didn't name a goal and a time. A rule can use: ${goals.map((g) => short(g.goal, 40)).join(', ')}.`
 
 /** The draft's outcome: a proposal made, or a plain reason. */
 export async function draft(
@@ -105,7 +107,7 @@ export async function draft(
   }
   const goal = goals.find((g) => g.nudge === answer.nudge)
   const time = answer.time !== null && HHMM.test(answer.time) ? answer.time : undefined
-  if (goal === undefined || time === undefined) return { proposed: false, line: NONE }
+  if (goal === undefined || time === undefined) return { proposed: false, line: none(goals) }
   const title = `${short(goal.goal, 40)} by ${time}, or ${short(light.label, 40)} turns red`
   await ctx.proposals.propose({
     kind: 'nudge',

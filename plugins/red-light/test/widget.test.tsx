@@ -317,7 +317,11 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     const t = showRules([lock('Example Goal', [])], LIGHTS, () => answer())
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
     screen.getByText('Rule for Spare Bulb')
-    fireEvent.click(screen.getByRole('button', { name: 'Example Goal by 10:00' }))
+    // No goal buttons: the owner types the line.
+    expect(screen.queryByRole('button', { name: /Example Goal/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText('A rule for Spare Bulb'), {
+      target: { value: 'Example Goal by 10:00' },
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Draft' }))
     await screen.findByText(/Waiting for your OK in the hub's inbox or on Telegram: Example Goal/)
     expect(t.mock.calls.at(-1)).toEqual({
