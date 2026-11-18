@@ -8,7 +8,7 @@
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button } from '@silas/ui'
-import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
 import { duration, elapsedMinutes } from '../line.ts'
@@ -97,6 +97,9 @@ const Light = z.object({
 })
 type Light = z.infer<typeof Light>
 const Lights = z.object({ output: z.object({ choices: z.array(Light) }) })
+/** How often core's list is read again while a drafted rule waits for the owner's OK. */
+export const WAITING_REFRESH_MS = 4_000
+
 const Rooms = z.object({
   output: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })) }),
 })
@@ -492,7 +495,7 @@ function RuleBox({
         <input
           type="text"
           aria-label={`A rule for ${bulb.label}`}
-          placeholder="Example Goal by 10:00"
+          placeholder="What must be done, and by when?"
           maxLength={200}
           value={typed}
           onChange={(e) => {
@@ -504,25 +507,10 @@ function RuleBox({
           {busy ? 'Drafting…' : 'Draft'}
         </Button>
       </span>
-      {goals.length === 0 ? (
+      {goals.length === 0 && (
         <p style={muted}>
           No goal ships a lock nudge yet, so there is nothing to make a rule with.
         </p>
-      ) : (
-        <span style={line}>
-          <span style={text}>Goals:</span>
-          {goals.map((g) => (
-            <Button
-              key={g.name}
-              onClick={() => {
-                // A goal with no time yet fills its name and leaves the time to type.
-                setTyped(`${g.goal} by ${g.time ?? ''}`)
-              }}
-            >
-              {g.time === null ? g.goal : `${g.goal} by ${g.time}`}
-            </Button>
-          ))}
-        </span>
       )}
       {failed !== null && (
         <p role="alert" style={muted} data-draft="none">
@@ -580,6 +568,22 @@ export function Rules({
   // later Delete must not bring the line back): state adjusted while rendering, not in an effect.
   const waits = [...waiting].filter(([id]) => !ruleOf.has(id))
   if (waits.length < waiting.size) setWaiting(new Map(waits))
+  // While a draft waits for the owner's OK (given in the hub or on Telegram), core's list is read
+  // again every few seconds, so the rule shows here as soon as it is approved.
+  const waitingCount = waits.length
+  const again = useRef(changed)
+  useEffect(() => {
+    again.current = changed
+  })
+  useEffect(() => {
+    if (waitingCount === 0) return
+    const timer = setInterval(() => {
+      again.current()
+    }, WAITING_REFRESH_MS)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [waitingCount])
 
   const redMinutes = redSince === null ? null : duration(elapsedMinutes(redSince, now))
   const groups = goals

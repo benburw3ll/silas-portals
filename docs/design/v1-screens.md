@@ -214,7 +214,7 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### The pick and the typed line
 
-- Picking a free colour bulb opens the box under its room: "Rule for <bulb>", the line, Draft, Cancel, and each goal with a lock nudge as a button that fills the line with that goal and its time ("Example Goal by 10:00"). The bulb is fixed by the pick; the line gives only the goal and the time.
+- Picking a free colour bulb opens the box under its room: "Rule for <bulb>", the line, Draft and Cancel. No goal buttons (the owner, 2026-11-18: they read as examples nobody asked for); a line that names no goal or time is answered with the goals a rule can use. The bulb is fixed by the pick; the line gives only the goal and the time. While a draft waits for the OK, the body reads the rules again every few seconds, so an OK given on Telegram shows at once.
 - **Waiting:** after Draft, the bulb leaves the free chips and shows in its own group on top (gold dashed rail) with the drafted line and "Waiting for your OK in the hub's inbox or on Telegram". The widget cannot read the inbox, so this is kept for the session and dropped when the bulb's rule appears.
 - **A failed draft** shows its plain line under the box (`role="alert"`, for example "That bulb can't show red." or "That isn't a goal with a lock."); the line stays as typed so it can be changed.
 
