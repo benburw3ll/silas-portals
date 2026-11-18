@@ -3,8 +3,9 @@
 // plugin ships defaults in its manifest; the owner's values are `settings` rows (owner
 // "masters", key = the plugin id), read leniently so a hand edit never stops the assistant, and
 // changed only through the hub or `cli masters` (admins), or by an approved `nudge` proposal
-// (ADR-0037: a lock nudge's goal time, switch and lock). A plugin, Silas or a proposal never
-// changes `may`.
+// (ADR-0037: a lock nudge's goal time, switch and lock), or by the owner's `nudges.*` actions
+// from a portal's window. A plugin, Silas or a proposal never changes `may`. Every write goes
+// through MasterStore.update, which keeps "one light, one rule" across all masters.
 import {
   defaultMay,
   describedAs,
@@ -62,9 +63,17 @@ export interface MasterValues {
 export interface NudgeValues {
   on: boolean
   share: number | null
-  lock: { on: boolean; room: string | null }
+  /**
+   * `lights` (ADR-0037 decision 6): the bridge light ids that have this nudge as their rule, at
+   * most MAX_LOCK_LIGHTS, ids only. A light is on at most one nudge's list in the whole home: the
+   * store refuses a write that would put it on a second (MasterStore.update).
+   */
+  lock: { on: boolean; room: string | null; lights: string[] }
   saying: string | null
 }
+
+/** The most lights one lock nudge's list holds (ADR-0037 decision 6). */
+export const MAX_LOCK_LIGHTS = 50
 
 export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, memory: null })
 
@@ -75,7 +84,7 @@ export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, m
 export const nudgeOff = (): NudgeValues => ({
   on: false,
   share: null,
-  lock: { on: false, room: null },
+  lock: { on: false, room: null, lights: [] },
   saying: null,
 })
 
@@ -87,6 +96,15 @@ export const hasVoiceStep = (n: Pick<MasterNudge, 'ladder'>): boolean =>
 const RoomId = EventId
 /** A saying id as the owner picks it (#495): an id too, never a label or the words. */
 const SayingRef = EventId
+/** A bridge light id (ADR-0037): id-shaped as a room is, never a name. */
+export const LightId = EventId
+
+/** A saved list, cleaned: id-shaped ids, each once, at most MAX_LOCK_LIGHTS; [] for none. */
+function cleanLights(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const ids = raw.filter((v): v is string => LightId.safeParse(v).success)
+  return [...new Set(ids)].slice(0, MAX_LOCK_LIGHTS)
+}
 
 const Saved = z.object({
   wants: z.record(z.string(), z.unknown()).catch({}),
@@ -107,6 +125,8 @@ export function cleanValues(raw: unknown): MasterValues {
   const obj = (v: unknown): Record<string, unknown> =>
     typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
   for (const [k, v] of Object.entries(s.data.nudges)) {
+    // A hand-edited "__proto__" would set the record's prototype, not add a nudge.
+    if (k === '__proto__') continue
     const n = obj(v)
     const share = typeof n.share === 'number' && n.share >= 0 && n.share <= 1 ? n.share : null
     const lock = obj(n.lock)
@@ -115,7 +135,11 @@ export function cleanValues(raw: unknown): MasterValues {
     nudges[k] = {
       on: n.on === true,
       share,
-      lock: { on: lock.on === true, room: room.success ? room.data : null },
+      lock: {
+        on: lock.on === true,
+        room: room.success ? room.data : null,
+        lights: cleanLights(lock.lights),
+      },
       saying: saying.success ? saying.data : null,
     }
   }
@@ -178,8 +202,18 @@ export const MasterPatch = z.strictObject({
       z.strictObject({
         on: z.boolean().optional(),
         share: z.number().min(0).max(1).nullable().optional(),
+        // No path writes a whole list (ADR-0037 decision 6): `addLight` and `removeLight` change
+        // one id against the list as it is in the write's transaction, for every writer. A
+        // `removeLight` that leaves no light and no room switches the nudge off, whatever `on`
+        // the same change says (decision 2: Delete of the last rule); an `addLight` to a nudge
+        // that is off clears its room unless the change sets one (decision 1).
         lock: z
-          .strictObject({ on: z.boolean().optional(), room: RoomId.nullable().optional() })
+          .strictObject({
+            on: z.boolean().optional(),
+            room: RoomId.nullable().optional(),
+            addLight: LightId.optional(),
+            removeLight: LightId.optional(),
+          })
           .optional(),
         saying: SayingRef.nullable().optional(),
       }),
@@ -208,8 +242,8 @@ export interface MasterView {
     title: string
     on: boolean
     share: number | null
-    /** The lock's switch and room; only a nudge whose ladder has a lock step can use them. */
-    lock: { on: boolean; room: string | null }
+    /** The lock's switch, room and lights; only a nudge whose ladder has a lock step uses them. */
+    lock: { on: boolean; room: string | null; lights: string[] }
     /** Whether its ladder has a lock step. */
     lockStep: boolean
   }[]
@@ -325,6 +359,17 @@ export class MasterStore {
           .all()
         const now = row === undefined ? noValues() : cleanValues(row.value)
         const changed = patched(plugin, master, now, patch)
+        // One light, one rule (ADR-0037 condition 11): checked here, inside the write's
+        // transaction, against every other master's row as it is now, so two writes at once for
+        // one light leave one rule and one refusal.
+        const others = tx
+          .select({ key: settings.key, value: settings.value })
+          .from(settings)
+          .where(eq(settings.owner, OWNER))
+          .all()
+          .filter((r) => r.key !== id)
+          .map((r) => cleanValues(r.value))
+        lightClash(now, changed, others)
         const updatedAt = at.toISOString()
         tx.insert(settings)
           .values({ owner: OWNER, key: id, value: changed, updatedAt })
@@ -397,18 +442,68 @@ function patched(
       throw new MasterSettingError(`"${name}" has no voice step`)
     }
     const was = next.nudges[name] ?? nudgeOff()
+    const add = change.lock?.addLight
+    // A room left on a nudge that is off as this write lands is a deleted rule's leftover: a
+    // light added to it clears the room, so the room can't come back with the bulb's rule.
+    const room =
+      change.lock?.room !== undefined
+        ? change.lock.room
+        : add !== undefined && !was.on
+          ? null
+          : was.lock.room
+    let lights = was.lock.lights
+    if (add !== undefined && !lights.includes(add)) {
+      if (lights.length >= MAX_LOCK_LIGHTS) {
+        throw new MasterSettingError(`"${name}" has ${String(MAX_LOCK_LIGHTS)} lights already`)
+      }
+      lights = [...lights, add]
+    }
+    const remove = change.lock?.removeLight
+    let on = change.on ?? was.on
+    if (remove !== undefined && lights.includes(remove)) {
+      lights = lights.filter((l) => l !== remove)
+      // Taking off its last target switches the nudge off in the same write (decision 2).
+      if (lights.length === 0 && room === null) on = false
+    }
     next.nudges[name] = {
-      on: change.on ?? was.on,
+      on,
       share: change.share === undefined ? was.share : change.share,
-      lock: {
-        on: change.lock?.on ?? was.lock.on,
-        room: change.lock?.room === undefined ? was.lock.room : change.lock.room,
-      },
+      lock: { on: change.lock?.on ?? was.lock.on, room, lights },
       saying: change.saying === undefined ? was.saying : change.saying,
     }
   }
   if (patch.memory !== undefined) next.memory = patch.memory
   return next
+}
+
+/**
+ * Refuses a change that puts a light on a nudge's list while another nudge, in this master or in
+ * `others` (every other master's values as they are in the transaction), holds it. Only lights a
+ * nudge gains are checked, so a write that adds none never fails here (a clash a hand edit left in
+ * a row doesn't stop every later change).
+ */
+function lightClash(
+  before: MasterValues,
+  after: MasterValues,
+  others: readonly MasterValues[],
+): void {
+  // Who holds each light: every other master's nudges, and this master's after the change.
+  const holders = new Map<string, number>()
+  const count = (values: MasterValues): void => {
+    for (const n of Object.values(values.nudges)) {
+      for (const l of n.lock.lights) holders.set(l, (holders.get(l) ?? 0) + 1)
+    }
+  }
+  for (const values of others) count(values)
+  count(after)
+  for (const [name, n] of Object.entries(after.nudges)) {
+    const had = new Set(before.nudges[name]?.lock.lights ?? [])
+    for (const l of n.lock.lights) {
+      if (!had.has(l) && (holders.get(l) ?? 0) > 1) {
+        throw new MasterSettingError('that light already has a rule')
+      }
+    }
+  }
 }
 
 /** A copy of a record without one key. */
