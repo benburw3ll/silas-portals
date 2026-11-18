@@ -4,8 +4,8 @@
 // Lock sets (#642, ADR-0037 decision 8): a lock given `lights` is a scope of its own, `set-` and
 // a hash of its key, in the same two tables as a room. One original per light: a scope's
 // snapshot of a light another scope already saved is a copy of that saved state, never the
-// colour it shows now. While two active scopes hold a light, only the one with the older lock
-// writes it, and a restore leaves out a light another active scope holds.
+// colour it shows now. A light several active scopes hold shows the oldest one's colour and is
+// written at most once a poll, and a restore leaves out a light another active scope holds.
 // - One snapshot per room, written with its first lock row in one batch before any light
 //   changes; a room is put back only when its last lock ends.
 // - Rows go only after the room is back (or the restore's time ran out), so a room is never left
@@ -193,34 +193,39 @@ async function put(bridge: HueBridge, id: string, body: Record<string, unknown>)
 }
 
 /**
- * Which active scope writes each light. A scope is active while it has a lock that isn't
- * restoring; a light held by several is written only by the one whose oldest active lock started
- * first (ties by scope id), so two locks never fight over it.
+ * Which active scopes hold each light. A scope is active while it has a lock that isn't
+ * restoring; a light held by several shows the colour of the one whose oldest active lock started
+ * first (ties by scope id), so the locks agree on what it shows.
  */
 function holdingOf(roomRows: readonly RoomRow[], rows: readonly Lock[]) {
-  const since = new Map<string, number>()
+  const first = new Map<string, Lock>()
   for (const r of rows) {
     if (r.state === 'restoring') continue
-    const t = Date.parse(r.startedAt)
-    if (t < (since.get(r.room) ?? Number.POSITIVE_INFINITY)) since.set(r.room, t)
+    const had = first.get(r.room)
+    if (had === undefined || Date.parse(r.startedAt) < Date.parse(had.startedAt)) {
+      first.set(r.room, r)
+    }
   }
   const holders = new Map<string, string[]>()
   for (const rr of roomRows) {
-    if (!since.has(rr.room)) continue
+    if (!first.has(rr.room)) continue
     for (const id of Object.keys(snapshotOf(rr))) {
       holders.set(id, [...(holders.get(id) ?? []), rr.room])
     }
   }
-  const startOf = (scope: string) => since.get(scope) ?? Number.POSITIVE_INFINITY
-  const writerOf = (id: string) =>
+  const startOf = (scope: string) => {
+    const r = first.get(scope)
+    return r === undefined ? Number.POSITIVE_INFINITY : Date.parse(r.startedAt)
+  }
+  const oldestOf = (id: string) =>
     holders
       .get(id)
       ?.reduce((a, b) => (startOf(b) < startOf(a) || (startOf(b) === startOf(a) && b < a) ? b : a))
   return {
-    /** Whether `scope`'s keep step writes the light. */
-    writes: (scope: string, id: string) => {
-      const w = writerOf(id)
-      return w === undefined || w === scope
+    /** The colour a held light shows: its oldest holder's; undefined when no active lock holds it. */
+    colourOf: (id: string) => {
+      const scope = oldestOf(id)
+      return scope === undefined ? undefined : first.get(scope)?.colour
     },
     /** Whether a scope other than `scope` with an active lock holds the light. */
     heldElsewhere: (scope: string, id: string) => (holders.get(id) ?? []).some((s) => s !== scope),
@@ -281,7 +286,12 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
    */
   const restores = new Map<string, { failed: Set<string>; passes: number }>()
 
-  /** Each due light that doesn't show the lock's colour (or dim) is set to it. Answers the writes. */
+  /**
+   * Each due light that doesn't show the lock's colour (or dim) is set to it. A light another
+   * active lock holds too shows the oldest holder's colour (`colourOf`), and one already written
+   * in this step (`writtenNow`: the readings are taken once a step) isn't written again.
+   * Answers the writes.
+   */
   async function keepRoom(
     ctx: PluginContext,
     bridge: HueBridge,
@@ -290,7 +300,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     rows: readonly Lock[],
     groups: Groups,
     lights: Lights,
-    writes: (id: string) => boolean,
+    shared: { colourOf: (id: string) => string | undefined; writtenNow: Set<string> },
   ): Promise<number> {
     const now = ctx.now().getTime()
     const order = orderOf(snapshot, groups, room)
@@ -302,9 +312,9 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       const light = lights[id]
       const snap = snapshot[id]
       if (light === undefined || snap === undefined || dueAt(i, order.length, rows) > now) continue
-      // An older lock on another scope holds this light: it writes it, this one leaves it.
-      if (!writes(id)) continue
-      const t = targetOf(snap, light, colour)
+      // Another lock on this light wrote it in this step already: one write a light a poll.
+      if (shared.writtenNow.has(id)) continue
+      const t = targetOf(snap, light, shared.colourOf(id) ?? colour)
       if (t.kind === 'none') continue
       if (shows(light.state, t)) {
         misses.delete(id)
@@ -322,6 +332,7 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
       if (count >= STUCK_AFTER) continue
       if (await put(bridge, id, t.body)) {
         set++
+        shared.writtenNow.add(id)
         misses.set(id, { reading, count: count + 1 })
         if (count + 1 === STUCK_AFTER) ctx.log.info({ room }, 'a light does not take the lock')
       } else failed++
@@ -435,13 +446,13 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
     }
   }
 
-  /** Each scope's keep test, from the rows as they are now. */
-  async function writersNow(ctx: PluginContext) {
+  /** What a keep step outside the poll needs, from the rows as they are now. */
+  async function sharedNow(ctx: PluginContext) {
     const holding = holdingOf(
       await ctx.db.select().from(lockRooms),
       await ctx.db.select().from(locks),
     )
-    return (scope: string) => (id: string) => holding.writes(scope, id)
+    return { colourOf: holding.colourOf, writtenNow: new Set<string>() }
   }
 
   /** Which rooms or zones a lock holds a light of, as a test on a group's id and lights. */
@@ -552,8 +563,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
             { room: scope, lights: Object.keys(snapshot).length },
             'room locked while being put back',
           )
-          const writes = (await writersNow(ctx))(scope)
-          await keepRoom(ctx, bridge, scope, snapshot, [row], groups, lights, writes)
+          const shared = await sharedNow(ctx)
+          await keepRoom(ctx, bridge, scope, snapshot, [row], groups, lights, shared)
           return { locked: true, lights: Object.keys(snapshot).length }
         }
         // A room's lights; a set's listed lights the bridge has, in the order given, then the
@@ -582,9 +593,9 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
         for (const id of Object.keys(snapshot)) misses.delete(id)
         ctx.emit(lockChanged, { roomId: scope, locked: true, at: now.toISOString() })
         ctx.log.info({ room: scope, lights: count, fadeMinutes }, 'room locked')
-        // An older lock on another scope keeps writing a light the two share.
-        const writes = (await writersNow(ctx))(scope)
-        await keepRoom(ctx, bridge, scope, snapshot, [row], groups, lights, writes)
+        // A light an older lock holds too shows that lock's colour.
+        const shared = await sharedNow(ctx)
+        await keepRoom(ctx, bridge, scope, snapshot, [row], groups, lights, shared)
         return { locked: true, lights: count }
       }),
 
@@ -636,8 +647,10 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
           ctx.log.warn({ room: r.room, hours }, 'lock ended: nobody ended it in 20 hours')
         }
         if (old.length > 0) rows = await ctx.db.select().from(locks)
-        // Which scope writes each shared light, and which lights a restore leaves to another.
+        // What colour each shared light shows, which lights this step wrote, and which lights a
+        // restore leaves to another lock.
         const holding = holdingOf(roomRows, rows)
+        const shared = { colourOf: holding.colourOf, writtenNow: new Set<string>() }
         const sentNow = new Set<string>()
         let changed = false
         for (const rr of roomRows) {
@@ -651,9 +664,8 @@ export function createLocks(bridgeFor: (ctx: PluginContext) => Promise<HueBridge
                 .where(and(eq(locks.room, rr.room), eq(locks.state, 'restoring')))
             }
             const snapshot = snapshotOf(rr)
-            const writes = (id: string) => holding.writes(rr.room, id)
             if (
-              (await keepRoom(ctx, bridge, rr.room, snapshot, active, groups, lights, writes)) > 0
+              (await keepRoom(ctx, bridge, rr.room, snapshot, active, groups, lights, shared)) > 0
             ) {
               changed = true
             }
