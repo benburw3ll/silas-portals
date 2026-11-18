@@ -5,7 +5,7 @@
 // action recorded with the lock, without a caller, so no change of `may` can keep a room locked;
 // that action is checked again before each call (stepActionFits). A step that isn't allowed, or
 // whose action is missing or refused, is skipped and logged by name. Logs hold nudge names,
-// steps and statuses: never the text, a key or a room.
+// steps, statuses and counts: never the text, a key, a room or a light.
 import { createHash } from 'node:crypto'
 import type { AlertButton, AlertDef, AlertMessage, AlertStatus, MasterNudge } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
@@ -44,11 +44,30 @@ export const lockKey = (row: StepRow): string =>
     ? `${row.name}:${row.key}`
     : `${row.name}:k${createHash('sha256').update(row.key).digest('hex').slice(0, 32)}`
 
-/** Where a lock goes: the action and room recorded on the row when it was asked for. */
-export interface LockTarget {
-  action: string
-  room: string
+/** What a lock holds (ADR-0037 decision 7): a room, lights, or both; never neither. */
+export interface LockTargets {
+  room: string | null
+  lights: readonly string[]
 }
+
+/** Where a lock goes: the action, room and lights recorded on the row when it was asked for. */
+export interface LockTarget extends LockTargets {
+  action: string
+}
+
+/** The lights recorded on a run's row (a JSON list), read leniently: [] for none or a bad value. */
+export function recordedLights(raw: string | null): string[] {
+  if (raw === null) return []
+  try {
+    const v: unknown = JSON.parse(raw)
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** The sample a lock action that takes lights declares beside the room (ADR-0037 decision 7). */
+const LIGHTS_SAMPLE = { ...STEP_INPUTS.lockAction, lights: ['1'] }
 
 export class NudgeSteps {
   readonly #host: StepHost
@@ -123,14 +142,33 @@ export class NudgeSteps {
   }
 
   /**
-   * Why a lock can't run now, or null: its switch, its room, the lock action fit and at
-   * `may: auto`, and an unlock action that fits, so no lock starts that nothing could end.
+   * Why a lock can't run now, or null: its switch, a target (a room or lights), the lock action
+   * fit and at `may: auto`, and an unlock action that fits, so no lock starts that nothing could
+   * end.
    */
   async lockRefusal(values: NudgeValues, locks: boolean, s: NudgeSettings): Promise<string | null> {
     if (!locks || !values.lock.on) return 'lock off'
-    if (values.lock.room === null) return 'no room'
+    if (values.lock.room === null && values.lock.lights.length === 0) return 'no target'
     if (!this.#fits(s.unlockAction, STEP_INPUTS.unlockAction)) return 'no unlock action'
     return await this.#refusal(s.lockAction, 'lockAction')
+  }
+
+  /**
+   * What a lock step holds with the lock action now: the nudge's room, and its lights when the
+   * action's input declares `lights` (a lock action that takes a room only gets the room, and the
+   * lights left out are logged by count, never by id). Null when that leaves nothing to hold.
+   */
+  lockTargets(row: StepRow, values: NudgeValues, s: NudgeSettings): LockTargets | null {
+    const { room, lights } = values.lock
+    const takes = lights.length === 0 || this.#fits(s.lockAction, LIGHTS_SAMPLE)
+    if (!takes) {
+      this.#log.info(
+        { nudge: row.name, step: 'lock', lights: lights.length },
+        'lock action takes no lights: they are left out',
+      )
+    }
+    const kept = takes ? [...lights] : []
+    return room === null && kept.length === 0 ? null : { room, lights: kept }
   }
 
   /** Why a cue or lock action can't run as a nudge's step, or null. */
@@ -175,13 +213,21 @@ export class NudgeSteps {
     return true
   }
 
-  /** Calls the lock action; the row already says a lock is open, so every end releases it. */
+  /**
+   * Calls the lock action with the room and the lights, under one key; the row already says a lock
+   * is open, so every end releases it.
+   */
   async lock(row: StepRow, to: LockTarget, s: NudgeSettings): Promise<boolean> {
-    const out = await this.#host.call(
-      to.action,
-      { room: to.room, key: lockKey(row), fadeMinutes: s.fadeMinutes, colour: s.colour },
-      { caller: { kind: 'nudge', id: row.name } },
-    )
+    const input = {
+      ...(to.room === null ? {} : { room: to.room }),
+      ...(to.lights.length === 0 ? {} : { lights: [...to.lights] }),
+      key: lockKey(row),
+      fadeMinutes: s.fadeMinutes,
+      colour: s.colour,
+    }
+    const out = await this.#host.call(to.action, input, {
+      caller: { kind: 'nudge', id: row.name },
+    })
     this.#ran(row, 'lock', out.ok ? 'ok' : out.error)
     return out.ok
   }

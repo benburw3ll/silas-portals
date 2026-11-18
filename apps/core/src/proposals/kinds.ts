@@ -14,15 +14,17 @@ import { HHMM } from '../nudges/lock-rules.ts'
 export const PROPOSAL_KINDS = ['automation', 'rule', 'nudge', 'checkin', 'may'] as const
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
+const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
+
 /**
- * A lock rule (ADR-0037 decision 1): a lock nudge, the time its goal moves to and the room it
- * locks (an id from the lights portal's rooms, never a name). Nothing else.
+ * A lock rule (ADR-0037 decisions 1 and 3): a lock nudge, the time its goal moves to, and either
+ * the room it locks or the one light it adds (each an id from the lights portal, never a name).
+ * Two strict objects, so a payload with both targets, or neither, is refused. Nothing else.
  */
-export const NudgePayload = z.strictObject({
-  nudge: z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH),
-  time: z.string().regex(HHMM),
-  room: EventId,
-})
+export const NudgePayload = z.union([
+  z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM), room: EventId }),
+  z.strictObject({ nudge: NudgeName, time: z.string().regex(HHMM), light: EventId }),
+])
 export type NudgePayload = z.output<typeof NudgePayload>
 
 /** Let one action run without asking (#515): only ever ask → auto, for one named action. */

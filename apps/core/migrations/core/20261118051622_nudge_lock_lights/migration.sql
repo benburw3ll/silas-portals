@@ -1,0 +1,1 @@
+ALTER TABLE `nudges` ADD `lock_lights` text;

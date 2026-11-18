@@ -43,7 +43,7 @@ import { hook, nudgeOff, wantsOf, type MasterStore, type NudgeValues } from '../
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
-import { NudgeSteps } from './steps.ts'
+import { NudgeSteps, recordedLights } from './steps.ts'
 import { NudgeTracking, type Tx } from './tracking.ts'
 
 type Row = typeof nudges.$inferSelect
@@ -583,7 +583,14 @@ export class NudgeEngine {
   /** One open nudge on a tick: its end paths first, then a lock to send again, then its steps. */
   async #check(row: Row, d: Declared | undefined, s: NudgeSettings, now: Date): Promise<void> {
     const values = d === undefined ? nudgeOff() : this.#values(d)
-    if (d === undefined || !values.on || (row.locks && !values.lock.on)) {
+    // A light whose rule was deleted while the run held it ends the run (ADR-0037 decision 7), as
+    // does a room rule deleted while the nudge still drives lights (`nudges.switchOff` keeps it
+    // on then): a light added since, or the list reordered, ends nothing.
+    const lightGone =
+      row.lockOpen &&
+      ((row.lockRoom !== null && values.lock.room !== row.lockRoom) ||
+        recordedLights(row.lockLights).some((l) => !values.lock.lights.includes(l)))
+    if (d === undefined || !values.on || (row.locks && !values.lock.on) || lightGone) {
       await this.#end(row, 'dismissed', 'off', now)
       return
     }
@@ -612,12 +619,18 @@ export class NudgeEngine {
       return
     }
     if (row.lockPending) {
-      // A lock asked for before a restart, sent again to the action and room it was asked of
-      // (idempotent per key), while it is still allowed.
+      // A lock asked for before a restart, sent again to the action, room and lights it was asked
+      // of (idempotent per key), never to today's values, while it is still allowed.
       const refused = await this.#steps.lockRefusal(values, row.locks, s)
+      const lights = recordedLights(row.lockLights)
       let locked = false
-      if (refused === null && row.lockAction !== null && row.lockRoom !== null) {
-        locked = await this.#steps.lock(row, { action: row.lockAction, room: row.lockRoom }, s)
+      if (
+        refused === null &&
+        row.lockAction !== null &&
+        (row.lockRoom !== null || lights.length > 0)
+      ) {
+        const to = { action: row.lockAction, room: row.lockRoom, lights }
+        locked = await this.#steps.lock(row, to, s)
       }
       this.#lockAnswered(row, locked)
     }
@@ -658,10 +671,12 @@ export class NudgeEngine {
       step === undefined || next === undefined
         ? null
         : new Date(now.getTime() + (next.afterMinutes - step.afterMinutes) * 60_000).toISOString()
-    const refused = step?.kind === 'lock' ? await this.#steps.lockRefusal(values, row.locks, s) : ''
-    const room = values.lock.room
-    const target = step?.kind === 'lock' && refused === null && room !== null ? room : null
-    // The lock is on record before its action is called: every end path releases it.
+    let refused = step?.kind === 'lock' ? await this.#steps.lockRefusal(values, row.locks, s) : ''
+    const target =
+      step?.kind === 'lock' && refused === null ? this.#steps.lockTargets(row, values, s) : null
+    if (step?.kind === 'lock' && refused === null && target === null) refused = 'no target'
+    // The lock is on record, with its room and lights, before its action is called: every end
+    // path releases it, and a resend goes to these targets.
     const lockOn =
       target === null
         ? {}
@@ -669,7 +684,8 @@ export class NudgeEngine {
             lockOpen: true,
             lockPending: true,
             lockAction: s.lockAction,
-            lockRoom: target,
+            lockRoom: target.room,
+            lockLights: target.lights.length === 0 ? null : JSON.stringify(target.lights),
             unlockAction: s.unlockAction,
           }
     const [written] = await this.#db.orm
@@ -697,7 +713,7 @@ export class NudgeEngine {
       // Skipped (no saying, not auto, not said) is not a failure: the ladder goes on.
       went = await this.#steps.voice(row, values.saying, s)
     } else if (target !== null) {
-      went = await this.#steps.lock(row, { action: s.lockAction, room: target }, s)
+      went = await this.#steps.lock(row, { action: s.lockAction, ...target }, s)
       this.#lockAnswered(row, went)
     } else {
       this.#steps.skip(row, 'lock', refused ?? 'refused')

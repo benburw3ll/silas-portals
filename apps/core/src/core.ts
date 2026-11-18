@@ -360,7 +360,10 @@ async function startLocked(
         // The owner's lock-rule actions from a portal's window (ADR-0037 decision 2).
         new NudgeOwnerActions({
           plugins: () => registry.plugins,
-          masters: { update: (plugin, patch) => masters.update(plugin, patch) },
+          masters: {
+            update: (plugin, patch) => masters.update(plugin, patch),
+            clearLight: (light) => masters.clearLight(light),
+          },
           quietHours: async () => (await nudgeSettings.get()).quietHours,
           log,
         }),
@@ -399,6 +402,18 @@ async function startLocked(
       timeZone,
       log,
     })
+    // A read of the portal the lock step calls (`hue.rooms`, `hue.lights` by default), with no AI:
+    // only a read, never one the owner set to Never; null when it can't be read (a portal off).
+    const lightsRead = async (what: 'rooms' | 'lights') => {
+      const name = `${ownerOf((await nudgeSettings.get()).lockAction)}.${what}`
+      const read = plugins.action(name)
+      if (read === undefined || read.contract.mutates) return null
+      if ((await plugins.mayFor(name)) === 'never') return null
+      const out = await plugins.call(name, {}, { via: 'automation' })
+      if (!out.ok) return null
+      const { choices } = out.output as { choices?: { id: string; kind?: unknown }[] }
+      return Array.isArray(choices) ? choices : null
+    }
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
     proposals.register('rule', ruleKind(assistantStore))
     proposals.register(
@@ -414,14 +429,17 @@ async function startLocked(
         // The rooms of the portal the lock step calls (`hue.rooms` by default), read with no AI:
         // only a read, and never one the owner set to Never.
         rooms: async () => {
-          const name = `${ownerOf((await nudgeSettings.get()).lockAction)}.rooms`
-          const read = plugins.action(name)
-          if (read === undefined || read.contract.mutates) return null
-          if ((await plugins.mayFor(name)) === 'never') return null
-          const out = await plugins.call(name, {}, { via: 'automation' })
-          if (!out.ok) return null
-          const { choices } = out.output as { choices?: { id: string }[] }
+          const choices = await lightsRead('rooms')
           return choices?.map((c) => c.id) ?? null
+        },
+        // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way.
+        lights: async () => {
+          const choices = await lightsRead('lights')
+          return (
+            choices?.flatMap((c) =>
+              typeof c.kind === 'string' ? [{ id: c.id, kind: c.kind }] : [],
+            ) ?? null
+          )
         },
       }),
     )

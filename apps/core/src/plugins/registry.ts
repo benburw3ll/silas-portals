@@ -58,6 +58,7 @@ export const RESERVED_IDS: ReadonlySet<string> = new Set([
 export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['nudges.setTime', new Set(['red-light'])],
   ['nudges.switchOff', new Set(['red-light'])],
+  ['nudges.clearLight', new Set(['red-light'])],
 ])
 
 /** Whether `portal` may name core's action `name`: an exact pair on PORTAL_CORE_ACTIONS. */

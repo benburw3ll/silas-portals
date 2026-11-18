@@ -95,6 +95,8 @@ export function changeLine(kind: string, payload: unknown): string {
   }
   if (kind === 'nudge') {
     const p = payload as NudgePayload
+    // A light's rule: the proposal's own title names the light; its id is never shown.
+    if ('light' in p) return `Switch on ${p.nudge} at ${p.time}, with its lock on the light above`
     return `Switch on ${p.nudge} at ${p.time}, with its lock on the lights portal's room ${JSON.stringify(p.room)}`
   }
   if (kind === 'may') return `${(payload as MayPayload).action}: ask → auto`
