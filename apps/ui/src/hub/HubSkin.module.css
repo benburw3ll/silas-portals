@@ -92,6 +92,7 @@
 
 .nav a:focus-visible,
 .row a:focus-visible,
+.table a:focus-visible,
 .leave:focus-visible {
   outline: 2px solid var(--wb-tone-info);
   outline-offset: 1px;
@@ -239,14 +240,95 @@
   font-size: 12px;
 }
 
-/* The door's brass and ink, on a portal's page, become the family's. */
-.root .portal {
+/* The door's brass and ink, on a portal's page and the Portals page, become the family's. */
+.root .portal,
+.root .portals {
   --page-brass-edge: var(--wb-card-border);
   --page-brass-light: var(--wb-text-muted);
   --page-ink: var(--wb-text);
   --page-gold: var(--wb-tone-info);
+  --wall-brass-edge: var(--wb-card-border);
+  --wall-ink: var(--wb-text);
+  --wall-gold: var(--wb-tone-info);
 }
 
 .root .sections {
   background: var(--wb-window-bg);
+}
+
+/* The Portals page's table: a group per cluster; glyph, name, word, value and switch a row. */
+.groups,
+.groups section {
+  display: grid;
+  gap: 18px;
+}
+
+.groups section {
+  gap: 6px;
+}
+
+.table {
+  width: 100%;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.table td,
+.table th {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px 0 0;
+  overflow: hidden;
+  color: var(--wb-text-muted);
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table tr + tr > * {
+  border-top: 1px solid var(--wb-card-border);
+}
+
+.table td:first-child {
+  width: 40px;
+  padding-left: 12px;
+  color: var(--wb-text-secondary);
+}
+
+.table svg {
+  display: block;
+}
+
+.table th {
+  width: 30%;
+}
+
+.table th a {
+  color: var(--wb-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.table td:nth-child(3) {
+  width: 20%;
+}
+
+/* The switch with its word, whole. */
+.table td:last-child {
+  width: 92px;
+  overflow: visible;
+}
+
+.table tr[data-off] th a,
+.table tr[data-off] td:first-child {
+  color: var(--wb-text-faint);
+}
+
+.table .value {
+  color: var(--wb-text-secondary);
+  font: 12px var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
 }
