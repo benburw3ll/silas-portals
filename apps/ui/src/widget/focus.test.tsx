@@ -66,6 +66,12 @@ describe('the focus view (#392)', () => {
       card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=slot').place).toBe('slot')
+    expect(viewOf('#/zorbulon?view=focus&place=pane')).toEqual({
+      plugin: 'zorbulon',
+      focus: true,
+      place: 'pane',
+      card: null,
+    })
     expect(viewOf('#/zorbulon?view=focus&place=elsewhere').place).toBe('stage')
     expect(viewOf('#/zorbulon?view=other&place=ring')).toEqual({
       plugin: 'zorbulon',
@@ -145,7 +151,43 @@ describe('the focus view (#392)', () => {
     },
   )
 
-  const zorbulon = (place: 'ring' | 'stage' | 'page' | 'slot') => {
+  it.each(Object.keys(WIDGETS))(
+    'shows %s in the console’s pane in the console family, with its controls (#699)',
+    async (id) => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }))
+      const load = WIDGETS[id]
+      if (load === undefined) throw new Error(id)
+      const { default: Widget } = await load()
+      const root = document.createElement('div')
+      document.body.append(root)
+      render(
+        <CoreProvider client={client()} queryClient={createQueryClient()}>
+          <FocusChrome plugin={id} root={root} place="pane">
+            <Widget />
+          </FocusChrome>
+        </CoreProvider>,
+        { container: root },
+      )
+      expect(await screen.findByRole('button', { name: /^Close / })).toBeTruthy()
+      expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe('pane')
+      const families = [...root.querySelectorAll('[data-wb-family]')].map((f) =>
+        f.getAttribute('data-wb-family'),
+      )
+      expect(families.length).toBeGreaterThan(0)
+      expect(new Set(families)).toEqual(new Set(['console']))
+      expect(screen.getAllByRole('button', { name: 'Open the full page' }).length).toBeGreaterThan(
+        0,
+      )
+      expect(document.querySelector('[data-wb-compact]')).toBeNull()
+      expect(document.activeElement?.tagName).toBe('H1')
+    },
+  )
+
+  const zorbulon = (place: 'ring' | 'stage' | 'page' | 'slot' | 'pane') => {
     const root = document.createElement('div')
     document.body.append(root)
     render(
@@ -219,6 +261,64 @@ describe('the focus view (#392)', () => {
     expect(rule(".place[data-place='slot'] .measure")).toMatch(/padding: 0 16px 16px/)
     // The heading the keyboard lands on draws no focus ring in any place.
     expect(rule(".place h1[tabindex='-1']:focus")).toMatch(/outline: none/)
+  })
+
+  it('draws a body in the pane as a rectangle on the console, no plate and no disc (#699)', async () => {
+    const at = zorbulon('pane')
+    expect(at()).toBe('pane')
+    const place = document.querySelector('[data-place="pane"]')
+    expect(place?.querySelector('[data-wb-family]')?.getAttribute('data-wb-family')).toBe('console')
+    // No plate from the shared sheet: the scene page's panel is the surface under the window.
+    expect(place?.className).not.toMatch(/plate/)
+    const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
+    const rule = (selector: string) => {
+      const from = css.indexOf(`${selector} {`)
+      expect(from, selector).toBeGreaterThanOrEqual(0)
+      return css.slice(from, css.indexOf('}', from))
+    }
+    // No disc, no fade and no background of its own.
+    expect(rule(".place[data-place='pane']")).not.toMatch(/border-radius|background/)
+    expect(css).not.toContain(".place[data-place='pane']::after")
+    // The frame's window variables are cleared, so it draws no plate inside the pane.
+    const frame = rule(".place[data-place='pane'] [data-wb-family]")
+    expect(frame).toMatch(/--wb-window-bg: transparent;/)
+    expect(frame).toMatch(/--wb-window-border: transparent;/)
+    expect(frame).toMatch(/--wb-window-shadow: none;/)
+    expect(frame).toMatch(/--wb-window-radius: 0;/)
+    // As wide as the pane whatever the plugin passed, with the pane's padding, scrolling inside.
+    expect(rule(".place[data-place='pane'] [data-wb-family] > section > div")).toMatch(
+      /width: auto !important/,
+    )
+    expect(rule(".place[data-place='pane'] .measure")).toMatch(/width: 100%;/)
+    expect(rule(".place[data-place='pane'] .measure")).toMatch(/padding: 0 20px 20px/)
+    expect(rule(".place[data-place='pane'] > .box")).toMatch(/overflow: hidden auto/)
+    expect(rule(".place[data-place='pane'] > .box::-webkit-scrollbar")).toMatch(/width: 6px/)
+  })
+
+  it('pops out of the pane onto the page and back to the console, keeping the body (#699)', () => {
+    const at = zorbulon('pane')
+    const family = () => document.querySelector('[data-wb-family]')?.getAttribute('data-wb-family')
+    const draft = screen.getByLabelText<HTMLInputElement>('Draft')
+    fireEvent.change(draft, { target: { value: 'Habit A' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
+    expect(at()).toBe('page')
+    // On the page the body is in its own family, and the way back names the console.
+    expect(family()).toBe('glass')
+    expect(screen.queryByRole('button', { name: 'Back to the ring' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the console' }))
+    expect(at()).toBe('pane')
+    expect(family()).toBe('console')
+    expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
+    expect(draft.value).toBe('Habit A')
+    // In the app the shell moves the body and says only where to: the page remembers the rest.
+    shellSays('page')
+    expect(screen.getByRole('button', { name: 'Back to the console' })).toBeTruthy()
+    shellSays('pane')
+    shellSays('ring')
+    shellSays('page')
+    expect(screen.getByRole('button', { name: 'Back to the ring' })).toBeTruthy()
+    expect(screen.getByLabelText('Draft')).toBe(draft)
+    expect(draft.value).toBe('Habit A')
   })
 
   it('draws the page as the hub screen’s plate with a centred column (#468)', async () => {
