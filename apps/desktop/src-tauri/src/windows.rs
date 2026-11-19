@@ -527,6 +527,10 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
     if let Some(room) = scene::pane_room(app, label) {
         if scene::wider_than_pane(size.width, room) {
             if scene::claim_stage(app, label) {
+                info!(
+                    "{label} measured {} px, wider than the pane ({room} px)",
+                    size.width
+                );
                 let (a, l) = (app.clone(), label.to_string());
                 thread::spawn(move || scene::to_stage(&a, &l));
             }

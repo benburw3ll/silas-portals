@@ -16,10 +16,10 @@
 // view takes the keyboard and gives it back; a body measured wider than the pane goes to the
 // stage, and the hub closes a body and a body closes the hub), no two scene rects overlapping,
 // each inside its work area, the gate monitor unplugged and replugged by code), sceneKept (the
-// same after a core crash), rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused
-// as a bad signature is; each ends in core's page again and the gate opening the hub; an empty
-// belt skips the focus stages), windowsFallback last (the renderer failing twice falls back to
-// the widgets for the run), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
+// same after a core crash), rendererKilled and scenePageRefused (#395: the renderer ended, and
+// core's answers refused as a bad signature is; each ends in core's page again and the console
+// opening the hub; no portal skips the focus stages), windowsFallback last (the renderer failing
+// twice falls back to the widgets for the run), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
 // region, above the scene, below the owner's app, over no tile; closed on leaving; the tray's hub
 // the plain window) and sceneFallback, reported as coreSwap too (the
 // fallback page while core is held, the gate opening no hub then, the page back after and the
@@ -1105,9 +1105,9 @@ fn wait_fitted(app: &AppHandle, label: &str) -> bool {
 
 /// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
 /// window, in the console's pane (or on the stage when it is wider), with no region, above the
-/// scene window, below the owner's app (the test app) and clear of every tile. Then a view Enter asks for while the scene has the keyboard takes
-/// it, and gives it back to the scene when it closes; the owner's app gets it back after. Leaves
-/// the second view open, as a click opens it.
+/// scene window, below the owner's app (the test app) and clear of every tile. Then a view Enter
+/// asks for while the scene has the keyboard takes it, and gives it back to the scene when it
+/// closes; the owner's app gets it back after. Leaves the second view open, as a click opens it.
 fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
     let Some(first) = widgets.first() else {
         return json!({ "ok": false, "error": "no portal" });
@@ -1402,13 +1402,16 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     })
 }
 
-/// The console (#695), whatever style the home has saved: its rectangles inside the work area, the region the strip alone while closed and the body too
-/// while open, a body opening the console and taking the pane's rect with `place=pane` in its
-/// address, closing the console closing that body, and the command bar refused while the owner's
-/// app has the foreground.
+/// The console (#695), whatever style the home has saved: its rectangles inside the work area, the
+/// region the strip alone while closed and the body too while open, a body opening the console and
+/// taking the pane's rect with `place=pane` in its address, closing the console closing that body,
+/// and the command bar refused while the owner's app has the foreground.
 fn console_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
+    // The stages before this one opened bodies in the pane, which opened the console: closed
+    // again, as at start.
+    let _ = scene::set_console(app, false);
     sleep(Duration::from_millis(300));
     let scene_h = scene_hwnd(app);
     // A point in the middle of a rect, from the scene window's top-left.
@@ -1505,11 +1508,11 @@ fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
     done(app)
 }
 
-/// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window, owned by the scene, with `place=kept` in its address, at
-/// most 656 by 632, inside the work area and clear of the console's panel and tiles, with no
-/// region; it has no lock and no drag; its row asks for nothing (no focus view, no second window);
-/// the scene opened again brings it back kept, with a fresh window; let go, it closes. The
-/// throwaway home's list is left empty.
+/// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window,
+/// owned by the scene, with `place=kept` in its address, at most 656 by 632, inside the work area
+/// and clear of the console's panel and tiles, with no region; it has no lock and no drag; its row
+/// asks for nothing (no focus view, no second window); the scene opened again brings it back kept,
+/// with a fresh window; let go, it closes. The throwaway home's list is left empty.
 fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
@@ -1621,9 +1624,10 @@ fn wait_card(app: &AppHandle, open: bool) -> bool {
 
 /// slotCard (ADR-0032): with the example portal's `tally` card chosen for the first slot through
 /// core's layout API, one slot window opens at the slot's physical rect, above the scene and below
-/// the owner's app, without taking the focus, its page served by core; slot_expand's path opens
-/// the portal's body in the console's pane (or on the stage when it is wider); a hide and show
-/// keeps the window; clearing the slot closes it and its token is revoked. Ends with every slot empty and nothing open.
+/// the owner's app, without taking the focus, its page served by core; slot_expand's path opens the
+/// portal's body in the console's pane (or on the stage when it is wider); a hide and show keeps
+/// the window; clearing the slot closes it and its token is revoked. Ends with every slot empty and
+/// nothing open.
 fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
     const PORTAL: &str = "example";
     let Some((_, plan)) = scene::placed(app) else {

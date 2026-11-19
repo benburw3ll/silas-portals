@@ -111,6 +111,9 @@ switch (command) {
       { name: 'windows', mode: 'windows', style: undefined, suffix: '' },
       { name: 'scene', mode: 'scene', style: 'console', suffix: '.scene.json' },
     ] as const
+    // A run name this script no longer has (scene-classic went with ADR-0039) runs nothing: refused.
+    const unknown = modes.filter((m) => !runs.some((r) => r.name === m))
+    if (unknown.length > 0) throw new Error(`no self-test run named ${unknown.join(', ')}`)
     let failed = 0
     try {
       for (const run of runs) {

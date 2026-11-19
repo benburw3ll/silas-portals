@@ -1707,7 +1707,8 @@ pub fn kept_fitted(app: &AppHandle, label: &str, size: (f64, f64)) {
 }
 
 /// Whether the body in window `plugin` may keep itself open or let itself go (widget_keep): the
-/// scene on, and the caller the body in the pane or a kept body; never a plain widget window. Answers whether the caller is the body in the pane.
+/// scene on, and the caller the body in the pane or a kept body; never a plain widget window.
+/// Answers whether the caller is the body in the pane.
 fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
     if !s.on || s.fell_back {
         return Err("the scene is not open".into());
