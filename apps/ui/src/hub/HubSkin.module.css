@@ -1,0 +1,283 @@
+/* The hub in the console's look (#702; docs/design/desktop-console.md, sections 3 and 4, and the
+   concept's rail and rules table), only while the gate style is `console`: Hub.tsx then marks its
+   root `data-hub-skin="console"` with the console family, and the hub's parts take these classes
+   in place of the door's, whose rules stay as they are. Every colour is a family variable: plain
+   rows, hairlines, numbers in the number face, a tone only for a state, violet only for the mark,
+   the selection and the focus. */
+.root[data-hub-skin='console'] {
+  background: var(--wb-window-bg);
+  color: var(--wb-text);
+  font: 13px/1.45 var(--wb-font-ui);
+}
+
+/* On the hub screen (ADR-0031): the console's frame in place of the iron plate. */
+.plate {
+  box-sizing: border-box;
+  border: 1px solid var(--wb-window-border);
+  border-radius: var(--wb-control-radius);
+}
+
+/* The pages as plain rows down a hairline, under the mark: a violet diamond, the name in capitals. */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100vh;
+  padding: 10px 8px;
+  overflow: hidden auto;
+  border-right: 1px solid var(--wb-card-border);
+}
+
+.brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.brand h1 {
+  margin: 0;
+  font: inherit;
+}
+
+.brand i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: var(--wb-tone-info);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav a,
+.row a {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--wb-control-radius);
+  color: var(--wb-text-secondary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.nav a:hover,
+.row a:hover {
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+}
+
+/* The current page, or the portal whose page this is: a lighter surface and a violet edge. */
+.nav a[aria-current='page'],
+.row a[aria-current='page'] {
+  background: var(--wb-control-hover-bg);
+  box-shadow: inset 2px 0 0 var(--wb-tone-info);
+  color: var(--wb-text);
+}
+
+.nav a:focus-visible,
+.row a:focus-visible,
+.leave:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}
+
+.glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+
+.glyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Proposals waiting for the owner's OK: the number, amber. */
+.count {
+  color: var(--wb-tone-warn);
+  font: 11.5px var(--wb-font-number);
+}
+
+.build {
+  color: var(--wb-text-faint);
+  font: 11px var(--wb-font-number);
+  white-space: nowrap;
+}
+
+.leave {
+  min-width: 28px;
+  min-height: 28px;
+  border: 1px solid var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text);
+  cursor: pointer;
+}
+
+/* Under 900 px the side is the glyphs alone; every name stays for a screen reader. */
+@media (max-width: 899.98px) {
+  .brand > :not(i) {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .build {
+    display: none;
+  }
+
+  .nav a {
+    justify-content: center;
+  }
+}
+
+/* A portal's glyph in place of its orb; in a portal's head, in a hairline square. */
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--wb-text-secondary);
+}
+
+.mark[data-large] {
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  background: var(--wb-card-bg);
+}
+
+.mark[data-off],
+.row[data-off] a {
+  color: var(--wb-text-faint);
+}
+
+/* A portal's row in the list beside its page. */
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.row a {
+  flex: 1;
+}
+
+/* Names in small capitals: a cluster over its table, a section over its card. */
+.cap,
+.panelHead h2,
+.fold h2 {
+  margin: 0;
+  color: var(--wb-text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+/* A section: a hairline card; with nothing in it, one line. */
+.panel,
+.fold {
+  display: flex;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  break-inside: avoid;
+  scroll-margin-top: 56px;
+}
+
+.panel {
+  flex-direction: column;
+  padding: var(--wb-card-padding);
+  background: var(--wb-card-bg);
+}
+
+.panel p {
+  margin: 0;
+}
+
+.panelHead {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+.fold {
+  gap: 12px;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 12px;
+  color: var(--wb-text-muted);
+}
+
+.panelHead a,
+.fold a {
+  margin-left: auto;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+/* The door's brass and ink, on a portal's page, become the family's. */
+.root .portal {
+  --page-brass-edge: var(--wb-card-border);
+  --page-brass-light: var(--wb-text-muted);
+  --page-ink: var(--wb-text);
+  --page-gold: var(--wb-tone-info);
+}
+
+.root .sections {
+  background: var(--wb-window-bg);
+}
+
+/* A choice of a few (the concept's segmented control): the chosen one white at 0.1 in the text
+   colour, never the primary's gold. */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-card-bg);
+}
+
+.root .seg button {
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--wb-text-muted);
+  font: 500 12px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.root .seg button[aria-pressed='true'] {
+  background: var(--wb-track);
+  color: var(--wb-text);
+}
+
+.root .seg button:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}

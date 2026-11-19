@@ -4,10 +4,10 @@
 // notes, the state word and the lever, and a band with the setup step or the failure; then the
 // section list and the six sections, each reading its own list.
 import { useEffect } from 'react'
-import { Lever } from '@silas/ui'
 import { Layout, PortalStates, type PortalStatus, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
-import { PortalOrb, PortalRow } from './PortalParts.tsx'
+import sk from './HubSkin.module.css'
+import { PortalOrb, PortalRow, SkinSwitch, skinWord, wordColour } from './PortalParts.tsx'
 import own from './PortalPage.module.css'
 import {
   AutomationsSection,
@@ -21,6 +21,7 @@ import {
 } from './PortalSections.tsx'
 import { PortalsPage, SWITCHES, SwitchLines, usePortalSwitch } from './PortalsPage.tsx'
 import { portalHref } from './route.ts'
+import { cx, useHubSkin } from './skin.ts'
 import { portalState, type Shelf, SHELVES } from './wall.ts'
 
 type Switch = PortalSwitches['plugins'][number]
@@ -33,6 +34,7 @@ export function PortalPage({ id }: { id: string }) {
   const layout = useCoreGet('/v1/layout', Layout)
   const status = useCoreGet('/v1/portals/status', PortalStates, { refetchMs: 30_000 })
   const save = usePortalSwitch()
+  const skin = useHubSkin()
   const portals = switches.data?.plugins ?? []
   const p = portals.find((x) => x.id === id)
   const query = sceneQuery(location.hash)
@@ -50,7 +52,7 @@ export function PortalPage({ id }: { id: string }) {
     save.mutate({ id: x, on })
   }
   return (
-    <div className={own.masterDetail}>
+    <div className={cx(own.masterDetail, skin && sk.portal)}>
       <nav className={own.list} aria-label="All portals">
         <a className={own.back} href={`#/portals${query}`}>
           <span aria-hidden="true">‹</span> All portals
@@ -112,6 +114,7 @@ function Detail(props: {
 }) {
   const { p, status } = props
   const state = portalState(p, status)
+  const skin = useHubSkin()
   const section: SectionProps = {
     id: p.id,
     name: p.name,
@@ -133,10 +136,10 @@ function Detail(props: {
           )}
         </div>
         <div className={own.state}>
-          <span className={own.word} style={{ color: `var(--wb-tone-${state.tone})` }}>
-            {state.word}
+          <span className={own.word} style={{ color: wordColour(state, skin) }}>
+            {skin ? skinWord(state.word) : state.word}
           </span>
-          <Lever
+          <SkinSwitch
             label={`${p.name} portal`}
             checked={p.on}
             disabled={props.saving}
@@ -156,7 +159,7 @@ function Detail(props: {
           <span>{status.cause}</span>
         </div>
       )}
-      <nav className={own.sections} aria-label="On this page">
+      <nav className={cx(own.sections, skin && sk.sections)} aria-label="On this page">
         {SECTIONS.map(([key, label]) => (
           <a
             key={key}
