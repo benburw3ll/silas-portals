@@ -215,10 +215,19 @@ fn home(console: bool, slot: Option<usize>) -> FocusPlace {
     }
 }
 
-/// Whether a body measured `width` logical pixels wide is wider than a pane `pane` wide (half a
-/// pixel of rounding allowed): it goes to the stage (windows.rs, fit).
+/// Whether a body measured `width` logical pixels wide is wider than a pane window `pane` wide
+/// (`pane_window_width`): it goes to the stage (windows.rs, fit). The page rounds its measure up
+/// to a whole pixel (apps/ui/src/shell.ts, fitWindowTo), so a body that fills a pane window of
+/// 655.33 measures 656: compared with the pane's width rounded up, half a pixel to spare.
 pub fn wider_than_pane(width: f64, pane: f64) -> bool {
-    width > pane + 0.5
+    width > (pane - 1e-6).ceil() + 0.5
+}
+
+/// The pane window's width in logical pixels as the shell makes it: the pane's rect in whole
+/// physical pixels (both edges rounded, `scene_physical`), back in logical ones. At 150% the 655
+/// pane is 983 px wide, 655.33 logical.
+fn pane_window_width(m: &Monitor, pane: &LRect) -> f64 {
+    f64::from(geo::scene_physical(m, pane).width) / m.scale
 }
 
 /// Whether slot `slot` may open `plugin`'s body under it (#472): the slot is on the rail (`slots`
@@ -395,15 +404,17 @@ pub fn on_screen(app: &AppHandle, label: &str) -> bool {
     place_of(app, label) == Some(FocusPlace::Screen)
 }
 
-/// The pane's width in logical pixels, when `label` is the open focus view's window and it is in
-/// the console's pane (#695). A body measured wider goes to the stage (windows.rs, fit), and the
-/// window keeps the pane's rect meanwhile.
+/// The pane window's width in logical pixels (`pane_window_width`), when `label` is the open focus
+/// view's window and it is in the console's pane (#695). A body measured wider goes to the stage
+/// (windows.rs, fit), and the window keeps the pane's rect meanwhile.
 pub fn pane_room(app: &AppHandle, label: &str) -> Option<f64> {
     let s = state(app);
     if !may_move(s.focus.as_deref(), label) || s.place != FocusPlace::Pane {
         return None;
     }
-    s.placed.as_ref().map(|(_, plan)| plan.interior.width)
+    s.placed
+        .as_ref()
+        .map(|(m, plan)| pane_window_width(m, &plan.interior))
 }
 
 /// Claims the move of `label`'s body from the pane to the stage: true once per body, so a page
@@ -1322,7 +1333,9 @@ pub fn to_place(app: &AppHandle, label: &str, page: bool) {
 
 /// to_place's steps, under ONE_AT_A_TIME. The hub and a page never share the screen: the hub
 /// leaves first. The page hears its new place before the window moves, so it lays itself out
-/// for it; apply then places the window.
+/// for it; apply then places the window. Back to the pane the window moves first: laid out for
+/// the pane in the screen's window, the page would measure the screen's width, and the shell
+/// would move the body on to the stage (windows.rs, fit).
 fn move_to(app: &AppHandle, label: &str, page: bool) {
     // Closed meanwhile, or another body: nothing to move.
     let Some(from) = place_of(app, label) else {
@@ -1361,8 +1374,13 @@ fn move_to(app: &AppHandle, label: &str, page: bool) {
         // slot and in the console's pane it stays opaque, #472, #695).
         let _ = AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(CLEAR));
     }
-    tell_place(&w, to);
-    apply(app);
+    if to == FocusPlace::Pane {
+        apply(app);
+        tell_place(&w, to);
+    } else {
+        tell_place(&w, to);
+        apply(app);
+    }
     info!("scene: {label} moved to the {}", to.word());
 }
 
@@ -2390,10 +2408,25 @@ mod tests {
         assert_eq!(FocusPlace::Pane.rect(plan), pane);
         // A body as wide as the pane (655) stays in it; a wider one moves on to the stage.
         assert_eq!(pane.width, 655.0);
-        assert!(!wider_than_pane(655.0, pane.width));
-        assert!(!wider_than_pane(655.5, pane.width));
-        assert!(wider_than_pane(656.0, pane.width));
-        assert!(wider_than_pane(720.0, pane.width));
+        let room = pane_window_width(&s.placed.as_ref().unwrap().0, &pane);
+        assert_eq!(room, 655.0);
+        assert!(!wider_than_pane(655.0, room));
+        assert!(!wider_than_pane(655.5, room));
+        assert!(wider_than_pane(656.0, room));
+        assert!(wider_than_pane(720.0, room));
+        // At 125% and 150% the pane window is whole physical pixels, 655.2 and 655.33 logical: a
+        // body that fills it measures 656 (the page rounds up) and stays; one a pixel wider goes.
+        for (scale, px) in [(1.25, 819), (1.5, 983)] {
+            let m = Monitor {
+                scale,
+                ..monitor("main", true, 0)
+            };
+            assert_eq!(geo::scene_physical(&m, &pane).width, px);
+            let room = pane_window_width(&m, &pane);
+            assert!(room > 655.0 && room < 656.0, "{scale}: {room}");
+            assert!(!wider_than_pane(656.0, room), "{scale}");
+            assert!(wider_than_pane(657.0, room), "{scale}");
+        }
         assert_eq!(FocusPlace::Stage.rect(plan), plan.focus);
         // Back from the page to where it was: the pane, or the stage; never anywhere else.
         assert_eq!(back_from_screen(FocusPlace::Pane), FocusPlace::Pane);

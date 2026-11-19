@@ -60,8 +60,11 @@ export type FocusPlace = 'stage' | 'page' | 'slot' | 'pane' | 'kept'
 const isPlace = (v: unknown): v is FocusPlace =>
   v === 'stage' || v === 'page' || v === 'slot' || v === 'pane' || v === 'kept'
 
-/** The console's pane at full width, in logical px (desktop-console.md section 5). */
-export const PANE_WIDTH = 656
+/**
+ * The console's pane at full width, in logical px: desktop-console.md section 5's 656 less the
+ * panel's 1 px border on its right, as the shell places it (layout.rs, `console::BORDER`).
+ */
+export const PANE_WIDTH = 655
 
 /** The widest column a body that lays nothing out for the page gets there, in logical px. */
 export const PAGE_COLUMN = 720
