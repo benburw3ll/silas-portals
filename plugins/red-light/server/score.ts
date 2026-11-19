@@ -31,20 +31,28 @@ const redSeconds = (rows: readonly Run[]): number =>
 
 /**
  * A day's bulb: red when a light was red that day (red seconds, or a run still open), warm when a
- * light was dodged and none went red, grey when nothing was due or the day hasn't come.
+ * light was dodged and none went red, grey when nothing was due or the day hasn't come. Today, an
+ * open run makes it red only while a light is red now (`redNow`, #685): a run whose lock step was
+ * skipped holds no light. An open run on an earlier day (a lost end) stays red, as before.
  */
-export function bulbOf(rows: readonly Run[], day: string, today: string): Bulb {
+export function bulbOf(rows: readonly Run[], day: string, today: string, redNow = true): Bulb {
   if (day > today) return 'grey'
   const mine = rows.filter((r) => r.day === day)
-  if (mine.some((r) => r.outcome === null) || redSeconds(mine) > 0) return 'red'
+  const open = mine.some((r) => r.outcome === null) && (day !== today || redNow)
+  if (open || redSeconds(mine) > 0) return 'red'
   return mine.some((r) => r.outcome === 'dodged') ? 'warm' : 'grey'
 }
 
 /** The week from `monday`: Monday to Sunday, each with its bulb. */
-export function bulbsOf(rows: readonly Run[], monday: string, today: string): Score['bulbs'] {
+export function bulbsOf(
+  rows: readonly Run[],
+  monday: string,
+  today: string,
+  redNow = true,
+): Score['bulbs'] {
   return Array.from({ length: 7 }, (_, i) => {
     const day = addDays(monday, i)
-    return { day, bulb: bulbOf(rows, day, today) }
+    return { day, bulb: bulbOf(rows, day, today, redNow) }
   })
 }
 
@@ -121,6 +129,8 @@ export function weekOf(
   rows: readonly Run[],
   monday: string,
   today: string,
+  /** Whether a light is red now: today's open runs make its bulb red only then (#685). */
+  redNow = true,
 ): Pick<
   Score,
   | 'week'
@@ -145,7 +155,7 @@ export function weekOf(
     fastestFixSeconds: smallest(fixes.map((r) => r.seconds ?? 0)),
     redMinutes: minutesOf(redSeconds(week)),
     lastWeekRedMinutes: minutesOf(redSeconds(last)),
-    bulbs: bulbsOf(rows, monday, today),
+    bulbs: bulbsOf(rows, monday, today, redNow),
   }
 }
 
