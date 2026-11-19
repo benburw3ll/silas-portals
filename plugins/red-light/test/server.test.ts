@@ -306,6 +306,31 @@ describe('red-light on the server', () => {
     })
   })
 
+  it('leaves today’s bulb unlit for an open run that holds no light, red only while one is held (#685)', async () => {
+    const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    let locked = false
+    const t = setup({ 'hue.lights': () => ({ choices: [{ ...lamp, locked }] }) })
+    const bulb = (s: Score, day: string) => s.bulbs.find((b) => b.day === day)?.bulb
+    // A run left open from yesterday (a lost end) keeps its day red, as before.
+    await t.start(A, '2026-11-18', '13:00:00')
+    // Today's run started, and its lock step was skipped (the lock action at Ask): no light held.
+    await t.start(B, '2026-11-19', '09:00:00')
+    const skipped = await t.scoreAt()
+    expect(skipped.red).toBeNull()
+    expect(bulb(skipped, '2026-11-19')).toBe('grey')
+    expect(bulb(skipped, '2026-11-18')).toBe('red')
+    // The line says the goal is overdue, never a red light (#673).
+    const { ctx } = t.at(THU)
+    expect(LinePayload.parse(await t.plugin.glance?.('line', ctx))).toMatchObject({
+      value: 'Overdue',
+    })
+    // The lights portal holds the lamp (read again after its minute): today's bulb is red.
+    locked = true
+    const held = await t.scoreAt(new Date(THU.getTime() + 61_000))
+    expect(held.red).not.toBeNull()
+    expect(bulb(held, '2026-11-19')).toBe('red')
+  })
+
   it('opens a run older than a day no more', async () => {
     const t = setup()
     await t.start(B, '2026-11-19', '11:40:00')
