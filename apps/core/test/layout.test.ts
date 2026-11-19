@@ -71,7 +71,7 @@ describe('LayoutStore scene', () => {
         entryScale: 1.11,
       },
       belt: { limit: 12, order: [] },
-      slots: { count: 3, views: [null, null, null] },
+      slots: { count: 0, views: [] },
       focus: { open: 'click' },
       kept: { ids: [] },
     })
@@ -112,7 +112,7 @@ describe('LayoutStore scene', () => {
       mode: 'scene',
       gate: DEFAULT_SCENE.gate,
       belt: { limit: 12, order: ['example'] },
-      slots: { count: 2, views: [null, { portal: 'example', view: 'v1' }] },
+      slots: { count: 1, views: [{ portal: 'example', view: 'v1' }] },
       focus: { open: 'click' },
       kept: { ids: [] },
     })
@@ -133,8 +133,14 @@ describe('LayoutStore scene', () => {
     ['belt', { order: ['example', 'example'] }],
     ['belt', { order: ['Not_A_Portal'] }],
     ['slots', { count: -1 }],
-    ['slots', { count: 7 }],
-    ['slots', { views: [null] }],
+    ['slots', { count: 13 }],
+    [
+      'slots',
+      [
+        { portal: 'example', view: 'a' },
+        { portal: 'example', view: 'b' },
+      ],
+    ],
     ['slots', { count: 1, views: [{ portal: 'example', view: 'a view with spaces' }] }],
     ['focus', { open: 'double-click' }],
   ] as const)('refuses %s %j and saves nothing', async (part, body) => {
@@ -176,21 +182,6 @@ describe('LayoutStore scene', () => {
       'usage',
     ])
   })
-
-  it('pads or cuts the slots with the count, and keeps a view whose portal is off', async () => {
-    const { store } = await freshStore()
-    const view = { portal: 'zorbulon', view: 'glow' }
-    expect(await store.setSlots({ views: [view, null, null] })).toEqual({
-      count: 3,
-      views: [view, null, null],
-    })
-    expect(await store.setSlots({ count: 5 })).toEqual({
-      count: 5,
-      views: [view, null, null, null, null],
-    })
-    expect(await store.setSlots({ count: 1 })).toEqual({ count: 1, views: [view] })
-    expect((await store.scene([])).slots).toEqual({ count: 1, views: [view] })
-  })
 })
 
 describe('/v1/layout', () => {
@@ -211,10 +202,10 @@ describe('/v1/layout', () => {
         mode: 'scene',
         gate: DEFAULT_SCENE.gate,
         belt: { limit: 12, order: ['example'] },
-        slots: { count: 3, views: [null, null, null] },
+        slots: { count: 0, views: [] },
         focus: { open: 'click' },
         kept: { ids: [] },
-        cards: [false, false, false],
+        cards: [],
       },
       hotkeys: { bar: 'Super+Shift+Space', finding: 'Super+Shift+F' },
       hotkeyStatus: { bar: null, toggle: null, finding: null, updatedAt: null },
@@ -271,7 +262,7 @@ describe('/v1/layout', () => {
       ['GET', '/v1/layout', undefined],
       ['PATCH', '/v1/layout/scene/gate', { monitor: 'primary' }],
       ['PATCH', '/v1/layout/scene/belt', { order: ['example'] }],
-      ['PATCH', '/v1/layout/scene/slots', { count: 2 }],
+      ['PATCH', '/v1/layout/scene/slots', [{ portal: 'example', view: 'today' }]],
       ['PATCH', '/v1/layout/scene/focus', { open: 'hover' }],
       ['PATCH', '/v1/layout/hotkeys', { bar: 'Ctrl+Alt+K' }],
       ['PUT', '/v1/layout/hotkeys/status', { bar: 'ok', toggle: 'ok' }],
@@ -298,7 +289,7 @@ describe('/v1/layout', () => {
       'PATCH /v1/layout/scene/belt': { belt: { limit: 12, order: ['example'] } },
     })
     // Each change went out as the retained event (the gate and the order changed nothing).
-    expect(seen.at(-1)).toMatchObject({ slots: { count: 2 }, focus: { open: 'hover' } })
+    expect(seen.at(-1)).toMatchObject({ slots: { count: 1 }, focus: { open: 'hover' } })
     expect((await t.layout.clusters()).example).toBe('mind')
   })
 })
@@ -312,26 +303,26 @@ describe('/v1/layout/scene', () => {
           scene: { cards: boolean[] }
         }
       ).scene.cards
-    // Nothing is a card until the owner picks one.
-    expect(await cards()).toEqual([false, false, false])
+    // Nothing is at a glance until the owner picks it.
+    expect(await cards()).toEqual([])
     const views = [
-      { portal: 'example', view: 'today' },
       { portal: 'example', view: 'tally' },
       { portal: 'zorbulon', view: 'tally' },
     ]
-    const saved = await t.call('PATCH', '/v1/layout/scene/slots', {
-      token: t.admin,
-      body: { views },
-    })
-    expect(saved.status).toBe(200)
-    // A line is not a card, and a portal this core doesn't run never opens a window.
-    expect(await cards()).toEqual([false, true, false])
+    const save = (body: unknown) =>
+      t.call('PATCH', '/v1/layout/scene/slots', { token: t.admin, body })
+    expect((await save(views)).status).toBe(200)
+    // A portal this core doesn't run is no tile, so it never opens a window.
+    expect(await cards()).toEqual([true])
     // The stored setting keeps its shape; the scene's own read has no `cards`.
     const scene = (await (await t.call('GET', '/v1/layout/scene', { token: t.admin })).json()) as {
       scene: Record<string, unknown>
     }
     expect(scene.scene.cards).toBeUndefined()
-    expect(scene.scene.slots).toEqual({ count: 3, views })
+    expect(scene.scene.slots).toEqual({ count: 1, views: [views[0]] })
+    // A line is not a card.
+    expect((await save([{ portal: 'example', view: 'today' }])).status).toBe(200)
+    expect(await cards()).toEqual([false])
   })
 })
 

@@ -66,6 +66,16 @@ async function ownCore(
   }
 }
 
+/** The example at a glance (ADR-0040): a new home has none, and the hub's card adds none. */
+async function atAGlance(url: string, token: string) {
+  const res = await fetch(`${url}/v1/layout/example/desktop`, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ show: 'glance' }),
+  })
+  expect(res.status).toBe(200)
+}
+
 // The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the console's
 // rail lists them all, and a chosen slot survives a restart.
 for (const [synthetic, portal] of [
@@ -104,6 +114,7 @@ for (const [synthetic, portal] of [
       return slot
     }
     try {
+      await atAGlance(core.url, token)
       await page.goto(`${core.url}/hub.html#/desktop`)
       const card = page.getByRole('region', { name: 'Glance slots' })
       const slot1 = card.getByRole('listitem', { name: 'Slot 1' })
@@ -118,7 +129,6 @@ for (const [synthetic, portal] of [
 
       let first = await scene()
       await expect(first).toContainText('Polish the Zorbulon')
-      await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
       // The console's rail lists every portal, never cut to the old belt's limit.
       if (synthetic > 0) {
         await page.getByRole('button', { name: 'Open the console' }).click()
@@ -164,6 +174,7 @@ test('a still in a glance slot draws its image under the served policy', async (
       },
       { coreUrl: core.url, token, apiVersion: 1 },
     )
+    await atAGlance(core.url, token)
     await page.goto(`${core.url}/hub.html#/desktop`)
     const card = page.getByRole('region', { name: 'Glance slots' })
     const slot1 = card.getByRole('listitem', { name: 'Slot 1' })

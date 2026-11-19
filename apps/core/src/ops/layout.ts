@@ -29,10 +29,11 @@ export async function showScene(config: Config): Promise<Scene> {
  * refuses is refused here too and nothing is saved. Safe with core quit or running: a running
  * core publishes the change within a second.
  */
-export function setScene(config: Config, part: ScenePart, body: unknown): Promise<unknown> {
+export async function setScene(config: Config, part: ScenePart, body: unknown): Promise<unknown> {
+  const portals = await onPortals(config)
   return withDatabase(config, async (db) => {
     try {
-      return await setScenePart(new LayoutStore(db), part, body)
+      return await setScenePart(new LayoutStore(db), part, body, new Date(), portals)
     } catch (err) {
       if (err instanceof LayoutError) throw new CliError(err.message)
       throw err
@@ -43,7 +44,7 @@ export function setScene(config: Config, part: ScenePart, body: unknown): Promis
 /**
  * `cli layout keep|unkeep <portal>` (#700): keeps one portal's body open beside the console, or
  * lets it go, through the store's one-id step, as `PUT /v1/layout/<portal>/kept` does: a portal
- * that isn't on with a widget, or a fifth, is refused and nothing is saved. A running core
+ * that isn't on with a widget, or a seventh, is refused and nothing is saved. A running core
  * publishes the change within a second.
  */
 export async function keepPortal(config: Config, portal: string, kept: boolean): Promise<string[]> {

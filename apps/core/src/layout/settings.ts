@@ -90,7 +90,8 @@ export type SceneMode = z.infer<typeof SceneMode>
 
 /** The belt's old limit, answered fixed so an older reader parses it: the order is never cut. */
 export const MAX_BELT = 12
-export const MAX_SLOTS = 6
+/** The most portals at a glance (ADR-0040): four rows of three tiles. */
+export const MAX_SLOTS = 12
 
 /** The console (#694, ADR-0038, ADR-0039): a status strip, a rail of portals and a pane. */
 export const GateStyle = z.enum(['console'])
@@ -126,9 +127,23 @@ export const ViewId = Key
 export const SlotView = z.strictObject({ portal: WidgetId, view: ViewId })
 export type SlotView = z.infer<typeof SlotView>
 
+/**
+ * The portals at a glance (ADR-0040), as the `scene.slots` row holds them: an ordered list of
+ * `{ portal, view }`, no empty entry, a portal once, twelve at most. A row from before it,
+ * `{ count, views }`, reads as its first `count` views (store.ts `readSlotList`).
+ */
+export const SlotList = z
+  .array(SlotView)
+  .max(MAX_SLOTS)
+  .refine((l) => new Set(l.map((e) => e.portal)).size === l.length, 'a portal is at a glance once')
+
+/**
+ * The glance tiles as a reader gets them, in the shape every reader parses: `views` are the
+ * entries of portals on and not kept, in the portal order, never null; `count` is their number.
+ */
 export const Slots = z.strictObject({
   count: z.number().int().min(0).max(MAX_SLOTS),
-  views: z.array(SlotView.nullable()).max(MAX_SLOTS),
+  views: z.array(SlotView).max(MAX_SLOTS),
 })
 export type Slots = z.infer<typeof Slots>
 
@@ -137,12 +152,12 @@ export const Focus = z.strictObject({ open: FocusOpen })
 export type Focus = z.infer<typeof Focus>
 
 /**
- * Bodies kept open beside the console (#700, ADR-0038 decision 6): the owner's ordered list of
- * portals, each once, at most four. It changes one portal at a time through
- * `PUT /v1/layout/<portal>/kept` (store.ts `setKept`), never by replacing the part, so a keep from
+ * Bodies kept open beside the console (#700, ADR-0038 decision 6, ADR-0040): the portals at Full,
+ * each once, at most six. It changes one portal at a time through `PUT /v1/layout/<portal>/kept`
+ * or `/desktop` (store.ts `setKept`, `setDesktop`), never by replacing the part, so a keep from
  * the hub and one from a body never undo each other.
  */
-export const MAX_KEPT = 4
+export const MAX_KEPT = 6
 export const KeptIds = z
   .array(WidgetId)
   .max(MAX_KEPT)
@@ -151,9 +166,17 @@ export const Kept = z.strictObject({ ids: KeptIds })
 export type Kept = z.infer<typeof Kept>
 
 /**
+ * Where one portal sits on the desktop (ADR-0040): `off` is in neither list, `glance` is in the
+ * slots and not kept, `full` is kept (its slots entry left as it was).
+ */
+export const DesktopShow = z.enum(['off', 'glance', 'full'])
+export type DesktopShow = z.infer<typeof DesktopShow>
+
+/**
  * What a reader gets: the mode and the style fixed; the portal order as every portal on, the saved
- * order first, never cut (`limit` is answered fixed, MAX_BELT); the kept ids filtered to the
- * portals on, in the saved order (the saved row keeps the others).
+ * order first, never cut (`limit` is answered fixed, MAX_BELT); the glance tiles and the kept ids
+ * of the portals on, in the portal order, a kept portal's tile left out (ADR-0040; the saved rows
+ * keep the others).
  */
 export interface Scene {
   mode: SceneMode
@@ -177,7 +200,8 @@ export const DEFAULT_SCENE = {
     entryScale: 1.11,
   },
   belt: { limit: MAX_BELT, order: null },
-  slots: { count: 3, views: [null, null, null] },
+  // Nothing at a glance until the owner picks it (ADR-0040).
+  slots: { count: 0, views: [] },
   focus: { open: 'click' },
   kept: { ids: [] },
 } as const satisfies {
