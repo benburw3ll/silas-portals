@@ -1365,6 +1365,82 @@ pub mod scene {
             shapes.retain(|(Shape::Ellipse(r) | Shape::Rect(r))| r.width > 0 && r.height > 0);
             shapes
         }
+
+        // The shell opens the kept windows from these in #700's next PR; until then the tests
+        // are their only callers.
+
+        /// A kept body's largest size, the pane's as the design page gives it (section 9; the
+        /// pane itself is a pixel less each way inside the panel's border). A body that wants
+        /// more scrolls inside.
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub const KEPT_MAX_W: f64 = 656.0;
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub const KEPT_MAX_H: f64 = 632.0;
+        /// Between kept bodies, and between them and the console.
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub const KEPT_GAP: f64 = 16.0;
+
+        /// Where each body kept open sits (#700, docs/design/desktop-console.md section 9), in
+        /// the saved order: a first row right of the console, bottom-aligned with it, left to
+        /// right 16 px apart; then rows across the work area above the console, its tiles and
+        /// every row below, each bottom-aligned 16 px above the highest thing under it. A body
+        /// that doesn't fit the row it reaches starts the next. One that fits no fresh row
+        /// either takes the room left at the end of an earlier row, under the row above it; one
+        /// that fits nowhere, or has no size yet, is `None` (not shown), and the bodies after it
+        /// carry on. `zone` is the console's open panel with its tiles (`ScenePlan::zone`), the
+        /// same open or closed, so opening the console never moves them. Each size is capped at
+        /// KEPT_MAX_W by KEPT_MAX_H. The hub screen may cover them while it is open.
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[(f64, f64)]) -> Vec<Option<LRect>> {
+            let (left, right, top) = (
+                work.x + SCENE_PAD,
+                work.right() - SCENE_PAD,
+                work.y + SCENE_PAD,
+            );
+            // The row being filled: where the next body starts, its bottom line, and the top
+            // of everything at or under it (the console and its tiles for the first).
+            let (mut x, mut bottom, mut under) = (zone.right() + KEPT_GAP, zone.bottom(), zone.y);
+            // Each earlier row: where its next body would start, its bottom, and the highest a
+            // body there may reach (its top when the row above opened, 16 px under that row).
+            let mut earlier: Vec<(f64, f64, f64)> = Vec::new();
+            sizes
+                .iter()
+                .map(|&(w, h)| {
+                    // Not a positive size (none reported yet, or NaN): nothing to show.
+                    if !(w > 0.0 && h > 0.0) {
+                        return None;
+                    }
+                    let (w, h) = (w.min(KEPT_MAX_W), h.min(KEPT_MAX_H));
+                    let fits =
+                        |x: f64, bottom: f64, ceiling: f64| x + w <= right && bottom - h >= ceiling;
+                    if !fits(x, bottom, top) {
+                        let next = under - KEPT_GAP;
+                        if !fits(left, next, top) {
+                            let row = earlier.iter_mut().find(|(x, b, c)| fits(*x, *b, *c))?;
+                            let r = LRect {
+                                x: row.0,
+                                y: row.1 - h,
+                                width: w,
+                                height: h,
+                            };
+                            row.0 = r.right() + KEPT_GAP;
+                            return Some(r);
+                        }
+                        earlier.push((x, bottom, under));
+                        (x, bottom, under) = (left, next, next);
+                    }
+                    let r = LRect {
+                        x,
+                        y: bottom - h,
+                        width: w,
+                        height: h,
+                    };
+                    x = r.right() + KEPT_GAP;
+                    under = under.min(r.y);
+                    Some(r)
+                })
+                .collect()
+        }
     }
 
     /// A monitor's work area in logical pixels, in its own space (the top-left is 0, 0).
@@ -2723,6 +2799,129 @@ mod tests {
                 ..classic(wa, 3, 9)
             };
             assert_eq!(place_gate(&input), (console_at(wa, 3, false).plan, None));
+        }
+    }
+
+    // Bodies kept open (#700): docs/design/desktop-console.md section 9.
+
+    fn kept_at(work: LRect, slots: usize, sizes: &[(f64, f64)]) -> (LRect, Vec<Option<LRect>>) {
+        let zone = console_at(work, slots, false).plan.zone;
+        (zone, console::place_kept(&work, &zone, sizes))
+    }
+
+    #[test]
+    fn kept_bodies_fill_a_row_right_of_the_console_then_a_row_above_it() {
+        let (zone, at) = kept_at(landscape(), 3, &[(400.0, 300.0); 4]);
+        // The console: 880 wide from 24, its tiles from 604, its bottom at 1368.
+        assert_eq!(xywh(&zone), [24.0, 604.0, 880.0, 764.0]);
+        let at: Vec<[f64; 4]> = at.iter().map(|r| xywh(&r.expect("shown"))).collect();
+        assert_eq!(
+            at,
+            [
+                [920.0, 1068.0, 400.0, 300.0],
+                [1336.0, 1068.0, 400.0, 300.0],
+                [1752.0, 1068.0, 400.0, 300.0],
+                // 2168 + 400 passes 2536: the next row, 16 over the tiles, from the left.
+                [24.0, 288.0, 400.0, 300.0],
+            ]
+        );
+        // The same open or closed, so opening the console moves none of them.
+        assert_eq!(console_at(landscape(), 3, true).plan.zone, zone);
+    }
+
+    #[test]
+    fn a_kept_body_is_never_larger_than_656_by_632() {
+        let (_, at) = kept_at(portrait(), 3, &[(2000.0, 2000.0), (700.0, 100.0)]);
+        let sizes: Vec<(f64, f64)> = at
+            .iter()
+            .map(|r| r.map(|r| (r.width, r.height)).unwrap())
+            .collect();
+        assert_eq!(sizes, [(656.0, 632.0), (656.0, 100.0)]);
+    }
+
+    #[test]
+    fn a_kept_body_that_fits_nowhere_is_not_shown_and_the_next_still_is() {
+        // 1280 by 672 at 150%: right of the console 336 is left, and nothing above its tiles.
+        let wa = work_area((SHORT_PX.0, SHORT_PX.1), 1.5, Bar::Bottom);
+        let (zone, at) = kept_at(wa, 3, &[(656.0, 632.0), (300.0, 200.0)]);
+        assert_eq!(zone.y, 24.0);
+        assert_eq!(at[0], None);
+        assert_eq!(xywh(&at[1].expect("shown")), [920.0, 448.0, 300.0, 200.0]);
+        // A body with no size yet is not shown either, and takes no room.
+        let (_, at) = kept_at(wa, 3, &[(0.0, 200.0), (f64::NAN, 1.0), (300.0, 200.0)]);
+        assert_eq!((at[0], at[1]), (None, None));
+        assert_eq!(xywh(&at[2].expect("shown")), [920.0, 448.0, 300.0, 200.0]);
+    }
+
+    #[test]
+    fn a_kept_body_too_tall_for_the_rows_above_takes_the_room_left_in_an_earlier_row() {
+        let sizes = [
+            (656.0, 100.0),
+            (656.0, 100.0),
+            (600.0, 100.0),
+            (250.0, 600.0),
+        ];
+        let (_, at) = kept_at(landscape(), 3, &sizes);
+        let at: Vec<[f64; 4]> = at.iter().map(|r| xywh(&r.expect("shown"))).collect();
+        assert_eq!(
+            at,
+            [
+                [920.0, 1268.0, 656.0, 100.0],
+                [1592.0, 1268.0, 656.0, 100.0],
+                // Too wide for the first row: the row above the console's tiles.
+                [24.0, 488.0, 600.0, 100.0],
+                // Too tall for that row or a third: the end of the first, under the tiles' top.
+                [2264.0, 768.0, 250.0, 600.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn one_to_four_kept_bodies_stay_inside_and_overlap_nothing_on_both_monitors() {
+        let sets: [&[(f64, f64)]; 4] = [
+            &[(320.0, 200.0)],
+            &[(480.0, 360.0), (656.0, 632.0)],
+            &[(240.0, 160.0), (600.0, 400.0), (656.0, 632.0)],
+            &[(656.0, 632.0); 4],
+        ];
+        for (w, h, _) in [LANDSCAPE_PX, PORTRAIT_PX] {
+            for scale in [1.0, 1.25, 1.5] {
+                for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
+                    let wa = work_area((w, h), scale, bar);
+                    let inner = LRect {
+                        x: wa.x + 24.0,
+                        y: wa.y + 24.0,
+                        width: wa.width - 48.0,
+                        height: wa.height - 48.0,
+                    };
+                    for slots in [0, 3, 6] {
+                        let c = console_at(wa, slots, true);
+                        let mut taken: Vec<LRect> = c.console.tiles.clone();
+                        taken.push(c.console.panel);
+                        for sizes in sets {
+                            let case = format!("{wa:?} {slots} slots, {} kept", sizes.len());
+                            let (zone, at) = kept_at(wa, slots, sizes);
+                            assert_eq!(at.len(), sizes.len(), "{case}");
+                            let shown: Vec<LRect> = at.iter().flatten().copied().collect();
+                            // Both monitors hold at least the first of every set.
+                            assert!(!shown.is_empty(), "{case}: {at:?}");
+                            for (i, r) in shown.iter().enumerate() {
+                                assert!(r.inside(&inner), "{case}: {r:?} leaves the work area");
+                                assert!(!r.intersects(&zone), "{case}: {r:?} over the console");
+                                for t in &taken {
+                                    assert!(!r.intersects(t), "{case}: {r:?} over {t:?}");
+                                }
+                                for o in &shown[i + 1..] {
+                                    assert!(!r.intersects(o), "{case}: {r:?} and {o:?}");
+                                }
+                                let beside =
+                                    r.x >= zone.right() + 16.0 && r.bottom() == zone.bottom();
+                                assert!(beside || r.bottom() <= zone.y - 16.0, "{case}: {r:?}");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
