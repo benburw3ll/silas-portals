@@ -114,7 +114,6 @@ describe('the focus view (#392)', () => {
       expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe(place)
       // The body's title, and the move the place offers (#468): out to the page, or back in.
       expect(root.querySelector('section h1')?.textContent).toBeTruthy()
-      // Opened on the page, the way back is the console's pane, where the shell opens a body.
       const move = place === 'page' ? 'Back to the console' : 'Open the full page'
       expect(screen.getAllByRole('button', { name: move }).length).toBeGreaterThan(0)
       expect(
@@ -122,6 +121,8 @@ describe('the focus view (#392)', () => {
           name: place === 'page' ? 'Open the full page' : /^Back to /,
         }),
       ).toBeNull()
+      // No way back names the ring (#727).
+      expect(screen.queryByRole('button', { name: /Back to the ring/ })).toBeNull()
       expect(document.querySelector('[data-wb-compact]')).toBeNull()
       expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
       // The keyboard lands on the body's heading.
@@ -225,7 +226,7 @@ describe('the focus view (#392)', () => {
     // The page is the hub screen's plate, and the close control stays.
     expect(screen.getByRole('button', { name: 'Close Zorbulon' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open the full page' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /^Back to / }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the console' }))
     expect(at()).toBe('stage')
     expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
@@ -239,7 +240,7 @@ describe('the focus view (#392)', () => {
     // Outside the app the page moves itself; back from the page it is under its slot again.
     fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
     expect(at()).toBe('page')
-    fireEvent.click(screen.getByRole('button', { name: /^Back to / }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the console' }))
     expect(at()).toBe('slot')
     shellSays('slot')
     expect(at()).toBe('slot')
@@ -306,11 +307,11 @@ describe('the focus view (#392)', () => {
     // In the app the shell moves the body and says only where to: the page remembers the rest.
     shellSays('page')
     expect(screen.getByRole('button', { name: 'Back to the console' })).toBeTruthy()
+    // From the stage too: every place a body comes from is on the console (ADR-0039).
     shellSays('pane')
     shellSays('stage')
     shellSays('page')
-    expect(screen.queryByRole('button', { name: 'Back to the console' })).toBeNull()
-    expect(screen.getByRole('button', { name: /^Back to / })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Back to the console' })).toBeTruthy()
     expect(screen.getByLabelText('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
   })

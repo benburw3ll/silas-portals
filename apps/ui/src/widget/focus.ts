@@ -124,9 +124,8 @@ const OPEN: WidgetCompact = {
  * taller than the cap scrolls inside it. In the console's pane (#699) the window is the pane's
  * rect on the console's surface: no plate, the body as wide as the pane and in the `console`
  * family, scrolling inside it. The frame's pop-out control asks the shell to move the body onto
- * the hub screen as the portal's page, and its way back ("Back to the console" when it came from
- * the pane, else the frame's own words) back (WidgetPageContext, #468); outside the app the page
- * moves itself.
+ * the hub screen as the portal's page, and its way back ("Back to the console", wherever it came
+ * from) back (WidgetPageContext, #468); outside the app the page moves itself.
  */
 export function FocusChrome({
   plugin,
@@ -139,9 +138,9 @@ export function FocusChrome({
   place?: FocusPlace
   children: ReactNode
 }) {
-  // Where the body is, and where it was before the page: the page's way back names it (#699),
-  // since the shell says only the new place. Opened on the page, the way back is the console's
-  // pane, where the shell opens a body (scene.rs, home).
+  // Where the body is, and where it was before the page: outside the app the way back moves it
+  // there (#699), since the shell says only the new place. Opened on the page, the way back is the
+  // console's pane, where the shell opens a body (scene.rs, home).
   const [{ place, before }, setAt] = useState<{ place: FocusPlace; before: FocusPlace }>({
     place: opened,
     before: opened === 'page' ? 'pane' : opened,
@@ -171,12 +170,9 @@ export function FocusChrome({
     const move = (on: boolean) => () => {
       if (!moveToPage(on)) setPlace(on ? 'page' : before)
     }
+    // Every place a body comes from is on the console (ADR-0039), so the way back says so.
     return place === 'page'
-      ? {
-          page: true,
-          popIn: move(false),
-          ...(before === 'pane' ? { back: 'Back to the console' } : {}),
-        }
+      ? { page: true, popIn: move(false), back: 'Back to the console' }
       : { page: false, popOut: move(true) }
   }, [place, before, setPlace])
   // A kept body has no close: the "Let go" control is its way out (#700).
