@@ -66,10 +66,7 @@ async function ownCore(
   }
 }
 
-/**
- * Puts the example at a glance through core's one-portal route (ADR-0040): a new home has nothing
- * at a glance, and the hub's slots card changes only the tiles there are.
- */
+/** The example at a glance (ADR-0040): a new home has none, and the hub's card adds none. */
 async function atAGlance(url: string, token: string) {
   const res = await fetch(`${url}/v1/layout/example/desktop`, {
     method: 'PUT',

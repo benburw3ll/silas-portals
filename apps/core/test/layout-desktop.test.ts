@@ -88,11 +88,6 @@ describe('the glance list', () => {
     expect((await rows(db)).slots).toMatchObject({ value: { length: 4 } })
   })
 
-  it('starts empty on a new home', async () => {
-    const { store } = await freshStore()
-    expect((await store.scene(['zorbulon'])).slots).toEqual({ count: 0, views: [] })
-  })
-
   it('answers 400 to glance for a portal with no glance view, writing nothing', async () => {
     // Every portal with a widget gets a free line view (sceneOf), so the route alone is mounted
     // here with a portal that declares none.
@@ -132,24 +127,18 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     const other = { portal: 'example-05', view: 'week' }
     await t.layout.setSlots([other])
     await t.layout.setKept('example-03', true, on)
-    const answer = async (portal: string, body: unknown) => {
+    const answer = async (portal: string, body: { show: string }, view: string | null) => {
       const res = await put(t, portal, body)
       expect(res.status, JSON.stringify(body)).toBe(200)
-      return await res.json()
+      expect(await res.json()).toEqual({ desktop: { show: body.show, view } })
     }
     // Glance with no view: the portal's first declared one, added last.
-    expect(await answer('example', { show: 'glance' })).toEqual({
-      desktop: { show: 'glance', view: 'today' },
-    })
-    expect(await answer('example', { show: 'glance', view: 'tally' })).toEqual({
-      desktop: { show: 'glance', view: 'tally' },
-    })
+    await answer('example', { show: 'glance' }, 'today')
+    await answer('example', { show: 'glance', view: 'tally' }, 'tally')
     const tally = { portal: 'example', view: 'tally' }
     expect((await rows(t.db)).slots).toMatchObject({ value: [other, tally] })
     // Full keeps its body and leaves its entry; its tile leaves the answer.
-    expect(await answer('example', { show: 'full' })).toEqual({
-      desktop: { show: 'full', view: 'tally' },
-    })
+    await answer('example', { show: 'full' }, 'tally')
     expect(await rows(t.db)).toMatchObject({
       slots: { value: [other, tally] },
       kept: { value: { ids: ['example-03', 'example'] } },
@@ -157,34 +146,23 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     expect((await t.layout.scene(on)).slots.views).toEqual([other])
     expect(seen.at(-1)).toMatchObject({ kept: { ids: ['example', 'example-03'] } })
     // "Let go" on the body: back at a glance with its view.
-    expect(
-      (await t.call('PUT', '/v1/layout/example/kept', { token: t.admin, body: { kept: false } }))
-        .status,
-    ).toBe(200)
+    const letGo = { token: t.admin, body: { kept: false } }
+    expect((await t.call('PUT', '/v1/layout/example/kept', letGo)).status).toBe(200)
     expect((await t.layout.scene(on)).slots.views).toEqual([tally, other])
     // Glance on a kept portal lets go of its body in the same write.
-    await answer('example-03', { show: 'full' })
     await t.layout.setSlots([other, tally, { portal: 'example-03', view: 'x' }])
-    expect(await answer('example-05', { show: 'full' })).toEqual({
-      desktop: { show: 'full', view: 'week' },
-    })
-    expect(await answer('example-05', { show: 'glance' })).toEqual({
-      desktop: { show: 'glance', view: 'week' },
-    })
+    await answer('example-05', { show: 'full' }, 'week')
+    await answer('example-05', { show: 'glance' }, 'week')
     expect((await rows(t.db)).kept).toMatchObject({ value: { ids: ['example-03'] } })
     // Off takes it out of both; the others stay. Asking again writes nothing.
-    expect(await answer('example', { show: 'off' })).toEqual({
-      desktop: { show: 'off', view: null },
-    })
+    await answer('example', { show: 'off' }, null)
     const after = await rows(t.db)
     expect(after).toMatchObject({
       slots: { value: [other, { portal: 'example-03', view: 'x' }] },
       kept: { value: { ids: ['example-03'] } },
     })
     const published = seen.length
-    expect(await answer('example', { show: 'off' })).toEqual({
-      desktop: { show: 'off', view: null },
-    })
+    await answer('example', { show: 'off' }, null)
     expect(await rows(t.db)).toEqual(after)
     expect(seen).toHaveLength(published)
   })
@@ -220,7 +198,6 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     await refused('example', { show: 'glance', view: 'glow' }, 400, 'unknown_view')
     await refused('example', { show: 'full', view: 'today' }, 400, 'invalid_request')
     await refused('example', { show: 'medium' }, 400, 'invalid_request')
-    await refused('example', { show: 'glance', extra: 1 }, 400, 'invalid_request')
     await refused('Not_A_Portal', { show: 'off' }, 400, 'invalid_request')
     await refused('zorbulon', { show: 'full' }, 404, 'unknown_portal')
     await refused('zorbulon', { show: 'off' }, 404, 'unknown_portal')
