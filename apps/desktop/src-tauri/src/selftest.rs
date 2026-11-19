@@ -1172,7 +1172,8 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let let_go = save(false) && wait_kept(app, portal, false);
     sleep(Duration::from_millis(300));
     json!({
-        "ok": opened && address && inside && clear && capped && no_region && row_quiet && back && let_go,
+        "ok": opened && address && inside && clear && capped && no_region && row_quiet && back
+            && let_go,
         "opened": opened,
         "addressSaysKept": address,
         "insideWorkArea": inside,
