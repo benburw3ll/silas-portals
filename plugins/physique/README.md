@@ -19,14 +19,14 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 
 ## Photos by message
 
-- **Claimed by the caption:** a photo sent to Silas through a door with the caption **physique** goes into a check-in, at no AI cost; the words after the keyword are its note. A photo without a caption is never claimed: it goes to Silas.
+- **Claimed by the caption:** a photo sent through a door with no caption (#746), or with the caption **physique**, goes into a check-in, at no AI cost; the words after the keyword are its note. A photo with any other words goes to Silas.
 - **A day's photos join one check-in:** today's newest check-in from messages, while it is unjudged and has fewer than 6 photos (the most that are judged). Otherwise the photo starts a new check-in: on a new day, after a judgement, or when the last one has 6 photos. A check-in from the widget is never joined, and a judged one is never changed.
 - **Notes:** a later caption's note goes on a new line of the check-in's note, unless the note already ends with that line.
 - **The reply** says where the photo went: "Photo 2 in today's check-in (up to 6 are judged)", or "Photo 1 of a new check-in for today", with the reason when the last one was full.
 - **Events:** `physique.checkedIn` is sent once, when the check-in is created; a photo that joins it sends `physique.updated` only. A check-in from a message has `"via": "message"` in its entry.
 - **Judge by message:** each reply carries a **Judge this check-in** button, which runs `/physique judge <index>` for the check-in it was shown under; `/physique judge` typed judges today's newest check-in with photos. Nothing is judged without the press or the typed command. It is the same code path as Judge me (consent, the AI caps, at most 6 photos, the 5 MB rule), and the reply gives Overall, the other categories on one line and the top 3 priorities, plus the note when the references were dropped.
   - A check-in already judged answers its saved scores with no AI call; a new judgement is the widget's Judge me.
-  - Without the consent: "Give your OK in the Physique portal in the hub first." Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a photo captioned **physique** first. None of these makes an AI call. One judgement of a check-in runs at a time: a second press, or the widget's Judge me, meanwhile answers at once that it is being judged, with no AI call, and the scores come in the first press's reply.
+  - Without the consent: "Give your OK in the Physique portal in the hub first." Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a progress photo first. None of these makes an AI call. One judgement of a check-in runs at a time: a second press, or the widget's Judge me, meanwhile answers at once that it is being judged, with no AI call, and the scores come in the first press's reply.
   - The scores are set onto the check-in as it is after the call, so a photo that joined meanwhile stays in it.
 
 ## Judge me, consent and cost

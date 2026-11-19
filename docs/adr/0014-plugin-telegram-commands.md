@@ -9,6 +9,8 @@
 > **Since ADR-0023 (2026-11-05):** the lifetime cap named under "Cost" is gone, and the caps are per-home settings. Free paths stay the rule: what needs no AI answers without it.
 >
 > **Since #211 (2026-11-06):** a command may also claim a photo, by its caption and under the same rules (exact matches, 2 seconds, a failing claim is no claim): `defineCommand({ ..., photo: { claim(photo, ctx), run(arg, photo, ctx) } })`. Core fetches the photo first and holds it in memory only; the command keeps it with `ctx.blobs` if it wants it. An unclaimed photo goes to Silas as an image.
+>
+> **Since #746 (2026-11-19):** a photo with no caption is an exact match too. Physique, the only photo portal, claims it as a check-in photo, because a progress photo is sent bare. A photo with words still goes to Silas unless a keyword claims it.
 
 ## Context
 

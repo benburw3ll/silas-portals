@@ -453,11 +453,22 @@ describe('a photo from a door (#211, #677)', () => {
     return { ...s, handler, sent, send, photoCounts, command, typed }
   }
 
-  it('claims a photo captioned "physique" as a check-in, and leaves every other photo alone', async () => {
+  it('claims a photo with no caption as a check-in photo with no note (#746)', async () => {
     const s = door()
     const data = jpeg()
     const { ctx } = s.make()
-    expect(await s.handler.claim(s.sent('', data), ctx)).toBeNull()
+    const note = await s.handler.claim(s.sent('  ', data), ctx)
+    expect(note).toBe('')
+    const reply = await s.handler.run(note ?? '', s.sent('', data), ctx)
+    expect(reply.text).toMatch(/^Photo 1 of a new check-in for today/)
+    const d = await s.dash()
+    expect(d.checkins[0]).toMatchObject({ note: '', photos: [{ original: sha(data) }] })
+  })
+
+  it('claims a photo captioned "physique" as a check-in, and leaves one with other words alone', async () => {
+    const s = door()
+    const data = jpeg()
+    const { ctx } = s.make()
     expect(await s.handler.claim(s.sent('what is this?', data), ctx)).toBeNull()
     expect(await s.handler.claim(s.sent('my physique today', data), ctx)).toBeNull()
     const note = await s.handler.claim(s.sent('Physique  synthetic note', data), ctx)
@@ -618,7 +629,7 @@ describe('a photo from a door (#211, #677)', () => {
       const s = door({ json: () => reply({}) })
       const nothing = s.make()
       expect((await s.typed('judge', nothing.ctx)).text).toBe(
-        'Nothing to judge yet: send a photo captioned **physique** first.',
+        'Nothing to judge yet: send a progress photo first.',
       )
       expect((await s.typed('judge 7', nothing.ctx)).text).toMatch(/^Nothing to judge yet/)
       await s.send('physique')
