@@ -28,6 +28,8 @@ export class LightRuleError extends Error {
 export const LOCK_NEVER =
   "the lights portal's lock is set to Never on its page, so a rule can't hold a bulb red"
 export const LOCK_MISSING = "the lights portal can't lock a light right now"
+export const LOCK_RISKY =
+  "the lights portal marks its lock as risky: make it Auto on the lights portal's page in the hub"
 
 /** The settings' lock action and why it can't run now (null when it can), read as things are now. */
 export type LockState = () => Promise<{ action: string; why: LockWhy | null }>
@@ -60,7 +62,12 @@ export async function allowLock(
   action: string,
 ): Promise<void> {
   const portal = deps.plugins().find((p) => p.manifest.id === ownerOf(action))
-  if (portal === undefined) throw new LightRuleError('lock', LOCK_MISSING)
+  const contract = portal?.actions.find((a) => a.contract.name === action)?.contract
+  if (portal === undefined || contract === undefined) {
+    throw new LightRuleError('lock', LOCK_MISSING)
+  }
+  // A write its portal marks risky is never raised by a click here (as `mayKind` refuses it).
+  if (contract.risk !== undefined) throw new LightRuleError('lock', LOCK_RISKY)
   await deps.masters.update(portal, (now) => {
     if (now.may[action] === 'never') throw new LightRuleError('lock', LOCK_NEVER)
     return { may: { [action]: 'auto' } }

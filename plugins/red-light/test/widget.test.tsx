@@ -116,7 +116,7 @@ describe('the Red Light widget', () => {
     await screen.findByText('Example Portal · Zorb the widget')
     expect(screen.queryByText('A light is red')).toBeNull()
     // The portal's own name aside, nothing calls it red.
-    expect(view.container.textContent?.replace('Red Light', '')).not.toMatch(/red light|is red/i)
+    expect(view.container.textContent.replace('Red Light', '')).not.toMatch(/red light|is red/i)
     cleanup()
     client?.close()
     show(() => base({ overdue: ['example-portal.goalA'] }), undefined, true)

@@ -255,7 +255,9 @@ describe('red-light on the server', () => {
     const { ctx } = t.at(THU)
     expect(await t.plugin.glance?.('line', ctx)).toMatchObject({ value: 'Overdue' })
     locked = true
-    expect(await t.scoreAt()).toMatchObject({
+    // Kept a minute: the same answer within it, the lights portal's new one after.
+    expect((await t.scoreAt()).red).toBeNull()
+    expect(await t.scoreAt(new Date(THU.getTime() + 61_000))).toMatchObject({
       red: { since: '2026-11-19T11:40:00.000Z', open: true, nudges: [B] },
       overdue: [],
     })

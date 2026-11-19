@@ -23,6 +23,8 @@ import { allTimeOf, cleanWeeksOf, dailyLineOf, mondayOf, weekOf } from './score.
 
 /** A run longer than a nudge's longest window is no longer open, so a lost end can't hang on. */
 const OPEN_FOR_MS = 86_400_000
+/** How long the lights portal's "a light is held" answer is kept before it is read again. */
+const HELD_FOR_MS = 60_000
 
 // Core's nudge events and the lights portal's lock event, parsed with Red Light's own schemas.
 const Nudge = z.object({
@@ -46,6 +48,8 @@ export function redLightPlugin() {
   let seenLock = false
   /** Whether a rule is being drafted now. */
   let drafting = false
+  /** The lights portal's last answer to "is a light held", and when it was read (#673). */
+  let held: { at: number; value: boolean | null } | null = null
 
   const touched = (ctx: PluginContext) => {
     ctx.emit(updated, { at: ctx.now().toISOString() })
@@ -65,11 +69,17 @@ export function redLightPlugin() {
    * be read (then the open runs and the lock events stand in, as before #673).
    */
   const heldNow = async (ctx: PluginContext): Promise<boolean | null> => {
+    const at = ctx.now().getTime()
+    // Kept a minute, so the scene's glance and the widget don't each ask the bridge.
+    if (held !== null && at - held.at >= 0 && at - held.at < HELD_FOR_MS) return held.value
+    let value: boolean | null
     try {
-      return (await ctx.call('hue.lights', {}, { output: Lights })).choices.some((l) => l.locked)
+      value = (await ctx.call('hue.lights', {}, { output: Lights })).choices.some((l) => l.locked)
     } catch {
-      return null
+      value = null
     }
+    held = { at, value }
+    return value
   }
 
   /**
@@ -222,6 +232,8 @@ export function redLightPlugin() {
           seenLock = true
           if (!e.locked) locked.delete(e.roomId)
           else if (!locked.has(e.roomId)) locked.set(e.roomId, e.at)
+          // A lock changed: the next score asks the lights portal again.
+          held = null
           touched(ctx)
         },
       }),
