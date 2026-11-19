@@ -437,6 +437,14 @@ impl Core {
         .map(|_| ())
     }
 
+    /// Keeps a portal's body open beside the console, or lets it go (#700): core adds or removes
+    /// this one id and refuses an unknown portal and a fifth. Answers the kept ids after.
+    pub fn save_kept(&self, widget: &str, kept: bool) -> Result<Vec<String>, String> {
+        let path = format!("/v1/layout/{widget}/kept");
+        let v = self.call("PUT", &path, Some(&json!({ "kept": kept })), 200)?;
+        Ok(scene(&json!({ "kept": v["kept"] })).kept)
+    }
+
     pub fn save_lock(&self, widget: &str, locked: bool) -> Result<(), String> {
         let path = format!("/v1/layout/{widget}/lock");
         self.call("PUT", &path, Some(&json!({ "locked": locked })), 200)
@@ -973,5 +981,27 @@ mod tests {
         assert_eq!(s.kept, ["a", "b", "c", "d"]);
         // A core from before #700 keeps nothing open.
         assert!(scene(&json!({})).kept.is_empty());
+    }
+
+    #[test]
+    fn saves_one_kept_portal_and_hears_a_refusal() {
+        let answer = concat!(
+            "HTTP/1.1 200 OK\r\n\r\n",
+            r#"{"kept":{"ids":["example","zorbulon"]}}"#
+        );
+        round_trip(answer, |core| {
+            assert_eq!(
+                core.save_kept("zorbulon", true).unwrap(),
+                ["example", "zorbulon"]
+            );
+        });
+        let full = concat!(
+            "HTTP/1.1 409 Conflict\r\n\r\n",
+            r#"{"error":"kept_full","issues":[]}"#
+        );
+        round_trip(full, |core| {
+            let e = core.save_kept("zorbulon", true).unwrap_err();
+            assert!(e.contains("409") && e.contains("kept_full"), "{e}");
+        });
     }
 }

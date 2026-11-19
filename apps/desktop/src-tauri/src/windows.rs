@@ -461,6 +461,16 @@ pub fn widget_page(app: AppHandle, window: WebviewWindow, on: bool) -> Result<()
     Ok(())
 }
 
+/// The body's "Keep open" control (#700): keeps the calling window's own portal open beside the
+/// console, or lets it go. Refused unless the scene is on in the console style and the caller is
+/// the body in the pane or a kept body (scene::keep); core saves it and holds the cap. Async, so
+/// it runs off the main thread and the page hears a refusal.
+#[tauri::command]
+pub async fn widget_keep(app: AppHandle, window: WebviewWindow, kept: bool) -> Result<(), String> {
+    let label = widget_label(&window)?.to_string();
+    scene::keep(&app, &label, kept)
+}
+
 /// widget_fit from another thread (the self-test): the same steps, on the main thread.
 pub fn refit(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<(), String> {
     let window = app

@@ -6,3 +6,8 @@
 identifier = "allow-widget-page"
 description = "Enables the widget_page command: the scene's open focus view moves itself between the ring and the hub screen (#468)."
 commands.allow = ["widget_page"]
+
+[[permission]]
+identifier = "allow-widget-keep"
+description = "Enables the widget_keep command: the body in the console's pane or a body kept open beside it keeps its own portal open, or lets it go (#700)."
+commands.allow = ["widget_keep"]

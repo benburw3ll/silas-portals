@@ -99,6 +99,7 @@ fn main() {
             windows::widget_lock,
             windows::widget_drag,
             windows::widget_page,
+            windows::widget_keep,
             scene::scene_rects,
             scene::scene_ready,
             scene::scene_focus,
