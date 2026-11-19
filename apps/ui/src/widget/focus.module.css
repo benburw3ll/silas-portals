@@ -179,6 +179,102 @@
   background: var(--scene-iron);
 }
 
+/* In the console's pane (#699, docs/design/desktop-console.md section 8): the window is the pane's
+   rectangle over the scene page's panel, which paints the console's surface, so the wrapper paints
+   nothing (a second surface would show as a darker rectangle with a seam at the rail) and the
+   frame draws no plate of its own. The body fills the pane's width with the pane's padding and
+   scrolls inside it under one thin bar in the console's colours; the header scrolls with it, as in
+   the concept. No disc and no fade. */
+.place[data-place='pane'] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.place[data-place='pane'] > .box {
+  height: 100vh;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+/* The pane's width, or a body's narrowest when it cannot be narrower: the shell hears this width
+   and moves a body wider than the pane to the outside stage (scene.rs, ring_box). */
+.place[data-place='pane'] .measure {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: min-content;
+  padding: 0 20px 20px;
+}
+
+/* The frame's window variables (packages/ui WidgetFrame.module.css) cleared: no plate. */
+.place[data-place='pane'] [data-wb-family] {
+  --wb-window-bg: transparent;
+  --wb-window-border: transparent;
+  --wb-window-shadow: none;
+  --wb-window-radius: 0;
+  --wb-window-padding: 0;
+
+  display: block;
+  padding: 0;
+}
+
+/* The body fills the pane whatever width its plugin gave the frame. */
+.place[data-place='pane'] [data-wb-family] > section > div {
+  width: auto !important;
+}
+
+/* The concept's header line: the title, the muted subtitle beside it, the controls at the right. */
+.place[data-place='pane'] [data-wb-family] > section > div > header {
+  align-items: center;
+  min-height: 54px;
+  margin: 0 0 4px;
+}
+
+/* The titles take the line's room and no more: their size never counts in the body's narrowest
+   (the measure's min-content), so a long subtitle never makes the shell move the body. */
+.place[data-place='pane'] [data-wb-family] > section > div > header > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  overflow: hidden;
+  contain: inline-size;
+}
+
+.place[data-place='pane'] [data-wb-family] > section > div > header h1 {
+  flex: none;
+  white-space: nowrap;
+}
+
+.place[data-place='pane'] [data-wb-family] > section > div > header h1 + p {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* One thin bar, no arrows, in the console's colours (console-concept.html, .pane). */
+.place[data-place='pane'] > .box::-webkit-scrollbar {
+  width: 6px;
+}
+
+.place[data-place='pane'] > .box::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.place[data-place='pane'] > .box::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.16);
+}
+
+.place[data-place='pane'] > .box::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.26);
+}
+
 /* The keyboard lands on the body's heading when the view opens (focus.ts), but the heading is not
    a control: no focus ring across the header in any place; real controls keep theirs. */
 .place h1[tabindex='-1']:focus {

@@ -2,8 +2,9 @@
 // generated list and loads only that one. The window takes the size of whatever renders: a
 // compact widget's one line, and its whole body while the mouse is over it (#295). The scene's
 // focus view loads widget.html#/<plugin>?view=focus: the body expanded with a close control, no
-// compact line, pin or drag (#392), laid out for the ring with `&place=ring` (#436) or for the
-// hub screen with `&place=page` (#468); it fits its window itself (focus.ts). A card slot's window
+// compact line, pin or drag (#392), laid out for the ring with `&place=ring` (#436), for the
+// hub screen with `&place=page` (#468) or for the console's pane with `&place=pane` (#699); it
+// fits its window itself (focus.ts). A card slot's window
 // loads widget.html#/<plugin>?view=slot&card=<view> (ADR-0032): the plugin's card in the slot's
 // frame, filling a window the shell sizes to the slot (slot.tsx), so it never asks for a fit.
 import '@silas/ui/styles.css'
