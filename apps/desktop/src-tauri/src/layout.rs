@@ -275,8 +275,8 @@ pub mod scene {
         pub const TILE_H: f64 = 80.0;
         pub const TILE_GAP: f64 = 8.0;
         pub const PER_ROW: usize = 3;
-        /// The most tiles: two rows.
-        pub const MAX_TILES: usize = 2 * PER_ROW;
+        /// The most tiles: four rows (ADR-0040; core answers at most twelve).
+        pub const MAX_TILES: usize = 4 * PER_ROW;
 
         /// What the console is placed from.
         #[derive(Clone, Copy, Debug)]
@@ -452,6 +452,8 @@ pub mod scene {
         pub const KEPT_MAX_H: f64 = 632.0;
         /// Between kept bodies, and between them and the console.
         pub const KEPT_GAP: f64 = 16.0;
+        /// The most bodies kept open (ADR-0040); core holds the same cap and refuses a seventh.
+        pub const MAX_KEPT: usize = 6;
 
         /// Where each body kept open sits (#700, docs/design/desktop-console.md section 9), in
         /// the saved order: a first row right of the console, bottom-aligned with it, left to
@@ -796,7 +798,7 @@ mod tests {
             for scale in [1.0, 1.25, 1.5] {
                 for bar in [Bar::Bottom, Bar::Top, Bar::Left, Bar::Right] {
                     let wa = work_area((w, h), scale, bar);
-                    for slots in [0, 3, 6] {
+                    for slots in [0, 3, 6, 12] {
                         for open in [false, true] {
                             let s = console_at(wa, slots, open);
                             let (p, c) = (&s.plan, &s.console);
@@ -818,7 +820,11 @@ mod tests {
                                 }
                             }
                             assert!(c.pane.inside(&c.body) && c.rail.inside(&c.body));
-                            assert_eq!(c.tiles.len(), slots, "{case}");
+                            // Every view a tile, or behind the last one's switcher.
+                            let shown = c.tiles.len();
+                            assert!(shown == slots || (shown > 0 && shown < slots), "{case}");
+                            let over = if shown < slots { slots - shown + 1 } else { 0 };
+                            assert_eq!(p.switched, over, "{case}");
                             assert!(c.body.height >= 360.0, "{case}");
                             assert!(p.screen.width >= 960.0 && p.screen.height >= 600.0);
                         }
@@ -852,15 +858,91 @@ mod tests {
         // The bottom row is the one kept, 8 px above the panel.
         let top = s.console.panel.y;
         assert!(s.console.tiles.iter().all(|t| t.y == top - 88.0));
-        // More than six slots: six tiles, the last a switcher over the rest.
-        let many = console_at(wa(2560.0, 1392.0), 9, true);
-        assert_eq!((many.console.tiles.len(), many.plan.switched), (6, 4));
         let s = console_at(wa(1280.0, 400.0), 3, true);
         assert!(s.console.tiles.is_empty());
         assert_eq!(s.console.body.height, 400.0 - 48.0 - 44.0);
         for r in [s.console.panel, s.console.pane] {
             assert!(r.inside(&wa(1280.0, 400.0)));
         }
+    }
+
+    #[test]
+    fn nine_tiles_are_three_rows_of_three_twelve_are_four_and_a_thirteenth_is_not_drawn() {
+        // The 2560 by 1440 landscape monitor, its work area 2560 by 1392: the body keeps 632.
+        let rows = |slots: usize| {
+            let c = console_at(landscape(), slots, true);
+            let ys: Vec<f64> = c.console.tiles.iter().map(|t| t.y).collect();
+            (c, ys)
+        };
+        let (nine, ys) = rows(9);
+        assert_eq!(
+            ys,
+            [
+                604.0, 604.0, 604.0, 516.0, 516.0, 516.0, 428.0, 428.0, 428.0
+            ]
+        );
+        let xs: Vec<f64> = nine.console.tiles.iter().map(|t| t.x).collect();
+        assert_eq!(xs, [24.0, 320.0, 616.0].repeat(3));
+        assert!(nine.console.tiles.iter().all(|t| t.width == 288.0));
+        assert_eq!((nine.console.body.height, nine.plan.switched), (632.0, 0));
+        let (twelve, ys) = rows(12);
+        assert_eq!(ys[9..], [340.0, 340.0, 340.0]);
+        assert_eq!(xywh(&twelve.console.tiles[11]), [616.0, 340.0, 288.0, 80.0]);
+        assert_eq!(
+            (twelve.console.body.height, twelve.plan.switched),
+            (632.0, 0)
+        );
+        // A thirteenth view is not drawn: twelve tiles, the last a switcher over the two left.
+        let (thirteen, _) = rows(13);
+        assert_eq!(thirteen.console.tiles, twelve.console.tiles);
+        assert_eq!(thirteen.plan.switched, 2);
+        // The hub screen and the stage stay clear of four rows of tiles.
+        let p = &twelve.plan;
+        for t in &twelve.console.tiles {
+            assert!(!t.intersects(&p.screen) && !t.intersects(&p.focus), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn a_work_area_too_short_for_four_rows_shrinks_the_body_first_then_drops_the_top_rows() {
+        let at = |height: f64| {
+            let work = LRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1600.0,
+                height,
+            };
+            let c = console_at(work, 12, true);
+            (
+                c.console.tiles.len(),
+                c.console.body.height,
+                c.plan.switched,
+            )
+        };
+        // Four rows while the body has 360 or more under them: 1000 tall leaves it 556 of 632.
+        assert_eq!(at(1000.0), (12, 1000.0 - 48.0 - 44.0 - 352.0, 0));
+        assert_eq!(at(804.0), (12, 360.0, 0));
+        // A pixel less and the top row goes: nine tiles, the body back to what three rows leave,
+        // and the last tile a switcher over the four views left.
+        assert_eq!(at(803.0), (9, 803.0 - 48.0 - 44.0 - 264.0, 4));
+        // Then the next: 600 tall keeps one row; the switcher shares its last place with ten.
+        assert_eq!(at(600.0), (3, 600.0 - 48.0 - 44.0 - 88.0, 10));
+        let c = console_at(
+            LRect {
+                x: 0.0,
+                y: 0.0,
+                width: 1600.0,
+                height: 600.0,
+            },
+            12,
+            true,
+        );
+        assert!(
+            c.console
+                .tiles
+                .iter()
+                .all(|t| t.y == c.console.panel.y - 88.0)
+        );
     }
 
     #[test]

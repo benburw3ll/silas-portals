@@ -34,7 +34,7 @@ use tauri::{
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
 use crate::layout::scene::console::{
-    self as console_geo, ConsoleInput, ConsoleParts, KEPT_MAX_H, KEPT_MAX_W,
+    self as console_geo, ConsoleInput, ConsoleParts, KEPT_MAX_H, KEPT_MAX_W, MAX_KEPT,
 };
 use crate::layout::scene::{self as geo, LRect, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
@@ -1699,9 +1699,6 @@ struct OpenKept {
     token: Option<String>,
 }
 
-/// The most bodies kept open; core holds the same cap and refuses a fifth.
-const MAX_KEPT: usize = 4;
-
 /// Opening and closing the kept windows, one at a time (as CARDS for the slot windows).
 static KEPT: Mutex<()> = Mutex::new(());
 /// Placing the kept bodies (flow_kept), one at a time. Never taken on the main thread.
@@ -1725,6 +1722,13 @@ fn wanted_kept(s: &State) -> Vec<String> {
         .take(MAX_KEPT)
         .cloned()
         .collect()
+}
+
+/// The open kept bodies in core's answer's order (`want`, wanted_kept: the portal order), whatever
+/// order their windows opened in, so place_kept places them in that order (#729).
+fn in_answer_order(mut items: Vec<OpenKept>, want: &[String]) -> Vec<OpenKept> {
+    items.sort_by_key(|k| want.iter().position(|p| *p == k.plugin));
+    items
 }
 
 /// Whether a portal is kept: its window is open as a kept body, or the list wants it. The focus
@@ -1787,7 +1791,7 @@ fn keep_allowed(s: &State, plugin: &str) -> Result<bool, String> {
 
 /// widget_keep (windows.rs): keeps the calling body's own portal open, or lets it go, under
 /// ONE_AT_A_TIME with the focus view, so a label is never opened twice. Core saves the one id
-/// and refuses a fifth even when this copy is stale; only then does the body in the pane close,
+/// and refuses a seventh even when this copy is stale; only then does the body in the pane close,
 /// and the apply after opens it kept (or closes the kept body let go). Not on the main thread.
 pub fn keep(app: &AppHandle, label: &str, kept: bool) -> Result<(), String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -1805,7 +1809,7 @@ pub fn keep(app: &AppHandle, label: &str, kept: bool) -> Result<(), String> {
         )
     };
     if kept && full {
-        return Err("four bodies are already kept open".into());
+        return Err("six bodies are already kept open".into());
     }
     let core = windows::core(app).ok_or("core is down")?;
     let ids = core.save_kept(plugin, kept)?;
@@ -1929,6 +1933,7 @@ pub fn flow_kept(app: &AppHandle) {
             keep
         })
         .collect();
+    let items = in_answer_order(items, &want);
     let sizes: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap_or((0.0, 0.0))).collect();
     let at = console_geo::place_kept(&geo::scene_work(&m), &plan.zone, &sizes);
     let show = on(app) && !windows::hidden(app);
@@ -2078,6 +2083,28 @@ pub fn place_on(app: &AppHandle, monitors: Option<Vec<Monitor>>, gate: Option<Op
 /// The console's parts as placed now (#695); None before the scene is placed.
 pub fn console(app: &AppHandle) -> Option<ConsoleParts> {
     state(app).console.clone()
+}
+
+/// The tiles core's answer asks for, the tiles drawn now and the views behind the last one's
+/// switcher (the self-test, #729).
+pub fn tiles_drawn(app: &AppHandle) -> (usize, usize, usize) {
+    let s = state(app);
+    let shown = s.console.as_ref().map_or(0, |c| c.tiles.len());
+    let switched = s.placed.as_ref().map_or(0, |(_, plan)| plan.switched);
+    (s.settings.slots, shown, switched)
+}
+
+/// The bodies core's answer keeps open now (wanted_kept), and those placed beside the console, in
+/// the order flow_kept placed them (the self-test, #729).
+pub fn kept_drawn(app: &AppHandle) -> (Vec<String>, Vec<String>) {
+    let s = state(app);
+    let want = wanted_kept(&s);
+    let placed = in_answer_order(s.kept.clone(), &want)
+        .into_iter()
+        .filter(|k| k.shown && want.contains(&k.plugin))
+        .map(|k| k.plugin)
+        .collect();
+    (want, placed)
 }
 
 /// Reads the slots as if they showed these portals (None: the setting's), so the self-test can
@@ -2633,6 +2660,55 @@ mod tests {
         // control do nothing (open_focus returns before opening anything).
         assert!(kept_portal(&s, "example") && kept_portal(&s, "zorbulon"));
         assert!(!kept_portal(&s, "quibble"));
+    }
+
+    #[test]
+    fn seven_kept_sizes_place_six_bodies_in_the_answers_order_inside_and_overlapping_nothing() {
+        // Synthetic portals, in core's answer's order (the portal order); seven, past the cap.
+        let ids = ["zeta", "alpha", "mu", "beta", "omega", "gamma", "delta"];
+        let sizes = [
+            (480.0, 360.0),
+            (400.0, 300.0),
+            (656.0, 632.0),
+            (320.0, 200.0),
+            (600.0, 400.0),
+            (240.0, 160.0),
+            (500.0, 500.0),
+        ];
+        let mut s = console_state(true, None, FocusPlace::Stage);
+        s.on = true;
+        s.settings.kept = ids.map(String::from).to_vec();
+        let want = wanted_kept(&s);
+        assert_eq!(want, ids[..6]);
+        // The windows opened in another order: placed in the answer's.
+        let open: Vec<OpenKept> = [3, 0, 5, 1, 4, 2]
+            .iter()
+            .map(|&i| OpenKept {
+                plugin: ids[i].into(),
+                size: Some(sizes[i]),
+                shown: false,
+                token: None,
+            })
+            .collect();
+        let items = in_answer_order(open, &want);
+        let order: Vec<&str> = items.iter().map(|k| k.plugin.as_str()).collect();
+        assert_eq!(order, ids[..6]);
+        let (m, plan) = s.placed.as_ref().unwrap();
+        let work = geo::scene_work(m);
+        let wanted: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap()).collect();
+        let at = console_geo::place_kept(&work, &plan.zone, &wanted);
+        let shown: Vec<LRect> = at.iter().map(|r| r.expect("placed")).collect();
+        assert_eq!(shown.len(), 6);
+        // The first beside the console, bottom-aligned with it; each at its own size.
+        assert_eq!(shown[0].x, plan.zone.right() + 16.0);
+        assert_eq!(shown[0].bottom(), plan.zone.bottom());
+        for (i, r) in shown.iter().enumerate() {
+            assert_eq!((r.width, r.height), sizes[i], "{}", ids[i]);
+            assert!(r.inside(&work) && !r.intersects(&plan.zone), "{r:?}");
+            for o in &shown[i + 1..] {
+                assert!(!r.intersects(o), "{r:?} and {o:?}");
+            }
+        }
     }
 
     #[test]

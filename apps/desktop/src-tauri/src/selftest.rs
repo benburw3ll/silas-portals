@@ -374,7 +374,7 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
     let slot_card = slot_card_check(app, &widgets, user_app);
     let console = portal.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
-        |p| console_check(app, p),
+        |p| console_check(app, p, &widgets),
     );
     let kept = portal.as_deref().map_or_else(
         || json!({ "ok": none, "skipped": "no portal" }),
@@ -1007,7 +1007,7 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
 /// region the strip alone while closed and the body too while open, a body opening the console and
 /// taking the pane's rect with `place=pane` in its address, closing the console closing that body,
 /// and the command bar refused while the owner's app has the foreground.
-fn console_check(app: &AppHandle, portal: &str) -> Value {
+fn console_check(app: &AppHandle, portal: &str, widgets: &[String]) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
     // The stages before this one opened bodies in the pane, which opened the console: closed
@@ -1038,6 +1038,7 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         )
     });
     let rects = scene_rects_check(app);
+    let kept = kept_placed(app);
 
     // A body opens the console and takes the pane.
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
@@ -1071,13 +1072,16 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         && app.get_webview_window(crate::bar::BAR).is_none();
 
     let _ = scene::request_focus(app, None, false);
+    let tiles = glance_tiles(app, widgets);
     json!({
-        "ok": closed_ok && inside && rects["ok"] == true && opened && in_pane && address
-            && open_ok && at_pane && no_region && closes && body_closed && reopened
-            && shut_again && bar_refused,
+        "ok": closed_ok && inside && rects["ok"] == true && tiles["ok"] == true
+            && kept["ok"] == true && opened && in_pane && address && open_ok && at_pane
+            && no_region && closes && body_closed && reopened && shut_again && bar_refused,
         "closedRegionIsTheStrip": closed_ok,
         "insideWorkArea": inside,
         "rects": rects,
+        "tilesShown": tiles,
+        "keptPlaced": kept,
         "bodyOpened": opened,
         "inPane": in_pane,
         "addressSaysPane": address,
@@ -1087,6 +1091,56 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         "closingClosesTheBody": closes && body_closed,
         "opensAndClosesAgain": reopened && shut_again,
         "barRefusedWithoutAClick": bar_refused,
+    })
+}
+
+/// What the console draws against core's answer (#729): every tile the answer asks for drawn, or
+/// behind the last one's switcher, twelve at most.
+fn tiles_shown(app: &AppHandle) -> Value {
+    let (answer, shown, switched) = scene::tiles_drawn(app);
+    let ok = shown <= geo::console::MAX_TILES
+        && if shown < answer {
+            shown > 0 && switched == answer - shown + 1
+        } else {
+            shown == answer && switched == 0
+        };
+    json!({ "ok": ok, "answer": answer, "shown": shown, "switched": switched })
+}
+
+/// tilesShown with every portal at a glance, as the hub's Desktop page sets it (ADR-0040), on the
+/// throwaway home: core answers a tile per portal it took, twelve at most, and the console draws
+/// each or switches over the rest. Every portal set goes back off after.
+fn glance_tiles(app: &AppHandle, widgets: &[String]) -> Value {
+    let core = windows::core(app);
+    let set = |w: &str, show: &str| {
+        core.as_ref()
+            .is_some_and(|c| c.save_desktop(w, show).is_ok())
+    };
+    let glanced: Vec<&String> = widgets.iter().filter(|w| set(w, "glance")).collect();
+    scene::read_settings(app);
+    scene::apply(app);
+    sleep(Duration::from_millis(500));
+    let mut v = tiles_shown(app);
+    let answer = v["answer"].as_u64().unwrap_or(0) as usize;
+    let took = answer == glanced.len().min(geo::console::MAX_TILES);
+    v["ok"] = json!(v["ok"] == true && took);
+    v["glanced"] = json!(glanced.len());
+    let off = glanced.iter().all(|w| set(w, "off"));
+    scene::read_settings(app);
+    scene::apply(app);
+    v["offAfter"] = json!(off);
+    v["ok"] = json!(v["ok"] == true && off && !glanced.is_empty());
+    v
+}
+
+/// The bodies kept open against core's answer (#729): each one the answer keeps placed, in its
+/// order, six at most.
+fn kept_placed(app: &AppHandle) -> Value {
+    let (answer, placed) = scene::kept_drawn(app);
+    json!({
+        "ok": placed == answer && answer.len() <= geo::console::MAX_KEPT,
+        "answer": answer,
+        "placed": placed,
     })
 }
 
@@ -1125,6 +1179,7 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         saved
     };
     let opened = save(true) && wait_kept(app, portal, true);
+    let in_order = kept_placed(app);
     // A body asking for more than the pane gets 656 by 632 at most.
     let _ = windows::refit(app, &label, 2000.0, 2000.0);
     sleep(Duration::from_millis(500));
@@ -1178,9 +1233,10 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let let_go = save(false) && wait_kept(app, portal, false);
     sleep(Duration::from_millis(300));
     json!({
-        "ok": opened && address && inside && clear && capped && no_region && row_quiet && back
-            && let_go,
+        "ok": opened && in_order["ok"] == true && address && inside && clear && capped && no_region
+            && row_quiet && back && let_go,
         "opened": opened,
+        "keptPlaced": in_order,
         "addressSaysKept": address,
         "insideWorkArea": inside,
         "clearOfTheConsole": clear,
