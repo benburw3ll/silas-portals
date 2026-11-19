@@ -442,9 +442,18 @@ fn fit(app: &AppHandle, window: &WebviewWindow, width: f64, height: f64) -> Resu
         return Ok(());
     }
     // A body in the console's pane (#695): the window is the pane, whatever the body measures; one
-    // wider than the pane moves to the stage (off this thread: it waits on it).
+    // wider than the pane moves to the stage (off this thread: it waits on it). Only when it is
+    // also wider than the window is now: a page that fills a window still wider than the pane's
+    // (on its way back from the hub screen) says nothing about the pane, and its fit after the
+    // window shrinks does.
     if let Some(room) = scene::pane_room(app, label) {
-        if scene::wider_than_pane(size.width, room) {
+        let window_w = window
+            .inner_size()
+            .ok()
+            .zip(window.scale_factor().ok())
+            .map(|(s, scale)| f64::from(s.width) / scale);
+        let past_window = window_w.is_none_or(|w| scene::wider_than_pane(size.width, w));
+        if past_window && scene::wider_than_pane(size.width, room) {
             if scene::claim_stage(app, label) {
                 info!(
                     "{label} measured {} px, wider than the pane ({room} px)",

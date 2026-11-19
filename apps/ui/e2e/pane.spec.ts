@@ -4,8 +4,8 @@
 // wide as the pane, scrolling inside it and never sideways.
 import { expect, test } from './fixtures.ts'
 
-/** The console's pane at full width (desktop-console.md section 5). */
-const PANE = { width: 656, height: 588 }
+/** The console's pane at full width, as the shell places it inside the panel's 1 px border. */
+const PANE = { width: 655, height: 588 }
 
 for (const plugin of ['example', 'weight']) {
   test(`a body in the console's pane is a rectangle as wide as the pane: ${plugin}`, async ({
