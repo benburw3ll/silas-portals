@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::layout::Monitor;
+use crate::layout::scene::console::{MAX_KEPT, MAX_TILES};
 use crate::win::random;
 
 /// The most an answer may weigh; core's largest UI file is well under 1 MB.
@@ -207,6 +208,8 @@ pub struct Layout {
 pub struct SceneSettings {
     /// The gate monitor's key; None for the primary.
     pub gate_monitor: Option<String>,
+    /// The glance tiles core answers (ADR-0040: the portals on and not kept, in the portal order),
+    /// at most MAX_TILES. The shell keeps no order or filter of its own.
     pub slots: usize,
     /// The portal each slot's chosen view is of, in the slots' order (None: an empty slot), so the
     /// shell knows which portal a slot may open under it (#472).
@@ -217,8 +220,9 @@ pub struct SceneSettings {
     pub slot_cards: Vec<Option<String>>,
     /// The portal order (the belt's saved order, ADR-0039), as core sends it, at most 12.
     pub belt: Vec<String>,
-    /// The portals whose bodies are kept open beside the console (#700), in the saved order,
-    /// already filtered by core to the portals on with a widget; at most four.
+    /// The portals whose bodies are kept open beside the console (#700), in core's order (the
+    /// portal order, ADR-0040), already filtered by core to the portals on with a widget; at most
+    /// MAX_KEPT.
     pub kept: Vec<String>,
 }
 
@@ -236,13 +240,16 @@ pub(crate) fn read_scene(v: &Value) -> SceneSettings {
             .as_str()
             .filter(|k| *k != "primary")
             .map(String::from),
-        slots: v["slots"]["count"].as_u64().unwrap_or(3).min(6) as usize,
+        slots: v["slots"]["count"]
+            .as_u64()
+            .unwrap_or(3)
+            .min(MAX_TILES as u64) as usize,
         slot_portals: v["slots"]["views"]
             .as_array()
             .map(|views| {
                 views
                     .iter()
-                    .take(6)
+                    .take(MAX_TILES)
                     .map(|v| v["portal"].as_str().map(String::from))
                     .collect()
             })
@@ -252,7 +259,7 @@ pub(crate) fn read_scene(v: &Value) -> SceneSettings {
             .map(|views| {
                 views
                     .iter()
-                    .take(6)
+                    .take(MAX_TILES)
                     .enumerate()
                     .map(|(i, view)| {
                         // Only where core says so: an older core's answer has no cards at all.
@@ -277,7 +284,7 @@ pub(crate) fn read_scene(v: &Value) -> SceneSettings {
             .map(|ids| {
                 let mut kept: Vec<String> = Vec::new();
                 for id in ids.iter().filter_map(Value::as_str) {
-                    if kept.len() < 4 && !kept.iter().any(|k| k == id) {
+                    if kept.len() < MAX_KEPT && !kept.iter().any(|k| k == id) {
                         kept.push(id.to_string());
                     }
                 }
@@ -300,8 +307,17 @@ impl Core {
         .map(|_| ())
     }
 
+    /// Shows a portal on the desktop `off`, at a `glance` (its first glance view) or `full`, as the
+    /// hub's Desktop page does (PUT /v1/layout/<portal>/desktop, ADR-0040). For the self-test's
+    /// console stage on its throwaway home only: the owner chooses in the hub.
+    pub fn save_desktop(&self, widget: &str, show: &str) -> Result<(), String> {
+        let path = format!("/v1/layout/{widget}/desktop");
+        self.call("PUT", &path, Some(&json!({ "show": show })), 200)
+            .map(|_| ())
+    }
+
     /// Keeps a portal's body open beside the console, or lets it go (#700): core adds or removes
-    /// this one id and refuses an unknown portal and a fifth. Answers the kept ids after.
+    /// this one id and refuses an unknown portal and a seventh. Answers the kept ids after.
     pub fn save_kept(&self, widget: &str, kept: bool) -> Result<Vec<String>, String> {
         let path = format!("/v1/layout/{widget}/kept");
         let v = self.call("PUT", &path, Some(&json!({ "kept": kept })), 200)?;
@@ -775,11 +791,19 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_kept_bodies_in_order_once_each_four_at_most() {
-        let s = read_scene(&json!({ "kept": { "ids": ["a", "b", "a", 7, "c", "d", "e"] } }));
-        assert_eq!(s.kept, ["a", "b", "c", "d"]);
+    fn reads_up_to_twelve_tiles_and_six_kept_bodies_in_order_once_each() {
+        let ids = json!(["a", "b", "a", 7, "c", "d", "e", "f", "g"]);
+        let s = read_scene(&json!({ "kept": { "ids": ids } }));
+        assert_eq!(s.kept, ["a", "b", "c", "d", "e", "f"]);
         // A core from before #700 keeps nothing open.
         assert!(read_scene(&json!({})).kept.is_empty());
+        // Up to twelve tiles, as core answers them; a thirteenth is not read.
+        let views: Vec<Value> = (0..13)
+            .map(|i| json!({ "portal": format!("zorbulon-{i}"), "view": "glance" }))
+            .collect();
+        let s = read_scene(&json!({ "slots": { "count": 13, "views": views } }));
+        assert_eq!((s.slots, s.slot_portals.len()), (12, 12));
+        assert_eq!(s.slot_portals[11].as_deref(), Some("zorbulon-11"));
     }
 
     #[test]

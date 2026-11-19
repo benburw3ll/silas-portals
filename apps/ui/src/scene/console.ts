@@ -14,7 +14,8 @@ const BORDER = 1
 const TILE_H = 80
 const TILE_GAP = 8
 const PER_ROW = 3
-const MAX_TILES = 2 * PER_ROW
+/** Four rows of three, as the shell's `console::MAX_TILES` (ADR-0040). */
+const MAX_TILES = 4 * PER_ROW
 
 /** The console at the bottom left of a `width` by `height` window, with `slots` tiles. */
 export function consoleRects(
