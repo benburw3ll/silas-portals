@@ -37,8 +37,15 @@
   font-size: 17px;
 }
 
-[data-wb-family='panel'] .header {
+[data-wb-family='panel'] .header,
+[data-wb-family='console'] .header {
   margin: 0 0 8px;
+}
+
+/* Console: a 15 px title (desktop-console.md's type scale). */
+[data-wb-family='console'] .title {
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .subtitle {
@@ -74,6 +81,18 @@
 .close:focus-visible {
   outline: none;
   box-shadow: var(--wb-focus);
+}
+
+/* Console: the close is a small square control from the tokens, not a round glass button. */
+[data-wb-family='console'] .close {
+  border-color: var(--wb-control-border);
+  border-radius: var(--wb-control-radius);
+  background: var(--wb-control-bg);
+  color: var(--wb-text-secondary);
+}
+
+[data-wb-family='console'] .close:hover {
+  background: var(--wb-control-hover-bg);
 }
 
 /* On the window's corner, like v0.1's pin. */

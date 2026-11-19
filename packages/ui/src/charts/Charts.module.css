@@ -166,3 +166,13 @@
   stroke: var(--wb-chart-empty);
   stroke-width: 1;
 }
+
+/* Console: every number in the number face lines up in tabular figures. */
+[data-wb-family='console'] .axis,
+[data-wb-family='console'] .barValue,
+[data-wb-family='console'] .range button,
+[data-wb-family='console'] .barLabel,
+[data-wb-family='console'] .axisNow,
+[data-wb-family='console'] .lineAxis {
+  font-variant-numeric: tabular-nums;
+}

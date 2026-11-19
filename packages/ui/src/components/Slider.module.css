@@ -48,7 +48,9 @@
   box-shadow: 0 1px 8px rgb(0 0 0 / 0.5);
 }
 
-[data-wb-family='panel'] .slider {
+/* Panel and console: a thin flat track; the console's thumb is its text colour, ringed by the track. */
+[data-wb-family='panel'] .slider,
+[data-wb-family='console'] .slider {
   --thumb: 12px;
 
   height: 6px;
@@ -66,4 +68,16 @@
   border: none;
   background: #ffffff;
   box-shadow: 0 0 0 2px var(--wb-fill);
+}
+
+[data-wb-family='console'] .slider::-webkit-slider-thumb {
+  border: none;
+  background: var(--wb-text);
+  box-shadow: 0 0 0 2px var(--wb-window-bg);
+}
+
+[data-wb-family='console'] .slider::-moz-range-thumb {
+  border: none;
+  background: var(--wb-text);
+  box-shadow: 0 0 0 2px var(--wb-window-bg);
 }

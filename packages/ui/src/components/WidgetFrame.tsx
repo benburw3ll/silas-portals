@@ -71,6 +71,19 @@ export function useWidgetPage(): WidgetPage {
   return useContext(WidgetPageContext)
 }
 
+/**
+ * A family set by the page that shows a body (O22, #693): the console pane wraps a body in
+ * `<WidgetFamilyOverride value="console">` and every frame under it takes that family, whatever
+ * its plugin passes. No override (the default) leaves each frame's own `family`.
+ */
+const WidgetFamilyContext = createContext<Family | null>(null)
+export const WidgetFamilyOverride = WidgetFamilyContext.Provider
+
+/** The family a frame shows: the page's override when one is set, else the frame's own. */
+export function useWidgetFamily(family: Family): Family {
+  return useContext(WidgetFamilyContext) ?? family
+}
+
 /** Controls inside the header keep their clicks; a drag starts anywhere else on it. */
 const INTERACTIVE = 'button, a, input, select, textarea, [role="button"], [role="switch"]'
 
@@ -94,6 +107,7 @@ export function WidgetFrame({
   className,
   children,
 }: WidgetFrameProps) {
+  const shown = useWidgetFamily(family)
   const chrome = useContext(WidgetChromeContext)
   const given = useContext(WidgetCloseContext)
   const close = onClose ?? given
@@ -128,7 +142,7 @@ export function WidgetFrame({
   const state = compact === undefined ? subtitle : compact.state
   const status = compact === undefined ? undefined : subtitle
   return (
-    <div data-wb-family={family} data-wb-page={page} className={cx(styles.frame, className)}>
+    <div data-wb-family={shown} data-wb-page={page} className={cx(styles.frame, className)}>
       <section className={styles.window} aria-label={title}>
         {/* The width is the content's, as in v0.1, so padding never squeezes the layout. */}
         <div style={width === undefined ? undefined : { width }}>

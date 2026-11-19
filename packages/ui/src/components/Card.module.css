@@ -45,6 +45,19 @@
   color: var(--wb-text-secondary);
 }
 
+/* Console: glass's spacing, a label in 10.5 px capitals as its title (desktop-console.md). */
+[data-wb-family='console'] .card + .card {
+  margin-top: 8px;
+}
+
+[data-wb-family='console'] .title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--wb-text-muted);
+}
+
 .aside {
   margin-left: 8px;
   font-size: 11px;

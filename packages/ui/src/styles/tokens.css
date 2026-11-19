@@ -90,7 +90,51 @@
   --wb-tone-neutral-to: #8e8e9e;
 }
 
-/* Shared by both families. */
+[data-wb-family='console'] {
+  --wb-font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --wb-font-number: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+  --wb-window-bg: rgb(13 13 17 / 0.94);
+  --wb-window-border: rgb(255 255 255 / 0.09);
+  --wb-window-radius: 10px;
+  --wb-window-padding: 14px 18px 18px;
+  --wb-window-shadow: 0 8px 32px rgb(0 0 0 / 0.5);
+  --wb-card-bg: rgb(255 255 255 / 0.03);
+  --wb-card-border: rgb(255 255 255 / 0.09);
+  --wb-card-radius: 8px;
+  --wb-card-padding: 10px 12px 12px;
+  --wb-text: #ececf1;
+  --wb-text-secondary: rgb(236 236 241 / 0.78);
+  --wb-text-muted: rgb(236 236 241 / 0.62);
+  --wb-text-faint: rgb(236 236 241 / 0.5);
+  --wb-control-radius: 6px;
+  --wb-control-bg: rgb(255 255 255 / 0.06);
+  --wb-control-border: rgb(255 255 255 / 0.1);
+  --wb-control-hover-bg: rgb(255 255 255 / 0.11);
+  --wb-control-primary: #ffd27a;
+  --wb-control-primary-text: #17130a;
+  --wb-track: rgb(255 255 255 / 0.1);
+  --wb-track-border: rgb(255 255 255 / 0.06);
+  --wb-fill: #ececf1;
+  --wb-chart-grid: rgb(255 255 255 / 0.06);
+  --wb-chart-empty: rgb(255 255 255 / 0.12);
+  --wb-chart-fill-alpha: 0.1;
+  --wb-chart-series-1: #9d7bff;
+  --wb-chart-series-2: #ffd27a;
+  --wb-chart-series-3: #5b8cff;
+  --wb-chart-series-4: #ffb020;
+  --wb-tone-good: #3ddc84;
+  --wb-tone-good-to: #3ddc84;
+  --wb-tone-warn: #ffb020;
+  --wb-tone-warn-to: #ffb020;
+  --wb-tone-bad: #ff453a;
+  --wb-tone-bad-to: #ff453a;
+  --wb-tone-info: #9d7bff;
+  --wb-tone-info-to: #9d7bff;
+  --wb-tone-neutral: rgb(236 236 241 / 0.62);
+  --wb-tone-neutral-to: rgb(236 236 241 / 0.62);
+}
+
+/* Shared by every family. */
 [data-wb-family] {
   --wb-motion-fast: 150ms;
   --wb-motion-toggle: 180ms;

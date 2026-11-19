@@ -82,3 +82,36 @@
   transform: translateX(14px);
   background: #ffffff;
 }
+
+/* Console: a flat switch from the tokens, small corners, no glow; on is the primary's gold. */
+[data-wb-family='console'] .toggle {
+  width: 30px;
+  height: 16px;
+  border-color: var(--wb-control-border);
+  border-radius: 4px;
+  background: var(--wb-track);
+}
+
+[data-wb-family='console'] .toggle:hover {
+  border-color: var(--wb-text-faint);
+}
+
+[data-wb-family='console'] .knob {
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--wb-text-muted);
+  box-shadow: none;
+}
+
+[data-wb-family='console'] .toggle[aria-checked='true'] {
+  border-color: var(--wb-control-primary);
+  background: var(--wb-control-primary);
+}
+
+[data-wb-family='console'] .toggle[aria-checked='true'] .knob {
+  transform: translateX(14px);
+  background: var(--wb-control-primary-text);
+}

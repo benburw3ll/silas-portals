@@ -42,6 +42,25 @@
   font-size: 10px;
 }
 
+/* Console: a 10.5 px capital label over a 24 px value in the number face. */
+[data-wb-family='console'] .label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--wb-text-muted);
+}
+
+[data-wb-family='console'] .value {
+  font-size: 24px;
+  font-weight: 500;
+}
+
+[data-wb-family='console'] .unit,
+[data-wb-family='console'] .sub {
+  color: var(--wb-text-muted);
+}
+
 .sub {
   margin-top: 1px;
   font-size: 11px;

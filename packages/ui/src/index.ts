@@ -75,8 +75,10 @@ export {
 export {
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
+  useWidgetFamily,
   useWidgetPage,
   WidgetCloseContext,
+  WidgetFamilyOverride,
   WidgetFrame,
   WidgetPageContext,
   type CompactLine,
@@ -86,6 +88,7 @@ export {
 export {
   ACCENTS,
   cssVariables,
+  FAMILIES,
   levelTone,
   TONES,
   tokens,

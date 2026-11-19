@@ -1,4 +1,4 @@
-// The design-system gallery: every component in both families, then v0.1's widgets rebuilt
+// The design-system gallery: every component in each family, then v0.1's widgets rebuilt
 // from them with made-up data, over a choice of backdrops to judge the glass against. The hub
 // mounts it at /gallery; `pnpm --filter @silas/ui gallery` serves it on its own.
 import { useState, type ReactNode } from 'react'
@@ -19,8 +19,13 @@ import { StaleBadge } from '../components/StaleBadge.tsx'
 import { Stat } from '../components/Stat.tsx'
 import { Toggle } from '../components/Toggle.tsx'
 import { WidgetCompactContext, type WidgetCompact } from '../components/WidgetChrome.tsx'
-import { COMPACT_STATE_TEXT, COMPACT_STATE_TONE, WidgetFrame } from '../components/WidgetFrame.tsx'
-import { ACCENTS, TONES, tokens, type Family } from '../tokens.ts'
+import {
+  COMPACT_STATE_TEXT,
+  COMPACT_STATE_TONE,
+  WidgetFamilyOverride,
+  WidgetFrame,
+} from '../components/WidgetFrame.tsx'
+import { ACCENTS, FAMILIES, TONES, tokens, type Family } from '../tokens.ts'
 import styles from './Gallery.module.css'
 
 const BACKDROPS = {
@@ -71,16 +76,27 @@ export function Gallery() {
         <CompactSamples />
       </div>
 
+      <h2 className={styles.heading}>In the console (the page sets the family)</h2>
+      <div className={styles.row}>
+        <WidgetFamilyOverride value="console">
+          <UsageWidget />
+          <HueWidget />
+          <WhoopWidget />
+        </WidgetFamilyOverride>
+      </div>
+
       <h2 className={styles.heading}>Components</h2>
       <div className={styles.row}>
-        <Components family="glass" />
-        <Components family="panel" />
+        {FAMILIES.map((family) => (
+          <Components key={family} family={family} />
+        ))}
       </div>
 
       <h2 className={styles.heading}>Tokens</h2>
       <div className={styles.row}>
-        <Swatches family="glass" />
-        <Swatches family="panel" />
+        {FAMILIES.map((family) => (
+          <Swatches key={family} family={family} />
+        ))}
       </div>
     </div>
   )
@@ -282,6 +298,12 @@ function WeightWidget() {
   )
 }
 
+const FAMILY_TITLE: Record<Family, string> = {
+  glass: 'Glass family',
+  panel: 'Panel family',
+  console: 'Console family',
+}
+
 function Components({ family }: { family: Family }) {
   const [checked, setChecked] = useState(true)
   const [value, setValue] = useState(40)
@@ -289,7 +311,7 @@ function Components({ family }: { family: Family }) {
   return (
     <WidgetFrame
       family={family}
-      title={family === 'glass' ? 'Glass family' : 'Panel family'}
+      title={FAMILY_TITLE[family]}
       subtitle="Every component, as it looks here"
       width={360}
       lock={{
