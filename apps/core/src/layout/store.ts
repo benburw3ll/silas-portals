@@ -536,18 +536,26 @@ export class LayoutStore {
    * Replaces the glance list whole (ADR-0040): the list itself, checked (a portal once, twelve at
    * most), or a `{ count, views }` body from a hub built before it, read like an old row (its
    * first `count` views, the empty ones and a portal's repeat dropped; a count alone cuts the
-   * saved list). It replaces every entry, a kept or off portal's too: the per-portal route
-   * (`setDesktop`) is the one that can't undo another writer. Answers the saved list in the
-   * `{ count, views }` shape such a hub parses.
+   * shown entries). Such a hub saw only the answer's tiles, so with `known` (the portals on with a
+   * widget) the saved entries it couldn't see, a kept or off portal's, stay: "Let go" still
+   * returns a portal to its glance. A list body replaces every entry. Answers the saved list in
+   * the `{ count, views }` shape such a hub parses.
    */
-  setSlots(patch: unknown, at = new Date()): Promise<Slots> {
+  setSlots(patch: unknown, at = new Date(), known?: readonly string[]): Promise<Slots> {
     return this.#run((tx) => {
       let list: SlotView[]
       if (Array.isArray(patch)) list = check(SlotList, patch)
       else {
         const p = check(OldSlotsPatch, patch)
-        const views = p.views ?? readSlotList(readSync(tx, 'scene.slots'))
-        list = listOf(views.slice(0, p.count ?? views.length))
+        const saved = readSlotList(readSync(tx, 'scene.slots'))
+        const kept = readKept(readSync(tx, 'scene.kept'))
+        const hidden =
+          known === undefined
+            ? []
+            : saved.filter((e) => kept.includes(e.portal) || !known.includes(e.portal))
+        const shown = p.views ?? saved.filter((e) => !hidden.includes(e))
+        // The caller's entries first, so one of a hidden portal's wins over its saved one.
+        list = listOf([...shown.slice(0, p.count ?? shown.length), ...hidden])
       }
       writeSync(tx, 'scene.slots', list, at.toISOString())
       return { count: list.length, views: list }
@@ -627,6 +635,8 @@ export function setScenePart(
   part: ScenePart,
   body: unknown,
   at = new Date(),
+  /** The portals on with a widget, for an old slots body (LayoutStore.setSlots). */
+  known?: readonly string[],
 ): Promise<unknown> {
   switch (part) {
     case 'gate':
@@ -634,7 +644,7 @@ export function setScenePart(
     case 'belt':
       return store.setBelt(body, at)
     case 'slots':
-      return store.setSlots(body, at)
+      return store.setSlots(body, at, known)
     case 'focus':
       return store.setFocus(body, at)
   }

@@ -29,10 +29,11 @@ export async function showScene(config: Config): Promise<Scene> {
  * refuses is refused here too and nothing is saved. Safe with core quit or running: a running
  * core publishes the change within a second.
  */
-export function setScene(config: Config, part: ScenePart, body: unknown): Promise<unknown> {
+export async function setScene(config: Config, part: ScenePart, body: unknown): Promise<unknown> {
+  const portals = await onPortals(config)
   return withDatabase(config, async (db) => {
     try {
-      return await setScenePart(new LayoutStore(db), part, body)
+      return await setScenePart(new LayoutStore(db), part, body, new Date(), portals)
     } catch (err) {
       if (err instanceof LayoutError) throw new CliError(err.message)
       throw err

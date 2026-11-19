@@ -63,7 +63,7 @@ export function layoutRoutes(
     if (!part.success) return c.json({ error: 'not_found' }, 404)
     const body: unknown = await c.req.json().catch(() => null)
     try {
-      const saved = await setScenePart(store, part.data, body)
+      const saved = await setScenePart(store, part.data, body, new Date(), portals())
       publishScene(bus, await store.scene(portals()), new Date())
       return c.json({ [part.data]: saved })
     } catch (err) {

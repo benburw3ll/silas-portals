@@ -135,7 +135,7 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     const answer = async (portal: string, body: unknown) => {
       const res = await put(t, portal, body)
       expect(res.status, JSON.stringify(body)).toBe(200)
-      return (await res.json()) as unknown
+      return await res.json()
     }
     // Glance with no view: the portal's first declared one, added last.
     expect(await answer('example', { show: 'glance' })).toEqual({
@@ -241,6 +241,25 @@ describe('PUT /v1/layout/<portal>/desktop', () => {
     expect(await rows(t.db)).toEqual({ slots: undefined, kept: undefined })
     expect((await put(t, 'example', body, 'PATCH')).status).toBe(200)
     expect((await t.layout.scene(on)).slots.views).toEqual([{ portal: 'example', view: 'today' }])
+  })
+
+  it('keeps a kept portal’s entry through an old slots card’s save, so Let go returns it to a glance', async () => {
+    const t = await app()
+    await put(t, 'example', { show: 'glance', view: 'tally' })
+    await put(t, 'example', { show: 'full' })
+    // Asking again for what is so writes nothing.
+    const before = await rows(t.db)
+    expect((await put(t, 'example', { show: 'full' })).status).toBe(200)
+    expect(await rows(t.db)).toEqual(before)
+    // The card saw no example tile, and saves what it shows.
+    const card = { views: [{ portal: 'example-05', view: 'week' }] }
+    const slots = '/v1/layout/scene/slots'
+    expect((await t.call('PATCH', slots, { token: t.admin, body: card })).status).toBe(200)
+    await t.call('PUT', '/v1/layout/example/kept', { token: t.admin, body: { kept: false } })
+    expect((await t.layout.scene(on)).slots.views).toEqual([
+      { portal: 'example', view: 'tally' },
+      { portal: 'example-05', view: 'week' },
+    ])
   })
 
   it('lets a desktop change and a keep at once each land, in either order', async () => {
