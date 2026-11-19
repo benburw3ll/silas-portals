@@ -8,28 +8,26 @@
 // updates (docs/testing/desktop-checklist.md).
 // It saves a place for one widget, then tidies them all (saving every place), so run it on a dev
 // or test data home.
-// In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead: sceneOk (every
-// scene window a tool window at the bottom, the owner's app keeps the focus, the region set, the
-// focus view owned by the scene and above it, focusOne (two focus requests leave one window
-// inside the ring with its region when the ring's box holds a body, else in the focus rect, clear
-// of the slots, above the scene and below the owner's app; Enter's view takes the keyboard and
-// gives it back; #436: a body measured wider than the ring's box goes to the outside stage with
-// its region cleared, and the hub closes a body and a body closes the hub), no two scene rects
-// overlapping, each inside its work
-// area, the gate monitor unplugged and replugged by code), sceneKept (the same after a core
-// crash), rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused
+// In the layout's scene mode (ADR-0030, #389) it runs the scene's stages instead, on the console
+// (the only desktop, ADR-0039): sceneOk (every scene window a tool window at the bottom, the
+// owner's app keeps the focus, the region set, the focus view owned by the scene and above it,
+// focusOne (two focus requests leave one window in the console's pane, or on the stage when it is
+// wider, with no region, clear of the tiles, above the scene and below the owner's app; Enter's
+// view takes the keyboard and gives it back; a body measured wider than the pane goes to the
+// stage, and the hub closes a body and a body closes the hub), no two scene rects overlapping,
+// each inside its work area, the gate monitor unplugged and replugged by code), sceneKept (the
+// same after a core crash), rendererKilled and scenePageRefused (#395: the renderer ended, and core's answers refused
 // as a bad signature is; each ends in core's page again and the gate opening the hub; an empty
 // belt skips the focus stages), windowsFallback last (the renderer failing twice falls back to
 // the widgets for the run), hubScreen (ADR-0031: the scene's hub at the hub screen's rect with no
-// region, above the scene, below the owner's app, over no slot, the ring at idle; closed on
-// leaving; the tray's hub the plain window) and sceneFallback, reported as coreSwap too (the
+// region, above the scene, below the owner's app, over no tile; closed on leaving; the tray's hub
+// the plain window) and sceneFallback, reported as coreSwap too (the
 // fallback page while core is held, the gate opening no hub then, the page back after and the
-// scene's hub following with core's page). slotOpen (#472): a portal's body under its slot
-// (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot window of its own
-// (slot_card_check). console (#695): the console placed by a stand-in style, its region, a body
-// in its pane, open and close, and the command bar refused without a click (console_check).
-// The scene stages run in the gate's style as placed (#594), reported as `style`: in the door a
-// body opens in the doorway as a rectangle with no region, and the door never grows.
+// scene's hub following with core's page). slotOpen (#472): a tile opens only its own portal's
+// body, in the pane (slot_open_check). slotCard (ADR-0032): the example portal's card in a slot
+// window of its own (slot_card_check). console (#695): the console's region, a body in its pane,
+// open and close, and the command bar refused without a click (console_check). The report's
+// `style` is `console` once the console is placed, whatever style the home has saved.
 // In both modes, finding (#505): the finding hotkey's capture is the gate monitor's work area in
 // size and shows the shell's windows, the box it opens is never in a capture, only the box's save
 // is taken and it carries the capture to core (the self-test's own finding, deleted after) and
@@ -50,7 +48,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetWindow, GetWin
 use crate::config::Config;
 use crate::core_proc::{self, CoreProc};
 use crate::finding::{self, FINDING};
-use crate::layout::scene::{self as geo, SLOT_FRAME, scene_physical};
+use crate::layout::scene::{self as geo, scene_physical};
 use crate::layout::{self, Edge, Monitor, Rect};
 use crate::log::{error, info};
 use crate::scene::{self, SCENE};
@@ -763,18 +761,18 @@ fn scene_checks(app: &AppHandle, user_app: Hwnd, started: Instant) -> Value {
         return json!({ "mode": "scene", "pass": false, "error": why });
     }
     let shown_ms = started.elapsed().as_millis();
-    // The gate's style as placed (#594), read before the fallback stages unplace it.
-    let style = if scene::is_door(app) {
-        "door"
+    // What is placed, read before the fallback stages unplace it: the console, the only desktop.
+    let style = if scene::console(app).is_some() {
+        "console"
     } else {
-        "classic"
+        "none"
     };
     sleep(Duration::from_secs(2));
     let mut snaps = vec![scene_snapshot("after start", app)];
     snaps[0]["userAppKeptFocus"] = json!(focus::foreground() == user_app);
     let served_from_core = ui::served(SCENE) == Some(Served::Core);
 
-    // A focus view, as a click on an orb asks for it: owned by the scene and above it, and the
+    // A focus view, as a click on a row asks for it: owned by the scene and above it, and the
     // same portal again changes nothing, and a portal core doesn't run is refused.
     let widgets: Vec<String> = windows::core(app)
         .and_then(|c| c.plugins().ok())
@@ -1106,8 +1104,8 @@ fn wait_fitted(app: &AppHandle, label: &str) -> bool {
 }
 
 /// focusOne (#392): two focus requests in a row (two portals when there are two) leave one focus
-/// window, inside the ring (or the focus rect), above the scene window, below the owner's app (the test app)
-/// and clear of every slot rect. Then a view Enter asks for while the scene has the keyboard takes
+/// window, in the console's pane (or on the stage when it is wider), with no region, above the
+/// scene window, below the owner's app (the test app) and clear of every tile. Then a view Enter asks for while the scene has the keyboard takes
 /// it, and gives it back to the scene when it closes; the owner's app gets it back after. Leaves
 /// the second view open, as a click opens it.
 fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
@@ -1149,22 +1147,16 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     });
     let above_scene = h != 0 && below(h).contains(&scene_h);
     let below_app = h != 0 && user_app != 0 && below(user_app).contains(&h);
-    // #436: inside the entered ring's box with the ring's region when its box holds a body. In
-    // the door (#594): always in the doorway, a rectangle with no region.
-    let want_ring = scene::holds_a_body(app);
-    let door = scene::is_door(app);
-    let in_ring = scene::ring_box(app, &label).is_some();
-    let ring_ok = scene::placed(app).zip(got).is_some_and(|((m, p), g)| {
-        let region = region::has(h);
-        if want_ring {
-            in_ring && region != door && within(g, scene_physical(&m, &p.entered))
-        } else {
-            !in_ring && !region
-        }
-    });
-    let place = if in_ring { "ring" } else { "stage" };
+    // #695: in the pane, or on the stage for a body wider than the pane; a rectangle either way.
+    let place = scene::place_of(app, &label);
+    let pane_ok = h != 0
+        && !region::has(h)
+        && matches!(
+            place,
+            Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
+        );
 
-    // From the keyboard: the scene has it, Enter on an orb opens a view that takes it, and the
+    // From the keyboard: the scene has it, Enter on a row opens a view that takes it, and the
     // view's close gives it back to the scene.
     let _ = on_main(app, move || focus::force_foreground(scene_h));
     sleep(Duration::from_millis(300));
@@ -1180,7 +1172,7 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         let _ = on_main(app, move || focus::force_foreground(user_app));
         sleep(Duration::from_millis(300));
     }
-    let wide = wide_body(app, first, want_ring);
+    let wide = wide_body(app, first);
     let shared = hub_or_body(app, first);
     // A click's view again, for the stages after this one; it must not take the keyboard.
     let reopened =
@@ -1189,14 +1181,13 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     json!({
         "ok": asked.is_ok() && fitted && one && inside && clear_of_slots && above_scene
             && below_app && app_kept_keys && took_keys && gave_back && reopened && kept
-            && ring_ok && wide["ok"] == true && shared["ok"] == true,
+            && pane_ok && wide["ok"] == true && shared["ok"] == true,
         "portals": [first, second],
         "asked": asked.err().unwrap_or_else(|| "yes".into()),
         "fitted": fitted,
         "focusWindows": open,
-        "place": place,
-        "ringHoldsABody": want_ring,
-        "inRingWithRegion": ring_ok,
+        "place": place.map(scene::FocusPlace::word),
+        "inPaneOrStageWithNoRegion": pane_ok,
         "widestToStage": wide,
         "hubOrBody": shared,
         "insideItsRect": inside,
@@ -1210,41 +1201,40 @@ fn focus_one_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     })
 }
 
-/// widestToStage (#436): a body measured wider than the ring's box, as the ring portal's live view
-/// measures, goes to the outside stage: in the focus rect, its region cleared. A fit as wide as the
-/// live view and its frame (720 px, apps/ui/src/widget/focus.ts) stands in for the page's measure.
-fn wide_body(app: &AppHandle, portal: &str, want_ring: bool) -> Value {
-    if !want_ring {
-        return json!({ "ok": true, "skipped": "the ring's box holds no body: all go to the stage" });
-    }
+/// widestToStage (#695): a body measured wider than the console's pane goes to the stage: in the
+/// stage's rect, with no region. A fit as wide as the live view and its frame (720 px,
+/// apps/ui/src/widget/focus.ts) stands in for the page's measure; a body that measured wider
+/// than the pane by itself is on the stage already.
+fn wide_body(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
-    let was_ring = scene::ring_box(app, &label).is_some();
-    let refit = windows::refit(app, &label, 720.0, 480.0).is_ok();
+    let was_pane = scene::pane_room(app, &label).is_some();
+    let refit = !was_pane || windows::refit(app, &label, 720.0, 480.0).is_ok();
     let t = Instant::now();
-    while scene::ring_box(app, &label).is_some() && t.elapsed() < Duration::from_secs(5) {
+    while scene::pane_room(app, &label).is_some() && t.elapsed() < Duration::from_secs(5) {
         sleep(Duration::from_millis(50));
     }
     sleep(Duration::from_millis(500));
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
     let moved = scene::focus_plugin(app).as_deref() == Some(portal)
-        && scene::ring_box(app, &label).is_none();
+        && scene::place_of(app, &label) == Some(scene::FocusPlace::Stage);
     let no_region = h != 0 && !region::has(h);
     let at_stage = scene::placed(app)
         .zip(rect_of(h))
         .is_some_and(|((m, p), g)| within(g, scene_physical(&m, &p.focus)));
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": opened && was_ring && refit && moved && no_region && at_stage,
-        "openedInRing": opened && was_ring,
+        "ok": opened && refit && moved && no_region && at_stage,
+        "openedInPane": opened && was_pane,
         "movedToStage": moved,
         "regionCleared": no_region,
         "inFocusRect": at_stage,
     })
 }
 
-/// hubOrBody (#436): the hub and a body never share the ring. Entering the hub closes an open
-/// body, and opening a body leaves the hub. Ends with neither open.
+/// hubOrBody (#436): the hub and a body never show together. Entering the hub closes an open
+/// body, and opening a body leaves the hub; the console has no collection to open. Ends with
+/// neither open.
 fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let body = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
@@ -1257,33 +1247,17 @@ fn hub_or_body(app: &AppHandle, portal: &str) -> Value {
     let reopened =
         scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
     let body_left_hub = reopened && !scene::hub_open(app) && app.get_webview_window(HUB).is_none();
-    // #466: the collection closes the body, a body closes the collection, and an entry too.
-    let collection_closed_body = scene::set_collection(app, true).is_ok()
-        && scene::collection_open(app)
-        && scene::focus_plugin(app).is_none()
-        && widget_windows(app).is_empty();
-    let body_closed_collection = scene::request_focus(app, Some(portal), false).is_ok()
-        && wait_fitted(app, &label)
-        && !scene::collection_open(app);
-    let _ = scene::set_collection(app, true);
-    let entry_closed_collection =
-        scene::enter(app, Some("widgets"), false).is_ok() && !scene::collection_open(app);
-    let collection_left_hub = scene::set_collection(app, true).is_ok()
-        && scene::collection_open(app)
-        && !scene::hub_open(app)
-        && app.get_webview_window(HUB).is_none();
-    let _ = scene::set_collection(app, false);
+    // #695: the console has no collection: asking for it opens nothing and leaves the body open.
+    let no_collection = scene::set_collection(app, true).is_ok()
+        && !scene::collection_open(app)
+        && scene::focus_plugin(app).as_deref() == Some(portal);
     scene::leave(app);
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": body && hub_closed_body && body_left_hub && collection_closed_body
-            && body_closed_collection && entry_closed_collection && collection_left_hub,
+        "ok": body && hub_closed_body && body_left_hub && no_collection,
         "hubClosesTheBody": hub_closed_body,
         "bodyLeavesTheHub": body_left_hub,
-        "collectionClosesTheBody": collection_closed_body,
-        "bodyClosesTheCollection": body_closed_collection,
-        "entryClosesTheCollection": entry_closed_collection,
-        "collectionLeavesTheHub": collection_left_hub,
+        "noCollectionInTheConsole": no_collection,
     })
 }
 
@@ -1297,15 +1271,14 @@ fn wait_place(app: &AppHandle, label: &str, place: scene::FocusPlace) -> bool {
     scene::place_of(app, label) == Some(place)
 }
 
-/// portalPage (#468): a body in the ring pops out onto the hub screen through its own
+/// portalPage (#468): a body in the pane pops out onto the hub screen through its own
 /// widget_page (the frame's control), and back (to_place): on the screen the same window, its
 /// page not loaded again (so the body keeps its state), is at the screen's rect with no region,
-/// the only focus window, with the ring at idle; back in the ring it has the ring's region inside the entered
-/// ring (or the stage's rect when the ring holds no body). Then the hub and a page never share
-/// the screen: entering closes the page, and a page opened straight on the screen leaves the hub.
-/// Ends with nothing open.
+/// the only focus window; back, it is in the pane (or on the stage, where a wide body was), with
+/// no region. Then the hub and a page never share the screen: entering closes the page, and a
+/// page opened straight on the screen leaves the hub. Ends with nothing open.
 fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
-    use scene::FocusPlace::{Ring, Screen, Stage};
+    use scene::FocusPlace::{Pane, Screen, Stage};
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
     let opened = scene::request_focus(app, Some(portal), false).is_ok() && wait_fitted(app, &label);
@@ -1325,7 +1298,6 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         .zip(rect_of(h))
         .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
     let no_region = h != 0 && !region::has(h);
-    let idle = ring_idle(app);
     scene::to_place(app, &label, false);
     let back = home.unwrap_or(Stage);
     let returned = wait_place(app, &label, back);
@@ -1334,13 +1306,8 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         && scene::placed(app)
             .zip(rect_of(h2))
             .is_some_and(|((m, p), g)| {
-                if back == Ring {
-                    // The ring's region in the ring; none in the door (#594).
-                    region::has(h2) != scene::is_door(app)
-                        && within(g, scene_physical(&m, &p.entered))
-                } else {
-                    !region::has(h2) && within(g, scene_physical(&m, &p.focus))
-                }
+                let rect = if back == Pane { p.interior } else { p.focus };
+                !region::has(h2) && within(g, scene_physical(&m, &rect))
             });
     // One thing on the screen (ADR-0031, decision 5).
     scene::to_place(app, &label, true);
@@ -1362,7 +1329,7 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         .is_some_and(|((m, p), g)| near(g, scene_physical(&m, &p.screen)));
     let _ = scene::request_focus(app, None, false);
     json!({
-        "ok": opened && on_screen && same_window && one && at_screen && no_region && idle
+        "ok": opened && on_screen && same_window && one && at_screen && no_region
             && returned && back_ok && hub_closed_page && page_left_hub && straight_at_screen,
         "openedIn": home.map(scene::FocusPlace::word),
         "onScreen": on_screen,
@@ -1370,7 +1337,6 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
         "oneFocusWindow": one,
         "atScreenRect": at_screen,
         "noRegion": no_region,
-        "ringIdle": idle,
         "backInPlace": returned && back_ok,
         "hubClosesThePage": hub_closed_page,
         "pageLeavesTheHub": page_left_hub,
@@ -1378,10 +1344,11 @@ fn portal_page_check(app: &AppHandle, portal: &str) -> Value {
     })
 }
 
-/// slotOpen (#472): with the first slot showing `portal` (a stand-in, nothing saved), the portal's
-/// body opens under it: the only focus window, from the slot's body rect's top-left and within it,
-/// rectangular with no region, over no slot's frame; a slot that does not show the portal refuses;
-/// closing leaves no focus window. Ends with nothing open and the slots as the settings say.
+/// slotOpen (#472, #695): with the first tile showing `portal` (a stand-in, nothing saved), its
+/// body opens from the tile in the console's pane (or on the stage when it is wider): the only
+/// focus window, within its place's rect, rectangular with no region, over no tile; a tile that
+/// does not show the portal refuses; closing leaves no focus window. Ends with nothing open and
+/// the tiles as the settings say.
 fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
     let Some((_, plan)) = scene::placed(app) else {
         return json!({ "ok": false, "error": "the scene is not placed" });
@@ -1397,58 +1364,51 @@ fn slot_open_check(app: &AppHandle, portal: &str) -> Value {
         && scene::focus_plugin(app).is_none();
     let opened = scene::open_focus(app, Some(portal), false, false, Some(0)).is_ok()
         && wait_fitted(app, &label);
-    let under = scene::place_of(app, &label) == Some(scene::FocusPlace::Slot(0));
+    let in_pane = matches!(
+        scene::place_of(app, &label),
+        Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
+    );
     let one = widget_windows(app).len() == 1;
     let h = app.get_webview_window(&label).map_or(0, |w| hwnd(&w));
-    let (at_rect, clear) =
-        scene::placed(app)
-            .zip(rect_of(h))
-            .map_or((false, false), |((m, p), g)| {
-                // Capped by the slot's body rect, and placed by its own width from the slot's
-                // left edge (#585).
-                let cap = scene_physical(&m, &p.slot_bodies[0]);
-                let width = f64::from(g.width) / m.scale;
-                let want = scene_physical(
-                    &m,
-                    &geo::slot_body_at(&geo::scene_work(&m), &p.slots[0], width),
-                );
-                let at = (g.x - want.x).abs() <= 1 && (g.y - want.y).abs() <= 1 && within(g, cap);
-                let clear = p.slots.iter().all(|s| {
-                    let f = scene_physical(&m, &s.grown(SLOT_FRAME));
-                    g.x >= f.x + f.width
-                        || f.x >= g.x + g.width
-                        || g.y >= f.y + f.height
-                        || f.y >= g.y + g.height
-                });
-                (at, clear)
-            });
+    let at_rect = scene::focus_rect(app, &label)
+        .zip(rect_of(h))
+        .is_some_and(|(r, g)| within(g, r));
+    let clear = scene::placed(app)
+        .zip(rect_of(h))
+        .is_some_and(|((m, p), g)| {
+            p.slots.iter().all(|s| {
+                let f = scene_physical(&m, s);
+                g.x >= f.x + f.width
+                    || f.x >= g.x + g.width
+                    || g.y >= f.y + f.height
+                    || f.y >= g.y + g.height
+            })
+        });
     let no_region = h != 0 && !region::has(h);
     let _ = scene::request_focus(app, None, false);
     sleep(Duration::from_millis(300));
     let closed = scene::focus_plugin(app).is_none() && widget_windows(app).is_empty();
     scene::show_in_slots(app, None);
     json!({
-        "ok": refused && opened && under && one && at_rect && clear && no_region && closed,
+        "ok": refused && opened && in_pane && one && at_rect && clear && no_region && closed,
         "othersRefused": refused,
         "opened": opened,
-        "underItsSlot": under,
+        "inPaneOrStage": in_pane,
         "oneFocusWindow": one,
-        "atSlotBodyRect": at_rect,
-        "overNoSlot": clear,
+        "withinItsPlace": at_rect,
+        "overNoTile": clear,
         "noRegion": no_region,
         "closed": closed,
     })
 }
 
-/// The console (#695), placed by the self-test's stand-in style whatever the home's setting:
-/// its rectangles inside the work area, the region the strip alone while closed and the body too
+/// The console (#695), whatever style the home has saved: its rectangles inside the work area, the region the strip alone while closed and the body too
 /// while open, a body opening the console and taking the pane's rect with `place=pane` in its
 /// address, closing the console closing that body, and the command bar refused while the owner's
-/// app has the foreground. The home's own style comes back after.
+/// app has the foreground.
 fn console_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
-    scene::use_style(app, Some(geo::GateStyle::Console));
     sleep(Duration::from_millis(300));
     let scene_h = scene_hwnd(app);
     // A point in the middle of a rect, from the scene window's top-left.
@@ -1507,13 +1467,10 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         && app.get_webview_window(crate::bar::BAR).is_none();
 
     let _ = scene::request_focus(app, None, false);
-    scene::use_style(app, None);
-    sleep(Duration::from_millis(300));
-    let restored = scene::console(app).is_none();
     json!({
         "ok": closed_ok && inside && rects["ok"] == true && opened && in_pane && address
             && open_ok && at_pane && no_region && closes && body_closed && reopened
-            && shut_again && bar_refused && restored,
+            && shut_again && bar_refused,
         "closedRegionIsTheStrip": closed_ok,
         "insideWorkArea": inside,
         "rects": rects,
@@ -1526,7 +1483,6 @@ fn console_check(app: &AppHandle, portal: &str) -> Value {
         "closingClosesTheBody": closes && body_closed,
         "opensAndClosesAgain": reopened && shut_again,
         "barRefusedWithoutAClick": bar_refused,
-        "styleRestored": restored,
     })
 }
 
@@ -1549,16 +1505,14 @@ fn wait_kept(app: &AppHandle, portal: &str, open: bool) -> bool {
     done(app)
 }
 
-/// Bodies kept open (#700), in the console placed by the self-test's stand-in style: a portal kept
-/// through core's route opens one window, owned by the scene, with `place=kept` in its address, at
+/// Bodies kept open (#700) beside the console: a portal kept through core's route opens one window, owned by the scene, with `place=kept` in its address, at
 /// most 656 by 632, inside the work area and clear of the console's panel and tiles, with no
 /// region; it has no lock and no drag; its row asks for nothing (no focus view, no second window);
-/// the scene opened again brings it back kept, with a fresh window; let go, it closes; and in
-/// another style none is open. The throwaway home's list is left empty.
+/// the scene opened again brings it back kept, with a fresh window; let go, it closes. The
+/// throwaway home's list is left empty.
 fn kept_check(app: &AppHandle, portal: &str) -> Value {
     let label = format!("{WIDGET_PREFIX}{portal}");
     let _ = scene::request_focus(app, None, false);
-    scene::use_style(app, Some(geo::GateStyle::Console));
     sleep(Duration::from_millis(300));
     let save = |kept: bool| {
         let saved = windows::core(app).is_some_and(|c| c.save_kept(portal, kept).is_ok());
@@ -1622,19 +1576,12 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
             .and_then(|x| x.url().ok())
             .is_some_and(|u| u.as_str().ends_with("place=kept"));
 
-    // Another style: no kept window, the list still saved; back in the console, it opens again.
-    scene::use_style(app, Some(geo::GateStyle::Classic));
-    let away = wait_kept(app, portal, false);
-    scene::use_style(app, Some(geo::GateStyle::Console));
-    let again = wait_kept(app, portal, true);
-
     // Let go: it closes.
     let let_go = save(false) && wait_kept(app, portal, false);
-    scene::use_style(app, None);
     sleep(Duration::from_millis(300));
     json!({
         "ok": opened && address && inside && clear && capped && no_region && no_lock && no_drag
-            && row_quiet && back && away && again && let_go,
+            && row_quiet && back && let_go,
         "opened": opened,
         "addressSaysKept": address,
         "insideWorkArea": inside,
@@ -1644,8 +1591,6 @@ fn kept_check(app: &AppHandle, portal: &str) -> Value {
         "noLockNoDrag": no_lock && no_drag,
         "rowAsksForNothing": row_quiet,
         "backAfterReopen": back,
-        "noneInAnotherStyle": away,
-        "backInTheConsole": again,
         "letGoCloses": let_go,
     })
 }
@@ -1677,8 +1622,8 @@ fn wait_card(app: &AppHandle, open: bool) -> bool {
 /// slotCard (ADR-0032): with the example portal's `tally` card chosen for the first slot through
 /// core's layout API, one slot window opens at the slot's physical rect, above the scene and below
 /// the owner's app, without taking the focus, its page served by core; slot_expand's path opens
-/// the portal's body under that slot; a hide and show keeps the window; clearing the slot closes
-/// it and its token is revoked. Ends with every slot empty and nothing open.
+/// the portal's body in the console's pane (or on the stage when it is wider); a hide and show
+/// keeps the window; clearing the slot closes it and its token is revoked. Ends with every slot empty and nothing open.
 fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value {
     const PORTAL: &str = "example";
     let Some((_, plan)) = scene::placed(app) else {
@@ -1725,11 +1670,13 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
     let kept = h != 0
         && probe::is_visible(h)
         && app.get_webview_window(&label).map_or(0, |w| hwnd(&w)) == h;
-    // slot_expand's path, from the slot window's label: the slot's own portal's body under it.
+    // slot_expand's path, from the slot window's label: the slot's own portal's body, in the pane.
     let expanded = scene::expand_from(app, &label).is_ok()
         && wait_fitted(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
-        && scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}"))
-            == Some(scene::FocusPlace::Slot(0));
+        && matches!(
+            scene::place_of(app, &format!("{WIDGET_PREFIX}{PORTAL}")),
+            Some(scene::FocusPlace::Pane | scene::FocusPlace::Stage)
+        );
     let _ = scene::request_focus(app, None, false);
     // Clearing the slot closes the window, and its token goes with it.
     let cleared = choose_slots(app, &views(false)) && wait_card(app, false);
@@ -1756,7 +1703,7 @@ fn slot_card_check(app: &AppHandle, widgets: &[String], user_app: Hwnd) -> Value
         "noRegion": no_region,
         "hiddenWithTheScene": hidden,
         "keptAfterHideShow": kept,
-        "expandOpensBelow": expanded,
+        "expandOpensInThePane": expanded,
         "closedWhenCleared": gone,
         "tokenRevoked": revoked,
     })
@@ -1806,24 +1753,18 @@ fn scene_rects_check(app: &AppHandle) -> Value {
     let Some((m, plan)) = scene::placed(app) else {
         return json!({ "ok": false, "error": "the scene is not placed" });
     };
-    // The door's zone is the box round the door and its shelf, which runs past the door's right
-    // jamb under the hub screen: the door and the shelf are checked each on its own (#594).
     // The console's zone holds its tiles (#695): the panel is checked on its own, the tiles as
     // the slots below.
-    let mut rects = match (scene::door(app), scene::console(app)) {
-        (Some(d), _) => vec![
-            ("door".to_string(), scene_physical(&m, &plan.gate)),
-            ("shelf".to_string(), scene_physical(&m, &d.parts.shelf)),
-        ],
-        (None, Some(c)) => vec![("console".to_string(), scene_physical(&m, &c.panel))],
-        (None, None) => vec![("zone".to_string(), scene_physical(&m, &plan.zone))],
+    let Some(console) = scene::console(app) else {
+        return json!({ "ok": false, "error": "the console is not placed" });
     };
+    let mut rects = vec![("console".to_string(), scene_physical(&m, &console.panel))];
     rects.push(("focus".into(), scene_physical(&m, &plan.focus)));
     for (i, r) in plan.slots.iter().enumerate() {
         rects.push((format!("slot {i}"), scene_physical(&m, r)));
     }
     let a = m.work;
-    let mut outside: Vec<&str> = rects
+    let outside: Vec<&str> = rects
         .iter()
         .filter(|(_, r)| {
             r.x < a.x
@@ -1846,36 +1787,6 @@ fn scene_rects_check(app: &AppHandle) -> Value {
             }
         }
     }
-    // The orbs' labels (#465) sit in the zone, beside their orbs: inside the work area, and clear
-    // of the focus rect, the slots with their frames, the orbs and each other.
-    let mut others = vec![("focus".to_string(), scene_physical(&m, &plan.focus))];
-    for (i, r) in plan.slots.iter().enumerate() {
-        others.push((
-            format!("slot {i}"),
-            scene_physical(&m, &r.grown(SLOT_FRAME)),
-        ));
-    }
-    for (i, r) in plan.orbs.iter().enumerate() {
-        others.push((format!("orb {i}"), scene_physical(&m, r)));
-    }
-    let labels: Vec<Rect> = plan.labels.iter().map(|l| scene_physical(&m, l)).collect();
-    for (i, (l, p)) in plan.labels.iter().zip(&labels).enumerate() {
-        // scene_physical clamps to the work area: a label cut short by it left the area.
-        let whole = |px: i32, logical: f64| (f64::from(px) - logical * m.scale).abs() <= 1.0;
-        if !whole(p.width, l.width) || !whole(p.height, l.height) {
-            outside.push("a label");
-        }
-        for (other, r) in &others {
-            if meet(p, r) {
-                overlapping.push(format!("label {i} and {other}"));
-            }
-        }
-        for (j, q) in labels.iter().enumerate().skip(i + 1) {
-            if meet(p, q) {
-                overlapping.push(format!("label {i} and label {j}"));
-            }
-        }
-    }
     let window = rect_of(scene_hwnd(app));
     let covers = window.is_some_and(|w| near(w, a));
     json!({
@@ -1885,7 +1796,7 @@ fn scene_rects_check(app: &AppHandle) -> Value {
         "overlapping": overlapping,
         "windowOverWorkArea": covers,
         "focusSide": if plan.focus_right { "right" } else { "above" },
-        "gate": plan.gate.width,
+        "panel": console.panel.width,
     })
 }
 
@@ -1995,34 +1906,10 @@ fn within(a: Rect, b: Rect) -> bool {
         && a.y + a.height <= b.y + b.height + 1
 }
 
-/// Whether the scene window's ring is at idle: a point just inside the entered ring's top, above
-/// the idle gate, is not in the window's region, which it has. True when the cap leaves no such
-/// point (a cap of 1).
-fn ring_idle(app: &AppHandle) -> bool {
-    let Some((m, plan)) = scene::placed(app) else {
-        return false;
-    };
-    if !region::has(scene_hwnd(app)) {
-        return false;
-    }
-    let (entered, gate) = (
-        scene_physical(&m, &plan.entered),
-        scene_physical(&m, &plan.gate),
-    );
-    if entered.height - gate.height < 6 {
-        return true;
-    }
-    let (x, y) = (
-        entered.x + entered.width / 2 - m.work.x,
-        entered.y + 3 - m.work.y,
-    );
-    !region::contains(scene_hwnd(app), x, y)
-}
-
-/// hubScreen (ADR-0031): the gate opens the scene's hub at the hub screen's rect (within a pixel),
-/// rectangular with no region, above the scene window and below the owner's app, which keeps the
-/// focus, over no slot, with the ring at idle; leaving closes it and the ring stays at idle; the
-/// tray's "Open hub" opens the plain hub window, never the scene's.
+/// hubScreen (ADR-0031): the console opens the scene's hub at the hub screen's rect (within a
+/// pixel), rectangular with no region, above the scene window and below the owner's app, which
+/// keeps the focus, over no tile; leaving closes it; the tray's "Open hub" opens the plain hub
+/// window, never the scene's.
 fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
     ui::forget(HUB);
     let entered_ok = scene::enter(app, Some("widgets"), false).is_ok();
@@ -2048,10 +1935,8 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
             w <= 1 || h <= 1
         })
     });
-    let idle_while_open = ring_idle(app);
     scene::leave(app);
     let closed = app.get_webview_window(HUB).is_none() && !scene::hub_open(app);
-    let idle_after = ring_idle(app);
     // The way back: the tray's hub is the plain window, closing the scene's one first.
     let _ = scene::enter(app, Some("widgets"), false);
     let _ = wait_served(HUB, Served::Core);
@@ -2070,7 +1955,7 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
     sleep(Duration::from_millis(500));
     json!({
         "ok": shown && at_screen && no_region && above_scene && below_app && app_kept_keys
-            && clear_of_slots && idle_while_open && closed && idle_after && plain,
+            && clear_of_slots && closed && plain,
         "hubShown": shown,
         "atScreenRect": at_screen,
         "screen": [screen.x, screen.y, screen.width, screen.height],
@@ -2080,15 +1965,13 @@ fn hub_screen_check(app: &AppHandle, user_app: Hwnd) -> Value {
         "belowTestApp": below_app,
         "userAppKeptFocus": app_kept_keys,
         "clearOfSlots": clear_of_slots,
-        "ringIdleWhileOpen": idle_while_open,
         "closedOnLeave": closed,
-        "ringIdleAfter": idle_after,
         "trayOpensPlainHub": plain,
     })
 }
 
 /// hubLeaves (#479): the hub has the activation (the owner clicked into it), then the scene window
-/// is activated, as a click on the gate, an orb or a slot does: the hub window is gone within a
+/// is activated, as a click on the console or a tile does: the hub window is gone within a
 /// second and core holds no hub token. The owner's app gets the activation back after.
 fn hub_leaves_check(app: &AppHandle, user_app: Hwnd) -> Value {
     ui::forget(HUB);
