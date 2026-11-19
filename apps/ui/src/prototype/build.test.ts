@@ -46,7 +46,9 @@ describe('the prototypes', () => {
     expect(files(dist).filter((f) => /prototype|(^|\/)board[.-]/i.test(f))).toEqual([])
     // Nor their code under another name: the board's synthetic portal ids are its marker.
     const code = files(dist).filter((f) => /\.(js|html)$/.test(f))
-    const marked = code.filter((f) => /example-portal-/.test(readFileSync(join(dist, f), 'utf8')))
+    const marked = code.filter((f) =>
+      readFileSync(join(dist, f), 'utf8').includes('example-portal-'),
+    )
     expect(marked).toEqual([])
   })
 })
