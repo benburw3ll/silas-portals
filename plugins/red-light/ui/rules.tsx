@@ -1,14 +1,15 @@
-// The body's bulbs and rules (ADR-0037 decisions 1, 3 and 5; docs/design/v1-screens.md section 8,
-// the switchboard): every bulb the lights portal lists, each in one place. Rules are grouped by
-// goal (the time is the goal's, written once on its head), each bulb on the rail under it with a
-// mark and a word for its state; free colour bulbs are chips by room, and picking one opens the
-// box for that bulb; bulbs that can't show red sit behind one quiet line; an old room rule is one
-// quiet row. Core's owner actions are called only from click handlers here, never on mount or
-// from an effect (condition 3). Every name is rendered as text.
+// The body's bulbs and rules (ADR-0037 decisions 1, 3 and 5; docs/design/v1-screens.md section 8;
+// the console's Red Light pane, #701): the alarm's rule as three chips, then the rules as a table,
+// one row per bulb's rule (its goal, when, the bulb and room, its state as a chip, and its
+// controls), then every colour bulb by room as a small lamp: lit red while red, a violet edge
+// with a rule, plain when free, and picking a free one opens the box for it; bulbs that can't show
+// red sit behind one quiet line; an old room rule is one quiet row. Core's owner actions are
+// called only from click handlers here, never on mount or from an effect (condition 3). Every
+// name is rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Button, useWidgetPage } from '@silas/ui'
-import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
 import { duration, elapsedMinutes } from '../line.ts'
@@ -128,22 +129,38 @@ export const quiet: CSSProperties = {
   fontSize: 12,
   color: 'var(--wb-text-secondary)',
 }
-/** A free bulb's chip: outlined, round, with the small bulb mark. */
-const chip: CSSProperties = {
-  background: 'transparent',
-  borderRadius: 999,
-  padding: '3px 10px',
-  fontSize: 12,
-  fontWeight: 500,
-  minHeight: 28,
-}
-/** A bulb's row in the ledger: mark, name, room, state word, Delete; one 32 px line. */
-const ledgerRow: CSSProperties = {
+/** A rule's table row: goal, when, bulb and room, state, Delete; wide on one line, else two. */
+const tableRow = (wide: boolean): CSSProperties => ({
   display: 'grid',
-  gridTemplateColumns: '14px minmax(0, 1fr) auto auto auto',
+  gridTemplateColumns: wide
+    ? 'minmax(0, 1fr) auto minmax(0, 1.3fr) auto auto'
+    : 'minmax(0, 1fr) auto auto',
+  gridTemplateAreas: wide ? '"goal when bulb chip del"' : '"goal when when" "bulb chip del"',
   alignItems: 'center',
-  gap: 8,
+  columnGap: 10,
+  rowGap: 2,
   minHeight: 32,
+})
+/** A plain chip: the alarm's rule, and a rule's state word. */
+const plainChip: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  minHeight: 22,
+  padding: '0 8px',
+  borderRadius: 5,
+  border: '1px solid var(--wb-control-border)',
+  fontSize: 12,
+  color: 'var(--wb-text-secondary)',
+  minWidth: 0,
+}
+/** The room's name over its lamps, or beside them when wide. */
+const cap: CSSProperties = {
+  color: 'var(--wb-text-muted)',
+  fontSize: 10.5,
+  fontWeight: 600,
+  letterSpacing: '0.09em',
+  textTransform: 'uppercase',
 }
 /**
  * Delete shows on hover and keyboard focus, and always where there is no hover. A style element
@@ -220,10 +237,11 @@ const STATE_WORD: Record<BulbState, string> = {
   blocked: 'Won’t turn red',
 }
 
-/** A bulb's mark: its shape says its state, beside the word, never colour alone. */
+/** A bulb's mark: its shape says its state, beside the word, never colour alone. Armed is the
+ * rule's violet, never green or amber: nothing waits on the owner. */
 function Mark({ state }: { state: BulbState | 'free' | 'none' }) {
   const look: Record<typeof state, CSSProperties> = {
-    armed: { border: '2px solid var(--wb-tone-warn)' },
+    armed: { border: '2px solid var(--wb-tone-info)' },
     red: {
       background: 'var(--wb-tone-bad)',
       boxShadow: '0 0 8px var(--wb-tone-bad)',
@@ -298,7 +316,7 @@ function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: ()
     <span
       data-back=""
       {...(ring ? { 'data-rl-back': '' } : {})}
-      style={{ ...line, gap: 4, paddingLeft: 22 }}
+      style={{ ...line, gap: 4, paddingLeft: 0 }}
     >
       <span style={muted}>{backWords(row.back)}</span>
       {!open && (
@@ -343,24 +361,71 @@ function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: ()
   )
 }
 
-/** One bulb on its goal's rail: mark, name, room, state word, and Delete asking once more. */
-function BulbRow({
+/** The colour a state chip's word takes: red only for red, amber only for what waits on the owner. */
+const CHIP_TONE: Record<BulbState, string> = {
+  armed: 'var(--wb-text-secondary)',
+  red: 'var(--wb-tone-bad)',
+  off: 'var(--wb-text-muted)',
+  unreachable: 'var(--wb-tone-warn)',
+  blocked: 'var(--wb-tone-warn)',
+}
+
+/** A rule's state as a chip: its mark and its word, with how long while red. */
+function StateChip({ state, redFor }: { state: BulbState; redFor: string | null }) {
+  const tone = CHIP_TONE[state]
+  return (
+    <span
+      data-chip={state}
+      style={{
+        ...plainChip,
+        gridArea: 'chip',
+        whiteSpace: 'nowrap',
+        fontSize: 11,
+        fontWeight: 600,
+        color: tone,
+        borderColor: `color-mix(in srgb, ${tone} 40%, transparent)`,
+        background:
+          state === 'red' ? 'color-mix(in srgb, var(--wb-tone-bad) 10%, transparent)' : undefined,
+      }}
+    >
+      <Mark state={state} />
+      {STATE_WORD[state]}
+      {state === 'red' && redFor !== null && ` · ${redFor}`}
+    </span>
+  )
+}
+
+/**
+ * One rule in the table (a bulb's rule, ADR-0037): its goal, when ("by 10:00 today"), the bulb and
+ * its room, its state as a chip and Delete asking once more; under it the come-back time with Back
+ * after, and Change time, which moves every bulb of the goal (`nudges.setTime`, as before).
+ */
+function RuleRow({
+  n,
   row,
+  day,
   redFor,
   others,
   ring,
+  wide,
   changed,
 }: {
+  n: RuleNudge
   row: Row
+  day: string
   redFor: string | null
   others: number
   /** In the gate's disc: the come-back line shows on hover and focus only. */
   ring: boolean
+  wide: boolean
   changed: () => void
 }) {
   const [asking, setAsking] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [time, setTime] = useState(n.time ?? '')
   const { error, run } = useOwnerAction(changed)
   const red = row.state === 'red'
+  const bulbs = others + 1
   return (
     <li
       data-bulb-rule={row.state}
@@ -368,41 +433,37 @@ function BulbRow({
       style={{
         display: 'grid',
         gap: 2,
-        padding: '0 4px',
-        borderRadius: 6,
-        background: red ? 'color-mix(in srgb, var(--wb-tone-bad) 14%, transparent)' : undefined,
+        padding: '6px 8px',
+        borderTop: '1px solid var(--wb-control-border)',
+        background: red ? 'color-mix(in srgb, var(--wb-tone-bad) 8%, transparent)' : undefined,
       }}
     >
-      <span style={ledgerRow}>
-        <Mark state={row.state} />
+      <span style={tableRow(wide)}>
         <span
-          title={row.label}
+          title={n.goal}
           style={{
             ...ellipsis,
+            gridArea: 'goal',
             fontSize: 13,
             fontWeight: row.state === 'off' ? 400 : 600,
             color: row.state === 'off' ? 'var(--wb-text-muted)' : undefined,
           }}
         >
+          {n.goal}
+        </span>
+        <span style={{ ...text, gridArea: 'when', whiteSpace: 'nowrap' }}>
+          by{' '}
+          <span style={{ fontFamily: 'var(--wb-font-number)', color: 'var(--wb-text)' }}>
+            {n.time ?? '--'}
+          </span>
+          {day !== '' && ` ${day}`}
+        </span>
+        <span title={row.label} style={{ ...text, ...ellipsis, gridArea: 'bulb' }}>
           {row.label}
+          {row.room !== null && ` · ${row.room}`}
         </span>
-        <span style={{ ...text, ...ellipsis, maxWidth: 90 }}>{row.room ?? ''}</span>
-        <span
-          style={{
-            ...text,
-            whiteSpace: 'nowrap',
-            color:
-              row.state === 'unreachable' || row.state === 'blocked'
-                ? 'var(--wb-tone-warn)'
-                : red
-                  ? 'var(--wb-text)'
-                  : undefined,
-          }}
-        >
-          {STATE_WORD[row.state]}
-          {red && redFor !== null && ` · ${redFor}`}
-        </span>
-        <span>
+        <StateChip state={row.state} redFor={redFor} />
+        <span style={{ gridArea: 'del' }}>
           {!asking && (
             <Button
               data-rl-del=""
@@ -417,70 +478,13 @@ function BulbRow({
           )}
         </span>
       </span>
-      {!asking && <BackLine row={row} ring={ring} changed={changed} />}
-      {asking && (
-        <span style={line}>
-          <span style={text}>
-            Delete this bulb’s rule?
-            {red &&
-              others > 0 &&
-              ` Its goal’s other ${others === 1 ? 'light goes' : 'lights go'} back for today too.`}
-          </span>
-          <Button
-            onClick={() => {
-              run('nudges.clearLight', { light: row.light }, () => {
-                setAsking(false)
-              })
-            }}
-          >
-            Yes, delete
-          </Button>
-          <Button
-            autoFocus
-            onClick={() => {
-              setAsking(false)
-            }}
-          >
-            Keep it
-          </Button>
-        </span>
-      )}
-      <Alert error={error} />
-    </li>
-  )
-}
-
-/** A goal's head: name, how many bulbs, its time once with today or tomorrow, Change time. */
-function GoalHead({
-  n,
-  bulbs,
-  day,
-  changed,
-}: {
-  n: RuleNudge
-  bulbs: number
-  day: string
-  changed: () => void
-}) {
-  const [editing, setEditing] = useState(false)
-  const [time, setTime] = useState(n.time ?? '')
-  const { error, run } = useOwnerAction(changed)
-  return (
-    <div style={{ display: 'grid', gap: 4 }}>
-      <span style={{ ...line, flexWrap: 'nowrap', minHeight: 30 }}>
-        <Mark state="free" />
-        <span title={n.goal} style={{ ...ellipsis, fontWeight: 600, fontSize: 13 }}>
-          {n.goal}
-        </span>
-        <span style={{ ...text, whiteSpace: 'nowrap' }}>
-          {bulbs} {bulbs === 1 ? 'bulb' : 'bulbs'}
-        </span>
-        <span style={{ marginLeft: 'auto', ...line, flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
-          <strong style={{ fontSize: 13 }}>by {n.time ?? '--'}</strong>
-          {day !== '' && <span style={text}>{day}</span>}
+      {!asking && (
+        <span style={{ ...line, gap: 4 }}>
+          <BackLine row={row} ring={ring} changed={changed} />
           {!editing && (
             <Button
               style={quiet}
+              aria-label={`Change time for ${n.goal}`}
               onClick={() => {
                 setTime(n.time ?? '')
                 setEditing(true)
@@ -490,7 +494,7 @@ function GoalHead({
             </Button>
           )}
         </span>
-      </span>
+      )}
       {editing && (
         <span style={line}>
           <input
@@ -521,8 +525,35 @@ function GoalHead({
           </Button>
         </span>
       )}
+      {asking && (
+        <span style={line}>
+          <span style={text}>
+            Delete this bulb’s rule?
+            {red &&
+              others > 0 &&
+              ` Its goal’s other ${others === 1 ? 'light goes' : 'lights go'} back for today too.`}
+          </span>
+          <Button
+            onClick={() => {
+              run('nudges.clearLight', { light: row.light }, () => {
+                setAsking(false)
+              })
+            }}
+          >
+            Yes, delete
+          </Button>
+          <Button
+            autoFocus
+            onClick={() => {
+              setAsking(false)
+            }}
+          >
+            Keep it
+          </Button>
+        </span>
+      )}
       <Alert error={error} />
-    </div>
+    </li>
   )
 }
 
@@ -735,12 +766,81 @@ const dayOf = (iso: string | null, now: Date, timeZone: string | undefined) => {
 
 const FILTER_FROM = 17
 
+/** A colour bulb's lamp: lit red while red, a violet edge with a rule, plain when free. */
+type LampState = 'red' | 'rule' | 'free'
+
+/** The lamp's look: the lens is the small bar at its left, as in the console's Red Light pane. */
+function lampLook(state: LampState): { tile: CSSProperties; lens: CSSProperties } {
+  const tile: CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 40,
+    minWidth: 0,
+    padding: '0 10px',
+    borderRadius: 6,
+    border: '1px solid var(--wb-control-border)',
+    background: 'transparent',
+    textAlign: 'left',
+    whiteSpace: 'nowrap',
+    boxSizing: 'border-box',
+  }
+  const lens: CSSProperties = {
+    width: 6,
+    height: 20,
+    borderRadius: 2,
+    flex: 'none',
+    background: 'var(--wb-track)',
+  }
+  if (state === 'red') {
+    return {
+      tile: {
+        ...tile,
+        borderColor: 'color-mix(in srgb, var(--wb-tone-bad) 46%, transparent)',
+        background: 'color-mix(in srgb, var(--wb-tone-bad) 8%, transparent)',
+      },
+      lens: { ...lens, background: 'var(--wb-tone-bad)', boxShadow: '0 0 10px var(--wb-tone-bad)' },
+    }
+  }
+  if (state === 'rule') {
+    return {
+      tile: { ...tile, borderColor: 'color-mix(in srgb, var(--wb-tone-info) 45%, transparent)' },
+      lens: { ...lens, background: 'var(--wb-tone-info)' },
+    }
+  }
+  return { tile, lens }
+}
+
+/** A lamp's two lines: the bulb's name, and its rule ("Goal A · 10:00", "Goal A · red") or "Free". */
+function LampText({ label, sub, red }: { label: string; sub: string; red: boolean }) {
+  return (
+    <span style={{ display: 'grid', minWidth: 0 }}>
+      <span style={{ ...ellipsis, fontSize: 12.5, fontWeight: 500, color: 'var(--wb-text)' }}>
+        {label}
+      </span>
+      <span
+        style={{
+          ...ellipsis,
+          fontFamily: 'var(--wb-font-number)',
+          fontSize: 10,
+          letterSpacing: '0.05em',
+          textTransform: 'uppercase',
+          color: red ? 'var(--wb-tone-bad)' : 'var(--wb-text-muted)',
+        }}
+      >
+        {sub}
+      </span>
+    </span>
+  )
+}
+
 export function Rules({
   nudges,
   lock = null,
   changed,
   refreshKey,
   redSince,
+  focus,
   now,
   timeZone,
   wide,
@@ -752,12 +852,15 @@ export function Rules({
   /** Changes when Red Light's score is read again (on `red-light.updated`), to read the bulbs. */
   refreshKey: string
   redSince: string | null
+  /** The goal the alarm names (its nudge), whose rule shows as three chips under it; or none. */
+  focus: string | null
   now: Date
   timeZone: string | undefined
+  /** The body is wide (the console's pane, the hub page): the table on one line a rule. */
   wide: boolean
 }) {
   const [round, setRound] = useState(0)
-  // In the gate's disc (the focus view offers the page): rows stay 32 px (section 8).
+  // In the gate's disc (the focus view offers the page): the come-back line on hover only.
   const { page, popOut } = useWidgetPage()
   const ring = !page && popOut !== undefined
   const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
@@ -805,18 +908,29 @@ export function Rules({
     )
   const ruled = groups.reduce((sum, g) => sum + g.rows.length, 0)
 
-  const colour = lights.filter((l) => l.kind === 'color')
-  const dull = lights.filter((l) => l.kind !== 'color')
-  const needle = filter.trim().toLowerCase()
-  const free = colour.filter(
-    (l) =>
-      !ruleOf.has(l.id) &&
-      (needle === '' || `${l.label} ${l.room ?? ''}`.toLowerCase().includes(needle)),
-  )
-  const roomsOfFree = [...new Set(free.map((l) => l.room))].sort((a, b) =>
-    a === null ? 1 : b === null ? -1 : a.localeCompare(b),
-  )
-  const pickedBulb = picked === null ? undefined : free.find((l) => l.id === picked)
+  // The alarm's rule, drawn from the rule itself: the goal, its deadline, the bulbs it holds.
+  const focused = focus === null ? undefined : goals.find((n) => n.name === focus)
+  const chips =
+    focused === undefined ? null : (
+      <p data-rule-chips="" aria-label="Its rule" style={{ ...line, margin: 0 }}>
+        <span style={{ ...plainChip, ...ellipsis, color: 'var(--wb-text)' }}>{focused.goal}</span>
+        <span style={{ ...plainChip, whiteSpace: 'nowrap' }}>
+          by{' '}
+          <span style={{ fontFamily: 'var(--wb-font-number)', color: 'var(--wb-text)' }}>
+            {focused.time ?? '--'}
+          </span>
+        </span>
+        {focused.lights.map((id) => {
+          const l = byId.get(id)
+          return (
+            <span key={id} style={{ ...plainChip, ...ellipsis }}>
+              {l?.label ?? `Light ${id}`}
+              {l?.room != null && ` · ${l.room}`}
+            </span>
+          )
+        })}
+      </p>
+    )
 
   const rulesPart = (
     <section aria-label="Rules" data-rules="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
@@ -829,36 +943,34 @@ export function Rules({
       {groups.length === 0 && (
         <p style={muted}>No bulb has a rule yet: pick a free bulb to make one.</p>
       )}
-      {groups.map((g) => (
-        <div key={g.n.name} data-goal-rules="" style={{ display: 'grid', gap: 4 }}>
-          <GoalHead
-            n={g.n}
-            bulbs={g.rows.length}
-            day={dayOf(g.n.nextStart, now, timeZone)}
-            changed={reload}
-          />
-          <ul
-            style={{
-              ...list,
-              gap: 2,
-              borderLeft: '1px solid var(--wb-control-border)',
-              paddingLeft: 8,
-              marginLeft: 4,
-            }}
-          >
-            {g.rows.map((r) => (
-              <BulbRow
+      {groups.length > 0 && (
+        <ul
+          data-table=""
+          style={{
+            ...list,
+            gap: 0,
+            border: '1px solid var(--wb-control-border)',
+            borderRadius: 8,
+            overflow: 'hidden',
+          }}
+        >
+          {groups.flatMap((g) =>
+            g.rows.map((r) => (
+              <RuleRow
                 key={r.light}
+                n={g.n}
                 row={r}
+                day={dayOf(g.n.nextStart, now, timeZone)}
                 redFor={redMinutes}
                 others={g.rows.length - 1}
                 ring={ring}
+                wide={wide}
                 changed={reload}
               />
-            ))}
-          </ul>
-        </div>
-      ))}
+            )),
+          )}
+        </ul>
+      )}
       {roomRules.map((n) => (
         <RoomRuleRow
           key={n.name}
@@ -874,15 +986,66 @@ export function Rules({
     </section>
   )
 
-  let freeBody: ReactNode
+  const colour = lights.filter((l) => l.kind === 'color')
+  const dull = lights.filter((l) => l.kind !== 'color')
+  const needle = filter.trim().toLowerCase()
+  const shown = colour.filter(
+    (l) => needle === '' || `${l.label} ${l.room ?? ''}`.toLowerCase().includes(needle),
+  )
+  const free = colour.filter((l) => !ruleOf.has(l.id))
+  const roomsShown = [...new Set(shown.map((l) => l.room))].sort((a, b) =>
+    a === null ? 1 : b === null ? -1 : a.localeCompare(b),
+  )
+  const pickedBulb = picked === null ? undefined : free.find((l) => l.id === picked)
+
+  const lamp = (l: Light) => {
+    const rule = ruleOf.get(l.id)
+    const state: LampState = l.locked ? 'red' : rule !== undefined ? 'rule' : 'free'
+    const look = lampLook(state)
+    const sub =
+      rule === undefined
+        ? state === 'red'
+          ? 'Red'
+          : 'Free'
+        : `${rule.goal} · ${state === 'red' ? 'red' : (rule.time ?? '--')}`
+    if (rule !== undefined || state === 'red') {
+      return (
+        <span key={l.id} data-lamp={state} style={look.tile}>
+          <span aria-hidden style={look.lens} />
+          <LampText label={l.label} sub={sub} red={state === 'red'} />
+        </span>
+      )
+    }
+    return (
+      <Button
+        key={l.id}
+        data-lamp="free"
+        aria-label={l.label}
+        aria-pressed={picked === l.id}
+        style={
+          picked === l.id
+            ? { ...look.tile, borderColor: 'var(--wb-text-secondary)', fontWeight: 400 }
+            : { ...look.tile, fontWeight: 400 }
+        }
+        onClick={() => {
+          setPicked(picked === l.id ? null : l.id)
+        }}
+      >
+        <span aria-hidden style={look.lens} />
+        <LampText label={l.label} sub={sub} red={false} />
+      </Button>
+    )
+  }
+
+  let lampsBody: ReactNode
   if (bulbs === 'none') {
-    freeBody = <p style={muted}>The lights app can't list its bulbs yet.</p>
+    lampsBody = <p style={muted}>The lights app can't list its bulbs yet.</p>
   } else if (bulbs === null) {
-    freeBody = null
+    lampsBody = null
   } else if (lights.length === 0) {
-    freeBody = <p style={muted}>No bulbs yet.</p>
+    lampsBody = <p style={muted}>No bulbs yet.</p>
   } else {
-    freeBody = (
+    lampsBody = (
       <>
         {lights.length >= FILTER_FROM && (
           <input
@@ -896,47 +1059,44 @@ export function Rules({
             }}
           />
         )}
-        {free.length === 0 && <p style={muted}>Every colour bulb has a rule.</p>}
+        {colour.length > 0 && free.length === 0 && (
+          <p style={muted}>Every colour bulb has a rule.</p>
+        )}
         <div
           style={{
             display: 'grid',
-            gap: 8,
-            gridTemplateColumns: wide ? 'repeat(auto-fill, minmax(196px, 1fr))' : '1fr',
+            gridTemplateColumns: wide ? '92px minmax(0, 1fr)' : 'minmax(0, 1fr)',
+            gap: wide ? '8px 0' : 4,
+            alignItems: 'start',
           }}
         >
-          {roomsOfFree.map((room) => (
-            <div key={room ?? ''} data-room={room ?? ''} style={{ display: 'grid', gap: 4 }}>
-              <span style={text}>{room ?? 'No room'}</span>
-              <span style={line}>
-                {free
-                  .filter((l) => l.room === room)
-                  .map((l) => (
-                    <Button
-                      key={l.id}
-                      aria-pressed={picked === l.id}
-                      style={
-                        picked === l.id ? { ...chip, borderColor: 'var(--wb-tone-warn)' } : chip
-                      }
-                      onClick={() => {
-                        setPicked(picked === l.id ? null : l.id)
-                      }}
-                    >
-                      <Mark state="free" />
-                      {l.label}
-                    </Button>
-                  ))}
+          {roomsShown.map((room) => (
+            <div key={room ?? ''} data-room={room ?? ''} style={{ display: 'contents' }}>
+              <span style={{ ...cap, ...ellipsis, paddingTop: wide ? 13 : 6 }}>
+                {room ?? 'No room'}
               </span>
-              {pickedBulb?.room === room && (
-                <RuleBox
-                  bulb={pickedBulb}
-                  goals={goals}
-                  asks={lock?.why === 'ask'}
-                  close={() => {
-                    setPicked(null)
+              <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))',
+                    gap: 6,
                   }}
-                  changed={reload}
-                />
-              )}
+                >
+                  {shown.filter((l) => l.room === room).map(lamp)}
+                </div>
+                {pickedBulb?.room === room && (
+                  <RuleBox
+                    bulb={pickedBulb}
+                    goals={goals}
+                    asks={lock?.why === 'ask'}
+                    close={() => {
+                      setPicked(null)
+                    }}
+                    changed={reload}
+                  />
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -970,28 +1130,28 @@ export function Rules({
       </>
     )
   }
-  const freePart = (
-    <section aria-label="Free bulbs" data-free="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
-      <h3 style={heading}>
-        Free bulbs{' '}
-        <span style={muted}>{bulbs === null || bulbs === 'none' ? '' : free.length}</span>
+  const counted = bulbs === null || bulbs === 'none' ? null : colour.length
+  const lampsPart = (
+    <section aria-label="Bulbs" data-lamps="" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+      <h3 style={{ ...heading, ...line, justifyContent: 'space-between' }}>
+        <span>
+          Bulbs <span style={muted}>{counted ?? ''}</span>
+        </span>
+        {counted !== null && counted > 0 && (
+          <span style={{ ...muted, fontWeight: 400 }}>
+            {counted - free.length} with a rule · {free.length} free
+          </span>
+        )}
       </h3>
-      {freeBody}
+      {lampsBody}
     </section>
   )
-  return wide ? (
-    <div
-      style={{ display: 'grid', gridTemplateColumns: '46fr 54fr', gap: 24, alignItems: 'start' }}
-    >
+  return (
+    <>
       <style>{HOVER_CSS}</style>
+      {chips}
       {rulesPart}
-      {freePart}
-    </div>
-  ) : (
-    <Fragment>
-      <style>{HOVER_CSS}</style>
-      {rulesPart}
-      {freePart}
-    </Fragment>
+      {lampsPart}
+    </>
   )
 }
