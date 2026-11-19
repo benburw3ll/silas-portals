@@ -4,7 +4,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { COMPACT_STATE_TEXT } from '../../../packages/sdk/src/glance.ts'
 import { EXAMPLE_PICTURE } from '../../../plugins/example/server/glance.ts'
 import { expect, test } from './fixtures.ts'
 
@@ -67,8 +66,8 @@ async function ownCore(
   }
 }
 
-// The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the belt stays
-// bounded, the collection lists them all, and a chosen slot survives a restart.
+// The dev home's ten portals, then twenty with ten synthetic stand-ins (#395): the console's
+// rail lists them all, and a chosen slot survives a restart.
 for (const [synthetic, portal] of [
   [0, 'example'],
   [10, 'example-05'],
@@ -96,34 +95,12 @@ for (const [synthetic, portal] of [
     await page.addInitScript((b) => {
       ;(window as { __WB__?: unknown }).__WB__ = Object.freeze(b)
     }, boot)
-    const rects = [0, 1, 2].map((i) => ({ x: 24 + i * 380, y: 24, width: 356, height: 120 }))
     const scene = async () => {
+      // Outside the app there is no shell: the console (the only desktop, ADR-0039) places
+      // itself, its glance tiles above its strip.
       await page.goto(`${boot.coreUrl}/scene.html`)
-      // The belt stays within its limit (six by default), with ten portals or twenty.
-      await expect(page.locator('button[aria-pressed]')).toHaveCount(6)
       const slot = page.locator('[data-slot="1"]')
-      // Outside the app there is no shell: the test hands the page its rects as the shell does,
-      // again until the page is listening.
-      await expect(async () => {
-        await page.evaluate((detail) => {
-          const gate = { x: 0, y: 200, width: 620, height: 620 }
-          const all = {
-            gate,
-            entered: gate,
-            orbs: Array.from({ length: 6 }, (_, i) => ({
-              x: 20 + i * 80,
-              y: 120,
-              width: 72,
-              height: 72,
-            })),
-            slots: detail,
-            focusOpen: null,
-            hubOpen: false,
-          }
-          window.dispatchEvent(new CustomEvent('wb:scene', { detail: all }))
-        }, rects)
-        await expect(slot).toBeVisible({ timeout: 500 })
-      }).toPass({ timeout: 15_000 })
+      await expect(slot).toBeVisible({ timeout: 15_000 })
       return slot
     }
     try {
@@ -142,11 +119,11 @@ for (const [synthetic, portal] of [
       let first = await scene()
       await expect(first).toContainText('Polish the Zorbulon')
       await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
-      // The collection lists every portal.
+      // The console's rail lists every portal, never cut to the old belt's limit.
       if (synthetic > 0) {
-        await page.keyboard.press('/')
-        const all = page.getByRole('region', { name: 'All portals' })
-        await expect(all.getByRole('button', { name: /^Example/ })).toHaveCount(synthetic + 1)
+        await page.getByRole('button', { name: 'Open the console' }).click()
+        const rail = page.getByRole('navigation', { name: 'Portals' })
+        await expect(rail.getByRole('button', { name: /^Example/ })).toHaveCount(synthetic + 1)
       }
 
       await core.stop()
@@ -325,357 +302,6 @@ test('a widget window runs its plugin’s UI: an action, then its live event', a
   await widget.getByRole('button', { name: 'Echo' }).click()
   await expect(widget).toContainText('smoke smoke')
   await expect(widget.getByRole('region', { name: 'Last echo' })).toContainText('11')
-})
-
-test('a compact widget grows on hover under the same line and folds back on leave', async ({
-  page,
-}) => {
-  await page.goto('/widget.html#/example')
-  // The pointer starts away from the widget: on a Linux runner it can sit at the page's top left,
-  // over the widget, and open it before the first look.
-  await page.mouse.move(1000, 600)
-  const widget = page.getByRole('region', { name: 'Example' })
-  const line = widget.locator('[data-wb-compact]')
-  const body = widget.getByLabel('Text to echo')
-  await expect(line).toContainText('Example')
-  await expect(body).toBeHidden()
-  const shots = process.env.SILAS_E2E_SHOTS
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/295-a1-compact.png` })
-  const before = await line.boundingBox()
-
-  await widget.hover()
-  await expect(body).toBeVisible({ timeout: 1000 })
-  // The line is the same element, where it was: nothing under the mouse moves.
-  expect(await line.boundingBox()).toEqual(before)
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/295-a1-expanded.png` })
-
-  // Away from #root, which is only as big as the widget at the page's top left.
-  await page.mouse.move(1000, 600)
-  await expect(body).toBeHidden({ timeout: 1500 })
-})
-
-test('the scene page draws the gate and the orbs, and follows the belt the hub equips', async ({
-  page,
-  context,
-}) => {
-  await page.goto('/scene.html')
-  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
-  // Exactly the orb's name: once the collection is open, its tile is a button named
-  // "Example, Equipped" that a /^Example/ pattern would match as well.
-  const orb = page.getByRole('button', { name: 'Example', exact: true, pressed: false })
-  await expect(orb).toBeVisible()
-  // The entry control is the first stop for the keyboard.
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Open the hub' })).toBeFocused()
-
-  // The orbs, their state rings and their words draw above every art layer (#435): each orb
-  // stacks over the gate, and at the middle of each word the topmost element is that word, in
-  // the orb's label rect (#465).
-  const stacking = await page.evaluate(() => {
-    const z = (el: Element | null) => (el === null ? NaN : Number(getComputedStyle(el).zIndex) || 0)
-    const gate = document.querySelector('section[aria-label="The gate"]')
-    return [...document.querySelectorAll<HTMLElement>('button[aria-pressed]')].map((button) => {
-      const wrap = button.parentElement
-      const word = document.querySelector(`[data-label="${button.dataset.portal ?? ''}"]`)
-      const r = word?.getBoundingClientRect()
-      const top =
-        r === undefined ? null : document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
-      return {
-        name: button.getAttribute('aria-label'),
-        above: z(wrap) > z(gate) && z(word) > z(gate),
-        wordOnTop: word !== null && top !== null && word.contains(top),
-      }
-    })
-  })
-  expect(stacking.length).toBeGreaterThan(0)
-  for (const s of stacking)
-    expect(s, String(s.name)).toMatchObject({ above: true, wordOnTop: true })
-
-  // Unequipped in the hub: the scene follows on core.sceneChanged, and a reload keeps it.
-  // A second window with the same boot the fixture gave this one.
-  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
-  const hub = await context.newPage()
-  await hub.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = b
-  }, boot)
-  await hub.goto('/hub.html#/desktop')
-  // The belt editor (#596): the orb is unequipped from the keyboard.
-  await hub.getByRole('button', { name: /^Example, place \d+ of/ }).press('Delete')
-  await expect(orb).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
-  await expect(orb).toHaveCount(0)
-  await page.keyboard.press('/')
-  const collection = page.getByRole('region', { name: 'All portals' })
-  await expect(collection.getByRole('button', { name: /^Example/ })).toBeVisible()
-  await expect(collection.getByRole('button', { name: /^Example/ })).not.toContainText('Equipped')
-
-  // Equipped again: back on the belt.
-  await hub.getByRole('button', { name: 'Equip Example' }).click()
-  await expect(orb).toBeVisible()
-  await expect(collection.getByRole('button', { name: /^Example/ })).toContainText('Equipped')
-
-  // Rects sent as the shell sends them place the scene, in a browser too: two orb rects, two orbs.
-  await page.evaluate(() => {
-    const box = (x: number, y: number, size: number) => ({ x, y, width: size, height: size })
-    const detail = {
-      gate: box(100, 200, 400),
-      entered: box(100, 200, 440),
-      orbs: [box(20, 120, 72), box(120, 40, 72)],
-      slots: [],
-      focusOpen: null,
-      hubOpen: false,
-    }
-    window.dispatchEvent(new CustomEvent('wb:scene', { detail }))
-  })
-  // The orbs are the buttons that say whether their focus view is open.
-  await expect(page.locator('button[aria-pressed]')).toHaveCount(2)
-})
-
-// An orb's name plate (#586) at three device scale factors: each fixed state line shows whole in
-// its plate, and a longer one ends in an ellipsis inside it, never past it. With no shell the page
-// draws the tower door (#595), whose plates are 128 px; the classic gate's 104 px (LABEL_W) hold
-// the same. The real plate and its CSS, with the state line written into it; each line is held
-// to the drawn plate ([data-plate]), and the plate to its label's rect.
-for (const scale of [1, 1.25, 1.5]) {
-  test.describe(`at device scale ${String(scale)}`, () => {
-    test.use({ deviceScaleFactor: scale })
-    test('an orb name plate shows each state line whole, a longer one cut inside it', async ({
-      page,
-    }) => {
-      // It measures text in the app's font (Segoe UI, tokens.css), which only Windows has; a
-      // Linux runner falls back to a wider font, so the widths say nothing about the app there.
-      test.skip(process.platform !== 'win32', 'measures Segoe UI, which only Windows has')
-      await page.goto('/scene.html')
-      const plate = page.locator('[data-label]').first()
-      await expect(plate).toBeVisible()
-      await page.evaluate(() => document.fonts.ready)
-      const lines = [...Object.values(COMPACT_STATE_TEXT), 'Zorbulon says something far too long']
-      const fit = await plate.evaluate((el, texts) => {
-        const name = el.querySelector('span')
-        let line = el.querySelector('small')
-        if (line === null) {
-          line = document.createElement('small')
-          line.className = name?.className ?? ''
-          el.append(line)
-        }
-        const label = el.getBoundingClientRect()
-        const drawn = el.querySelector('[data-plate]') ?? el
-        return texts.map((t) => {
-          line.textContent = t
-          const r = line.getBoundingClientRect()
-          const box = drawn.getBoundingClientRect()
-          return {
-            t,
-            plate: label.width,
-            within: box.left >= label.left && box.right <= label.right,
-            whole: line.scrollWidth <= line.clientWidth,
-            inside: r.left >= box.left && r.right <= box.right,
-            ellipsis: getComputedStyle(line).textOverflow === 'ellipsis',
-          }
-        })
-      }, lines)
-      for (const f of fit.slice(0, -1))
-        expect(f, f.t).toMatchObject({ plate: 128, within: true, whole: true, inside: true })
-      expect(fit.at(-1)).toMatchObject({ within: true, whole: false, inside: true, ellipsis: true })
-    })
-  })
-}
-
-test('an orb opens its body inside the ring, whose body works and Escape closes (#392, #436)', async ({
-  page,
-  context,
-}, testInfo) => {
-  await page.goto('/scene.html')
-  const gate = page.getByRole('region', { name: 'The gate' })
-  await expect(gate).toBeVisible()
-  // The focus view's window gets the same boot the fixture gave this one.
-  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
-  await context.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = b
-  }, boot)
-  // The shell's rects: idle, then the body inside the ring at its cap (1.11 times idle).
-  const rects = (open: string | null) =>
-    page.evaluate((focusOpen) => {
-      const box = (x: number, y: number, size: number) => ({ x, y, width: size, height: size })
-      const orbs = [...document.querySelectorAll('button[data-portal]')].map((_, i) =>
-        box(20 + i * 80, 40, 72),
-      )
-      const [gate, entered] = [box(96, 200, 400), box(96, 156, 444)]
-      const detail = { gate, entered, orbs, slots: [], focusOpen, focusInRing: focusOpen !== null }
-      window.dispatchEvent(new CustomEvent('wb:scene', { detail: { ...detail, hubOpen: false } }))
-    }, open)
-  await rects(null)
-  await expect(gate).toHaveAttribute('data-entered', 'false')
-  // Outside the app the scene opens the focus page in a window of its own, the ring's inside.
-  const [focus] = await Promise.all([
-    context.waitForEvent('page'),
-    page.locator('button[data-portal="example"]').click(),
-  ])
-  await focus.setViewportSize({ width: 495, height: 495 })
-  await rects('example')
-  await expect(gate).toHaveAttribute('data-entered', 'true')
-  expect((await gate.boundingBox())?.width).toBe(444)
-  expect(new URL(focus.url()).hash).toBe('#/example?view=focus&place=ring')
-  await expect(focus.locator('[data-place="ring"]')).toBeVisible()
-  const close = focus.getByRole('button', { name: 'Close Example' })
-  await expect(close).toBeVisible()
-  // The close control is inside the ring's circle, and nothing scrolls sideways.
-  const c = (await close.boundingBox()) ?? { x: 0, y: 0, width: 0 }
-  expect(Math.hypot(c.x + c.width - 247.5, c.y - 247.5)).toBeLessThan(247.5)
-  const sideways = await focus
-    .locator('[data-place="ring"] > div')
-    .evaluate((el) => el.scrollWidth - el.clientWidth)
-  expect(sideways).toBe(0)
-  // One solid sheet (#471): the disc is opaque, and the close control sits left of the bar's
-  // gutter, so the scroll bar never covers it.
-  const sheet = await focus.locator('[data-place="ring"]').evaluate((el) => {
-    const box = el.firstElementChild
-    if (!(box instanceof HTMLElement)) return null
-    const gutter = (box.offsetWidth - box.clientWidth) / 2
-    return {
-      background: getComputedStyle(el).backgroundColor,
-      gutter,
-      barLeft: box.getBoundingClientRect().right - gutter,
-    }
-  })
-  expect(sheet?.background).toMatch(/^rgb\(\d+, \d+, \d+\)$/)
-  expect(sheet?.gutter).toBeGreaterThan(0)
-  expect(c.x + c.width).toBeLessThanOrEqual(sheet?.barLeft ?? 0)
-  await focus.screenshot({ path: testInfo.outputPath('focus-in-ring.png') })
-  await expect(focus.locator('[data-wb-compact]')).toHaveCount(0)
-  await expect(focus.getByTitle(/^(Pinned|Unlocked) - /)).toHaveCount(0)
-  // The body's own button, under the widget's own token, as in the widget.
-  await focus.getByLabel('Text to echo').fill('zorbulon')
-  await focus.getByRole('button', { name: 'Echo' }).click()
-  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
-  // The portal's page (#468): the pop-out moves the body onto the hub screen's plate and back,
-  // keeping it (outside the app the page moves itself, as the shell would move the window).
-  await focus.getByRole('button', { name: 'Open the full page' }).click()
-  const onPage = focus.locator('[data-place="page"]')
-  await expect(onPage).toBeVisible()
-  expect(await onPage.evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(
-    /^rgb\(\d+, \d+, \d+\)$/,
-  )
-  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
-  await focus.screenshot({ path: testInfo.outputPath('focus-on-page.png') })
-  await focus.getByRole('button', { name: 'Back to the ring' }).click()
-  await expect(focus.locator('[data-place="ring"]')).toBeVisible()
-  await expect(focus.locator('p[aria-live]')).toContainText('zorbulon')
-  // The window closes on the key going down, before the press finishes.
-  const closed = focus.waitForEvent('close')
-  await focus.keyboard.press('Escape').catch(() => undefined)
-  await closed
-  expect(focus.isClosed()).toBe(true)
-  // The shell closes the view and the ring goes back to idle.
-  await rects(null)
-  await expect(gate).toHaveAttribute('data-entered', 'false')
-  expect((await gate.boundingBox())?.width).toBe(400)
-})
-
-test('the gate opens the hub on its own screen, every page works, and Escape or the close control leaves (ADR-0031)', async ({
-  page,
-  context,
-}) => {
-  await page.goto('/scene.html')
-  const orbs = page.locator('button[aria-pressed]')
-  await expect(orbs.first()).toBeVisible()
-  const before = await orbs.count()
-  // The hub screen's window gets the same boot the fixture gave this one.
-  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
-  await context.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = b
-  }, boot)
-  // A slot chosen first, so leaving can show the same slots (#395).
-  const setup = await context.newPage()
-  await setup.goto('/hub.html#/desktop')
-  const card = setup.getByRole('region', { name: 'Glance slots' })
-  await card
-    .getByRole('listitem', { name: 'Slot 1' })
-    .getByRole('button', { name: 'Change' })
-    .click()
-  await card.getByRole('combobox', { name: 'Portal' }).selectOption('example')
-  await card.getByRole('combobox', { name: 'View' }).selectOption('next')
-  await card.getByRole('button', { name: 'Apply' }).click()
-  await expect(card.getByRole('listitem', { name: 'Slot 1' })).toContainText('Example · Next chore')
-  await setup.close()
-  // Outside the app the slot rail draws once rects arrive as the shell sends them.
-  const slots = async () => {
-    await expect(async () => {
-      await page.evaluate((n) => {
-        const box = (x: number, y: number, width: number, height: number) => ({
-          x,
-          y,
-          width,
-          height,
-        })
-        const gate = box(0, 200, 620, 620)
-        const slotRects = [0, 1, 2].map((i) => box(24 + i * 380, 24, 356, 120))
-        // One rect per orb on the belt, so the belt stays as it was.
-        const orbRects = Array.from({ length: n }, (_, i) => box(20 + i * 80, 120, 72, 72))
-        const detail = { gate, entered: gate, orbs: orbRects, slots: slotRects }
-        window.dispatchEvent(
-          new CustomEvent('wb:scene', { detail: { ...detail, focusOpen: null, hubOpen: false } }),
-        )
-      }, before)
-      await expect(page.locator('[data-slot="1"]')).toContainText('Polish the Zorbulon', {
-        timeout: 500,
-      })
-    }).toPass({ timeout: 15_000 })
-    await expect(page.locator('[data-slot="2"]')).toContainText('Choose in the hub')
-  }
-  await slots()
-  // Outside the app the scene opens the hub screen's page in a window of its own.
-  await page.keyboard.press('Tab')
-  const [hub] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')])
-  expect(new URL(hub.url()).hash).toBe('#/portals?scene=1')
-  await expect(hub.getByRole('heading', { name: 'Overlord Watchtower' })).toBeVisible()
-  // A rectangular, opaque panel with the pages in the plain hub's layout, not a circle's column.
-  const panel = await hub.locator('[data-scene]').evaluate((el) => {
-    const s = getComputedStyle(el)
-    return { radius: s.borderRadius, bg: s.backgroundColor, padding: s.paddingTop }
-  })
-  expect(panel.radius).not.toBe('50%')
-  expect(panel.bg).toMatch(/^rgb\(/)
-  expect(panel.padding).toBe('0px')
-  const nav = hub.getByRole('navigation', { name: 'Hub pages' })
-  // The keyboard lands on the hub's navigation.
-  await expect(nav.getByRole('link', { name: 'Portals' })).toBeFocused()
-  for (const label of [
-    'Desktop',
-    /^Automations/,
-    'Silas',
-    'Usage',
-    'Settings',
-    'System',
-    'Portals',
-  ]) {
-    const link = nav.getByRole('link', { name: label })
-    await link.click()
-    await expect(link).toHaveAttribute('aria-current', 'page')
-    expect(new URL(hub.url()).hash).toMatch(/\?scene=1$/)
-  }
-  await nav.getByRole('link', { name: 'Settings' }).click()
-  await hub.getByLabel('Time zone').fill('Etc/UTC')
-  await hub.getByRole('button', { name: 'Save' }).click()
-  await expect(hub.getByText('Saved.')).toBeVisible()
-  // Escape leaves: the hub's window closes, and the scene's belt is as it was.
-  await nav.getByRole('link', { name: 'Settings' }).focus()
-  const closed = hub.waitForEvent('close')
-  await hub.keyboard.press('Escape').catch(() => undefined)
-  await closed
-  await expect(orbs).toHaveCount(before)
-  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
-  await slots()
-  // Opened again by its control, the close control leaves too.
-  const [again] = await Promise.all([
-    context.waitForEvent('page'),
-    page.getByRole('button', { name: 'Open the hub' }).click(),
-  ])
-  const shut = again.waitForEvent('close')
-  await again.getByRole('button', { name: 'Leave the hub' }).click()
-  await shut
-  await expect(orbs).toHaveCount(before)
 })
 
 test('an unknown widget says so', async ({ page }) => {

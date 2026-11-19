@@ -619,8 +619,6 @@ async function startLocked(
   let port = 0
   const startedAt = Date.now()
   const layout = new LayoutStore(db)
-  // Read before core listens, so a switch made in between still restarts it.
-  const startMode = (await layout.scene([])).mode
   // Dev homes only (config refuses the variable on the real one): listings, never plugins (#395).
   const stands = standIns(
     config.syntheticPortals,
@@ -742,20 +740,15 @@ async function startLocked(
       opts.onRestart?.('portals switched')
     },
   })
-  // The desktop scene (#387, ADR-0030): its settings go out as retained state, and a new mode
-  // (the hub, the CLI) restarts core like a portal switch, so the shell opens the new mode.
+  // The desktop scene (#387, ADR-0030): its settings go out as retained state. No change to them
+  // restarts core: the scene is the only mode (ADR-0039).
   const unwatchScene = watchScene({
     store: layout,
     bus,
     portals: () => [...scenePortals(registry.plugins, opts.widgets ?? WIDGET_IDS), ...standInIds],
-    mode: startMode,
     everyMs: opts.switchWatch?.everyMs ?? 1_000,
     now: () => new Date(),
     log,
-    onModeChange: () => {
-      log.info({}, 'the desktop mode switched: core restarts to apply it')
-      opts.onRestart?.('desktop mode switched')
-    },
   })
 
   // Portal services (ADR-0034), once core is up: only for a running portal the home's own switch

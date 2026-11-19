@@ -188,20 +188,16 @@ describe('PUT /v1/layout/<portal>/kept', () => {
 })
 
 describe('a kept change', () => {
-  it('is published by the watch and never restarts core', async () => {
+  it('is published by the watch', async () => {
     const { store } = await freshStore()
-    await store.setMode('scene')
     const bus = new EventBus(silentLogger())
-    const restarts: string[] = []
     const stop = watchScene({
       store,
       bus,
       portals: () => PORTALS,
-      mode: 'scene',
       everyMs: 10,
       now: () => new Date('2026-11-08T00:00:00.000Z'),
       log: silentLogger(),
-      onModeChange: () => restarts.push('mode'),
     })
     try {
       await store.setKept('zorbulon', true, PORTALS)
@@ -212,7 +208,6 @@ describe('a kept change', () => {
       await expect
         .poll(() => bus.retainedFor([SCENE_CHANGED.topic])[0]?.payload)
         .toMatchObject({ kept: { ids: [] } })
-      expect(restarts).toEqual([])
     } finally {
       stop()
     }
