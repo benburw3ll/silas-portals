@@ -14,6 +14,7 @@ import {
   implement,
   isImageBlobType,
   READY,
+  type CommandReply,
   type PluginContext,
 } from '@silas/sdk'
 import { and, asc, eq } from 'drizzle-orm'
@@ -39,7 +40,7 @@ import {
 } from '../contract.ts'
 import { manifest } from '../manifest.ts'
 import { dailyLine } from './daily.ts'
-import { judgePhotos, type JudgeImage, type JudgeReference } from './judge.ts'
+import { judgePhotos, type JudgeImage, type JudgeReference, type JudgeResult } from './judge.ts'
 import {
   ARCHIVE,
   CHECKINS_FILE,
@@ -95,6 +96,46 @@ export function checkinNote(caption: string): string | null {
   const [first = '', ...rest] = caption.trim().split(/\s+/)
   // "/physique" too, as the command's own name.
   return first.toLowerCase().replace(/^\//, '') === PHOTO_KEYWORD ? rest.join(' ') : null
+}
+
+/** `/physique judge` or `/physique judge 3`: the argument that judges by message (#679). */
+const JUDGE_ARG = /^judge(?:\s+(\d{1,6}))?$/i
+/** How often the scores are set onto a row that keeps changing before the judge gives up. */
+const SAVE_ATTEMPTS = 3
+const CONSENT_FIRST = 'Give your OK in the Physique portal in the hub first.'
+const DECLINED = '⚠️ Claude declined to judge these photos. Nothing was saved.'
+const NOTHING_TO_JUDGE = `Nothing to judge yet: send a photo captioned **${PHOTO_KEYWORD}** first.`
+
+const ZWSP = String.fromCharCode(0x200b)
+/**
+ * Model text kept plain under core's Markdown (as Quit That's plainText()): every * is followed by
+ * a zero-width space, so no two touch, and a backtick becomes '.
+ */
+const plainText = (s: string) => s.replace(/\*/g, `*${ZWSP}`).replace(/`/g, "'")
+
+/**
+ * A judged check-in as Telegram Markdown (#679): Overall, the other categories on one line, the
+ * top three priorities and the note on dropped references. Never logged.
+ */
+export function scoresText(c: z.input<typeof Checkin>, fresh: boolean): string {
+  const s = c.scores ?? {}
+  const others = CATEGORIES.filter((k) => k !== 'Overall' && typeof s[k] === 'number')
+    .map((k) => `${k} ${String(s[k])}`)
+    .join(' · ')
+  const priorities = (c.advice?.priorities ?? c.focus ?? []).slice(0, 3)
+  const lines = [
+    fresh
+      ? `Check-in of ${c.date} judged.`
+      : `Check-in of ${c.date} was judged already. A new judgement is the widget's **Judge me**.`,
+    `**Overall: ${typeof s.Overall === 'number' ? String(s.Overall) : '--'}/10**`,
+  ]
+  if (others !== '') lines.push(others)
+  if (priorities.length > 0) {
+    lines.push('**Top priorities**', ...priorities.map((p) => `- ${plainText(p)}`))
+  }
+  const refNote = c.advice?.ref_note
+  if (typeof refNote === 'string' && refNote !== '') lines.push(plainText(refNote))
+  return lines.join('\n')
 }
 
 export function physiquePlugin() {
@@ -367,6 +408,145 @@ export function physiquePlugin() {
     return { index: saved.index, photo: 1, joined: false, full }
   }
 
+  /**
+   * Judges check-in `index`: the widget's "Judge me" and a press or `/physique judge` by message
+   * (#679), so consent, the caps, the photo limits and the 5 MB rule are one code path. The scores
+   * are set onto the row as it is after the AI call, only if it is still as read, so a photo that
+   * joined during the call stays in the check-in. If the save fails, the check-in stays as it was.
+   */
+  async function judgeCheckin(
+    ctx: PluginContext,
+    index: number,
+  ): Promise<{ judged: Entry; result: JudgeResult }> {
+    if (!(await consented(ctx))) {
+      throw new ActionError(
+        'consent_required',
+        'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
+        409,
+      )
+    }
+    const all = await list(ctx, checkins)
+    const entry = all[index]
+    if (entry === undefined) throw new ActionError('not_found', 'That check-in isn’t there.', 404)
+    const load = async (path: string): Promise<JudgeImage | null> => {
+      const row = await fileRow(ctx, path)
+      if (row === undefined) return null
+      const blob = await ctx.blobs.get(row.view ?? row.original)
+      return blob === null || !isImageBlobType(blob.type)
+        ? null
+        : { type: blob.type, data: blob.data }
+    }
+    const photos: JudgeImage[] = []
+    for (const name of photosOf(entry)) {
+      if (photos.length >= MAX_JUDGE_PHOTOS) break
+      const img = await load(`${PHOTOS}/${name}`)
+      if (img !== null) photos.push(img)
+    }
+    if (photos.length === 0) {
+      throw new ActionError(
+        'no_photos',
+        'This check-in has no photos to judge. Add a check-in with photos first.',
+        409,
+      )
+    }
+    const s = await settingsRow(ctx)
+    const refs: JudgeReference[] = []
+    if (s?.compare ?? true) {
+      const addedAt = (e: Entry) => (typeof e.added_at === 'string' ? e.added_at : '')
+      const newest = [...(await list(ctx, inspiration))].sort((a, b) =>
+        addedAt(b).localeCompare(addedAt(a)),
+      )
+      for (const e of newest) {
+        if (refs.length >= MAX_JUDGE_REFERENCES) break
+        const img = await load(`${INSPIRATION}/${String(e.file)}`)
+        if (img !== null) {
+          refs.push({
+            ...img,
+            label: typeof e.label === 'string' ? e.label : '',
+            note: typeof e.note === 'string' ? e.note : '',
+          })
+        }
+      }
+    }
+    const result = await judgePhotos(ctx, {
+      prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
+      photos,
+      refs,
+    })
+    const keys: Entry = {
+      scores: result.scores,
+      status: 'reviewed',
+      focus: result.advice.priorities.slice(0, 3),
+      ai: result.advice,
+      judged_at: localIso(ctx.now(), ctx.owner().timeZone),
+      model: result.model,
+    }
+    let judged: Entry | undefined
+    for (let attempt = 0; attempt < SAVE_ATTEMPTS && judged === undefined; attempt++) {
+      const row = (await ctx.db.select().from(checkins).where(eq(checkins.ord, index)))[0]
+      if (row === undefined) throw new ActionError('not_found', 'That check-in isn’t there.', 404)
+      const next: Entry = { ...(JSON.parse(row.data) as Entry), ...keys }
+      const done = await ctx.db
+        .update(checkins)
+        .set({ data: JSON.stringify(next) })
+        .where(and(eq(checkins.ord, index), eq(checkins.data, row.data)))
+        .returning({ ord: checkins.ord })
+      if (done.length > 0) judged = next
+    }
+    if (judged === undefined) {
+      throw new ActionError('busy', 'The check-in kept changing while it was judged.', 409)
+    }
+    ctx.log.info(
+      { photos: photos.length, refs: result.advice.refs_used, usd: result.usd },
+      'check-in judged',
+    )
+    await exportAll(ctx)
+    changed(ctx)
+    return { judged, result }
+  }
+
+  /** Check-ins being judged from a message now: a second press waits for the first (#679). */
+  const judging = new Set<number>()
+
+  /**
+   * `/physique judge [index]` and the "Judge this check-in" button (#679): today's newest
+   * check-in with photos, or the one named. A judged one answers its saved scores with no AI call.
+   */
+  async function judgeByMessage(
+    ctx: PluginContext,
+    which: string | undefined,
+  ): Promise<CommandReply> {
+    const all = await list(ctx, checkins)
+    const today = ctx.dayOf(ctx.now())
+    const index =
+      which === undefined
+        ? all.findLastIndex((e) => String(e.date) === today && photosOf(e).length > 0)
+        : Number(which)
+    const entry = all[index]
+    if (entry === undefined || photosOf(entry).length === 0) return { text: NOTHING_TO_JUDGE }
+    const shown = toCheckin(ctx, new Map(), entry, index)
+    if (shown.scores !== null && shown.scores !== undefined) {
+      ctx.log.info({ state: 'already judged' }, 'judge by message')
+      return { text: scoresText(shown, false) }
+    }
+    if (judging.has(index))
+      return { text: 'This check-in is being judged now: its scores come soon.' }
+    judging.add(index)
+    try {
+      const { judged } = await judgeCheckin(ctx, index)
+      return { text: scoresText(toCheckin(ctx, new Map(), judged, index), true) }
+    } catch (err) {
+      if (!(err instanceof ActionError)) throw err
+      ctx.log.info({ state: err.code }, 'judge by message')
+      if (err.code === 'consent_required') return { text: CONSENT_FIRST }
+      if (err.code === 'ai_declined') return { text: DECLINED }
+      if (err.code === 'no_photos') return { text: NOTHING_TO_JUDGE }
+      return { text: `⚠️ ${err.message}` }
+    } finally {
+      judging.delete(index)
+    }
+  }
+
   return definePlugin({
     manifest,
     knows: { dailyLine },
@@ -517,81 +697,7 @@ export function physiquePlugin() {
       }),
 
       implement(judge, async ({ index }, ctx) => {
-        if (!(await consented(ctx))) {
-          throw new ActionError(
-            'consent_required',
-            'Agree to send photos to Claude first: the widget asks before the first "Judge me".',
-            409,
-          )
-        }
-        const all = await list(ctx, checkins)
-        const entry = all[index]
-        if (entry === undefined)
-          throw new ActionError('not_found', 'That check-in isn’t there.', 404)
-        const load = async (path: string): Promise<JudgeImage | null> => {
-          const row = await fileRow(ctx, path)
-          if (row === undefined) return null
-          const blob = await ctx.blobs.get(row.view ?? row.original)
-          return blob === null || !isImageBlobType(blob.type)
-            ? null
-            : { type: blob.type, data: blob.data }
-        }
-        const photos: JudgeImage[] = []
-        for (const name of photosOf(entry)) {
-          if (photos.length >= MAX_JUDGE_PHOTOS) break
-          const img = await load(`${PHOTOS}/${name}`)
-          if (img !== null) photos.push(img)
-        }
-        if (photos.length === 0) {
-          throw new ActionError(
-            'no_photos',
-            'This check-in has no photos to judge. Add a check-in with photos first.',
-            409,
-          )
-        }
-        const s = await settingsRow(ctx)
-        const refs: JudgeReference[] = []
-        if (s?.compare ?? true) {
-          const addedAt = (e: Entry) => (typeof e.added_at === 'string' ? e.added_at : '')
-          const newest = [...(await list(ctx, inspiration))].sort((a, b) =>
-            addedAt(b).localeCompare(addedAt(a)),
-          )
-          for (const e of newest) {
-            if (refs.length >= MAX_JUDGE_REFERENCES) break
-            const img = await load(`${INSPIRATION}/${String(e.file)}`)
-            if (img !== null) {
-              refs.push({
-                ...img,
-                label: typeof e.label === 'string' ? e.label : '',
-                note: typeof e.note === 'string' ? e.note : '',
-              })
-            }
-          }
-        }
-        const result = await judgePhotos(ctx, {
-          prompt: s?.prompt ?? (await defaultPromptOf(ctx)),
-          photos,
-          refs,
-        })
-        const judged: Entry = {
-          ...entry,
-          scores: result.scores,
-          status: 'reviewed',
-          focus: result.advice.priorities.slice(0, 3),
-          ai: result.advice,
-          judged_at: localIso(ctx.now(), ctx.owner().timeZone),
-          model: result.model,
-        }
-        await ctx.db
-          .update(checkins)
-          .set({ data: JSON.stringify(judged) })
-          .where(eq(checkins.ord, index))
-        ctx.log.info(
-          { photos: photos.length, refs: result.advice.refs_used, usd: result.usd },
-          'check-in judged',
-        )
-        await exportAll(ctx)
-        changed(ctx)
+        const { result } = await judgeCheckin(ctx, index)
         return {
           model: result.model,
           refsUsed: result.advice.refs_used,
@@ -604,10 +710,13 @@ export function physiquePlugin() {
     commands: [
       defineCommand({
         command: 'physique',
-        description: 'Your last check-in. Send a photo captioned "physique" to save one',
-        // As physique.addCheckin's: with export folders set, a save rewrites every photo there.
-        timeoutMs: 60_000,
-        run: async (_arg, ctx) => {
+        description:
+          'Your last check-in, or "judge" to score today\'s. Send a photo captioned "physique" to save one',
+        // As physique.judge's, so the AI call fits (#679).
+        timeoutMs: 200_000,
+        run: async (arg, ctx) => {
+          const asked = JUDGE_ARG.exec(arg.trim())
+          if (asked !== null) return await judgeByMessage(ctx, asked[1])
           const all = await list(ctx, checkins)
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
           const how = `Send a photo with the caption **${PHOTO_KEYWORD}** (and a note after it, if you like) to save a check-in.`
@@ -619,7 +728,8 @@ export function physiquePlugin() {
         // A photo captioned "physique" (#211) goes into today's check-in from messages (#677), at
         // no AI cost: the words after the keyword are its note. A photo without a caption is never
         // claimed. Kept in Physique's blobs, like the widget's uploads, but as the original only:
-        // core has no image resizing (ADR-0016), so there is no view or thumb.
+        // core has no image resizing (ADR-0016), so there is no view or thumb. The reply's button
+        // judges the check-in it was shown under, on the owner's press only (#679).
         photo: {
           claim: (photo) => checkinNote(photo.caption),
           run: async (note, photo, ctx) => {
@@ -627,15 +737,22 @@ export function physiquePlugin() {
             const saved = await saveDoorPhoto(ctx, note, { original })
             const open = 'Open Physique in the hub to see it.'
             const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
+            const buttons = [
+              [{ text: 'Judge this check-in', command: `/physique judge ${String(saved.index)}` }],
+            ]
             if (saved.joined) {
-              return { text: `Photo ${String(saved.photo)} in today's check-in ${judged}. ${open}` }
+              return {
+                text: `Photo ${String(saved.photo)} in today's check-in ${judged}. ${open}`,
+                buttons,
+              }
             }
             if (saved.full) {
               return {
                 text: `Photo 1 of a new check-in for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
+                buttons,
               }
             }
-            return { text: `Photo 1 of a new check-in for today ${judged}. ${open}` }
+            return { text: `Photo 1 of a new check-in for today ${judged}. ${open}`, buttons }
           },
         },
       }),

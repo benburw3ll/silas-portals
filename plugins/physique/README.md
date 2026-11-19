@@ -24,6 +24,10 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 - **Notes:** a later caption's note goes on a new line of the check-in's note, unless the note already ends with that line.
 - **The reply** says where the photo went: "Photo 2 in today's check-in (up to 6 are judged)", or "Photo 1 of a new check-in for today", with the reason when the last one was full.
 - **Events:** `physique.checkedIn` is sent once, when the check-in is created; a photo that joins it sends `physique.updated` only. A check-in from a message has `"via": "message"` in its entry.
+- **Judge by message:** each reply carries a **Judge this check-in** button, which runs `/physique judge <index>` for the check-in it was shown under; `/physique judge` typed judges today's newest check-in with photos. Nothing is judged without the press or the typed command. It is the same code path as Judge me (consent, the AI caps, at most 6 photos, the 5 MB rule), and the reply gives Overall, the other categories on one line and the top 3 priorities, plus the note when the references were dropped.
+  - A check-in already judged answers its saved scores with no AI call; a new judgement is the widget's Judge me.
+  - Without the consent: "Give your OK in the Physique portal in the hub first." Over an AI cap: "⚠️ " and the cap's line. A refusal: "⚠️ Claude declined to judge these photos. Nothing was saved." Nothing to judge: a line saying to send a photo captioned **physique** first. None of these makes an AI call, and a second press while one is judged waits for the first.
+  - The scores are set onto the check-in as it is after the call, so a photo that joined meanwhile stays in it.
 
 ## Judge me, consent and cost
 
