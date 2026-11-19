@@ -442,11 +442,15 @@ describe('a photo from a door (#211, #677)', () => {
       const photo = sent(caption)
       const note = await handler.claim(photo, c.ctx)
       if (note === null) throw new Error('not claimed')
-      const { text } = await handler.run(note, photo, c.ctx)
-      return { text, data: photo.data, emitted: c.emitted }
+      const { text, buttons } = await handler.run(note, photo, c.ctx)
+      return { text, buttons, data: photo.data, emitted: c.emitted }
     }
     const photoCounts = async () => (await s.dash()).checkins.map((x) => x.photos.length)
-    return { ...s, handler, sent, send, photoCounts }
+    const command = s.plugin.commands.find((c) => c.command === 'physique')
+    if (command === undefined) throw new Error('no physique command')
+    /** `/physique <arg>` typed, or a button pressed, as core runs it. */
+    const typed = async (arg: string, ctx = s.make().ctx) => await command.run(arg, ctx)
+    return { ...s, handler, sent, send, photoCounts, command, typed }
   }
 
   it('claims a photo captioned "physique" as a check-in, and leaves every other photo alone', async () => {
@@ -549,5 +553,139 @@ describe('a photo from a door (#211, #677)', () => {
     const text = s.lines.join('\n')
     expect(text).toContain('door photo saved')
     expect(text).not.toMatch(/synthetic note/)
+  })
+
+  describe('judged by message (#679)', () => {
+    const images = (r: AiRequest | undefined) =>
+      (r?.messages[0]?.content as { type: string }[] | undefined)?.filter((p) => p.type === 'image')
+        .length
+    /** What core runs for a press: the button's command without "/physique ". */
+    const argOf = (command: string | undefined) => (command ?? '').replace(/^\/physique\s*/, '')
+
+    it('judges a door photo’s check-in once from its button, then answers the saved scores', async () => {
+      const s = door({ json: () => reply({ overall: 7.5 }) })
+      await s.call('physique.consent', { given: true })
+      const first = await s.send('physique')
+      await s.send('physique')
+      const button = first.buttons?.[0]?.[0]
+      expect(first.buttons).toEqual([
+        [{ text: 'Judge this check-in', command: '/physique judge 0' }],
+      ])
+      expect(Buffer.byteLength(button?.command ?? '')).toBeLessThan(40)
+
+      const press = s.make()
+      const out = await s.typed(argOf(button?.command), press.ctx)
+      expect(press.asked).toHaveLength(1)
+      expect(images(press.asked[0])).toBe(2)
+      expect(out.text).toBe(
+        [
+          'Check-in of 2026-03-05 judged.',
+          '**Overall: 7.5/10**',
+          'Shoulders/arms 7 · Chest 6 · Back width 5 · Midsection 4 · Grooming 6',
+          '**Top priorities**',
+          '- P1',
+          '- P2',
+          '- P3',
+        ].join('\n'),
+      )
+      expect((await s.dash()).checkins[0]).toMatchObject({ status: 'reviewed', photos: [{}, {}] })
+
+      const again = s.make()
+      const second = await s.typed(argOf(button?.command), again.ctx)
+      expect(again.asked).toEqual([])
+      expect(second.text).toMatch(/^Check-in of 2026-03-05 was judged already\. .*Judge me/)
+      expect(second.text).toContain('**Overall: 7.5/10**')
+      // Logs carry states and costs, never scores or priorities.
+      expect(s.lines.join('\n')).not.toMatch(/P1|7\.5|Overall/)
+    })
+
+    it('judges today’s newest check-in with photos when /physique judge is typed', async () => {
+      const s = door({ json: () => reply({}) })
+      await s.call('physique.consent', { given: true })
+      await s.send('physique', new Date(NOW.getTime() - 24 * 60 * MINUTE))
+      await s.send('physique', NOW)
+      await s.call('physique.addCheckin', { weight: 180, note: '' })
+      const out = await s.typed('judge')
+      expect(out.text).toMatch(/^Check-in of 2026-03-05 judged\./)
+      expect((await s.dash()).checkins.map((c) => c.status)).toEqual([
+        'pending review',
+        'reviewed',
+        'pending review',
+      ])
+    })
+
+    it('answers one line with no AI call without consent or anything to judge', async () => {
+      const s = door({ json: () => reply({}) })
+      const nothing = s.make()
+      expect((await s.typed('judge', nothing.ctx)).text).toBe(
+        'Nothing to judge yet: send a photo captioned **physique** first.',
+      )
+      expect((await s.typed('judge 7', nothing.ctx)).text).toMatch(/^Nothing to judge yet/)
+      await s.send('physique')
+      const noConsent = s.make()
+      expect((await s.typed('judge 0', noConsent.ctx)).text).toBe(
+        'Give your OK in the Physique portal in the hub first.',
+      )
+      expect([...nothing.asked, ...noConsent.asked]).toEqual([])
+    })
+
+    it('answers a cap or a refusal in its line and saves nothing on the check-in', async () => {
+      let refusal: ActionError = new ActionError('ai_declined', 'Declined.', 422)
+      const s = door({
+        json: () => {
+          throw refusal
+        },
+      })
+      await s.call('physique.consent', { given: true })
+      await s.send('physique')
+      expect((await s.typed('judge 0')).text).toBe(
+        '⚠️ Claude declined to judge these photos. Nothing was saved.',
+      )
+      // Core's AI service refuses over a cap before any call is sent (ADR-0023).
+      refusal = new ActionError('ai_cap_reached', 'This would pass the daily AI cap of $1.00.', 429)
+      expect((await s.typed('judge 0')).text).toBe('⚠️ This would pass the daily AI cap of $1.00.')
+      expect((await s.dash()).checkins[0]).toMatchObject({
+        status: 'pending review',
+        scores: null,
+        judgedAt: null,
+      })
+    })
+
+    it('keeps a photo that joins during the AI call, and makes no second call for a second press', async () => {
+      const s = door({ json: () => reply({}) })
+      await s.call('physique.consent', { given: true })
+      await s.send('physique')
+      const c = s.make()
+      const ai = c.ctx.ai
+      const other = s.make()
+      let meanwhile: { text: string } | undefined
+      let widget = ''
+      const slow = {
+        ...c.ctx,
+        ai: {
+          ...ai,
+          askJson: (async (schema, request) => {
+            await s.send('physique')
+            meanwhile = await s.typed('judge 0', other.ctx)
+            widget = await s.call('physique.judge', { index: 0 }).then(
+              () => 'ran',
+              (e: unknown) => (e instanceof ActionError ? e.code : 'thrown'),
+            )
+            return await ai.askJson(schema, request)
+          }) as typeof ai.askJson,
+        },
+      }
+      expect((await s.typed('judge 0', slow)).text).toMatch(/judged\./)
+      expect(meanwhile?.text).toBe(
+        'This check-in is being judged now: its scores come with the first press.',
+      )
+      expect(c.asked).toHaveLength(1)
+      expect(other.asked).toEqual([])
+      // The widget's Judge me meanwhile is refused too: one paid call per check-in at a time.
+      expect(widget).toBe('judging')
+      const d = (await s.dash()).checkins
+      expect(d).toHaveLength(1)
+      expect(d[0]).toMatchObject({ status: 'reviewed', photos: [{}, {}] })
+    })
   })
 })
