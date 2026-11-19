@@ -3,19 +3,23 @@
 // its lever; a filter and, from twelve portals, a search. In a short window or past 21 portals the
 // shelves turn into compact rows. The switch is the one `PortalsCard` had (#201), in words and
 // behaviour: the same PATCH, "on after the restart" and the "Saved. Core restarts…" line.
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Lever } from '@silas/ui'
+import { Lever, OrbGlyph, Toggle } from '@silas/ui'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { coreKey, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
+import { z } from 'zod'
+import { coreKey, GlanceAnswer, Layout, PortalStates, PortalSwitches, useCoreGet } from './api.ts'
 import styles from './Hub.module.css'
-import { PortalOrb, PortalRow } from './PortalParts.tsx'
+import sk from './HubSkin.module.css'
+import { PortalOrb, PortalRow, skinWord, wordColour } from './PortalParts.tsx'
 import own from './PortalsPage.module.css'
 import { portalHref } from './route.ts'
+import { cx, useHubSkin } from './skin.ts'
 import {
   columnsFor,
   compactRows,
+  type PortalState,
   portalState,
   SEARCH_FROM,
   type Shelf,
@@ -86,16 +90,62 @@ export function SwitchLines(props: { restarting: boolean; error: CoreError | nul
   )
 }
 
+/** A line view's value (`line`'s payload), as the console skin's table shows it. */
+const LineValue = z.object({ value: z.string() })
+
+/** A value that reads as a number, a time or an id ("82.4 kg", "07:30", "#3", "--"). */
+const NUMBER = /^([+\-−#]?\d|-+$)/
+
+/** A line view's value: in the number face when it is a number, else words in the UI face. */
+function Value({ value }: { value: string | undefined }) {
+  const number = value !== undefined && NUMBER.test(value)
+  return (
+    <td className={sk.value} data-number={number || undefined}>
+      {value}
+    </td>
+  )
+}
+
+/**
+ * Each portal's line view's value (GET /v1/portals/<id>/glance/line, the scene's read), for the
+ * ones on and running with a widget, read again each minute; none while the portal is not ready,
+ * whose word says why, and none for a portal whose line view has another id (a 404, not polled).
+ */
+function useLineValues(portals: Switch[]): Map<string, string> {
+  const client = useCore()
+  const ids = portals.filter((p) => p.widget && p.on && p.running).map((p) => p.id)
+  const paths = ids.map((id) => `/v1/portals/${encodeURIComponent(id)}/glance/line`)
+  const answers = useQueries({
+    queries: paths.map((path) => ({
+      queryKey: coreKey(path),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        client.request('GET', path, GlanceAnswer, { signal }),
+      refetchInterval: (q: { state: { error: unknown } }) =>
+        q.state.error === null ? 60_000 : false,
+    })),
+  })
+  const values = new Map<string, string>()
+  ids.forEach((id, i) => {
+    const answer = answers[i]?.data
+    const line = LineValue.safeParse(answer?.payload)
+    if (answer?.state === 'ready' && line.success) values.set(id, line.data.value)
+  })
+  return values
+}
+
 export function PortalsPage() {
   const switches = useCoreGet(SWITCHES, PortalSwitches)
   const layout = useCoreGet('/v1/layout', Layout)
   const status = useCoreGet('/v1/portals/status', PortalStates)
   const save = usePortalSwitch()
+  const skin = useHubSkin()
   const [find, setFind] = useState('')
   const [filter, setFilter] = useState<Filter>('All')
   const height = useWindowHeight()
   const data = switches.data
   const portals = data?.plugins ?? []
+  // Only the skin's table shows the values: the door's wall reads none.
+  const values = useLineValues(skin ? portals : [])
   // The same cluster a widget sits in on the Desktop page; a portal with no widget has no shelf
   // on the desktop.
   const saved = new Map((layout.data?.widgets ?? []).map((w) => [w.widget, w.cluster]))
@@ -128,7 +178,7 @@ export function PortalsPage() {
   }
   const href = (id: string) => portalHref(id, location.hash)
   return (
-    <section className={own.page} aria-labelledby="portals-title">
+    <section className={cx(own.page, skin && sk.portals)} aria-labelledby="portals-title">
       <header className={own.head}>
         <div>
           <h1 id="portals-title">Portals</h1>
@@ -142,7 +192,7 @@ export function PortalsPage() {
           <span
             role="radiogroup"
             aria-label="Show"
-            className={own.filter}
+            className={skin ? sk.seg : own.filter}
             onKeyDown={(e) => {
               // A radio group: one Tab stop, the arrows move the choice and the focus.
               const step = Object.hasOwn(ARROW_STEP, e.key) ? ARROW_STEP[e.key] : undefined
@@ -189,7 +239,16 @@ export function PortalsPage() {
       {portals.length > 0 && shown.length === 0 && (
         <p className={styles.muted}>No portal matches.</p>
       )}
-      {rows ? (
+      {skin ? (
+        <PortalTable
+          shelves={shelves}
+          stateOf={stateOf}
+          values={values}
+          href={href}
+          saving={save.isPending}
+          onSwitch={flip}
+        />
+      ) : rows ? (
         <div className={own.rowShelves}>
           {shelves.map((s) => (
             <section key={s.id} aria-labelledby={`shelf-${s.id}`}>
@@ -280,6 +339,62 @@ export function PortalsPage() {
         </Shelves>
       )}
     </section>
+  )
+}
+
+/**
+ * The console skin's table in place of the wall (#702; the concept's rules table): a group per
+ * cluster under its name in small capitals, a row per portal with its glyph, its name (the link to
+ * its page), its word only when it is not ready, its line view's value in the number face, and its
+ * switch.
+ */
+function PortalTable(props: {
+  shelves: { id: Shelf; title: string; portals: Switch[] }[]
+  stateOf: (p: Switch) => PortalState
+  values: Map<string, string>
+  href: (id: string) => string
+  saving: boolean
+  onSwitch: (id: string, on: boolean) => void
+}) {
+  return (
+    <div className={sk.groups}>
+      {props.shelves.map((s) => (
+        <section key={s.id} aria-labelledby={`shelf-${s.id}`}>
+          <h2 id={`shelf-${s.id}`} className={sk.cap}>
+            {s.title}
+          </h2>
+          <table className={sk.table}>
+            <tbody>
+              {s.portals.map((p) => {
+                const state = props.stateOf(p)
+                return (
+                  <tr key={p.id} data-off={!state.lit || undefined}>
+                    <td>
+                      <OrbGlyph name={p.glyph} size={16} />
+                    </td>
+                    <th scope="row">
+                      <a href={props.href(p.id)}>{p.name}</a>
+                    </th>
+                    <td style={{ color: wordColour(state, true) }}>{skinWord(state.word)}</td>
+                    <Value value={props.values.get(p.id)} />
+                    <td>
+                      <Toggle
+                        label={p.name}
+                        checked={p.on}
+                        disabled={props.saving}
+                        onChange={(on) => {
+                          props.onSwitch(p.id, on)
+                        }}
+                      />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </div>
   )
 }
 

@@ -1,5 +1,5 @@
 // Red Light on the server (#491), with synthetic nudges of an invented portal and synthetic days.
-import { LinePayload } from '@silas/sdk'
+import { DuePayload, LinePayload } from '@silas/sdk'
 import { fakeContext, fakeEvent } from '@silas/sdk/testing'
 import { testDb } from '@silas/sdk/testing/db'
 import { describe, expect, it } from 'vitest'
@@ -260,6 +260,49 @@ describe('red-light on the server', () => {
     expect(await t.scoreAt(new Date(THU.getTime() + 61_000))).toMatchObject({
       red: { since: '2026-11-19T11:40:00.000Z', open: true, nudges: [B] },
       overdue: [],
+    })
+  })
+
+  it('offers its due view: what is red and since when, and nothing while no light is red (#701)', async () => {
+    const lamp = { id: '11', label: 'Example Lamp', room: null, kind: 'color', reachable: true }
+    let lit = [{ ...lamp, locked: false }]
+    const t = setup({ 'hue.lights': () => ({ choices: lit }) })
+    const due = async (now: Date) => {
+      const v = await t.plugin.glance?.('next', t.at(now).ctx)
+      return v === null || v === undefined ? null : DuePayload.parse(v)
+    }
+    expect(await due(THU)).toBeNull()
+    // A goal whose time passed with no light held is overdue, not red: no item.
+    await t.start(B, '2026-11-19', '11:40:00')
+    expect(await due(THU)).toBeNull()
+    // The lights portal holds the lamp (read again after its minute): red since the run began.
+    lit = [{ ...lamp, locked: true }]
+    const later = new Date(THU.getTime() + 61_000)
+    expect(await due(later)).toEqual({
+      title: 'Example Lamp is red',
+      at: '2026-11-19T11:40:00.000Z',
+      state: 'Red',
+    })
+    lit = [
+      { ...lamp, locked: true },
+      { ...lamp, id: '12', label: 'Example Strip', locked: true },
+    ]
+    expect((await due(new Date(later.getTime() + 61_000)))?.title).toBe('2 lights are red')
+    // Released: nothing again.
+    lit = [{ ...lamp, locked: false }]
+    expect(await due(new Date(later.getTime() + 122_000))).toBeNull()
+
+    // The lights portal can't be read: the run stands in, and the title names no light.
+    const blind = setup({
+      'hue.lights': () => {
+        throw new Error('no bridge')
+      },
+    })
+    await blind.start(B, '2026-11-19', '11:40:00')
+    expect(DuePayload.parse(await blind.plugin.glance?.('next', blind.at(THU).ctx))).toEqual({
+      title: 'A light is red',
+      at: '2026-11-19T11:40:00.000Z',
+      state: 'Red',
     })
   })
 

@@ -92,6 +92,7 @@
 
 .nav a:focus-visible,
 .row a:focus-visible,
+.table a:focus-visible,
 .leave:focus-visible {
   outline: 2px solid var(--wb-tone-info);
   outline-offset: 1px;
@@ -239,12 +240,16 @@
   font-size: 12px;
 }
 
-/* The door's brass and ink, on a portal's page, become the family's. */
-.root .portal {
+/* The door's brass and ink, on a portal's page and the Portals page, become the family's. */
+.root .portal,
+.root .portals {
   --page-brass-edge: var(--wb-card-border);
   --page-brass-light: var(--wb-text-muted);
   --page-ink: var(--wb-text);
   --page-gold: var(--wb-tone-info);
+  --wall-brass-edge: var(--wb-card-border);
+  --wall-ink: var(--wb-text);
+  --wall-gold: var(--wb-tone-info);
 }
 
 .root .sections {
@@ -272,7 +277,8 @@
   cursor: pointer;
 }
 
-.root .seg button[aria-pressed='true'] {
+.root .seg button[aria-pressed='true'],
+.root .seg button[aria-checked='true'] {
   background: var(--wb-track);
   color: var(--wb-text);
 }
@@ -280,4 +286,96 @@
 .root .seg button:focus-visible {
   outline: 2px solid var(--wb-tone-info);
   outline-offset: 1px;
+}
+
+/* The Portals page's table: a group per cluster; glyph, name, word, value and switch a row. */
+.groups,
+.groups section {
+  display: grid;
+  gap: 18px;
+}
+
+.groups section {
+  gap: 6px;
+}
+
+.table {
+  width: 100%;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.table td,
+.table th {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px 0 0;
+  overflow: hidden;
+  color: var(--wb-text-muted);
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table tr + tr > * {
+  border-top: 1px solid var(--wb-card-border);
+}
+
+.table td:first-child {
+  width: 40px;
+  padding-left: 12px;
+  color: var(--wb-text-secondary);
+}
+
+.table svg {
+  display: block;
+}
+
+.table th {
+  width: 30%;
+}
+
+.table th a {
+  color: var(--wb-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.table td:nth-child(3) {
+  width: 20%;
+}
+
+/* The switch, at the row's right edge. */
+.table td:last-child {
+  width: 56px;
+  text-align: right;
+}
+
+.table td:last-child button {
+  vertical-align: middle;
+}
+
+.table tr[data-off] th a,
+.table tr[data-off] td:first-child {
+  color: var(--wb-text-faint);
+}
+
+/* A line's value: a number, a time or an id in the number face; words in the UI face, muted. */
+.table .value {
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.table .value[data-number] {
+  color: var(--wb-text-secondary);
+  font-family: var(--wb-font-number);
+  font-variant-numeric: tabular-nums;
+}
+
+.root .seg button b {
+  margin-left: 4px;
+  font: 11px var(--wb-font-number);
 }
