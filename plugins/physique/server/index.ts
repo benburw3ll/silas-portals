@@ -89,11 +89,14 @@ export function joinedNote(note: string, added: string): string {
 
 /**
  * A photo's caption as a check-in's note: the words after the keyword, which must come first
- * ("physique" or "physique after the gym"). Null for any other caption: an exact keyword, never a
- * sentence about physique, so everything else still reaches Silas.
+ * ("physique" or "physique after the gym"), or "" for a photo with no caption (#746): Physique is
+ * the door's only photo portal, and a progress photo is sent bare. Null for any other caption: an
+ * exact keyword, never a sentence about physique, so a photo with words still reaches Silas.
  */
 export function checkinNote(caption: string): string | null {
-  const [first = '', ...rest] = caption.trim().split(/\s+/)
+  const trimmed = caption.trim()
+  if (trimmed === '') return ''
+  const [first = '', ...rest] = trimmed.split(/\s+/)
   // "/physique" too, as the command's own name.
   return first.toLowerCase().replace(/^\//, '') === PHOTO_KEYWORD ? rest.join(' ') : null
 }
@@ -105,7 +108,7 @@ const SAVE_ATTEMPTS = 3
 const CONSENT_FIRST = 'Give your OK in the Physique portal in the hub first.'
 const DECLINED = '⚠️ Claude declined to judge these photos. Nothing was saved.'
 const JUDGING_NOW = 'This check-in is being judged now: its scores come with the first press.'
-const NOTHING_TO_JUDGE = `Nothing to judge yet: send a photo captioned **${PHOTO_KEYWORD}** first.`
+const NOTHING_TO_JUDGE = 'Nothing to judge yet: send a progress photo first.'
 
 const ZWSP = String.fromCharCode(0x200b)
 /**
@@ -733,7 +736,7 @@ export function physiquePlugin() {
       defineCommand({
         command: 'physique',
         description:
-          'Your last check-in, or "judge" to score today\'s. Send a photo captioned "physique" to save one',
+          'Your last check-in, or "judge" to score today\'s. Send a photo with no caption (or captioned "physique") to save one',
         // As physique.judge's, so the AI call fits (#679).
         timeoutMs: 200_000,
         run: async (arg, ctx) => {
@@ -741,15 +744,15 @@ export function physiquePlugin() {
           if (asked !== null) return await judgeByMessage(ctx, asked[1])
           const all = await list(ctx, checkins)
           const last = [...all].sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)
-          const how = `Send a photo with the caption **${PHOTO_KEYWORD}** (and a note after it, if you like) to save a check-in.`
+          const how = `Send a photo with no caption to save a check-in, or with the caption **${PHOTO_KEYWORD}** and a note after it.`
           if (last === undefined) return { text: `No check-ins yet. ${how}` }
           return {
             text: `Last check-in: **${String(last.date)}**, ${String(photosOf(last).length)} photo(s). ${how}`,
           }
         },
-        // A photo captioned "physique" (#211) goes into today's check-in from messages (#677), at
-        // no AI cost: the words after the keyword are its note. A photo without a caption is never
-        // claimed. Kept in Physique's blobs, like the widget's uploads, but as the original only:
+        // A photo with no caption (#746) or captioned "physique" (#211) goes into today's check-in
+        // from messages (#677), at no AI cost: the words after the keyword are its note. A photo
+        // with other words goes to Silas. Kept in Physique's blobs, like the widget's uploads, but as the original only:
         // core has no image resizing (ADR-0016), so there is no view or thumb. The reply's button
         // judges the check-in it was shown under, on the owner's press only (#679).
         photo: {
