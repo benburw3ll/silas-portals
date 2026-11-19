@@ -62,6 +62,8 @@ export interface WidgetPage {
   page: boolean
   popOut?: () => void
   popIn?: () => void
+  /** The way back's words on the page, such as "Back to the console" (#699); else the ring's. */
+  back?: string
 }
 
 export const WidgetPageContext = createContext<WidgetPage>({ page: false })
@@ -118,7 +120,7 @@ export function WidgetFrame({
     moveTo === undefined
       ? undefined
       : onPage.page
-        ? { label: 'Back to the ring', glyph: '↙', onClick: moveTo }
+        ? { label: onPage.back ?? 'Back to the ring', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
   const fold = useContext(WidgetCompactContext)
   const editing = chrome?.editing === true

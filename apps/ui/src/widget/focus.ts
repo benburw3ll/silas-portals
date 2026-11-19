@@ -1,20 +1,22 @@
 // The scene's focus view (#392, ADR-0030 decision 2; docs/design/desktop-scene.md sections 4
 // and 8): the same widget page, loaded as widget.html#/<plugin>?view=focus in a window the shell
 // places inside the gate's ring (`&place=ring`, #436), for a body too wide for it at the focus
-// rect beside the gate, on the hub screen as the portal's page (`&place=page`, #468), or under
-// the glance slot it was opened from (`&place=slot`, #472). The body
-// shows expanded with a close control and the pop-out (or back) control in the frame's header;
-// there is no compact line, no pin and no drag, and nothing here writes a setting.
+// rect beside the gate, on the hub screen as the portal's page (`&place=page`, #468), under
+// the glance slot it was opened from (`&place=slot`, #472), or in the console's pane
+// (`&place=pane`, #699, docs/design/desktop-console.md section 8). The body shows expanded with
+// a close control and the pop-out (or back) control in the frame's header; there is no compact
+// line, no pin and no drag, and nothing here writes a setting.
 import { GLANCE_VIEW_ID } from '@silas/sdk'
 import {
   WidgetCloseContext,
   WidgetCompactContext,
+  WidgetFamilyOverride,
   WidgetPageContext,
   type WidgetCompact,
   type WidgetPage,
 } from '@silas/ui'
 import { isTauri } from '@tauri-apps/api/core'
-import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import plate from '../screen.module.css'
 import { fitWindowTo, moveToPage } from '../shell.ts'
 import styles from './focus.module.css'
@@ -56,20 +58,25 @@ export const PLACE_EVENT = 'wb:focus-place'
 
 /**
  * Where the focus view is: inside the ring (#436), in the outside stage, on the hub screen as the
- * portal's page (#468), or under the glance slot it was opened from (#472).
+ * portal's page (#468), under the glance slot it was opened from (#472), or in the console's
+ * pane (#699).
  */
-export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot'
+export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot' | 'pane'
 
 const isPlace = (v: unknown): v is FocusPlace =>
-  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot'
+  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot' || v === 'pane'
+
+/** The console's pane at full width, in logical px (desktop-console.md section 5). */
+export const PANE_WIDTH = 656
 
 /** The widest column a body that lays nothing out for the page gets there, in logical px. */
 export const PAGE_COLUMN = 720
 
 /**
  * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, with
- * `&place=ring` when the shell opened the view inside the ring, `&place=page` on the hub screen
- * and `&place=slot` under a glance slot; `place` is null outside the focus view.
+ * `&place=ring` when the shell opened the view inside the ring, `&place=page` on the hub screen,
+ * `&place=slot` under a glance slot and `&place=pane` in the console's pane; `place` is null
+ * outside the focus view.
  */
 export function viewOf(hash: string): {
   plugin: string
@@ -120,8 +127,11 @@ const OPEN: WidgetCompact = {
  * let a keyboard-opened view take the focus). In the ring and on the page (focus.module.css) the
  * shell hears the body's own size and keeps the window its own; the same elements in every place
  * keep the body's state when it moves. Under a slot (#472) the window is an opaque plate the
- * body's own size, which the shell caps, and a body taller than the cap scrolls inside it. The frame's pop-out control asks the shell to move the
- * body onto the hub screen as the portal's page, and its "Back to the ring" control back
+ * body's own size, which the shell caps, and a body taller than the cap scrolls inside it. In the
+ * console's pane (#699) the window is the pane's rect on the console's surface: no plate, the
+ * body as wide as the pane and in the `console` family, scrolling inside it. The frame's pop-out
+ * control asks the shell to move the body onto the hub screen as the portal's page, and its way
+ * back ("Back to the ring", or "Back to the console" when it came from the pane) back
  * (WidgetPageContext, #468); outside the app the page moves itself.
  */
 export function FocusChrome({
@@ -135,7 +145,15 @@ export function FocusChrome({
   place?: FocusPlace
   children: ReactNode
 }) {
-  const [place, setPlace] = useState<FocusPlace>(opened)
+  // Where the body is, and where it was before the page: the page's way back names it (#699),
+  // since the shell says only the new place. Opened on the page, the way back is the ring's.
+  const [{ place, before }, setAt] = useState<{ place: FocusPlace; before: FocusPlace }>({
+    place: opened,
+    before: opened === 'page' ? 'ring' : opened,
+  })
+  const setPlace = useCallback((next: FocusPlace) => {
+    setAt((at) => ({ place: next, before: at.place === 'page' ? at.before : at.place }))
+  }, [])
   const [measure, setMeasure] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const moved = (e: Event) => {
@@ -146,21 +164,26 @@ export function FocusChrome({
     return () => {
       window.removeEventListener(PLACE_EVENT, moved)
     }
-  }, [])
-  // The ring's and the page's window is the shell's size; the stage's is the page's, as in a
-  // widget; under a slot the body's own size (its measure, not the scrolling plate).
+  }, [setPlace])
+  // The ring's, the pane's and the page's window is the shell's size; the stage's is the page's,
+  // as in a widget; under a slot the body's own size (its measure, not the scrolling plate). In
+  // the ring and the pane the shell hears the measure's width and moves a wider body to the stage.
   useEffect(() => {
     const el = place === 'stage' ? root : measure
     return el === null ? undefined : fitWindowTo(el)
   }, [place, root, measure])
   const pageMoves = useMemo<WidgetPage>(() => {
     const move = (on: boolean) => () => {
-      if (!moveToPage(on)) setPlace(on ? 'page' : opened === 'page' ? 'ring' : opened)
+      if (!moveToPage(on)) setPlace(on ? 'page' : before)
     }
     return place === 'page'
-      ? { page: true, popIn: move(false) }
+      ? {
+          page: true,
+          popIn: move(false),
+          ...(before === 'pane' ? { back: 'Back to the console' } : {}),
+        }
       : { page: false, popOut: move(true) }
-  }, [place, opened])
+  }, [place, before, setPlace])
   const close = useMemo(
     () => () => {
       closeFocus(plugin)
@@ -218,7 +241,13 @@ export function FocusChrome({
           createElement(
             'div',
             { className: styles.measure, ref: setMeasure },
-            createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+            // In the pane every frame takes the console's family (#693); elsewhere its own. The
+            // provider stays in every place, so a move keeps the body's state.
+            createElement(
+              WidgetFamilyOverride,
+              { value: place === 'pane' ? 'console' : null },
+              createElement(WidgetCompactContext.Provider, { value: OPEN }, children),
+            ),
           ),
         ),
       ),
