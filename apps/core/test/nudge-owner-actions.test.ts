@@ -34,7 +34,13 @@ import {
 
 const ROW_KEYS = ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome']
 
-async function setup() {
+const LIGHTS = [
+  { id: '11', kind: 'color' },
+  { id: '12', kind: 'color' },
+  { id: '13', kind: 'white' },
+]
+
+async function setup(lights: () => Promise<typeof LIGHTS | null> = () => Promise.resolve(LIGHTS)) {
   const db = openDatabase(':memory:')
   await migrate(db.sqlite, [CORE_MIGRATIONS])
   const masters = await MasterStore.open(db)
@@ -57,12 +63,7 @@ async function setup() {
         plugins: () => registry.plugins,
         masters,
         quietHours: () => Promise.resolve({ start: '22:00', end: '07:00' }),
-        lights: () =>
-          Promise.resolve([
-            { id: '11', kind: 'color' },
-            { id: '12', kind: 'color' },
-            { id: '13', kind: 'white' },
-          ]),
+        lights,
         log: silentLogger(),
       }),
     ],
@@ -254,6 +255,17 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     await t.masters.refresh()
     expect(JSON.stringify(t.masters.values('zorbgoal'))).toBe(before)
     t.db.close()
+    // A lights portal that can't list its lights refuses too, writing nothing.
+    const unlisted = await setup(() => Promise.resolve(null))
+    const outcome = await unlisted.host.call(
+      'nudges.setLight',
+      { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
+      { caller: door },
+    )
+    expect(outcome).toMatchObject({ ok: false, error: 'bad_light' })
+    await unlisted.masters.refresh()
+    expect(unlisted.masters.values('zorbgoal').nudges).toEqual({})
+    unlisted.db.close()
   })
 })
 

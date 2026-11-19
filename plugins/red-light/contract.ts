@@ -109,6 +109,7 @@ export const draftRule = defineAction({
     rule: z.object({ nudge: z.string(), time: z.string() }).nullable(),
     line: z.string(),
   }),
+  // It writes nothing now, but it spends AI: kept a write so `may` and the audit still bound it.
   mutates: true,
   tool: false,
   automatable: false,
