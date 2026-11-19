@@ -204,7 +204,7 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### The list
 
-- **Every bulb** the lights portal knows (`hue.lights`, the new read of ADR-0037 decision 8, built by #642), each in exactly one place: ruled, waiting, free, or unable to show red.
+- **Every bulb** the lights portal knows (`hue.lights`, the new read of ADR-0037 decision 8, built by #642), each in exactly one place: ruled, free, or unable to show red.
 - **Rules, grouped by goal.** A head line per goal: its name, how many bulbs, "by 10:00" once with "today" or "tomorrow" (the next deadline), and Change time (on the head, not on each bulb's row as #640 first said: the time is the goal's, so it is changed once there). Under it, on a thin rail, its bulbs: mark, name, room, state word. A goal with a red bulb sorts first, then by the next deadline. The time is the goal's, so bulbs that share a goal share it; Change time says how many bulbs move with it before Save.
 - **States, always a mark and a word:** armed (warm outline bulb, "Armed"), red now (filled red bulb with the view's one glow, the row tinted, "Red now · 25 min"), switched off (dim hollow bulb, muted name, "Switched off"), unreachable (dashed bulb, amber "Unreachable"), won't turn red (dashed bulb, amber "Won't turn red", while the lock action isn't Auto, with one line above the rules saying where to make it Auto). Colour is never the only signal.
 - **Delete** on a bulb's row shows on hover and focus, and always where there is no hover; it asks once more in place ("Keep it" takes focus). When the bulb is red now, the ask says the goal's other bulbs go back for today too.
@@ -214,8 +214,8 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### The pick and the typed line
 
-- Picking a free colour bulb opens the box under its room: "Rule for <bulb>", the line, Draft and Cancel. No goal buttons (the owner, 2026-11-18: they read as examples nobody asked for); a line that names no goal or time is answered with the goals a rule can use. The bulb is fixed by the pick; the line gives only the goal and the time. While a draft waits for the OK, the body reads the rules again every few seconds, so an OK given on Telegram shows at once.
-- **Waiting:** after Draft, the bulb leaves the free chips and shows in its own group on top (gold dashed rail) with the drafted line and "Waiting for your OK in the hub's inbox or on Telegram". The widget cannot read the inbox, so this is kept for the session and dropped when the bulb's rule appears.
+- Picking a free colour bulb opens the box under its room: "Rule for <bulb>", the line, Draft and Cancel. No goal buttons (the owner, 2026-11-18: they read as examples nobody asked for); a line that names no goal or time is answered with the goals a rule can use. The bulb is fixed by the pick; the line gives only the goal and the time.
+- **Set rule** (#669, the owner after his first real rule, 2026-11-18): after Draft the box shows what it understood as one line ("Example Goal by 10:00, or Example Lamp turns red"), then **Set rule** as the one gold button, Change (back to the typed line) and Cancel. When the goal already drives other bulbs at another time, one muted line says "This moves N other bulbs to HH:MM too." Set rule calls core's `nudges.setLight` from the click only (core checks every value again), is off while the call is out, then the box closes and the bulb shows under its goal. A refusal shows core's plain line in the box, which stays understood. No waiting state: the body reads core's list every 30 seconds, so a rule set elsewhere shows soon.
 - **A failed draft** shows its plain line under the box (`role="alert"`, for example "That bulb can't show red." or "That isn't a goal with a lock."); the line stays as typed so it can be changed.
 
 ### The other states
@@ -232,7 +232,7 @@ The pick is **the switchboard**: a ledger grouped by goal, the goal's time writt
 
 ### Keyboard
 
-Pop-out, close, the score control; per goal Change time, then each bulb's Delete; the old rule's Delete; the filter; the chips room by room; the box (the line, Draft, the goal buttons, Cancel) right after its room; the bottom cap's buttons. Targets are 32 px or more (chips drawn 28, hit 34).
+Pop-out, close, the score control; per goal Change time, then each bulb's Delete; the old rule's Delete; the filter; the chips room by room; the box (the line, Draft, then Set rule and Change, Cancel) right after its room; the bottom cap's buttons. Targets are 32 px or more (chips drawn 28, hit 34).
 
 ### Where it lands
 

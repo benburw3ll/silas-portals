@@ -49,6 +49,9 @@ const NudgeList = z.object({
 export type Nudge = z.infer<typeof NudgeList>['nudges'][number]
 export type LockAction = NonNullable<z.infer<typeof NudgeList>['lockAction']>
 
+/** How often core's nudge list is read again while the body is open. */
+export const NUDGES_REFRESH_MS = 30_000
+
 /** Core's nudges, or null while core has no list for this widget (404, offline), and its lock. */
 function useNudges(): [readonly Nudge[] | null, () => void, LockAction | null] {
   const client = useCore()
@@ -75,7 +78,8 @@ function useNudges(): [readonly Nudge[] | null, () => void, LockAction | null] {
       )
     }
     load()
-    const timer = setInterval(load, 5 * 60_000)
+    // Every 30 seconds while the body is open, so a rule approved elsewhere shows soon.
+    const timer = setInterval(load, NUDGES_REFRESH_MS)
     return () => {
       live = false
       clearInterval(timer)

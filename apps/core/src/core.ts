@@ -365,6 +365,8 @@ async function startLocked(
             clearLight: (light) => masters.clearLight(light),
           },
           quietHours: async () => (await nudgeSettings.get()).quietHours,
+          // Read at call time, after `lightKinds` below exists: the same read the approval makes.
+          lights: () => lightKinds(),
           log,
         }),
       ],
@@ -414,6 +416,14 @@ async function startLocked(
       const { choices } = out.output as { choices?: { id: string; kind?: unknown }[] }
       return Array.isArray(choices) ? choices : null
     }
+    // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way.
+    const lightKinds = async () => {
+      const choices = await lightsRead('lights')
+      return (
+        choices?.flatMap((c) => (typeof c.kind === 'string' ? [{ id: c.id, kind: c.kind }] : [])) ??
+        null
+      )
+    }
     // The proposals inbox (#148): each kind's applier runs only on the owner's Approve.
     proposals.register('rule', ruleKind(assistantStore))
     proposals.register(
@@ -432,15 +442,7 @@ async function startLocked(
           const choices = await lightsRead('rooms')
           return choices?.map((c) => c.id) ?? null
         },
-        // Its lights (`hue.lights`), each with what it can show (ADR-0037 decision 8), the same way.
-        lights: async () => {
-          const choices = await lightsRead('lights')
-          return (
-            choices?.flatMap((c) =>
-              typeof c.kind === 'string' ? [{ id: c.id, kind: c.kind }] : [],
-            ) ?? null
-          )
-        },
+        lights: () => lightKinds(),
         lockMay: async () => {
           const action = (await nudgeSettings.get()).lockAction
           const owner = ownerOf(action)

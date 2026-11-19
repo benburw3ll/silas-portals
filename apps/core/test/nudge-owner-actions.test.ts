@@ -1,4 +1,4 @@
-// The owner's two lock-rule actions from a portal's window (ADR-0037 decision 2, conditions 1 to
+// The owner's four lock-rule actions from a portal's window (ADR-0037 decision 2, conditions 1 to
 // 5 and 9): only the `http` door with an allow-listed portal's exact scope or the admin token,
 // lock nudges only, a time that can fire, and an audit row for every call, refusals included,
 // never with the input. Synthetic portals only.
@@ -34,7 +34,13 @@ import {
 
 const ROW_KEYS = ['action', 'at', 'callerId', 'callerKind', 'causeId', 'depth', 'ms', 'outcome']
 
-async function setup() {
+const LIGHTS = [
+  { id: '11', kind: 'color' },
+  { id: '12', kind: 'color' },
+  { id: '13', kind: 'white' },
+]
+
+async function setup(lights: () => Promise<typeof LIGHTS | null> = () => Promise.resolve(LIGHTS)) {
   const db = openDatabase(':memory:')
   await migrate(db.sqlite, [CORE_MIGRATIONS])
   const masters = await MasterStore.open(db)
@@ -57,6 +63,7 @@ async function setup() {
         plugins: () => registry.plugins,
         masters,
         quietHours: () => Promise.resolve({ start: '22:00', end: '07:00' }),
+        lights,
         log: silentLogger(),
       }),
     ],
@@ -83,7 +90,12 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       { kind: 'http', id: 'red-light' },
       { kind: 'http', id: 'admin' },
     ]
-    for (const name of ['nudges.setTime', 'nudges.switchOff', 'nudges.clearLight']) {
+    for (const name of [
+      'nudges.setTime',
+      'nudges.switchOff',
+      'nudges.clearLight',
+      'nudges.setLight',
+    ]) {
       for (const caller of callers) {
         let read = false
         const input = {
@@ -105,7 +117,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(33)
+    expect(t.rows).toHaveLength(44)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
@@ -200,6 +212,61 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     expect(t.masters.values('zorbgoal')).toEqual({ wants: {}, may: {}, nudges: {}, memory: null })
     t.db.close()
   })
+
+  it('sets one light rule for the door in one write, and audits it without the input', async () => {
+    const t = await setup()
+    const set = await t.host.call(
+      'nudges.setLight',
+      { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
+      { caller: door },
+    )
+    expect(set).toEqual({ ok: true, output: { nudge: LOCK_NUDGE, time: '10:00', light: '11' } })
+    await t.masters.refresh()
+    expect(t.masters.values('zorbgoal')).toMatchObject({
+      wants: { doneBy: '10:00' },
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, room: null, lights: ['11'] } } },
+    })
+    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+      ['http', 'red-light', 'nudges.setLight', 'ok'],
+    ])
+    expect(JSON.stringify(t.rows)).not.toContain('10:00')
+    t.db.close()
+  })
+
+  it('refuses setLight for an unknown nudge, a quiet time, a gone, white or ruled light', async () => {
+    const t = await setup()
+    // Light 12 already has a rule in another master; the store refuses a second one.
+    await t.masters.update(otherGoal, {
+      nudges: { [OTHER_NUDGE]: { on: true, lock: { on: true, addLight: '12' } } },
+    })
+    const before = JSON.stringify(t.masters.values('zorbgoal'))
+    const tries: [object, string][] = [
+      [{ nudge: 'zorbgoal.gone', time: '10:00', light: '11' }, 'not_a_lock_nudge'],
+      [{ nudge: PLAIN_NUDGE, time: '10:00', light: '11' }, 'not_a_lock_nudge'],
+      [{ nudge: LOCK_NUDGE, time: '23:15', light: '11' }, 'bad_time'],
+      [{ nudge: LOCK_NUDGE, time: '10:00', light: '99' }, 'bad_light'],
+      [{ nudge: LOCK_NUDGE, time: '10:00', light: '13' }, 'bad_light'],
+      [{ nudge: LOCK_NUDGE, time: '10:00', light: '12' }, 'refused'],
+    ]
+    for (const [input, error] of tries) {
+      const outcome = await t.host.call('nudges.setLight', input, { caller: door })
+      expect(outcome, JSON.stringify(input)).toMatchObject({ ok: false, error })
+    }
+    await t.masters.refresh()
+    expect(JSON.stringify(t.masters.values('zorbgoal'))).toBe(before)
+    t.db.close()
+    // A lights portal that can't list its lights refuses too, writing nothing.
+    const unlisted = await setup(() => Promise.resolve(null))
+    const outcome = await unlisted.host.call(
+      'nudges.setLight',
+      { nudge: LOCK_NUDGE, time: '10:00', light: '11' },
+      { caller: door },
+    )
+    expect(outcome).toMatchObject({ ok: false, error: 'bad_light' })
+    await unlisted.masters.refresh()
+    expect(unlisted.masters.values('zorbgoal').nudges).toEqual({})
+    unlisted.db.close()
+  })
 })
 
 describe('the allow-list', () => {
@@ -215,11 +282,12 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these three pairs, and grows only with an ADR', () => {
+  it('is these four pairs, and grows only with an ADR', () => {
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
       ['nudges.clearLight', ['red-light']],
+      ['nudges.setLight', ['red-light']],
     ])
   })
 

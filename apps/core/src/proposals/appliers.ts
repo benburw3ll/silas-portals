@@ -8,6 +8,7 @@ import { AutomationError } from '../automations/checks.ts'
 import type { AutomationEngine } from '../automations/engine.ts'
 import { CheckinPayload } from '../coach/quiet.ts'
 import type { MasterStore } from '../masters/masters.ts'
+import { applyLightRule } from '../nudges/light-rule.ts'
 import { findLockNudge, timeProblem } from '../nudges/lock-rules.ts'
 import { onCoreAllowList } from '../plugins/registry.ts'
 import { neverReason, MAY_FROM, type TrustChecks } from '../coach/trust.ts'
@@ -52,26 +53,17 @@ export function nudgeKind(deps: {
     takesFrom: (from) => from.startsWith('portal:') && onCoreAllowList(from.slice(7)),
     apply: async (payload) => {
       const p = payload as NudgePayload
+      if ('light' in p) {
+        // The same checks and write as the owner's `nudges.setLight` (condition 7).
+        await applyLightRule(deps, p)
+        return { reason: await note('the bulb') }
+      }
       const found = findLockNudge(deps.plugins(), p.nudge)
       if (typeof found === 'string') throw new Error(found)
       const late = timeProblem(p.time, found, await deps.quietHours())
       if (late !== null) throw new Error(late)
       // `want` is set: timeProblem refuses a nudge without one.
       const wants = { [found.want ?? '']: p.time }
-      if ('light' in p) {
-        const lights = await deps.lights()
-        if (lights === null) throw new Error("the lights portal couldn't list its lights")
-        const light = lights.find((l) => l.id === p.light)
-        if (light === undefined)
-          throw new Error("the light is no longer one of the lights portal's")
-        if (light.kind !== 'color') throw new Error("the light can't show a colour")
-        // The store refuses a light that has a rule by now (one light, one rule), writing nothing.
-        await deps.masters.update(found.plugin, {
-          wants,
-          nudges: { [p.nudge]: { on: true, lock: { on: true, addLight: p.light } } },
-        })
-        return { reason: await note('the bulb') }
-      }
       const rooms = await deps.rooms()
       if (rooms === null) throw new Error("the lights portal couldn't list its rooms")
       if (!rooms.includes(p.room)) {
