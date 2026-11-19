@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The Portals page (#614): shelves by cluster, the filter, the search and the lever, on a fake
+// The Portals page (#614): groups by cluster, the filter, the search and the switch, on a fake
 // core with invented portals.
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
@@ -115,25 +115,6 @@ afterEach(() => {
   location.hash = ''
 })
 
-describe('the Portals page, compact rows', () => {
-  it('shows rows in a short window, and keeps them whatever the filter shows', async () => {
-    const tall = window.innerHeight
-    window.innerHeight = 600
-    try {
-      show()
-      const home = await screen.findByRole('region', { name: 'Home' })
-      // A row: the name and its word as the link, every word shown (Ready too).
-      expect(within(home).getByRole('link').textContent).toBe('Example LampReady')
-      fireEvent.click(screen.getByRole('radio', { name: /^Off/ }))
-      expect(
-        within(screen.getByRole('region', { name: 'Body' })).getByRole('link').textContent,
-      ).toBe('Example JarOff')
-    } finally {
-      window.innerHeight = tall
-    }
-  })
-})
-
 describe('the Portals page', () => {
   it('groups portals by cluster in the design’s order, leaving an empty shelf out', async () => {
     show()
@@ -190,12 +171,11 @@ describe('the Portals page', () => {
     expect(screen.getByText('No portal matches.')).toBeTruthy()
   })
 
-  it('switches a portal with its lever: a named switch that sends the PATCH, and the restart line', async () => {
+  it('switches a portal with its switch: a named switch that sends the PATCH, and the restart line', async () => {
     const core = show()
-    const lever = await screen.findByRole('switch', { name: 'Example Lamp' })
-    expect(lever.getAttribute('aria-checked')).toBe('true')
-    expect(lever.textContent).toBe('On')
-    fireEvent.click(lever)
+    const toggle = await screen.findByRole('switch', { name: 'Example Lamp' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
     await waitFor(() => {
       expect(
         screen.getByRole('switch', { name: 'Example Lamp' }).getAttribute('aria-checked'),

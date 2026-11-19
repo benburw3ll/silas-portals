@@ -1,20 +1,29 @@
 /* The hub in the console's look (#702; docs/design/desktop-console.md, sections 3 and 4, and the
-   concept's rail and rules table), only while the gate style is `console`: Hub.tsx then marks its
-   root `data-hub-skin="console"` with the console family, and the hub's parts take these classes
-   in place of the door's, whose rules stay as they are. Every colour is a family variable: plain
-   rows, hairlines, numbers in the number face, a tone only for a state, violet only for the mark,
-   the selection and the focus. */
+   concept's rail and rules table), always: the console is the desktop's only look (ADR-0039).
+   Hub.tsx marks its root `data-hub-skin="console"` with the console family. Every colour is a
+   family variable: plain rows, hairlines, numbers in the number face, a tone only for a state,
+   violet only for the mark, the selection and the focus. */
 .root[data-hub-skin='console'] {
   background: var(--wb-window-bg);
   color: var(--wb-text);
   font: 13px/1.45 var(--wb-font-ui);
 }
 
-/* On the hub screen (ADR-0031): the console's frame in place of the iron plate. */
-.plate {
+/* On the hub screen (ADR-0031): the console's frame, opaque, since the window is a plain rectangle
+   that takes every click on it: the console window's colour without its alpha (no family variable
+   is opaque). */
+.root.plate {
   box-sizing: border-box;
   border: 1px solid var(--wb-window-border);
   border-radius: var(--wb-control-radius);
+  background: #0d0d11;
+}
+
+/* The desktop couldn't start (ADR-0039, decision 5): one plain line above the page. */
+.fault {
+  max-width: 1320px;
+  margin: 12px 28px 0;
+  color: var(--wb-text);
 }
 
 /* The pages as plain rows down a hairline, under the mark: a violet diamond, the name in capitals. */
@@ -150,7 +159,7 @@
   }
 }
 
-/* A portal's glyph in place of its orb; in a portal's head, in a hairline square. */
+/* A portal's glyph; in a portal's head, in a hairline square. */
 .mark {
   display: grid;
   flex: none;
@@ -238,22 +247,6 @@
   margin-left: auto;
   color: var(--wb-text-muted);
   font-size: 12px;
-}
-
-/* The door's brass and ink, on a portal's page and the Portals page, become the family's. */
-.root .portal,
-.root .portals {
-  --page-brass-edge: var(--wb-card-border);
-  --page-brass-light: var(--wb-text-muted);
-  --page-ink: var(--wb-text);
-  --page-gold: var(--wb-tone-info);
-  --wall-brass-edge: var(--wb-card-border);
-  --wall-ink: var(--wb-text);
-  --wall-gold: var(--wb-tone-info);
-}
-
-.root .sections {
-  background: var(--wb-window-bg);
 }
 
 /* A choice of a few (the concept's segmented control): the chosen one white at 0.1 in the text

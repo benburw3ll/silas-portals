@@ -5,15 +5,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button } from '@silas/ui'
+import { Toggle } from '@silas/ui'
 import { useState } from 'react'
 import {
   AutomationsView,
   type Cluster,
   CLUSTERS,
   ClusterSaved,
-  CompactSaved,
-  type CompactValue,
   coreKey,
   GlanceViews,
   KeptSaved,
@@ -22,20 +20,16 @@ import {
   MastersView,
   MasterView,
   NudgesView,
-  SceneSaved,
   SlotsSaved,
   useCoreGet,
 } from './api.ts'
 import { AUTOMATIONS } from './AutomationParts.tsx'
 import { AutomationRow } from './AutomationsPage.tsx'
 import autos from './AutomationsPage.module.css'
-import own from './DesktopPage.module.css'
-import sk from './HubSkin.module.css'
 import styles from './Hub.module.css'
 import { NudgeRows } from './NudgesCard.tsx'
-import { Panel, SkinSwitch } from './PortalParts.tsx'
+import { Panel } from './PortalParts.tsx'
 import page from './PortalPage.module.css'
-import { cx, useHubSkin } from './skin.ts'
 
 const MASTERS = '/v1/masters'
 const LAYOUT = '/v1/layout'
@@ -83,7 +77,7 @@ const offLine = (name: string, what: string, on = false) =>
     ? `${name} is on after the restart: ${what} can be set then.`
     : `${name} is off: switch it on to set ${what}.`
 
-/** A section's one line in the console skin when it holds nothing: its words, or the off line. */
+/** A section's one line when it holds nothing: its words, or the off line. */
 const fold = (none: boolean, p: SectionProps, words: string, what: string) =>
   none ? (p.running ? words : offLine(p.name, what, p.on)) : undefined
 
@@ -121,7 +115,7 @@ export function GoalsSection(p: SectionProps) {
           w.kind === 'switch' ? (
             <div key={w.field} className={page.row}>
               <span>{w.describe}</span>
-              <SkinSwitch
+              <Toggle
                 checked={w.value === true}
                 label={w.describe}
                 disabled={save.isPending}
@@ -187,7 +181,7 @@ export function NudgesSection(p: SectionProps) {
         checkIns.map((n) => (
           <div key={n.name} className={page.row}>
             <span>{n.title}</span>
-            <SkinSwitch
+            <Toggle
               checked={n.on}
               label={n.title}
               disabled={save.isPending}
@@ -285,7 +279,7 @@ export function MaySection(p: SectionProps) {
       {master !== undefined && (
         <div className={page.row}>
           <span>Remember things about {master.name}</span>
-          <SkinSwitch
+          <Toggle
             checked={master.memory}
             label={`Remember things about ${master.name}`}
             disabled={save.isPending}
@@ -377,24 +371,19 @@ export function SlotViewsSection(p: SectionProps) {
 }
 
 const CLUSTER_TITLE: Record<Cluster, string> = { home: 'Home', body: 'Body', mind: 'Mind' }
-const COMPACT_CHOICES: readonly { value: CompactValue | null; label: string }[] = [
-  { value: null, label: 'Default' },
-  { value: 'on', label: 'On' },
-  { value: 'off', label: 'Off' },
-]
 
-/**
- * On the desktop: the widget's cluster and compact choice (PATCH /v1/layout/<id>/cluster and
- * /compact, as the Desktop page sent them) and whether it is on the belt (the belt's { order }).
- */
 /** The fixed line under "Keep open on the desktop" (#700): the shell says nothing back to the hub. */
 export const KEEP_LINE = 'Applies in the console. A body that finds no room beside it is not shown.'
 
+/**
+ * On the desktop: the portal's cluster (PATCH /v1/layout/<id>/cluster, as the Desktop page sent
+ * it) and whether its body is kept open beside the console (#700). The belt and the compact
+ * widget went with the door and the widget windows (ADR-0039).
+ */
 export function DesktopSection(p: SectionProps) {
   const client = useCore()
   const queryClient = useQueryClient()
   const layout = useCoreGet(LAYOUT, Layout)
-  const skin = useHubSkin()
   const done = () => queryClient.invalidateQueries({ queryKey: coreKey(LAYOUT) })
   const widget = encodeURIComponent(p.id)
   const cluster = useMutation<ClusterSaved, CoreError, Cluster>({
@@ -402,18 +391,6 @@ export function DesktopSection(p: SectionProps) {
       client.request('PATCH', `${LAYOUT}/${widget}/cluster`, ClusterSaved, {
         body: { cluster: c },
       }),
-    onSuccess: done,
-  })
-  const compact = useMutation<CompactSaved, CoreError, CompactValue | null>({
-    mutationFn: (c) =>
-      client.request('PATCH', `${LAYOUT}/${widget}/compact`, CompactSaved, {
-        body: { compact: c },
-      }),
-    onSuccess: done,
-  })
-  const belt = useMutation<SceneSaved, CoreError, string[]>({
-    mutationFn: (order) =>
-      client.request('PATCH', `${LAYOUT}/scene/belt`, SceneSaved, { body: { order } }),
     onSuccess: done,
   })
   // #700: one id at a time, as the body's own control does, so neither undoes the other.
@@ -432,14 +409,10 @@ export function DesktopSection(p: SectionProps) {
   const data = layout.data
   const saved = data?.widgets.find((w) => w.widget === p.id)?.cluster
   const inCluster = saved ?? data?.defaultClusters[p.id] ?? 'body'
-  const choice = data?.compact?.widgets[p.id] ?? null
-  const order = data?.scene?.belt.order ?? []
-  const limit = data?.scene?.belt.limit ?? 0
-  const at = order.indexOf(p.id)
   const keptIds = data?.scene?.kept?.ids ?? []
   const kept = keptIds.includes(p.id)
   const full = !kept && keptIds.length >= MAX_KEPT
-  const saving = cluster.isPending || compact.isPending || belt.isPending || keep.isPending
+  const saving = cluster.isPending || keep.isPending
   return (
     <Panel title="On the desktop" id="desktop">
       <ListState pending={layout.isPending} error={layout.error} />
@@ -447,7 +420,7 @@ export function DesktopSection(p: SectionProps) {
         <>
           <label className={page.row}>
             <span>
-              Cluster <span className={styles.muted}>Where Tidy puts its widget</span>
+              Cluster <span className={styles.muted}>Its group on the Portals page</span>
             </span>
             <select
               value={inCluster}
@@ -464,55 +437,6 @@ export function DesktopSection(p: SectionProps) {
               ))}
             </select>
           </label>
-          {data.compact !== undefined && (
-            <div className={page.row}>
-              <span>
-                Compact widget{' '}
-                <span className={styles.muted}>Default follows the Desktop page</span>
-              </span>
-              <span
-                role="group"
-                aria-label={`Compact for ${p.name}`}
-                className={cx(own.choices, skin && sk.seg)}
-              >
-                {COMPACT_CHOICES.map((c) => (
-                  <Button
-                    key={c.label}
-                    variant={choice === c.value && !skin ? 'primary' : 'default'}
-                    aria-pressed={choice === c.value}
-                    disabled={saving}
-                    onClick={() => {
-                      if (choice !== c.value) compact.mutate(c.value)
-                    }}
-                  >
-                    {c.label}
-                  </Button>
-                ))}
-              </span>
-            </div>
-          )}
-          {data.scene !== undefined && (
-            <div className={page.row}>
-              <span>
-                On the belt{' '}
-                <span className={styles.muted}>
-                  {at >= 0
-                    ? `Socket ${String(at + 1)} of ${String(limit)}`
-                    : order.length >= limit
-                      ? 'The belt is full'
-                      : 'In the collection only'}
-                </span>
-              </span>
-              <SkinSwitch
-                checked={at >= 0}
-                label="On the belt"
-                disabled={saving || (at < 0 && (!p.running || order.length >= limit))}
-                onChange={(on) => {
-                  belt.mutate(on ? [...order, p.id] : order.filter((o) => o !== p.id))
-                }}
-              />
-            </div>
-          )}
           {data.scene !== undefined && (
             <div className={page.row}>
               <span>
@@ -522,7 +446,7 @@ export function DesktopSection(p: SectionProps) {
                   {KEEP_LINE}
                 </span>
               </span>
-              <SkinSwitch
+              <Toggle
                 checked={kept}
                 label="Keep open on the desktop"
                 disabled={saving || (!kept && (!p.running || full))}
@@ -534,7 +458,7 @@ export function DesktopSection(p: SectionProps) {
           )}
         </>
       )}
-      <SaveError error={cluster.error ?? compact.error ?? belt.error ?? keep.error} />
+      <SaveError error={cluster.error ?? keep.error} />
     </Panel>
   )
 }

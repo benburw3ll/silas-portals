@@ -268,7 +268,7 @@ test('the hub lists what core loaded', async ({ page }) => {
   // Core runs from source here, so its build is "dev"; a staged build shows its commit.
   await expect(page.getByRole('banner')).toContainText('build dev')
   await page.goto('/hub.html#/desktop')
-  await expect(page.getByRole('heading', { name: 'Dock' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Screen' })).toBeVisible()
 })
 
 test('a portal switches off and back on in the hub', async ({ page }) => {
@@ -354,10 +354,8 @@ test('a compact widget grows on hover under the same line and folds back on leav
   await expect(body).toBeHidden({ timeout: 1500 })
 })
 
-test('the scene page draws the gate and the orbs, and follows the belt the hub equips', async ({
-  page,
-  context,
-}) => {
+// The hub's belt editor went with ADR-0039 (#724), and its half of this case with it.
+test('the scene page draws the gate and the orbs', async ({ page }) => {
   await page.goto('/scene.html')
   await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
   // Exactly the orb's name: once the collection is open, its tile is a button named
@@ -390,30 +388,6 @@ test('the scene page draws the gate and the orbs, and follows the belt the hub e
   expect(stacking.length).toBeGreaterThan(0)
   for (const s of stacking)
     expect(s, String(s.name)).toMatchObject({ above: true, wordOnTop: true })
-
-  // Unequipped in the hub: the scene follows on core.sceneChanged, and a reload keeps it.
-  // A second window with the same boot the fixture gave this one.
-  const boot = await page.evaluate(() => (window as { __WB__?: unknown }).__WB__)
-  const hub = await context.newPage()
-  await hub.addInitScript((b) => {
-    ;(window as { __WB__?: unknown }).__WB__ = b
-  }, boot)
-  await hub.goto('/hub.html#/desktop')
-  // The belt editor (#596): the orb is unequipped from the keyboard.
-  await hub.getByRole('button', { name: /^Example, place \d+ of/ }).press('Delete')
-  await expect(orb).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByRole('region', { name: 'The gate' })).toBeVisible()
-  await expect(orb).toHaveCount(0)
-  await page.keyboard.press('/')
-  const collection = page.getByRole('region', { name: 'All portals' })
-  await expect(collection.getByRole('button', { name: /^Example/ })).toBeVisible()
-  await expect(collection.getByRole('button', { name: /^Example/ })).not.toContainText('Equipped')
-
-  // Equipped again: back on the belt.
-  await hub.getByRole('button', { name: 'Equip Example' }).click()
-  await expect(orb).toBeVisible()
-  await expect(collection.getByRole('button', { name: /^Example/ })).toContainText('Equipped')
 
   // Rects sent as the shell sends them place the scene, in a browser too: two orb rects, two orbs.
   await page.evaluate(() => {

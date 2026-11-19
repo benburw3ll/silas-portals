@@ -84,7 +84,7 @@ describe('the hub rail', () => {
     expect(await screen.findByRole('heading', { name: 'Silas Portals design system' })).toBeTruthy()
   })
 
-  it('shows the waiting count as a stud on the Automations link, and none with nothing waiting', async () => {
+  it('shows the waiting count on the Automations link, and none with nothing waiting', async () => {
     let nav = await renderHub('#/usage', { waiting: 2 })
     const automations = () => nav.getByRole('link', { name: /^Automations/ })
     await waitFor(() => {
@@ -159,7 +159,7 @@ describe('the hub routes', () => {
 describe('the hub pages', () => {
   it.each([
     ['#/portals', ['Portals']],
-    ['#/desktop', ['Mode', 'Gate', 'Belt', 'Glance slots', 'Dock', 'Widget windows']],
+    ['#/desktop', ['Screen', 'Glance slots']],
     ['#/system', ['Plugins', 'Scheduled jobs', 'Findings']],
     ['#/automations', ['Waiting for your yes']],
     ['#/settings', ['Connections']],
@@ -175,6 +175,35 @@ describe('the hub pages', () => {
     cleanup()
     await renderHub('#/portals')
     expect(screen.queryByRole('region', { name: 'Plugins' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Dock' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Screen' })).toBeNull()
   })
+})
+
+describe('the fall back’s line (ADR-0039, decision 5)', () => {
+  const LINES = {
+    window: 'its window could not be made',
+    ready: 'its page never got ready',
+    renderer: 'its renderer failed twice in a minute',
+  }
+
+  it.each(Object.entries(LINES))(
+    'shows the line for desktop=%s above the page',
+    async (code, why) => {
+      await renderHub(`#/portals?desktop=${code}`)
+      const line = screen.getByText(
+        `The desktop couldn't start (${why}). It tries again at the next start.`,
+      )
+      expect(line.tagName).toBe('P')
+      // Above the page, not in it.
+      expect(screen.getByRole('main').contains(line)).toBe(false)
+    },
+  )
+
+  it.each(['#/portals?desktop=zorbulon', '#/portals?desktop=', '#/portals', '#/desktop?scene=1'])(
+    'shows nothing for %s',
+    async (hash) => {
+      await renderHub(hash)
+      expect(screen.queryByText(/couldn't start/)).toBeNull()
+    },
+  )
 })

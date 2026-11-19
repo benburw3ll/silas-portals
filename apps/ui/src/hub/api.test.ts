@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DockSaved, Layout } from './api.ts'
+import { Layout } from './api.ts'
 
 describe('the layout schemas', () => {
   it('read core’s GET /v1/layout, before and after the shell reports monitors', () => {
@@ -22,8 +22,32 @@ describe('the layout schemas', () => {
     expect(() =>
       Layout.parse({ ...base, widgets: [{ widget: 'zorb', cluster: 'attic' }] }),
     ).toThrow()
-    expect(DockSaved.parse({ dock: { monitor: 'mon-a', edge: 'left', gap: 4 } }).dock.edge).toBe(
-      'left',
-    )
+  })
+
+  it('reads the scene with or without the mode, the style, the sizes, the belt, the dock and compact (ADR-0039)', () => {
+    const scene = {
+      gate: { monitor: 'mon-a' },
+      slots: { count: 1, views: [null] },
+      kept: { ids: ['zorb'] },
+    }
+    const lean = { widgets: [], monitors: null, defaultClusters: {}, scene }
+    const old = {
+      ...lean,
+      dock: { monitor: 'primary', edge: 'right', gap: 0 },
+      compact: { default: 'on', widgets: {} },
+      scene: {
+        ...scene,
+        mode: 'windows',
+        gate: { monitor: 'mon-a', corner: 'bottom-left', style: 'door', doorScale: 1.1 },
+        belt: { limit: 3, order: ['zorb'] },
+        focus: { open: 'click' },
+      },
+    }
+    for (const answer of [lean, old]) {
+      const read = Layout.parse(answer)
+      expect(read.scene).toEqual(scene)
+      expect(Object.keys(read)).not.toContain('dock')
+      expect(Object.keys(read)).not.toContain('compact')
+    }
   })
 })

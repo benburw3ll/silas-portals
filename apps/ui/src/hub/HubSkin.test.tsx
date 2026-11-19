@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-// The hub's console skin (#702): on only with the `console` gate style, the Portals page's table,
-// and a portal's empty section folded to one line, on a fake core with invented portals.
+// The hub's console skin (#702), always on since ADR-0039 (#724): the family and the mark on the
+// root whatever style core answers, the Portals page's table, and a portal's empty section folded
+// to one line, on a fake core with invented portals.
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
@@ -9,13 +12,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Hub } from './Hub.tsx'
 import { PortalPage } from './PortalPage.tsx'
 import { PortalsPage } from './PortalsPage.tsx'
-import { HubSkin } from './skin.ts'
 
 const portal = (id: string, name: string, on = true) => ({
   ...{ id, name, description: `${name}, invented.`, devOnly: false, widget: true, glyph: 'lamp' },
   ...{ on, running: on },
 })
 
+/** The layout as a core from before ADR-0039 answers it, in this gate style. */
 const layout = (style: string) => ({
   widgets: [{ widget: 'zorb-lamp', cluster: 'home' }],
   dock: { monitor: 'primary', edge: 'right', gap: 0 },
@@ -82,32 +85,41 @@ afterEach(() => {
 })
 
 describe('the hub in the console skin', () => {
-  it('is on only with the console gate style: the family and the mark on the root', async () => {
-    const door = show({ ...ROUTES, '/v1/layout': layout('door') }, <Hub />)
-    // The Home shelf comes from the layout read, so the gate style has been seen by then.
-    await screen.findByRole('heading', { name: 'Home' })
-    const root = door.container.firstElementChild
-    expect(root?.hasAttribute('data-hub-skin')).toBe(false)
-    expect(root?.hasAttribute('data-wb-family')).toBe(false)
-    expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('glass')
-    cleanup()
+  it('carries the console family and the mark on its root whatever style core answers', async () => {
+    const answers: [string, Record<string, unknown>][] = [
+      ['door', { '/v1/layout': layout('door') }],
+      ['classic', { '/v1/layout': layout('classic') }],
+      ['console', { '/v1/layout': layout('console') }],
+      ['no layout read', {}],
+    ]
+    for (const [style, routes] of answers) {
+      const hub = show({ ...ROUTES, ...routes }, <Hub />)
+      // The Home group needs the layout's clusters, so core's style has been read by then; with no
+      // layout, every portal is in Body.
+      const group = '/v1/layout' in routes ? 'Home' : 'Body'
+      await screen.findByRole('heading', { name: group })
+      const root = hub.container.firstElementChild
+      expect([style, root?.getAttribute('data-hub-skin')]).toEqual([style, 'console'])
+      expect(root?.getAttribute('data-wb-family')).toBe('console')
+      expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('console')
+      cleanup()
+    }
+  })
 
-    const skin = show({ ...ROUTES, '/v1/layout': layout('console') }, <Hub />)
-    const on = skin.container.firstElementChild
-    await waitFor(() => {
-      expect(on?.getAttribute('data-hub-skin')).toBe('console')
-    })
-    expect(on?.getAttribute('data-wb-family')).toBe('console')
-    expect(screen.getByRole('main').getAttribute('data-wb-family')).toBe('console')
+  it('has no file under hub/ that names the door’s Lever or the art’s SCENE_LAYERS', () => {
+    const dir = import.meta.dirname
+    const sources = readdirSync(dir).filter(
+      (f) => /\.(ts|tsx|css)$/.test(f) && f !== 'HubSkin.test.tsx',
+    )
+    expect(sources.length).toBeGreaterThan(20)
+    const named = sources.filter((f) =>
+      /\bLever\b|SCENE_LAYERS/.test(readFileSync(join(dir, f), 'utf8')),
+    )
+    expect(named).toEqual([])
   })
 
   it('lists every portal as a row with its switch; a ready one says nothing, set up is amber', async () => {
-    show(
-      { ...ROUTES, '/v1/layout': layout('console') },
-      <HubSkin.Provider value>
-        <PortalsPage />
-      </HubSkin.Provider>,
-    )
+    show({ ...ROUTES, '/v1/layout': layout('door') }, <PortalsPage />)
     await screen.findByText('42 zorbs')
     await screen.findByText('Nothing noted yet.')
     const rows = screen.getAllByRole('row')
@@ -134,12 +146,7 @@ describe('the hub in the console skin', () => {
       ...{ id: 'zorb-lamp', name: 'Example Lamp', wants: [], nudges: [], memory: false },
       ...{ may: [{ action: 'zorb-lamp.poke', may: 'ask', mutates: true }], catalog: [] },
     }
-    show(
-      { ...ROUTES, '/v1/masters': { masters: [master] } },
-      <HubSkin.Provider value>
-        <PortalPage id="zorb-lamp" />
-      </HubSkin.Provider>,
-    )
+    show({ ...ROUTES, '/v1/masters': { masters: [master] } }, <PortalPage id="zorb-lamp" />)
     const line = await screen.findByText('No goals')
     const goals = line.closest('section')
     expect(goals?.id).toBe('goals')
@@ -149,8 +156,10 @@ describe('the hub in the console skin', () => {
     expect(may.hasAttribute('data-folded')).toBe(false)
     expect(within(may).getByText('zorb-lamp.poke')).toBeTruthy()
     // The memory switch is the family's flat switch, with no lever's word beside it.
-    expect(
-      within(may).getByRole('switch', { name: 'Remember things about Example Lamp' }).textContent,
-    ).toBe('')
+    await waitFor(() => {
+      expect(
+        within(may).getByRole('switch', { name: 'Remember things about Example Lamp' }).textContent,
+      ).toBe('')
+    })
   })
 })
