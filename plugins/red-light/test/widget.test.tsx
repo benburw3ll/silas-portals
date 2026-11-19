@@ -279,7 +279,8 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
   }
   const rows = (view: ReturnType<typeof render>) =>
     [...view.container.querySelectorAll('[data-bulb-rule]')].map(
-      (r) => `${r.getAttribute('data-bulb-rule') ?? ''}: ${r.textContent}`,
+      // The ledger line; the come-back line under it is read on its own (#674).
+      (r) => `${r.getAttribute('data-bulb-rule') ?? ''}: ${r.firstElementChild?.textContent ?? ''}`,
     )
 
   it('lists every bulb: rules by goal with time and state, free ones by room, the rest with a reason', async () => {
@@ -349,6 +350,39 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     await screen.findByText('Example Lamp')
     expect(rows(ready.view)).toEqual(['armed: Example LampWorkshopArmedDelete'])
     expect(ready.view.container.querySelector('[data-lock-blocked]')).toBeNull()
+  })
+
+  it('says each bulb’s come-back time in words and changes it with one click on a choice (#674)', async () => {
+    const t = showRules([
+      lock('Example Goal', ['1', '2', '3'], { backAfter: { '1': 5, '2': 0, '3': null } }),
+    ])
+    await screen.findByText('Example Lamp')
+    const backs = () =>
+      [...t.view.container.querySelectorAll('[data-back]')].map(
+        (b) => b.firstElementChild?.textContent,
+      )
+    expect(backs()).toEqual(['back after 5 min', 'back at once', 'stays off'])
+    // Mounting called no owner action.
+    expect(t.core()).toEqual([])
+    // The red bulb's choice: the current one marked, and the note that it applies next time.
+    fireEvent.click(screen.getByRole('button', { name: 'Back after, for Shelf Strip' }))
+    const group = screen.getByRole('group', { name: 'Back after, for Shelf Strip' })
+    expect([...group.querySelectorAll('[aria-pressed="true"]')].map((b) => b.textContent)).toEqual([
+      'At once',
+    ])
+    screen.getByText('Applies from the next time it turns red.')
+    fireEvent.click(screen.getByRole('button', { name: '15 min' }))
+    await waitFor(() => {
+      expect(t.core()).toEqual([{ name: 'nudges.setBack', body: { light: '2', minutes: 15 } }])
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('group', { name: 'Back after, for Shelf Strip' })).toBeNull()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Back after, for Example Lamp' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Never' }))
+    await waitFor(() => {
+      expect(t.core()[1]).toEqual({ name: 'nudges.setBack', body: { light: '1', minutes: null } })
+    })
   })
 
   it('deletes a bulb’s rule with nudges.clearLight only after the second ask, and changes the goal’s time', async () => {

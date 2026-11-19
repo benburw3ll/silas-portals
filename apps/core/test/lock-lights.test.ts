@@ -67,8 +67,53 @@ describe('a lock nudge’s lights', () => {
     await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { removeLight: 'bulb-2' } } } })
     expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]).toMatchObject({
       on: false,
-      lock: { on: true, room: null, lights: [] },
+      lock: { on: true, room: null, lights: [], backAfter: {} },
     })
+  })
+
+  it('gives a light added to a rule 5 minutes, and reads an old home’s listed lights as 5 (#674)', async () => {
+    const { db, masters } = await store()
+    await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: 'bulb-1' } } } })
+    expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.backAfter).toEqual({ 'bulb-1': 5 })
+    // Saved before the minutes, and with an entry out of range or for a light not listed.
+    await db.orm.insert(settings).values({
+      owner: 'masters',
+      key: 'zorbother',
+      value: {
+        nudges: {
+          'zorbother.lockMe': {
+            on: true,
+            lock: { on: true, lights: ['bulb-7', 'bulb-8'], backAfter: { 'bulb-8': 999, x: 1 } },
+          },
+        },
+      },
+      updatedAt: '2030-01-01T00:00:00.000Z',
+    })
+    await masters.refresh()
+    expect(masters.values('zorbother').nudges['zorbother.lockMe']?.lock.backAfter).toEqual({
+      'bulb-7': 5,
+      'bulb-8': 5,
+    })
+  })
+
+  it('sets one bulb’s minutes, refuses a light with no rule, and takes the entry off with the rule (#674)', async () => {
+    const { masters } = await store()
+    const nudge = { [LOCK_NUDGE]: { lock: { addLight: 'bulb-1' } } }
+    await masters.update(goal, { nudges: nudge })
+    await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: 'bulb-2' } } } })
+    expect(await masters.setBack('bulb-2', null)).toEqual({ portal: 'zorbgoal', nudge: LOCK_NUDGE })
+    expect(await masters.setBack('bulb-9', 15)).toBeNull()
+    const back = { [LOCK_NUDGE]: { lock: { setBack: { light: 'bulb-9', minutes: 15 } } } }
+    await expect(masters.update(goal, { nudges: back })).rejects.toThrow(/no rule for that light/)
+    expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.backAfter).toEqual({
+      'bulb-1': 5,
+      'bulb-2': null,
+    })
+    // Off by removeLight, and off by clearLight: the entry goes with the light.
+    await masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { removeLight: 'bulb-1' } } } })
+    await masters.clearLight('bulb-2')
+    await masters.refresh()
+    expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]?.lock.backAfter).toEqual({})
   })
 
   it('reads an old home’s values, saved before lights, as no lights', async () => {
@@ -83,7 +128,7 @@ describe('a lock nudge’s lights', () => {
     expect(masters.values('zorbgoal').nudges[LOCK_NUDGE]).toEqual({
       on: true,
       share: null,
-      lock: { on: true, room: '7', lights: [] },
+      lock: { on: true, room: '7', lights: [], backAfter: {} },
       saying: null,
     })
   })

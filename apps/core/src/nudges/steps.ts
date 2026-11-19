@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import type { AlertButton, AlertDef, AlertMessage, AlertStatus, MasterNudge } from '@silas/sdk'
 import type { AlertService } from '../alerts/service.ts'
 import type { Logger } from '../log.ts'
-import type { NudgeValues } from '../masters/masters.ts'
+import { BACK_AFTER_DEFAULT, BackMinutes, type NudgeValues } from '../masters/masters.ts'
 import type { PluginHost } from '../plugins/host.ts'
 import {
   lockReadiness,
@@ -50,11 +50,30 @@ export const lockKey = (row: StepRow): string =>
     ? `${row.name}:${row.key}`
     : `${row.name}:k${createHash('sha256').update(row.key).digest('hex').slice(0, 32)}`
 
-/** What a lock holds (ADR-0037 decision 7): a room, lights, or both; never neither. */
+/**
+ * What a lock holds (ADR-0037 decision 7): a room, lights, or both; never neither. `backAfter`
+ * (decision 9): each light's come-back minutes, from the nudge's values as they are when the lock
+ * is sent.
+ */
 export interface LockTargets {
   room: string | null
   lights: readonly string[]
+  backAfter?: Readonly<Record<string, number | null>>
 }
+
+/** The come-back minutes of `lights` from the nudge's values now (a listed light reads 5). */
+export const backAfterFor = (
+  values: NudgeValues,
+  lights: readonly string[],
+): Record<string, number | null> =>
+  Object.fromEntries(
+    lights.map((l) => [
+      l,
+      Object.hasOwn(values.lock.backAfter, l)
+        ? (values.lock.backAfter[l] ?? null)
+        : BACK_AFTER_DEFAULT,
+    ]),
+  )
 
 /** Where a lock goes: the action, room and lights recorded on the row when it was asked for. */
 export interface LockTarget extends LockTargets {
@@ -74,6 +93,19 @@ export function recordedLights(raw: string | null): string[] {
 
 /** The sample a lock action that takes lights declares beside the room (ADR-0037 decision 7). */
 const LIGHTS_SAMPLE = { ...STEP_INPUTS.lockAction, lights: ['1'] }
+/** The sample a lock action that takes each light's come-back minutes declares (decision 9). */
+const BACK_SAMPLE = { ...LIGHTS_SAMPLE, backAfter: { '1': 5 } }
+
+/** The target's minutes for its own lights only, each 0 to 120 or null (5 for one not given). */
+function backAfterOf(to: LockTargets): Record<string, number | null> {
+  const given = to.backAfter ?? {}
+  return Object.fromEntries(
+    to.lights.map((l) => {
+      const v = Object.hasOwn(given, l) ? BackMinutes.safeParse(given[l]) : null
+      return [l, v?.success === true ? v.data : BACK_AFTER_DEFAULT]
+    }),
+  )
+}
 
 export class NudgeSteps {
   readonly #host: StepHost
@@ -176,7 +208,9 @@ export class NudgeSteps {
       )
     }
     const kept = takes ? [...lights] : []
-    return room === null && kept.length === 0 ? null : { room, lights: kept }
+    return room === null && kept.length === 0
+      ? null
+      : { room, lights: kept, backAfter: backAfterFor(values, kept) }
   }
 
   /** Why a cue action can't run as a nudge's step, or null. */
@@ -226,9 +260,20 @@ export class NudgeSteps {
    * is open, so every end releases it.
    */
   async lock(row: StepRow, to: LockTarget, s: NudgeSettings): Promise<boolean> {
+    // Each light's come-back minutes, only to a lock action whose input declares them (decision
+    // 9); to one that doesn't, the lock goes without them and the step logs how many.
+    const back = to.lights.length === 0 ? null : backAfterOf(to)
+    const sendsBack = back !== null && this.#fits(to.action, BACK_SAMPLE)
+    if (back !== null && !sendsBack) {
+      this.#log.info(
+        { nudge: row.name, step: 'lock', lights: to.lights.length },
+        'lock action takes no backAfter: sent without it',
+      )
+    }
     const input = {
       ...(to.room === null ? {} : { room: to.room }),
       ...(to.lights.length === 0 ? {} : { lights: [...to.lights] }),
+      ...(sendsBack ? { backAfter: back } : {}),
       key: lockKey(row),
       fadeMinutes: s.fadeMinutes,
       colour: s.colour,

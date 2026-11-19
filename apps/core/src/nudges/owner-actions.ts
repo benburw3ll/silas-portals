@@ -1,9 +1,10 @@
-// The owner's five actions on lock rules from a portal's window (ADR-0037 decision 2): change the
+// The owner's six actions on lock rules from a portal's window (ADR-0037 decision 2): change the
 // time a lock nudge starts at, delete its room rule, delete one light's rule (`clearLight`, which
 // reaches a stored master whose portal is off too), set one light's rule (`setLight`, the
 // checks and write a light proposal's approval runs, from one function), or let the lights
 // portal's lock run without asking (`allowLock`, #673: Ask to Auto and nothing else, never over
-// Never). Core's own, served beside the assistant's
+// Never), or set one bulb's come-back minutes (`setBack`, #674, any stored master as
+// `clearLight`). Core's own, served beside the assistant's
 // through the plugin host. The host refuses them to every caller but the `http` door with an
 // allow-listed portal's scope or the admin token, before reading the input, and audits every
 // call (plugins/host.ts); they are no tool and no automation's. Each acts on a running portal's
@@ -21,7 +22,7 @@ import {
 import { z } from 'zod'
 import type { QuietHours } from '../alerts/delivery.ts'
 import type { Logger } from '../log.ts'
-import { LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
+import { BackMinutes, LightId, MasterSettingError, type MasterStore } from '../masters/masters.ts'
 import type { ActionSource } from '../plugins/host.ts'
 import {
   allowLock as allowLockWrite,
@@ -37,6 +38,7 @@ export const SWITCH_OFF = 'nudges.switchOff'
 export const CLEAR_LIGHT = 'nudges.clearLight'
 export const SET_LIGHT = 'nudges.setLight'
 export const ALLOW_LOCK = 'nudges.allowLock'
+export const SET_BACK = 'nudges.setBack'
 
 const NudgeName = z.string().regex(QUALIFIED_NAME).max(MAX_NAME_LENGTH)
 
@@ -100,13 +102,25 @@ const allowLock = defineAction({
   automatable: false,
 })
 
+const setBack = defineAction({
+  name: SET_BACK,
+  label: "Set when a bulb's rule turns it red again",
+  description:
+    'Sets the minutes (0 to 120, or null for never) before a bulb held red by its rule turns red again after it is switched off or changed; the one entry for that bulb, and nothing else.',
+  input: z.strictObject({ light: LightId, minutes: BackMinutes }),
+  output: z.object({ light: z.string(), minutes: z.int().nullable() }),
+  mutates: true,
+  tool: false,
+  automatable: false,
+})
+
 export class NudgeOwnerActions implements ActionSource {
   readonly actions: readonly ActionImpl[]
 
   constructor(deps: {
     /** The portals running now. */
     plugins: () => readonly PluginDef[]
-    masters: Pick<MasterStore, 'update' | 'clearLight'>
+    masters: Pick<MasterStore, 'update' | 'clearLight' | 'setBack'>
     /** The owner's quiet hours for nudges now. */
     quietHours: () => Promise<QuietHours | null>
     /** The lights portal's lights now, each with what it can show, or null when it can't list them. */
@@ -189,6 +203,12 @@ export class NudgeOwnerActions implements ActionSource {
         }
         log.info("the lights portal's lock allowed")
         return { allowed: true as const }
+      }),
+      implement(setBack, async ({ light, minutes }) => {
+        const found = await deps.masters.setBack(light, minutes)
+        if (found === null) throw new ActionError('no_rule', 'that light has no rule', 409)
+        log.info({ nudge: found.nudge }, "a bulb's come-back time set")
+        return { light, minutes }
       }),
     ]
   }

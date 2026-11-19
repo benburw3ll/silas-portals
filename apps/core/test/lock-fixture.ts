@@ -105,7 +105,7 @@ export const lights: PluginDef = definePlugin({
   ],
 })
 
-/** A portal with the allow-listed id, naming the five actions; `uses` can be swapped for a test. */
+/** A portal with the allow-listed id, naming the six actions; `uses` can be swapped for a test. */
 export const scorePortal = (
   uses: string[] = [
     'nudges.setTime',
@@ -113,6 +113,7 @@ export const scorePortal = (
     'nudges.clearLight',
     'nudges.setLight',
     'nudges.allowLock',
+    'nudges.setBack',
   ],
 ): PluginDef =>
   definePlugin({ manifest: manifest('red-light', { uses, master: defineMaster({}) }) })

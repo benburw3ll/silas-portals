@@ -61,6 +61,7 @@ export const PORTAL_CORE_ACTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   ['nudges.clearLight', new Set(['red-light'])],
   ['nudges.setLight', new Set(['red-light'])],
   ['nudges.allowLock', new Set(['red-light'])],
+  ['nudges.setBack', new Set(['red-light'])],
 ])
 
 /** Whether `portal` may name core's action `name`: an exact pair on PORTAL_CORE_ACTIONS. */

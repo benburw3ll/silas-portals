@@ -258,7 +258,7 @@ describe("the owner's saying and the say action", () => {
       portal: 'zorbulon',
       on: true,
       share: null,
-      lock: { on: false, room: null, lights: [] },
+      lock: { on: false, room: null, lights: [], backAfter: {} },
       lockStep: false,
       voiceStep: true,
       saying: SAYING,

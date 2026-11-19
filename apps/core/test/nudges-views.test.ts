@@ -48,6 +48,7 @@ describe('/v1/nudges', () => {
           time: '10:00',
           room: 'room-1',
           lights: ['bulb-1'],
+          backAfter: { 'bulb-1': 5 },
         },
       ],
       // No lights portal runs here: the lock action reads as Never, by its owner's id.
@@ -100,7 +101,7 @@ describe('/v1/nudges', () => {
         portal: 'example',
         on: true,
         share: null,
-        lock: { on: true, room: 'room-1', lights: [] },
+        lock: { on: true, room: 'room-1', lights: [], backAfter: {} },
         lockStep: true,
         voiceStep: false,
         saying: null,

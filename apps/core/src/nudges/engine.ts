@@ -43,7 +43,7 @@ import { hook, nudgeOff, wantsOf, type MasterStore, type NudgeValues } from '../
 import type { PluginHost } from '../plugins/host.ts'
 import { dayKey } from '../time.ts'
 import type { NudgeSettings, NudgeSettingsStore } from './settings.ts'
-import { NudgeSteps, recordedLights } from './steps.ts'
+import { backAfterFor, NudgeSteps, recordedLights } from './steps.ts'
 import { NudgeTracking, type Tx } from './tracking.ts'
 
 type Row = typeof nudges.$inferSelect
@@ -629,7 +629,10 @@ export class NudgeEngine {
         row.lockAction !== null &&
         (row.lockRoom !== null || lights.length > 0)
       ) {
-        const to = { action: row.lockAction, room: row.lockRoom, lights }
+        // Each light's come-back minutes as the values are now (decision 9: no column of its own);
+        // a recorded light no longer listed reads 5 (its run ends as its rule is gone, decision 7).
+        const backAfter = backAfterFor(values, lights)
+        const to = { action: row.lockAction, room: row.lockRoom, lights, backAfter }
         locked = await this.#steps.lock(row, to, s)
       }
       this.#lockAnswered(row, locked)

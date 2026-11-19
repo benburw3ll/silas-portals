@@ -29,7 +29,12 @@ export interface NudgeView {
   portal: string
   on: boolean
   share: number | null
-  lock: { on: boolean; room: string | null; lights: string[] }
+  lock: {
+    on: boolean
+    room: string | null
+    lights: string[]
+    backAfter: Record<string, number | null>
+  }
   /** Whether its ladder has a lock step. */
   lockStep: boolean
   /** Whether its ladder has a voice step (#495), and the saying's id the owner chose, or null. */
@@ -64,6 +69,8 @@ export interface NudgeGlance {
   room: string | null
   /** The bridge light ids that have this nudge as their rule (ADR-0037); [] without a lock step. */
   lights: string[]
+  /** Each of `lights`' come-back minutes (ADR-0037 decision 9); {} without a lock step. */
+  backAfter: Record<string, number | null>
 }
 
 /**
@@ -202,6 +209,7 @@ export function nudgeRoutes(
       time: v.next?.time ?? null,
       room: v.lockStep ? v.lock.room : null,
       lights: v.lockStep ? v.lock.lights : [],
+      backAfter: v.lockStep ? v.lock.backAfter : {},
     }))
     const settings = await deps.settings.get()
     const { lockAction } = settings

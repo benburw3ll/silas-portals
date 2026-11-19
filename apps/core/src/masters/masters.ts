@@ -66,14 +66,40 @@ export interface NudgeValues {
   /**
    * `lights` (ADR-0037 decision 6): the bridge light ids that have this nudge as their rule, at
    * most MAX_LOCK_LIGHTS, ids only. A light is on at most one nudge's list in the whole home: the
-   * store refuses a write that would put it on a second (MasterStore.update).
+   * store refuses a write that would put it on a second (MasterStore.update). `backAfter`
+   * (ADR-0037 decision 9): for each light on `lights`, the minutes (0 to 120) before a switched
+   * off or changed bulb turns red again, or null for not while the lock holds; only ids on
+   * `lights` have an entry, and a listed light with none reads as BACK_AFTER_DEFAULT.
    */
-  lock: { on: boolean; room: string | null; lights: string[] }
+  lock: {
+    on: boolean
+    room: string | null
+    lights: string[]
+    backAfter: Record<string, number | null>
+  }
   saying: string | null
 }
 
 /** The most lights one lock nudge's list holds (ADR-0037 decision 6). */
 export const MAX_LOCK_LIGHTS = 50
+/** A bulb's come-back minutes when its rule is made, and for a saved home without one (#674). */
+export const BACK_AFTER_DEFAULT = 5
+/** A bulb's come-back minutes as the owner sets them: 0 to 120, or null for never (#674). */
+export const BackMinutes = z.int().min(0).max(120).nullable()
+
+/** `backAfter` kept to `lights`, each listed light with its entry or the default. */
+function backAfterOf(lights: readonly string[], raw: unknown): Record<string, number | null> {
+  const saved =
+    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {}
+  const out: Record<string, number | null> = {}
+  for (const id of lights) {
+    const v = Object.hasOwn(saved, id) ? BackMinutes.safeParse(saved[id]) : null
+    out[id] = v?.success === true ? v.data : BACK_AFTER_DEFAULT
+  }
+  return out
+}
 
 export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, memory: null })
 
@@ -84,7 +110,7 @@ export const noValues = (): MasterValues => ({ wants: {}, may: {}, nudges: {}, m
 export const nudgeOff = (): NudgeValues => ({
   on: false,
   share: null,
-  lock: { on: false, room: null, lights: [] },
+  lock: { on: false, room: null, lights: [], backAfter: {} },
   saying: null,
 })
 
@@ -132,13 +158,15 @@ export function cleanValues(raw: unknown): MasterValues {
     const lock = obj(n.lock)
     const room = RoomId.safeParse(lock.room)
     const saying = SayingRef.safeParse(n.saying)
+    const lights = cleanLights(lock.lights)
     nudges[k] = {
       on: n.on === true,
       share,
       lock: {
         on: lock.on === true,
         room: room.success ? room.data : null,
-        lights: cleanLights(lock.lights),
+        lights,
+        backAfter: backAfterOf(lights, lock.backAfter),
       },
       saying: saying.success ? saying.data : null,
     }
@@ -213,6 +241,8 @@ export const MasterPatch = z.strictObject({
             room: RoomId.nullable().optional(),
             addLight: LightId.optional(),
             removeLight: LightId.optional(),
+            // One bulb's come-back minutes (decision 9), for a light on this nudge's list only.
+            setBack: z.strictObject({ light: LightId, minutes: BackMinutes }).optional(),
           })
           .optional(),
         saying: SayingRef.nullable().optional(),
@@ -381,7 +411,9 @@ export class MasterStore {
             const lights = n.lock.lights.filter((l) => l !== light)
             const on = lights.length === 0 && n.lock.room === null ? false : n.on
             next = next ?? { ...values, nudges: { ...values.nudges } }
-            next.nudges[name] = { ...n, on, lock: { ...n.lock, lights } }
+            // Its come-back minutes go with it (decision 9).
+            const backAfter = backAfterOf(lights, n.lock.backAfter)
+            next.nudges[name] = { ...n, on, lock: { ...n.lock, lights, backAfter } }
             found = found ?? { portal: row.key, nudge: name }
           }
           if (next === null) continue
@@ -397,6 +429,66 @@ export class MasterStore {
     )
     if (done === null) return null
     for (const [key, next] of done.written) this.#values.set(key, next)
+    return { portal: done.portal, nudge: done.nudge }
+  }
+
+  /**
+   * Sets one bulb's come-back minutes (ADR-0037 decision 9) on the nudge whose list holds it, in
+   * whichever stored master that is, in one transaction that finds and writes it: that one entry
+   * and nothing else. Answers the portal and nudge, or null when no nudge holds the light (nothing
+   * written).
+   */
+  setBack(
+    light: string,
+    minutes: number | null,
+    at = new Date(),
+  ): Promise<{ portal: string; nudge: string } | null> {
+    return Promise.resolve().then(() => this.#setBack(light, BackMinutes.parse(minutes), at))
+  }
+
+  #setBack(
+    light: string,
+    minutes: number | null,
+    at: Date,
+  ): { portal: string; nudge: string } | null {
+    const db = this.#db
+    if (db === null) throw new Error('masters are not stored in this core')
+    const done = db.orm.transaction(
+      (tx) => {
+        const rows = tx
+          .select({ key: settings.key, value: settings.value })
+          .from(settings)
+          .where(eq(settings.owner, OWNER))
+          .all()
+        for (const row of rows) {
+          const values = cleanValues(row.value)
+          const name = Object.keys(values.nudges).find((k) =>
+            values.nudges[k]?.lock.lights.includes(light),
+          )
+          const n = name === undefined ? undefined : values.nudges[name]
+          if (name === undefined || n === undefined) continue
+          const next: MasterValues = {
+            ...values,
+            nudges: {
+              ...values.nudges,
+              [name]: {
+                ...n,
+                lock: { ...n.lock, backAfter: { ...n.lock.backAfter, [light]: minutes } },
+              },
+            },
+          }
+          tx.update(settings)
+            .set({ value: next, updatedAt: at.toISOString() })
+            .where(and(eq(settings.owner, OWNER), eq(settings.key, row.key)))
+            .run()
+          return { portal: row.key, nudge: name, next }
+        }
+        return null
+      },
+      { behavior: 'immediate' },
+    )
+    if (done === null) return null
+    this.#values.set(done.portal, done.next)
     return { portal: done.portal, nudge: done.nudge }
   }
 
@@ -526,10 +618,20 @@ function patched(
       // Taking off its last target switches the nudge off in the same write (decision 2).
       if (lights.length === 0 && room === null) on = false
     }
+    // Each listed light keeps its minutes; a light just added gets the default, one taken off
+    // loses its entry (decision 9).
+    const backAfter = backAfterOf(lights, was.lock.backAfter)
+    const back = change.lock?.setBack
+    if (back !== undefined) {
+      if (!lights.includes(back.light)) {
+        throw new MasterSettingError(`"${name}" has no rule for that light`)
+      }
+      backAfter[back.light] = back.minutes
+    }
     next.nudges[name] = {
       on,
       share: change.share === undefined ? was.share : change.share,
-      lock: { on: change.lock?.on ?? was.lock.on, room, lights },
+      lock: { on: change.lock?.on ?? was.lock.on, room, lights, backAfter },
       saying: change.saying === undefined ? was.saying : change.saying,
     }
   }

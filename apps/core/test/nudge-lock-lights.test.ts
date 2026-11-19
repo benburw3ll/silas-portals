@@ -28,63 +28,79 @@ const calls: { input: unknown; row: unknown }[] = []
 const unlocks: unknown[] = []
 let probe: () => Promise<unknown> = () => Promise.resolve(null)
 
-/** "Zorblamp": a lights portal whose lock takes single lights beside a room. */
-const lamp = definePlugin({
-  manifest: defineManifest({
-    id: 'zorblamp',
-    name: 'Zorblamp',
-    version: '0.0.0',
-    description: 'A synthetic lights portal.',
-    apiVersion: SDK_API_VERSION,
-    master: defineMaster({}),
-  }),
-  actions: [
-    implement(
-      defineAction({
-        name: 'zorblamp.lock',
-        description: 'test',
-        input: z.object({
-          room: EventId.optional(),
-          lights: z.array(EventId).min(1).max(50).optional(),
-          key: z.string().min(1),
-          fadeMinutes: z.int(),
-          colour: z.string(),
+/**
+ * "Zorblamp": a lights portal whose lock takes single lights beside a room; "Zorbback" takes
+ * each light's come-back minutes too (#674).
+ */
+const lampOf = (id: string, back: boolean) =>
+  definePlugin({
+    manifest: defineManifest({
+      id,
+      name: id,
+      version: '0.0.0',
+      description: 'A synthetic lights portal.',
+      apiVersion: SDK_API_VERSION,
+      master: defineMaster({}),
+    }),
+    actions: [
+      implement(
+        defineAction({
+          name: `${id}.lock`,
+          description: 'test',
+          input: z.object({
+            room: EventId.optional(),
+            lights: z.array(EventId).min(1).max(50).optional(),
+            key: z.string().min(1),
+            fadeMinutes: z.int(),
+            colour: z.string(),
+            ...(back
+              ? { backAfter: z.record(EventId, z.int().min(0).max(120).nullable()).optional() }
+              : {}),
+          }),
+          output: z.object({ locked: z.boolean() }),
+          mutates: true,
+          tool: false,
         }),
-        output: z.object({ locked: z.boolean() }),
-        mutates: true,
-        tool: false,
-      }),
-      async (input) => {
-        calls.push({ input, row: await probe() })
-        return { locked: true }
-      },
-    ),
-    implement(
-      defineAction({
-        name: 'zorblamp.unlock',
-        description: 'test',
-        input: z.object({ key: z.string().min(1) }),
-        output: z.object({ released: z.boolean() }),
-        mutates: true,
-        tool: false,
-      }),
-      (input) => {
-        unlocks.push(input)
-        return { released: true }
-      },
-    ),
-  ],
-})
+        async (input) => {
+          calls.push({ input, row: await probe() })
+          return { locked: true }
+        },
+      ),
+      implement(
+        defineAction({
+          name: `${id}.unlock`,
+          description: 'test',
+          input: z.object({ key: z.string().min(1) }),
+          output: z.object({ released: z.boolean() }),
+          mutates: true,
+          tool: false,
+        }),
+        (input) => {
+          unlocks.push(input)
+          return { released: true }
+        },
+      ),
+    ],
+  })
+const lamp = lampOf('zorblamp', false)
+const backLamp = lampOf('zorbback', true)
 
 const row = async (t: TestApp) =>
   (await t.db.orm.select().from(nudges).where(eq(nudges.name, 'example.noteDue')))[0]
 const tick = (t: TestApp) => t.nudges?.tick() ?? Promise.reject(new Error('no engine'))
 
 async function setup(lockAction = 'zorblamp.lock'): Promise<TestApp> {
-  const t = await testApp({ plugins: [examplePlugin, lamp], nudges: true, now: () => clock })
-  const unlockAction = lockAction === 'zorblamp.lock' ? 'zorblamp.unlock' : 'example.fakeUnlock'
+  const t = await testApp({
+    plugins: [examplePlugin, lamp, backLamp],
+    nudges: true,
+    now: () => clock,
+  })
+  const unlockAction = lockAction.startsWith('example.')
+    ? 'example.fakeUnlock'
+    : lockAction.replace(/\.lock$/, '.unlock')
   await t.nudgeSettings?.update({ lockAction, unlockAction }, stepActionFits(t.host), clock)
   await t.masters.update(lamp, { may: { 'zorblamp.lock': 'auto' } })
+  await t.masters.update(backLamp, { may: { 'zorbback.lock': 'auto' } })
   await t.masters.update(examplePlugin, {
     wants: { noteBy: '10:00' },
     may: { 'example.fakeLock': 'auto' },
@@ -157,6 +173,34 @@ describe('a lock step with lights', () => {
     await tick(r)
     expect(await row(r)).toMatchObject({ state: 'ended', outcome: 'dismissed', endedBy: 'off' })
     expect(unlocks).toEqual([{ key: KEY }])
+  })
+
+  it('runs a lock action that doesn’t declare backAfter without it (#674)', async () => {
+    const t = await setup()
+    await tick(t)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).not.toHaveProperty('backAfter')
+    expect(await row(t)).toMatchObject({ lockOpen: true, lockPending: false })
+  })
+
+  it('sends each light’s minutes to a lock action that declares backAfter, the values’ as they are on a resend (#674)', async () => {
+    const t = await setup('zorbback.lock')
+    await t.masters.setBack('bulb-2', null)
+    await tick(t)
+    const sent = {
+      lights: ['bulb-1', 'bulb-2'],
+      backAfter: { 'bulb-1': 5, 'bulb-2': null },
+      key: KEY,
+      fadeMinutes: 10,
+      colour: '#ff0000',
+    }
+    expect(calls.map((c) => c.input)).toEqual([sent])
+    // A resend after a restart takes the minutes as they are then; the recorded lights only.
+    await t.masters.setBack('bulb-1', 30)
+    await t.db.orm.update(nudges).set({ lockPending: true })
+    clock = new Date(`${DAY}T10:01:00.000Z`)
+    await tick(t)
+    expect(calls[1]?.input).toEqual({ ...sent, backAfter: { 'bulb-1': 30, 'bulb-2': null } })
   })
 
   it('gives a lock action that takes a room only the room, and skips one with no room', async () => {

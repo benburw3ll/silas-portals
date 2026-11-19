@@ -389,6 +389,7 @@ async function startLocked(
           masters: {
             update: (plugin, patch) => masters.update(plugin, patch),
             clearLight: (light) => masters.clearLight(light),
+            setBack: (light, minutes) => masters.setBack(light, minutes),
           },
           quietHours: async () => (await nudgeSettings.get()).quietHours,
           // Read at call time, after `lightKinds` below exists: the same read the approval makes.
