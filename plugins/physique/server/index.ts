@@ -16,7 +16,7 @@ import {
   READY,
   type PluginContext,
 } from '@silas/sdk'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -319,8 +319,10 @@ export function physiquePlugin() {
    * A photo from a door (#677): it joins today's newest check-in from a message that is unjudged
    * and has room (fewer than MAX_JUDGE_PHOTOS photos), or starts a new one through saveCheckin().
    * The photo is stored first, then named in the entry in one update of its row: a failed update
-   * leaves an unreferenced blob, never a check-in naming a photo that isn't stored. A judged
-   * check-in is never changed, and a widget check-in is never joined.
+   * leaves a stored photo (its blob and files row) that no check-in names, never a check-in naming
+   * a photo that isn't stored. The update only lands on the row as it was read, so a judgement
+   * saved meanwhile is never overwritten: the photo then starts a new check-in. A judged check-in
+   * is never changed, and a widget check-in is never joined.
    */
   async function saveDoorPhoto(
     ctx: PluginContext,
@@ -329,37 +331,40 @@ export function physiquePlugin() {
   ): Promise<{ index: number; photo: number; joined: boolean; full: boolean }> {
     const now = ctx.now()
     const today = ctx.dayOf(now)
-    const all = await list(ctx, checkins)
+    const rows = await ctx.db.select().from(checkins).orderBy(asc(checkins.ord))
+    const all = rows.map((r) => ({ ...r, entry: JSON.parse(r.data) as Entry }))
     const fromToday = (e: Entry) => e.via === VIA_MESSAGE && String(e.date) === today
     const unjudged = (e: Entry) => e.judged_at === undefined || e.judged_at === null
-    const index = all.findLastIndex(
-      (e) => fromToday(e) && unjudged(e) && photosOf(e).length < MAX_JUDGE_PHOTOS,
+    const target = all.findLast(
+      ({ entry: e }) => fromToday(e) && unjudged(e) && photosOf(e).length < MAX_JUDGE_PHOTOS,
     )
-    const entry = all[index]
-    if (entry === undefined) {
-      const last = all.findLast(fromToday)
-      const full = last !== undefined && unjudged(last) && photosOf(last).length >= MAX_JUDGE_PHOTOS
-      const saved = await saveCheckin(ctx, { note, photos: [upload] }, VIA_MESSAGE)
-      ctx.log.info({ photos: saved.photos, joined: false }, 'door photo saved')
-      return { index: saved.index, photo: 1, joined: false, full }
+    if (target !== undefined) {
+      const names = photosOf(target.entry)
+      const base = `${stamp(now, ctx.owner().timeZone)}-${String(names.length + 1)}`
+      const name = await storeUpload(ctx, PHOTOS, base, upload)
+      const joined: Entry = {
+        ...target.entry,
+        note: joinedNote(typeof target.entry.note === 'string' ? target.entry.note : '', note),
+        photos: [...names, name],
+      }
+      const done = await ctx.db
+        .update(checkins)
+        .set({ data: JSON.stringify(joined) })
+        .where(and(eq(checkins.ord, target.ord), eq(checkins.data, target.data)))
+        .returning({ ord: checkins.ord })
+      if (done.length > 0) {
+        ctx.log.info({ photos: names.length + 1, joined: true }, 'door photo saved')
+        await exportAll(ctx)
+        changed(ctx)
+        return { index: target.ord, photo: names.length + 1, joined: true, full: false }
+      }
+      // The row changed after it was read (a judgement landed): never write over it.
     }
-    const names = photosOf(entry)
-    const base = `${stamp(now, ctx.owner().timeZone)}-${String(names.length + 1)}`
-    const name = await storeUpload(ctx, PHOTOS, base, upload)
-    const joined: Entry = {
-      ...entry,
-      note: joinedNote(typeof entry.note === 'string' ? entry.note : '', note),
-      photos: [...names, name],
-    }
-    // Its ord is its place in the list, as physique.judge takes it.
-    await ctx.db
-      .update(checkins)
-      .set({ data: JSON.stringify(joined) })
-      .where(eq(checkins.ord, index))
-    ctx.log.info({ photos: names.length + 1, joined: true }, 'door photo saved')
-    await exportAll(ctx)
-    changed(ctx)
-    return { index, photo: names.length + 1, joined: true, full: false }
+    const last = all.findLast(({ entry: e }) => fromToday(e))?.entry
+    const full = last !== undefined && unjudged(last) && photosOf(last).length >= MAX_JUDGE_PHOTOS
+    const saved = await saveCheckin(ctx, { note, photos: [upload] }, VIA_MESSAGE)
+    ctx.log.info({ photos: saved.photos, joined: false }, 'door photo saved')
+    return { index: saved.index, photo: 1, joined: false, full }
   }
 
   return definePlugin({

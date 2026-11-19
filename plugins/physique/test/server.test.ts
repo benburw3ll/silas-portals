@@ -7,7 +7,7 @@ import { testDb } from '@silas/sdk/testing/db'
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { CONSENT_VERSION, Dashboard } from '../contract.ts'
-import { physiquePlugin } from '../server/index.ts'
+import { joinedNote, physiquePlugin } from '../server/index.ts'
 import { checkins, files, inspiration, settings } from '../server/schema.ts'
 
 const NOW = new Date('2026-03-05T14:00:00.000Z')
@@ -516,7 +516,9 @@ describe('a photo from a door (#211, #677)', () => {
     expect(seventh.text).toMatch(/^Photo 1 of a new check-in for today: the last one has 6 photos/)
     expect(await s.photoCounts()).toEqual([1, 1, 6, 1])
     // The judged check-in kept its one photo and its scores.
-    expect((await s.dash()).checkins[1]).toMatchObject({ status: 'reviewed', photos: [{}] })
+    const judged = (await s.dash()).checkins[1]
+    expect(judged).toMatchObject({ status: 'reviewed', scores: { Overall: 6 }, photos: [{}] })
+    expect(judged?.judgedAt).not.toBeNull()
   })
 
   it('never joins a check-in from the widget', async () => {
@@ -526,6 +528,13 @@ describe('a photo from a door (#211, #677)', () => {
     expect(await s.photoCounts()).toEqual([1, 1])
     const tool = (await s.call('physique.checkins')).out.checkins as Record<string, unknown>[]
     expect(tool[0]).not.toHaveProperty('via')
+  })
+
+  it('adds a note on a new line unless the note already ends with that line', () => {
+    expect(joinedNote('', ' first ')).toBe('first')
+    expect(joinedNote('after the session', 'session')).toBe('after the session\nsession')
+    expect(joinedNote('first\nsecond', 'second')).toBe('first\nsecond')
+    expect(joinedNote('first', '')).toBe('first')
   })
 
   it('appends a later note once, and keeps notes out of the logs', async () => {
