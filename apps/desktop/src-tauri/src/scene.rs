@@ -32,7 +32,9 @@ use tauri::{
 
 use crate::bar;
 use crate::core_api::{Core, SceneSettings};
-use crate::layout::scene::console::{self as console_geo, ConsoleInput, ConsoleParts};
+use crate::layout::scene::console::{
+    self as console_geo, ConsoleInput, ConsoleParts, KEPT_MAX_H, KEPT_MAX_W,
+};
 use crate::layout::scene::door::Door;
 use crate::layout::scene::{self as geo, GateStyle, LRect, SceneInput, ScenePlan};
 use crate::layout::{self, Monitor, Rect};
@@ -128,6 +130,10 @@ struct State {
     /// The slot windows open now (ADR-0032), by slot. One that did not close when asked stays
     /// here, so no second opens beside it.
     cards: Vec<Option<OpenCard>>,
+    /// The bodies kept open beside the console (#700), in the saved order: one widget window
+    /// each, owned by the scene window. One that did not close when asked stays here, so no
+    /// second window opens with its label.
+    kept: Vec<OpenKept>,
 }
 
 /// A slot window the shell opened: the portal and the card view it runs, and its token's id.
@@ -291,9 +297,13 @@ pub fn forget_windows(app: &AppHandle) {
     s.collection = false;
     s.console_open = false;
     drop(s);
-    // After any reconcile in flight, which would write its list back over this one.
+    // After any reconcile in flight, which would write its list back over this one; the kept
+    // bodies stay listed until their windows are gone (reconcile_kept drops them), so a fit
+    // landing while core_ready closes them is still a kept body's.
     let _cards = cards_lock();
     state(app).cards.clear();
+    drop(_cards);
+    let _kept = kept_lock();
 }
 
 /// The scene window and the scene's hub (the hotkey shows and hides them with the widgets; the
@@ -305,6 +315,7 @@ pub fn windows(app: &AppHandle) -> Vec<WebviewWindow> {
         ws.extend(app.get_webview_window(HUB));
     }
     ws.extend(card_windows(app));
+    ws.extend(kept_windows(app, true));
     ws
 }
 
@@ -673,6 +684,8 @@ fn apply_now(app: &AppHandle) {
         place_hub(app, &w, &m, &plan);
     }
     reconcile_cards(app, &m, &plan);
+    reconcile_kept(app);
+    flow_kept(app);
 }
 
 /// While core is down the scene window is the fallback page in the gate's rect (ADR-0030,
@@ -784,8 +797,10 @@ fn close_all(app: &AppHandle) {
     if hub {
         ws.extend(app.get_webview_window(HUB));
     }
-    // The slot windows first: they are owned by the scene window, which takes them with it.
+    // The slot windows and the kept bodies first: they are owned by the scene window, which
+    // takes them with it.
     close_cards(app);
+    close_kept(app);
     ws.extend(app.get_webview_window(SCENE));
     windows::close_and_wait(app, ws);
     let mut s = state(app);
@@ -844,8 +859,10 @@ fn fall_back_now(app: &AppHandle, reason: &str) {
         s.placed = None;
         s.console = None;
     }
-    // An apply that raced the close above opens no card now (the scene is off): any it did goes.
+    // An apply that raced the close above opens no card or kept body now (the scene is off): any
+    // it did goes, before the widgets open with the same labels.
     close_cards(app);
+    close_kept(app);
     tray::set_mode(app, false, Some(FELL_BACK_LINE));
     if let Some(core) = windows::core(app) {
         windows::open_widgets(app, &core, false);
@@ -881,8 +898,10 @@ pub fn core_gone(app: &AppHandle) {
         warn!("scene: {e}");
     }
     leave(app);
-    // A card's token went with core: its window closes and opens again with the scene (apply).
+    // A card's token went with core: its window closes and opens again with the scene (apply);
+    // a kept body's too (#700).
     close_cards(app);
+    close_kept(app);
     state(app).collection = false;
     let placed = state(app).placed.clone();
     if let (Some(w), Some((m, plan, _))) = (app.get_webview_window(SCENE), placed) {
@@ -971,6 +990,11 @@ pub fn open_focus(
         };
         slot_allows(n, &portals, i, p)?;
     }
+    // A kept portal's body is already on the desktop (#700): its row and its slot's control
+    // open nothing more, so no second window ever has its label.
+    if plugin.is_some_and(|p| kept_portal(&state(app), p)) {
+        return Ok(());
+    }
     let (open, place, console) = {
         let s = state(app);
         (s.focus.clone(), s.place, s.console.is_some())
@@ -997,6 +1021,10 @@ pub fn open_focus(
         let owner = app.get_webview_window(SCENE).ok_or("no scene window")?;
         let place = {
             let mut s = state(app);
+            // The hub may have kept it since the check above (#700): one window per label.
+            if kept_portal(&s, &plugin) {
+                return Ok(());
+            }
             let fits = ring_holds_a_body(&s);
             let home = if fits {
                 FocusPlace::Ring
@@ -1705,6 +1733,290 @@ pub fn reopen_card(app: &AppHandle, label: &str, crashed: Hwnd) {
     apply(app);
 }
 
+// --- Bodies kept open beside the console (#700, docs/design/desktop-console.md section 9).
+
+/// A kept body's window the shell opened: its portal, the size its page last fitted (logical
+/// px, at most KEPT_MAX_W by KEPT_MAX_H; None until then), whether it is shown where the shell
+/// placed it, and its token's id (None while it is being built).
+#[derive(Clone, Debug, PartialEq)]
+struct OpenKept {
+    plugin: String,
+    size: Option<(f64, f64)>,
+    shown: bool,
+    token: Option<String>,
+}
+
+/// The most bodies kept open; core holds the same cap and refuses a fifth.
+const MAX_KEPT: usize = 4;
+
+/// Opening and closing the kept windows, one at a time (as CARDS for the slot windows).
+static KEPT: Mutex<()> = Mutex::new(());
+/// Placing the kept bodies (flow_kept), one at a time. Never taken on the main thread.
+static FLOW: Mutex<()> = Mutex::new(());
+
+fn kept_lock() -> MutexGuard<'static, ()> {
+    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The style the scene is placed in now: the self-test's stand-in, else the setting's.
+fn style_of(s: &State) -> GateStyle {
+    s.style.unwrap_or(s.settings.style)
+}
+
+/// The portals whose bodies the shell keeps open now: the saved list, in its order, while the
+/// scene is on in the console style and has not fallen back; none otherwise (the list stays
+/// saved). The portal open in the pane waits until it closes: one window per label.
+fn wanted_kept(s: &State) -> Vec<String> {
+    if !s.on || s.fell_back || style_of(s) != GateStyle::Console {
+        return Vec::new();
+    }
+    s.settings
+        .kept
+        .iter()
+        .filter(|p| s.focus.as_deref() != Some(p.as_str()))
+        .take(MAX_KEPT)
+        .cloned()
+        .collect()
+}
+
+/// Whether a portal is kept: its window is open as a kept body, or the list wants it. The focus
+/// view never opens for it.
+fn kept_portal(s: &State, plugin: &str) -> bool {
+    s.kept.iter().any(|k| k.plugin == plugin) || wanted_kept(s).iter().any(|p| p == plugin)
+}
+
+fn kept_label(plugin: &str) -> String {
+    format!("{WIDGET_PREFIX}{plugin}")
+}
+
+/// Whether a widget window is a kept body (windows.rs): its fit is its own size, capped and
+/// never saved; it has no drag and no lock; a crash brings it back kept.
+pub fn is_kept(app: &AppHandle, label: &str) -> bool {
+    label
+        .strip_prefix(WIDGET_PREFIX)
+        .is_some_and(|p| state(app).kept.iter().any(|k| k.plugin == p))
+}
+
+/// The kept windows there are now; with `shown`, only the ones placed and showing (the hotkey
+/// hides and shows those with the scene).
+fn kept_windows(app: &AppHandle, shown: bool) -> Vec<WebviewWindow> {
+    let kept = state(app).kept.clone();
+    kept.iter()
+        .filter(|k| k.shown || !shown)
+        .filter_map(|k| app.get_webview_window(&kept_label(&k.plugin)))
+        .collect()
+}
+
+/// A kept body's page fitted itself (windows.rs, fit): its size, capped at the pane's.
+pub fn kept_fitted(app: &AppHandle, label: &str, size: (f64, f64)) {
+    let Some(plugin) = label.strip_prefix(WIDGET_PREFIX) else {
+        return;
+    };
+    let capped = (size.0.min(KEPT_MAX_W), size.1.min(KEPT_MAX_H));
+    if let Some(k) = state(app).kept.iter_mut().find(|k| k.plugin == plugin) {
+        k.size = Some(capped);
+    }
+}
+
+/// Brings the kept windows in step with the list (apply, not on the main thread): one let go,
+/// or no longer wanted (another style, the scene off), closes and its token goes with it; one
+/// wanted opens with its portal's own token, owned by the scene window, in the place `kept`. A
+/// label that already has a window (a focus view still closing) opens nothing beside it.
+fn reconcile_kept(app: &AppHandle) {
+    let _kept = kept_lock();
+    let (want, have) = {
+        let s = state(app);
+        (wanted_kept(&s), s.kept.clone())
+    };
+    // Entries change in place, never from this snapshot: a size fitted meanwhile is kept.
+    let mut gone: Vec<String> = Vec::new();
+    for k in &have {
+        let label = kept_label(&k.plugin);
+        // A window gone (core_ready closed it, or a crash) is forgotten; reopened below if wanted.
+        let Some(w) = app.get_webview_window(&label) else {
+            gone.push(k.plugin.clone());
+            continue;
+        };
+        if want.contains(&k.plugin) {
+            continue;
+        }
+        windows::close_and_wait(app, vec![w]);
+        if app.get_webview_window(&label).is_some() {
+            stuck_kept(app, &label, k);
+        } else {
+            gone.push(k.plugin.clone());
+            info!("scene: the kept {} body closed", k.plugin);
+        }
+    }
+    state(app).kept.retain(|k| !gone.contains(&k.plugin));
+    let now: Vec<String> = state(app).kept.iter().map(|k| k.plugin.clone()).collect();
+    let core = windows::core(app);
+    let owner = app.get_webview_window(SCENE);
+    for plugin in &want {
+        let label = kept_label(plugin);
+        if now.contains(plugin) || app.get_webview_window(&label).is_some() {
+            continue;
+        }
+        let (Some(core), Some(owner)) = (core.as_ref(), owner.as_ref()) else {
+            break;
+        };
+        {
+            // Kept before the window exists, so its first fit is a kept body's, never a widget's;
+            // in the same lock as the focus check, so a focus view opening now keeps its label.
+            let mut s = state(app);
+            if s.focus.as_deref() == Some(plugin.as_str()) {
+                continue;
+            }
+            s.kept.push(OpenKept {
+                plugin: plugin.clone(),
+                size: None,
+                shown: false,
+                token: None,
+            });
+        }
+        match windows::open_widget_at(app, core, plugin, Some(owner), windows::KEPT_ADDRESS) {
+            Ok(token) => {
+                if let Some(w) = app.get_webview_window(&label) {
+                    // A rectangle with no region takes every click on it: opaque until it paints.
+                    let _ =
+                        AsRef::<tauri::Webview>::as_ref(&w).set_background_color(Some(HUB_IRON));
+                }
+                if let Some(k) = state(app).kept.iter_mut().find(|k| &k.plugin == plugin) {
+                    k.token = Some(token);
+                }
+                info!("scene: the {plugin} body kept open");
+            }
+            Err(e) => {
+                state(app).kept.retain(|k| &k.plugin != plugin);
+                warn!("scene: the kept {plugin} body could not open: {e}");
+            }
+        }
+    }
+    // In the saved order, the stuck ones last.
+    let mut s = state(app);
+    s.kept.sort_by_key(|k| {
+        want.iter()
+            .position(|p| *p == k.plugin)
+            .unwrap_or(usize::MAX)
+    });
+}
+
+/// Places every kept body where the shell's rule puts it (console_geo::place_kept) on the gate
+/// monitor, at its own size, and shows it unless the scene is hidden; one with no room, or not
+/// wanted, is hidden. Again on every apply (a display change, a new gate monitor, the list) and
+/// whenever a kept body's size changes. Any thread.
+pub fn flow_kept(app: &AppHandle) {
+    // One flow at a time, each from the latest sizes, so an older one never hides a body a newer
+    // one showed. Never on the main thread: the window calls below wait on it.
+    let _flow = FLOW.lock().unwrap_or_else(|e| e.into_inner());
+    let (placed, items, want) = {
+        let s = state(app);
+        (s.placed.clone(), s.kept.clone(), wanted_kept(&s))
+    };
+    let Some((m, plan, _)) = placed else {
+        return;
+    };
+    let items: Vec<OpenKept> = items
+        .into_iter()
+        .filter(|k| {
+            let keep = want.contains(&k.plugin);
+            if !keep && let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) {
+                win::subclass::hide_now(hwnd(&w));
+            }
+            keep
+        })
+        .collect();
+    let sizes: Vec<(f64, f64)> = items.iter().map(|k| k.size.unwrap_or((0.0, 0.0))).collect();
+    let at = console_geo::place_kept(&geo::scene_work(&m), &plan.zone, &sizes);
+    let show = on(app) && !windows::hidden(app);
+    let mut shown = Vec::new();
+    for (k, r) in items.iter().zip(at) {
+        let Some(w) = app.get_webview_window(&kept_label(&k.plugin)) else {
+            continue;
+        };
+        match r {
+            Some(r) => {
+                // Moved first, then sized in the gate monitor's pixels.
+                let p = geo::scene_physical(&m, &r);
+                let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
+                let _ = w.set_size(PhysicalSize::new(
+                    p.width.max(1) as u32,
+                    p.height.max(1) as u32,
+                ));
+                shown.push(k.plugin.clone());
+                if show && windows::is_fitted(app, w.label()) {
+                    win::subclass::show_no_activate(hwnd(&w));
+                }
+            }
+            None => win::subclass::hide_now(hwnd(&w)),
+        }
+    }
+    for k in &mut state(app).kept {
+        k.shown = shown.contains(&k.plugin);
+    }
+}
+
+/// A kept window that did not close when asked: it stays tracked, so no second one opens with
+/// its label, and its token is revoked now, so a page left behind can reach nothing.
+fn stuck_kept(app: &AppHandle, label: &str, k: &OpenKept) {
+    error!("scene: the kept window {label} did not close; it stays tracked, its token revoked");
+    if let (Some(core), Some(token)) = (windows::core(app), k.token.as_ref())
+        && let Err(e) = core.revoke(token)
+    {
+        warn!("scene: could not revoke {label}'s token: {e}");
+    }
+}
+
+/// Closes every kept window (their tokens go with them): core gone, a fall back, the scene
+/// closing. One that did not close stays tracked.
+fn close_kept(app: &AppHandle) {
+    let _kept = kept_lock();
+    windows::close_and_wait(app, kept_windows(app, false));
+    let kept = state(app).kept.clone();
+    let mut left = Vec::new();
+    for k in kept {
+        let label = kept_label(&k.plugin);
+        if app.get_webview_window(&label).is_some() {
+            stuck_kept(app, &label, &k);
+            left.push(OpenKept { shown: false, ..k });
+        }
+    }
+    state(app).kept = left;
+}
+
+/// The widget windows of `windows` mode are opening (windows.rs, open_widgets): no window is a
+/// kept body any more, so a plain widget with the same label gets its drag, lock and place.
+pub fn forget_kept(app: &AppHandle) {
+    let _kept = kept_lock();
+    let kept = state(app).kept.clone();
+    // One that never closed stays a kept body (its token is revoked): no lock, drag or place.
+    let left: Vec<OpenKept> = kept
+        .into_iter()
+        .filter(|k| app.get_webview_window(&kept_label(&k.plugin)).is_some())
+        .collect();
+    state(app).kept = left;
+}
+
+/// A kept window whose browser process went (windows.rs, reopen, with the window `crashed` was
+/// then): it closes, and the apply after opens it again as a kept body with a fresh token, never
+/// as a plain widget. Not on the main thread.
+pub fn reopen_kept(app: &AppHandle, label: &str, crashed: Hwnd) {
+    {
+        let _kept = kept_lock();
+        let Some(w) = app.get_webview_window(label).filter(|w| hwnd(w) == crashed) else {
+            return;
+        };
+        windows::close_and_wait(app, vec![w]);
+        let plugin = label.trim_start_matches(WIDGET_PREFIX);
+        if app.get_webview_window(label).is_none() {
+            state(app).kept.retain(|k| k.plugin != plugin);
+        } else if let Some(k) = state(app).kept.iter().find(|k| k.plugin == plugin).cloned() {
+            stuck_kept(app, label, &k);
+        }
+    }
+    apply(app);
+}
+
 /// The portal slot `slot`'s window was opened for, while it is open.
 fn card_of(app: &AppHandle, slot: usize) -> Option<String> {
     state(app)
@@ -2371,5 +2683,101 @@ mod tests {
         assert!(!may_move(Some("example"), "hub"));
         assert!(!may_move(Some("example"), "scene"));
         assert!(!may_move(Some(""), "w-"));
+    }
+
+    // Bodies kept open (#700).
+
+    fn console_scene(kept: &[&str]) -> State {
+        State {
+            on: true,
+            settings: SceneSettings {
+                style: GateStyle::Console,
+                kept: kept.iter().map(|p| p.to_string()).collect(),
+                ..SceneSettings::default()
+            },
+            ..State::default()
+        }
+    }
+
+    fn open_kept(plugin: &str) -> OpenKept {
+        OpenKept {
+            plugin: plugin.into(),
+            size: None,
+            shown: false,
+            token: None,
+        }
+    }
+
+    #[test]
+    fn the_saved_list_is_kept_open_in_the_console_only_while_the_scene_is_on() {
+        let s = console_scene(&["zorbulon", "example"]);
+        assert_eq!(wanted_kept(&s), ["zorbulon", "example"]);
+        // Another style, a scene that is off or fell back to windows mode: none, the list saved.
+        for s in [
+            State {
+                settings: SceneSettings {
+                    style: GateStyle::Door,
+                    ..s.settings.clone()
+                },
+                ..console_scene(&["zorbulon"])
+            },
+            State {
+                on: false,
+                ..console_scene(&["zorbulon"])
+            },
+            State {
+                fell_back: true,
+                ..console_scene(&["zorbulon"])
+            },
+        ] {
+            assert!(wanted_kept(&s).is_empty());
+        }
+        // The self-test's stand-in style counts, whatever the setting.
+        let stand_in = State {
+            style: Some(GateStyle::Console),
+            settings: SceneSettings {
+                style: GateStyle::Classic,
+                ..s.settings.clone()
+            },
+            ..console_scene(&[])
+        };
+        assert_eq!(wanted_kept(&stand_in), ["zorbulon", "example"]);
+        // Back in the console: the same list again.
+        assert_eq!(
+            wanted_kept(&console_scene(&["zorbulon", "example"])).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_body_in_the_pane_waits_to_be_kept_until_it_closes_one_window_per_label() {
+        let s = State {
+            focus: Some("zorbulon".into()),
+            place: FocusPlace::Pane,
+            ..console_scene(&["zorbulon", "example"])
+        };
+        assert_eq!(wanted_kept(&s), ["example"]);
+    }
+
+    #[test]
+    fn a_kept_portal_opens_no_focus_view() {
+        let s = State {
+            kept: vec![open_kept("example")],
+            ..console_scene(&["example", "zorbulon"])
+        };
+        // Open as a kept body, or wanted by the list and about to open: its row and its slot's
+        // control do nothing (open_focus returns before opening anything).
+        assert!(kept_portal(&s, "example") && kept_portal(&s, "zorbulon"));
+        assert!(!kept_portal(&s, "quibble"));
+        // Outside the console nothing is kept, so a body opens as before.
+        let door = State {
+            settings: SceneSettings {
+                style: GateStyle::Door,
+                ..s.settings.clone()
+            },
+            kept: Vec::new(),
+            ..console_scene(&["example"])
+        };
+        assert!(!kept_portal(&door, "example"));
     }
 }

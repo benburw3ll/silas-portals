@@ -292,6 +292,9 @@ pub struct SceneSettings {
     pub slot_cards: Vec<Option<String>>,
     /// The belt's portals in order, already cut to its limit by core.
     pub belt: Vec<String>,
+    /// The portals whose bodies are kept open beside the console (#700), in the saved order,
+    /// already filtered by core to the portals on with a widget; at most four.
+    pub kept: Vec<String>,
 }
 
 impl Default for SceneSettings {
@@ -354,6 +357,18 @@ fn scene(v: &Value) -> SceneSettings {
                     .filter_map(|id| id.as_str().map(String::from))
                     .take(12)
                     .collect()
+            })
+            .unwrap_or_default(),
+        kept: v["kept"]["ids"]
+            .as_array()
+            .map(|ids| {
+                let mut kept: Vec<String> = Vec::new();
+                for id in ids.iter().filter_map(Value::as_str) {
+                    if kept.len() < 4 && !kept.iter().any(|k| k == id) {
+                        kept.push(id.to_string());
+                    }
+                }
+                kept
             })
             .unwrap_or_default(),
     }
@@ -950,5 +965,13 @@ mod tests {
             assert!(err.contains("GET /v1/plugins: 403"), "{err}");
             assert!(!err.contains("wb_secret"));
         });
+    }
+
+    #[test]
+    fn reads_the_kept_bodies_in_order_once_each_four_at_most() {
+        let s = scene(&json!({ "kept": { "ids": ["a", "b", "a", 7, "c", "d", "e"] } }));
+        assert_eq!(s.kept, ["a", "b", "c", "d"]);
+        // A core from before #700 keeps nothing open.
+        assert!(scene(&json!({})).kept.is_empty());
     }
 }

@@ -1366,18 +1366,12 @@ pub mod scene {
             shapes
         }
 
-        // The shell opens the kept windows from these in #700's next PR; until then the tests
-        // are their only callers.
-
         /// A kept body's largest size, the pane's as the design page gives it (section 9; the
         /// pane itself is a pixel less each way inside the panel's border). A body that wants
         /// more scrolls inside.
-        #[cfg_attr(not(test), allow(dead_code))]
         pub const KEPT_MAX_W: f64 = 656.0;
-        #[cfg_attr(not(test), allow(dead_code))]
         pub const KEPT_MAX_H: f64 = 632.0;
         /// Between kept bodies, and between them and the console.
-        #[cfg_attr(not(test), allow(dead_code))]
         pub const KEPT_GAP: f64 = 16.0;
 
         /// Where each body kept open sits (#700, docs/design/desktop-console.md section 9), in
@@ -1390,7 +1384,6 @@ pub mod scene {
         /// carry on. `zone` is the console's open panel with its tiles (`ScenePlan::zone`), the
         /// same open or closed, so opening the console never moves them. Each size is capped at
         /// KEPT_MAX_W by KEPT_MAX_H. The hub screen may cover them while it is open.
-        #[cfg_attr(not(test), allow(dead_code))]
         pub fn place_kept(work: &LRect, zone: &LRect, sizes: &[(f64, f64)]) -> Vec<Option<LRect>> {
             let (left, right, top) = (
                 work.x + SCENE_PAD,
