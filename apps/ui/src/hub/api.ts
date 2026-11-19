@@ -144,8 +144,11 @@ export type Compact = z.infer<typeof Compact>
 export const SCENE_MODES = ['windows', 'scene'] as const
 export const SceneMode = z.enum(SCENE_MODES)
 export type SceneMode = z.infer<typeof SceneMode>
-/** The gate's style (#593): the tower door, or the classic ring; a core from before it has none. */
-export const GATE_STYLES = ['door', 'classic'] as const
+/**
+ * The gate's style (#593): the tower door, the classic ring, or the console (#694); a core from
+ * before #593 has none.
+ */
+export const GATE_STYLES = ['door', 'classic', 'console'] as const
 export type GateStyle = (typeof GATE_STYLES)[number]
 export const Gate = z.object({
   monitor: z.string(),

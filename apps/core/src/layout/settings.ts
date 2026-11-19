@@ -121,9 +121,10 @@ export const MAX_SLOTS = 6
 
 /**
  * How the gate is drawn (#593, docs/design/desktop-scene.md section 15): the tower door, or the
- * classic ring as it was before 2026-11-16.
+ * classic ring as it was before 2026-11-16, or the console (#694, ADR-0038): a status strip, a
+ * rail of portals and a pane, with no size of its own. The default stays the door.
  */
-export const GateStyle = z.enum(['door', 'classic'])
+export const GateStyle = z.enum(['door', 'classic', 'console'])
 export type GateStyle = z.infer<typeof GateStyle>
 
 export const Gate = z.strictObject({
