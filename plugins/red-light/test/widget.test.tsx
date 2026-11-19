@@ -156,7 +156,7 @@ describe('the Red Light widget', () => {
   })
 
   it('shows the last 14 days from the score, and the score as one line that opens the panels', async () => {
-    const { view } = show(() => base())
+    const { view, mock } = show(() => base())
     await screen.findByText('Last 14 days')
     // Every week answers the same synthetic days here: the 14 days are those up to today.
     await waitFor(() => {
@@ -165,6 +165,10 @@ describe('the Red Light widget', () => {
       ).toEqual(['warm', 'red', 'red', 'red'])
     })
     expect(view.container.querySelector('[data-days-count]')?.textContent).toBe('1 dodged · 3 red')
+    // The two weeks before this one are asked by a day in each (the server takes its Monday).
+    expect(mock.calls.filter((c) => c.action === 'red-light.score').map((c) => c.input)).toEqual(
+      expect.arrayContaining([{}, { week: '2026-11-12' }, { week: '2026-11-05' }]),
+    )
     expect(view.container.querySelector('[data-strip]')?.textContent).toMatch(
       /^Score3 dodged14 red min1 fixed/,
     )
@@ -452,9 +456,10 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     await waitFor(() => {
       expect(t.core()).toEqual([{ name: 'nudges.clearLight', body: { light: '2' } }])
     })
-    fireEvent.click(
-      screen.getAllByRole('button', { name: 'Change time for Example Goal' })[0] as HTMLElement,
-    )
+    // Each of the goal's rows has it; the first is enough.
+    const [changeTime] = screen.getAllByRole('button', { name: 'Change time for Example Goal' })
+    if (changeTime === undefined) throw new Error('no Change time')
+    fireEvent.click(changeTime)
     screen.getByText('Moves all 2 bulbs of this goal.')
     fireEvent.change(screen.getByLabelText('New time for Example Goal'), {
       target: { value: '10:30' },

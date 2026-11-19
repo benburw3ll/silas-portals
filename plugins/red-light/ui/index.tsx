@@ -16,7 +16,7 @@ import {
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { score, updated, type Bulb, type Score } from '../contract.ts'
 import { duration, scoreLine } from '../line.ts'
@@ -146,7 +146,8 @@ const WIDE_FROM = 520
 function useWide(page: boolean): [boolean, (el: HTMLDivElement | null) => void] {
   const [wide, setWide] = useState(false)
   const observer = useRef<ResizeObserver | null>(null)
-  const watch = (el: HTMLDivElement | null) => {
+  // One function for the body's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect()
     observer.current = null
     if (el === null || typeof ResizeObserver === 'undefined') return
@@ -155,7 +156,7 @@ function useWide(page: boolean): [boolean, (el: HTMLDivElement | null) => void] 
     })
     o.observe(el)
     observer.current = o
-  }
+  }, [])
   return [page || wide, watch]
 }
 
@@ -208,7 +209,9 @@ const number: CSSProperties = {
   fontVariantNumeric: 'tabular-nums',
 }
 
-/** Goal names in plain words: "Goal A", "Goal A and Goal B"; the nudge's own name when unknown. */
+/** "is" for one goal, "are" for more. */
+const isAre = (names: readonly string[]) => (names.length > 1 ? 'are' : 'is')
+/** Goal names in plain words: "Goal A", "Goal A and Goal B"; "A goal" when core named none. */
 function goalsOf(names: readonly string[], nudges: readonly Nudge[] | null): string {
   const known = names.map((name) => nudges?.find((n) => n.name === name)?.goal)
   const words = known.filter((g): g is string => g !== undefined)
@@ -258,7 +261,9 @@ function Alarm({
     return (
       <section aria-label="Alarm" data-alarm="red" style={card('bad')}>
         <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>Red since {clock.format(since)}</p>
-        <h3 style={h}>{goal} is overdue</h3>
+        <h3 style={h}>
+          {goal} {isAre(s.red.nudges)} overdue
+        </h3>
         <p style={big} data-time-since="">
           <span style={pre}>for</span>
           {hms(since, now)}
@@ -272,7 +277,9 @@ function Alarm({
     return (
       <section aria-label="Alarm" data-alarm="overdue" style={card('warn')}>
         <p style={{ ...capStyle, color: 'var(--wb-tone-warn)' }}>Overdue</p>
-        <h3 style={h}>{goal} is overdue</h3>
+        <h3 style={h}>
+          {goal} {isAre(s.overdue)} overdue
+        </h3>
         <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
           No light is held. Ends when {goal} is done.
         </p>

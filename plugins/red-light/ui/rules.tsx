@@ -299,8 +299,8 @@ interface Row {
 
 /**
  * A ruled bulb's second line (#674): its come-back time in words and one quiet "Back after" that
- * opens the choices in place; a click saves through `nudges.setBack` and closes them. In the
- * gate's 32 px rows it shows only on hover and focus, with Delete (BACK_CSS).
+ * opens the choices in place; a click saves through `nudges.setBack` and closes them.
+ * Every row of the body's table shows it, with Delete (#701).
  */
 function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: () => void }) {
   const [open, setOpen] = useState(false)
@@ -331,7 +331,7 @@ function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: ()
               key={word}
               style={
                 minutes === row.back
-                  ? { ...quiet, borderColor: 'var(--wb-tone-warn)', color: 'var(--wb-text)' }
+                  ? { ...quiet, borderColor: 'var(--wb-text-secondary)', color: 'var(--wb-text)' }
                   : quiet
               }
               aria-pressed={minutes === row.back}
