@@ -17,6 +17,14 @@ It uses the Glass family, at the dock column's width (340 px).
 
 Check-ins, inspiration and judgements are saved in the database and blobs only (ADR-0013). Only if the owner set export folders is Physique also written there in v0.1's layout (`<folder>\Physique\…`), after each change and nightly at 03:50 (`physique.export`).
 
+## Photos by message
+
+- **Claimed by the caption:** a photo sent to Silas through a door with the caption **physique** goes into a check-in, at no AI cost; the words after the keyword are its note. A photo without a caption is never claimed: it goes to Silas.
+- **A day's photos join one check-in:** today's newest check-in from messages, while it is unjudged and has fewer than 6 photos (the most that are judged). Otherwise the photo starts a new check-in: on a new day, after a judgement, or when the last one has 6 photos. A check-in from the widget is never joined, and a judged one is never changed.
+- **Notes:** a later caption's note goes on a new line of the check-in's note, unless the note already ends with that line.
+- **The reply** says where the photo went: "Photo 2 in today's check-in (up to 6 are judged)", or "Photo 1 of a new check-in for today", with the reason when the last one was full.
+- **Events:** `physique.checkedIn` is sent once, when the check-in is created; a photo that joins it sends `physique.updated` only. A check-in from a message has `"via": "message"` in its entry.
+
 ## Judge me, consent and cost
 
 - **Consent:** before photos first go to Claude, the widget shows a consent screen. It says what is sent, where it goes and what it costs:
@@ -49,7 +57,7 @@ Check-ins, inspiration and judgements are saved in the database and blobs only (
 | `physique.consent { given }`                      | Records or withdraws the consent to send photos to Claude.                                                                                                                                                           |
 | `physique.judge { index }`                        | Judge me, as above.                                                                                                                                                                                                  |
 | `physique.updated`                                | Sent after any change. It carries a time only.                                                                                                                                                                       |
-| `physique.checkedIn`                              | Named event (ADR-0026), not retained: a check-in was saved. `{ index, day, photos, withWeight, at }`: its index, the day, how many photos, whether it has a weight, and when. Never the weight, the note or a photo. |
+| `physique.checkedIn`                              | Named event (ADR-0026), not retained: a new check-in was created. `{ index, day, photos, withWeight, at }`, never the weight, the note or a photo. A door photo that joins a check-in sends `physique.updated` only. |
 | `physique.export` (03:50, catches up)             | The export to the owner's export folders, if any.                                                                                                                                                                    |
 
 Every action that changes something is `mutates` and `tool: false`.

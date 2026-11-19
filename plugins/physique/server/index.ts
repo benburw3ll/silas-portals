@@ -16,7 +16,7 @@ import {
   READY,
   type PluginContext,
 } from '@silas/sdk'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   addCheckin,
@@ -72,6 +72,19 @@ const IMAGES_ONLY = { types: IMAGE_BLOB_TYPES }
 
 /** The caption keyword that makes a photo from a door a check-in (#211). */
 export const PHOTO_KEYWORD = 'physique'
+
+/** An entry's `via` when a door photo saved it (#677). Widget check-ins have no `via`. */
+export const VIA_MESSAGE = 'message'
+
+/**
+ * A check-in's note with a later caption's note on a new line, unless the note already ends with
+ * that line: an album's photos all carry the first photo's note (#677).
+ */
+export function joinedNote(note: string, added: string): string {
+  const more = added.trim()
+  if (more === '' || note === more || note.endsWith(`\n${more}`)) return note
+  return note === '' ? more : `${note}\n${more}`
+}
 
 /**
  * A photo's caption as a check-in's note: the words after the keyword, which must come first
@@ -246,10 +259,14 @@ export function physiquePlugin() {
   const consented = async (ctx: PluginContext) =>
     (await settingsRow(ctx))?.consentVersion === CONSENT_VERSION
 
-  /** Saves a check-in: from the widget (physique.addCheckin), or a photo from a door (#211). */
+  /**
+   * Saves a new check-in: from the widget (physique.addCheckin), or the first photo of a day's
+   * check-in from a door (#211, #677), which marks it `via`.
+   */
   async function saveCheckin(
     ctx: PluginContext,
     { weight, note, photos }: z.output<typeof addCheckin.input>,
+    via?: typeof VIA_MESSAGE,
   ): Promise<{ index: number; photos: number }> {
     const unit = ctx.owner().units.weight
     let lbs: number | null = null
@@ -282,6 +299,7 @@ export function physiquePlugin() {
       photos: names,
       status: 'pending review',
       scores: null,
+      ...(via === undefined ? {} : { via }),
     }
     await ctx.db.insert(checkins).values({ ord: all.length, data: JSON.stringify(entry) })
     ctx.log.info({ photos: names.length, weight: lbs !== null }, 'check-in saved')
@@ -295,6 +313,58 @@ export function physiquePlugin() {
       at: now.toISOString(),
     })
     return { index: all.length, photos: names.length }
+  }
+
+  /**
+   * A photo from a door (#677): it joins today's newest check-in from a message that is unjudged
+   * and has room (fewer than MAX_JUDGE_PHOTOS photos), or starts a new one through saveCheckin().
+   * The photo is stored first, then named in the entry in one update of its row: a failed update
+   * leaves a stored photo (its blob and files row) that no check-in names, never a check-in naming
+   * a photo that isn't stored. The update only lands on the row as it was read, so a judgement
+   * saved meanwhile is never overwritten: the photo then starts a new check-in. A judged check-in
+   * is never changed, and a widget check-in is never joined.
+   */
+  async function saveDoorPhoto(
+    ctx: PluginContext,
+    note: string,
+    upload: { original: string },
+  ): Promise<{ index: number; photo: number; joined: boolean; full: boolean }> {
+    const now = ctx.now()
+    const today = ctx.dayOf(now)
+    const rows = await ctx.db.select().from(checkins).orderBy(asc(checkins.ord))
+    const all = rows.map((r) => ({ ...r, entry: JSON.parse(r.data) as Entry }))
+    const fromToday = (e: Entry) => e.via === VIA_MESSAGE && String(e.date) === today
+    const unjudged = (e: Entry) => e.judged_at === undefined || e.judged_at === null
+    const target = all.findLast(
+      ({ entry: e }) => fromToday(e) && unjudged(e) && photosOf(e).length < MAX_JUDGE_PHOTOS,
+    )
+    if (target !== undefined) {
+      const names = photosOf(target.entry)
+      const base = `${stamp(now, ctx.owner().timeZone)}-${String(names.length + 1)}`
+      const name = await storeUpload(ctx, PHOTOS, base, upload)
+      const joined: Entry = {
+        ...target.entry,
+        note: joinedNote(typeof target.entry.note === 'string' ? target.entry.note : '', note),
+        photos: [...names, name],
+      }
+      const done = await ctx.db
+        .update(checkins)
+        .set({ data: JSON.stringify(joined) })
+        .where(and(eq(checkins.ord, target.ord), eq(checkins.data, target.data)))
+        .returning({ ord: checkins.ord })
+      if (done.length > 0) {
+        ctx.log.info({ photos: names.length + 1, joined: true }, 'door photo saved')
+        await exportAll(ctx)
+        changed(ctx)
+        return { index: target.ord, photo: names.length + 1, joined: true, full: false }
+      }
+      // The row changed after it was read (a judgement landed): never write over it.
+    }
+    const last = all.findLast(({ entry: e }) => fromToday(e))?.entry
+    const full = last !== undefined && unjudged(last) && photosOf(last).length >= MAX_JUDGE_PHOTOS
+    const saved = await saveCheckin(ctx, { note, photos: [upload] }, VIA_MESSAGE)
+    ctx.log.info({ photos: saved.photos, joined: false }, 'door photo saved')
+    return { index: saved.index, photo: 1, joined: false, full }
   }
 
   return definePlugin({
@@ -546,15 +616,26 @@ export function physiquePlugin() {
             text: `Last check-in: **${String(last.date)}**, ${String(photosOf(last).length)} photo(s). ${how}`,
           }
         },
-        // A photo captioned "physique" (#211) is a check-in, at no AI cost: the words after the
-        // keyword are its note. Kept in Physique's blobs, like the widget's uploads, but as the
-        // original only: core has no image resizing (ADR-0016), so there is no view or thumb.
+        // A photo captioned "physique" (#211) goes into today's check-in from messages (#677), at
+        // no AI cost: the words after the keyword are its note. A photo without a caption is never
+        // claimed. Kept in Physique's blobs, like the widget's uploads, but as the original only:
+        // core has no image resizing (ADR-0016), so there is no view or thumb.
         photo: {
           claim: (photo) => checkinNote(photo.caption),
           run: async (note, photo, ctx) => {
             const original = Buffer.from(photo.data).toString('base64')
-            await saveCheckin(ctx, { note, photos: [{ original }] })
-            return { text: 'Saved a check-in with that photo. Open Physique in the hub to see it.' }
+            const saved = await saveDoorPhoto(ctx, note, { original })
+            const open = 'Open Physique in the hub to see it.'
+            const judged = `(up to ${String(MAX_JUDGE_PHOTOS)} are judged)`
+            if (saved.joined) {
+              return { text: `Photo ${String(saved.photo)} in today's check-in ${judged}. ${open}` }
+            }
+            if (saved.full) {
+              return {
+                text: `Photo 1 of a new check-in for today: the last one has ${String(MAX_JUDGE_PHOTOS)} photos, the most that are judged. ${open}`,
+              }
+            }
+            return { text: `Photo 1 of a new check-in for today ${judged}. ${open}` }
           },
         },
       }),

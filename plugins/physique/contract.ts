@@ -217,7 +217,7 @@ export const updated = defineEvent({
 export const checkedIn = defineEvent({
   topic: 'physique.checkedIn',
   description:
-    'Sent when a check-in is saved: its index, how many photos it has and whether it has a weight. Carries no weight, note or photo.',
+    'Sent once per check-in, when it is created: its index, how many photos it has and whether it has a weight. A door photo that joins an existing check-in sends physique.updated only. Carries no weight, note or photo.',
   payload: z.object({
     /** Its index, as physique.checkins and physique.judge take it. */
     index: z.number().int().min(0),
