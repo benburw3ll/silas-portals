@@ -175,6 +175,14 @@ describe('a lock step with lights', () => {
     expect(unlocks).toEqual([{ key: KEY }])
   })
 
+  it('runs a lock action that doesn’t declare backAfter without it (#674)', async () => {
+    const t = await setup()
+    await tick(t)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).not.toHaveProperty('backAfter')
+    expect(await row(t)).toMatchObject({ lockOpen: true, lockPending: false })
+  })
+
   it('sends each light’s minutes to a lock action that declares backAfter, the values’ as they are on a resend (#674)', async () => {
     const t = await setup('zorbback.lock')
     await t.masters.setBack('bulb-2', null)

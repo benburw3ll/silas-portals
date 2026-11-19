@@ -629,7 +629,8 @@ export class NudgeEngine {
         row.lockAction !== null &&
         (row.lockRoom !== null || lights.length > 0)
       ) {
-        // Each light's come-back minutes as the values are now (decision 9: no column of its own).
+        // Each light's come-back minutes as the values are now (decision 9: no column of its own);
+        // a recorded light no longer listed reads 5 (its run ends as its rule is gone, decision 7).
         const backAfter = backAfterFor(values, lights)
         const to = { action: row.lockAction, room: row.lockRoom, lights, backAfter }
         locked = await this.#steps.lock(row, to, s)
