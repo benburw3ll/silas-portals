@@ -63,3 +63,38 @@
 .expand[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }
+
+.expand[hidden] {
+  display: none;
+}
+
+/* A console tile (#697): no art frame, the family's surface and a solid hairline, the portal's
+   name as a label in capitals, nothing past the tile's rect; a ready view shows no chip. */
+.slot[data-variant='console'] {
+  border-style: solid;
+  border-radius: var(--wb-window-radius);
+}
+
+.place[data-variant='console'] > section {
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: var(--wb-window-radius);
+  box-shadow: none;
+}
+
+.place[data-variant='console'] > section > header > span:first-child {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--wb-text-faint);
+}
+
+.place[data-variant='console'] > section[data-glance-state='ready'] > header > :last-child {
+  display: none;
+}
+
+/* A state in place of the view (setup, failing, offline) fits the 80 px tile. */
+.place[data-variant='console'] > section:not([data-glance-state='ready']) > div > p:first-child {
+  font-size: 13px;
+}

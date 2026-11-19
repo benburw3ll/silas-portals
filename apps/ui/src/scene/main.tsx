@@ -78,6 +78,10 @@ const shell: SceneShell = {
   },
   // The shell closes a body or the hub first, adds the panel to the region and says so (#466).
   collection: (open) => ask('scene_collection', { open }),
+  // The console (#695): the shell opens or closes its body, and shows the command bar only while
+  // the owner's click has given the scene the foreground. With no shell, both do nothing.
+  console: (open) => ask('scene_console', { open }),
+  bar: () => ask('scene_bar'),
 }
 
 /**

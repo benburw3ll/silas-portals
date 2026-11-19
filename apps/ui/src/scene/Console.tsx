@@ -1,0 +1,298 @@
+// The console (#697, docs/design/desktop-console.md sections 6 to 8, ADR-0038): in the `console`
+// gate style the scene page draws a strip that says in one word whether anything needs the owner,
+// a rail with a row per portal, the glance slots as tiles and, in the pane while no body is open,
+// the summary. Where each part goes is the shell's (`console` in its rects, #695); with no shell
+// the page places it by the same rule and keeps its own open state. It reads only what the scene
+// page reads, writes nothing, calls no portal and reads no art slot.
+import { useEffect, useState, type KeyboardEvent } from 'react'
+import styles from './Console.module.css'
+import { consoleRects } from './console.ts'
+import { STATE_WORDS, type Portal, type SceneData } from './data.ts'
+import { useEntry } from './entry.ts'
+import { useFocusView } from './focus.ts'
+import { GlyphIcon } from './glyphs.tsx'
+import type { ConsoleRects } from './rects.ts'
+import { place, useReducedMotion, type Rects, type SceneShell } from './Scene.tsx'
+import { SlotRail, useOwnCore } from './slots/SlotRail.tsx'
+import { useSlotViews, type SlotCore } from './slots/useSlotViews.ts'
+import { beltSummary, clockTime, consoleStatus, dueOf, nextDue, span, wanting } from './status.ts'
+
+const HUB_PAGE = 'portals'
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ')
+const pad = (n: number) => String(n).padStart(2, '0')
+/** "WED 18 NOV 21:26:05", in this machine's zone. */
+const clockText = (d: Date) =>
+  `${DAYS[d.getDay()] ?? ''} ${String(d.getDate())} ${MONTHS[d.getMonth()] ?? ''} ${clockTime(d)}:${pad(d.getSeconds())}`
+
+/** A row's value: the line's value while ready, else its state word ("Set up" for setup). */
+const rowValue = (p: Portal) =>
+  p.value ?? (p.state.word === STATE_WORDS.needsSetup ? 'Set up' : p.state.word)
+
+/**
+ * The time now, again each second while the page is visible. The clock and the `T` time are
+ * information, so they tick under reduced motion too.
+ */
+function useNow(clock: () => Date): Date {
+  const [now, setNow] = useState(clock)
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined
+    const run = () => {
+      clearInterval(timer)
+      if (document.visibilityState === 'hidden') return
+      setNow(clock())
+      timer = setInterval(() => {
+        setNow(clock())
+      }, 1000)
+    }
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', run)
+    }
+  }, [clock])
+  return now
+}
+
+const Chevron = ({ up }: { up: boolean }) => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d={up ? 'M4 9.5l4-4 4 4' : 'M4 6.5l4 4 4-4'} />
+  </svg>
+)
+
+export function Console({
+  rects,
+  data,
+  shell,
+  core: givenCore,
+  clock,
+}: {
+  /** The shell's rects; their `console` parts are null with no shell, or one it could not read. */
+  rects: Pick<Rects, 'focusOpen' | 'hubOpen'> & { console: ConsoleRects | null }
+  data: SceneData
+  shell: SceneShell
+  core: SlotCore | undefined
+  clock: () => Date
+}) {
+  const core = useOwnCore(givenCore)
+  const reduced = useReducedMotion()
+  const now = useNow(clock)
+  const [local, setLocal] = useState(false)
+  const c = rects.console ?? consoleRects(innerWidth, innerHeight, data.slots.count, local)
+  const open = c.open
+  const setOpen = async (to: boolean) => {
+    if (rects.console === null) setLocal(to)
+    else await shell.console?.(to)
+  }
+  // The rail: every portal that is on, the belt's saved order first, then the rest by name. The
+  // scene token cannot read the clusters (GET /v1/layout is the admin's), so it is one list.
+  const belt = new Set(data.belt.map((p) => p.id))
+  const rest = data.portals.filter((p) => !p.state.off && !belt.has(p.id))
+  const rail = [...data.belt, ...rest.sort((a, b) => a.name.localeCompare(b.name))]
+  const dueViews = rail.flatMap((p) => {
+    const v = p.views.find((x) => x.shape === 'due')
+    return v === undefined ? [] : [{ portal: p.id, view: v.id }]
+  })
+  const dueRead = useSlotViews(core, dueViews)
+  const dues = dueViews.flatMap((v, i) => {
+    const d = dueOf(dueRead[i] ?? null)
+    return d === null ? [] : [{ ...d, portal: v.portal }]
+  })
+  const status = consoleStatus(rail, dues, data.online, now)
+  const focus = useFocusView(rects.focusOpen, shell, true)
+  const {
+    controlRef,
+    onClick: onHub,
+    onKeyDown: onHubKey,
+  } = useEntry(rects.hubOpen, HUB_PAGE, (p, k) => shell.enter(p, k))
+  // A row opens the console when it is closed, then asks for its portal's body in the pane.
+  const openRow = async (id: string) => {
+    if (!open) await setOpen(true)
+    if (rects.focusOpen !== id) focus(id)
+  }
+  // Escape closes the body, then the console, then the hub.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (rects.focusOpen !== null) shell.focus(null)
+      else if (open) void setOpen(false)
+      else if (rects.hubOpen) void shell.enter(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+    }
+  })
+  const onRailKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-row]')]
+    const at = rows.findIndex((r) => r === document.activeElement)
+    const to = Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))
+    e.preventDefault()
+    rows[to]?.focus()
+  }
+  const { count } = status
+  const ticker = status.name !== '' && (
+    <>
+      {status.level === 'clear' && 'Next: '}
+      <b>{status.name}</b>
+      {status.words !== '' && ` · ${status.words}`}
+      {status.time !== null && (
+        <>
+          {' by '}
+          <span className={styles.num}>{clockTime(status.time)}</span>
+        </>
+      )}
+      {count !== null && (
+        <>
+          {' · '}
+          <span className={styles.num}>
+            T{count.sign} {count.sign === '+' ? span(count.at, now) : span(now, count.at)}
+          </span>
+        </>
+      )}
+    </>
+  )
+  const { parts } = beltSummary(rail)
+  const wants = wanting(rail, 6)
+  const next = nextDue(dues, now)
+  return (
+    <div className={styles.root} data-wb-family="console" data-motion={reduced ? 'off' : 'on'}>
+      <div className={styles.panel} style={place(c.panel)} data-open={open} />
+      <section
+        className={styles.strip}
+        style={place({ ...c.panel, height: c.strip.height })}
+        aria-label="The console"
+      >
+        <span className={styles.mark}>
+          <i className={styles.gem} />
+          SILAS
+        </span>
+        <i className={styles.sep} />
+        <span className={styles.chip} data-level={status.level} role="status">
+          <i className={styles.dot} data-pulse={status.level === 'red' && !reduced} />
+          {status.chip}
+        </span>
+        {status.portal === null ? (
+          <span className={styles.ticker}>{ticker}</span>
+        ) : (
+          <button
+            type="button"
+            className={styles.ticker}
+            onClick={() => {
+              if (status.portal !== null) void openRow(status.portal.id)
+            }}
+          >
+            {ticker}
+          </button>
+        )}
+        <span className={styles.clock}>{clockText(now)}</span>
+        <button
+          type="button"
+          className={styles.kbd}
+          aria-label="Open the command bar"
+          onClick={() => void shell.bar?.()}
+        >
+          &gt;_
+        </button>
+        <button
+          ref={controlRef}
+          type="button"
+          className={styles.btn}
+          onClick={onHub}
+          onKeyDown={onHubKey}
+        >
+          Open the hub
+        </button>
+        <button
+          type="button"
+          className={styles.icon}
+          aria-label={open ? 'Close the console' : 'Open the console'}
+          aria-expanded={open}
+          onClick={() => void setOpen(!open)}
+        >
+          <Chevron up={!open} />
+        </button>
+      </section>
+      {open && (
+        <nav
+          className={styles.rail}
+          style={place(c.rail)}
+          aria-label="Portals"
+          onKeyDown={onRailKey}
+        >
+          {rail.length === 0 && (
+            <p className={styles.empty}>No portals yet. Switch one on in the hub.</p>
+          )}
+          {rail.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={styles.row}
+              data-row={p.id}
+              aria-current={rects.focusOpen === p.id || undefined}
+              onClick={() => void openRow(p.id)}
+            >
+              <GlyphIcon name={p.glyph} size={16} />
+              <span className={styles.name}>{p.name}</span>
+              <span className={styles.value} data-tone={p.state.tone}>
+                {rowValue(p)}
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={styles.row}
+            data-row=""
+            aria-current={rects.focusOpen === null || undefined}
+            onClick={() => {
+              shell.focus(null)
+            }}
+          >
+            <span className={styles.name}>Overview</span>
+          </button>
+        </nav>
+      )}
+      {open && rects.focusOpen === null && (
+        <section className={styles.pane} style={place(c.pane)} aria-label="Overview">
+          <header className={styles.paneHead}>
+            <h2>Overview</h2>
+            <p className={styles.num}>
+              {rail.length} {rail.length === 1 ? 'portal' : 'portals'}
+            </p>
+          </header>
+          <div className={styles.hero} data-level={status.level}>
+            <span className={styles.cap}>States</span>
+            <h3>{parts.length === 0 ? 'Nothing to show yet' : parts.join(' · ')}</h3>
+          </div>
+          <h4 className={styles.cap}>Wants something</h4>
+          {wants.length === 0 && <p className={styles.quiet}>Nothing.</p>}
+          {wants.map((p) => (
+            <p key={p.id} className={styles.line}>
+              <b>{p.name}</b>
+              <span data-tone={p.state.tone}>{p.state.word}</span>
+            </p>
+          ))}
+          <h4 className={styles.cap}>Next</h4>
+          {next === undefined ? (
+            <p className={styles.quiet}>Nothing due.</p>
+          ) : (
+            <p className={styles.line}>
+              <b>{next.title}</b>
+              <span className={styles.num}>{clockTime(next.at)}</span>
+              {next.state !== '' && <span>{next.state}</span>}
+            </p>
+          )}
+        </section>
+      )}
+      <SlotRail
+        core={core}
+        rects={c.tiles}
+        slots={data.slots}
+        open={{ portal: rects.focusOpen, slot: null }}
+        variant="console"
+      />
+    </div>
+  )
+}
