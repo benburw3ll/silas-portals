@@ -34,7 +34,8 @@ export const SCENE_CHANGED = defineEvent({
     belt: z.strictObject({ limit: z.number().int().min(1).max(MAX_BELT), order: BeltOrder }),
     slots: Slots,
     focus: Focus,
-    // The portals whose bodies are kept open beside the console (#700): ids only.
+    // The portals whose bodies are kept open beside the console (#700): ids of portals that are
+    // on, like the belt's order and the slots' views, so a listener learns no more than which.
     kept: Kept,
     at: z.iso.datetime(),
   }),

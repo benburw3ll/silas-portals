@@ -514,7 +514,11 @@ export class LayoutStore {
       }
       if (kept === saved) return ids
       if (kept && ids.length >= MAX_KEPT) {
-        throw new KeptError('kept_full', `${String(MAX_KEPT)} portals are already kept open.`)
+        // The saved ids, a portal that is off among them, so the owner sees which to let go.
+        throw new KeptError(
+          'kept_full',
+          `${String(MAX_KEPT)} portals are already kept open: ${ids.join(', ')}.`,
+        )
       }
       const next = kept ? [...ids, id] : ids.filter((w) => w !== id)
       writeSync(tx, 'scene.kept', check(Kept, { ids: next }), at.toISOString())

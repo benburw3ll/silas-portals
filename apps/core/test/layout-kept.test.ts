@@ -44,8 +44,10 @@ describe('LayoutStore kept', () => {
   it('refuses a fifth and an unknown portal, writing nothing', async () => {
     const { db, store } = await freshStore()
     for (const p of PORTALS.slice(0, 4)) await store.setKept(p, true, PORTALS)
+    // The refusal names the saved ids, so a portal that is off and still counted can be let go.
     await expect(store.setKept('snorkel', true, PORTALS)).rejects.toMatchObject({
       code: 'kept_full',
+      message: '4 portals are already kept open: zorbulon, quibble, frobnitz, wibbet.',
     })
     await expect(store.setKept('glorp', true, PORTALS)).rejects.toBeInstanceOf(KeptError)
     await expect(store.setKept('glorp', false, PORTALS)).rejects.toMatchObject({
@@ -150,11 +152,17 @@ describe('PUT /v1/layout/<portal>/kept', () => {
     expect((await t.layout.scene(['example'])).kept.ids).toEqual([])
   })
 
-  it('lets two writers at once each keep their own (the hub and a body, either order)', async () => {
-    const t = await app()
-    await Promise.all([put(t, 'example-03', { kept: true }), put(t, 'example', { kept: true })])
-    const ids = (await t.layout.scene(['example', 'example-03'])).kept.ids
-    expect([...ids].sort()).toEqual(['example', 'example-03'])
+  it('lets two writers at once each keep their own, in either order', async () => {
+    // The hub's keep and the shell's for a body are the same admin call on different ids.
+    for (const pair of [
+      ['example-03', 'example'],
+      ['example', 'example-03'],
+    ]) {
+      const t = await app()
+      await Promise.all(pair.map((p) => put(t, p, { kept: true })))
+      const ids = (await t.layout.scene(['example', 'example-03'])).kept.ids
+      expect([...ids].sort()).toEqual(['example', 'example-03'])
+    }
   })
 
   it('is read with the other parts, by the scene and by the shell', async () => {
