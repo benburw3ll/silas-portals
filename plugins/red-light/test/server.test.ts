@@ -320,7 +320,7 @@ describe('red-light on the server', () => {
     expect(LinePayload.parse(await t.plugin.glance?.('line', ctx))).toEqual({
       value: 'Red light · 12 min',
       state: '',
-      tone: 'warn',
+      tone: 'bad',
     })
     await t.end(B, '2026-11-19', 'acted', 720)
     expect(LinePayload.parse(await t.plugin.glance?.('line', t.at(THU).ctx))).toEqual({

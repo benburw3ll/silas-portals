@@ -1,24 +1,25 @@
-// Red Light's widget (#491, #588): while a light is red, the timer and the goals that turned it red;
-// then the score's panels, the week's string of lights, the next deadline's time, and the rules (ADR-0037).
-// It never ends a lock and has no Not today: giving up lives in Telegram and the hub.
+// Red Light's widget (#491, #588; the console's Red Light pane, #701): first the alarm (what is
+// red, since when, the time since counting every second, and what ends it; with nothing red, what
+// is next and when), then its rule as three chips, the rules as a table, every bulb by room as a
+// lamp, the last 14 days, and the score folded under one line when the body is narrow. The same
+// body from a 340 px widget to the console's 656 px pane. It never ends a lock and has no Not
+// today: giving up lives in Telegram and the hub.
 import { CoreError } from '@silas/sdk/client'
 import { useConnection, useCore, useOwner, useQuery } from '@silas/sdk/react'
 import {
   Button,
-  Card,
   COMPACT_STATE_TEXT,
   COMPACT_STATE_TONE,
-  OrbGlyph,
   StaleBadge,
   Stat,
   useWidgetPage,
   WidgetFrame,
   type CompactLine,
 } from '@silas/ui'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { z } from 'zod'
 import { score, updated, type Bulb, type Score } from '../contract.ts'
-import { duration, elapsedMinutes, scoreLine } from '../line.ts'
+import { duration, scoreLine } from '../line.ts'
 import { manifest } from '../manifest.ts'
 import { quiet, Rules } from './rules.tsx'
 
@@ -96,7 +97,7 @@ function useNudges(): [readonly Nudge[] | null, () => void, LockReady | null] {
   ]
 }
 
-/** The clock, for the timer and the deadline's ring. */
+/** The clock for the rules and the deadline: every 30 seconds. */
 function useNow(): Date {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -110,12 +111,61 @@ function useNow(): Date {
   return now
 }
 
+/** The alarm's clock: every second while the page is visible, still while it is hidden. */
+function useSeconds(): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined
+    const stop = () => {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    }
+    const seen = () => {
+      if (document.hidden) {
+        stop()
+        return
+      }
+      if (timer !== undefined) return
+      setNow(new Date())
+      timer = setInterval(() => {
+        setNow(new Date())
+      }, 1000)
+    }
+    seen()
+    document.addEventListener('visibilitychange', seen)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', seen)
+    }
+  }, [])
+  return now
+}
+
+/** The body's width from its own box: wide from WIDE_FROM px (the console's pane, the page). */
+const WIDE_FROM = 520
+function useWide(page: boolean): [boolean, (el: HTMLDivElement | null) => void] {
+  const [wide, setWide] = useState(false)
+  const observer = useRef<ResizeObserver | null>(null)
+  // One function for the body's life, so the observer isn't made again on every render.
+  const watch = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect()
+    observer.current = null
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const o = new ResizeObserver(([entry]) => {
+      setWide((entry?.contentRect.width ?? 0) >= WIDE_FROM)
+    })
+    o.observe(el)
+    observer.current = o
+  }, [])
+  return [page || wide, watch]
+}
+
 const SOON_MS = 30 * 60_000
-const DAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
-const BULB_COLOUR: Record<Bulb, string> = {
-  // A global tone: `--wb-art-warm` lives only inside the art's own styles, so it drew nothing here.
-  warm: 'var(--wb-tone-good)',
+const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+/** A day of the last 14: red, dodged (warm), nothing; never green, a dodged day is plain light. */
+const DAY_FILL: Record<Bulb, string> = {
   red: 'var(--wb-tone-bad)',
+  warm: 'color-mix(in srgb, var(--wb-text) 24%, transparent)',
   grey: 'var(--wb-track)',
 }
 const MEASURE_WORD = { dodged: 'Dodged', fixed: 'Turned off' } as const
@@ -132,150 +182,265 @@ const fastest = (seconds: number | null) =>
       ? `${String(seconds)} s`
       : duration(Math.ceil(seconds / 60))
 
+const pad = (n: number) => String(n).padStart(2, '0')
+/** "01:02:03": hours, minutes and seconds between two times, never below zero. */
+export function hms(from: number, to: number): string {
+  const s = Math.max(0, Math.floor((to - from) / 1000))
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`
+}
+/** "2026-11-19" in the owner's zone. */
+const dayIn = (at: Date, timeZone: string | undefined) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone }).format(at)
+/** The day `days` after a "YYYY-MM-DD" day. */
+const addDays = (day: string, days: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+
 const muted: CSSProperties = { color: 'var(--wb-text-muted)', margin: 0, fontSize: 12 }
-const row: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }
-/** Each goal named by its portal's glyph, name and goal. */
-function GoalLines({
-  names,
+const capStyle: CSSProperties = {
+  margin: 0,
+  fontSize: 10.5,
+  fontWeight: 600,
+  letterSpacing: '0.09em',
+  textTransform: 'uppercase',
+  color: 'var(--wb-text-muted)',
+}
+const number: CSSProperties = {
+  fontFamily: 'var(--wb-font-number)',
+  fontVariantNumeric: 'tabular-nums',
+}
+
+/** "is" for one goal, "are" for more. */
+const isAre = (names: readonly string[]) => (names.length > 1 ? 'are' : 'is')
+/** Goal names in plain words: "Goal A", "Goal A and Goal B"; "A goal" when core named none. */
+function goalsOf(names: readonly string[], nudges: readonly Nudge[] | null): string {
+  const known = names.map((name) => nudges?.find((n) => n.name === name)?.goal)
+  const words = known.filter((g): g is string => g !== undefined)
+  if (words.length === 0) return names.length > 1 ? 'Some goals' : 'A goal'
+  return words.length === 1
+    ? (words[0] ?? '')
+    : `${words.slice(0, -1).join(', ')} and ${words.at(-1) ?? ''}`
+}
+
+/**
+ * The alarm (#701): while a light is red, what is overdue, since when, the time since in the
+ * number face counting every second, and what ends it; a goal overdue with no light held, the same
+ * without the clock and never called red; else the next deadline counting down; else all clear.
+ */
+function Alarm({
+  s,
   nudges,
+  next,
+  clock,
 }: {
-  names: readonly string[]
+  s: Score
   nudges: readonly Nudge[] | null
+  next: { at: number; nudge: Nudge } | undefined
+  clock: Intl.DateTimeFormat
 }) {
-  const goals = (nudges ?? []).filter((n) => names.includes(n.name))
-  return (
-    <>
-      {goals.map((n) => (
-        <p key={n.name} style={{ ...row, flexWrap: 'nowrap', margin: 0 }} data-goal="">
-          <span style={{ color: 'var(--wb-text-secondary)', display: 'inline-flex', flex: 'none' }}>
-            <OrbGlyph name={n.glyph} size={20} />
-          </span>
-          <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-            {n.title} · {n.goal}
-          </span>
+  const now = useSeconds().getTime()
+  const card = (tone: 'bad' | 'warn' | null): CSSProperties => ({
+    display: 'grid',
+    gap: 6,
+    padding: 16,
+    borderRadius: 8,
+    border: `1px solid ${tone === null ? 'var(--wb-control-border)' : `color-mix(in srgb, var(--wb-tone-${tone}) 34%, transparent)`}`,
+    background:
+      tone === null ? 'transparent' : `color-mix(in srgb, var(--wb-tone-${tone}) 7%, transparent)`,
+  })
+  const h: CSSProperties = { margin: 0, fontSize: 19, fontWeight: 600, overflowWrap: 'anywhere' }
+  const big: CSSProperties = { ...number, margin: '8px 0 0', fontSize: 34, lineHeight: 1 }
+  const pre: CSSProperties = {
+    ...number,
+    fontSize: 15,
+    marginRight: 10,
+    color: 'var(--wb-text-muted)',
+  }
+  if (s.red !== null) {
+    const goal = goalsOf(s.red.nudges, nudges)
+    const since = Date.parse(s.red.since)
+    return (
+      <section aria-label="Alarm" data-alarm="red" style={card('bad')}>
+        <p style={{ ...capStyle, color: 'var(--wb-tone-bad)' }}>Red since {clock.format(since)}</p>
+        <h3 style={h}>
+          {goal} {isAre(s.red.nudges)} overdue
+        </h3>
+        <p style={big} data-time-since="">
+          <span style={pre}>for</span>
+          {hms(since, now)}
         </p>
-      ))}
-    </>
-  )
-}
-
-/** The timer, and each goal that turned the light red. */
-function RedCard({
-  red,
-  now,
-  nudges,
-}: {
-  red: NonNullable<Score['red']>
-  now: Date
-  nudges: readonly Nudge[] | null
-}) {
+        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>Ends when {goal} is done.</p>
+      </section>
+    )
+  }
+  if (s.overdue.length > 0) {
+    const goal = goalsOf(s.overdue, nudges)
+    return (
+      <section aria-label="Alarm" data-alarm="overdue" style={card('warn')}>
+        <p style={{ ...capStyle, color: 'var(--wb-tone-warn)' }}>Overdue</p>
+        <h3 style={h}>
+          {goal} {isAre(s.overdue)} overdue
+        </h3>
+        <p style={{ ...muted, color: 'var(--wb-text-secondary)' }}>
+          No light is held. Ends when {goal} is done.
+        </p>
+      </section>
+    )
+  }
+  if (next !== undefined) {
+    const soon = next.at - now <= SOON_MS
+    return (
+      <section aria-label="Alarm" data-alarm="next" style={card(soon ? 'warn' : null)}>
+        <p style={{ ...capStyle, ...(soon ? { color: 'var(--wb-tone-warn)' } : {}) }} data-next="">
+          Next at {clock.format(next.at)}
+        </p>
+        <h3 style={h}>
+          {next.nudge.goal} by {next.nudge.time ?? clock.format(next.at)}
+        </h3>
+        <p style={big} data-soon={soon ? '' : undefined}>
+          <span style={pre}>in</span>
+          {hms(now, next.at)}
+        </p>
+      </section>
+    )
+  }
   return (
-    <Card title="A light is red" accent="bad" aside={duration(elapsedMinutes(red.since, now))}>
-      <GoalLines names={red.nudges} nudges={nudges} />
-    </Card>
+    <section aria-label="Alarm" data-alarm="clear" style={card(null)}>
+      <p style={capStyle}>All clear</p>
+      <h3 style={h}>No light is red</h3>
+    </section>
   )
 }
 
-/** Goals whose time passed with no light held (#673): quieter than red, and never called red. */
-function OverdueCard({
-  names,
-  nudges,
-}: {
-  names: readonly string[]
-  nudges: readonly Nudge[] | null
-}) {
+/** The last 14 days from the score, red or dodged, with the counts in the number face. */
+function Days({ s, today }: { s: Score; today: string }) {
+  const week1 = useQuery(score, { week: addDays(today, -7) })
+  const week2 = useQuery(score, { week: addDays(today, -14) })
+  const byDay = new Map<string, Bulb>()
+  for (const w of [week2.data, week1.data, s])
+    for (const b of w?.bulbs ?? []) byDay.set(b.day, b.bulb)
+  const days = [...byDay]
+    .filter(([day]) => day <= today)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-14)
+  const red = days.filter(([, b]) => b === 'red').length
+  const dodged = days.filter(([, b]) => b === 'warm').length
+  const columns = `repeat(${String(Math.max(days.length, 1))}, minmax(0, 1fr))`
   return (
-    <Card title="A goal is overdue">
-      <GoalLines names={names} nudges={nudges} />
-    </Card>
+    <section aria-label="Last 14 days" data-days="" style={{ display: 'grid', gap: 6 }}>
+      <p style={{ ...capStyle, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+        <span>Last 14 days</span>
+        <span style={{ ...number, letterSpacing: 0, textTransform: 'none' }} data-days-count="">
+          {dodged} dodged · {red} red
+        </span>
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: columns, gap: 3 }}>
+        {days.map(([day, bulb]) => (
+          <span
+            key={day}
+            title={day}
+            data-day={bulb}
+            style={{
+              height: 22,
+              borderRadius: 2,
+              background: day === today && bulb === 'grey' ? 'transparent' : DAY_FILL[bulb],
+              boxShadow:
+                day === today && bulb === 'grey'
+                  ? 'inset 0 0 0 1px var(--wb-text-muted)'
+                  : undefined,
+            }}
+          />
+        ))}
+      </div>
+      <div
+        aria-hidden
+        style={{ ...number, display: 'grid', gridTemplateColumns: columns, gap: 3, fontSize: 10 }}
+      >
+        {days.map(([day]) => (
+          <span key={day} style={{ color: 'var(--wb-text-muted)', textAlign: 'center' }}>
+            {DAY_LETTERS[new Date(`${day}T00:00:00Z`).getUTCDay()]}
+          </span>
+        ))}
+      </div>
+    </section>
   )
 }
 
-/** The score's panels: this week against the record week, then the all-time counts. */
-function Panels({ s, wide }: { s: Score; wide: boolean }) {
+/** The score: one line with the week's numbers; its panels open from it, or show when wide. */
+function ScorePart({ s, wide }: { s: Score; wide: boolean }) {
+  const [open, setOpen] = useState(false)
   const record = s.recordWeek
   const measure = record?.measure ?? 'dodged'
+  const shown = wide || open
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: `repeat(${wide ? '6' : '2'}, minmax(0, 1fr))`,
-        gap: 10,
-      }}
-      aria-label="Score"
-    >
-      <Stat
-        label={`${MEASURE_WORD[measure]} this week`}
-        value={s[measure]}
-        sub={
-          record === null
-            ? 'no record week yet'
-            : `record ${String(record.count)}, week of ${weekDay.format(new Date(`${record.week}T00:00:00Z`))}`
-        }
-      />
-      <Stat
-        label="Red minutes"
-        value={s.redMinutes}
-        sub={`last week ${String(s.lastWeekRedMinutes)}`}
-      />
-      <Stat label="Turned off" value={s.fixedAllTime} sub="all time" />
-      <Stat label="Dodged" value={s.dodgedAllTime} sub="all time" />
-      <Stat label="Fastest fix" value={fastest(s.fastestFixEverSeconds)} sub="ever" />
-      <Stat label="Red over 4 h" value={s.longRed} sub="all time" />
-    </div>
-  )
-}
-
-function Week({ s }: { s: Score }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between' }} aria-label="This week">
-      {s.bulbs.map((b, i) => (
-        <span key={b.day} style={{ display: 'grid', justifyItems: 'center', gap: 2 }} title={b.day}>
-          <span
-            data-bulb={b.bulb}
-            style={{ width: 14, height: 14, borderRadius: 7, background: BULB_COLOUR[b.bulb] }}
+    <section aria-label="Score" data-score="" style={{ display: 'grid', gap: 10 }}>
+      <p
+        data-strip=""
+        style={{
+          ...muted,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 10,
+          color: 'var(--wb-text-secondary)',
+        }}
+      >
+        <span style={capStyle}>Score</span>
+        <span>
+          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.dodged}</span> dodged
+        </span>
+        <span>
+          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.redMinutes}</span> red min
+        </span>
+        <span>
+          <span style={{ ...number, color: 'var(--wb-text)' }}>{s.fixed}</span> fixed
+        </span>
+        {!wide && (
+          <Button
+            style={{ ...quiet, marginLeft: 'auto' }}
+            aria-expanded={open}
+            onClick={() => {
+              setOpen(!open)
+            }}
+          >
+            {open ? 'Less' : 'Score ›'}
+          </Button>
+        )}
+      </p>
+      {shown && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: `repeat(${wide ? '3' : '2'}, minmax(0, 1fr))`,
+            gap: 10,
+          }}
+          data-panels=""
+        >
+          <Stat
+            label={`${MEASURE_WORD[measure]} this week`}
+            value={s[measure]}
+            sub={
+              record === null
+                ? 'no record week yet'
+                : `record ${String(record.count)}, week of ${weekDay.format(new Date(`${record.week}T00:00:00Z`))}`
+            }
           />
-          <span style={muted}>{DAY_LETTERS[i]}</span>
-        </span>
-      ))}
-    </div>
-  )
-}
-
-/** The disc's and the widget's top (section 8): one strip of the week's three numbers and its dots,
- * with a quiet control that opens the six panels. */
-function ScoreStrip({ s, open, toggle }: { s: Score; open: boolean; toggle: () => void }) {
-  const big: CSSProperties = { fontSize: 15, fontWeight: 700, color: 'var(--wb-text)' }
-  return (
-    <div data-strip="" style={{ display: 'grid', justifyItems: 'center', gap: 2 }}>
-      <p style={{ ...row, margin: 0, gap: 12, color: 'var(--wb-text-secondary)', fontSize: 12 }}>
-        <span>
-          <span style={big}>{s.dodged}</span> dodged
-        </span>
-        <span>
-          <span style={big}>{s.redMinutes}</span> red min
-        </span>
-        <span>
-          <span style={big}>{s.fixed}</span> fixed
-        </span>
-      </p>
-      <p style={{ ...row, margin: 0, gap: 6, fontSize: 12, color: 'var(--wb-text-secondary)' }}>
-        This week
-        <span aria-label="This week's lights" style={{ display: 'inline-flex', gap: 4 }}>
-          {s.bulbs.map((b) => (
-            <span
-              key={b.day}
-              title={b.day}
-              data-dot={b.bulb}
-              style={{ width: 9, height: 9, borderRadius: 5, background: BULB_COLOUR[b.bulb] }}
-            />
-          ))}
-        </span>
-        <Button style={quiet} aria-expanded={open} onClick={toggle}>
-          {open ? 'Less' : 'Score ›'}
-        </Button>
-      </p>
-    </div>
+          <Stat
+            label="Red minutes"
+            value={s.redMinutes}
+            sub={`last week ${String(s.lastWeekRedMinutes)}`}
+          />
+          <Stat label="Turned off" value={s.fixedAllTime} sub="all time" />
+          <Stat label="Dodged" value={s.dodgedAllTime} sub="all time" />
+          <Stat label="Fastest fix" value={fastest(s.fastestFixEverSeconds)} sub="ever" />
+          <Stat label="Red over 4 h" value={s.longRed} sub="all time" />
+        </div>
+      )}
+      {shown && (
+        <p style={muted}>
+          This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
+        </p>
+      )}
+    </section>
   )
 }
 
@@ -284,10 +449,9 @@ export default function Widget() {
   const offline = useConnection() === 'offline'
   const owner = useOwner()
   const { page } = useWidgetPage()
+  const [wide, watch] = useWide(page)
   const [nudges, reloadNudges, lock] = useNudges()
   const now = useNow()
-  // Off the page the score is one strip; its control opens the six panels.
-  const [scoreOpen, setScoreOpen] = useState(false)
   const s = q.data
   const empty = s !== undefined && !s.anyRuns && s.red === null && s.overdue.length === 0
   const line = s === undefined ? null : scoreLine(s, now)
@@ -300,18 +464,20 @@ export default function Widget() {
       : empty
         ? { value: '--', state: COMPACT_STATE_TEXT.empty, tone: COMPACT_STATE_TONE.empty }
         : { value: line.value, tone: line.tone }
-  // The next deadline of a nudge whose lock is on: its clock time, never its name.
+  // The next deadline of a nudge whose lock is on, and its goal.
   const next = (nudges ?? [])
-    .filter((n) => n.lock)
-    .map((n) => (n.nextStart === null ? NaN : Date.parse(n.nextStart)))
-    .filter((t) => t > now.getTime())
-    .sort((a, b) => a - b)[0]
-  const soon = next !== undefined && next - now.getTime() <= SOON_MS
+    .filter((n) => n.lock && n.nextStart !== null)
+    .map((nudge) => ({ at: Date.parse(nudge.nextStart ?? ''), nudge }))
+    .filter((n) => n.at > now.getTime())
+    .sort((a, b) => a.at - b.at)[0]
   const clock = new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
     minute: '2-digit',
     timeZone: owner?.timeZone,
   })
+  // The goal the alarm names, whose rule shows as chips under it.
+  const focus =
+    s === undefined ? null : (s.red?.nudges[0] ?? s.overdue[0] ?? next?.nudge.name ?? null)
   return (
     <WidgetFrame
       family="glass"
@@ -329,81 +495,21 @@ export default function Widget() {
       }
     >
       {s !== undefined && (
-        <div style={{ display: 'grid', gap: 12 }}>
-          {s.red !== null && <RedCard red={s.red} now={now} nudges={nudges} />}
-          {s.red === null && s.overdue.length > 0 && (
-            <OverdueCard names={s.overdue} nudges={nudges} />
-          )}
-          {!empty && !page && s.red === null && (
-            <ScoreStrip
-              s={s}
-              open={scoreOpen}
-              toggle={() => {
-                setScoreOpen(!scoreOpen)
-              }}
-            />
-          )}
-          {!empty && (page || (scoreOpen && s.red === null)) && (
-            // On the page one framed strip: the six panels, then the week at its right end.
-            <div
-              data-score-strip=""
-              style={
-                page
-                  ? {
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(0, 1fr) 240px',
-                      gap: 24,
-                      alignItems: 'center',
-                      padding: '12px 16px',
-                      borderRadius: 12,
-                      border: '1px solid var(--wb-control-border)',
-                    }
-                  : { display: 'grid', gap: 12 }
-              }
-            >
-              <Panels s={s} wide={page} />
-              <div style={{ display: 'grid', gap: 6 }}>
-                <Week s={s} />
-                <p style={muted}>
-                  This week: fixed {s.fixed} · gave up {s.gaveUp} · clean weeks {s.cleanWeeks}
-                </p>
-              </div>
-            </div>
-          )}
+        <div ref={watch} data-rl-body="" style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+          <Alarm s={s} nudges={nudges} next={next} clock={clock} />
           <Rules
             nudges={nudges}
             lock={lock}
             changed={reloadNudges}
             refreshKey={s.at}
             redSince={s.red?.since ?? null}
+            focus={focus}
             now={now}
             timeZone={owner?.timeZone}
-            wide={page}
+            wide={wide}
           />
-          {s.red === null && next !== undefined && (
-            <p
-              style={{
-                ...row,
-                margin: 0,
-                justifyContent: 'center',
-                fontSize: 12,
-                color: 'var(--wb-text-secondary)',
-              }}
-              data-next=""
-            >
-              <span
-                data-soon={soon ? '' : undefined}
-                style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: 7,
-                  border: `3px solid ${soon ? 'var(--wb-tone-warn)' : 'var(--wb-track)'}`,
-                }}
-              />
-              Next at {clock.format(next)}
-              {soon && ` · in ${duration(Math.ceil((next - now.getTime()) / 60_000))}`}
-            </p>
-          )}
+          {!empty && <Days s={s} today={dayIn(now, owner?.timeZone)} />}
+          {!empty && <ScorePart s={s} wide={wide} />}
         </div>
       )}
     </WidgetFrame>

@@ -2,7 +2,7 @@
 // Red Light's widget (#491, #588), on MockCore with invented portals and synthetic days.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CoreClient } from '@silas/sdk/client'
 import { CoreProvider } from '@silas/sdk/react'
 import { MockActionError, MockCore } from '@silas/sdk/testing'
@@ -97,24 +97,38 @@ function show(s: () => Score, nudges?: object[], compact = false) {
 }
 
 describe('the Red Light widget', () => {
-  it('names the goal that turned the light red, with its timer, and has no puzzle or hint', async () => {
+  const sections = (view: ReturnType<typeof render>) =>
+    [...(view.container.querySelector('[data-rl-body]')?.children ?? [])]
+      .map((c) => c.getAttribute('aria-label'))
+      .filter((l) => l !== null)
+
+  it('leads with the alarm while a light is red: the goal, the time since counting every second, and what ends it (#701)', async () => {
+    // The seconds come from a clock the test fakes: Date and the interval that ticks it.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(NOW)
     const { view } = show(() => base({ red: RED }), TWO)
-    await screen.findByText('A light is red')
-    screen.getByText('12 min')
-    await screen.findByText('Example Portal · Zorb the widget')
+    await screen.findByText('Zorb the widget is overdue')
+    const alarm = view.container.querySelector('[data-rl-body]')?.firstElementChild
+    expect(alarm?.getAttribute('data-alarm')).toBe('red')
+    expect(sections(view)).toEqual(['Alarm', 'Rules', 'Bulbs', 'Last 14 days', 'Score'])
+    const since = () => view.container.querySelector('[data-time-since]')?.textContent
+    expect(since()).toBe('for00:12:00')
+    expect(alarm?.textContent).toContain('Ends when Zorb the widget is done.')
     // Only the goal that is red, never the other lock nudge.
     expect(screen.queryByText(/Plink the gadget/)).toBeNull()
-    expect(view.container.querySelectorAll('[data-goal]')).toHaveLength(1)
-    expect(view.container.querySelector('[data-candidate]')).toBeNull()
-    // No hint, and nothing that ends a lock: no button at all with no rule on.
-    expect(screen.queryAllByRole('button')).toEqual([])
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(since()).toBe('for00:12:03')
+    // Nothing ends a lock: the only button with no rule on is the score's.
+    expect(screen.queryAllByRole('button').map((b) => b.textContent)).toEqual(['Score ›'])
   })
 
   it('shows a goal overdue with no light held as quieter than red, never as a red light (#673)', async () => {
     const { view } = show(() => base({ overdue: ['example-portal.goalA'] }), TWO)
-    await screen.findByText('A goal is overdue')
-    await screen.findByText('Example Portal · Zorb the widget')
-    expect(screen.queryByText('A light is red')).toBeNull()
+    await screen.findByText('Zorb the widget is overdue')
+    expect(view.container.querySelector('[data-alarm]')?.getAttribute('data-alarm')).toBe('overdue')
+    expect(view.container.querySelector('[data-time-since]')).toBeNull()
     // The portal's own name aside, nothing calls it red.
     expect(view.container.textContent.replace('Red Light', '')).not.toMatch(/red light|is red/i)
     cleanup()
@@ -123,17 +137,44 @@ describe('the Red Light widget', () => {
     await screen.findByText('Overdue')
   })
 
-  it('shows the score as one strip that opens the panels, the week’s bulbs without sparks, then the rules and the bulbs', async () => {
-    const { view } = show(() => base())
-    const strip = await screen.findByText('dodged', { exact: false })
-    expect(strip.closest('[data-strip]')?.textContent).toMatch(/^3 dodged14 red min1 fixed/)
+  it('says what is next and when with nothing red, counting down, amber in its last 30 minutes', async () => {
+    const soon = new Date(NOW.getTime() + 20 * 60_000).toISOString()
+    const goal = { ...nudge('example-portal', 'Zorb', 'Example Portal', soon), time: '12:20' }
+    const { view } = show(() => base(), [goal])
+    await screen.findByText('Zorb by 12:20')
+    const alarm = view.container.querySelector('[data-alarm]')
+    expect(alarm?.getAttribute('data-alarm')).toBe('next')
+    expect(view.container.querySelector('[data-next]')?.textContent).toMatch(/^Next at /)
+    expect(view.container.querySelector('[data-soon]')?.textContent).toBe('in00:20:00')
+    cleanup()
+    client?.close()
+    const clear = show(() => base(), [])
+    await screen.findByText('No light is red')
+    expect(clear.view.container.querySelector('[data-alarm]')?.getAttribute('data-alarm')).toBe(
+      'clear',
+    )
+  })
+
+  it('shows the last 14 days from the score, and the score as one line that opens the panels', async () => {
+    const { view, mock } = show(() => base())
+    await screen.findByText('Last 14 days')
+    // Every week answers the same synthetic days here: the 14 days are those up to today.
+    await waitFor(() => {
+      expect(
+        [...view.container.querySelectorAll('[data-day]')].map((d) => d.getAttribute('data-day')),
+      ).toEqual(['warm', 'red', 'red', 'red'])
+    })
+    expect(view.container.querySelector('[data-days-count]')?.textContent).toBe('1 dodged · 3 red')
+    // The two weeks before this one are asked by a day in each (the server takes its Monday).
+    expect(mock.calls.filter((c) => c.action === 'red-light.score').map((c) => c.input)).toEqual(
+      expect.arrayContaining([{}, { week: '2026-11-12' }, { week: '2026-11-05' }]),
+    )
+    expect(view.container.querySelector('[data-strip]')?.textContent).toMatch(
+      /^Score3 dodged14 red min1 fixed/,
+    )
     expect(screen.queryByText('Dodged this week')).toBeNull()
-    expect(view.container.querySelectorAll('[data-strip] [data-dot]')).toHaveLength(7)
     fireEvent.click(screen.getByRole('button', { name: 'Score ›' }))
     await screen.findByText('Dodged this week')
-    fireEvent.click(screen.getByRole('button', { name: 'Less' }))
-    expect(screen.queryByText('Dodged this week')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Score ›' }))
     screen.getByText(/^record 5, week of (9 Nov|Nov 9)$/)
     const panels: [string, string][] = [
       ['Turned off', '12'],
@@ -144,39 +185,15 @@ describe('the Red Light widget', () => {
     for (const [label, value] of panels) {
       expect(screen.getByText(label).parentElement?.textContent).toContain(value)
     }
-    const bulbs = [...view.container.querySelectorAll('[data-bulb]')]
-    expect(bulbs.map((b) => b.getAttribute('data-bulb'))).toEqual([
-      'warm',
-      'red',
-      'red',
-      'red',
-      'grey',
-      'grey',
-      'grey',
-    ])
-    expect(view.container.querySelector('[data-spark]')).toBeNull()
-    expect(screen.queryByText('✦')).toBeNull()
-    const body = view.container.querySelector('[data-rules]')?.parentElement
-    expect(body?.lastElementChild?.getAttribute('aria-label')).toBe('Free bulbs')
-    expect(screen.queryByText(/make a zone/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Less' }))
+    expect(screen.queryByText('Dodged this week')).toBeNull()
   })
 
-  it('shows the next deadline’s time, never its name, ringed amber in its last 30 minutes', async () => {
-    const soon = new Date(NOW.getTime() + 20 * 60_000).toISOString()
-    const { view } = show(() => base(), [nudge('example-portal', 'Zorb', 'Example Portal', soon)])
-    await waitFor(() => {
-      expect(view.container.querySelector('[data-next]')?.textContent).toMatch(/^Next at /)
-    })
-    expect(view.container.querySelector('[data-soon]')).not.toBeNull()
-    expect(view.container.querySelector('[data-next]')?.textContent).toMatch(/ · in 20 min$/)
-    expect(screen.queryByText(/Zorb|Example Portal/)).toBeNull()
-  })
-
-  it('reads "Red light · 12 min" in warn while locked, else the dodged and red minutes', async () => {
+  it('reads "Red light · 12 min" in bad while locked, else the dodged and red minutes', async () => {
     const locked = show(() => base({ red: RED }), undefined, true)
     await screen.findByText('Red light · 12 min')
     const dot = locked.view.container.querySelector('[data-wb-compact] span')
-    expect(dot?.getAttribute('style')).toContain('--wb-tone-warn')
+    expect(dot?.getAttribute('style')).toContain('--wb-tone-bad')
     expect(locked.view.container.querySelector('svg')).toBeNull()
     cleanup()
     client?.close()
@@ -190,9 +207,11 @@ describe('the Red Light widget', () => {
   })
 
   it('uses tokens, never inline colour values, and sets no width above the frame', () => {
-    const source = readFileSync(join(import.meta.dirname, '../ui/index.tsx'), 'utf8')
-    expect(source).not.toMatch(/['"`]#[0-9a-fA-F]{3,8}['"`]|rgba?\(|hsla?\(/)
-    expect(source).not.toMatch(/width: (3\d\d|[4-9]\d\d)/)
+    for (const file of ['index.tsx', 'rules.tsx']) {
+      const source = readFileSync(join(import.meta.dirname, '../ui', file), 'utf8')
+      expect(source).not.toMatch(/['"`]#[0-9a-fA-F]{3,8}['"`]|rgba?\(|hsla?\(/)
+      expect(source).not.toMatch(/width: (3\d\d|[4-9]\d\d)/)
+    }
   })
 })
 
@@ -283,28 +302,42 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       (r) => `${r.getAttribute('data-bulb-rule') ?? ''}: ${r.firstElementChild?.textContent ?? ''}`,
     )
 
-  it('lists every bulb: rules by goal with time and state, free ones by room, the rest with a reason', async () => {
+  it('lists every rule as a table row, its rule under the alarm, and every bulb as a lamp by room (#701)', async () => {
     const t = showRules([
       lock('Example Goal', ['1', '2', '3']),
       lock('Other Goal', [], { name: 'example-portal.goalB', lock: false }),
     ])
     await screen.findByText('Example Lamp')
-    // The goal's head carries its time once; each bulb its room and its state in a word.
-    expect(screen.getByText('Example Goal').parentElement?.textContent).toContain('3 bulbs')
-    screen.getByText('by 10:00')
+    // One row a rule: the goal, when, the bulb and its room, its state as a chip, Delete.
     expect(rows(t.view)).toEqual([
-      'armed: Example LampWorkshopArmedDelete',
-      'red: Shelf StripWorkshopRed now · 12 minDelete',
-      'unreachable: Desk GlowLoftUnreachableDelete',
+      'armed: Example Goalby 10:00Example Lamp · WorkshopArmedDelete',
+      'red: Example Goalby 10:00Shelf Strip · WorkshopRed now · 12 minDelete',
+      'unreachable: Example Goalby 10:00Desk Glow · LoftUnreachableDelete',
     ])
-    // Free colour bulbs by room, no room last; whites and brightness only behind one line.
-    const free = screen.getByRole('region', { name: 'Free bulbs' })
+    // The alarm's rule, drawn from the rule itself: the goal, its deadline, the bulbs it holds.
     expect(
-      [...free.querySelectorAll('[data-room]')].map((r) => r.getAttribute('data-room')),
-    ).toEqual([''])
+      [...(t.view.container.querySelector('[data-rule-chips]')?.children ?? [])].map(
+        (c) => c.textContent,
+      ),
+    ).toEqual([
+      'Example Goal',
+      'by 10:00',
+      'Example Lamp · Workshop',
+      'Shelf Strip · Workshop',
+      'Desk Glow · Loft',
+    ])
+    // Every colour bulb a lamp by room, no room last: red, with a rule, or free.
+    const lamps = screen.getByRole('region', { name: 'Bulbs' })
+    expect(
+      [...lamps.querySelectorAll('[data-room]')].map((r) => r.getAttribute('data-room')),
+    ).toEqual(['Loft', 'Workshop', ''])
+    expect(
+      [...lamps.querySelectorAll('[data-lamp]')].map((l) => l.getAttribute('data-lamp')),
+    ).toEqual(['rule', 'rule', 'red', 'free'])
     screen.getByRole('button', { name: 'Spare Bulb' })
+    // Whites and brightness only behind one line.
     fireEvent.click(screen.getByRole('button', { name: "2 bulbs can't show red" }))
-    expect([...free.querySelectorAll('[data-quiet]')].map((q) => q.textContent)).toEqual([
+    expect([...lamps.querySelectorAll('[data-quiet]')].map((q) => q.textContent)).toEqual([
       'Wall WashLoftwhites only',
       'Step LightLoftbrightness only',
     ])
@@ -313,14 +346,40 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     expect(t.posts.map((p) => p.name)).toEqual(['hue.lights'])
   })
 
+  it('draws nine bulbs in three rooms as nine lamps, the red and the ruled marked, a free one opening the rule box (#701)', async () => {
+    const nine = ['Room A', 'Room B', 'Room C'].flatMap((room, r) =>
+      [1, 2, 3].map((i) =>
+        bulb(String(r * 3 + i), `Lamp ${String(r * 3 + i)}`, room, {
+          locked: r * 3 + i === 2,
+        }),
+      ),
+    )
+    showRules([lock('Goal A', ['2', '5'])], nine)
+    await screen.findByText('Lamp 1')
+    const lamps = screen.getByRole('region', { name: 'Bulbs' })
+    const marks = [...lamps.querySelectorAll('[data-lamp]')].map((l) => l.getAttribute('data-lamp'))
+    expect(marks).toHaveLength(9)
+    expect(marks.filter((m) => m === 'red')).toHaveLength(1)
+    expect(marks.filter((m) => m === 'rule')).toHaveLength(1)
+    expect(marks.filter((m) => m === 'free')).toHaveLength(7)
+    expect(
+      [...lamps.querySelectorAll('[data-room]')].map((r) => r.getAttribute('data-room')),
+    ).toEqual(['Room A', 'Room B', 'Room C'])
+    // The ruled and the red ones are not buttons; a free one opens the box for it.
+    expect(screen.queryByRole('button', { name: 'Lamp 2' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Lamp 5' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Lamp 7' }))
+    screen.getByText('Rule for Lamp 7')
+  })
+
   it('says why no bulb turns red while the lock can’t run, with Allow for Ask on the click only (#673)', async () => {
     const ask = { ready: false, why: 'ask' }
     const t = showRules([lock('Example Goal', ['1', '2'])], LIGHTS, undefined, ask)
     await screen.findByText('Example Lamp')
     // A bulb already red stays red; the others won't turn red.
     expect(rows(t.view)).toEqual([
-      'blocked: Example LampWorkshopWon’t turn redDelete',
-      'red: Shelf StripWorkshopRed now · 12 minDelete',
+      'blocked: Example Goalby 10:00Example Lamp · WorkshopWon’t turn redDelete',
+      'red: Example Goalby 10:00Shelf Strip · WorkshopRed now · 12 minDelete',
     ])
     expect(screen.getByRole('status').textContent).toBe(
       'The lights can’t be held red yet: the lights portal’s lock still asks first. Allow',
@@ -348,7 +407,9 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       why: null,
     })
     await screen.findByText('Example Lamp')
-    expect(rows(ready.view)).toEqual(['armed: Example LampWorkshopArmedDelete'])
+    expect(rows(ready.view)).toEqual([
+      'armed: Example Goalby 10:00Example Lamp · WorkshopArmedDelete',
+    ])
     expect(ready.view.container.querySelector('[data-lock-blocked]')).toBeNull()
   })
 
@@ -395,7 +456,10 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     await waitFor(() => {
       expect(t.core()).toEqual([{ name: 'nudges.clearLight', body: { light: '2' } }])
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Change time' }))
+    // Each of the goal's rows has it; the first is enough.
+    const [changeTime] = screen.getAllByRole('button', { name: 'Change time for Example Goal' })
+    if (changeTime === undefined) throw new Error('no Change time')
+    fireEvent.click(changeTime)
     screen.getByText('Moves all 2 bulbs of this goal.')
     fireEvent.change(screen.getByLabelText('New time for Example Goal'), {
       target: { value: '10:30' },
@@ -419,7 +483,7 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
     screen.getByText('Rule for Spare Bulb')
     // No goal buttons: the owner types the line.
-    expect(screen.queryByRole('button', { name: /Example Goal/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Example Goal' })).toBeNull()
     fireEvent.change(screen.getByLabelText('A rule for Spare Bulb'), {
       target: { value: 'Example Goal by 10:30' },
     })
@@ -451,7 +515,7 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
     goal.lights.push('4')
     fireEvent.click(screen.getByRole('button', { name: 'Set rule' }))
     await waitFor(() => {
-      expect(rows(t.view)).toContain('armed: Spare BulbArmedDelete')
+      expect(rows(t.view)).toContain('armed: Example Goalby 10:00Spare BulbArmedDelete')
     })
     const set = {
       name: 'nudges.setLight',
@@ -495,14 +559,14 @@ describe('the bulbs and their rules (ADR-0037, #644)', () => {
       [bulb('1', '<img src=y>', 'Workshop')],
     )
     await screen.findByText('<img src=y>')
-    screen.getByText('<img src=x onerror=alert(1)>')
+    expect(screen.getAllByText('<img src=x onerror=alert(1)>').length).toBeGreaterThan(0)
     expect(t.view.container.querySelector('img')).toBeNull()
   })
 
   it('draws every control as the shared Button and every field in the field style (#619)', async () => {
     const t = showRules([lock('Example Goal', ['1'])])
     fireEvent.click(await screen.findByRole('button', { name: 'Spare Bulb' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Change time' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change time for Example Goal' }))
     const probe = render(createElement(Button, null, 'probe'))
     const shared = probe.getByRole('button', { name: 'probe' }).className.split(' ')[0] ?? ''
     expect(shared).not.toBe('')
