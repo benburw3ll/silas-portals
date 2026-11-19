@@ -442,7 +442,7 @@ export function DesktopSection(p: SectionProps) {
               <span>
                 Keep open on the desktop{' '}
                 <span className={styles.muted}>
-                  {full && 'Four are already kept open. '}
+                  {full && 'Six are already kept open. '}
                   {KEEP_LINE}
                 </span>
               </span>

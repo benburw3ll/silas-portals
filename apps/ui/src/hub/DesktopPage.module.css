@@ -1,14 +1,139 @@
-/* The Desktop page's own layout (docs/design/v1-screens.md, section 7, "Desktop"): the Screen
-   line over the glance slots, one column. */
+/* The Desktop page (docs/design/desktop-console.md, section 14): the title, the table of every
+   portal with its foot line, and the Screen line under it, one column. */
 .board {
   display: grid;
-  gap: 14px;
-  max-width: 760px;
+  gap: 12px;
+  max-width: 920px;
+}
+
+.board > h1 {
+  margin: 0;
+  font-size: 24px;
 }
 
 /* The cards' own spacing gives way to the board's gap. */
 .board > * {
   margin: 0;
+}
+
+/* The table: hairline rows, the glyph, the name with its one line, the controls, up and down. */
+.table {
+  width: 100%;
+  border: 1px solid var(--wb-card-border);
+  border-radius: var(--wb-card-radius);
+  border-spacing: 0;
+}
+
+.table td,
+.table th {
+  box-sizing: border-box;
+  height: 44px;
+  padding: 6px 12px 6px 0;
+  color: var(--wb-text-secondary);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table tr + tr > * {
+  border-top: 1px solid var(--wb-card-border);
+}
+
+.table .glyph {
+  width: 40px;
+  padding-left: 12px;
+}
+
+.glyph svg {
+  display: block;
+}
+
+.table th {
+  width: 34%;
+}
+
+.name {
+  display: block;
+  color: var(--wb-text);
+  font-weight: 600;
+}
+
+/* The row's one line: amber for what waits on the owner, red for a refused change. */
+.why,
+.refused {
+  display: block;
+  font-size: 12px;
+}
+
+.why {
+  color: var(--wb-tone-warn);
+}
+
+.refused {
+  color: var(--wb-tone-bad);
+}
+
+/* An off row, or one waiting on its setup: dimmed, its line still read. */
+.table tr[data-off] .glyph,
+.table tr[data-off] .name {
+  color: var(--wb-text-faint);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Up and down: two small square hairline buttons at the row's right. */
+.table .moves {
+  width: 72px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.moves button {
+  width: 24px;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid var(--wb-control-border);
+  border-radius: 4px;
+  background: none;
+  color: var(--wb-text-secondary);
+  font: 12px/1 var(--wb-font-ui);
+  cursor: pointer;
+}
+
+.moves button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.moves button:focus-visible {
+  outline: 2px solid var(--wb-tone-info);
+  outline-offset: 1px;
+}
+
+/* The foot: the counts in the number face, and the line on what doesn't fit. */
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  justify-content: space-between;
+  color: var(--wb-text-muted);
+  font-size: 12px;
+}
+
+.foot b {
+  color: var(--wb-text-secondary);
+  font: 500 12px var(--wb-font-number);
 }
 
 /* The Screen card's one line: the word, then the monitor's choice. */
@@ -30,10 +155,4 @@
   background: #15151a;
   color: var(--wb-text);
   font: inherit;
-}
-
-/* A slot's buttons side by side. */
-.choices {
-  display: flex;
-  gap: 4px;
 }

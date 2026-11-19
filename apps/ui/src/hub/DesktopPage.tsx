@@ -1,26 +1,23 @@
-// The hub's Desktop page (docs/design/v1-screens.md, section 7, "Desktop"): the console's screen
-// and the glance slots. The console is the only desktop and the scene its only mode (ADR-0039):
-// no mode, gate style, size, belt, dock or widget-windows control is left. A portal's cluster and
-// "Keep open on the desktop" are on its portal's page (#616, #700).
+// The hub's Desktop page (docs/design/desktop-console.md, section 14; ADR-0040): "On the
+// desktop", one table of every portal, each Off, at a Glance or Full, and the console's screen
+// under it; nothing else (ADR-0039). A portal's cluster and "Keep open on the desktop" are on its
+// portal's page (#616, #700).
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { CoreError } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
 import { Card } from '@silas/ui'
 import { coreKey, GateSaved, Layout, useCoreGet } from './api.ts'
 import own from './DesktopPage.module.css'
-import { GlanceSlotsCard } from './GlanceSlotsCard.tsx'
+import { DesktopTable } from './DesktopTable.tsx'
 import styles from './Hub.module.css'
 
 export function DesktopPage() {
   return (
-    <>
-      <h1>Desktop</h1>
-      <p className={styles.lead}>How Silas stands on the desktop: its screen and the slots.</p>
-      <div className={own.board}>
-        <ScreenCard />
-        <GlanceSlotsCard />
-      </div>
-    </>
+    <div className={own.board}>
+      <h1>On the desktop</h1>
+      <DesktopTable />
+      <ScreenCard />
+    </div>
   )
 }
 

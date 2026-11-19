@@ -310,11 +310,11 @@ describe('a portal’s page', () => {
     ])
   })
 
-  it('says when four are already kept, and keeps the switch from a fifth (#700)', async () => {
-    show('zorb-lamp', null, ['zorb-a', 'zorb-b', 'zorb-c', 'zorb-d'])
+  it('says when six are already kept, and keeps the switch from a seventh (#700, ADR-0040)', async () => {
+    show('zorb-lamp', null, ['zorb-a', 'zorb-b', 'zorb-c', 'zorb-d', 'zorb-e', 'zorb-f'])
     const desk = within(await screen.findByRole('region', { name: 'On the desktop' }))
     const keep = await desk.findByRole('switch', { name: 'Keep open on the desktop' })
-    expect(desk.getByText(/Four are already kept open/)).toBeTruthy()
+    expect(desk.getByText(/Six are already kept open/)).toBeTruthy()
     expect((keep as HTMLButtonElement).disabled).toBe(true)
   })
 
