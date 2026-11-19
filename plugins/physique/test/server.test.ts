@@ -110,9 +110,9 @@ function setup(opts: { unit?: 'kg' | 'lb'; json?: (r: AiRequest) => unknown } = 
     lines.push(JSON.stringify({ obj, msg }))
   }
   let last: ReturnType<typeof fakeContext> | undefined
-  const make = () => {
+  const make = (now: Date = NOW) => {
     last = fakeContext({
-      now: NOW,
+      now,
       db,
       files: exported,
       blobs,
@@ -311,23 +311,25 @@ describe('check-ins and inspiration', () => {
   })
 })
 
+/** Claude's made-up answer to a judge. */
+const reply = (scores: Record<string, number>) => ({
+  scores: {
+    shoulders_arms: 7,
+    chest: 6,
+    back_width: 5,
+    midsection: 4,
+    grooming: 6,
+    overall: 6,
+    ...scores,
+  },
+  physique_notes: ['Note one.'],
+  grooming: ['Groom one.'],
+  fashion: ['Fit one.'],
+  priorities: ['P1', 'P2', 'P3', 'P4'],
+  vs_inspiration: ['Close to A.'],
+})
+
 describe('Judge me', () => {
-  const reply = (scores: Record<string, number>) => ({
-    scores: {
-      shoulders_arms: 7,
-      chest: 6,
-      back_width: 5,
-      midsection: 4,
-      grooming: 6,
-      overall: 6,
-      ...scores,
-    },
-    physique_notes: ['Note one.'],
-    grooming: ['Groom one.'],
-    fashion: ['Fit one.'],
-    priorities: ['P1', 'P2', 'P3', 'P4'],
-    vs_inspiration: ['Close to A.'],
-  })
   const images = (r: AiRequest | undefined) =>
     (r?.messages[0]?.content as { type: string }[] | undefined)?.filter((p) => p.type === 'image')
       .length
@@ -416,27 +418,48 @@ describe('Judge me', () => {
   })
 })
 
-describe('a photo from a door (#211)', () => {
-  it('claims a photo captioned "physique" as a check-in, and leaves every other photo alone', async () => {
-    const s = setup()
+describe('a photo from a door (#211, #677)', () => {
+  const MINUTE = 60_000
+  const NEXT_DAY = new Date(NOW.getTime() + 24 * 60 * MINUTE)
+
+  /** The physique command's photo handler, and a door that claims and runs one photo at a time. */
+  function door(opts: Parameters<typeof setup>[0] = {}) {
+    const s = setup(opts)
     const handler = s.plugin.commands.find((c) => c.command === 'physique')?.photo
     if (handler === undefined) throw new Error('physique takes no photos')
-    const data = jpeg()
-    const sent = (caption: string) => ({
+    const sent = (caption: string, data = jpeg()) => ({
       mediaType: 'image/jpeg' as const,
       data,
       width: 800,
       height: 600,
       caption,
     })
+    let clock = NOW.getTime()
+    /** One captioned photo, a minute after the last one unless `at` says when. */
+    const send = async (caption: string, at?: Date) => {
+      clock = at?.getTime() ?? clock + MINUTE
+      const c = s.make(new Date(clock))
+      const photo = sent(caption)
+      const note = await handler.claim(photo, c.ctx)
+      if (note === null) throw new Error('not claimed')
+      const { text } = await handler.run(note, photo, c.ctx)
+      return { text, data: photo.data, emitted: c.emitted }
+    }
+    const photoCounts = async () => (await s.dash()).checkins.map((x) => x.photos.length)
+    return { ...s, handler, sent, send, photoCounts }
+  }
+
+  it('claims a photo captioned "physique" as a check-in, and leaves every other photo alone', async () => {
+    const s = door()
+    const data = jpeg()
     const { ctx } = s.make()
-    expect(await handler.claim(sent(''), ctx)).toBeNull()
-    expect(await handler.claim(sent('what is this?'), ctx)).toBeNull()
-    expect(await handler.claim(sent('my physique today'), ctx)).toBeNull()
-    const note = await handler.claim(sent('Physique  synthetic note'), ctx)
+    expect(await s.handler.claim(s.sent('', data), ctx)).toBeNull()
+    expect(await s.handler.claim(s.sent('what is this?', data), ctx)).toBeNull()
+    expect(await s.handler.claim(s.sent('my physique today', data), ctx)).toBeNull()
+    const note = await s.handler.claim(s.sent('Physique  synthetic note', data), ctx)
     expect(note).toBe('synthetic note')
-    const reply = await handler.run(note ?? '', sent('Physique  synthetic note'), ctx)
-    expect(reply.text).toContain('Saved a check-in')
+    const reply = await s.handler.run(note ?? '', s.sent('Physique  synthetic note', data), ctx)
+    expect(reply.text).toMatch(/^Photo 1 of a new check-in for today \(up to 6 are judged\)/)
     const d = await s.dash()
     expect(d.checkins[0]).toMatchObject({
       note: 'synthetic note',
@@ -444,5 +467,78 @@ describe('a photo from a door (#211)', () => {
       photos: [{ original: sha(data) }],
     })
     expect(s.blobs.get(sha(data))).toEqual(data)
+  })
+
+  it('makes one check-in of three photos on one day, saying photo 1, 2 and 3', async () => {
+    const s = door()
+    const sent = [
+      await s.send('physique synthetic note'),
+      await s.send('physique'),
+      // Late the same day, in the owner's zone.
+      await s.send('physique', new Date(NOW.getTime() + 15 * 60 * MINUTE)),
+    ]
+    expect(sent[0]?.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(sent[1]?.text).toMatch(/^Photo 2 in today's check-in \(up to 6 are judged\)\. Open/)
+    expect(sent[2]?.text).toMatch(/^Photo 3 in today's check-in/)
+
+    const d = await s.dash()
+    expect(d.checkins).toHaveLength(1)
+    expect(d.checkins[0]?.note).toBe('synthetic note')
+    expect(d.checkins[0]?.photos.map((p) => p.original)).toEqual(sent.map((x) => sha(x.data)))
+    const tool = (await s.call('physique.checkins')).out.checkins as Record<string, unknown>[]
+    expect(tool[0]).toMatchObject({ via: 'message', photos: 3 })
+
+    // physique.checkedIn once, for the new check-in; physique.updated for every photo.
+    const topics = sent.flatMap((x) => x.emitted.map((e) => e.topic))
+    expect(topics.filter((t) => t === 'physique.checkedIn')).toHaveLength(1)
+    expect(topics.filter((t) => t === 'physique.updated')).toHaveLength(3)
+    expect(sent[0]?.emitted.find((e) => e.topic === 'physique.checkedIn')?.payload).toMatchObject({
+      index: 0,
+      photos: 1,
+    })
+  })
+
+  it('starts a new check-in on the next day, after a judgement, and after 6 photos', async () => {
+    const s = door({ json: () => reply({}) })
+    await s.send('physique')
+    const nextDay = await s.send('physique', NEXT_DAY)
+    expect(nextDay.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(nextDay.emitted.map((e) => e.topic)).toContain('physique.checkedIn')
+
+    await s.call('physique.consent', { given: true })
+    await s.call('physique.judge', { index: 1 })
+    const afterJudge = await s.send('physique')
+    expect(afterJudge.text).toMatch(/^Photo 1 of a new check-in for today/)
+    expect(await s.photoCounts()).toEqual([1, 1, 1])
+
+    for (let n = 2; n <= 6; n++) expect((await s.send('physique')).text).toContain(`Photo ${n} in`)
+    const seventh = await s.send('physique')
+    expect(seventh.text).toMatch(/^Photo 1 of a new check-in for today: the last one has 6 photos/)
+    expect(await s.photoCounts()).toEqual([1, 1, 6, 1])
+    // The judged check-in kept its one photo and its scores.
+    expect((await s.dash()).checkins[1]).toMatchObject({ status: 'reviewed', photos: [{}] })
+  })
+
+  it('never joins a check-in from the widget', async () => {
+    const s = door()
+    await s.call('physique.addCheckin', { note: '', photos: [{ original: b64(jpeg()) }] })
+    expect((await s.send('physique')).text).toMatch(/^Photo 1 of a new check-in/)
+    expect(await s.photoCounts()).toEqual([1, 1])
+    const tool = (await s.call('physique.checkins')).out.checkins as Record<string, unknown>[]
+    expect(tool[0]).not.toHaveProperty('via')
+  })
+
+  it('appends a later note once, and keeps notes out of the logs', async () => {
+    const s = door()
+    await s.send('physique first synthetic note')
+    // An album's photos all carry the first photo's caption.
+    await s.send('physique first synthetic note')
+    await s.send('physique second synthetic note')
+    await s.send('physique second synthetic note')
+    await s.send('physique')
+    expect((await s.dash()).checkins[0]?.note).toBe('first synthetic note\nsecond synthetic note')
+    const text = s.lines.join('\n')
+    expect(text).toContain('door photo saved')
+    expect(text).not.toMatch(/synthetic note/)
   })
 })
