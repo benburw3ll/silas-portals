@@ -12,19 +12,16 @@ import {
   FOCUS_SIZE,
   FocusChrome,
   FRAME_CHROME_WIDTH,
-  RING_BODY_WIDTH,
-  RING_BOX,
-  RING_CHROME_WIDTH,
   PAGE_COLUMN,
   PLACE_EVENT,
-  RING_INSIDE,
   viewOf,
+  type FocusPlace,
 } from './focus.ts'
 
 /** What the slot's plate adds round a body's content width: its padding (focus.module.css). */
 const SLOT_CHROME_WIDTH = 2 * 16
 
-/** The ring portal's live view, its widest body (plugins/ring/ui, WIDE). */
+/** The doorbell portal's live view, its widest body (plugins/ring/ui, WIDE). */
 const LIVE_VIEW_WIDTH = 640
 
 afterEach(() => {
@@ -53,10 +50,11 @@ describe('the focus view (#392)', () => {
       place: 'stage',
       card: null,
     })
+    // The ring is no place since #727: a shell from before it still sending one opens the stage.
     expect(viewOf('#/zorbulon?view=focus&place=ring')).toEqual({
       plugin: 'zorbulon',
       focus: true,
-      place: 'ring',
+      place: 'stage',
       card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=page')).toEqual({
@@ -66,6 +64,7 @@ describe('the focus view (#392)', () => {
       card: null,
     })
     expect(viewOf('#/zorbulon?view=focus&place=slot').place).toBe('slot')
+    expect(viewOf('#/zorbulon?view=focus&place=kept').place).toBe('kept')
     expect(viewOf('#/zorbulon?view=focus&place=pane')).toEqual({
       plugin: 'zorbulon',
       focus: true,
@@ -84,16 +83,9 @@ describe('the focus view (#392)', () => {
     expect(viewOf('#/zorbulon?view=slot&card=a%26b').card).toBe('')
   })
 
-  it('sizes the ring’s box round the regular bodies, and leaves the live view to the stage', () => {
-    const box = RING_INSIDE * RING_BOX
-    expect(RING_BODY_WIDTH).toBeLessThanOrEqual(box)
-    expect(LIVE_VIEW_WIDTH + RING_CHROME_WIDTH).toBeGreaterThan(box)
-  })
-
   it.each(
     Object.keys(WIDGETS).flatMap((id) => [
       [id, 'stage'] as const,
-      [id, 'ring'] as const,
       [id, 'page'] as const,
       [id, 'slot'] as const,
     ]),
@@ -122,27 +114,26 @@ describe('the focus view (#392)', () => {
       expect(root.querySelector('[data-place]')?.getAttribute('data-place')).toBe(place)
       // The body's title, and the move the place offers (#468): out to the page, or back in.
       expect(root.querySelector('section h1')?.textContent).toBeTruthy()
-      const move = place === 'page' ? 'Back to the ring' : 'Open the full page'
+      // Opened on the page, the way back is the console's pane, where the shell opens a body.
+      const move = place === 'page' ? 'Back to the console' : 'Open the full page'
       expect(screen.getAllByRole('button', { name: move }).length).toBeGreaterThan(0)
       expect(
         screen.queryByRole('button', {
-          name: place === 'page' ? 'Open the full page' : 'Back to the ring',
+          name: place === 'page' ? 'Open the full page' : /^Back to /,
         }),
       ).toBeNull()
       expect(document.querySelector('[data-wb-compact]')).toBeNull()
       expect(screen.queryByTitle(/^(Pinned|Unlocked) - /)).toBeNull()
       // The keyboard lands on the body's heading.
       expect(document.activeElement?.tagName).toBe('H1')
-      // Each content width, with the frame round it, fits the focus rect, or the ring's box at
-      // the inside's size: nothing scrolls sideways (the shell moves a wider body to the stage).
+      // Each content width, with the frame round it, fits the focus rect or the page's column:
+      // nothing scrolls sideways.
       const [chrome, room] =
-        place === 'ring'
-          ? [RING_CHROME_WIDTH, RING_INSIDE * RING_BOX]
-          : place === 'page'
-            ? [0, PAGE_COLUMN]
-            : place === 'slot'
-              ? [SLOT_CHROME_WIDTH, FOCUS_SIZE.width]
-              : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
+        place === 'page'
+          ? [0, PAGE_COLUMN]
+          : place === 'slot'
+            ? [SLOT_CHROME_WIDTH, FOCUS_SIZE.width]
+            : [FRAME_CHROME_WIDTH, FOCUS_SIZE.width]
       const widths = [...root.querySelectorAll<HTMLElement>('section > div[style]')].map((d) =>
         Number.parseFloat(d.style.width),
       )
@@ -187,7 +178,7 @@ describe('the focus view (#392)', () => {
     },
   )
 
-  const zorbulon = (place: 'ring' | 'stage' | 'page' | 'slot' | 'pane') => {
+  const zorbulon = (place: FocusPlace) => {
     const root = document.createElement('div')
     document.body.append(root)
     render(
@@ -207,7 +198,7 @@ describe('the focus view (#392)', () => {
   }
 
   it('moves to the place the shell says, keeping the body', () => {
-    const at = zorbulon('ring')
+    const at = zorbulon('pane')
     const draft = screen.getByLabelText<HTMLInputElement>('Draft')
     shellSays('stage')
     expect(at()).toBe('stage')
@@ -215,24 +206,27 @@ describe('the focus view (#392)', () => {
     expect(at()).toBe('page')
     shellSays('zorbulon')
     expect(at()).toBe('page')
+    // The ring is no place since #727: a shell that still says it moves nothing.
     shellSays('ring')
-    expect(at()).toBe('ring')
+    expect(at()).toBe('page')
+    shellSays('pane')
+    expect(at()).toBe('pane')
     expect(screen.getByLabelText('Draft')).toBe(draft)
   })
 
   it('pops out onto the page and back with the frame’s controls, keeping the body (#468)', () => {
     // Outside the app there is no shell: the page moves itself.
-    const at = zorbulon('ring')
+    const at = zorbulon('stage')
     const draft = screen.getByLabelText<HTMLInputElement>('Draft')
     fireEvent.change(draft, { target: { value: 'Habit A' } })
-    expect(screen.queryByRole('button', { name: 'Back to the ring' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
     expect(at()).toBe('page')
     // The page is the hub screen's plate, and the close control stays.
     expect(screen.getByRole('button', { name: 'Close Zorbulon' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open the full page' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the ring' }))
-    expect(at()).toBe('ring')
+    fireEvent.click(screen.getByRole('button', { name: /^Back to / }))
+    expect(at()).toBe('stage')
     expect(screen.getByLabelText<HTMLInputElement>('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
   })
@@ -245,7 +239,7 @@ describe('the focus view (#392)', () => {
     // Outside the app the page moves itself; back from the page it is under its slot again.
     fireEvent.click(screen.getByRole('button', { name: 'Open the full page' }))
     expect(at()).toBe('page')
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the ring' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Back to / }))
     expect(at()).toBe('slot')
     shellSays('slot')
     expect(at()).toBe('slot')
@@ -304,7 +298,6 @@ describe('the focus view (#392)', () => {
     expect(at()).toBe('page')
     // On the page the body is in its own family, and the way back names the console.
     expect(family()).toBe('glass')
-    expect(screen.queryByRole('button', { name: 'Back to the ring' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Back to the console' }))
     expect(at()).toBe('pane')
     expect(family()).toBe('console')
@@ -314,9 +307,10 @@ describe('the focus view (#392)', () => {
     shellSays('page')
     expect(screen.getByRole('button', { name: 'Back to the console' })).toBeTruthy()
     shellSays('pane')
-    shellSays('ring')
+    shellSays('stage')
     shellSays('page')
-    expect(screen.getByRole('button', { name: 'Back to the ring' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Back to the console' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Back to / })).toBeTruthy()
     expect(screen.getByLabelText('Draft')).toBe(draft)
     expect(draft.value).toBe('Habit A')
   })
@@ -335,43 +329,14 @@ describe('the focus view (#392)', () => {
     expect(shared).not.toMatch(/scrollbar-(width|color):/)
   })
 
-  it('draws the ring as one opaque sheet, the bar in a gutter, the close control in the box (#471)', async () => {
-    // jsdom applies no CSS modules: the rules are read from the source, and the e2e measures them.
+  it('has no ring: no rule for it, and a body sent there is on the stage (#727)', async () => {
     const css = await readFile(join(import.meta.dirname, 'focus.module.css'), 'utf8')
-    const rule = (selector: string) => {
-      const at = css.indexOf(`${selector} {`)
-      expect(at, selector).toBeGreaterThanOrEqual(0)
-      return css.slice(at, css.indexOf('}', at))
-    }
-    const disc = rule(".place[data-place='ring']")
-    expect(disc).toMatch(/background: var\(--ring-sheet\)/)
-    // The sheet's colour is the glass window's, with no alpha: nothing behind shows through.
-    expect(disc).toMatch(/--ring-sheet: rgb\(22 22 26\);/)
-    // The bar sits in a gutter beside the box, so the body keeps its whole width.
-    expect(rule(".place[data-place='ring'] > .box")).toMatch(/scrollbar-gutter: stable both-edges/)
-    // Either of these would make Chromium drop the thin bar's ::-webkit-scrollbar rules.
+    expect(css).not.toMatch(/data-place='ring'|--ring-/)
+    // Either of these would make Chromium drop the thin bars' ::-webkit-scrollbar rules.
     expect(css).not.toMatch(/scrollbar-(width|color):/)
-
-    const root = document.createElement('div')
-    document.body.append(root)
-    render(
-      <FocusChrome plugin="zorbulon" root={root} place="ring">
-        <WidgetFrame
-          family="glass"
-          title="Zorbulon"
-          subtitle="Example Room"
-          width={RING_BODY_WIDTH - 2}
-        >
-          <p>Habit A</p>
-        </WidgetFrame>
-      </FocusChrome>,
-      { container: root },
-    )
-    const close = screen.getByRole('button', { name: 'Close Zorbulon' })
-    const box = root.querySelector('[data-place="ring"] > div')
-    expect(box?.contains(close)).toBe(true)
-    // In the header, which stays on top of the scrolling body.
-    expect(close.closest('header')?.parentElement?.parentElement?.tagName).toBe('SECTION')
+    const { place } = viewOf('#/zorbulon?view=focus&place=ring')
+    const at = zorbulon(place ?? 'pane')
+    expect(at()).toBe('stage')
   })
 
   it('sizes the focus rect within the designer’s layouts and round the widest body', () => {

@@ -66,8 +66,8 @@ describe('a body kept open (#700)', () => {
     expect(keepOpen).toHaveBeenCalledWith(false)
   })
 
-  it('offers nothing in the ring, the stage or under a slot', () => {
-    for (const place of ['ring', 'stage', 'slot'] as const) {
+  it('offers nothing on the stage, the page or under a slot', () => {
+    for (const place of ['stage', 'page', 'slot'] as const) {
       body(place)
       expect(screen.queryByRole('button', { name: /Keep open|Let go/ })).toBeNull()
       cleanup()

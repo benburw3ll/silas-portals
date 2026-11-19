@@ -1,8 +1,7 @@
-import { createContext, useContext, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import type { Family, Tone } from '../tokens.ts'
-import { LockPin } from './LockPin.tsx'
-import { WidgetChromeContext, WidgetCompactContext } from './WidgetChrome.tsx'
+import { WidgetCompactContext } from './WidgetChrome.tsx'
 import styles from './WidgetFrame.module.css'
 
 /**
@@ -29,8 +28,6 @@ export interface WidgetFrameProps {
   subtitle?: ReactNode
   /** The right of the header: a StaleBadge, buttons. */
   actions?: ReactNode
-  /** Shows the pin. Widgets leave it out: in the app, the window's lock fills it in. */
-  lock?: { locked: boolean; onToggle: () => void }
   /** The widget's one-line view; declaring it makes the widget compact by default (#295). */
   compact?: CompactLine
   /** Content width in pixels; the frame adds its padding and shadow room. */
@@ -55,8 +52,8 @@ export const WidgetCloseContext = createContext<(() => void) | null>(null)
 /**
  * Where the scene's focus view is (#468): `page` while the body is popped out onto the hub
  * screen as the portal's page. The focus view supplies the two moves, and the frame draws a
- * control for the one that applies: `popOut` ("Open the full page") in the ring or the stage,
- * `popIn` ("Back to the ring") on the page. Window mode and the compact widget supply neither.
+ * control for the one that applies: `popOut` ("Open the full page") off the page, `popIn` (its
+ * `back` words, else "Back to the ring") on the page. A plain body supplies neither.
  */
 export interface WidgetPage {
   page: boolean
@@ -117,22 +114,17 @@ export function useWidgetFamily(family: Family): Family {
   return useContext(WidgetFamilyContext) ?? family
 }
 
-/** Controls inside the header keep their clicks; a drag starts anywhere else on it. */
-const INTERACTIVE = 'button, a, input, select, textarea, [role="button"], [role="switch"]'
-
 /**
- * A widget's window: the family's surface, a header with title and status, and the pin. Every
- * component inside picks up the family's tokens from here. In the app, an unlocked widget drags
- * by its header, and in edit mode a widget drags from anywhere and its content rests. A compact
- * widget's header is its one line, the same element whether the body shows or not, so nothing
- * under the mouse moves when it expands.
+ * A widget's body: the family's surface and a header with title and status, and no window chrome
+ * (no pin and no drag, ADR-0039). Every component inside picks up the family's tokens from here.
+ * A compact widget's header is its one line, the same element whether the body shows or not, so
+ * nothing under the mouse moves when it expands.
  */
 export function WidgetFrame({
   family,
   title,
   subtitle,
   actions,
-  lock,
   compact,
   width,
   onClose,
@@ -141,7 +133,6 @@ export function WidgetFrame({
   children,
 }: WidgetFrameProps) {
   const shown = useWidgetFamily(family)
-  const chrome = useContext(WidgetChromeContext)
   const given = useContext(WidgetCloseContext)
   const close = onClose ?? given
   const onPage = useWidgetPage()
@@ -155,19 +146,6 @@ export function WidgetFrame({
         ? { label: onPage.back ?? 'Back to the ring', glyph: '↙', onClick: moveTo }
         : { label: 'Open the full page', glyph: '⤢', onClick: moveTo }
   const fold = useContext(WidgetCompactContext)
-  const editing = chrome?.editing === true
-  const movable = chrome !== null && (editing || !chrome.locked)
-  const pin =
-    lock ??
-    (chrome === null || editing
-      ? undefined
-      : { locked: chrome.locked, onToggle: chrome.onToggleLock })
-  const drag = (e: MouseEvent) => {
-    if (chrome === null || e.button !== 0) return
-    if (e.target instanceof Element && e.target.closest(INTERACTIVE) !== null) return
-    e.preventDefault()
-    chrome.onDragStart()
-  }
   // A saved per-widget choice wins; else the default, only for a widget with a compact line.
   const enabled =
     fold !== null &&
@@ -182,16 +160,7 @@ export function WidgetFrame({
         <div style={width === undefined ? undefined : { width }}>
           {enabled ? (
             <>
-              <header
-                className={cx(
-                  styles.line,
-                  movable && styles.movable,
-                  pin !== undefined && styles.pinned,
-                )}
-                data-wb-drag-handle=""
-                data-wb-compact=""
-                onMouseDown={movable ? drag : undefined}
-              >
+              <header className={styles.line} data-wb-compact="">
                 <span
                   className={styles.dot}
                   style={{ background: `var(--wb-tone-${compact?.tone ?? 'neutral'})` }}
@@ -221,11 +190,7 @@ export function WidgetFrame({
             </>
           ) : (
             <>
-              <header
-                className={cx(styles.header, movable && styles.movable)}
-                data-wb-drag-handle=""
-                onMouseDown={movable ? drag : undefined}
-              >
+              <header className={styles.header}>
                 <div className={styles.titles}>
                   <h1 className={styles.title}>{title}</h1>
                   {subtitle !== undefined && <p className={styles.subtitle}>{subtitle}</p>}
@@ -270,17 +235,6 @@ export function WidgetFrame({
           )}
         </div>
       </section>
-      {editing && (
-        <div
-          className={styles.arranging}
-          title="Drag to move. Untick Arrange widgets in the tray when done."
-          data-testid="arranging"
-          onMouseDown={drag}
-        />
-      )}
-      {pin !== undefined && (
-        <LockPin className={styles.pin} locked={pin.locked} onToggle={pin.onToggle} />
-      )}
     </div>
   )
 }

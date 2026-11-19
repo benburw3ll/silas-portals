@@ -104,29 +104,6 @@
   color: #2a2a30;
 }
 
-/* On the window's corner, like v0.1's pin. */
-.pin {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-}
-
-/* Unlocked: the header drags the window, like v0.1's unpinned widgets. */
-.movable {
-  cursor: move;
-}
-
-/* Edit mode: over the whole window, in the unlocked pin's gold, so the content rests. */
-.arranging {
-  position: absolute;
-  inset: 14px;
-  border-radius: var(--wb-window-radius);
-  outline: 2px dashed #ffd27a;
-  outline-offset: -1px;
-  background: rgb(255 210 122 / 0.08);
-  cursor: move;
-}
-
 /* The compact line (#295): 40 px, the same element compact and expanded, so it never moves. */
 .line {
   display: flex;
@@ -136,11 +113,6 @@
   min-width: 0;
   padding: 0 2px;
   white-space: nowrap;
-}
-
-/* Room for the pin on the window's corner. */
-.pinned {
-  padding-right: 18px;
 }
 
 .dot {

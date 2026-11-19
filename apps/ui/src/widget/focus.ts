@@ -1,12 +1,11 @@
-// The scene's focus view (#392, ADR-0030 decision 2; docs/design/desktop-scene.md sections 4
-// and 8): the same widget page, loaded as widget.html#/<plugin>?view=focus in a window the shell
-// places inside the gate's ring (`&place=ring`, #436), for a body too wide for it at the focus
-// rect beside the gate, on the hub screen as the portal's page (`&place=page`, #468), under
-// the glance slot it was opened from (`&place=slot`, #472), or in the console's pane
-// (`&place=pane`, #699, docs/design/desktop-console.md section 8), or kept open beside the console
-// (`&place=kept`, #700, section 9). The body shows expanded with
-// a close control and the pop-out (or back) control in the frame's header; there is no compact
-// line, no pin and no drag, and nothing here writes a setting.
+// The scene's focus view (#392, ADR-0030 decision 2, ADR-0039): the same widget page, loaded as
+// widget.html#/<plugin>?view=focus in a window the shell places in the console's pane
+// (`&place=pane`, #699, docs/design/desktop-console.md section 8), for a body wider than the pane
+// on the stage (no place, or any other word), on the hub screen as the portal's page
+// (`&place=page`, #468), under the glance slot it was opened from (`&place=slot`, #472), or kept
+// open beside the console (`&place=kept`, #700, section 9). The body shows expanded with a close
+// control and the pop-out (or back) control in the frame's header; there is no compact line, no
+// pin and no drag, and nothing here writes a setting.
 import { GLANCE_VIEW_ID } from '@silas/sdk'
 import {
   WidgetCloseContext,
@@ -25,9 +24,10 @@ import { fitWindowTo, keepOpen, moveToPage } from '../shell.ts'
 import styles from './focus.module.css'
 
 /**
- * The focus rect's size in logical px: the window the shell caps a focus view to. It holds the
- * widest body (the ring portal's live view, 640 px of content) with the frame's padding, and is
- * the smaller of the designer's two layouts; focus.test.tsx fails if a body grows past it.
+ * The focus rect's size in logical px: the window the shell caps a focus view on the stage to. It
+ * holds the widest body (the doorbell portal's live view, 640 px of content) with the frame's
+ * padding, and is the smaller of the designer's two layouts; focus.test.tsx fails if a body grows
+ * past it.
  */
 export const FOCUS_SIZE = { width: 720, height: 644 } as const
 /** The designer's two layouts for the focus stage (2026-11-08), in logical px. */
@@ -43,31 +43,22 @@ export const FRAME_CHROME_WIDTH = 2 * 14 + 2 * 16
  */
 export const FOCUS_CHANNEL = 'silas-focus'
 
-/** The ring's inside in logical px at a 620 px gate's 1.11 cap (layout.rs, inside_at_cap). */
-export const RING_INSIDE = 495
-/** The body's layout box in the ring, as a share of the inside's side (layout.rs, RING_BOX). */
-export const RING_BOX = 0.7
-/** The widest regular body, 340 px and the border: a ring's box narrower opens bodies in the
- * stage (layout.rs, RING_BODY), and a body measured wider moves there. */
-export const RING_BODY_WIDTH = 342
-/** What the ring's layout adds round a body's content width: the window's border. */
-export const RING_CHROME_WIDTH = 2
 /**
  * Dispatched on the page by the shell when it moves the body (scene.rs, tell_place), with the
- * new place as its detail: to the outside stage when it is too wide for the ring, and between
- * the ring and the hub screen when the frame's controls ask (#468).
+ * new place as its detail: to the outside stage when it is wider than the pane, and between its
+ * place and the hub screen when the frame's controls ask (#468).
  */
 export const PLACE_EVENT = 'wb:focus-place'
 
 /**
- * Where the focus view is: inside the ring (#436), in the outside stage, on the hub screen as the
- * portal's page (#468), under the glance slot it was opened from (#472), or in the console's
- * pane (#699); or kept open beside the console (#700), a window of its own.
+ * Where the focus view is: in the outside stage, on the hub screen as the portal's page (#468),
+ * under the glance slot it was opened from (#472), or in the console's pane (#699); or kept open
+ * beside the console (#700), a window of its own.
  */
-export type FocusPlace = 'ring' | 'stage' | 'page' | 'slot' | 'pane' | 'kept'
+export type FocusPlace = 'stage' | 'page' | 'slot' | 'pane' | 'kept'
 
 const isPlace = (v: unknown): v is FocusPlace =>
-  v === 'ring' || v === 'stage' || v === 'page' || v === 'slot' || v === 'pane' || v === 'kept'
+  v === 'stage' || v === 'page' || v === 'slot' || v === 'pane' || v === 'kept'
 
 /** The console's pane at full width, in logical px (desktop-console.md section 5). */
 export const PANE_WIDTH = 656
@@ -77,9 +68,9 @@ export const PAGE_COLUMN = 720
 
 /**
  * The widget and the view a widget page's hash names: `#/<plugin>`, `#/<plugin>?view=focus`, with
- * `&place=ring` when the shell opened the view inside the ring, `&place=page` on the hub screen,
- * `&place=slot` under a glance slot and `&place=pane` in the console's pane; `place` is null
- * outside the focus view.
+ * `&place=page` on the hub screen, `&place=slot` under a glance slot, `&place=pane` in the
+ * console's pane and `&place=kept` kept open; any other place, `ring` among them, is the stage.
+ * `place` is null outside the focus view.
  */
 export function viewOf(hash: string): {
   plugin: string
@@ -127,15 +118,15 @@ const OPEN: WidgetCompact = {
 /**
  * The focus view's chrome: the body expanded, a close control in every frame's header, Escape
  * bound, and the keyboard on the body's heading once it renders (it matters only when the shell
- * let a keyboard-opened view take the focus). In the ring and on the page (focus.module.css) the
- * shell hears the body's own size and keeps the window its own; the same elements in every place
- * keep the body's state when it moves. Under a slot (#472) the window is an opaque plate the
- * body's own size, which the shell caps, and a body taller than the cap scrolls inside it. In the
- * console's pane (#699) the window is the pane's rect on the console's surface: no plate, the
- * body as wide as the pane and in the `console` family, scrolling inside it. The frame's pop-out
- * control asks the shell to move the body onto the hub screen as the portal's page, and its way
- * back ("Back to the ring", or "Back to the console" when it came from the pane) back
- * (WidgetPageContext, #468); outside the app the page moves itself.
+ * let a keyboard-opened view take the focus). On the page (focus.module.css) the window is the
+ * shell's size; the same elements in every place keep the body's state when it moves. Under a slot
+ * (#472) the window is an opaque plate the body's own size, which the shell caps, and a body
+ * taller than the cap scrolls inside it. In the console's pane (#699) the window is the pane's
+ * rect on the console's surface: no plate, the body as wide as the pane and in the `console`
+ * family, scrolling inside it. The frame's pop-out control asks the shell to move the body onto
+ * the hub screen as the portal's page, and its way back ("Back to the console" when it came from
+ * the pane, else the frame's own words) back (WidgetPageContext, #468); outside the app the page
+ * moves itself.
  */
 export function FocusChrome({
   plugin,
@@ -149,10 +140,11 @@ export function FocusChrome({
   children: ReactNode
 }) {
   // Where the body is, and where it was before the page: the page's way back names it (#699),
-  // since the shell says only the new place. Opened on the page, the way back is the ring's.
+  // since the shell says only the new place. Opened on the page, the way back is the console's
+  // pane, where the shell opens a body (scene.rs, home).
   const [{ place, before }, setAt] = useState<{ place: FocusPlace; before: FocusPlace }>({
     place: opened,
-    before: opened === 'page' ? 'ring' : opened,
+    before: opened === 'page' ? 'pane' : opened,
   })
   const setPlace = useCallback((next: FocusPlace) => {
     setAt((at) => ({ place: next, before: at.place === 'page' ? at.before : at.place }))
@@ -168,9 +160,9 @@ export function FocusChrome({
       window.removeEventListener(PLACE_EVENT, moved)
     }
   }, [setPlace])
-  // The ring's, the pane's and the page's window is the shell's size; the stage's is the page's,
-  // as in a widget; under a slot the body's own size (its measure, not the scrolling plate). In
-  // the ring and the pane the shell hears the measure's width and moves a wider body to the stage.
+  // The pane's and the page's window is the shell's size; the stage's is the page's, as in a
+  // plain body; under a slot the body's own size (its measure, not the scrolling plate). In the
+  // pane the shell hears the measure's width and moves a wider body to the stage.
   useEffect(() => {
     const el = place === 'stage' ? root : measure
     return el === null ? undefined : fitWindowTo(el)

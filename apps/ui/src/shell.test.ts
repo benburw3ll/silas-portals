@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fitWindowTo, LAYOUT_EVENT, setLocked, startDrag, watchLayout } from './shell.ts'
+import { fitWindowTo } from './shell.ts'
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: vi.fn(() => false),
@@ -59,58 +61,17 @@ describe('fitWindowTo', () => {
   })
 })
 
-describe('watchLayout', () => {
-  const layoutEvent = (detail: unknown) => new CustomEvent(LAYOUT_EVENT, { detail })
-
-  it('does nothing outside the app', () => {
-    const onChange = vi.fn()
-    watchLayout(onChange)()
-    dispatchEvent(layoutEvent({ editing: true, locked: false }))
-    expect(invoke).not.toHaveBeenCalled()
-    expect(onChange).not.toHaveBeenCalled()
-  })
-
-  it('asks the shell, then follows its changes until stopped', async () => {
-    vi.mocked(isTauri).mockReturnValue(true)
-    vi.mocked(invoke).mockResolvedValueOnce({ editing: false, locked: true })
-    const onChange = vi.fn()
-    const stop = watchLayout(onChange)
-    await vi.waitFor(() => {
-      expect(onChange).toHaveBeenCalledWith({ editing: false, locked: true })
-    })
-    expect(invoke).toHaveBeenCalledWith('widget_layout')
-    dispatchEvent(layoutEvent({ editing: true, locked: true }))
-    dispatchEvent(layoutEvent({ editing: 'yes' }))
-    stop()
-    dispatchEvent(layoutEvent({ editing: false, locked: false }))
-    expect(onChange.mock.calls).toEqual([
-      [{ editing: false, locked: true }],
-      [{ editing: true, locked: true }],
-    ])
-  })
-
-  it('drops the first answer if the shell sent a change meanwhile', async () => {
-    vi.mocked(isTauri).mockReturnValue(true)
-    let answer: (v: unknown) => void = () => undefined
-    vi.mocked(invoke).mockReturnValueOnce(
-      new Promise((resolve) => {
-        answer = resolve
-      }),
+describe('the window commands (ADR-0039)', () => {
+  it('fit the window and never lock, drag or watch its layout', async () => {
+    const shell: Record<string, unknown> = await import('./shell.ts')
+    expect(Object.keys(shell)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/layout|lock|drag/i)]),
     )
-    const onChange = vi.fn()
-    watchLayout(onChange)
-    dispatchEvent(layoutEvent({ editing: true, locked: false }))
-    answer({ editing: false, locked: true })
-    await Promise.resolve()
-    expect(onChange.mock.calls).toEqual([[{ editing: true, locked: false }]])
-  })
-
-  it('locks and drags through the shell', () => {
-    setLocked(false)
-    startDrag()
-    expect(vi.mocked(invoke).mock.calls).toEqual([
-      ['widget_lock', { locked: false }],
-      ['widget_drag'],
+    const source = readFileSync(join(import.meta.dirname, 'shell.ts'), 'utf8')
+    expect(source.match(/'widget_[a-z]+'/g)).toEqual([
+      "'widget_page'",
+      "'widget_keep'",
+      "'widget_fit'",
     ])
   })
 })

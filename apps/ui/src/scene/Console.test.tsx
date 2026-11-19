@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The console (#697): the scene page in the `console` gate style, at the rects the shell sends
+// The console (#697): the scene page's only look (ADR-0039), at the rects the shell sends
 // (consoleRects, the shell's rule, on a 1600 by 1000 window), against the stand-in core of
 // testing.ts and a fake clock at noon on an invented day.
 import { CoreProvider, createQueryClient } from '@silas/sdk/react'
@@ -19,9 +19,7 @@ const clock = () => NOW
 const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000).toISOString()
 
 function rectsFor(open: boolean): Rects {
-  const c = consoleRects(1600, 1000, 3, open)
-  const gate = { gate: c.panel, entered: c.panel, orbs: [], slots: c.tiles }
-  return { style: 'console', console: c, ...gate, focusOpen: null, hubOpen: false }
+  return { console: consoleRects(1600, 1000, 3, open), focusOpen: null, hubOpen: false }
 }
 
 function renderConsole(opts: SceneCoreOptions & { rects?: Rects | null; reduced?: boolean } = {}) {
@@ -63,6 +61,26 @@ const nth = <T,>(list: readonly T[], i: number): T => {
 }
 
 describe('the console (#697)', () => {
+  it.each([undefined, 'console', 'door', 'classic', 'zorbulon'])(
+    'is what the scene page draws when core answers the style %s, with a shell or none (#727)',
+    async (style) => {
+      for (const rects of [null, rectsFor(true)]) {
+        renderConsole({ ...(style === undefined ? {} : { style }), rects })
+        // With no shell the page places the console itself, closed until it is opened.
+        if (rects === null) {
+          fireEvent.click(await screen.findByRole('button', { name: 'Open the console' }))
+        }
+        await waitFor(() => {
+          expect(rows()).toHaveLength(21)
+        })
+        expect(strip().closest('[data-wb-family]')?.getAttribute('data-wb-family')).toBe('console')
+        expect(screen.queryByRole('region', { name: 'The gate' })).toBeNull()
+        expect(document.querySelector('[data-portal], [data-shelf], [data-plate], img')).toBeNull()
+        cleanup()
+      }
+    },
+  )
+
   it('draws the strip, the rail and the tiles in the console family, and no door, shelf or orb', async () => {
     const { shell } = renderConsole()
     await waitFor(() => {
@@ -104,7 +122,7 @@ describe('the console (#697)', () => {
 
   it('lists the belt first, then by name, and says "Set up" in place of a value', async () => {
     const names = { 'portal-a': 'Zorbulon', 'portal-t': 'Aardvark Example' }
-    renderConsole({ limit: 2, names, views: true })
+    renderConsole({ belt: 2, names, views: true })
     await waitFor(() => {
       expect(rows()).toHaveLength(21)
     })
