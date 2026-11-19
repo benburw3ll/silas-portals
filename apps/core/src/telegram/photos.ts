@@ -23,6 +23,9 @@ export const PHOTO_FAILED_LINE =
   "⚠️ I couldn't get that photo from Telegram. Send it again to try once more."
 export const ALBUM_LINE =
   'I read one photo per message, so I took only the first of that album. Send the others on their own to have them read.'
+/** A photo of an album core no longer knows (#678): after a restart, or long after its first. */
+export const ALBUM_LOST_LINE =
+  "I lost track of the album that photo came in, so I didn't read it. Send it again with the album's caption to have it read."
 
 /** A photo message as core keeps it to answer, ask about (#86) or run again (#202): no bytes. */
 export const SentPhoto = z.object({

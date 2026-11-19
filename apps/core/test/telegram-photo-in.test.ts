@@ -22,7 +22,13 @@ import { TelegramDispatch } from '../src/telegram/dispatch.ts'
 import { FileTooBig } from '../src/telegram/download.ts'
 import { FakeTelegramClient } from '../src/telegram/fake-client.ts'
 import { TelegramJournal } from '../src/telegram/journal.ts'
-import { MAX_PHOTO_BYTES, PHOTO_FAILED_LINE, PHOTO_TOO_BIG_LINE } from '../src/telegram/photos.ts'
+import {
+  ALBUM_LINE,
+  ALBUM_LOST_LINE,
+  MAX_PHOTO_BYTES,
+  PHOTO_FAILED_LINE,
+  PHOTO_TOO_BIG_LINE,
+} from '../src/telegram/photos.ts'
 import { TelegramService } from '../src/telegram/service.ts'
 import { TelegramStore } from '../src/telegram/store.ts'
 import { silentLogger, testApp } from './helpers.ts'
@@ -388,5 +394,120 @@ describe('a photo and the journal (#86, #202)', () => {
       expect(took.map((x) => x.arg)).toEqual(['old porch'])
     })
     expect(h.t.fakeAi.requests).toHaveLength(0)
+  })
+
+  describe('an album (#678)', () => {
+    /** One photo of album `group`, file `file`; Telegram captions only the first. */
+    const albumPhoto = (
+      group: string,
+      file: string,
+      caption?: string,
+      bytes?: number,
+    ): TgUpdate => ({
+      update_id: next++,
+      message: {
+        message_id: next,
+        chat: { id: CHAT, type: 'private' },
+        ...(caption === undefined ? {} : { caption }),
+        media_group_id: group,
+        photo: [
+          {
+            file_id: file,
+            width: 800,
+            height: 600,
+            ...(bytes === undefined ? {} : { file_size: bytes }),
+          },
+        ],
+        date: Math.floor(Date.now() / 1000),
+      },
+    })
+    const settled = async () => {
+      for (const s of running) await s.idle()
+    }
+
+    it('runs every photo on the command that claimed its first, in order, with one reply', async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }))
+      const client = await h.boot()
+      const files = ['a1', 'a2', 'a3'].map((id) => [id, jpeg(32)] as const)
+      for (const [id, data] of files) client.files.set(id, { data })
+      const album = [
+        albumPhoto('zorb-1', 'a1', 'snap porch'),
+        albumPhoto('zorb-1', 'a2'),
+        albumPhoto('zorb-1', 'a3', 'second look'),
+      ]
+      for (const u of album) client.push(u)
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(1)
+      })
+      await settled()
+      expect(took.map((x) => x.arg)).toEqual(['porch', 'porch', 'porch'])
+      expect(took.map((x) => x.photo.caption)).toEqual(['snap porch', '', 'second look'])
+      const order = took.map((x) => Buffer.from(x.photo.data))
+      expect(order.map((b, i) => b.equals(Buffer.from(files[i]?.[1] ?? [])))).toEqual([
+        true,
+        true,
+        true,
+      ])
+      expect(client.delivered.map((m) => m.text)).toEqual(['Kept <b>porch</b>'])
+      expect(h.t.fakeAi.requests).toHaveLength(0)
+      // Each was noted (none is fresh again) and finished.
+      const journal = new TelegramJournal(h.t.db)
+      expect(await journal.receive(album, false, new Date())).toEqual(new Set())
+      expect(await journal.unfinished()).toEqual([])
+    })
+
+    it("skips a photo over the cap and names it in the album's one reply", async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }))
+      const client = await h.boot()
+      client.files.set('b1', { data: jpeg() })
+      client.files.set('b3', { data: jpeg() })
+      client.push(albumPhoto('zorb-2', 'b1', 'snap shed'))
+      client.push(albumPhoto('zorb-2', 'b2', undefined, MAX_PHOTO_BYTES + 1))
+      client.push(albumPhoto('zorb-2', 'b3'))
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(1)
+      })
+      await settled()
+      expect(took.map((x) => x.arg)).toEqual(['shed', 'shed'])
+      expect(fileCalls(client).filter((c) => c.method === 'getFile')).toHaveLength(2)
+      expect(client.delivered.map((m) => m.text)).toEqual([
+        "Kept <b>shed</b>\n1 photo of that album couldn't be read.",
+      ])
+    })
+
+    it('whose first goes to Silas gets one turn and one ALBUM_LINE, as before', async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }))
+      const client = await h.boot()
+      client.files.set('c1', { data: jpeg() })
+      for (const [file, caption] of [['c1', 'what is this'], ['c2'], ['c3']] as const) {
+        client.push(albumPhoto('zorb-3', file, caption))
+      }
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(2)
+      })
+      await settled()
+      expect(h.t.fakeAi.requests).toHaveLength(1)
+      expect(client.delivered.map((m) => m.text)).toEqual(['A synthetic answer.', ALBUM_LINE])
+      expect(fileCalls(client).filter((c) => c.method === 'getFile')).toHaveLength(1)
+      expect(took).toEqual([])
+    })
+
+    it('does not fetch a photo taken in again after a restart, and finishes it', async () => {
+      const h = await home(() => ({ text: 'A synthetic answer.' }))
+      // Noted by a core that stopped before it began them.
+      const album = [albumPhoto('zorb-4', 'd1', 'snap gate'), albumPhoto('zorb-4', 'd2')]
+      const journal = new TelegramJournal(h.t.db)
+      await journal.receive(album, false, new Date())
+      const client = await h.boot()
+      await vi.waitFor(() => {
+        expect(client.delivered).toHaveLength(2)
+      })
+      await settled()
+      expect(client.delivered.map((m) => m.text)).toEqual([ALBUM_LOST_LINE, ALBUM_LOST_LINE])
+      expect(fileCalls(client)).toEqual([])
+      expect(took).toEqual([])
+      expect(h.t.fakeAi.requests).toHaveLength(0)
+      expect(await journal.unfinished()).toEqual([])
+    })
   })
 })
