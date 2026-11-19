@@ -179,7 +179,7 @@ describe('a nudge proposal', () => {
         [LOCK_NUDGE]: {
           on: true,
           share: null,
-          lock: { on: true, room: null, lights: ['11'] },
+          lock: { on: true, room: null, lights: ['11'], backAfter: { '11': 5 } },
           saying: null,
         },
       },
@@ -205,7 +205,7 @@ describe('a nudge proposal', () => {
     expect(t.masters.values('zorbgoal').nudges[LOCK_NUDGE]).toEqual({
       on: true,
       share: 0.5,
-      lock: { on: true, room: '7', lights: [] },
+      lock: { on: true, room: '7', lights: [], backAfter: {} },
       saying: null,
     })
     t.db.close()

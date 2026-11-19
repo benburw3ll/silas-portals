@@ -38,6 +38,8 @@ const NudgeList = z.object({
       time: z.string().nullable().default(null),
       room: z.string().nullable().default(null),
       lights: z.array(z.string()).default([]),
+      // Each bulb's come-back minutes (#674); left out by an older core.
+      backAfter: z.record(z.string(), z.int().nullable()).default({}),
     }),
   ),
   // Whether a lock could run now, and why not (#673); left out by an older core.

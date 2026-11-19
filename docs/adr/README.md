@@ -42,4 +42,4 @@ v0.1 was retired at M8 (2026-11-05). Records written during the migration descri
 | [0034](0034-the-echo-through-a-matter-bridge.md) | The Echo through a Matter bridge on the home network                      | Proposed; the security review passed with conditions (#493)          |
 | [0035](0035-the-desktop-board.md)                | The desktop board: every shown widget on one grouped, computed board      | Proposed; narrows 0010, 0030 to 0032, amends 0027 (board mode)       |
 | [0036](0036-what-silas-may-sense.md)             | What Silas may sense, and how it is kept                                  | Proposed; amends 0020 (the class list), 0024 (a shared location)     |
-| [0037](0037-rules-from-a-portals-body.md)        | Rules made and managed from a portal's body                               | Proposed; amends 0025 and 0033 (a rule per bulb, 5 owner actions)    |
+| [0037](0037-rules-from-a-portals-body.md)        | Rules made and managed from a portal's body                               | Proposed; amends 0025 and 0033 (a rule per bulb, 6 owner actions)    |

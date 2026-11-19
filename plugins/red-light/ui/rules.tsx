@@ -7,7 +7,7 @@
 // from an effect (condition 3). Every name is rendered as text.
 import { CoreError, type CoreClient } from '@silas/sdk/client'
 import { useCore } from '@silas/sdk/react'
-import { Button } from '@silas/ui'
+import { Button, useWidgetPage } from '@silas/ui'
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { z } from 'zod'
 import { draftRule } from '../contract.ts'
@@ -24,8 +24,27 @@ export interface RuleNudge {
   room: string | null
   /** The bulbs whose rule is this goal ([] from an older core). */
   lights: readonly string[]
+  /** Each bulb's come-back minutes, or null for never ({} from an older core: then 5). */
+  backAfter?: Readonly<Record<string, number | null>>
   nextStart: string | null
 }
+
+/** The choices a bulb's "Back after" opens (#674): minutes, or null for never. */
+const BACK_CHOICES: readonly [string, number | null][] = [
+  ['At once', 0],
+  ['5 min', 5],
+  ['15 min', 15],
+  ['30 min', 30],
+  ['Never', null],
+]
+
+/** A bulb's come-back time in words: "back after 5 min", "back at once", "stays off". */
+export const backWords = (minutes: number | null): string =>
+  minutes === null
+    ? 'stays off'
+    : minutes === 0
+      ? 'back at once'
+      : `back after ${String(minutes)} min`
 
 /**
  * Whether core's lock could run now, and why not (#673): its action asks first, is set to Never,
@@ -132,7 +151,10 @@ const ledgerRow: CSSProperties = {
  */
 export const HOVER_CSS =
   '@media (hover: hover) { [data-rl-row] [data-rl-del] { opacity: 0 } ' +
-  '[data-rl-row]:hover [data-rl-del], [data-rl-row]:focus-within [data-rl-del] { opacity: 1 } }'
+  '[data-rl-row]:hover [data-rl-del], [data-rl-row]:focus-within [data-rl-del] { opacity: 1 } ' +
+  // In the gate's 32 px rows a bulb's come-back line shows with Delete only (#674).
+  // (over the line's own inline display, hence !important).
+  '[data-rl-row]:not(:hover):not(:focus-within) [data-rl-back] { display: none !important } }'
 const ellipsis: CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -260,6 +282,65 @@ interface Row {
   label: string
   room: string | null
   state: BulbState
+  /** Its come-back minutes, or null for never. */
+  back: number | null
+}
+
+/**
+ * A ruled bulb's second line (#674): its come-back time in words and one quiet "Back after" that
+ * opens the choices in place; a click saves through `nudges.setBack` and closes them. In the
+ * gate's 32 px rows it shows only on hover and focus, with Delete (BACK_CSS).
+ */
+function BackLine({ row, ring, changed }: { row: Row; ring: boolean; changed: () => void }) {
+  const [open, setOpen] = useState(false)
+  const { error, run } = useOwnerAction(changed)
+  return (
+    <span
+      data-back=""
+      {...(ring ? { 'data-rl-back': '' } : {})}
+      style={{ ...line, gap: 4, paddingLeft: 22 }}
+    >
+      <span style={muted}>{backWords(row.back)}</span>
+      {!open && (
+        <Button
+          style={quiet}
+          aria-expanded={false}
+          aria-label={`Back after, for ${row.label}`}
+          onClick={() => {
+            setOpen(true)
+          }}
+        >
+          Back after
+        </Button>
+      )}
+      {open && (
+        <span role="group" aria-label={`Back after, for ${row.label}`} style={{ ...line, gap: 2 }}>
+          {BACK_CHOICES.map(([word, minutes]) => (
+            <Button
+              key={word}
+              style={
+                minutes === row.back
+                  ? { ...quiet, borderColor: 'var(--wb-tone-warn)', color: 'var(--wb-text)' }
+                  : quiet
+              }
+              aria-pressed={minutes === row.back}
+              onClick={() => {
+                run('nudges.setBack', { light: row.light, minutes }, () => {
+                  setOpen(false)
+                })
+              }}
+            >
+              {word}
+            </Button>
+          ))}
+        </span>
+      )}
+      {open && row.state === 'red' && (
+        <span style={muted}>Applies from the next time it turns red.</span>
+      )}
+      <Alert error={error} />
+    </span>
+  )
 }
 
 /** One bulb on its goal's rail: mark, name, room, state word, and Delete asking once more. */
@@ -267,11 +348,14 @@ function BulbRow({
   row,
   redFor,
   others,
+  ring,
   changed,
 }: {
   row: Row
   redFor: string | null
   others: number
+  /** In the gate's disc: the come-back line shows on hover and focus only. */
+  ring: boolean
   changed: () => void
 }) {
   const [asking, setAsking] = useState(false)
@@ -333,6 +417,7 @@ function BulbRow({
           )}
         </span>
       </span>
+      {!asking && <BackLine row={row} ring={ring} changed={changed} />}
       {asking && (
         <span style={line}>
           <span style={text}>
@@ -672,6 +757,9 @@ export function Rules({
   wide: boolean
 }) {
   const [round, setRound] = useState(0)
+  // In the gate's disc (the focus view offers the page): rows stay 32 px (section 8).
+  const { page, popOut } = useWidgetPage()
+  const ring = !page && popOut !== undefined
   const bulbs = useRead('hue.lights', Lights, `${refreshKey}|${String(round)}`)
   const goals = (nudges ?? []).filter((n) => n.lockStep)
   const roomRules = goals.filter((n) => n.lock && n.room !== null)
@@ -705,7 +793,9 @@ export function Rules({
               : blocked
                 ? 'blocked'
                 : 'armed'
-        return { light: id, label: l?.label ?? `Light ${id}`, room: l?.room ?? null, state }
+        const saved = n.backAfter ?? {}
+        const back = Object.hasOwn(saved, id) ? (saved[id] ?? null) : 5
+        return { light: id, label: l?.label ?? `Light ${id}`, room: l?.room ?? null, state, back }
       })
       return { n, rows, red: rows.some((r) => r.state === 'red') }
     })
@@ -762,6 +852,7 @@ export function Rules({
                 row={r}
                 redFor={redMinutes}
                 others={g.rows.length - 1}
+                ring={ring}
                 changed={reload}
               />
             ))}

@@ -136,6 +136,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
       'nudges.clearLight',
       'nudges.setLight',
       'nudges.allowLock',
+      'nudges.setBack',
     ]) {
       for (const caller of callers) {
         let read = false
@@ -158,7 +159,7 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
         expect(read).toBe(false)
       }
     }
-    expect(t.rows).toHaveLength(55)
+    expect(t.rows).toHaveLength(66)
     expect(t.rows.every((r) => r.outcome === 'not_allowed')).toBe(true)
     expect(t.rows[1]).toMatchObject({ callerKind: 'plugin', callerId: 'red-light' })
     await t.masters.refresh()
@@ -330,6 +331,46 @@ describe('nudges.setTime and nudges.switchOff in the host', () => {
     t.db.close()
   })
 
+  it('setBack writes one bulb’s entry for the door, in a master whose portal is off too, refuses a light with no rule, and audits each (#674)', async () => {
+    const t = await setup()
+    await t.masters.update(goal, {
+      nudges: { [LOCK_NUDGE]: { on: true, lock: { on: true, addLight: '11' } } },
+    })
+    await t.masters.update(goal, { nudges: { [LOCK_NUDGE]: { lock: { addLight: '12' } } } })
+    await t.masters.update(otherGoal, {
+      nudges: { [OTHER_NUDGE]: { on: true, lock: { on: true, addLight: '21' } } },
+    })
+    const before = structuredClone(t.masters.values('zorbgoal'))
+    const back = (light: string, minutes: number | null) =>
+      t.host.call('nudges.setBack', { light, minutes }, { caller: door })
+    expect(await back('12', 30)).toEqual({ ok: true, output: { light: '12', minutes: 30 } })
+    expect(await back('21', null)).toEqual({ ok: true, output: { light: '21', minutes: null } })
+    expect(await back('31', 5)).toMatchObject({ ok: false, error: 'no_rule' })
+    expect(await back('11', 121)).toMatchObject({ ok: false, error: 'invalid_input' })
+    await t.masters.refresh()
+    // Only that one entry changed.
+    const after = t.masters.values('zorbgoal')
+    expect(after).toEqual({
+      ...before,
+      nudges: {
+        [LOCK_NUDGE]: {
+          ...before.nudges[LOCK_NUDGE],
+          lock: { ...before.nudges[LOCK_NUDGE]?.lock, backAfter: { '11': 5, '12': 30 } },
+        },
+      },
+    })
+    expect(t.masters.values('zorbother').nudges[OTHER_NUDGE]?.lock.backAfter).toEqual({
+      '21': null,
+    })
+    expect(t.rows.map((r) => [r.callerKind, r.callerId, r.action, r.outcome])).toEqual([
+      ['http', 'red-light', 'nudges.setBack', 'ok'],
+      ['http', 'red-light', 'nudges.setBack', 'ok'],
+      ['http', 'red-light', 'nudges.setBack', 'no_rule'],
+      ['http', 'red-light', 'nudges.setBack', 'invalid_input'],
+    ])
+    t.db.close()
+  })
+
   it('refuses setLight for an unknown nudge, a quiet time, a gone, white or ruled light', async () => {
     const t = await setup()
     // Light 12 already has a rule in another master; the store refuses a second one.
@@ -379,13 +420,14 @@ describe('the allow-list', () => {
       }),
     })
 
-  it('is these five pairs, and grows only with an ADR', () => {
+  it('is these six pairs, and grows only with an ADR', () => {
     expect([...PORTAL_CORE_ACTIONS].map(([n, p]) => [n, [...p]])).toEqual([
       ['nudges.setTime', ['red-light']],
       ['nudges.switchOff', ['red-light']],
       ['nudges.clearLight', ['red-light']],
       ['nudges.setLight', ['red-light']],
       ['nudges.allowLock', ['red-light']],
+      ['nudges.setBack', ['red-light']],
     ])
   })
 
