@@ -3,23 +3,19 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { Gallery } from '../gallery/Gallery.tsx'
 import { cssVariables, tokens, type Family } from '../tokens.ts'
 import { Button } from './Button.tsx'
 import { Dial } from './Dial.tsx'
-import { LockPin } from './LockPin.tsx'
 import { ProgressBar } from './ProgressBar.tsx'
 import { Slider } from './Slider.tsx'
 import { Sparkline, sparkPoints } from './Sparkline.tsx'
 import { formatAge, StaleBadge } from './StaleBadge.tsx'
 import { Stat } from './Stat.tsx'
 import { Toggle } from './Toggle.tsx'
-import {
-  WidgetChromeContext,
-  WidgetCompactContext,
-  type WidgetChrome,
-  type WidgetCompact,
-} from './WidgetChrome.tsx'
+import * as ui from '../index.ts'
+import { WidgetCompactContext, type WidgetCompact } from './WidgetChrome.tsx'
 import { WidgetFamilyOverride, WidgetFrame } from './WidgetFrame.tsx'
 
 afterEach(cleanup)
@@ -38,73 +34,49 @@ describe('WidgetFrame', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('shows the pin only when the widget can move', async () => {
-    const onToggle = vi.fn()
-    render(
-      <WidgetFrame family="glass" title="Usage" lock={{ locked: true, onToggle }}>
-        x
-      </WidgetFrame>,
-    )
-    await userEvent.click(screen.getByRole('button', { name: /Pinned/ }))
-    expect(onToggle).toHaveBeenCalledOnce()
-  })
-})
-
-describe('WidgetFrame in a window (WidgetChrome)', () => {
-  const inWindow = (chrome: Partial<WidgetChrome> = {}) => {
-    const full: WidgetChrome = {
-      editing: false,
-      locked: true,
-      onToggleLock: vi.fn(),
-      onDragStart: vi.fn(),
-      ...chrome,
-    }
-    render(
-      <WidgetChromeContext.Provider value={full}>
+  it('draws no pin, no drag handle and no arranging cover, compact or not (#727)', () => {
+    const { container } = render(
+      <>
         <WidgetFrame family="glass" title="Usage" actions={<Button>Refresh</Button>}>
           <Button>Inside</Button>
         </WidgetFrame>
-      </WidgetChromeContext.Provider>,
+        <WidgetCompactContext.Provider
+          value={{ setting: 'on', defaultOn: true, expanded: true, reducedMotion: true }}
+        >
+          <WidgetFrame family="panel" title="Zorbulon" compact={{ value: '42', state: 'Quiet' }}>
+            <Button>Inside</Button>
+          </WidgetFrame>
+        </WidgetCompactContext.Provider>
+      </>,
     )
-    return full
-  }
-  const header = () => screen.getByRole('heading', { name: 'Usage' })
-
-  it('shows the window’s lock, and a locked widget doesn’t drag', async () => {
-    const chrome = inWindow()
-    await userEvent.click(screen.getByRole('button', { name: /Pinned/ }))
-    expect(chrome.onToggleLock).toHaveBeenCalledOnce()
-    fireEvent.mouseDown(header())
-    expect(chrome.onDragStart).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Refresh',
+      'Inside',
+      'Inside',
+    ])
+    expect(container.querySelector('[data-wb-compact]')).not.toBeNull()
+    const chrome = container.querySelectorAll('[data-wb-drag-handle], [data-testid], [title]')
+    expect(chrome).toHaveLength(0)
+    const css = readFileSync(join(import.meta.dirname, 'WidgetFrame.module.css'), 'utf8')
+    expect(css).not.toMatch(/cursor: move|\.pin\b|\.pinned|\.movable|\.arranging/)
   })
+})
 
-  it('drags an unlocked widget by its header, but not from its buttons or the right button', () => {
-    const chrome = inWindow({ locked: false })
-    expect(screen.getByRole('button', { name: /Unlocked/ })).toBeTruthy()
-    fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh' }))
-    fireEvent.mouseDown(screen.getByRole('button', { name: 'Inside' }))
-    fireEvent.mouseDown(header(), { button: 2 })
-    expect(chrome.onDragStart).not.toHaveBeenCalled()
-    fireEvent.mouseDown(header())
-    expect(chrome.onDragStart).toHaveBeenCalledOnce()
-  })
-
-  it('in edit mode, drags from anywhere, locked or not, and hides the pin', () => {
-    const chrome = inWindow({ editing: true, locked: true })
-    expect(screen.queryByRole('button', { name: /Pinned|Unlocked/ })).toBeNull()
-    fireEvent.mouseDown(screen.getByTestId('arranging'))
-    fireEvent.mouseDown(header())
-    expect(chrome.onDragStart).toHaveBeenCalledTimes(2)
-  })
-
-  it('has no pin and no drag outside a window', () => {
-    render(
-      <WidgetFrame family="glass" title="Usage">
-        x
-      </WidgetFrame>,
-    )
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.queryByTestId('arranging')).toBeNull()
+describe('the design system’s index (#727)', () => {
+  it('exports no pin, lever, window chrome or scene art', () => {
+    for (const name of [
+      'LockPin',
+      'Lever',
+      'WidgetChromeContext',
+      'SCENE_LAYERS',
+      'SCENE_FRAMES',
+      'ART_SLOTS',
+      'useArtSlots',
+    ]) {
+      expect(ui, name).not.toHaveProperty(name)
+    }
+    // The portal glyphs stay.
+    expect(ui).toHaveProperty('OrbGlyph')
   })
 })
 
@@ -288,14 +260,7 @@ describe('StaleBadge', () => {
   })
 })
 
-describe('LockPin and Button', () => {
-  it('says what a click will do', () => {
-    const { rerender } = render(<LockPin locked onToggle={() => undefined} />)
-    expect(screen.getByRole('button', { pressed: true }).title).toMatch(/click to unlock/)
-    rerender(<LockPin locked={false} onToggle={() => undefined} />)
-    expect(screen.getByRole('button', { pressed: false }).title).toMatch(/click to pin/)
-  })
-
+describe('Button', () => {
   it('never submits a form by accident', () => {
     render(<Button>Save</Button>)
     expect(screen.getByRole('button', { name: 'Save' }).getAttribute('type')).toBe('button')

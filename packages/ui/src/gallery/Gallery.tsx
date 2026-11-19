@@ -127,13 +127,7 @@ function HueWidget() {
   const [bri, setBri] = useState(70)
   const [desk, setDesk] = useState(false)
   return (
-    <WidgetFrame
-      family="glass"
-      title="Lights"
-      subtitle="2 rooms · 1 on"
-      width={340}
-      lock={{ locked: true, onToggle: () => undefined }}
-    >
+    <WidgetFrame family="glass" title="Lights" subtitle="2 rooms · 1 on" width={340}>
       <Card title="Living room" aside={`${String(bri)}%`}>
         <div className={styles.inline}>
           <Slider label="Living room brightness" value={bri} onChange={setBri} />
@@ -307,19 +301,12 @@ const FAMILY_TITLE: Record<Family, string> = {
 function Components({ family }: { family: Family }) {
   const [checked, setChecked] = useState(true)
   const [value, setValue] = useState(40)
-  const [locked, setLocked] = useState(false)
   return (
     <WidgetFrame
       family={family}
       title={FAMILY_TITLE[family]}
       subtitle="Every component, as it looks here"
       width={360}
-      lock={{
-        locked,
-        onToggle: () => {
-          setLocked(!locked)
-        },
-      }}
     >
       <Card title="Stats" accent="gold">
         <div className={styles.stats}>

@@ -1,6 +1,6 @@
 // What the scene page reads (#390, ADR-0030), under the window's read-only `scene` token, and
 // nothing else: GET /v1/plugins (each portal's name, widget and glyph), GET /v1/layout/scene (the
-// belt) and each portal's free line view, GET /v1/portals/<id>/glance/line (its state). The
+// portal order, the slots and the kept bodies) and each portal's free line view, GET /v1/portals/<id>/glance/line (its state). The
 // retained core.sceneChanged and core.glanceChanged say when to read again. No action is called
 // and no portal code runs here.
 import {
@@ -30,20 +30,20 @@ const Plugins = z.object({
       scene: z
         .object({
           glyph: z.string(),
-          // The views it declares (#595: the door's board shows one); an older core sends none.
+          // The views it declares (the console reads its `due` ones); an older core sends none.
           glance: z.array(z.object({ id: z.string(), shape: z.enum(GLANCE_SHAPES) })).optional(),
         })
         .optional(),
     }),
   ),
-  // The portals switched off (#617), for the collection; an older core sends none.
+  // The portals switched off (#617), listed last; an older core sends none.
   off: z.array(z.object({ id: z.string(), name: z.string(), glyph: z.string() })).optional(),
 })
 const SceneAnswer = z.object({
   scene: z.object({
-    // The gate's style (#694): with no shell, the page draws the console when it says so.
-    gate: z.object({ style: z.string() }).optional(),
-    belt: z.object({ limit: z.number(), order: z.array(z.string()) }),
+    // The portal order (ADR-0039): every portal on, the saved order first. Its limit and the
+    // gate's style are not read: the console is the only look and the rail is never cut.
+    belt: z.object({ order: z.array(z.string()) }),
     slots: z.object({
       count: z.number(),
       views: z.array(z.object({ portal: z.string(), view: z.string() }).nullable()),
@@ -112,14 +112,11 @@ function useTopic(client: CoreClient, topic: string, onEvent: (message: EventMes
 }
 
 export interface SceneData {
-  /** Every portal with a widget: the collection, the ones switched off last (#617). */
+  /** Every portal with a widget, the ones switched off last (#617). */
   portals: Portal[]
-  /** The belt's portals, in order, at most its limit. */
+  /** The portal order's portals that are on, in that order. */
   belt: Portal[]
-  limit: number
   slots: Slots
-  /** The gate's style as core says it (#697), for the page with no shell; undefined until read. */
-  style?: string | undefined
   /** The portals kept open beside the console (#700), by id. */
   kept: string[]
   online: boolean
@@ -179,25 +176,21 @@ export function useSceneData(): SceneData {
     value: valueOf(lines[i]?.data, online),
     views: p.scene?.glance ?? [],
   }))
-  // Off ones last, unlit: their line isn't read (an off portal has none) and they never equip.
+  // Off ones last, unlit: their line isn't read (an off portal has none).
   const known = new Set(portals.map((p) => p.id))
   for (const p of plugins.data?.off ?? []) {
     if (known.has(p.id)) continue
     portals.push({ id: p.id, name: p.name, glyph: p.glyph, state: OFF, views: [] })
   }
   const byId = new Map(portals.map((p) => [p.id, p]))
-  const limit = scene.data?.scene.belt.limit ?? 6
-  // Core already filters the order to the portals on and cuts it; this keeps the page to its rule
-  // (present, not off, at most the limit) whatever it is given.
-  const belt = (scene.data?.scene.belt.order ?? [])
-    .flatMap((id) => {
-      const p = byId.get(id)
-      return p === undefined || p.state.off ? [] : [p]
-    })
-    .slice(0, limit)
+  // Core already filters the order to the portals on; this keeps the page to its rule (present,
+  // not off) whatever it is given.
+  const belt = (scene.data?.scene.belt.order ?? []).flatMap((id) => {
+    const p = byId.get(id)
+    return p === undefined || p.state.off ? [] : [p]
+  })
   const error = plugins.error ?? scene.error
   const slots = scene.data?.scene.slots ?? { count: 0, views: [] }
-  const style = scene.data?.scene.gate?.style
   const kept = scene.data?.scene.kept?.ids ?? []
-  return { portals, belt, limit, slots, style, kept, online, error: error?.message ?? null }
+  return { portals, belt, slots, kept, online, error: error?.message ?? null }
 }

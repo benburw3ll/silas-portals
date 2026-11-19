@@ -20,7 +20,6 @@ describe('the prototypes', () => {
   it('exist for the dev server', () => {
     expect(existsSync(join(ui, 'prototype.html'))).toBe(true)
     expect(existsSync(join(src, 'prototype', 'Board.tsx'))).toBe(true)
-    expect(existsSync(join(src, 'prototype', 'slots-medium', 'SlotsMedium.tsx'))).toBe(true)
   })
 
   it('are not a build input', () => {
@@ -45,11 +44,10 @@ describe('the prototypes', () => {
   // bundle; a fresh checkout has none, and the two checks above cover it.
   it.runIf(existsSync(dist))('are not in the built UI folder', () => {
     expect(files(dist).filter((f) => /prototype|(^|\/)board[.-]/i.test(f))).toEqual([])
-    // Nor their code under another name: the board's synthetic portal ids are its marker, and
-    // the medium slots' note under a card slot is theirs (#583).
+    // Nor their code under another name: the board's synthetic portal ids are its marker.
     const code = files(dist).filter((f) => /\.(js|html)$/.test(f))
     const marked = code.filter((f) =>
-      /example-portal-|A card has no medium size/.test(readFileSync(join(dist, f), 'utf8')),
+      readFileSync(join(dist, f), 'utf8').includes('example-portal-'),
     )
     expect(marked).toEqual([])
   })
